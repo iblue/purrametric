@@ -597,7 +597,8 @@ impl Chain {
 ///
 /// Invariants: every lane of the face has its parameters in `lanes`, in the order in which the face lies left in
 /// (u, v); `places` gives per chain and chain index the polygon and the position of the point in `tri`; `tri` lies in
-/// `chart`, and `uvs` holds the (u, v) of each of its vertices; `twins` are sides of `tri`; the samples of `request`
+/// `chart`, and `uvs` holds the (u, v) of each of its vertices; `twins` are pairs of sides of `tri`, or of single
+/// vertices where a loop touches the seam; the samples of `request`
 /// on the seam are samples of their lanes. Established by [`PlaneRegion::new`], [`PlaneRegion::own`] and
 /// [`PlaneRegion::shared`].
 pub(crate) struct PlaneRegion<'w> {
@@ -991,11 +992,9 @@ impl<'w> PlaneRegion<'w> {
         let chart = chart_of(surface, layout.range, quality);
         let (tri, uvs) = triangulate(&polygons, &chart)?;
         let vertex = |(polygon, position): (usize, usize)| tri.input_vertices()[polygon][position];
-        // A side whose ends are one point (a loop touching the seam) is no side of the triangulation.
         let twins = copies
             .iter()
             .map(|&[(p, a, b), (q, c, d)]| [(vertex((p, a)), vertex((p, b))), (vertex((q, c)), vertex((q, d)))])
-            .filter(|[one, other]| one.0 != one.1 && other.0 != other.1)
             .collect();
         Ok(PlaneRegion {
             face,
@@ -1064,8 +1063,13 @@ impl<'w> PlaneRegion<'w> {
     /// every triangle of its boundary lies in it and has its normal, so that it meets every quality, and the
     /// refinement would only add points for the shape of the triangles.
     ///
+    /// The mesh records what its points sample: per point of a lane the position of its parameter among the samples
+    /// of the lanes ([`MeshEdge::samples`]), and the points that are further copies of a point of the face
+    /// ([`FaceMesh::copies`]).
+    ///
     /// # Cost
     /// O(points · log points); the copy of the triangulation is O(boundary points); on a plane O(boundary points).
+    /// The copies O(points), the samples O(boundary points).
     pub(crate) fn mesh(&self, quality: MeshQuality) -> FaceMesh {
         let PlaneRegion {
             face,
@@ -1083,8 +1087,15 @@ impl<'w> PlaneRegion<'w> {
         let mirrored = face.is_uv_mirrored();
         let mut points: Vec<Vec3> = uvs.iter().map(|&uv| face.point(uv)).collect();
         let mut normals: Vec<Vec3> = uvs.iter().map(|&uv| face.normal(uv)).collect();
-        let complete = match face.surface() {
-            Surface::Plane(_) => true,
+        let refined = match face.surface() {
+            Surface::Plane(_) => Refined {
+                complete: true,
+                twin_points: Vec::new(),
+                poles: uvs
+                    .iter()
+                    .map(|&uv| face.surface().pole_at(uv, LINEAR_RESOLUTION).map(|(index, _)| index))
+                    .collect(),
+            },
             _ => refine(
                 &face,
                 quality,
@@ -1096,6 +1107,7 @@ impl<'w> PlaneRegion<'w> {
                 &mut normals,
             ),
         };
+        let copies = point_copies(uvs.len(), twins, &refined.twin_points, &refined.poles);
         let vertex_of = |chain: usize, index: usize| vertex_of(&tri, places, chain, index);
         let middles = side_middle_normals(&face, &tri, &uvs);
         let mut triangles = Vec::new();
@@ -1118,14 +1130,18 @@ impl<'w> PlaneRegion<'w> {
         for (k, chain) in chains.iter().enumerate() {
             for (lane_index, params) in &chain.places {
                 let lp = &lanes[*lane_index];
-                let mut flat: Vec<(u32, f64)> = Vec::new();
+                // The parameters of the lane are the samples of its edge, ascending along the curve, reversed where
+                // the chain runs the curve backwards.
+                let (s, t) = lp.lane.uv_range();
+                let n = lp.ts.len();
+                let sample = |j: usize| (if is_descending(s, t) { n - 1 - j } else { j }) as u32;
+                let mut flat: Vec<(u32, f64, u32)> = Vec::new();
                 for (j, list) in params.iter().enumerate() {
                     for &index in list {
-                        flat.push((vertex_of(k, index), lp.ts[j]));
+                        flat.push((vertex_of(k, index), lp.ts[j], sample(j)));
                     }
                 }
                 let (start, _) = lp.lane.range();
-                let (s, _) = lp.lane.uv_range();
                 let reversed = compare_exact(
                     s,
                     start,
@@ -1155,7 +1171,8 @@ impl<'w> PlaneRegion<'w> {
             side_normals,
             edges,
             vertices,
-            complete,
+            complete: refined.complete,
+            copies,
         }
     }
 }
@@ -2374,8 +2391,64 @@ const SHAPE_BOUND_SQUARED: f64 = 2.0;
 
 /// The pairs of sides of the polygons that are one line on the surface (the two copies of the seam of a strip, the
 /// opposite sides of the rectangle of a face around a torus), each as its ends `[from, to]`, the second the copy of
-/// the first end to end. The refinement splits both at once, so that the mesh has the same points on both copies.
+/// the first end to end. The refinement splits both at once, so that the mesh has the same points on both copies. A
+/// pair whose ends are one vertex each (a loop touching the seam) is no pair of sides of the triangulation, but its two
+/// vertices are copies of each other all the same.
 type Twins = Vec<[(u32, u32); 2]>;
+
+/// What a refinement ([`refine`]) leaves besides the triangulation and its (u, v), points and normals.
+struct Refined {
+    /// False if the refinement stopped at the most points a mesh may have with a triangle still too coarse.
+    complete: bool,
+    /// The vertices put at the middles of twin sides, in pairs of copies of each other.
+    twin_points: Vec<(u32, u32)>,
+    /// Per vertex the pole of the surface it lies on ([`Surface::pole_at`]), as the index of the pole.
+    poles: Vec<Option<usize>>,
+}
+
+/// The copies of points of the mesh of a face ([`FaceMesh::copies`]) among its `n` points: the ends of every pair of
+/// `twins` (the start of one side and the start of its copy, the end and the end), the pairs `twin_points` the
+/// refinement put on twin sides, and all points on one pole (`poles`, per point), each a class with every point
+/// linked to the others; per point that is not the smallest of its class, the point and the smallest, in ascending
+/// order of the points.
+///
+/// # Cost
+/// O(n + pairs), an index per point.
+fn point_copies(n: usize, twins: &Twins, twin_points: &[(u32, u32)], poles: &[Option<usize>]) -> Vec<(u32, u32)> {
+    let mut first: Vec<u32> = (0..n as u32).collect();
+    fn root(first: &mut [u32], mut v: u32) -> u32 {
+        while first[v as usize] != v {
+            let up = first[first[v as usize] as usize];
+            first[v as usize] = up;
+            v = up;
+        }
+        v
+    }
+    let link = |first: &mut [u32], a: u32, b: u32| {
+        let (x, y) = (root(first, a), root(first, b));
+        first[x.max(y) as usize] = x.min(y);
+    };
+    for &[(x, y), (a, b)] in twins {
+        link(&mut first, x, a);
+        link(&mut first, y, b);
+    }
+    for &(m, n) in twin_points {
+        link(&mut first, m, n);
+    }
+    let mut on_pole: BTreeMap<usize, u32> = BTreeMap::new();
+    for (v, pole) in poles.iter().enumerate() {
+        if let Some(pole) = pole {
+            let one = *on_pole.entry(*pole).or_insert(v as u32);
+            link(&mut first, one, v as u32);
+        }
+    }
+    (0..n as u32)
+        .filter_map(|v| {
+            let r = root(&mut first, v);
+            (r != v).then_some((v, r))
+        })
+        .collect()
+}
 
 /// A side kept by [`SideErrors`]: the vertex at its older end, its error, and the index of the side kept before it with
 /// the same newer end.
@@ -2438,9 +2511,10 @@ impl SideErrors {
 /// which of them lie on a side of a polygon, the twin sides, the errors of the sides measured, and the queue of
 /// triangles to look at.
 ///
-/// Invariant: `uvs`, `points`, `normals` and `rim` have one entry per vertex of `tri`, and an entry once there stays;
-/// `twins` maps a split side in both directions to its copy (the ends in the same order); `sides` holds errors of sides
-/// with neither end on a pole; every triangle changed since it was queued is queued again. Established by [`refine`].
+/// Invariant: `uvs`, `points`, `normals`, `rim` and `poles` have one entry per vertex of `tri`, and an entry once
+/// there stays; `twins` maps a split side in both directions to its copy (the ends in the same order), and
+/// `twin_points` holds the two middles of every pair of twin sides split; `sides` holds errors of sides with neither
+/// end on a pole; every triangle changed since it was queued is queued again. Established by [`refine`].
 struct Refinement<'a, S: Meshed> {
     face: &'a S,
     chart: &'a Chart,
@@ -2450,9 +2524,12 @@ struct Refinement<'a, S: Meshed> {
     normals: &'a mut Vec<Vec3>,
     /// Per vertex: a corner of a polygon or a point on one of its sides.
     rim: Vec<bool>,
-    /// Per vertex on a pole: the coordinate that says nothing there ([`Surface::pole_axis`]).
-    poles: Vec<Option<ParameterAxis>>,
+    /// Per vertex on a pole: the pole, as its index among the poles of the surface, and the coordinate that says
+    /// nothing there ([`Surface::pole_at`]).
+    poles: Vec<Option<(usize, ParameterAxis)>>,
     twins: BTreeMap<(u32, u32), (u32, u32)>,
+    /// The vertices put at the middles of twin sides, in pairs of copies of each other, in the order put.
+    twin_points: Vec<(u32, u32)>,
     sides: SideErrors,
     queue: BinaryHeap<Queued>,
     /// The buffer of the search for an encroached side ([`Triangulation::encroached`]).
@@ -2473,7 +2550,7 @@ impl<S: Meshed> Refinement<'_, S> {
         self.points.push(self.face.point(uv));
         self.normals.push(self.face.normal(uv));
         self.rim.push(on_rim);
-        self.poles.push(self.face.surface().pole_axis(uv, LINEAR_RESOLUTION));
+        self.poles.push(self.face.surface().pole_at(uv, LINEAR_RESOLUTION));
         self.queue_changed();
     }
 
@@ -2514,6 +2591,7 @@ impl<S: Meshed> Refinement<'_, S> {
             .expect("the twin of a side of a polygon is a side of the region");
         let n = self.tri.split_side(k, j);
         self.take(n, true);
+        self.twin_points.push((m, n));
         // The halves pair up by their ends, x with a and y with b, whichever way the copy runs in its triangle.
         for (from, to) in [((x, y), (a, b)), ((y, x), (b, a)), ((a, b), (x, y)), ((b, a), (y, x))] {
             self.twins.remove(&from);
@@ -2582,7 +2660,7 @@ impl<S: Meshed> Refinement<'_, S> {
         let mut uv = c.map(|k| self.uvs[k]);
         let mut normal = c.map(|k| self.normals[k]);
         for k in 0..3 {
-            let Some(axis) = self.poles[c[k]] else {
+            let Some((_, axis)) = self.poles[c[k]] else {
                 continue;
             };
             let d = axis.index();
@@ -2685,8 +2763,9 @@ fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
 
 /// Refines the triangulation in `chart` until every triangle meets the quality and is well shaped in the chart (or
 /// the mesh has [`MESH_MAX_POINTS`] points), keeping (u, v), points and normals of the new vertices; `twins` as
-/// [`Twins`]. False if it stopped at the limit with a triangle still too coarse; true otherwise, also where a
-/// triangle too coarse has no point to split it at (sides shorter than the parameter resolution).
+/// [`Twins`]. Not complete ([`Refined::complete`]) if it stopped at the limit with a triangle still too coarse;
+/// complete otherwise, also where a triangle too coarse has no point to split it at (sides shorter than the parameter
+/// resolution). With the points put on twin sides and the poles of all points.
 ///
 /// The triangles are taken longest side in space first, on equal length the one with the smaller number, so that the
 /// mesh is deterministic. A triangle too coarse and well shaped gets its side that misses the quality most split at
@@ -2706,9 +2785,10 @@ fn refine<S: Meshed>(
     uvs: &mut Vec<Vec2>,
     points: &mut Vec<Vec3>,
     normals: &mut Vec<Vec3>,
-) -> bool {
+) -> Refined {
     let mut copies = BTreeMap::new();
-    for &[one, other] in twins {
+    // A pair of single vertices (a loop touching the seam) has no side to split.
+    for &[one, other] in twins.iter().filter(|[one, other]| one.0 != one.1 && other.0 != other.1) {
         copies.insert(one, other);
         copies.insert((one.1, one.0), (other.1, other.0));
         copies.insert(other, one);
@@ -2721,7 +2801,7 @@ fn refine<S: Meshed>(
     let rim = vec![true; uvs.len()];
     let poles = uvs
         .iter()
-        .map(|&uv| face.surface().pole_axis(uv, LINEAR_RESOLUTION))
+        .map(|&uv| face.surface().pole_at(uv, LINEAR_RESOLUTION))
         .collect();
     let mut r = Refinement {
         face,
@@ -2733,11 +2813,13 @@ fn refine<S: Meshed>(
         rim,
         poles,
         twins: copies,
+        twin_points: Vec::new(),
         sides: SideErrors::default(),
         queue,
         cavity: Vec::new(),
     };
     let mut last_look = None;
+    let mut complete = true;
     while let Some(Queued {
         triangle: Reverse(t),
         version,
@@ -2764,7 +2846,8 @@ fn refine<S: Meshed>(
         }
         if r.points.len() >= MESH_MAX_POINTS {
             if coarse {
-                return false;
+                complete = false;
+                break;
             }
             continue;
         }
@@ -2821,7 +2904,11 @@ fn refine<S: Meshed>(
             r.split(t, i);
         }
     }
-    true
+    Refined {
+        complete,
+        twin_points: r.twin_points,
+        poles: r.poles.iter().map(|p| p.map(|(index, _)| index)).collect(),
+    }
 }
 
 /// What [`foot`] found for a point of the mesh: a place of the surface and how far the point deviates from it.
@@ -3059,19 +3146,21 @@ fn misses_quality(error: f64) -> bool {
     ) == Ordering::Greater
 }
 
-/// The polyline of a lane from its points (mesh index and parameter) in the direction of travel.
-fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
+/// The polyline of a lane from its points (mesh index, parameter and the position of the parameter among the samples of
+/// the edge) in the direction of travel.
+fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64, u32)]) -> MeshEdge {
     let edge = lane.edge();
     let mut tangents = Vec::with_capacity(flat.len());
     let mut curvatures = Vec::with_capacity(flat.len());
-    for &(_, t) in flat {
+    for &(_, t, _) in flat {
         tangents.push(lane.tangent(t).normalized().unwrap_or(Vec3::ZERO));
         let d = edge.curve().derivatives(t, 2);
         curvatures.push(d.curvature().unwrap_or(Vec3::ZERO));
     }
     MeshEdge {
         edge: edge.id(),
-        indices: flat.iter().map(|&(i, _)| i).collect(),
+        indices: flat.iter().map(|&(i, _, _)| i).collect(),
+        samples: flat.iter().map(|&(_, _, k)| k).collect(),
         tangents,
         curvatures,
     }

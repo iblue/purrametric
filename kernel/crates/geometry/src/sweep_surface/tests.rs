@@ -1508,3 +1508,76 @@ fn a_profile_that_moves_only_along_its_plane_is_along_and_one_carried_along_itse
     let along_itself = translation.plane_crossing(&tangent, Vec3::X, (2.0, 1.0), None, LINEAR_RESOLUTION);
     assert_eq!(along_itself, PlaneCrossing::Folds);
 }
+
+/// The sweep of the line through (2, 0, 0) along −x, in the normal plane of the circle of radius 2 about the origin in
+/// z = 0 at its start: its point at the parameter u lies 2 − u from the axis of the circle.
+fn across_a_circle() -> SweepSurface {
+    let spine = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        2.0,
+    ));
+    let across = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), -Vec3::X));
+    SweepSurface::new(across, spine, Vec3::Z, 0.0, Twist::Rate(0.0))
+}
+
+/// The region [u0, u1] × [v0, v1].
+fn region_of(u: (f64, f64), v: (f64, f64)) -> Box2 {
+    Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1))
+}
+
+#[test]
+fn a_sweep_runs_forward_short_of_the_centre_of_curvature_and_not_through_or_beyond_it() {
+    let sweep = across_a_circle();
+    assert!(sweep.runs_forward_over(region_of((0.0, 1.5), (-1.0, 1.0))));
+    // On both sides of the spine, also where the region lies wholly after or before the start of the motion.
+    assert!(sweep.runs_forward_over(region_of((-3.0, 1.5), (1.0, 2.0))));
+    assert!(sweep.runs_forward_over(region_of((-3.0, 1.5), (-2.0, -1.0))));
+    // Through the centre it folds; wholly beyond it the surface is regular but turned over against its spine.
+    assert!(!sweep.runs_forward_over(region_of((0.0, 3.0), (-1.0, 1.0))));
+    assert!(!sweep.runs_forward_over(region_of((2.5, 3.5), (-1.0, 1.0))));
+    // Against the general proof: beyond the centre the motion carries the profile backward through its plane.
+    let curves = [CarriedCurve {
+        curve: sweep.profile().clone(),
+        t0: 2.5,
+        t1: 3.5,
+        analytic: false,
+    }];
+    let beyond = sweep
+        .motion()
+        .plane_crossing(&curves, Vec3::Y, (1.0, 1.0), None, LINEAR_RESOLUTION);
+    assert_eq!(beyond, PlaneCrossing::Backward);
+}
+
+#[test]
+fn a_sweep_runs_forward_only_with_a_profile_in_a_plane_the_spine_crosses() {
+    // A ring about a straight spine lies in its normal plane: the cylinder.
+    let spine = line_spine();
+    let ring = ring_about(&spine, Vec3::Z, 0.0, 0.4);
+    let tube = SweepSurface::new(ring, spine.clone(), Vec3::Z, 0.0, Twist::Rate(0.0));
+    assert!(tube.runs_forward_over(region_of((0.0, 6.0), (-1.0, 3.0))));
+    // A ring whose plane holds the tangent of the spine moves along its plane.
+    let tangent = spine.derivative(0.0).normalized().expect("a tangent");
+    let along = Frame::new(spine.eval(0.0), Vec3::Z, tangent).expect("not parallel");
+    let flat = SweepSurface::new(
+        Curve::Circle(Circle::new(along, 0.4)),
+        spine.clone(),
+        Vec3::Z,
+        0.0,
+        Twist::Rate(0.0),
+    );
+    assert!(!flat.runs_forward_over(region_of((0.0, 6.0), (-1.0, 3.0))));
+    // A profile in no plane.
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let p = spine.eval(0.0);
+    let points = vec![
+        p + Vec3::new(0.0, 0.0, 0.5),
+        p + Vec3::new(0.3, 0.0, 0.8),
+        p + Vec3::new(0.0, 0.4, 1.1),
+        p + Vec3::new(0.2, 0.3, 1.5),
+    ];
+    let spatial = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ));
+    let twisted = SweepSurface::new(spatial, spine, Vec3::Z, 0.0, Twist::Rate(0.0));
+    assert!(!twisted.runs_forward_over(region_of((0.0, 1.0), (-1.0, 3.0))));
+}

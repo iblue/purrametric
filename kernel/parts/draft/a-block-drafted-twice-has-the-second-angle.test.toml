@@ -1,0 +1,15 @@
+description = "The block of 40 by 40 by 20 with its four sides drafted 5° and then 3° about its bottom: the angle is absolute, so the block is that of one draft of 3°."
+
+# Checked by hand: the block of one draft of 3°, a square of 40 − 2z tan 3° at the height z: 30352.248, area
+# 6157.114, the centroid at z = 9.820650.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 30352.24786645607
+area = 6157.113612591903
+centroid = [20.0, 20.0, 9.820649886298089]

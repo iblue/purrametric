@@ -80,7 +80,8 @@ pub enum SkinError {
     /// The surface of the face has no offset at the distance over the face: the distance reaches a centre of
     /// curvature in a part of it (a cone beyond its apex), or the surface ends within what the face needs; or it has
     /// none anywhere (a cylinder of radius 20 by 25 towards its axis) and the faces around the face do not close the
-    /// gap it leaves ([`gap`]).
+    /// gap it leaves ([`gap`]). For an image onto another surface: that surface is not proven regular over what the
+    /// face needs of it (a drafted cone beyond its apex, a drafted sweep beyond a centre of curvature of its spine).
     SurfaceEnds(FaceId),
     /// The edge would keep no length or turn around: its new vertices pass each other, and no face of it vanishes
     /// with it, or the faces around the one that does do not close the gap (the middle one of three walls, 20 wide,
@@ -866,10 +867,11 @@ enum EdgeKind {
 /// How the two faces of a place of an edge take it: where each image puts the place, and how far the farther of the
 /// two moves it.
 struct PlaceImages {
+    /// The parameter of the place on the edge.
+    t: f64,
     /// The point of the image of each face, in the order of the lanes.
     points: [Vec3; 2],
-    /// The larger of the distances by which the two images move the place: the lever over which their normals are
-    /// compared.
+    /// The larger of the distances by which the two images move the place.
     lever: f64,
 }
 
@@ -878,9 +880,29 @@ impl PlaceImages {
     fn at(t: f64, point: Vec3, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> PlaceImages {
         let uv = [lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t)];
         PlaceImages {
+            t,
             points: [0, 1].map(|k| point + moving[k].displacement(uv[k])),
             lever: lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])),
         }
+    }
+
+    /// The images of the places of `edge` under `moving`, the faces of its lanes `lanes`: [`EDGE_PLACES`] parts with
+    /// both ends; with the lever of the edge, the longest distance by which an image moves one of its places. The
+    /// normals of the two image surfaces at a place are compared over the lever of the edge: the extent over which
+    /// the new curve of the edge is sought beside it, also at a place that does not move (where an image turns about
+    /// it).
+    ///
+    /// # Cost
+    /// Per place the displacement of both faces.
+    fn along(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> (Vec<PlaceImages>, f64) {
+        let places: Vec<PlaceImages> = (0..=EDGE_PLACES)
+            .map(|k| {
+                let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+                PlaceImages::at(t, edge.curve().eval(t), lanes, moving)
+            })
+            .collect();
+        let longest = places.iter().fold(0.0, |longest, place| lever(longest, place.lever));
+        (places, longest)
     }
 
     /// Whether the two images put the place at one point within the linear resolution.
@@ -895,7 +917,7 @@ impl PlaceImages {
 /// | Images of the places | Normals of the image surfaces at the images | Edge |
 /// |---|---|---|
 /// | agree at every place | – | [`EdgeKind::Image`] |
-/// | differ at a place | agree at every place, the same direction over the lever of the place | [`EdgeKind::Step`] |
+/// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
 ///
 /// An edge of one face of the skin, or of one face on both sides, is its image. Special cases that give the same
@@ -924,21 +946,16 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
             Comparison::Greater => EdgeKind::Step,
         };
     }
-    let places: Vec<(f64, PlaceImages)> = (0..=EDGE_PLACES)
-        .map(|k| {
-            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
-            (t, PlaceImages::at(t, edge.curve().eval(t), [*first, *second], [a, b]))
-        })
-        .collect();
-    if places.iter().all(|(_, place)| place.agree()) {
+    let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
+    if places.iter().all(PlaceImages::agree) {
         return EdgeKind::Image;
     }
-    let normals_agree = places.iter().all(|(t, place)| {
+    let normals_agree = places.iter().all(|place| {
         let (na, nb) = (
-            a.normal_of(first.pcurve().eval(*t)),
-            b.normal_of(second.pcurve().eval(*t)),
+            a.normal_of(first.pcurve().eval(place.t)),
+            b.normal_of(second.pcurve().eval(place.t)),
         );
-        na.is_same_direction_within(nb, place.lever, LINEAR_RESOLUTION)
+        na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
     });
     if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp }
 }
@@ -1011,25 +1028,25 @@ struct Beside {
 /// the point at the distances of the faces `a` and `b` of its lanes `first` and `second` in the plane across the old
 /// edge there ([`MeetingPoint::at_distances`]). At a place whose images under the two faces agree, the point is that
 /// image and nothing is sought there; it is a touch ([`Beside::tangent`]) where the normals of the two image surfaces
-/// agree there as well, and otherwise an ordinary point of the branch, which may leave the image across the old edge.
-/// None for a place whose images differ and do not meet in the plane across it. With the points the room the edge needs
-/// beside it: the longest distance by which an image moves one of its places ([`PlaceImages::lever`]).
+/// agree there as well, over the room of the edge, and otherwise an ordinary point of the branch, which may leave the
+/// image across the old edge. None for a place whose images differ and do not meet in the plane across it. With the
+/// points the room the edge needs beside it: the longest distance by which an image moves one of its places
+/// ([`PlaceImages::along`]).
 ///
 /// # Cost
 /// Per place the images of both faces, and one point at three distances where they differ.
 fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> (Vec<Option<Beside>>, f64) {
-    let mut room = 0.0;
-    let points = (0..=EDGE_PLACES)
-        .map(|k| {
-            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+    let (images, room) = PlaceImages::along(edge, [first, second], [a, b]);
+    let points = images
+        .iter()
+        .map(|images| {
+            let t = images.t;
             let uv = [first.pcurve().eval(t), second.pcurve().eval(t)];
             let on = edge.curve().derivatives(t, 1);
-            let images = PlaceImages::at(t, on.at(0), [first, second], [a, b]);
-            room = lever(room, images.lever);
             if images.agree() {
-                let tangent =
-                    a.normal_of(uv[0])
-                        .is_same_direction_within(b.normal_of(uv[1]), images.lever, LINEAR_RESOLUTION);
+                let tangent = a
+                    .normal_of(uv[0])
+                    .is_same_direction_within(b.normal_of(uv[1]), room, LINEAR_RESOLUTION);
                 return Some(Beside {
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
@@ -1362,13 +1379,32 @@ impl Needed {
 /// edges and vertices need, the box of everything held (`needed`), with the room beside its sharp edges as far as the
 /// offset has it ([`GeometricAlgorithmsSurface::offset_with_room`]).
 ///
+/// A base surface the face does not lie on (an image onto another surface, [`FaceImage::onto`]) is regular only where
+/// that is proven ([`Surface::is_proven_regular_over`]): over the box of what is held, else the face fails, and with the
+/// room where it is proven over that as well. The surface of the face itself is regular where the face lies, by its
+/// creator, and runs on as far as its domain does.
+///
 /// # Errors
-/// [`SkinError::SurfaceEnds`] where its base surface has no offset over the box of what is held.
+/// [`SkinError::SurfaceEnds`] where its base surface has no offset over the box of what is held, or is not proven
+/// regular over it.
 fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, SkinError> {
-    // What of that the surface has: beyond an end of the surface there is nothing to offset.
-    let within = |region: Box2| moving.surface.domain(region).range;
-    let held = within(needed.widened(&moving.surface, 0.0));
-    let around = within(needed.widened(&moving.surface, needed.room));
+    let wanted = needed.widened(&moving.surface, 0.0);
+    let room = needed.widened(&moving.surface, needed.room);
+    let (held, around) = if moving.on_own {
+        // What of that the surface has: beyond an end of the surface there is nothing to offset.
+        let within = |region: Box2| moving.surface.domain(region).range;
+        (within(wanted), within(room))
+    } else {
+        if !moving.surface.is_proven_regular_over(wanted) {
+            return Err(SkinError::SurfaceEnds(id));
+        }
+        let around = if moving.surface.is_proven_regular_over(room) {
+            room
+        } else {
+            wanted
+        };
+        (wanted, around)
+    };
     let (found, region) = moving
         .surface
         .offset_with_room(moving.signed, held, around)

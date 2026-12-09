@@ -36,6 +36,7 @@ mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
+mod draft;
 mod drivers;
 mod edge_piece;
 mod error;
@@ -48,6 +49,7 @@ mod hole;
 mod hollow;
 mod index;
 mod knit;
+mod local_face;
 mod loft_feature;
 mod meownurbs;
 mod mirror;
@@ -87,6 +89,7 @@ pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
+pub use draft::DraftFeature;
 pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use error::{
@@ -122,6 +125,7 @@ pub use pattern::{
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
+pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
@@ -133,7 +137,7 @@ pub use state::{CurveEntry, PlacedCurve, PlaneEntry, PointEntry, SketchEntry, Sk
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
-pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
+pub use surface_placement::{ImagePiece, PlacedFace, SurfacePlacement};
 pub use surface_regions::{SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
@@ -159,6 +163,8 @@ mod chamfer_tests;
 mod consumption_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod draft_tests;
 #[cfg(test)]
 mod edge_piece_tests;
 #[cfg(test)]

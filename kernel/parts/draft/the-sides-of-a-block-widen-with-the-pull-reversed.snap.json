@@ -1,0 +1,69 @@
+{
+  "test": "draft/the-sides-of-a-block-widen-with-the-pull-reversed",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 34881.28273944879,
+      "area": 6844.950599026514,
+      "centroid": [
+        20.0,
+        20.0,
+        10.279242931381997
+      ],
+      "min": [
+        -1.7497732705184816,
+        -1.7497732705184816,
+        -1.7695972653295398e-15
+      ],
+      "max": [
+        41.74977327051848,
+        41.74977327051848,
+        20.000000000000007
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Draft 1",
+      "counters": {
+        "CurveEvaluations": 532,
+        "LeafCopies": 12,
+        "NewtonSolves": 56,
+        "NewtonSteps": 44,
+        "Projections": 36,
+        "SurfaceEvaluations": 1456,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

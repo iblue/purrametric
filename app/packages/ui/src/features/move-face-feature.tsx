@@ -2,7 +2,7 @@
 // faces around them follow, and every face keeps its name. Where the faces meet again and whether they still do, the
 // kernel decides. The distance shows in the 3D view as a mark to drag, on the normal of the first face chosen.
 import type { FeatureParameter, Revived } from '@purrametric/protocol';
-import { type AppState, inputView } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
@@ -15,6 +15,7 @@ import {
   ON_FEATURES_TAB,
   openPage,
   pickedSolid,
+  selectedSolidFaces,
   type SpecOf,
 } from './feature-module';
 
@@ -47,8 +48,7 @@ function complete(spec: MoveFaceSpec): boolean {
  * None.
  */
 export function newMoveFace(state: AppState): MoveFaceSpec {
-  const view = inputView(state);
-  const faces = state.selection.filter((name) => view.faces.has(name) && pickedSolid({ kind: 'face', name }, state));
+  const faces = selectedSolidFaces(state);
   return { type: 'moveFace', faces, distance: DEFAULT_MOVE_DISTANCE, flip: false };
 }
 

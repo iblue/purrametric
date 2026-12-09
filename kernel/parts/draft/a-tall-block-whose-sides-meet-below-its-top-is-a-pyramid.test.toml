@@ -1,0 +1,15 @@
+description = "The block of 10 by 10 by 20 with its four sides drafted 20° about its bottom: they meet at the height 5 / tan 20° = 13.73739, below the top, which vanishes: a pyramid of four triangular walls."
+
+# Checked by hand: the pyramid of the base 10 by 10 and the height H = 5 / tan 20°: 100 H / 3 = 457.913, area
+# 100 + 4 · 5 · 5 / sin 20° = 392.380, the centroid at z = H / 4 = 3.434347.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 8
+vertices = 5
+genus = 0
+volume = 457.9129032424369
+area = 392.38044001630874
+centroid = [5.0, 5.0, 3.4343467743182776]

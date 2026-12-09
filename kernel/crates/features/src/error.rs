@@ -10,6 +10,7 @@
 //! reproduction file of a bug carries text, for developers.
 
 use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
 
 use pm_errors::{BugId, BugKind, BugPayload};
 use pm_expression::VariableTable;
@@ -143,7 +144,7 @@ pub enum ParameterError {
     EndTrimsSurface,
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
-    /// Extrude: a draft angle outside (0, π/2), both ends excluded.
+    /// Extrude, Draft: a draft angle outside (0, π/2), both ends excluded, or not finite.
     DraftAngleOutOfRange {
         /// The angle, in rad.
         angle: f64,
@@ -348,18 +349,30 @@ pub enum ParameterError {
         /// The solid.
         body: Name,
     },
-    /// Move Face: nothing of the solid is left where its faces moved, the result of the local operation is empty (the
-    /// boolean of the pieces of a decomposed solid leaves nothing).
+    /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
+    /// empty (the boolean of the pieces of a decomposed solid leaves nothing).
     NothingLeft {
         /// The solid.
         body: Name,
     },
-    /// Move Face: every face chosen is a round, a chamfer or a corner of blends, which has no shape of its own to move
-    /// (the local operation takes it out and builds it again with its cross section), so nothing would change. The
-    /// faces, in the order chosen.
+    /// Move Face, Draft: every face chosen on a solid is a round, a chamfer or a corner of blends, which has no shape of
+    /// its own to move or to draft (the local operation takes it out and builds it again with its cross section), so
+    /// nothing would change. The faces of that solid, in the order chosen.
     OnlyBlends {
         /// The faces.
         faces: Vec<Name>,
+    },
+    /// Draft: the rulings of the face do not meet the neutral plane (a plane parallel to it, a cone whose apex lies in
+    /// it), so there is nothing to tilt the face about.
+    NoNeutralCurve {
+        /// The face.
+        face: Name,
+    },
+    /// Draft: the surface of the face is none a draft takes (only planes, and cylinders, cones, extruded surfaces and
+    /// sweeps of a line along the pull).
+    NotDraftable {
+        /// The face.
+        face: Name,
     },
     /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
     NotSheet {
@@ -635,6 +648,46 @@ impl ParameterError {
     }
 }
 
+impl ParameterError {
+    /// Checks a draft angle as the user gave it against the rule of such a parameter: inside (0, π/2), both ends
+    /// excluded, since at 0 there is no draft and at a right angle a drafted face would lie across the pull; and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::DraftAngleOutOfRange`] for an angle outside that range, infinite or NaN.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// assert_eq!(ParameterError::check_draft_angle(3f64.to_radians()), Ok(()));
+    /// for angle in [0.0, -0.1, FRAC_PI_2, 2.0, f64::INFINITY] {
+    ///     assert_eq!(ParameterError::check_draft_angle(angle), Err(ParameterError::DraftAngleOutOfRange { angle }));
+    /// }
+    /// assert!(ParameterError::check_draft_angle(f64::NAN).is_err());
+    /// ```
+    pub fn check_draft_angle(angle: f64) -> Result<(), ParameterError> {
+        // NaN is not finite, so it is refused before the comparisons, which take numbers only.
+        let inside = angle.is_finite()
+            && compare_exact(
+                angle,
+                0.0,
+                "an angle as the user gave it, checked against the rule of the parameter: at 0 there is no draft",
+            ) == Ordering::Greater
+            && compare_exact(
+                angle,
+                FRAC_PI_2,
+                "an angle as the user gave it, checked against the rule of the parameter: at a right angle a drafted \
+                 face lies across the pull",
+            ) == Ordering::Less;
+        if inside {
+            Ok(())
+        } else {
+            Err(ParameterError::DraftAngleOutOfRange { angle })
+        }
+    }
+}
+
 /// Which measure of a hole an error names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HoleMeasure {
@@ -714,7 +767,8 @@ pub enum OperationKind {
     Knit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
-    /// The offset of a solid, each face by its own distance.
+    /// The offset of a solid, each face carried by its own image: offset by a distance (Hollow, Move Face) or carried
+    /// onto another surface (Draft), the faces around them grown or cut back to meet them.
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,

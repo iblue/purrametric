@@ -35,7 +35,7 @@ pub mod testing;
 pub mod variables;
 
 pub use bytes::Bytes;
-pub use envelope::{EnvelopeParts, EnvelopeWriter, F32Buffer, U32Buffer, split_envelope};
+pub use envelope::{EnvelopeParts, EnvelopeWriter, F32Buffer, U8Buffer, U32Buffer, split_envelope};
 pub use error::ErrorView;
 pub use name::{NameId, NameNode};
 pub use part::{FeatureEdit, Reply, ReplyBody, ReplyResult, Request, RequestBody};
@@ -43,7 +43,7 @@ pub use part::{FeatureEdit, Reply, ReplyBody, ReplyResult, Request, RequestBody}
 /// Version of the wire format. The UI and the kernel compare it in [`RequestBody::Hello`] and refuse to talk if it
 /// differs: the kernel refuses the handshake with [`error::RequestError::ProtocolVersion`], the UI refuses a reply
 /// with another version. Incremented with every change that an older UI could misread.
-pub const PROTOCOL_VERSION: u32 = 77;
+pub const PROTOCOL_VERSION: u32 = 79;
 
 #[cfg(test)]
 mod tests {

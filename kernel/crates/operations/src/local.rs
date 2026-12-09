@@ -1,13 +1,13 @@
-//! The local operation on a solid ([`crate::OperationsWorld::local_operation`]): some faces of a solid get an image
-//! other than the identity (moved along their normals, drafted), and the result is the regularized raw image of the
-//! boundary ([`crate::OperationsWorld::offset_solid`]), with one rule for the rounds and chamfers of the solid: a blend
-//! is no face with a shape of its own but the blend of the sharp edge between its two supports, as the solid records it
-//! ([`BlendKind`]). The operation acts on the solid without the blends that touch what it changes and builds them again
-//! on the result:
+//! The local operation on a solid ([`crate::OperationsWorld::local_operation`]): the faces chosen get an image other
+//! than the identity (moved along their normals, drafted), every other face keeps its place, and the result is the
+//! regularized raw image of the boundary ([`crate::OperationsWorld::offset_solid`]), with one rule for the rounds and
+//! chamfers of the solid: a blend is no face with a shape of its own but the blend of the sharp edge between its two
+//! supports, as the solid records it ([`BlendKind`]). The operation acts on the solid without the blends that touch
+//! what it changes and builds them again on the result:
 //!
 //! 1. **The blends taken out** ([`taken_out`]) are the smallest set T of blend faces with: every blend one of whose
-//!    supports gets an image other than the identity; every blend that itself gets one (its own image is not applied,
-//!    it has no shape to move); every blend that shares an edge with a blend of T.
+//!    supports is chosen; every blend that is chosen itself (it gets no image, it has no shape to move); every blend
+//!    that shares an edge with a blend of T.
 //! 2. **Taken out** ([`crate::blend::unblend`]): the sharp edges under them come back, on a working copy of the world.
 //! 3. **The offset of the solid** without them, the faces under their images.
 //! 4. **Built again** ([`crate::blend::blend_again`]): the edge of a blend in the result is the set of edges between
@@ -17,7 +17,7 @@
 //! | Situation | Result |
 //! |---|---|
 //! | no blend touches what the operation changes | the offset of the solid as it is |
-//! | every face with an image other than the identity is a blend | [`LocalOperationError::OnlyBlends`] |
+//! | every face chosen is a blend | [`LocalOperationError::OnlyBlends`] |
 //! | a blend of T that this stage cannot take out | [`RebuildError::InTheWay`] |
 //! | the supports of a blend share another edge besides the one under it | [`RebuildError::InTheWay`] |
 //! | the supports of a blend share no edge in the result | [`RebuildError::Lost`] |
@@ -40,8 +40,8 @@ use crate::solid_offset::{self, SolidOffsetError};
 /// Why a local operation on a solid has no result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LocalOperationError {
-    /// Every face whose image is not the identity is a blend: a blend has no shape of its own to move, so nothing
-    /// changes. The size of a blend is changed in the feature that made it.
+    /// Every face chosen is a blend: a blend has no shape of its own to move, so nothing changes. The size of a blend
+    /// is changed in the feature that made it.
     OnlyBlends,
     /// The offset of the solid without the blends taken out fails. Its objects are those of the solid given, or
     /// objects the world does not hold: a sharp edge under a blend taken out, an edge grown up to it and its vertices.
@@ -69,6 +69,7 @@ pub enum RebuildError {
 pub(crate) fn local_operation(
     world: &mut World,
     body: BodyId,
+    chosen: &[FaceId],
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Vec<BodyId>, LocalOperationError> {
@@ -76,19 +77,26 @@ pub(crate) fn local_operation(
         world.body(body).kind() == BodyKind::Solid,
         "a local operation acts on a solid"
     );
-    let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
-    let moves = |face: FaceId| !images[&face].is_identity();
     assert!(
-        images.keys().any(|&f| moves(f)),
-        "a local operation moves a face of the solid: not every image is the identity"
+        !chosen.is_empty() && chosen.iter().all(|&f| world.face(f).body().id() == body),
+        "a local operation changes faces of its solid"
     );
-    if images.keys().all(|&f| !moves(f) || world.face(f).blend().is_some()) {
+    let images: BTreeMap<FaceId, FaceImage> = chosen
+        .iter()
+        .filter(|&&f| world.face(f).blend().is_none())
+        .map(|&f| (f, image(f)))
+        .collect();
+    if images.is_empty() {
         return Err(LocalOperationError::OnlyBlends);
     }
-    let taken = taken_out(world, body, &moves);
+    assert!(
+        images.values().all(|i| !i.is_identity()),
+        "the image of a face chosen is not the identity"
+    );
+    let image_of = |f: FaceId| images.get(&f).cloned().unwrap_or_else(FaceImage::identity);
+    let taken = taken_out(world, body, &|f| chosen.contains(&f));
     if taken.is_empty() {
-        return solid_offset::offset_solid(world, body, |f| images[&f].clone(), name)
-            .map_err(LocalOperationError::Offset);
+        return solid_offset::offset_solid(world, body, image_of, name).map_err(LocalOperationError::Offset);
     }
     let in_the_way = |f: FaceId| LocalOperationError::Rebuild(RebuildError::InTheWay(f));
     if let Some(&blocked) = taken.iter().find(|&&f| !can_be_taken_out(world.face(f))) {
@@ -115,8 +123,7 @@ pub(crate) fn local_operation(
         }
         supports.push(pair.map(|source| name(SkinCell::Face(&source))));
     }
-    let offset = solid_offset::offset_solid(&mut work, body, |f| images[&f].clone(), &name)
-        .map_err(LocalOperationError::Offset)?;
+    let offset = solid_offset::offset_solid(&mut work, body, image_of, &name).map_err(LocalOperationError::Offset)?;
     let mut rebuilt: BTreeMap<BodyId, Vec<Spine>> = BTreeMap::new();
     for (spine, [a, b]) in unblended.spines.iter().zip(&supports) {
         let found = offset
@@ -148,16 +155,16 @@ pub(crate) fn local_operation(
         .collect())
 }
 
-/// The blend faces of `body` a local operation takes out, ascending (T): every blend one of whose supports moves
-/// ([`supports`]), every blend that moves itself, and every blend that shares an edge with one of those, over and
-/// over. `moves` says whether the image of a face is other than the identity.
+/// The blend faces of `body` a local operation takes out, ascending (T): every blend one of whose supports is chosen
+/// ([`supports`]), every blend that is chosen itself, and every blend that shares an edge with one of those, over and
+/// over. `chosen` says whether a face is one the operation changes.
 ///
 /// # Cost
 /// O(lanes of the blend faces of the body), no geometry.
-pub(crate) fn taken_out(world: &World, body: BodyId, moves: &impl Fn(FaceId) -> bool) -> Vec<FaceId> {
+pub(crate) fn taken_out(world: &World, body: BodyId, chosen: &impl Fn(FaceId) -> bool) -> Vec<FaceId> {
     let mut taken: BTreeSet<FaceId> = BTreeSet::new();
     for face in world.body(body).faces().filter(|f| f.blend().is_some()) {
-        if moves(face.id()) || supports(face).iter().any(|&s| moves(s)) {
+        if chosen(face.id()) || supports(face).any(chosen) {
             taken.insert(face.id());
         }
     }
@@ -180,28 +187,26 @@ pub(crate) fn taken_out(world: &World, body: BodyId, moves: &impl Fn(FaceId) -> 
 /// every face that is no blend across any of its edges stands for its supports, so that it is in T wherever a support
 /// could move. A corner face and an end face stand on blends, not on supports: they come into T with their blends.
 ///
+/// # Returns
+/// The supports, a face once per edge it shares with `face`; none for a face that is no blend.
+///
 /// # Cost
-/// O(lanes of the face).
-fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
-    let tangent = match face.blend() {
+/// O(lanes of the face), lazily.
+fn supports(face: FaceRef<'_>) -> impl Iterator<Item = FaceId> + '_ {
+    let across = match face.blend() {
         Some(BlendKind::Section(section)) => match section.as_ref() {
-            BlendSection::Circular(_) | BlendSection::Conic { .. } => true,
-            BlendSection::Chamfer(..) => false,
+            BlendSection::Circular(_) | BlendSection::Conic { .. } => Some(true),
+            BlendSection::Chamfer(..) => Some(false),
         },
-        Some(BlendKind::Corner | BlendKind::End) | None => return Vec::new(),
+        Some(BlendKind::Corner | BlendKind::End) | None => None,
     };
-    let mut found: Vec<FaceId> = face
-        .edges()
-        .filter(|e| !tangent || e.is_smooth())
-        .flat_map(|e| {
+    face.edges()
+        .filter(move |e| across.is_some_and(|smooth_only| !smooth_only || e.is_smooth()))
+        .flat_map(move |e| {
             e.faces()
-                .filter(|g| g.id() != face.id() && g.blend().is_none())
+                .filter(move |g| g.id() != face.id() && g.blend().is_none())
                 .map(|g| g.id())
         })
-        .collect::<Vec<_>>();
-    found.sort_unstable();
-    found.dedup();
-    found
 }
 
 /// Whether this stage takes the blend face `face` out: a band of a constant circular cross section. Whether it is a
@@ -237,7 +242,7 @@ fn edges_between(world: &World, body: BodyId, names: [&Name; 2]) -> Vec<EdgeId> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f64::consts::PI;
     use std::sync::Arc;
 
@@ -282,7 +287,7 @@ mod tests {
     }
 
     /// The edge of `body` between two points, by its vertices.
-    fn edge(world: &World, body: BodyId, a: Vec3, b: Vec3) -> EdgeId {
+    pub(crate) fn edge(world: &World, body: BodyId, a: Vec3, b: Vec3) -> EdgeId {
         let at = |v: Option<pm_topology::VertexRef<'_>>, q: Vec3| v.is_some_and(|v| v.point().coincides(q, 1e-9));
         world
             .body(body)
@@ -293,7 +298,7 @@ mod tests {
     }
 
     /// Blends `edges` of `body` with `section` in one call, as a fillet feature names its faces; the new faces.
-    fn blended(world: &mut World, body: BodyId, edges: &[EdgeId], section: BlendSection) -> Vec<FaceId> {
+    pub(crate) fn blended(world: &mut World, body: BodyId, edges: &[EdgeId], section: BlendSection) -> Vec<FaceId> {
         name_all(world);
         let section = Arc::new(section);
         let specs: Vec<BlendChainSpec> = edges
@@ -327,14 +332,7 @@ mod tests {
         chosen: &[FaceId],
         distance: f64,
     ) -> Result<Vec<BodyId>, LocalOperationError> {
-        let image = |face| {
-            if chosen.contains(&face) {
-                FaceImage::offset(distance)
-            } else {
-                FaceImage::identity()
-            }
-        };
-        world.local_operation(body, image, keep)
+        world.local_operation(body, chosen, |_| FaceImage::offset(distance), keep)
     }
 
     /// The volume of the one solid of `bodies`, which passes the full check once its edges and vertices are named, as
@@ -349,7 +347,7 @@ mod tests {
     }
 
     /// The block 40 × 40 × 20 with its vertical edge at (40, 40) rounded by 5: the block, the round, the side y = 40.
-    fn rounded_block(world: &mut World) -> (BodyId, FaceId, FaceId) {
+    pub(crate) fn rounded_block(world: &mut World) -> (BodyId, FaceId, FaceId) {
         let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
         let vertical = edge(world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
         let round = blended(world, body, &[vertical], BlendSection::Circular(Law::Constant(5.0)))[0];

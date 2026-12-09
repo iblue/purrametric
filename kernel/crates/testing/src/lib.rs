@@ -19,6 +19,7 @@
 //! - [`translate_fwpart`]: a part file of the earlier code base as a part, feature by feature.
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - [`step_round_trip`]: the solids of a part test written as STEP and read back, compared with what they were.
+//! - [`stl_export`]: the solids of a part test written as STL and judged as a reader sees the file.
 //! - [`in_parallel`]: the tests of a run spread over threads, each test on one of them.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
 //!   tools of the UI; the integration test of this crate runs every test with `cargo test`.
@@ -44,6 +45,7 @@ pub mod robust;
 mod runner;
 mod sketch_sources;
 mod step_round_trip;
+mod stl_export;
 mod subd_interop;
 mod subd_parts;
 mod test;
@@ -74,6 +76,10 @@ pub use sketch_sources::SketchSources;
 pub use step_round_trip::{
     BodyRoundTrip, FaceDifference, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips,
     step_round_trips_agree,
+};
+pub use stl_export::{
+    BodyStl, STL_STANDARD_ANGLE, STL_STANDARD_FRACTION, TestStl, stl_export, stl_export_report, stl_exports,
+    stl_exports_agree,
 };
 pub use subd_interop::{barrel_cage, interop_cases, interop_part_file, pebble_cage, saddle_cage};
 pub use subd_parts::{

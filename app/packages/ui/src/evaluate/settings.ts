@@ -163,7 +163,7 @@ export const DEFAULT_EVALUATE_SETTINGS: EvaluateSettings = {
 export const EVALUATE_SETTINGS_KEY = 'purrametric.evaluate';
 
 /** Whether a value is an object (not an array, not none), whose fields may be read. */
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

@@ -27,11 +27,11 @@ The icons belong to six families:
 
 | Family | Visual language | Icons |
 |---|---|---|
-| volumes and planes | isometric, faces shaded, outline in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `subd`, `fillet`, `chamfer`, `moveFace`, `hole`, `massProperties`, `xray`, `measure`, `section`, `draft`, `continuity`, `appearance`, `sketch`, `spatialSketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| volumes and planes | isometric, faces shaded, outline in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `subd`, `fillet`, `chamfer`, `moveFace`, `draft`, `hole`, `massProperties`, `xray`, `measure`, `section`, `draftAnalysis`, `continuity`, `appearance`, `sketch`, `spatialSketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
 | analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
 | sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix` |
 | operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
-| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport` |
+| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `exportStl`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport` |
 | states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
 `origin` follows the color rule like the other switches of the view (`planes`): the axes the command shows are in the accent, the origin is a point in `INK`. The origin in the 3D view keeps its own color.
@@ -59,7 +59,8 @@ The icons belong to six families:
 - **X-Ray** is a grey cube under a magnifying glass, in which the hidden edges appear dashed in the accent.
 - **Measure** shows a grey cube with a dimension in the accent above it, extension lines to its corners and arrowheads.
 - **Section** shows a grey block cut open at a plane: the section face in `ACCENT_MID`, the plane as a frame in the accent around it.
-- **Draft** shows a grey truncated pyramid whose side faces (the checked faces) are shaded in the accent, and the draft direction as an arrow in the accent pointing up.
+- **Draft analysis** (`draftAnalysis`) shows a grey truncated pyramid whose side faces (the checked faces) are shaded in the accent, and the draft direction as an arrow in the accent pointing up.
+- **Draft** (the feature, `draft`) shows the cube of `part` after its two visible sides were tilted in about their bottom edges: the top in `GREY_LIGHT`, the tilted sides in `ACCENT_MID` and `ACCENT_DARK`, and the silhouette of the cube before as a dashed guide in `GUIDE`, so that the tilt reads without an arrow and the icon differs from the draft analysis, whose arrow is the pull.
 - **Continuity** shows the top and the left face of a grey block, the edge between them wide in the accent and on it the plotted deviations as bars with their envelope.
 - **3D sketch** (`spatialSketch`) shows a plane in `GREY_LIGHT` with a curve in the accent that starts on it and rises into space, its height dropped to the plane as a dashed guide, so that it differs from `sketch`, whose profile lies in its plane.
 - **Material and light** (`appearance`) shows the cube of `part` entirely in the accent with a white highlight stripe on the top face: the appearance the command gives.
@@ -77,7 +78,7 @@ The icons belong to six families:
 ### Controls and states
 
 - Lines in `currentColor` with the width `LINE_WIDTH` (that is the default of the component, an element then needs no attributes of its own), round ends and corners.
-- An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` that leads out of the file to another system, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
+- An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` and `exportStl` that leads out of the file to another system, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
 - States: confirm in `OK`, cancel and error in `ERR`, warning in `WARN` on `WARN_FILL`. Symbols on colored discs (exclamation mark, check mark) in `PAPER`.
 
 ### Colors and widths

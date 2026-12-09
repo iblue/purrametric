@@ -225,6 +225,65 @@ fn the_distance_of_a_moved_face_follows_the_table_and_survives_the_file() {
 }
 
 #[test]
+fn the_angle_of_a_draft_follows_the_table_and_survives_the_file() {
+    // The four sides of the driven block, 20 × 15 × 10 on Top, drafted by `a` about Top with the pull reversed (down):
+    // they widen upward, so the lid is 2 · 10 · tan a longer and wider. With a = 5°, then 10°.
+    let mut ui = Ui::new();
+    let (_, views, _, _) = driven_block(&mut ui);
+    let table = |a: &str| set_variables(vec![row("w", "20"), row("h", "10"), row("d", "25"), row("a", a)]);
+    part(ui.send(table("5")));
+    let sides: Vec<NameId> = views[0].bodies[0]
+        .faces
+        .iter()
+        .copied()
+        .filter(|&f| ui.text(f).contains("· Side("))
+        .collect();
+    assert_eq!(sides.len(), 4);
+    let drafted = |angle: f64| FeatureSpec::Draft {
+        neutral: PlaneChoice::Base { plane: BasePlane::Top },
+        faces: sides.clone(),
+        angle,
+        flip: true,
+        propagate: false,
+    };
+    let widened = |degrees: f64| {
+        let grown = 2.0 * 10.0 * pm_numerics::tan(degrees.to_radians());
+        [20.0 + grown, 15.0 + grown, 10.0]
+    };
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: drafted(1f64.to_radians()),
+            expressions: typed(FeatureParameter::Draft, "=a"),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].drivers, typed(FeatureParameter::Draft, "a"));
+    assert_eq!(built.features[2].spec, drafted(5f64.to_radians()));
+    assert_size(&views, widened(5.0));
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        json["features"][2]["drivers"],
+        serde_json::json!([{"number": "draft", "expression": "a"}])
+    );
+    let mut opened = Ui::new();
+    opened.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (read, views) = part(opened.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(read.features[2].drivers, built.features[2].drivers);
+    assert_size(&views, widened(5.0));
+
+    let (changed, views) = part(opened.send(table("10")));
+    assert!(changed.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_size(&views, widened(10.0));
+}
+
+#[test]
 fn the_values_and_places_of_the_controls_of_a_fillet_follow_the_table_and_a_value_it_cannot_build_with_fails_it() {
     // An edge of the lid of the driven block, from 0.5 at one end to 0.5 at the other, through a control inside it
     // whose radius follows `=h/10` and whose place follows `=w/h*25` (a share in percent): with h = 10 the radius 1 at

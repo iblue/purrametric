@@ -10,7 +10,7 @@ use pm_sketch::EntityGeometry;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::translator::tests::{NoBugs, assert_volumes};
+use crate::translator::tests::{NoBugs, assert_volumes, volumes};
 
 /// The old sketch `id` on the standard plane `plane`: the rectangle from (0, 0) to (20, 10), its lines `e1` to `e4`.
 fn rectangle(id: &str, plane: Value, located: Value) -> Value {
@@ -389,6 +389,311 @@ fn a_moved_face_of_no_distance_fails_as_it_failed_there_and_one_without_faces_is
     let mut features = block();
     features.push(json!({"id": "F3", "type": "moveFace", "faces": [], "distance": 2}));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+/// The located block of a feature that names the sides of the box, `F2.S.e1` to `F2.S.e4`, by their middles, each
+/// `inset` into the material, its bottom `F2.C0` and its top `F2.C1`.
+fn sides_located(inset: f64) -> Value {
+    let side = |at: [f64; 3], normal: [f64; 3]| json!([{"at": at, "normal": normal}]);
+    json!({"faces": {
+        "F2.S.e1": side([10.0, inset, 2.5], [0.0, -1.0, 0.0]),
+        "F2.S.e2": side([20.0 - inset, 5.0, 2.5], [1.0, 0.0, 0.0]),
+        "F2.S.e3": side([10.0, 10.0 - inset, 2.5], [0.0, 1.0, 0.0]),
+        "F2.S.e4": side([inset, 5.0, 2.5], [-1.0, 0.0, 0.0]),
+        "F2.C0": side([10.0, 5.0, 0.0], [0.0, 0.0, -1.0]),
+        "F2.C1": side([10.0, 5.0, 5.0], [0.0, 0.0, 1.0]),
+    }})
+}
+
+/// The old draft `id` of `faces` by `angle` degrees about the old plane `neutral`.
+fn old_draft(id: &str, neutral: Value, faces: &[&str], angle: Value, flip: bool, located: Value) -> Value {
+    json!({
+        "id": id, "type": "draft", "neutral": neutral, "faces": faces, "angle": angle, "flip": flip,
+        "located": located
+    })
+}
+
+/// The four sides of the box.
+const SIDES: [&str; 4] = ["F2.S.e1", "F2.S.e2", "F2.S.e3", "F2.S.e4"];
+
+/// The volume of the box 20 × 10 × 5 whose four sides lean by `angle` (rad) towards +Z from its bottom: narrowing
+/// upward for a positive angle, widening for a negative one.
+fn leaning_box(angle: f64) -> f64 {
+    let (a, b, h, t) = (20.0, 10.0, 5.0, pm_numerics::tan(angle));
+    a * b * h - (a + b) * h * h * t + 4.0 / 3.0 * h * h * h * t * t
+}
+
+/// The Drafts of a translation, in their order.
+fn drafts(translation: &Translation) -> Vec<&pm_features::DraftFeature> {
+    translation
+        .part
+        .features()
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Draft(draft) => Some(draft),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_old_draft_of_upright_sides_is_one_draft_by_its_angle_about_the_same_pull() {
+    let five = 5f64.to_radians();
+    // About the bottom face or the old front plane the pull is +Z: the box narrows upward. About the top face it is
+    // −Z, so the box narrows downward and has the same volume, and the other way with `flip`.
+    for (neutral, flip, volume) in [
+        (json!({"kind": "face", "id": "F2.C0"}), false, leaning_box(five)),
+        (json!({"kind": "std", "id": "front"}), false, leaning_box(five)),
+        (json!({"kind": "face", "id": "F2.C1"}), false, leaning_box(five)),
+        (json!({"kind": "face", "id": "F2.C1"}), true, leaning_box(-five)),
+    ] {
+        let mut features = block();
+        features.push(old_draft(
+            "F3",
+            neutral.clone(),
+            &SIDES,
+            json!(5),
+            flip,
+            sides_located(0.0),
+        ));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{neutral} {flip}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(
+            (
+                drafts[0].angle(),
+                drafts[0].flip(),
+                drafts[0].propagate(),
+                drafts[0].faces().len()
+            ),
+            (five, flip, false, 4)
+        );
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn an_old_draft_about_the_old_top_plane_keeps_its_pull_with_the_flip_reversed() {
+    // The old top plane has the normal +Y, the kernel's Front −Y: the pull stays +Y, and the sides across X narrow
+    // away from the plane y = 0.
+    let mut features = block();
+    let top = json!({"kind": "std", "id": "top"});
+    features.push(old_draft(
+        "F3",
+        top,
+        &["F2.S.e2", "F2.S.e4"],
+        json!(5),
+        false,
+        sides_located(0.0),
+    ));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(drafts(&translation)[0].flip());
+    assert_volumes(
+        &translation,
+        &[5.0 * (200.0 - 100.0 * pm_numerics::tan(5f64.to_radians()))],
+    );
+}
+
+#[test]
+fn an_old_angle_relative_to_a_leaning_face_becomes_the_absolute_angle_with_the_side_of_its_sign() {
+    // The sides of an extrude drafted 10° inward lean 10° towards the pull: a draft of 5° leaves them at 15°, one of
+    // −20° at −10°, which the kernel writes as 10° with the pull reversed.
+    let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+    for (old, angle, flip, volume) in [(5, 15.0, false, 15.0), (-20, 10.0, true, -10.0)] {
+        let mut features = block();
+        features[1]["draft"] = json!(10);
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        features.push(old_draft("F3", bottom, &SIDES, json!(old), false, sides_located(inset)));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{old}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        let draft = drafts[0];
+        assert!(
+            (draft.angle() - f64::to_radians(angle)).abs() < 1e-12,
+            "{}",
+            draft.angle()
+        );
+        assert_eq!((draft.flip(), draft.propagate(), draft.faces().len()), (flip, false, 4));
+        assert_volumes(&translation, &[leaning_box(f64::to_radians(volume))]);
+    }
+}
+
+#[test]
+fn faces_an_old_draft_leaves_at_different_angles_are_one_draft_per_angle_in_their_order() {
+    // The side e1 drafted 10°, then e1 and e2 by 5° more: e1 at 15°, e2 at 5°.
+    let mut features = block();
+    let bottom = json!({"kind": "face", "id": "F2.C0"});
+    features.push(old_draft(
+        "F3",
+        bottom.clone(),
+        &["F2.S.e1"],
+        json!(10),
+        false,
+        sides_located(0.0),
+    ));
+    let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+    let mut located = sides_located(0.0);
+    located["faces"]["F2.S.e1"] = sides_located(inset)["faces"]["F2.S.e1"].clone();
+    features.push(old_draft(
+        "F4",
+        bottom,
+        &["F2.S.e1", "F2.S.e2"],
+        json!(5),
+        false,
+        located,
+    ));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(kinds(&translation), ["Sketch", "Extrude", "Draft", "Draft", "Draft"]);
+    let drafts = drafts(&translation);
+    let angles: Vec<f64> = drafts[1..].iter().map(|d| d.angle().to_degrees()).collect();
+    assert!(
+        (angles[0] - 15.0).abs() < 1e-9 && (angles[1] - 5.0).abs() < 1e-9,
+        "{angles:?}"
+    );
+    let (t5, t15) = (
+        pm_numerics::tan(5f64.to_radians()),
+        pm_numerics::tan(15f64.to_radians()),
+    );
+    // The width 20 − z tan 5° times the depth 10 − z tan 15°, from z = 0 to 5.
+    let volume = 1000.0 - 125.0 * t5 - 250.0 * t15 + 125.0 / 3.0 * t5 * t15;
+    assert_volumes(&translation, &[volume]);
+}
+
+#[test]
+fn an_old_draft_of_upright_faces_keeps_its_propagation_and_builds_what_the_faces_listed_build() {
+    // The vertical edge between e1 and e2 rounded by 1; e1 drafted 3° along tangent reaches the round and e2, all
+    // upright.
+    let round = json!([{"at": [19.0 + std::f64::consts::FRAC_1_SQRT_2, 1.0 - std::f64::consts::FRAC_1_SQRT_2, 2.5]}]);
+    let drafted = |faces: &[&str], propagate: bool| {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "fillet", "radius": 1,
+            "edges": [{"faces": ["F2.S.e1", "F2.S.e2"], "at": [20, 0, 2.5]}]
+        }));
+        let mut located = sides_located(0.0);
+        located["faces"]["F3.R"] = round.clone();
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        let mut draft = old_draft("F4", bottom, faces, json!(3), false, located);
+        draft["propagate"] = json!(propagate);
+        features.push(draft);
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{faces:?}: {:?}", translation.result);
+        translation
+    };
+    let along = drafted(&["F2.S.e1"], true);
+    let draft = drafts(&along)[0];
+    assert_eq!((draft.propagate(), draft.faces().len()), (true, 1));
+    let listed = drafted(&["F2.S.e1", "F3.R", "F2.S.e2"], false);
+    assert_eq!(drafts(&listed)[0].faces().len(), 3);
+    assert_volumes(&along, &volumes(&listed));
+}
+
+#[test]
+fn an_old_draft_the_kernel_cannot_write_is_not_translated_and_a_refused_angle_fails_as_it_failed_there() {
+    let bottom = json!({"kind": "face", "id": "F2.C0"});
+    let with = |neutral: Option<&Value>, faces: &[&str], angle: Value| {
+        let mut features = block();
+        features[1]["draft"] = json!(10);
+        let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+        let mut draft = old_draft("F3", bottom.clone(), faces, angle, false, sides_located(inset));
+        match neutral {
+            Some(neutral) => draft["neutral"] = neutral.clone(),
+            None => draft["neutral"] = Value::Null,
+        }
+        features.push(draft);
+        translate(features)
+    };
+    assert!(matches!(with(None, &SIDES, json!(5)), Err(TranslationError::Query(_))));
+    assert!(matches!(
+        with(Some(&bottom), &[], json!(5)),
+        Err(TranslationError::Query(_))
+    ));
+    assert!(matches!(
+        with(Some(&bottom), &SIDES, json!("a + 2")),
+        Err(TranslationError::Unsupported(_))
+    ));
+    // −10° on sides that lean 10° makes them upright, which no Draft gives.
+    assert!(matches!(
+        with(Some(&bottom), &SIDES, json!(-10)),
+        Err(TranslationError::Unsupported(_))
+    ));
+    let refused = with(Some(&bottom), &SIDES, json!(0)).expect("translated");
+    assert!(
+        matches!(
+            &refused.result,
+            Err(failure) if matches!(
+                failure.error,
+                pm_features::FeatureError::Parameter(pm_features::ParameterError::DraftAngleOutOfRange { .. })
+            )
+        ),
+        "{:?}",
+        refused.result
+    );
+}
+
+#[test]
+fn the_angle_of_an_old_draft_follows_its_expression_where_the_faces_stand_upright_and_is_unsupported_where_they_lean() {
+    let five = 5f64.to_radians();
+    let drafted = |lean: i32, angle: &str| {
+        let mut features = block();
+        features[1]["draft"] = json!(lean);
+        let inset = 2.5 * pm_numerics::tan(f64::from(lean).to_radians());
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        features.push(old_draft(
+            "F3",
+            bottom,
+            &SIDES,
+            json!(angle),
+            false,
+            sides_located(inset),
+        ));
+        translate_with(json!([{"name": "a", "expr": "5"}]), features)
+    };
+    // Upright sides: the Draft takes the old angle, negated with the pull reversed where it is negative.
+    for (angle, flip, driver, volume) in [
+        ("=a", false, "a", leaning_box(five)),
+        ("=-a", true, "-(-a)", leaning_box(-five)),
+    ] {
+        let translation = drafted(0, angle).expect("translated");
+        assert!(translation.result.is_ok(), "{angle}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        assert!((drafts[0].angle() - five).abs() < 1e-12, "{}", drafts[0].angle());
+        assert_eq!(drafts[0].flip(), flip);
+        assert_eq!(
+            drivers(&translation, 2),
+            [(FeatureParameter::Draft, driver.to_string())]
+        );
+        assert_volumes(&translation, &[volume]);
+    }
+    // Sides that lean 10° are drafted to 15°: the old angle plus a measured lean, which no expression of it gives.
+    assert!(matches!(drafted(10, "=a"), Err(TranslationError::Unsupported(_))));
+    // An expression that names no variable leaves its value only, which is translated as a number is.
+    let translation = drafted(10, "=5").expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(drivers(&translation, 2).is_empty());
+    assert!((drafts(&translation)[0].angle() - 15f64.to_radians()).abs() < 1e-12);
+}
+
+#[test]
+fn a_drafted_angle_is_written_reduced_by_half_turns_with_the_pull_reversed_for_a_negative_one() {
+    let degrees = |angle: f64| angle.to_radians();
+    let written = |gamma: f64| solids::drafted_angle(degrees(gamma), 10.0).map(|(a, r)| (a.to_degrees(), r));
+    let near = |got: Option<(f64, bool)>, angle: f64, reversed: bool| {
+        got.is_some_and(|(a, r)| (a - angle).abs() < 1e-9 && r == reversed)
+    };
+    assert!(near(written(30.0), 30.0, false));
+    assert!(near(written(-30.0), 30.0, true));
+    // Beyond a right angle the line of the face is that of the angle less a half turn.
+    assert!(near(written(100.0), 80.0, true));
+    assert!(near(written(-100.0), 80.0, false));
+    for gamma in [0.0, 90.0, -90.0, 1e-9, 90.0 - 1e-9] {
+        assert_eq!(written(gamma), None, "{gamma}");
+    }
 }
 
 #[test]

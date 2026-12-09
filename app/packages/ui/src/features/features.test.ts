@@ -32,7 +32,7 @@ import {
   withExtrudeResult,
   withStartKind,
 } from './extrude-feature';
-import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
+import { nameListField, optionalNameField, type PickedObject, selectedSolidFaces, type SpecOf } from './feature-module';
 import { MIN_LOFT_SECTIONS, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
@@ -42,6 +42,8 @@ import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
+import { newDraft } from './draft-feature';
+import { DEFAULT_DRAFT_ANGLE } from './extrude-feature';
 import {
   commonContinuity,
   continuityTags,
@@ -1274,7 +1276,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
-      [['fillet', 'chamfer', 'hollow', 'moveFace']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -2266,6 +2268,69 @@ describe('the move face feature', () => {
 
   it('has one number, its distance, which its field enters', () => {
     expect(SPEC_NUMBERS(moved)).toEqual([{ type: 'distance' }]);
+  });
+});
+
+describe('the draft feature', () => {
+  // 1 and 2 are faces of the solid 9, 1 planar, 3 the face of the surface body 11.
+  const drafted = {
+    type: 'draft' as const,
+    neutral: { type: 'on' as const, reference: 1 },
+    faces: [2],
+    angle: DEFAULT_DRAFT_ANGLE,
+    flip: false,
+    propagate: false,
+  };
+
+  it('drafts the selected faces of solids by the default angle about the default plane', () => {
+    expect(newDraft(stateWithFaces([2, 3, 7], true))).toEqual({ ...drafted, neutral: DEFAULT_PLANE_CHOICE });
+  });
+
+  it('is complete with a face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.draft.complete(drafted)).toBe(true);
+    expect(FEATURES.draft.previewable(drafted)).toBe(true);
+    expect(FEATURES.draft.complete({ ...drafted, faces: [] })).toBe(false);
+    expect(FEATURES.draft.previewable({ ...drafted, faces: [] })).toBe(false);
+    expect(FEATURES.draft.defaultPreview(drafted)).toBe('ghost');
+    expect(FEATURES.draft.tabs).toEqual(['features']);
+    expect(FEATURES.draft.group).toBe('modify');
+  });
+
+  it('has its angle as its one number', () => {
+    expect(FEATURES.draft.numbers(drafted)).toEqual([{ type: 'draft' }]);
+  });
+
+  it('takes a neutral plane first, which falls back to the default plane, and then faces of solids only', () => {
+    const state = stateWithFaces([], true);
+    const [neutral, faces] = FEATURES.draft.fields(drafted);
+    expect([neutral?.id, faces?.id]).toEqual(['neutral', 'faces']);
+    expect(neutral?.hint).toBe('draft.neutralHint');
+    const onBase = neutral?.pick(drafted, { kind: 'basePlane', plane: 'Right' }, state);
+    expect(onBase).toEqual({ ...drafted, neutral: { type: 'base', plane: 'Right' } });
+    expect(fieldBasePlanes(onBase ?? drafted)).toEqual(['Right']);
+    expect(neutral?.remove(drafted, { kind: 'name', name: 1 })).toEqual({ ...drafted, neutral: DEFAULT_PLANE_CHOICE });
+    expect(faces?.pick(drafted, { kind: 'face', name: 1 }, state)).toEqual({ ...drafted, faces: [2, 1] });
+    expect(faces?.pick(drafted, { kind: 'face', name: 2 }, state)).toEqual({ ...drafted, faces: [] });
+    expect(faces?.pick(drafted, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(faces?.pick(drafted, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields', () => {
+    expect(SPEC_NAMES.names(drafted)).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed(drafted, (name) => name + 100)).toEqual({
+      ...drafted,
+      neutral: { type: 'on', reference: 101 },
+      faces: [102],
+    });
+    expect(SPEC_NAMES.names({ ...drafted, neutral: DEFAULT_PLANE_CHOICE })).toEqual([2]);
+  });
+});
+
+describe('the selected faces of solids', () => {
+  it('are the selected faces of solids in the order of the selection, without faces of sheets and other objects', () => {
+    // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 7 no face.
+    expect(selectedSolidFaces(stateWithFaces([2, 3, 7, 1], true))).toEqual([2, 1]);
+    expect(selectedSolidFaces(stateWithFaces([], true))).toEqual([]);
   });
 });
 

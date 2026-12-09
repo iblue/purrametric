@@ -349,6 +349,22 @@ pub enum FeatureSpec {
         /// Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
         flip: bool,
     },
+    /// Faces of solids tilted to a draft angle against a pull direction, about the curve in which they cross a
+    /// neutral plane, so that the part narrows along the pull; the faces around them grow or are cut back to meet
+    /// them. Every face keeps its name, every solid its name.
+    Draft {
+        /// The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
+        /// for a face (away from the material of the face).
+        neutral: PlaneChoice,
+        /// The faces to draft, of solids; at least one.
+        faces: Vec<NameId>,
+        /// The draft angle, in rad; in (0, π/2).
+        angle: f64,
+        /// Whether the pull runs the other way.
+        flip: bool,
+        /// Whether the faces joined to those chosen along smooth edges are drafted as well.
+        propagate: bool,
+    },
     /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
     /// named after the entities lying on them.
     SplitLine {
@@ -2123,7 +2139,8 @@ pub enum FeatureParameter {
     },
     /// The distance of the start plane of an extrusion from its sketch.
     StartOffset,
-    /// The angle of the draft of the one side of an extrusion, of its first, or of both halves of a symmetric one.
+    /// The angle of a draft: of the faces of a draft feature; of the one side of an extrusion, of its first, or of
+    /// both halves of a symmetric one.
     Draft,
     /// The angle of the draft of the second of two sides of an extrusion.
     SecondDraft,
