@@ -1,5 +1,5 @@
 //! B-splines of a file that the kernel holds only as pieces: the kernel holds a NURBS as C2 at least, so a knot whose
-//! multiplicity is too high and that cannot go (a jump of curvature or a kink, see [`allowed_multiplicity`]) cuts the
+//! multiplicity is too high and that cannot go (a jump of curvature or a kink, see [`pm_geometry::allowed_multiplicity`]) cuts the
 //! spline there, in every direction it has one. A curve becomes a chain of pieces, and an edge on it one edge per piece
 //! it runs through, with a vertex at each kink inside it. A surface becomes a grid of patches, and a face on it one face
 //! per patch it covers: the edges of its bounds get vertices where they cross a kink, and edges along the kinks join
@@ -22,7 +22,8 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, KnotVector, Line, NurbsCurve, NurbsSurface, ParameterAxis, Surface, SurfaceEval, clamp_ends,
+    Curve, CurveEval, HomogeneousNet, KnotVector, Line, NurbsCurve, NurbsSurface, ParameterAxis, SplineCut, Surface,
+    SurfaceEval, inner_kinks, over_range,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
@@ -31,7 +32,7 @@ use pm_numerics::{
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySpec};
 use pm_topology::{Direction, Facing};
 
-use crate::step::{HomogeneousNet, StepError, same_knot, same_weight, transposed};
+use crate::step::{StepError, transposed};
 
 /// How many samples of an edge per strip of a surface look for its crossings of the kinks. Eight, so that an edge
 /// running across a strip once shows the sign change of its side at every kink, and an edge that wanders back and
@@ -41,162 +42,6 @@ const SAMPLES_PER_STRIP: usize = 8;
 /// How many halvings refine a crossing of a kink at most: enough to go from the sample interval to the parameter
 /// resolution of a double.
 const CROSSING_HALVINGS: usize = 64;
-
-/// The largest multiplicity the kernel allows an inner knot of a spline of `degree`, at least C2.
-pub(crate) fn allowed_multiplicity(degree: usize) -> usize {
-    degree.saturating_sub(2)
-}
-
-/// The distinct knots strictly inside the range k_p … k_n of a direction of degree p with n control points whose
-/// multiplicity exceeds [`allowed_multiplicity`], rising: where the spline is cut. Empty if the knots do not fit n.
-///
-/// # Cost
-/// O(knots²) for the multiplicities, without an allocation where there is no such knot.
-pub(crate) fn inner_kinks(degree: usize, knots: &[f64], n: usize) -> Vec<f64> {
-    if n <= degree || knots.len() != n + degree + 1 {
-        return Vec::new();
-    }
-    let (start, end) = (knots[degree], knots[n]);
-    let allowed = allowed_multiplicity(degree);
-    let mut kinks: Vec<f64> = Vec::new();
-    for (i, &k) in knots.iter().enumerate().take(n).skip(degree + 1) {
-        let fresh = !same_knot(knots[i - 1], k);
-        let inside = !same_knot(k, start) && !same_knot(k, end);
-        if fresh && inside && multiplicity(knots, k) > allowed {
-            kinks.push(k);
-        }
-    }
-    kinks
-}
-
-/// How often `value` occurs among `knots`.
-fn multiplicity(knots: &[f64], value: f64) -> usize {
-    knots.iter().filter(|&&k| same_knot(k, value)).count()
-}
-
-/// The spline of `degree` with `knots` and the homogeneous `lines` along one direction over its range k_p … k_n,
-/// clamped there ([`clamp_ends`]), and whether it is a ring: the file calls the direction closed, and every line ends
-/// where it starts, with the same weight. Empty for knots that do not fit the lines.
-///
-/// # Cost
-/// O(lines · n) for the copy, at most 2 · `degree` insertions.
-fn over_range(
-    degree: usize,
-    closed: bool,
-    knots: &[f64],
-    mut lines: HomogeneousNet,
-) -> Option<(Vec<f64>, HomogeneousNet, bool)> {
-    let n = lines.first().map_or(0, Vec::len);
-    if n <= degree || knots.len() != n + degree + 1 {
-        return None;
-    }
-    let mut knots = knots.to_vec();
-    let (start, end) = (knots[degree], knots[n]);
-    clamp_ends(degree, &mut knots, &mut lines, start, end);
-    let point = |(q, w): (Vec3, f64)| q * (1.0 / w);
-    let ring = closed
-        && lines.iter().all(|line| {
-            let (a, b) = (line[0], line[line.len() - 1]);
-            point(a).coincides(point(b), LINEAR_RESOLUTION) && same_weight(a.1, b.1)
-        });
-    Some((knots, lines, ring))
-}
-
-/// One direction of a spline of a file cut into pieces at its kinks ([`inner_kinks`]), over its range k_p … k_n. A ring
-/// (the unclamped closed form of STEP, or a clamped direction the file calls closed, whose ends meet) is also cut at its
-/// seam, the start of its range: its last piece ends where its first begins.
-///
-/// Invariant: `starts` rises and is not empty, its first value is the start of the range of `knots`, `end` its end;
-/// `knots` are clamped at both. Established by [`Cut::new`] and [`Cut::whole`].
-#[derive(Clone, Debug)]
-pub(crate) struct Cut {
-    /// The degree.
-    degree: usize,
-    /// The knots, clamped at the ends of the range.
-    knots: Vec<f64>,
-    /// The lines of homogeneous control points along the direction.
-    lines: HomogeneousNet,
-    /// Where the pieces begin.
-    starts: Vec<f64>,
-    /// Where the last piece ends.
-    end: f64,
-    /// Whether the pieces close into a ring.
-    ring: bool,
-}
-
-/// A piece of a [`Cut`]: the spline over its range, clamped there.
-struct Piece {
-    /// The range of the parameter.
-    range: (f64, f64),
-    /// The knots, both ends of multiplicity degree + 1.
-    knots: Vec<f64>,
-    /// The lines of homogeneous control points.
-    lines: HomogeneousNet,
-}
-
-impl Cut {
-    /// The direction of `degree` with `knots` and the homogeneous `lines` along it cut at its kinks, `closed` as the
-    /// file calls it. Empty for a direction without a kink inside its range, which needs no cut, and for knots that do
-    /// not fit the lines, which the reader reports.
-    ///
-    /// # Cost
-    /// O(knots²) to find the kinks, O(lines · n) to clamp the data at the ends of the range.
-    pub(crate) fn new(degree: usize, closed: bool, knots: &[f64], lines: HomogeneousNet) -> Option<Cut> {
-        let kinks = inner_kinks(degree, knots, lines.first().map_or(0, Vec::len));
-        if kinks.is_empty() {
-            return None;
-        }
-        let (knots, lines, ring) = over_range(degree, closed, knots, lines)?;
-        Some(Cut {
-            degree,
-            starts: std::iter::once(knots[0]).chain(kinks).collect(),
-            end: knots[knots.len() - 1],
-            knots,
-            lines,
-            ring,
-        })
-    }
-
-    /// A direction without kinks as one piece over its range, open.
-    ///
-    /// # Errors
-    /// [`StepError::Malformed`] for knots that do not fit the lines.
-    fn whole(number: u64, degree: usize, knots: &[f64], lines: HomogeneousNet) -> Result<Cut, StepError> {
-        let (knots, lines, _) = over_range(degree, false, knots, lines)
-            .ok_or(StepError::Malformed(number, "n + p + 1 knots for n control points"))?;
-        Ok(Cut {
-            degree,
-            starts: vec![knots[0]],
-            end: knots[knots.len() - 1],
-            knots,
-            lines,
-            ring: false,
-        })
-    }
-
-    /// The ranges of the pieces, in their order.
-    fn ranges(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
-        (0..self.starts.len()).map(|j| (self.starts[j], self.starts.get(j + 1).copied().unwrap_or(self.end)))
-    }
-
-    /// The pieces, in their order.
-    ///
-    /// # Cost
-    /// O(lines · n) per piece: a copy of the data and at most 2 · degree insertions.
-    fn pieces(&self) -> Vec<Piece> {
-        self.ranges()
-            .map(|(a, b)| {
-                let (mut knots, mut lines) = (self.knots.clone(), self.lines.clone());
-                clamp_ends(self.degree, &mut knots, &mut lines, a, b);
-                Piece {
-                    range: (a, b),
-                    knots,
-                    lines,
-                }
-            })
-            .collect()
-    }
-}
 
 /// The curve of a line of homogeneous control points with `knots`.
 ///
@@ -249,14 +94,14 @@ impl KinkedCurve {
     /// [`StepError::Nurbs`] for a piece that breaks the rules of the kernel.
     ///
     /// # Cost
-    /// As [`Cut`] per piece, and a NURBS per piece.
-    pub(crate) fn of(number: u64, cut: &Cut, rational: bool) -> Result<SplineCurve, StepError> {
+    /// As [`SplineCut`] per piece, and a NURBS per piece.
+    pub(crate) fn of(number: u64, cut: &SplineCut, rational: bool) -> Result<SplineCurve, StepError> {
         let mut pieces = cut
             .pieces()
             .into_iter()
             .map(|piece| {
                 Ok((
-                    line_curve(number, cut.degree, piece.knots, &piece.lines[0], rational)?,
+                    line_curve(number, cut.degree(), piece.knots, &piece.lines[0], rational)?,
                     piece.range,
                 ))
             })
@@ -264,7 +109,10 @@ impl KinkedCurve {
         if pieces.len() == 1 {
             return Ok(SplineCurve::Whole(pieces.remove(0).0));
         }
-        Ok(SplineCurve::Kinked(KinkedCurve { pieces, ring: cut.ring }))
+        Ok(SplineCurve::Kinked(KinkedCurve {
+            pieces,
+            ring: cut.is_ring(),
+        }))
     }
 
     /// The start of the first piece and the end of the last one.
@@ -593,20 +441,20 @@ impl SplineNet<'_> {
             .collect();
         let cut = |axis: ParameterAxis| {
             let (degree, knots, closed) = self.direction(axis);
-            Cut::new(degree, closed, knots, lines_along(&net, axis))
+            SplineCut::new(degree, closed, knots, lines_along(&net, axis))
         };
         let ring = |axis: ParameterAxis| {
             let (degree, knots, closed) = self.direction(axis);
             over_range(degree, closed, knots, lines_along(&net, axis)).is_some_and(|(_, _, ring)| ring)
         };
         let (first, first_cut, both) = match (cut(ParameterAxis::U), cut(ParameterAxis::V)) {
-            (Some(u), Some(v)) if u.ring && v.ring => {
+            (Some(u), Some(v)) if u.is_ring() && v.is_ring() => {
                 return Err(StepError::Unsupported(
                     number,
                     "a B-spline surface with kinks in two closed directions".to_string(),
                 ));
             }
-            (Some(_), Some(v)) if v.ring => (ParameterAxis::V, v, true),
+            (Some(_), Some(v)) if v.is_ring() => (ParameterAxis::V, v, true),
             (Some(u), Some(_)) => (ParameterAxis::U, u, true),
             (Some(u), None) => (ParameterAxis::U, u, false),
             (None, Some(v)) => (ParameterAxis::V, v, false),
@@ -621,8 +469,8 @@ impl SplineNet<'_> {
         }
         let degrees = (self.u_degree, self.v_degree);
         let (second_degree, second_knots, second_closed) = self.direction(second);
-        let mut strips = Vec::with_capacity(first_cut.starts.len());
-        let mut rims: Vec<Vec<KinkPiece>> = Vec::with_capacity(first_cut.starts.len());
+        let mut strips = Vec::with_capacity(first_cut.starts().len());
+        let mut rims: Vec<Vec<KinkPiece>> = Vec::with_capacity(first_cut.starts().len());
         for block in first_cut.pieces() {
             // The lines of the block along the second axis: the net of the block, its rows along v.
             let lines = match first {
@@ -630,12 +478,13 @@ impl SplineNet<'_> {
                 ParameterAxis::V => block.lines.clone(),
             };
             let along_second = lines_along(&lines, second);
-            let second_cut = match Cut::new(second_degree, second_closed, second_knots, along_second.clone()) {
+            let second_cut = match SplineCut::new(second_degree, second_closed, second_knots, along_second.clone()) {
                 Some(cut) => cut,
-                None => Cut::whole(number, second_degree, second_knots, along_second)?,
+                None => SplineCut::whole(second_degree, second_knots, along_second)
+                    .ok_or(StepError::Malformed(number, "n + p + 1 knots for n control points"))?,
             };
-            let mut cells = Vec::with_capacity(second_cut.starts.len());
-            let mut lower_rim = Vec::with_capacity(second_cut.starts.len());
+            let mut cells = Vec::with_capacity(second_cut.starts().len());
+            let mut lower_rim = Vec::with_capacity(second_cut.starts().len());
             for piece in second_cut.pieces() {
                 let (first_range, second_range) = (block.range, piece.range);
                 let range = Box2::from_points([
@@ -667,9 +516,9 @@ impl SplineNet<'_> {
             strips.push(Strip { cells, range, further });
             rims.push(lower_rim);
         }
-        let closed = first_cut.ring;
+        let closed = first_cut.is_ring();
         let kinks: Vec<Kink> = first_cut
-            .starts
+            .starts()
             .iter()
             .zip(rims)
             .skip(if closed { 0 } else { 1 })
@@ -1975,8 +1824,8 @@ mod tests {
     fn a_curve_is_cut_at_its_kinks_and_not_at_simple_knots() {
         let points: Vec<Vec3> = (0..6).map(across_x).collect();
         let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
-        let cut = Cut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
-        assert!(!cut.ring);
+        let cut = SplineCut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
+        assert!(!cut.is_ring());
         let pieces = cut.pieces();
         assert_eq!(
             pieces.iter().map(|p| p.range).collect::<Vec<_>>(),
@@ -1988,7 +1837,7 @@ mod tests {
         assert!(pieces[0].lines[0][3].0.coincides(joint, 1e-12));
         assert!(pieces[1].lines[0][0].0.coincides(joint, 1e-12));
         let simple = [0.0, 0.0, 0.0, 0.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0];
-        assert!(Cut::new(3, false, &simple, line_of(&points)).is_none());
+        assert!(SplineCut::new(3, false, &simple, line_of(&points)).is_none());
     }
 
     #[test]
@@ -2003,12 +1852,12 @@ mod tests {
             .collect();
         let (mults, values) = clamped_double_knots(spans);
         let clamped_knots = expand(&mults, &values);
-        let clamped = Cut::new(3, true, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
+        let clamped = SplineCut::new(3, true, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
         let (mults, values) = double_knots(spans);
         let unclamped_knots = expand(&mults, &values);
-        let unclamped = Cut::new(3, true, &unclamped_knots, line_of(&hermite_ring(spans, r, 0.0)));
+        let unclamped = SplineCut::new(3, true, &unclamped_knots, line_of(&hermite_ring(spans, r, 0.0)));
         for cut in [clamped.expect("kinks"), unclamped.expect("kinks")] {
-            assert!(cut.ring);
+            assert!(cut.is_ring());
             let pieces = cut.pieces();
             assert_eq!(pieces.len(), spans);
             for (j, piece) in pieces.iter().enumerate() {
@@ -2018,8 +1867,8 @@ mod tests {
             }
         }
         // Called open, the clamped form is the open spline from the joint at 0 around to it.
-        let open = Cut::new(3, false, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
-        assert!(!open.expect("kinks").ring);
+        let open = SplineCut::new(3, false, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
+        assert!(!open.expect("kinks").is_ring());
     }
 
     #[test]
@@ -2046,8 +1895,8 @@ mod tests {
         for u in [7.5, 7.5, 9.5, 9.5] {
             pm_geometry::insert_knot(3, &mut knots, &mut lines, u);
         }
-        let cut = Cut::new(3, true, &knots, lines).expect("kinks at 7.5 and 9.5");
-        assert!(cut.ring);
+        let cut = SplineCut::new(3, true, &knots, lines).expect("kinks at 7.5 and 9.5");
+        assert!(cut.is_ring());
         let pieces = cut.pieces();
         let ranges = [(3.0, 7.5), (7.5, 9.5), (9.5, 15.0)];
         assert_eq!(pieces.iter().map(|p| p.range).collect::<Vec<_>>(), ranges);
@@ -2065,7 +1914,7 @@ mod tests {
     fn an_edge_on_a_curve_with_a_kink_is_one_edge_per_piece_it_runs_through() {
         let points: Vec<Vec3> = (0..6).map(across_x).collect();
         let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
-        let cut = Cut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
+        let cut = SplineCut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
         let SplineCurve::Kinked(curve) = KinkedCurve::of(1, &cut, false).expect("pieces") else {
             panic!("two pieces");
         };

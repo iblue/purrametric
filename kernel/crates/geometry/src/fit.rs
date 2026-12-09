@@ -20,6 +20,12 @@
 //!
 //! A surface gets the tensor product of the same fit ([`NurbsSurface::fit`]): bicubic, with simple knots in both
 //! directions, refined until it meets [`FIT_ACCURACY`] on the grid of its places of measurement.
+//!
+//! The same least squares fit B-spline data of a fixed layout once, without refinement
+//! ([`SplineData::least_squares`]): any degree, knots of a multiplicity up to the degree, control points free, held, or
+//! on a line from another one at an unknown length (a held tangent). Such a length couples the coordinates, and the
+//! normal equations are then solved for all of them at once, still within their band as the unknowns are ordered along
+//! the curve. The rebuild of a curve by the user builds on it.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -34,6 +40,7 @@ use pm_trace::{Module, Span, Trace};
 use crate::knots::{Basis, KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
+use crate::spline_data::SplineData;
 
 /// The degree of every fit by least squares the kernel builds itself, e.g. the curves in parameter planes. Cubic is the
 /// lowest degree with continuous curvature (C2) and cheap to evaluate. The cross sections of a blend surface are not
@@ -102,10 +109,13 @@ impl FitPoint for Vec3 {
     }
 }
 
-/// A control point as an affine combination of the free control points: Σ coefficient · free[index] + constant.
+/// A control point as an affine combination of the free control points and of unknown lengths along given directions:
+/// Σ coefficient · free[index] + Σ length[index] · direction + constant. A length couples the coordinates of the
+/// point: the least squares then solve them together ([`Design`]).
 #[derive(Clone, Debug)]
 struct Affine<P> {
     terms: Vec<(usize, f64)>,
+    lengths: Vec<(usize, P)>,
     constant: P,
 }
 
@@ -114,6 +124,7 @@ impl<P: FitPoint> Affine<P> {
     fn free(index: usize) -> Affine<P> {
         Affine {
             terms: vec![(index, 1.0)],
+            lengths: Vec::new(),
             constant: P::ZERO,
         }
     }
@@ -122,6 +133,7 @@ impl<P: FitPoint> Affine<P> {
     fn held(point: P) -> Affine<P> {
         Affine {
             terms: Vec::new(),
+            lengths: Vec::new(),
             constant: point,
         }
     }
@@ -130,13 +142,26 @@ impl<P: FitPoint> Affine<P> {
     fn shifted(&self, d: P) -> Affine<P> {
         Affine {
             terms: self.terms.clone(),
+            lengths: self.lengths.clone(),
             constant: self.constant + d,
         }
     }
 
-    /// The value for the free control points `free`.
-    fn value(&self, free: &[P]) -> P {
-        self.terms.iter().fold(self.constant, |sum, &(i, c)| sum + free[i] * c)
+    /// self moved by the unknown length of index `length` along `direction`.
+    fn along(&self, length: usize, direction: P) -> Affine<P> {
+        let mut lengths = self.lengths.clone();
+        lengths.push((length, direction));
+        Affine {
+            terms: self.terms.clone(),
+            lengths,
+            constant: self.constant,
+        }
+    }
+
+    /// The value for the free control points `free` and the unknown lengths `lengths`.
+    fn value(&self, free: &[P], lengths: &[f64]) -> P {
+        let points = self.terms.iter().fold(self.constant, |sum, &(i, c)| sum + free[i] * c);
+        self.lengths.iter().fold(points, |sum, &(l, d)| sum + d * lengths[l])
     }
 }
 
@@ -296,93 +321,127 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// every row of its samples along u with one design and every column of control points along v with another. The
 /// control point of index i is `points[i + offset]`.
 ///
+/// The unknowns are the free points and the unknown lengths of the control points ([`Affine`]). Without lengths every
+/// coordinate has the same rows, and the least squares are solved per coordinate with one decomposition: a row per
+/// sample. A length along a direction couples the coordinates; then every coordinate of every free point and every
+/// length is an unknown of its own, ordered as they first occur along the control points, so that the coupling stays
+/// near the diagonal: a row per sample and coordinate. The per coordinate case is the coupled one without lengths,
+/// whose normal equations are block diagonal by coordinate.
+///
 /// The normal equations are built within their envelope ([`SymmetricEnvelope`]): a row of the collocation matrix
-/// couples only the free points of the degree + 1 control points of its span, so row i of AᵀA reaches left only to
-/// the first free point that shares a sample with point i; on a closed curve the last points also reach the first
-/// ones, which the envelope holds as well. The rows are collected once, the envelope found from them, then summed.
+/// couples only the unknowns of the degree + 1 control points of its span, so row i of AᵀA reaches left only to the
+/// first unknown that shares a sample with unknown i; on a closed curve the last points also reach the first ones,
+/// which the envelope holds as well. The rows are collected once, the envelope found from them, then summed.
 ///
 /// Every exact point has the same weight, so every span the same total weight whatever its length: where a round
 /// halves spans, their points count twice per length in the next, and the refinement carries the fit where it is
 /// hard. A halved span takes weight from its neighbour, whose error rises a little.
 ///
-/// Invariant: `bases` and `ends` hold one entry per sample; the entries of the row of sample s are
-/// `entries[ends[s − 1]..ends[s]]` (from 0 for the first), the free points it weighs with their coefficients; `cholesky`
-/// decomposes the normal equations of those rows, and is empty only where no point is free. Established by
-/// [`Design::new`].
+/// Invariant: `firsts` holds one entry per sample and `values` degree + 1 per sample; `ends` one entry per row (per
+/// sample, or per sample and coordinate where coupled); the entries of row r are `entries[ends[r − 1]..ends[r]]` (from
+/// 0 for the first), the unknowns it weighs with their coefficients; `point_unknowns` and `length_unknowns` give the
+/// first unknown of every free point and the unknown of every length; `cholesky` decomposes the normal equations of
+/// those rows, and is empty only where nothing is unknown. Established by [`Design::new`].
 struct Design<'l, P> {
-    /// The control points as affine combinations of the free ones.
+    /// The control points as affine combinations of the free ones and the lengths.
     points: &'l [Affine<P>],
     /// The offset of the index of the first control point in `points`.
     offset: isize,
-    /// The number of free control points.
-    free: usize,
-    /// Per sample the index of its first basis function and the values of the degree + 1 that do not vanish.
-    bases: Vec<(isize, [f64; FIT_DEGREE + 1])>,
-    /// The rows of the collocation matrix in the free points, one after the other.
+    /// The degree of the spline.
+    degree: usize,
+    /// Whether the coordinates are solved together: some control point has an unknown length.
+    coupled: bool,
+    /// The number of unknowns of the normal equations.
+    unknowns: usize,
+    /// Per free point its unknown, the first of its coordinates where coupled.
+    point_unknowns: Vec<usize>,
+    /// Per length its unknown.
+    length_unknowns: Vec<usize>,
+    /// Per sample the index of its first basis function.
+    firsts: Vec<isize>,
+    /// Per sample the values of the degree + 1 basis functions that do not vanish, one sample after the other.
+    values: Vec<f64>,
+    /// The rows of the collocation matrix in the unknowns, one after the other.
     entries: Vec<(usize, f64)>,
-    /// Per sample the end of its row in `entries`.
+    /// Per row the end of its entries in `entries`.
     ends: Vec<usize>,
-    /// The decomposition of the normal equations; none without a free point.
+    /// The decomposition of the normal equations; none without an unknown.
     cholesky: Option<Cholesky>,
 }
 
 impl<'l, P: FitPoint> Design<'l, P> {
-    /// The least squares of the free points of `points` over `knots` at the parameters `ts` of the samples.
+    /// The least squares of the free points and the unknown lengths of `points` over knots of `degree` whose basis at
+    /// a parameter `basis` gives, at the parameters `ts` of the samples. `unknowns` are the offset of the index of the
+    /// first control point in `points`, the number of free points and the number of lengths.
     ///
     /// # Preconditions
-    /// `knots` have the degree [`FIT_DEGREE`] and hold every parameter of `ts` in their range; `points` hold the
-    /// control points of `knots` from index −`offset` on as a fit lays them.
+    /// `basis` gives the basis of the knots of `degree` at every parameter of `ts`, of order 0 at least; `points` hold
+    /// the control points of the knots from index −offset on as a fit lays them, with every free point and every
+    /// length below their numbers.
     ///
     /// # Errors
     /// [`SolveError::Singular`] if the normal equations are singular.
     ///
     /// # Cost
-    /// O(samples · (degree + 1)²) for the rows and the sums, the decomposition within the envelope, O(n · (degree +
-    /// 1)²) for n free points of an open fit; allocations of the rows and the envelope, none per sample.
+    /// O(samples · (degree + 1)²) for the rows and the sums (times the coordinates squared where coupled), the
+    /// decomposition within the envelope, O(n · (degree + 1)²) for n free points of an open fit; allocations of the
+    /// rows and the envelope, none per sample.
     fn new(
-        knots: &KnotVector,
+        degree: usize,
+        basis: impl Fn(f64) -> Basis,
         points: &'l [Affine<P>],
-        offset: isize,
-        free: usize,
+        (offset, free, lengths): (isize, usize, usize),
         ts: &[f64],
     ) -> Result<Design<'l, P>, SolveError> {
-        assert_eq!(
-            knots.degree(),
-            FIT_DEGREE,
-            "a fit lays its points on knots of its degree"
-        );
+        let coupled = lengths > 0;
+        let (point_unknowns, length_unknowns, unknowns) = if coupled {
+            unknowns_along(points, free, lengths)
+        } else {
+            ((0..free).collect(), Vec::new(), free)
+        };
+        let rows_per_sample = if coupled { P::COORDINATES } else { 1 };
         let mut design = Design {
             points,
             offset,
-            free,
-            bases: Vec::with_capacity(ts.len()),
-            entries: Vec::with_capacity(ts.len() * (FIT_DEGREE + 1)),
-            ends: Vec::with_capacity(ts.len()),
+            degree,
+            coupled,
+            unknowns,
+            point_unknowns,
+            length_unknowns,
+            firsts: Vec::with_capacity(ts.len()),
+            values: Vec::with_capacity(ts.len() * (degree + 1)),
+            entries: Vec::with_capacity(ts.len() * rows_per_sample * (degree + 1)),
+            ends: Vec::with_capacity(ts.len() * rows_per_sample),
             cholesky: None,
         };
-        if free == 0 {
+        if unknowns == 0 {
             return Ok(design);
         }
-        let mut first: Vec<usize> = (0..free).collect();
+        let mut first: Vec<usize> = (0..unknowns).collect();
         for &t in ts {
-            let basis = knots.basis(t, 0);
-            let values: [f64; FIT_DEGREE + 1] = std::array::from_fn(|r| basis.at(0, r));
-            let begin = design.entries.len();
-            for (r, &n) in values.iter().enumerate() {
-                for &(i, c) in &design.point(basis.first(), r).terms {
-                    match design.entries[begin..].iter_mut().find(|(j, _)| *j == i) {
-                        Some(e) => e.1 += n * c,
-                        None => design.entries.push((i, n * c)),
+            let basis = basis(t);
+            design.firsts.push(basis.first());
+            design.values.extend((0..=degree).map(|r| basis.at(0, r)));
+            for coordinate in 0..rows_per_sample {
+                let begin = design.entries.len();
+                for r in 0..=degree {
+                    let n = basis.at(0, r);
+                    let point = design.point(basis.first(), r);
+                    for &(i, c) in &point.terms {
+                        let unknown = design.point_unknowns[i] + if coupled { coordinate } else { 0 };
+                        design.add_entry(begin, unknown, n * c);
+                    }
+                    for &(l, d) in &point.lengths {
+                        design.add_entry(begin, design.length_unknowns[l], n * d.coordinate(coordinate));
                     }
                 }
+                let row = &design.entries[begin..];
+                let lowest = row.iter().fold(unknowns, |m, &(i, _)| m.min(i));
+                for &(i, _) in row {
+                    first[i] = first[i].min(lowest);
+                }
+                design.ends.push(design.entries.len());
             }
-            let row = &design.entries[begin..];
-            let lowest = row.iter().fold(free, |m, &(i, _)| m.min(i));
-            for &(i, _) in row {
-                first[i] = first[i].min(lowest);
-            }
-            design.ends.push(design.entries.len());
-            design.bases.push((basis.first(), values));
         }
         let mut normal = SymmetricEnvelope::zeros(first);
         let mut begin = 0;
@@ -401,52 +460,115 @@ impl<'l, P: FitPoint> Design<'l, P> {
         Ok(design)
     }
 
+    /// Adds `value` at `unknown` to the row that begins at `begin` in the entries, the last row.
+    fn add_entry(&mut self, begin: usize, unknown: usize, value: f64) {
+        match self.entries[begin..].iter_mut().find(|(j, _)| *j == unknown) {
+            Some(e) => e.1 += value,
+            None => self.entries.push((unknown, value)),
+        }
+    }
+
     /// The control point r of the span whose first basis function is `first`.
     fn point(&self, first: isize, r: usize) -> &'l Affine<P> {
         let points: &'l [Affine<P>] = self.points;
         &points[(first + r as isize + self.offset) as usize]
     }
 
-    /// The free control points of the least squares on the exact points `exact`, one per sample in the order of the
-    /// parameters of the design.
+    /// The free control points and the lengths of the least squares on the exact points `exact`, one per sample in
+    /// the order of the parameters of the design.
     ///
     /// # Preconditions
     /// `exact` has one point per sample of the design.
     ///
     /// # Cost
     /// O(samples · (degree + 1)) for the right-hand sides, a solve of O(n · (degree + 1)) per coordinate for n free
-    /// points of an open fit; allocations of the right-hand sides and the result.
-    fn solve(&self, exact: &[P]) -> Vec<P> {
+    /// points of an open fit (one solve of all coordinates where coupled); allocations of the right-hand sides and the
+    /// result.
+    fn solve(&self, exact: &[P]) -> (Vec<P>, Vec<f64>) {
         let Some(cholesky) = &self.cholesky else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         assert_eq!(
             exact.len(),
-            self.bases.len(),
+            self.firsts.len(),
             "one exact point per sample of the least squares"
         );
-        let mut rhs = vec![Vector::zeros(self.free); P::COORDINATES];
+        let sides = if self.coupled { 1 } else { P::COORDINATES };
+        let mut rhs = vec![Vector::zeros(self.unknowns); sides];
+        let mut ends = self.ends.iter();
         let mut begin = 0;
-        for ((&end, &(first, values)), &point) in self.ends.iter().zip(&self.bases).zip(exact) {
+        for (s, (&first, &point)) in self.firsts.iter().zip(exact).enumerate() {
+            let values = &self.values[s * (self.degree + 1)..(s + 1) * (self.degree + 1)];
             let target = values
                 .iter()
                 .enumerate()
                 .fold(point, |target, (r, &n)| target - self.point(first, r).constant * n);
-            for &(i, ci) in &self.entries[begin..end] {
-                for (k, side) in rhs.iter_mut().enumerate() {
-                    side[i] += ci * target.coordinate(k);
+            if self.coupled {
+                for k in 0..P::COORDINATES {
+                    let end = *ends.next().expect("a row per sample and coordinate");
+                    for &(i, ci) in &self.entries[begin..end] {
+                        rhs[0][i] += ci * target.coordinate(k);
+                    }
+                    begin = end;
                 }
+            } else {
+                let end = *ends.next().expect("a row per sample");
+                for &(i, ci) in &self.entries[begin..end] {
+                    for (k, side) in rhs.iter_mut().enumerate() {
+                        side[i] += ci * target.coordinate(k);
+                    }
+                }
+                begin = end;
             }
-            begin = end;
         }
         let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
-        (0..self.free)
-            .map(|i| {
-                let c: Vec<f64> = solved.iter().map(|x| x[i]).collect();
+        let points = self
+            .point_unknowns
+            .iter()
+            .map(|&u| {
+                let c: Vec<f64> = if self.coupled {
+                    (0..P::COORDINATES).map(|k| solved[0][u + k]).collect()
+                } else {
+                    solved.iter().map(|x| x[u]).collect()
+                };
                 P::from_coordinates(&c)
             })
-            .collect()
+            .collect();
+        let lengths = self.length_unknowns.iter().map(|&u| solved[0][u]).collect();
+        (points, lengths)
     }
+}
+
+/// The unknowns of coupled least squares over `points` with `free` free points and `lengths` lengths, ordered as they
+/// first occur along the control points: per free point the first of its coordinates, which follow it, per length its
+/// own; and their number.
+///
+/// # Preconditions
+/// Every free point below `free` and every length below `lengths` occurs in `points`.
+fn unknowns_along<P: FitPoint>(points: &[Affine<P>], free: usize, lengths: usize) -> (Vec<usize>, Vec<usize>, usize) {
+    let (mut point_unknowns, mut length_unknowns) = (vec![None; free], vec![None; lengths]);
+    let mut next = 0;
+    for point in points {
+        for &(i, _) in &point.terms {
+            if point_unknowns[i].is_none() {
+                point_unknowns[i] = Some(next);
+                next += P::COORDINATES;
+            }
+        }
+        for &(l, _) in &point.lengths {
+            if length_unknowns[l].is_none() {
+                length_unknowns[l] = Some(next);
+                next += 1;
+            }
+        }
+    }
+    let placed = |unknowns: Vec<Option<usize>>| -> Vec<usize> {
+        unknowns
+            .into_iter()
+            .map(|u| u.expect("every free point and every length of least squares belongs to a control point"))
+            .collect()
+    };
+    (placed(point_unknowns), placed(length_unknowns), next)
 }
 
 /// The control points laid as `points` from the free points `solved` of a round of a fit, in their order.
@@ -457,7 +579,7 @@ impl<'l, P: FitPoint> Design<'l, P> {
 /// # Cost
 /// One affine combination per control point, one allocation.
 fn laid_values<P: FitPoint>(points: &[Affine<P>], solved: &[P]) -> Vec<P> {
-    points.iter().map(|p| p.value(solved)).collect()
+    points.iter().map(|p| p.value(solved, &[])).collect()
 }
 
 /// The point of the spline of a round of a fit at the parameter whose basis is `basis`, with its control points
@@ -550,15 +672,18 @@ fn refine<P: FitPoint>(
                 sample_ts.push(places.t(p));
                 samples.push(places.exact(p)?);
             }
+            let design = Design::new(
+                FIT_DEGREE,
+                |t| knots.basis(t, 0),
+                &points,
+                (offset, free, 0),
+                &sample_ts,
+            )?;
             // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
-            let solved: Vec<P> = Design::new(&knots, &points, offset, free, &sample_ts)?
-                .solve(&samples)
-                .into_iter()
-                .map(&hold)
-                .collect();
+            let solved: Vec<P> = design.solve(&samples).0.into_iter().map(&hold).collect();
             let spline = match layout {
                 Layout::Open | Layout::Ended(_) => {
-                    let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
+                    let control: Vec<P> = laid_values(&points, &solved);
                     Nurbs::new(knots, control, Vec::new())
                 }
                 Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
@@ -1156,19 +1281,31 @@ impl NurbsSurface {
                 let tv_between = parameters(&grid.v, &v_breaks, between, v_between);
                 // Every row fitted along u, all with one least squares: at the samples in v, for the columns, and
                 // between them, for the deviation of the columns.
-                let rows_along_u = Design::new(&u_knots, &u_points, u_offset, u_free, &tu_samples)?;
+                let rows_along_u = Design::new(
+                    FIT_DEGREE,
+                    |t| u_knots.basis(t, 0),
+                    &u_points,
+                    (u_offset, u_free, 0),
+                    &tu_samples,
+                )?;
                 let row_at = |j: usize| -> Vec<Vec3> {
                     let exact: Vec<Vec3> = (0..u_samples).map(|m| grid.at(sample(m), j)).collect();
-                    rows_along_u.solve(&exact)
+                    rows_along_u.solve(&exact).0
                 };
                 let rows: Vec<Vec<Vec3>> = (0..v_samples).map(|m| row_at(sample(m))).collect();
                 let rows_between: Vec<Vec<Vec3>> = (0..v_between).map(|m| row_at(between(m))).collect();
                 // Every column of the control points of the rows fitted along v, all with one least squares.
-                let columns_along_v = Design::new(&v_knots, &v_points, v_offset, v_free, &tv_samples)?;
+                let columns_along_v = Design::new(
+                    FIT_DEGREE,
+                    |t| v_knots.basis(t, 0),
+                    &v_points,
+                    (v_offset, v_free, 0),
+                    &tv_samples,
+                )?;
                 let columns: Vec<Vec<Vec3>> = (0..u_free)
                     .map(|i| {
                         let points: Vec<Vec3> = rows.iter().map(|row| row[i]).collect();
-                        columns_along_v.solve(&points)
+                        columns_along_v.solve(&points).0
                     })
                     .collect();
                 // How far each direction alone misses: per span in u the rows between their places, per span in v the
@@ -1302,6 +1439,127 @@ impl NurbsSurface {
                 });
             }
         })
+    }
+}
+
+/// How a control point of B-spline data fitted by least squares with a fixed layout is laid
+/// ([`SplineData::least_squares`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ControlLaying {
+    /// Free: the least squares place it.
+    Free,
+    /// Held at the point.
+    Held(Vec3),
+    /// On the line from the control point `of` along `direction`, at a length the least squares find: the second
+    /// control point of a curve whose tangent at its end is held.
+    Along {
+        /// The control point it lies on the line from; itself free or held.
+        of: usize,
+        /// The direction of the line.
+        direction: Vec3,
+    },
+}
+
+impl SplineData {
+    /// The B-spline data of `degree` over `knots` (open or `periodic`) whose control points lie as `layings` say and
+    /// that come nearest to the points `exact` at the parameters `ts` by least squares: the sum of the squared
+    /// distances is least over the free points and the lengths. With the lengths the control points laid along a
+    /// direction have, in the order of their control points.
+    ///
+    /// The fit of a fixed layout: one solve, no refinement. The knots may have inner knots of a multiplicity up to the
+    /// degree (a corner whose control point is held, the simple knots of a quadratic); the data are held as their
+    /// pieces ([`SplineData::chain`]).
+    ///
+    /// # Parameters
+    /// - `degree`: the degree.
+    /// - `knots`: as for [`SplineData::new`].
+    /// - `periodic`: whether the knots are one period of a closed curve.
+    /// - `layings`: one per control point; a control point laid along a direction lies on the line from one that is
+    ///   free or held.
+    /// - `ts`: the parameters of the samples, in the range of the knots.
+    /// - `exact`: the point of every sample.
+    ///
+    /// # Returns
+    /// The data, without weights, and the length of every control point laid along a direction.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if the least squares have no unique solution: too few samples for the free control
+    /// points, e.g. a span without a sample.
+    ///
+    /// # Preconditions
+    /// The knots and the number of `layings` satisfy the invariant of [`SplineData`]; `ts` and `exact` have one entry
+    /// per sample; a laying along a direction names a control point that is free or held.
+    ///
+    /// # Cost
+    /// One least squares within the band ([`FIT_SAMPLES_PER_SPAN`] and the module): O(m · (p + 1)²) for m samples
+    /// and degree p, O(n · (p + 1)²) for n control points; with lengths every coordinate is an unknown of its own, the
+    /// band three times as wide.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineData};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A quadratic Bézier span through the parabola y = x² over [−1, 1], its ends held: the middle point is found.
+    /// let ts: Vec<f64> = (0..=8).map(|i| f64::from(i) / 8.0).collect();
+    /// let exact: Vec<Vec3> = ts.iter().map(|&t| Vec3::new(2.0 * t - 1.0, (2.0 * t - 1.0).powi(2), 0.0)).collect();
+    /// let layings = [
+    ///     ControlLaying::Held(Vec3::new(-1.0, 1.0, 0.0)),
+    ///     ControlLaying::Free,
+    ///     ControlLaying::Held(Vec3::new(1.0, 1.0, 0.0)),
+    /// ];
+    /// let (data, _) =
+    ///     SplineData::least_squares(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false, &layings, &ts, &exact)
+    ///         .expect("enough samples");
+    /// assert!(data.points()[1].dist(Vec3::new(0.0, -1.0, 0.0)) < 1e-12);
+    /// ```
+    pub fn least_squares(
+        degree: usize,
+        knots: Vec<f64>,
+        periodic: bool,
+        layings: &[ControlLaying],
+        ts: &[f64],
+        exact: &[Vec3],
+    ) -> Result<(SplineData, Vec<f64>), SolveError> {
+        assert_eq!(ts.len(), exact.len(), "one exact point per sample");
+        let n = layings.len();
+        // The data with every point at the origin, which checks the knots and gives their basis.
+        let layout = SplineData::new(degree, knots, periodic, vec![Vec3::ZERO; n], Vec::new());
+        let (mut free, mut lengths) = (0, 0);
+        let mut laid: Vec<Affine<Vec3>> = Vec::with_capacity(n);
+        for laying in layings {
+            laid.push(match *laying {
+                ControlLaying::Free => {
+                    free += 1;
+                    Affine::free(free - 1)
+                }
+                ControlLaying::Held(point) => Affine::held(point),
+                // Laid once the point it lies along is.
+                ControlLaying::Along { .. } => Affine::held(Vec3::ZERO),
+            });
+        }
+        for (i, laying) in layings.iter().enumerate() {
+            if let ControlLaying::Along { of, direction } = *laying {
+                assert!(
+                    !matches!(layings[of], ControlLaying::Along { .. }),
+                    "a control point lies along a direction from one that is free or held"
+                );
+                laid[i] = laid[of].along(lengths, direction);
+                lengths += 1;
+            }
+        }
+        // The points in the order of the basis of the data: of periodic data from index −degree on.
+        let around: Vec<Affine<Vec3>> = match periodic {
+            false => laid.clone(),
+            true => (0..n + degree).map(|i| laid[(i + n - degree) % n].clone()).collect(),
+        };
+        let design = Design::new(degree, |t| layout.unrolled_basis(t, 0), &around, (0, free, lengths), ts)?;
+        let (solved, lengths) = design.solve(exact);
+        let points = laid.iter().map(|p| p.value(&solved, &lengths)).collect();
+        let data = layout
+            .with_points(points, Vec::new())
+            .expect("data without weights have no weight to refuse");
+        Ok((data, lengths))
     }
 }
 
@@ -1722,5 +1980,111 @@ mod tests {
         let _ = NurbsSurface::fit(vec![1.0, 0.0], vec![0.0, 1.0], [false; 2], |u, v| {
             Ok(Vec3::new(u, v, 0.0))
         });
+    }
+
+    /// Samples of `curve` at `count` + 1 parameters evenly over [0, 1].
+    fn sampled(count: usize, curve: impl Fn(f64) -> Vec3) -> (Vec<f64>, Vec<Vec3>) {
+        let ts: Vec<f64> = (0..=count).map(|i| i as f64 / count as f64).collect();
+        let exact = ts.iter().map(|&t| curve(t)).collect();
+        (ts, exact)
+    }
+
+    #[test]
+    fn least_squares_of_data_reproduce_data_of_their_knots_with_corners_and_around() {
+        // B-spline data whose layout can hold them come out as they are: an open quintic with a corner (a knot of
+        // multiplicity 5) whose control point is held, and a periodic cubic.
+        let corner = SplineData::new(
+            5,
+            [vec![0.0; 6], vec![0.3, 0.5, 0.5, 0.5, 0.5, 0.5, 0.8], vec![1.0; 6]].concat(),
+            false,
+            (0..13).map(|i| helix(0.5 * i as f64)).collect(),
+            Vec::new(),
+        );
+        let around = SplineData::new(
+            3,
+            vec![0.0, 0.2, 0.3, 0.55, 0.7, 0.9, 1.0],
+            true,
+            (0..6).map(|i| helix(i as f64)).collect(),
+            Vec::new(),
+        );
+        for data in [corner, around] {
+            let layings: Vec<ControlLaying> = (0..data.points().len())
+                .map(|i| {
+                    if !data.is_periodic() && i == 7 {
+                        ControlLaying::Held(data.points()[i])
+                    } else {
+                        ControlLaying::Free
+                    }
+                })
+                .collect();
+            let (ts, exact) = sampled(200, |t| data.eval(t));
+            let (fitted, lengths) = SplineData::least_squares(
+                data.degree(),
+                data.knots().to_vec(),
+                data.is_periodic(),
+                &layings,
+                &ts,
+                &exact,
+            )
+            .expect("enough samples");
+            assert!(lengths.is_empty());
+            for (a, b) in fitted.points().iter().zip(data.points()) {
+                assert!(a.dist(*b) < 1e-9, "{a:?} against {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_along_a_direction_couples_the_coordinates_as_the_point_it_gives_held() {
+        // The general case (the second control point on the tangent at an unknown length, the coordinates solved
+        // together) against the special one (that point held where the general case put it, solved per coordinate):
+        // the same free points.
+        let knots = [vec![0.0; 4], vec![0.25, 0.5, 0.75], vec![1.0; 4]].concat();
+        let (ts, exact) = sampled(80, |t| helix(5.0 * t));
+        let start = helix(0.0);
+        let tangent = Vec3::new(0.0, 5.0, 3.0 / TAU).normalized().expect("not zero");
+        let mut layings = vec![ControlLaying::Free; 7];
+        layings[0] = ControlLaying::Held(start);
+        layings[1] = ControlLaying::Along {
+            of: 0,
+            direction: tangent,
+        };
+        let (coupled, lengths) =
+            SplineData::least_squares(3, knots.clone(), false, &layings, &ts, &exact).expect("enough samples");
+        assert_eq!(lengths.len(), 1);
+        assert!(
+            lengths[0] > 0.0,
+            "the tangent leaves the start forwards: {}",
+            lengths[0]
+        );
+        assert!(coupled.points()[1].dist(start + tangent * lengths[0]) < 1e-12);
+        layings[1] = ControlLaying::Held(coupled.points()[1]);
+        let (separate, none) =
+            SplineData::least_squares(3, knots, false, &layings, &ts, &exact).expect("enough samples");
+        assert!(none.is_empty());
+        for (a, b) in coupled.points().iter().zip(separate.points()) {
+            assert!(a.dist(*b) < 1e-9, "{a:?} against {b:?}");
+        }
+        // Along from a free point: the first control point moves with it.
+        layings[0] = ControlLaying::Free;
+        layings[1] = ControlLaying::Along {
+            of: 0,
+            direction: tangent,
+        };
+        let (free_start, _) = SplineData::least_squares(3, coupled.knots().to_vec(), false, &layings, &ts, &exact)
+            .expect("enough samples");
+        let from = free_start.points()[1] - free_start.points()[0];
+        assert!(from.cross(tangent).length() < 1e-9, "{from:?}");
+    }
+
+    #[test]
+    fn least_squares_without_a_sample_in_a_span_are_singular() {
+        let knots = [vec![0.0; 4], vec![0.5], vec![1.0; 4]].concat();
+        let ts = [0.0, 0.1, 0.2, 0.3, 0.4];
+        let exact: Vec<Vec3> = ts.iter().map(|&t| helix(t)).collect();
+        assert_eq!(
+            SplineData::least_squares(3, knots, false, &[ControlLaying::Free; 5], &ts, &exact).map(|(_, l)| l),
+            Err(SolveError::Singular)
+        );
     }
 }

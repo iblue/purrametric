@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError};
+use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError, greville_abscissae};
 use pm_naming::{Name, Token};
 use pm_numerics::{SolveError, Vec3, compare_exact, equal_exact, smaller_exact};
 
@@ -547,22 +547,8 @@ fn uniform_knots(n: usize, degree: usize, closed: bool) -> Vec<f64> {
 /// next one.
 fn knots_without(knots: &[f64], degree: usize, closed: bool, index: usize) -> (Vec<f64>, bool) {
     let n = knots.len() - if closed { 1 } else { degree + 1 };
-    // Of a closed spline the knots of the next period are those of the first one later by the period 1.
-    let knot = |j: usize| if closed && j >= n { knots[j - n] + 1.0 } else { knots[j] };
-    let greville = (1..=degree).map(|r| knot(index + r)).sum::<f64>() / degree as f64;
-    let (candidates, greville) = if closed {
-        let reduced = match compare_exact(
-            greville,
-            1.0,
-            "a mean of knots against the end of the period, both knots",
-        ) {
-            Ordering::Less => greville,
-            Ordering::Equal | Ordering::Greater => greville - 1.0,
-        };
-        (0..n, reduced)
-    } else {
-        (degree + 1..n, greville)
-    };
+    let greville = greville_abscissae(degree, knots, closed)[index];
+    let candidates = if closed { 0..n } else { degree + 1..n };
     let distance = |r: usize| {
         let d = (knots[r] - greville).abs();
         if closed {

@@ -61,6 +61,7 @@ mod overlay;
 mod patch_tree;
 mod planar_loop;
 mod plane_crossing;
+mod rebuild;
 mod result;
 mod sample;
 mod spine;
@@ -106,13 +107,13 @@ pub use meownurbs::{FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFail
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use overlay::{Overlay, OverlayCorner, overlay};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
+pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};
 pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
     CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
-pub use spine::GeometricAlgorithmsChain;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
@@ -120,7 +121,7 @@ pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
+    BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve, CurveChain,
     CurveContinuation, CurveEval, DomainLimit, Frame, Frame2, Line, NormalSide, NurbsCurve, NurbsSurface, PCurve,
     Plane, Surface, SweepMotion,
 };
@@ -2800,6 +2801,109 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
     fn sample_measured_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_measured_on(self, surface, t0, t1, chord, angle)
+    }
+}
+
+/// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it, and
+/// the chain rebuilt as one B-spline.
+pub trait GeometricAlgorithmsChain {
+    /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
+    /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
+    /// along, for every sweep (of a profile, of a control cage). A piece whose curve is its own spine stays as it is; a
+    /// curve on a surface without its higher derivatives in closed form becomes its fit with its ends held, or a
+    /// periodic fit where it is the lone piece of a closed chain. The joints of the chain, decided by the points and the
+    /// tangents of the pieces there, are those of the chain given.
+    ///
+    /// # Returns
+    /// The chain of spines.
+    ///
+    /// # Errors
+    /// The position in the chain of the first piece whose fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A clone of every curve (a pointer for a NURBS curve and a curve on a surface); per piece that is fitted, the fit
+    /// of [`GeometricAlgorithmsCurve::spine`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line is its own spine: the chain stays as it is.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 2.0, false)], false);
+    /// assert_eq!(chain.spines().expect("a line"), chain);
+    /// ```
+    fn spines(&self) -> Result<CurveChain, usize>;
+
+    /// The chain rebuilt as one B-spline of the degree of `rebuild`, by least squares (see the module of the rebuild):
+    /// knots over [0, 1] in the share of the arc length, a knot of multiplicity p with its control point held on every
+    /// kept joint, the simple knots spread over the stretches between them by their lengths; ends and tangents held as
+    /// `rebuild` says on an open chain; periodic on a closed one, begun at the first kept joint where there is one. The
+    /// parameters are corrected to the feet on the fit until a round no longer lowers the deviation by more than
+    /// [`pm_numerics::FIT_ACCURACY`]. With a count, that many control points; with a tolerance, the fewest whose fit lies
+    /// within it, or the closest fit found where even the most miss it.
+    ///
+    /// # Parameters
+    /// - `kept`: the joints kept as corners, ascending, each the start of a piece (1 to pieces − 1 on an open chain, 0
+    ///   to pieces − 1 on a closed one of several pieces): the caller's choice by `keep_corners` and the joints of the
+    ///   chain.
+    /// - `rebuild`: the degree, the method and what is held; `keep_corners` is not read.
+    ///
+    /// # Returns
+    /// The data, the control points on the kept corners, the deviation both ways, whether a tolerance was reached and
+    /// the places measured.
+    ///
+    /// # Errors
+    /// [`RebuildError::Singular`] for least squares without a unique solution; [`RebuildError::TangentNotHeld`] where a
+    /// held tangent comes out with a length that is not above the linear resolution; [`RebuildError::NotConverged`]
+    /// where a length, a parameter by arc length or a foot point cannot be found (a fit that is not regular).
+    ///
+    /// # Preconditions
+    /// A degree from [`REBUILD_MIN_DEGREE`] to the highest degree of a NURBS; a count from [`Rebuild::fewest`] to
+    /// [`Rebuild::most`]; a tolerance above the linear resolution beyond [`pm_numerics::FIT_ACCURACY`]; `kept`
+    /// ascending joints of the chain.
+    ///
+    /// # Cost
+    /// Per fit a least squares within its band, O(m · (p + 1)²) for m places and degree p, and a foot per place per
+    /// round of the correction; a search for a parameter by arc length per place. The tolerance method about 2 log₂ n
+    /// fits for n control points.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines in an L, the corner kept: a quadratic knot of multiplicity 2 at the corner, whose control point lies
+    /// // on it; each leg a straight span, so the fit lies on the chain.
+    /// let leg = |from: Vec3, along: Vec3| ChainPiece::new(Curve::Line(Line::new(from, along)), 0.0, 4.0, false);
+    /// let chain = CurveChain::new(vec![leg(Vec3::ZERO, Vec3::X), leg(Vec3::new(4.0, 0.0, 0.0), Vec3::Y)], false);
+    /// let rebuild = Rebuild {
+    ///     degree: 2,
+    ///     method: RebuildMethod::Count(5),
+    ///     hold_ends: true,
+    ///     hold_tangents: false,
+    ///     keep_corners: true,
+    /// };
+    /// let rebuilt = chain.rebuilt(&[1], &rebuild).expect("a fit");
+    /// assert_eq!(rebuilt.count(), 5);
+    /// assert_eq!(rebuilt.corners()[0].point, 2);
+    /// assert!(rebuilt.data().points()[2].dist(Vec3::new(4.0, 0.0, 0.0)) < 1e-12);
+    /// assert!(rebuilt.deviation() < 1e-9);
+    /// ```
+    fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError>;
+}
+
+impl GeometricAlgorithmsChain for CurveChain {
+    fn spines(&self) -> Result<CurveChain, usize> {
+        spine::spines(self)
+    }
+
+    fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
+        rebuild::rebuilt(self, kept, rebuild)
     }
 }
 
