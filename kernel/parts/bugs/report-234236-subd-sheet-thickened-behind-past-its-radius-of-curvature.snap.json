@@ -16,7 +16,7 @@
       "vertices": 74,
       "genus": 0,
       "volume": 0.0,
-      "area": 1168.053051315171,
+      "area": 1168.053051315172,
       "centroid": [
         1.0658141036401503e-14,
         0.9217613160306053,
@@ -107,7 +107,7 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "SurfaceEvaluations": 31632
+        "SurfaceEvaluations": 11100
       }
     }
   ]

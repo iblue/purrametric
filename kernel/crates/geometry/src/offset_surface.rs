@@ -360,14 +360,16 @@ impl OffsetSurface {
     /// [`OffsetSurface::is_regular_over`] over a piece of one span of the base, halved up to `halvings` times.
     fn is_regular_over_piece(&self, piece: Box2, halvings: usize) -> bool {
         let middle = piece.center();
-        let at = self.base.derivatives(middle.x, middle.y, 2);
+        // The base at the middle once, to the order the bounds need: the lower orders serve the normal, the curvatures
+        // and the first derivatives of the offset.
+        let at = self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
         let (Some(normal), Some(forms)) = (at.normal(), at.fundamental_forms()) else {
             return false;
         };
         if !forms.principal().clears(self.distance) {
             return false;
         }
-        let Some(bounds) = self.length_bounds(piece) else {
+        let Some(bounds) = self.length_bounds_at(piece, &at) else {
             return false;
         };
         let positive = |least: LowerBound| least.exceeds(UpperBound::ZERO);
@@ -375,8 +377,8 @@ impl OffsetSurface {
         let of = &bounds.offset;
         let (along_u, along_v) = (of[1][0], of[0][1]);
         // (O_u × O_v) · n, at the middle as computed, and what its slopes take off it.
-        let at = self.derivatives(middle.x, middle.y, 1);
-        let value = at.at(1, 0).cross(at.at(0, 1)).dot(normal);
+        let offset = self.derivatives_from::<2>(&at, [Vec3::ZERO; FOURTH_DERIVATIVES]);
+        let value = offset.at(1, 0).cross(offset.at(0, 1)).dot(normal);
         let taken = [
             (of[2][0] * along_v + along_u * of[1][1]) * reach_u,
             (of[1][1] * along_v + along_u * of[0][2]) * reach_v,
@@ -486,11 +488,24 @@ impl OffsetSurface {
     /// The higher derivative bounds of the base, its derivatives up to the third order at the middle and some 800
     /// operations; no allocation.
     fn length_bounds(&self, piece: Box2) -> Option<PieceBounds> {
+        let middle = piece.center();
+        self.length_bounds_at(piece, &self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER))
+    }
+
+    /// [`OffsetSurface::length_bounds`] with the derivatives of the base at the middle of `piece` given: `at`, up to
+    /// the third order.
+    ///
+    /// # Preconditions
+    /// Those of [`OffsetSurface::length_bounds`]; `at` holds the derivatives of the base up to the third order at the
+    /// middle of `piece`.
+    ///
+    /// # Cost
+    /// That of [`OffsetSurface::length_bounds`] without the evaluation of the base.
+    fn length_bounds_at(&self, piece: Box2, at: &SurfaceDerivatives) -> Option<PieceBounds> {
         let higher = self.base.higher_derivative_bounds(piece)?;
         let middle = piece.center();
         let (reach_u, reach_v) = half_widths(piece, middle);
-        let at = self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
-        let [uu, uv, vv] = second_derivative_bounds(&at, higher.third, reach_u, reach_v).map(UpperBound::new);
+        let [uu, uv, vv] = second_derivative_bounds(at, higher.third, reach_u, reach_v).map(UpperBound::new);
         let first = |i: usize, j: usize, along_u: UpperBound, along_v: UpperBound| {
             UpperBound::length(at.at(i, j)) + along_u * reach_u + along_v * reach_v
         };
@@ -603,7 +618,6 @@ impl OffsetSurface {
     /// # Preconditions
     /// 2 ≤ N ≤ 4; (u, v) lies in the domain, off the poles of the base.
     fn derivatives_to<const N: usize>(&self, u: f64, v: f64) -> SurfaceDerivatives {
-        let order = N - 1;
         let base = self.base.derivatives(u, v, N.min(MAX_DERIVATIVE_ORDER));
         let fourth = if N > MAX_DERIVATIVE_ORDER {
             self.base
@@ -612,6 +626,23 @@ impl OffsetSurface {
         } else {
             [Vec3::ZERO; FOURTH_DERIVATIVES]
         };
+        self.derivatives_from::<N>(&base, fourth)
+    }
+
+    /// The derivatives of [`OffsetSurface::derivatives_to`] from those of the base at the point: `base` up to the order
+    /// N or the third, whichever is lower (higher orders unread), and `fourth`, its fourth ones, read where N = 4.
+    ///
+    /// # Preconditions
+    /// 2 ≤ N ≤ 4; `base` holds the derivatives of the base up to the order min(N, 3) at a point off its poles.
+    ///
+    /// # Cost
+    /// The products of jets of [`unit_normal`]; no evaluation of the base.
+    fn derivatives_from<const N: usize>(
+        &self,
+        base: &SurfaceDerivatives,
+        fourth: [Vec3; FOURTH_DERIVATIVES],
+    ) -> SurfaceDerivatives {
+        let order = N - 1;
         let normal = unit_normal(tangents::<N>(|i, j| {
             let partial = if i + j == NEXT_DERIVATIVE_ORDER {
                 fourth[i]
