@@ -14,7 +14,9 @@
 //! condition loses no accuracy that matters against [`FIT_ACCURACY`].
 //!
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
-//! within it moved by the winding, so that the least squares run over the control points of one period.
+//! within it moved by the winding, so that the least squares run over the control points of one period. An open curve
+//! may have its ends held ([`Nurbs::fit_with_ends`]): the two control points at each end are fixed by the point and the
+//! first derivative there, and the least squares run over the others.
 //!
 //! A surface gets the tensor product of the same fit ([`NurbsSurface::fit`]): bicubic, with simple knots in both
 //! directions, refined until it meets [`FIT_ACCURACY`] on the grid of its places of measurement.
@@ -113,6 +115,14 @@ impl<P: FitPoint> Affine<P> {
         Affine {
             terms: vec![(index, 1.0)],
             constant: P::ZERO,
+        }
+    }
+
+    /// A control point held at `point`, of no free one.
+    fn held(point: P) -> Affine<P> {
+        Affine {
+            terms: Vec::new(),
+            constant: point,
         }
     }
 
@@ -469,17 +479,25 @@ fn spline_at<P: FitPoint>(basis: &Basis, values: &[P], offset: isize) -> P {
 /// index of the first control point in them and the number of free ones.
 type Laid<P> = (Arc<KnotVector>, Vec<Affine<P>>, isize, usize);
 
+/// The control points a fit with held ends holds at each end ([`Nurbs::fit_with_ends`]): one for the point and one
+/// for the first derivative there. Follows from the order of the derivative held.
+const HELD_PER_END: usize = 2;
+
 /// How the control points of a fit hang on its knots.
 #[derive(Clone, Copy, Debug)]
 enum Layout<P> {
     /// Clamped knots, every control point free.
     Open,
+    /// Clamped knots, the two control points at each end held so that the spline has the point and the first
+    /// derivative there: per end, the start first, the point and the derivative ([`ended_points`]).
+    Ended([[P; 2]; 2]),
     /// A periodic knot vector over one period, the control points running around and moving by the winding per
     /// period (see [`Nurbs::wound`]).
     Periodic(P),
 }
 
-/// The fit of [`Nurbs::fit_held`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`, refined until it meets
+/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`,
+/// laid out by `layout`, refined until it meets
 /// [`FIT_ACCURACY`] with its free control points held by `hold`; with the largest deviation measured on the held
 /// spline.
 ///
@@ -520,6 +538,7 @@ fn refine<P: FitPoint>(
             let ts: Vec<f64> = spans.iter().map(|&p| places.t(p)).collect();
             let laid = match layout {
                 Layout::Open => open_points(&ts)?,
+                Layout::Ended(ends) => ended_points(&ts, ends)?,
                 Layout::Periodic(winding) => periodic_points(&ts, winding)?,
             };
             let Some((knots, points, offset, free)) = laid else {
@@ -538,7 +557,7 @@ fn refine<P: FitPoint>(
                 .map(&hold)
                 .collect();
             let spline = match layout {
-                Layout::Open => {
+                Layout::Open | Layout::Ended(_) => {
                     let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
                     Nurbs::new(knots, control, Vec::new())
                 }
@@ -614,14 +633,49 @@ fn refinement_failed(error: NurbsError) -> SolveError {
 /// # Errors
 /// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
 fn open_points<P: FitPoint>(ts: &[f64]) -> Result<Option<Laid<P>>, SolveError> {
+    let knots = clamped_knots(ts)?;
+    let free = knots.count();
+    let laid = (0..free).map(Affine::free).collect();
+    Ok(Some((knots, laid, 0, free)))
+}
+
+/// The clamped knot vector at the knots `ts` and its control points, the two at each end held so that the spline
+/// has the point and the first derivative `ends[0]` at its start and `ends[1]` at its end, the others free. A clamped
+/// B-spline of degree p starts at its first control point with the derivative p / (t₁ − t₀) · (P₁ − P₀), t₁ the
+/// first inner knot (the end of the range where there is none), and ends likewise: so P₀ = C(t₀) and
+/// P₁ = C(t₀) + C′(t₀) · (t₁ − t₀) / p, and so at the end. A single span holds all four control points of the cubic,
+/// which is the Hermite interpolant of the ends.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
+fn ended_points<P: FitPoint>(ts: &[f64], ends: [[P; 2]; 2]) -> Result<Option<Laid<P>>, SolveError> {
+    let n = ts.len() - 1;
+    let knots = clamped_knots(ts)?;
+    let count = knots.count();
+    let degree = FIT_DEGREE as f64;
+    let [[start, start_derivative], [end, end_derivative]] = ends;
+    let free = count - 2 * HELD_PER_END;
+    let mut laid = Vec::with_capacity(count);
+    laid.push(Affine::held(start));
+    laid.push(Affine::held(start + start_derivative * ((ts[1] - ts[0]) / degree)));
+    laid.extend((0..free).map(Affine::free));
+    laid.push(Affine::held(end - end_derivative * ((ts[n] - ts[n - 1]) / degree)));
+    laid.push(Affine::held(end));
+    Ok(Some((knots, laid, 0, free)))
+}
+
+/// The clamped knot vector of the degree [`FIT_DEGREE`] at the knots `ts`: each end repeated to the order.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
+fn clamped_knots(ts: &[f64]) -> Result<Arc<KnotVector>, SolveError> {
     let n = ts.len() - 1;
     let mut knots = vec![ts[0]; FIT_DEGREE];
     knots.extend_from_slice(ts);
     knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
-    let knots = Arc::new(KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?);
-    let free = knots.count();
-    let laid = (0..free).map(Affine::free).collect();
-    Ok(Some((knots, laid, 0, free)))
+    Ok(Arc::new(
+        KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?,
+    ))
 }
 
 /// The periodic knot vector at the knots `ts` of one period and its control points: point i is the free point i
@@ -690,6 +744,54 @@ impl<P: FitPoint> Nurbs<P> {
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
         refine(breaks, Layout::Open, hold, exact, deviation)
+    }
+
+    /// [`Nurbs::fit`] with the point and the first derivative of the spline held at both ends of the range of
+    /// `breaks`: it starts and ends where the exact geometry does, with its derivatives there, and lies within
+    /// [`FIT_ACCURACY`] of it between them. Where two fits of curves that join meet, they meet as the curves do, in
+    /// their points and their tangents. The deviation is measured as for [`Nurbs::fit`]; at the ends it is 0.
+    ///
+    /// # Parameters
+    /// - `breaks`: the start knots, ascending; the range of the fit is from the first to the last.
+    /// - `ends`: the point and the first derivative by the parameter of the exact geometry at the start of the range,
+    ///   then at its end.
+    /// - `exact`: the exact point at a parameter of the range.
+    /// - `deviation`: the deviation of a point of the spline from the exact one at a parameter, which the fit brings
+    ///   within [`FIT_ACCURACY`].
+    ///
+    /// # Returns
+    /// The cubic B-spline with clamped ends over the range of `breaks`, and the largest deviation measured.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit`]; `ends` are those of `exact`.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Cost
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve};
+    /// use pm_numerics::{FIT_ACCURACY, Vec3, cos, sin};
+    ///
+    /// // A quarter of the unit circle: the fit starts at (1, 0, 0) along y and ends at (0, 1, 0) along −x, exactly.
+    /// let exact = |t: f64| Vec3::new(cos(t), sin(t), 0.0);
+    /// let quarter = std::f64::consts::FRAC_PI_2;
+    /// let ends = [[exact(0.0), Vec3::Y], [exact(quarter), -Vec3::X]];
+    /// let (fit, error) = NurbsCurve::fit_with_ends(vec![0.0, quarter], ends, |t| Ok(exact(t)), |_, p, q| p.dist(q))
+    ///     .expect("a smooth curve");
+    /// assert!(error <= FIT_ACCURACY);
+    /// assert!(fit.eval(0.0).dist(exact(0.0)) < 1e-15 && fit.derivative(quarter).dist(-Vec3::X) < 1e-14);
+    /// ```
+    pub fn fit_with_ends(
+        breaks: Vec<f64>,
+        ends: [[P; 2]; 2],
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        refine(breaks, Layout::Ended(ends), |p| p, exact, deviation)
     }
 
     /// The same for a closed curve over one period, the range of `breaks`: a periodic B-spline that moves by
@@ -1210,7 +1312,7 @@ mod tests {
     use pm_numerics::{LINEAR_RESOLUTION, atan2, cos, sin};
 
     use super::*;
-    use crate::eval::SurfaceEval;
+    use crate::eval::{CurveEval, SurfaceEval};
 
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {
@@ -1277,6 +1379,50 @@ mod tests {
         for i in 0..=50 {
             let t = TAU * i as f64 / 50.0;
             assert!(c.eval(t).dist(helix(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_fit_with_held_ends_meets_the_accuracy_as_the_open_fit_and_has_the_ends_of_the_curve() {
+        // The helix with its ends held, against the open fit with free ends (the general case): both within the
+        // accuracy between the ends, the held one with the point and the first derivative of the helix at both ends.
+        let derivative = |t: f64| Vec3::new(-5.0 * sin(t), 5.0 * cos(t), 3.0 / TAU);
+        let ends = [[helix(0.0), derivative(0.0)], [helix(TAU), derivative(TAU)]];
+        let (held, error) =
+            Nurbs::fit_with_ends(breaks(6, TAU), ends, |t| Ok(helix(t)), distance).expect("a smooth curve");
+        let (free, free_error) = Nurbs::fit(breaks(6, TAU), |t| Ok(helix(t)), distance).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY && free_error <= FIT_ACCURACY);
+        assert!(!held.knots().is_periodic() && held.knots().range() == (0.0, TAU));
+        for i in 0..=50 {
+            let t = TAU * i as f64 / 50.0;
+            assert!(held.eval(t).dist(helix(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+            assert!(held.eval(t).dist(free.eval(t)) < 4.0 * FIT_ACCURACY, "at {t}");
+        }
+        for t in [0.0, TAU] {
+            assert!(held.eval(t).dist(helix(t)) < 1e-13, "at {t}");
+            assert!(held.derivative(t).dist(derivative(t)) < 1e-12, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_cubic_with_held_ends_over_one_span_is_its_own_fit() {
+        // Every control point of a single span is held: the spline is the Hermite cubic of the ends, which a cubic is.
+        let cubic = |t: f64| Vec3::new(t, t * t - 2.0 * t, 0.5 * t * t * t);
+        let slope = |t: f64| Vec3::new(1.0, 2.0 * t - 2.0, 1.5 * t * t);
+        let (fit, error) = Nurbs::fit_with_ends(
+            vec![-1.0, 2.0],
+            [[cubic(-1.0), slope(-1.0)], [cubic(2.0), slope(2.0)]],
+            |t| Ok(cubic(t)),
+            distance,
+        )
+        .expect("a cubic");
+        assert!(
+            error < 1e-13 && fit.points().len() == 4,
+            "{error}, {} points",
+            fit.points().len()
+        );
+        for t in [-1.0, -0.3, 0.5, 2.0] {
+            assert!(fit.eval(t).dist(cubic(t)) < 1e-13, "at {t}");
         }
     }
 

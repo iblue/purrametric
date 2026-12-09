@@ -1338,7 +1338,9 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
 /// - A NURBS curve without weights sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
 ///   [`FIT_ACCURACY`], of its piece over the range, an end within `tol` of the axis moved onto it, so that the surface
 ///   has its pole there ([`revolve_nurbs`]).
-/// - Everything else would be a surface of revolution of its own, a type the geometry does not have: empty.
+/// - Everything else (an ellipse, a rational NURBS curve, a curve on a surface) has no analytic surface of revolution
+///   and no NURBS surface of revolution of its own: empty. Its turn is the sweep surface along a circle about the axis
+///   ([`pm_geometry::SweepSurface::along`]), which its caller builds.
 ///
 /// On the cylinder, cone, sphere, torus and the NURBS surface the curve is a line in the parameter plane at u = 0
 /// (along v), and its image after the turn the same line moved by the angle in u. On the plane it is the line in the
@@ -2226,12 +2228,45 @@ fn fit_breaks(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
     breaks
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::fitted`].
+/// How a fit of a curve over a range lays its ends ([`fitted_curve`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FitEnds {
+    /// Clamped, every control point free: the ends lie within the accuracy of the fit ([`NurbsCurve::fit`]).
+    Free,
+    /// Clamped, with the point and the first derivative of the curve at both ends ([`NurbsCurve::fit_with_ends`]).
+    Held,
+    /// Periodic over the range, which is one period of the curve ([`NurbsCurve::fit_closed`]).
+    Closed,
+}
+
+/// The curve over [t0, t1] as a cubic NURBS curve with the same parameter, fitted until it lies within
+/// [`FIT_ACCURACY`] of the curve in space, its ends laid by `ends`: [`crate::GeometricAlgorithmsCurve::fitted`] with
+/// free or periodic ends, [`crate::GeometricAlgorithmsCurve::spine`] with held or periodic ones. The fit starts at
+/// the breaks of [`fit_breaks`].
+///
+/// # Parameters
+/// - `curve`: the curve.
+/// - `t0`: the start of the range fitted.
+/// - `t1`: its end.
+/// - `ends`: how the ends are laid; [`FitEnds::Closed`] where the range is one period of the curve.
+///
+/// # Returns
+/// The NURBS curve, its knots over [t0, t1], and the largest deviation measured.
+///
+/// # Preconditions
+/// t0 < t1, both finite; the curve is defined over the range; with [`FitEnds::Closed`] it repeats after t1 − t0.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] at the middle of the range if the fit does not reach its accuracy.
+///
+/// # Cost
+/// The spans of the curve and a few rounds of least squares with the curve at 2 · [`pm_geometry::FIT_SAMPLES_PER_SPAN`]
+/// places per span; with held ends the first derivative of the curve at both ends.
 pub(crate) fn fitted_curve(
     curve: &Curve,
     t0: f64,
     t1: f64,
-    closed: bool,
+    ends: FitEnds,
 ) -> Result<(NurbsCurve, f64), IntersectionError> {
     assert!(
         compare_exact(
@@ -2246,10 +2281,16 @@ pub(crate) fn fitted_curve(
     let exact = |t: f64| -> Result<Vec3, SolveError> { Ok(curve.eval(t)) };
     let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
     let breaks = fit_breaks(curve, t0, t1);
-    let fit = if closed {
-        NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation)
-    } else {
-        NurbsCurve::fit(breaks, exact, deviation)
+    let fit = match ends {
+        FitEnds::Free => NurbsCurve::fit(breaks, exact, deviation),
+        FitEnds::Held => {
+            let end = |t: f64| {
+                let d = curve.derivatives(t, 1);
+                [d.at(0), d.at(1)]
+            };
+            NurbsCurve::fit_with_ends(breaks, [end(t0), end(t1)], exact, deviation)
+        }
+        FitEnds::Closed => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
     };
     fit.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
 }
@@ -2500,16 +2541,38 @@ mod tests {
     fn a_closed_curve_is_fitted_periodic_and_runs_on_across_its_end() {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("not parallel");
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 4.0, 1.5));
-        let (fitted, error) = fitted_curve(&ellipse, 0.0, TAU, true).expect("a smooth curve");
+        let (fitted, error) = fitted_curve(&ellipse, 0.0, TAU, FitEnds::Closed).expect("a smooth curve");
         assert!(error <= FIT_ACCURACY, "{error}");
         assert_eq!(fitted.knots().period(), Some(TAU));
         for t in [-1.0, 0.0, 2.5, TAU, 7.0] {
             assert!(fitted.eval(t).dist(ellipse.eval(t)) < 2.0 * FIT_ACCURACY, "at {t}");
         }
         // Open over a part: clamped, over the range.
-        let (open, error) = fitted_curve(&ellipse, 0.5, 2.0, false).expect("a smooth curve");
+        let (open, error) = fitted_curve(&ellipse, 0.5, 2.0, FitEnds::Free).expect("a smooth curve");
         assert!(error <= FIT_ACCURACY && !open.knots().is_periodic());
         assert_eq!(open.knots().range(), (0.5, 2.0));
+    }
+
+    #[test]
+    fn a_fit_with_held_ends_has_the_points_and_derivatives_of_the_curve_there_and_lies_as_close_as_a_free_one() {
+        // The special case (held ends) against the general one (free ends): both within the accuracy over the range,
+        // the held one exact at the ends in its point and first derivative, the free one only within the accuracy.
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 4.0, 1.5));
+        let (t0, t1) = (0.5, 2.0);
+        let (held, held_error) = fitted_curve(&ellipse, t0, t1, FitEnds::Held).expect("a smooth curve");
+        let (free, free_error) = fitted_curve(&ellipse, t0, t1, FitEnds::Free).expect("a smooth curve");
+        assert!(held_error <= FIT_ACCURACY && free_error <= FIT_ACCURACY);
+        assert_eq!(held.knots().range(), (t0, t1));
+        for t in [t0, t1] {
+            assert!(held.eval(t).dist(ellipse.eval(t)) < 1e-12, "at {t}");
+            assert!(held.derivative(t).dist(ellipse.derivative(t)) < 1e-12, "at {t}");
+            assert!(free.eval(t).dist(ellipse.eval(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+        }
+        for k in 0..=20 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 20.0;
+            assert!(held.eval(t).dist(ellipse.eval(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+        }
     }
 
     #[test]

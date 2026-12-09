@@ -110,9 +110,11 @@ pub enum SweepError {
     /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
     /// rational or periodic NURBS curve).
     Unsupported(EdgeId, u32),
-    /// The curve of this segment of the path is no motion of the profile: a curve on a surface that is no helix about
-    /// its direction (a curve of an intersection, whose tangent has no closed form), or a NURBS curve that is rational
-    /// or whose tangent turns by more than half a turn, which could sweep through itself within one side face.
+    /// The curve of this segment of the path is no motion of the profile: a curve on a surface along a straight line
+    /// of its parameter plane that is no helix about its direction (a helix with another direction than its axis, a
+    /// line or a circle on a cylinder), a NURBS curve whose tangent turns by more than half a turn, which could sweep
+    /// through itself within one side face, or a curve on a surface whose fit as the spine
+    /// ([`GeometricAlgorithmsCurve::spine`]) does not reach its accuracy.
     UnsupportedPath(u32),
     /// The tangent of this segment runs along the direction its frame takes its binormal from, somewhere within the
     /// angular resolution: the frame by that direction is not defined there.
@@ -155,11 +157,21 @@ pub enum SweepError {
 /// for a segment without a direction, the frame that does not turn about the tangent
 /// ([`pm_geometry::SweepMotion::minimizing`]), which in a plane is the frame of the plane.
 ///
-/// Invariant: consecutive segments meet within the linear resolution, and for a closed path the last ends where the
-/// first begins; a closed path of one segment is a whole circle or ellipse; `directions` has an entry per segment, a
-/// unit vector or none; `twist` is finite. Established by the caller. A segment whose tangent runs along its direction
-/// somewhere is refused by the sweep ([`SweepError::TangentAlongDirection`]), and so is a helix with another direction
-/// than its axis ([`SweepError::UnsupportedPath`]).
+/// The curve of every segment is its spine ([`GeometricAlgorithmsCurve::spine`]): the curve itself where it has its
+/// fourth and fifth derivatives in closed form, which the frame that carries the profile needs, and otherwise (a curve
+/// on a surface without them) its fit in space with the point and the tangent of the curve at both ends. The sweep
+/// builds every Face, Edge and Vertex on the spines, so they agree with each other exactly, and lie within the
+/// deviation of a fit, below the linear resolution and so within the tolerance of every Edge and Vertex, of the curve
+/// given; a point of the profile at a distance from the path moves as well by that distance times the angle by which
+/// the frame of a fit turns away from that of the curve, a deviation of the shape alone.
+///
+/// Invariant: every segment is its spine; consecutive segments meet within the linear resolution, and for a closed path
+/// the last ends where the first begins; a closed path of one segment is a curve periodic over its range;
+/// `directions` has an entry per segment, a unit vector or none; `twist` is finite. Established by [`SweepPath::new`]
+/// and [`SweepPath::planar`], which take the spines of the chain given; a path built from its fields holds it by its
+/// builder. A segment whose tangent runs along its direction somewhere is refused by the sweep
+/// ([`SweepError::TangentAlongDirection`]), and so is a helix with another direction than its axis
+/// ([`SweepError::UnsupportedPath`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepPath {
     /// The segments in the direction of travel.
@@ -186,21 +198,69 @@ pub struct SweepPiece {
 }
 
 impl SweepPath {
-    /// The path of `chain` in the plane with the unit normal `normal`, twisted by the rate `twist`: every segment with
-    /// that normal as its direction.
+    /// The path along `chain` with the frames by `directions`, twisted by the rate `twist`: every segment its spine
+    /// ([`GeometricAlgorithmsChain::spines`]), the one rule by which a sweep takes the curves it is given.
+    ///
+    /// # Parameters
+    /// - `chain`: the segments in the direction of travel.
+    /// - `directions`: per segment the direction its frame takes its binormal from, or none
+    ///   ([`SweepPath::directions`]).
+    /// - `twist`: the twist in radians per length of the path.
+    ///
+    /// # Returns
+    /// The path.
     ///
     /// # Preconditions
-    /// Those of the invariant of [`SweepPath`].
+    /// Those of the invariant of [`SweepPath`] but the spines, for `chain`; `directions` has an entry per segment.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment whose fit does not reach its accuracy.
     ///
     /// # Cost
-    /// O(segments).
-    pub fn planar(chain: CurveChain, normal: Vec3, twist: f64) -> SweepPath {
-        let directions = vec![Some(normal); chain.pieces().len()];
-        SweepPath {
-            chain,
+    /// A clone of every curve and per curve without its higher derivatives in closed form its fit
+    /// ([`GeometricAlgorithmsCurve::spine`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::SweepPath;
+    ///
+    /// // A line is its own spine: the path holds it as it is.
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 5.0, false);
+    /// let chain = CurveChain::new(vec![line], false);
+    /// let path = SweepPath::new(chain.clone(), vec![Some(Vec3::X)], 0.0).expect("a line");
+    /// assert_eq!(path.chain, chain);
+    /// ```
+    pub fn new(chain: CurveChain, directions: Vec<Option<Vec3>>, twist: f64) -> Result<SweepPath, SweepError> {
+        assert!(
+            directions.len() == chain.pieces().len(),
+            "a path has a direction or none per segment, got {} for {} segments",
+            directions.len(),
+            chain.pieces().len()
+        );
+        let unsupported = |k: usize| SweepError::UnsupportedPath(u32::try_from(k).expect("fewer than 2³² segments"));
+        Ok(SweepPath {
+            chain: chain.spines().map_err(unsupported)?,
             directions,
             twist,
-        }
+        })
+    }
+
+    /// The path of `chain` in the plane with the unit normal `normal`, twisted by the rate `twist`: every segment with
+    /// that normal as its direction ([`SweepPath::new`]).
+    ///
+    /// # Preconditions
+    /// Those of [`SweepPath::new`].
+    ///
+    /// # Errors
+    /// Those of [`SweepPath::new`].
+    ///
+    /// # Cost
+    /// That of [`SweepPath::new`].
+    pub fn planar(chain: CurveChain, normal: Vec3, twist: f64) -> Result<SweepPath, SweepError> {
+        let directions = vec![Some(normal); chain.pieces().len()];
+        SweepPath::new(chain, directions, twist)
     }
 
     /// The closed path cut open, for a twist that does not close it: the same way with the same rate, from the
@@ -212,7 +272,7 @@ impl SweepPath {
     ///
     /// # Preconditions
     /// The path is closed; `segment` is below the number of segments; `t` lies in the range of the segment; a lone
-    /// segment is a curve periodic in its parameter (a circle or an ellipse).
+    /// segment is a curve periodic in its parameter (a circle, an ellipse, a periodic NURBS curve).
     ///
     /// # Cost
     /// O(segments), a clone of every curve.
@@ -424,7 +484,7 @@ impl SweepPath {
     /// // A circle in a plane: its frames turn about its normal alone and come back as they left.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     /// let ring = ChainPiece::new(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, false);
-    /// let path = SweepPath::planar(CurveChain::new(vec![ring], true), Vec3::Z, 0.0);
+    /// let path = SweepPath::planar(CurveChain::new(vec![ring], true), Vec3::Z, 0.0).expect("a circle");
     /// assert_eq!(path.frames_closed().expect("a circle").twist, 0.0);
     /// ```
     pub fn frames_closed(&self) -> Result<SweepPath, SweepError> {
@@ -898,12 +958,12 @@ impl Motion {
     /// degree − 2, so the curve is C2 and its curvature continuous.
     ///
     /// # Errors
-    /// [`SweepError::UnsupportedPath`] for a curve on a surface that is no helix about the direction (a curve of an
-    /// intersection, a helix without its axis as the direction), a rational NURBS curve, and a NURBS curve whose
-    /// tangent cone is wider than a right angle: its tangent may turn by more than half a turn, and the side faces of
-    /// one segment could then run through each other, which nothing checks. [`SweepError::TangentAlongDirection`] for
-    /// a segment other than a line without twist whose tangent runs along the direction somewhere
-    /// ([`CurveEval::tangent_along`]), where its frame is not defined.
+    /// [`SweepError::UnsupportedPath`] for a curve on a surface that is no helix about the direction (a helix without
+    /// its axis as the direction, a line or a circle on a cylinder; a spine has no other curve on a surface), and a
+    /// NURBS curve, rational or not, whose tangent cone is wider than a right angle: its tangent may turn by more than
+    /// half a turn, and the side faces of one segment could then run through each other, which nothing checks.
+    /// [`SweepError::TangentAlongDirection`] for a segment other than a line without twist whose tangent runs along the
+    /// direction somewhere ([`CurveEval::tangent_along`]), where its frame is not defined.
     fn of(k: usize, s: &ChainPiece, direction: Option<Vec3>, twist: Twist) -> Result<Motion, SweepError> {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
         let unsupported = Err(SweepError::UnsupportedPath(index));
@@ -913,13 +973,13 @@ impl Motion {
                 return Ok(Motion::Translation(to - from));
             }
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
-            Curve::Nurbs(n) => {
+            Curve::Nurbs(_) => {
                 let wide = compare_exact(
                     s.curve.tangent_cone(s.t0, s.t1).half_angle(),
                     FRAC_PI_2,
                     "a half angle grown by the angular resolution against a right angle: a tie may turn half a turn",
                 ) != Ordering::Less;
-                if n.is_rational() || wide {
+                if wide {
                     return unsupported;
                 }
             }

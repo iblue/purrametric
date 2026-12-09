@@ -4,13 +4,12 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
 
 use pm_geometry::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
-use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, KnotVector, Line, NurbsCurve, SurfaceCurve,
-};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, SurfaceCurve};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
 use crate::curve_test_support::{
-    arc, built, circle, corner, distance_to, frame_at, limits, line, line_piece, radius_of,
+    arc, assert_same_cage_within, built, circle, corner, distance_to, frame_at, limits, line, line_piece,
+    quarter_rational_and_circle, radius_of,
 };
 use crate::error::{CageError, Parameter};
 use crate::ops_test_support::{fails, snapshot};
@@ -201,6 +200,18 @@ fn it_adds_components_and_names_no_element_for_a_symmetry() {
 }
 
 #[test]
+fn a_rational_path_carries_the_profile_as_the_circle_it_is() {
+    // The quarter circle as a rational quadratic, which has its higher derivatives in closed form, against the same
+    // quarter as a circle: the same cage, its rows at the same shares of the length, on the rational curve found by a
+    // search within the linear resolution.
+    let (rational, circle) = quarter_rational_and_circle();
+    let profile = line(Vec3::new(-0.5, -1.0, 0.0), Vec3::new(-0.5, 1.0, 0.0));
+    let along_rational = built(&Cage::new(), sweep(vec![profile.clone()], rational, [2, 3]));
+    let along_circle = built(&Cage::new(), sweep(vec![profile], circle, [2, 3]));
+    assert_same_cage_within(&along_rational.cage, &along_circle.cage, LINEAR_RESOLUTION);
+}
+
+#[test]
 fn what_cannot_be_built_is_refused_with_its_parameter() {
     let base = Cage::new();
     let profile = line(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0));
@@ -221,18 +232,6 @@ fn what_cannot_be_built_is_refused_with_its_parameter() {
     assert_eq!(
         fails(&base, sweep(vec![profile.clone()], tiny, [2, 3])),
         CageError::CurveTooShort(Parameter::Path)
-    );
-    // A rational NURBS curve has no frame to carry a profile.
-    let w = std::f64::consts::FRAC_1_SQRT_2;
-    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots");
-    let points = vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)];
-    let rational = Curve::Nurbs(Arc::new(
-        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("a curve"),
-    ));
-    let bent = CurveChain::new(vec![ChainPiece::new(rational, 0.0, 1.0, false)], false);
-    assert_eq!(
-        fails(&base, sweep(vec![profile.clone()], bent, [2, 3])),
-        CageError::PathUnsupported(Parameter::Path)
     );
     // The marked point on the path, and a rail through the path.
     let on_path = |rail: CurveChain, mark: Vec3| {

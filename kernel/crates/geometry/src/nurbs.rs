@@ -32,14 +32,15 @@ use pm_cache::{Cache, KeyedCache};
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, FIT_ACCURACY, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
-    Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
-    same_parameter, smaller_exact, sqrt, total_order_key,
+    Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, VectorSpace, binomial, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact,
+    parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
+use crate::analytic_box::box3;
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
 use crate::curve::Curve;
-use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
+use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::eval::{CurveEval, PCurveEval, derivative_box_from};
 use crate::knots::{KnotVector, NurbsError, with_width};
@@ -1055,8 +1056,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// The point and its derivatives up to `order` at t in the range of the knots (periodic: reduced), by the basis
-    /// functions; rational with the homogeneous derivatives A^(k) and w^(k) and C^(k) = (A^(k) − Σ_{i=1..k} binom(k,
-    /// i) · w^(i) · C^(k−i)) / w^(0) (Piegl–Tiller A4.2), summed in a fixed order.
+    /// functions; rational from the homogeneous derivatives A^(k) and w^(k) by the quotient rule
+    /// ([`quotient_derivatives`]).
     ///
     /// # Cost
     /// That of [`KnotVector::basis`] and p + 1 control points per derivative, p the degree; no allocation.
@@ -1095,13 +1096,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                 w[k] += nw;
             }
         }
-        for k in 0..=order {
-            let mut v = a[k];
-            for i in 1..=k {
-                v = v - out[k - i] * (binomial(k, i) * w[i]);
-            }
-            out[k] = v * (1.0 / w[0]);
-        }
+        quotient_derivatives(&a[..=order], &w[..=order], &mut out[..=order]);
         out
     }
 
@@ -2007,51 +2002,107 @@ impl NurbsCurve {
     }
 
     /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
-    /// [`Curve::fifth_derivative`]): in the range of the knots the derivative of the hodograph of the order `order` − 1
-    /// of the knot interval that holds t; 0 in the extension, a cubic and a line. Empty for a rational curve, whose
-    /// derivatives of these orders need the basis above [`MAX_DERIVATIVE_ORDER`].
+    /// [`Curve::fifth_derivative`]), in closed form: in the range of the knots from the knot interval that holds t in
+    /// Bernstein form, of a curve that is not rational the derivative of its hodograph of the order `order` − 1, of a
+    /// rational one C = A / w the quotient rule ([`quotient_derivatives`]) on the derivatives up to `order` of its
+    /// homogeneous numerator A and its weight w, two polynomials, from their hodographs; 0 in the extension, a cubic
+    /// and a line. The rational form with every weight 1 is the curve that is not rational, A = C and w = 1.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    /// - `order`: the order of the derivative, the fourth or the fifth.
+    ///
+    /// # Returns
+    /// The derivative by the parameter.
     ///
     /// # Preconditions
-    /// t is finite and lies in the domain; `order` > [`MAX_DERIVATIVE_ORDER`].
+    /// t is finite and lies in the domain; [`MAX_DERIVATIVE_ORDER`] < `order` < [`HIGHER_JET`].
     ///
     /// # Cost
-    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation.
-    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> Option<Vec3> {
+    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation; for a
+    /// rational curve its weights as well, and a value of every hodograph.
+    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> Vec3 {
         assert!(
-            order > MAX_DERIVATIVE_ORDER,
-            "the derivatives up to the order {MAX_DERIVATIVE_ORDER} are those of the evaluation, asked for {order}"
+            order > MAX_DERIVATIVE_ORDER && order < HIGHER_JET,
+            "the derivatives above the order {MAX_DERIVATIVE_ORDER} up to the fifth are those in closed form, asked \
+             for {order}"
         );
-        if self.is_rational() {
-            return None;
-        }
-        match self.axis().place(t) {
-            Place::Inside(r) => {
-                let mut below = self.extracted(self.knots.span(r));
-                for _ in 1..order {
-                    below = below.hodograph();
-                }
-                Some(below.value_and_derivative(r).1)
+        let Place::Inside(r) = self.axis().place(t) else {
+            return Vec3::ZERO;
+        };
+        let piece = self.extracted(self.knots.span(r));
+        if !piece.rational {
+            let mut below = piece;
+            for _ in 1..order {
+                below = below.hodograph();
             }
-            Place::Beyond(..) => Some(Vec3::ZERO),
+            return below.value_and_derivative(r).1;
         }
+        let n = piece.degree;
+        let mut numerator = Segment::polynomial(piece.t0, piece.t1, &piece.points[..=n]);
+        let mut weight = Segment::polynomial(piece.t0, piece.t1, &piece.weights[..=n]);
+        let mut a = [Vec3::ZERO; HIGHER_JET];
+        let mut w = [0.0; HIGHER_JET];
+        (a[0], w[0]) = (numerator.value(r), weight.value(r));
+        for k in 1..=order {
+            a[k] = numerator.value_and_derivative(r).1;
+            w[k] = weight.value_and_derivative(r).1;
+            if k < order {
+                numerator = numerator.hodograph();
+                weight = weight.hodograph();
+            }
+        }
+        let mut c = [Vec3::ZERO; HIGHER_JET];
+        quotient_derivatives(&a[..=order], &w[..=order], &mut c[..=order]);
+        c[order]
     }
 
-    /// A range of the signed curvature about `normal` over [t0, t1] (see [`Curve::signed_curvature_range`]): per piece
-    /// in Bernstein form the boxes of the first and the second derivative over its part in the range, the hulls of its
-    /// first and second hodograph cut to the part ([`Segment::derivative_boxes_over`]); (C′ × C″) · n from them by
-    /// interval arithmetic, over |C′|³ between the cubes of the nearest and the
-    /// farthest point of the box of C′ from the origin. Empty for a rational curve and where the box of C′ of a piece
-    /// holds the origin. A range within the parameter resolution is the curvature at its middle.
+    /// Enclosures per coordinate of C′ and C″ over [t0, t1] in the centred form ([`Range::centred_coordinates`]): the
+    /// derivative at the middle of the range within the bound of the next order times the reach from it, met with the
+    /// range symmetric about 0 from its own bound; the bounds from the hodographs of the pieces, by the rule of
+    /// Leibniz on a rational one ([`CurveEval::derivative_bounds_to_fourth`]). The bound of C‴ is a Lipschitz constant
+    /// of C″, which is continuous on every curve, so that both hold across the knots of the range too. They shrink
+    /// with the range, linearly. For the derivatives of a rational curve, whose hodographs have no Bernstein form of
+    /// its degree.
+    ///
+    /// # Returns
+    /// The enclosures of C′ and of C″, in this order.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// The bounds of the derivatives up to the third over the range ([`Nurbs::hodograph_bounds`]) and two derivatives
+    /// at its middle; no allocation.
+    fn centred_derivatives(&self, t0: f64, t1: f64) -> [[Range; 3]; 2] {
+        let [_, b1, b2, b3, _] = self.hodograph_bounds(t0, t1, length_of);
+        let range = Range::new(t0, t1);
+        let middle = range.middle();
+        let reach = range.reach_from(middle);
+        let d = self.derivatives_at(middle, 2);
+        [
+            Range::centred_coordinates(Some(d[1]), b1, b2, reach),
+            Range::centred_coordinates(Some(d[2]), b2, b3, reach),
+        ]
+    }
+
+    /// A range of the signed curvature about `normal` over [t0, t1] (see [`Curve::signed_curvature_range`]) from
+    /// boxes of the first and the second derivative: (C′ × C″) · n from them by interval arithmetic, over |C′|³
+    /// between the cubes of the nearest and the farthest point of the box of C′ from the origin. A curve that is not
+    /// rational takes per piece in Bernstein form the hulls of its first and second hodograph cut to its part in the
+    /// range ([`Segment::derivative_boxes_over`]); a rational one, whose hodographs have no Bernstein form of its
+    /// degree, its box of C′ ([`CurveEval::derivative_box`]) and the centred enclosure of C″
+    /// ([`NurbsCurve::centred_derivatives`]) over the whole range, which shrink with the range as well. Empty where
+    /// the box of C′ holds the origin. A range within the parameter resolution is the curvature at its middle.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `normal` is a unit vector.
     ///
     /// # Cost
-    /// One pass over the pieces of the range ([`Nurbs::pieces`]), O(degree) per piece.
+    /// Not rational: one pass over the pieces of the range ([`Nurbs::pieces`]), O(degree) per piece. Rational: the
+    /// bounds of its derivatives up to the third over the range by the rule of Leibniz, two derivatives at its middle
+    /// and its tangent cone.
     pub(crate) fn curvature_range_about(&self, t0: f64, t1: f64, normal: Vec3) -> Option<Range> {
-        if self.is_rational() {
-            return None;
-        }
         let ranges =
             |b: &Box3| -> [Range; 3] { std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))) };
         let curvature = |d1: Box3, d2: Box3| -> Option<Range> {
@@ -2081,6 +2132,10 @@ impl NurbsCurve {
         if same_parameter(t0, t1) {
             let d = self.derivatives_at((t0 + t1) / 2.0, 2);
             return curvature(Box3::from_point(d[1]), Box3::from_point(d[2]));
+        }
+        if self.is_rational() {
+            let [_, second] = self.centred_derivatives(t0, t1);
+            return curvature(self.derivative_box(t0, t1), box3(second));
         }
         let mut range: Option<Option<Range>> = None;
         self.whole_pieces(t0, t1, |s, part, _| {
@@ -2151,11 +2206,21 @@ impl CurveEval for NurbsCurve {
     /// Not rational: the hulls of the hodographs of the whole pieces cut to their parts in the range
     /// ([`Segment::derivative_boxes_over`]), united in their order; a ray to infinity has a constant derivative, which
     /// its piece of length 1 carries. A part of no width or within the rounding of a knot is the derivative there, from
-    /// the whole piece. Rational: the default from the tangent cone and the derivative bound, a hodograph of a rational
-    /// piece having no Bernstein form of its degree.
+    /// the whole piece. Rational, a hodograph of a rational piece having no Bernstein form of its degree: the box from
+    /// the tangent cone and the derivative bound ([`derivative_box_from`]), which holds the origin, met per coordinate
+    /// with the centred enclosure of C′ ([`NurbsCurve::centred_derivatives`]) over a finite range, which shrinks with
+    /// the range and leaves the origin where the curve does not stand still.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
         if self.is_rational() {
-            return derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1));
+            let cone = derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1));
+            if !(t0.is_finite() && t1.is_finite()) {
+                return cone;
+            }
+            let [first, _] = self.centred_derivatives(t0, t1);
+            return box3(std::array::from_fn(|k| {
+                let boxed = Range::new(cone.min.component(k), cone.max.component(k));
+                boxed.meet_exact(first[k]).unwrap_or(boxed)
+            }));
         }
         let mut b = Box3::empty();
         self.whole_pieces(t0, t1, |s, part, _| {
@@ -2487,6 +2552,42 @@ impl Nurbs<Vec3> {
         };
         let (curve, _) = Nurbs::fit(breaks, exact, |_, fitted: Vec3, exact: Vec3| fitted.dist(exact))?;
         Ok(curve)
+    }
+}
+
+/// The length of the derivatives of a curve from its value up to the fifth, the highest order a curve gives in closed
+/// form ([`Curve::fifth_derivative`]): two above [`NEXT_DERIVATIVE_ORDER`]. Follows from it.
+pub(crate) const HIGHER_JET: usize = NEXT_DERIVATIVE_ORDER + 2;
+
+/// The derivatives C⁽ᵏ⁾ for k = 0 … n − 1 of a rational curve C = A / w at one parameter, from the derivatives of its
+/// homogeneous numerator A and of its weight w there, by the rule of Leibniz on A = w · C: C⁽ᵏ⁾ = (A⁽ᵏ⁾ − Σᵢ₌₁ᵏ
+/// C(k, i) · w⁽ⁱ⁾ · C⁽ᵏ⁻ⁱ⁾) / w (Piegl–Tiller A4.2), summed in a fixed order. Exact up to the rounding of the sums;
+/// with w = 1 and its derivatives 0 the derivatives of A.
+///
+/// # Parameters
+/// - `numerator`: A⁽ᵏ⁾ for k = 0 … n − 1.
+/// - `weight`: w⁽ᵏ⁾ for k = 0 … n − 1.
+/// - `out`: receives C⁽ᵏ⁾ for k = 0 … n − 1.
+///
+/// # Preconditions
+/// The three slices have the same length n; the weight w = `weight[0]` is positive.
+///
+/// # Cost
+/// O(n²) operations, no allocation.
+fn quotient_derivatives<P: VectorSpace>(numerator: &[P], weight: &[f64], out: &mut [P]) {
+    assert!(
+        numerator.len() == weight.len() && weight.len() == out.len(),
+        "the derivatives of a numerator, of its weight and of their quotient up to one order, got {}, {} and {}",
+        numerator.len(),
+        weight.len(),
+        out.len()
+    );
+    for k in 0..out.len() {
+        let mut v = numerator[k];
+        for i in 1..=k {
+            v = v - out[k - i] * (binomial(k, i) * weight[i]);
+        }
+        out[k] = v * (1.0 / weight[0]);
     }
 }
 

@@ -13,7 +13,8 @@ use crate::nurbs::NurbsCurve;
 use crate::nurbs_surface::NurbsSurface;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
-use crate::{CurveEval, DomainLimit, PCurveEval};
+use crate::{CurveEval, DomainLimit, Line2, PCurve, PCurveEval, SurfaceCurve};
+use pm_numerics::Vec2;
 
 fn frame() -> Frame {
     Frame::new(Vec3::new(0.5, -1.0, 0.25), Vec3::Z, Vec3::X).expect("not parallel")
@@ -430,7 +431,17 @@ fn the_types_with_an_offset_of_their_own_type_and_those_without_fourth_derivativ
     let on_offset = Surface::Offset(Arc::new(offset(extruded_circle(2.0), 0.5)));
     assert!(!on_offset.carries_offset());
     assert!(OffsetSurface::on(on_offset, 0.5).is_none());
-    // A quarter circle as a rational quadratic has no fourth derivative in closed form.
+    // The equator of a sphere has no fourth derivative in closed form: a sphere has no partial derivatives of the
+    // fifth order.
+    let sphere = Surface::Sphere(crate::Sphere::new(frame(), 1.0));
+    let equator = Curve::Surface(Arc::new(SurfaceCurve::new(
+        sphere,
+        PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0))),
+    )));
+    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(equator, Vec3::Z)));
+    assert!(!extruded.has_fourth_derivatives() && extruded.fourth_derivatives(0.5, 0.0).is_none());
+    assert!(OffsetSurface::on(extruded, 0.5).is_none());
+    // A quarter circle as a rational quadratic has its fourth derivative in closed form: its extrusion carries one.
     let w = std::f64::consts::FRAC_1_SQRT_2;
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![
@@ -441,11 +452,9 @@ fn the_types_with_an_offset_of_their_own_type_and_those_without_fourth_derivativ
     let rational = Curve::Nurbs(Arc::new(
         NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
     ));
-    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rational, Vec3::Z)));
-    assert!(!extruded.has_fourth_derivatives() && extruded.fourth_derivatives(0.5, 0.0).is_none());
-    assert!(OffsetSurface::on(extruded, 0.5).is_none());
+    let extruded_rational = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rational, Vec3::Z)));
     // The surfaces that carry one have their fourth derivatives at every point.
-    for base in [extruded_circle(2.0), twisted_wall()] {
+    for base in [extruded_circle(2.0), twisted_wall(), extruded_rational] {
         assert!(base.carries_offset() && base.fourth_derivatives(0.1, 0.3).is_some());
     }
 }

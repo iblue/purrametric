@@ -59,6 +59,7 @@ mod planar_loop;
 mod plane_crossing;
 mod result;
 mod sample;
+mod spine;
 mod surface_axial;
 mod surface_crest;
 mod surface_distance;
@@ -105,6 +106,7 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use spine::GeometricAlgorithmsChain;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
@@ -166,7 +168,8 @@ pub trait GeometricAlgorithmsCurve {
     /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
     /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
     /// of the axis. Empty where the surface would be a surface of revolution of no analytic type and no NURBS of its
-    /// own (an ellipse, a rational curve, a curve on a surface): the geometry does not have that type yet.
+    /// own (an ellipse, a rational curve, a curve on a surface): its turn is the sweep surface along a circle about the
+    /// axis ([`pm_geometry::SweepSurface::along`]), which the caller builds.
     ///
     /// # Preconditions
     /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis, or
@@ -393,6 +396,64 @@ pub trait GeometricAlgorithmsCurve {
     /// assert!(fitted.eval(0.3).dist(helix.eval(0.3)) < 2.0 * FIT_ACCURACY);
     /// ```
     fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError>;
+
+    /// The spine of a sweep along the curve over [t0, t1]: the curve a sweep carries a profile along in its place, one
+    /// rule for every sweep. The curve itself where it has its fourth and fifth derivatives in closed form
+    /// ([`Curve::has_higher_derivatives`]), which the frame of the sweep needs, with the deviation 0; otherwise (a
+    /// curve on a surface that is no straight line in the parameter plane of a cylinder or a cone, a helix, a circle or
+    /// a generator) its fit in space with the same parameter, within [`pm_numerics::FIT_ACCURACY`] of it at the places
+    /// of measurement and [`pm_geometry::FIT_TRUE_ACCURACY`] between them: with `closed` periodic over the range,
+    /// otherwise with the point and the first derivative of the curve held at both ends
+    /// ([`pm_geometry::Nurbs::fit_with_ends`]), so that the spine starts and ends as the curve does and meets its
+    /// neighbours in a chain as the curve does. With the deviation measured.
+    ///
+    /// Who carries the deviation: the sweep builds every Face, Edge and Vertex it makes on the one spine, so they agree
+    /// with each other exactly; they lie within the deviation of where the curve would put them, which is below the
+    /// linear resolution, the least tolerance of an Edge and a Vertex. A point of the profile at a distance from the
+    /// spine moves as well by that distance times the angle by which the frame of the fit turns away from that of the
+    /// curve: a deviation of the shape, the same for every Face of the sweep.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range of the sweep.
+    /// - `t1`: its end.
+    /// - `closed`: the range is one period after which the curve repeats, a closed path of a single curve.
+    ///
+    /// # Returns
+    /// The spine, with the same parameter over [t0, t1], and its largest deviation from the curve measured.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve is defined and regular over the range; with `closed`, the curve repeats after
+    /// t1 − t0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of the range if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A clone of the curve where it is its own spine (a pointer for a NURBS curve), otherwise the fit of
+    /// [`GeometricAlgorithmsCurve::fitted`] and the first derivative at both ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{
+    ///     Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line2, OffsetSurface, PCurve, Surface, SurfaceCurve,
+    /// };
+    /// use pm_numerics::{FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A diagonal on the offset of an extruded circle: a curve on a procedural surface, taken by its fit.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Circle(Circle::new(frame, 2.0)), Vec3::Z)));
+    /// let offset = Surface::Offset(Arc::new(OffsetSurface::on(base, 0.5).expect("an offset")));
+    /// let diagonal = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)));
+    /// let curve = Curve::Surface(Arc::new(SurfaceCurve::new(offset, diagonal)));
+    /// let (spine, error) = curve.spine(0.0, 1.0, false).expect("a smooth curve");
+    /// assert!(!curve.has_higher_derivatives() && spine.has_higher_derivatives() && error <= FIT_ACCURACY);
+    /// assert!(spine.eval(0.0).dist(curve.eval(0.0)) < 1e-12);
+    /// assert!(spine.derivative(1.0).dist(curve.derivative(1.0)) < 1e-12);
+    /// ```
+    fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError>;
 
     /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
@@ -2168,7 +2229,16 @@ impl GeometricAlgorithmsCurve for Curve {
     }
 
     fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError> {
-        create::fitted_curve(self, t0, t1, closed)
+        let ends = if closed {
+            create::FitEnds::Closed
+        } else {
+            create::FitEnds::Free
+        };
+        create::fitted_curve(self, t0, t1, ends)
+    }
+
+    fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError> {
+        spine::spine(self, t0, t1, closed)
     }
 
     fn continued_pcurve(
@@ -2631,8 +2701,8 @@ impl GeometricAlgorithmsPCurve for PCurve {
 /// The extensions of this layer, to import with `use pm_geometric_algorithms::prelude::*`.
 pub mod prelude {
     pub use crate::{
-        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurve,
-        GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
+        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsChain,
+        GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
     };
 }
 

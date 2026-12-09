@@ -499,7 +499,8 @@ fn a_straight_piece_of_a_path_in_the_plane_of_the_contour_sweeps_the_same_sheet_
     let extruded = Sheets::checked(extruded, profile, bodies);
     let mut swept = World::new();
     let profile = curves(&mut swept, &[polyline(&corners)]);
-    let path = SweepPath::planar(CurveChain::new(vec![straight(Vec3::ZERO, motion)], false), Vec3::Z, 0.0);
+    let path = SweepPath::planar(CurveChain::new(vec![straight(Vec3::ZERO, motion)], false), Vec3::Z, 0.0)
+        .expect("a path of curves with their spines");
     let bodies = swept
         .sweep_curves(&profile, &path, name(Token::Body, 2), by_cell)
         .expect("swept along a piece in its plane");
@@ -589,7 +590,8 @@ fn a_face_does_not_move_within_its_plane_and_a_corner_cuts_no_strip_in_it() {
         ),
         Vec3::Z,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     assert_eq!(
         world.sweep_curves(&line, &path, name(Token::Body, 2), by_cell),
         Err(SweepError::PathCorner(1))

@@ -1,6 +1,7 @@
 //! Sweep: profiles carried along a path in the frame the sweeps of the kernel use for a rigid profile, optionally scaled
 //! and turned to keep a marked point on a second rail.
 
+use pm_geometric_algorithms::GeometricAlgorithmsChain;
 use pm_geometry::{
     CarriedCurve, ChainCarriage, Curve, CurveChain, CurveEval, CurvePlane, Frame, MeasuredChain, PlaneCrossing, RowFit,
 };
@@ -252,7 +253,10 @@ fn measured_rail(rail: &SweepRail) -> Result<RowFit, CageError> {
     Ok(RowFit::new(measured, rail.mark))
 }
 
-/// Fits the path and finds the motion of every row.
+/// Fits the path and finds the motion of every row. The path is carried along its spines
+/// ([`GeometricAlgorithmsChain::spines`]), the rule by which every sweep takes the curves it is given: a curve on a
+/// surface without its higher derivatives in closed form by its fit in space, with the point and the tangent of the
+/// curve at both ends.
 ///
 /// With `mitred` the frame turns at the corners of the path, so that what lies across the path stays across it, and the
 /// row at a corner is the ring cut by the plane that bisects the two legs ([`Mitre`]); without, a corner leaves what is
@@ -267,8 +271,9 @@ fn measured_rail(rail: &SweepRail) -> Result<RowFit, CageError> {
 ///
 /// # Errors
 /// The errors of [`fit_chain`](crate::fit_chain) with [`Parameter::Path`]; [`CageError::PathUnsupported`] for a path
-/// without a carriage ([`ChainCarriage::new`]), a closed one whose carriage does not return or that no twist about its
-/// tangent closes ([`ChainCarriage::closed_by_twist`]), or a mitred one that runs back the way it came at a corner;
+/// with a piece whose spine does not converge, without a carriage ([`ChainCarriage::new`]), a closed one whose
+/// carriage does not return or that no twist about its tangent closes ([`ChainCarriage::closed_by_twist`]), or a
+/// mitred one that runs back the way it came at a corner;
 /// [`CageError::RailDegenerate`] where the marked point lies on the path or the rail passes through it at a row; the
 /// errors of the measure of the rail ([`CageError::CurveNotMeasurable`], [`CageError::CurveTooShort`], with
 /// [`Parameter::Rail`]).
@@ -278,7 +283,8 @@ pub(crate) fn carry_along(
     rail: Option<&SweepRail>,
     mitred: bool,
 ) -> Result<Carried, CageError> {
-    let path = fit_chain(path, faces, Parameter::Path)?;
+    let spines = path.spines().map_err(|_| CageError::PathUnsupported(Parameter::Path))?;
+    let path = fit_chain(&spines, faces, Parameter::Path)?;
     let unsupported = |_| CageError::PathUnsupported(Parameter::Path);
     let carriage = if mitred {
         ChainCarriage::turning_at_corners(&path.chain)

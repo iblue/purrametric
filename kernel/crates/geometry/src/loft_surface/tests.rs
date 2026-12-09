@@ -777,11 +777,12 @@ fn the_description_names_the_sections() {
 }
 
 #[test]
-fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivatives() {
+fn a_curve_on_a_surface_is_a_section_without_fourth_derivatives_beside_a_rational_curve_with_them() {
     // A quarter circle as a rational quadratic, and the same quarter at the height 1 as the equator, the line along u
     // at v = 0, of a sphere of radius 1 about (0, 0, 1): the ruled loft between them is the lines between their points
-    // of equal share, its derivatives those of the general case, but neither curve has a fourth derivative in closed
-    // form (a sphere has no partial derivatives of the fourth order), so neither has the loft.
+    // of equal share, its derivatives those of the general case. The rational curve has its fourth derivative in
+    // closed form, the curve on the sphere none (a sphere has no partial derivatives of the fifth order), so neither
+    // has the loft.
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
     let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
@@ -807,8 +808,8 @@ fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivat
             t_end: 0.0,
         },
     );
-    assert!(!a.has_fourth_derivative() && !b.has_fourth_derivative());
-    assert_eq!((a.fourth_derivative(0.5), b.fourth_derivative(0.5)), (None, None));
+    assert!(a.has_fourth_derivative() && !b.has_fourth_derivative());
+    assert!(a.fourth_derivative(0.5).is_some() && b.fourth_derivative(0.5).is_none());
     let s = LoftSurface::new(vec![a.clone(), b.clone()], LoftBlend::new(&[0.0, 1.0]));
     assert!(!s.has_fourth_derivatives());
     assert_eq!(s.fourth_derivatives(0.3, 0.5), None);
