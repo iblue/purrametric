@@ -160,11 +160,17 @@ impl Exact {
         Exact(e.parts().to_vec())
     }
 
+    /// The product: `self` scaled by each component of `other`, summed, in three buffers for the whole sum.
     fn times(&self, other: &Exact) -> Exact {
-        other
-            .0
-            .iter()
-            .fold(Exact(Vec::new()), |sum, &b| sum.plus(&self.scaled(b)))
+        let capacity = 2 * self.0.len() * other.0.len();
+        let (mut sum, mut spare) = (Large::with_capacity(capacity), Large::with_capacity(capacity));
+        let mut scaled = Large::with_capacity(2 * self.0.len());
+        for &b in &other.0 {
+            scaled.set_scaled(&self.0, b);
+            spare.set_sum(sum.parts(), scaled.parts());
+            std::mem::swap(&mut sum, &mut spare);
+        }
+        Exact(sum.parts().to_vec())
     }
 
     fn sign(&self) -> Ordering {
