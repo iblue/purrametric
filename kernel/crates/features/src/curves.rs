@@ -30,9 +30,13 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind, PCurve, Surface};
+use pm_geometric_algorithms::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod};
+use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind, MAX_NURBS_DEGREE, PCurve, Surface};
 use pm_naming::{Evidence, Link, LinkKind, Name, SplitGroup, Token};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, is_sliver, largest_tolerance};
+use pm_numerics::{
+    Box3, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
+    is_sliver, largest_tolerance,
+};
 use pm_operations::{BoundaryChain, BoundaryCurve};
 use pm_sketch::SketchError;
 
@@ -59,6 +63,16 @@ pub struct PieceOnFace {
     pub pcurve: PCurve,
 }
 
+/// What the rebuild of a curve reports with it: the number of control points of the B-splines it was rebuilt as and
+/// how far they lie from the curves they were rebuilt from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveFit {
+    /// The number of control points, of all rebuilt runs together.
+    pub count: usize,
+    /// The largest deviation of a rebuilt run from what it was rebuilt from, in mm.
+    pub deviation: f64,
+}
+
 /// A construction curve in a state: the one curve of a curve feature (a Helix, a Project Curve), a chain of smooth
 /// pieces with a name per piece and per point (see the module).
 ///
@@ -82,6 +96,7 @@ pub struct CurveEntry {
     joints: Vec<Option<JointKind>>,
     tolerances: Vec<f64>,
     on: Vec<Option<PieceOnFace>>,
+    fit: Option<CurveFit>,
 }
 
 impl CurveEntry {
@@ -200,7 +215,18 @@ impl CurveEntry {
             joints,
             tolerances,
             on,
+            fit: None,
         })
+    }
+
+    /// The entry with what the rebuild of the curve reports: its control points and its deviation.
+    pub fn with_fit(self, fit: CurveFit) -> CurveEntry {
+        CurveEntry { fit: Some(fit), ..self }
+    }
+
+    /// What the rebuild of the curve reports; none for a curve that is not rebuilt.
+    pub fn fit(&self) -> Option<CurveFit> {
+        self.fit
     }
 
     /// The name of the curve, that of its feature, e.g. Helix 1.
@@ -394,9 +420,121 @@ pub enum CurveFailure {
         /// The two Faces, of the extrusion and of the part; the Faces of the extrusion by the pieces of the source.
         faces: Vec<Name>,
     },
+    /// Edit Curve: no curve is chosen.
+    NoInput,
+    /// A rebuild with a degree it does not take.
+    DegreeOutOfRange {
+        /// The degree asked for.
+        degree: u32,
+        /// The lowest degree of a rebuild.
+        lowest: u32,
+        /// The highest degree of a rebuild, that of the kernel's NURBS.
+        highest: u32,
+    },
+    /// A rebuild by a number of control points below the fewest its kept corners and held points need, or above the
+    /// most of any fit ([`Rebuild::fewest`], [`Rebuild::most`]).
+    CountOutOfRange {
+        /// The number asked for.
+        count: u32,
+        /// The fewest.
+        fewest: u32,
+        /// The most.
+        most: u32,
+    },
+    /// A rebuild within a tolerance not above the linear resolution, which no deviation can be told from.
+    ToleranceBelowResolution {
+        /// The tolerance asked for, in mm.
+        tolerance: f64,
+    },
+    /// A held tangent of a rebuild comes out with a length that is not positive: the curve would leave its end
+    /// backwards.
+    TangentNotHeld {
+        /// 0 for the start, 1 for the end.
+        end: usize,
+    },
+    /// The least squares of a rebuild have no unique solution, or a fit cannot be measured.
+    RebuildFailed,
+    /// Edit Curve: a move sets a weight that is not positive.
+    WeightNotPositive {
+        /// The index of the move.
+        index: usize,
+    },
+    /// Edit Curve: the curve with its control points moved or laid into the plane is not regular there: it folds or
+    /// stands still.
+    EditedCurveSingular {
+        /// The place.
+        at: Vec3,
+    },
 }
 
 impl CurveFailure {
+    /// Checks a rebuild against what it takes, before it runs: its degree from [`REBUILD_MIN_DEGREE`] to
+    /// [`MAX_NURBS_DEGREE`], a count from the fewest to the most control points for `corners` kept corners of a
+    /// `closed` chain or an open one ([`Rebuild::fewest`], [`Rebuild::most`]), a finite tolerance above the linear
+    /// resolution (by more than the accuracy of a fit, within which the two cannot be told apart).
+    ///
+    /// # Errors
+    /// [`CurveFailure::DegreeOutOfRange`], [`CurveFailure::CountOutOfRange`], [`CurveFailure::ToleranceBelowResolution`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::CurveFailure;
+    /// use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+    ///
+    /// let rebuild = Rebuild {
+    ///     degree: 3,
+    ///     method: RebuildMethod::Count(3),
+    ///     hold_ends: true,
+    ///     hold_tangents: false,
+    ///     keep_corners: false,
+    /// };
+    /// let below = CurveFailure::CountOutOfRange { count: 3, fewest: 4, most: rebuild.most() };
+    /// assert_eq!(CurveFailure::check_rebuild(&rebuild, 0, false), Err(below));
+    /// let tight = Rebuild { method: RebuildMethod::Tolerance(1e-6), ..rebuild };
+    /// assert_eq!(
+    ///     CurveFailure::check_rebuild(&tight, 0, false),
+    ///     Err(CurveFailure::ToleranceBelowResolution { tolerance: 1e-6 })
+    /// );
+    /// ```
+    pub fn check_rebuild(rebuild: &Rebuild, corners: usize, closed: bool) -> Result<(), CurveFailure> {
+        let highest = u32::try_from(MAX_NURBS_DEGREE).expect("the highest degree fits 32 bits");
+        if !(REBUILD_MIN_DEGREE..=highest).contains(&rebuild.degree) {
+            return Err(CurveFailure::DegreeOutOfRange {
+                degree: rebuild.degree,
+                lowest: REBUILD_MIN_DEGREE,
+                highest,
+            });
+        }
+        match rebuild.method {
+            RebuildMethod::Count(count) => {
+                let (fewest, most) = (rebuild.fewest(corners, closed), rebuild.most());
+                if !(fewest..=most).contains(&count) {
+                    return Err(CurveFailure::CountOutOfRange { count, fewest, most });
+                }
+            }
+            RebuildMethod::Tolerance(tolerance) => {
+                let above = tolerance.is_finite()
+                    && match compare_with_tolerance(tolerance, LINEAR_RESOLUTION, FIT_ACCURACY) {
+                        Comparison::Greater => true,
+                        Comparison::Less | Comparison::Within => false,
+                    };
+                if !above {
+                    return Err(CurveFailure::ToleranceBelowResolution { tolerance });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The failure of a curve feature for the failure of its rebuild: [`CurveFailure::TangentNotHeld`] with the end,
+    /// [`CurveFailure::RebuildFailed`] for least squares without a unique solution or a fit that cannot be measured.
+    pub fn of_rebuild(error: RebuildError) -> FeatureError {
+        FeatureError::Curve(match error {
+            RebuildError::TangentNotHeld { end } => CurveFailure::TangentNotHeld { end },
+            RebuildError::Singular | RebuildError::NotConverged => CurveFailure::RebuildFailed,
+        })
+    }
+
     /// The failure of a curve feature whose curves do not join into one chain: [`CurveFailure::NotAChain`] for a
     /// branch, [`CurveFailure::NotOneChain`] for none or several chains.
     pub fn of_chain(failure: ChainFailure) -> FeatureError {

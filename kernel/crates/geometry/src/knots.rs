@@ -454,6 +454,17 @@ impl Basis {
         values: [0.0; BASIS_SLOTS],
     };
 
+    /// The basis of `local`, computed up to `order`: every row, the derivatives above `order` as 0. The places of the
+    /// functions beyond the degree are left as they are.
+    fn fill<const W: usize>(&mut self, local: &LocalBasis<W>, order: usize) {
+        self.first = local.first;
+        self.order = order;
+        let (rows, _) = self.values.as_chunks_mut::<{ MAX_NURBS_DEGREE + 1 }>();
+        for (row, values) in rows.iter_mut().zip(&local.values) {
+            row[..W].copy_from_slice(values);
+        }
+    }
+
     /// The index of the first control point whose function does not vanish. In a periodic direction it may lie
     /// outside [0, count): the control point of index i is that of i modulo count, and a NURBS with a winding moves it
     /// by the winding times the number of periods i lies off.
@@ -949,15 +960,7 @@ impl KnotVector {
     /// # Cost
     /// As for [`KnotVector::basis`], without the copy of the result.
     pub(crate) fn basis_into(&self, t: f64, order: usize, basis: &mut Basis) {
-        with_width!(self.degree, W => {
-            let local = self.local_basis::<W>(t, order);
-            basis.first = local.first;
-            basis.order = order;
-            let (rows, _) = basis.values.as_chunks_mut::<{ MAX_NURBS_DEGREE + 1 }>();
-            for (row, values) in rows.iter_mut().zip(&local.values) {
-                row[..W].copy_from_slice(values);
-            }
-        });
+        with_width!(self.degree, W => basis.fill(&self.local_basis::<W>(t, order), order));
     }
 
     /// [`KnotVector::basis`] in tables of the width `W`: without derivatives the triangle of the values (A2.2), with
@@ -973,25 +976,8 @@ impl KnotVector {
             "derivatives up to order {MAX_DERIVATIVE_ORDER}, got {order}"
         );
         assert_eq!(W, self.degree + 1, "the tables of a basis are sized to its degree");
-        let p = W - 1;
         let span = self.span(t);
-        // For j in 1..=p: left[j] = t − u[span + 1 − j] and right[j] = u[span + j] − t, with u the knots (of a periodic
-        // vector continued by its period).
-        let mut left = [0.0; W];
-        let mut right = [0.0; W];
-        // The 2p knots u[span − p + 1] … u[span + p] around the span.
-        let around = self.around(span);
-        for j in 1..W {
-            left[j] = t - around[p - j];
-            right[j] = around[p - 1 + j] - t;
-        }
-        let first = span as isize - p as isize;
-        match order {
-            0 => values_only(first, &left, &right),
-            1 => with_derivatives::<W, 1>(first, &left, &right),
-            2 => with_derivatives::<W, 2>(first, &left, &right),
-            _ => with_derivatives::<W, 3>(first, &left, &right),
-        }
+        basis_around::<W>(span as isize - self.degree as isize, self.around(span), t, order)
     }
 
     /// Checks `weights` against the invariant of the weights of a curve with these knots: empty (not rational) or one
@@ -1002,6 +988,86 @@ impl KnotVector {
     pub fn check_weights(&self, weights: &[f64]) -> Result<(), NurbsError> {
         check_weights(weights, self.count())
     }
+}
+
+/// The basis of the degree `W` − 1 at `t` with its derivatives up to `order`, of the 2p knots `around` the knot
+/// interval that holds `t` (u[span − p + 1] … u[span + p] for the interval [u[span], u[span + 1])), with the first
+/// control point `first` = span − p.
+///
+/// # Preconditions
+/// `around` holds 2(`W` − 1) knots; `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+fn basis_around<const W: usize>(first: isize, around: &[f64], t: f64, order: usize) -> LocalBasis<W> {
+    let p = W - 1;
+    // For j in 1..=p: left[j] = t − u[span + 1 − j] and right[j] = u[span + j] − t.
+    let mut left = [0.0; W];
+    let mut right = [0.0; W];
+    for j in 1..W {
+        left[j] = t - around[p - j];
+        right[j] = around[p - 1 + j] - t;
+    }
+    match order {
+        0 => values_only(first, &left, &right),
+        1 => with_derivatives::<W, 1>(first, &left, &right),
+        2 => with_derivatives::<W, 2>(first, &left, &right),
+        _ => with_derivatives::<W, 3>(first, &left, &right),
+    }
+}
+
+/// The basis functions of B-spline data that do not vanish at `t`, with their derivatives up to `order`, of knots that
+/// need not satisfy the invariant of a [`KnotVector`]: inner knots of a multiplicity up to the degree (a corner, a simple
+/// knot of a quadratic). The function of the interval that holds `t` ([u_i, u_{i+1}) of positive width; at the end of the
+/// range the last one, at its start the first one), as [`KnotVector::basis`] gives it for knots that satisfy it.
+///
+/// # Parameters
+/// - `degree`: the degree p, 1 to [`MAX_NURBS_DEGREE`].
+/// - `knots`: n + p + 1 knots for n control points, not falling; the range is u_p … u_n.
+/// - `t`: the parameter, in the range within the parameter resolution.
+/// - `order`: the highest derivative, at most [`MAX_DERIVATIVE_ORDER`].
+///
+/// # Returns
+/// The basis; [`Basis::first`] is the index of the control point of its first function.
+///
+/// # Preconditions
+/// As in the parameters; the range has a positive width.
+///
+/// # Cost
+/// O(log n + p² + p · `order`²), without allocation.
+pub(crate) fn data_basis(degree: usize, knots: &[f64], t: f64, order: usize) -> Basis {
+    assert!(
+        (1..=MAX_NURBS_DEGREE).contains(&degree) && order <= MAX_DERIVATIVE_ORDER,
+        "a basis of the degree {degree} up to the order {order}"
+    );
+    assert!(
+        knots.len() > 2 * degree + 1,
+        "B-spline data of the degree {degree} have more than {} knots",
+        2 * degree + 1
+    );
+    let n = knots.len() - degree - 1;
+    let same = |a: f64, b: f64| {
+        compare_exact(
+            a,
+            b,
+            "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+        ) == Ordering::Equal
+    };
+    let at_or_below = |knot: f64| compare_exact(knot, t, "a parameter against a knot: the basis is continuous at it");
+    let mut span = degree + knots[degree + 1..n].partition_point(|&k| at_or_below(k) != Ordering::Greater);
+    if at_or_below(knots[degree]) != Ordering::Less {
+        // At or before the start: the first interval of positive width.
+        span = degree;
+        while same(knots[span], knots[span + 1]) {
+            span += 1;
+        }
+    } else {
+        // Inside or at the end: the last interval of positive width at or before the one found.
+        while same(knots[span], knots[span + 1]) {
+            span -= 1;
+        }
+    }
+    let mut basis = Basis::EMPTY;
+    let around = &knots[span + 1 - degree..=span + degree];
+    with_width!(degree, W => basis.fill(&basis_around::<W>(span as isize - degree as isize, around, t, order), order));
+    basis
 }
 
 /// The basis of the degree `W` − 1 without derivatives (A2.2), of the parameter with the differences to the knots `left`
@@ -1178,6 +1244,38 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2.5, 3, 4 over one period: four control points.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0], true).expect("valid knots")
+    }
+
+    #[test]
+    fn the_basis_of_data_is_that_of_the_knot_vector_and_reaches_knots_of_the_degree() {
+        // The general case (knots as given) against the special one (a knot vector of the kernel), with derivatives.
+        let k = open();
+        for i in 0..=40 {
+            let t = i as f64 * 0.1;
+            let (data, vector) = (data_basis(3, k.knots(), t, 3), k.basis(t, 3));
+            assert_eq!(data.first(), vector.first());
+            for order in 0..=3 {
+                for r in 0..=3 {
+                    assert!(
+                        crate::test_support::same_value(data.at(order, r), vector.at(order, r)),
+                        "{t} {order} {r}"
+                    );
+                }
+            }
+        }
+        // A knot of multiplicity 3 of a cubic: at it only the function of the point there, 1; the basis sums to 1
+        // around it.
+        let corner = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        let at = data_basis(3, &corner, 1.0, 0);
+        assert_eq!(at.first(), 3);
+        assert!(crate::test_support::same_value(at.at(0, 0), 1.0));
+        for t in [0.5, 0.999, 1.001, 2.0] {
+            let b = data_basis(3, &corner, t, 1);
+            let (sum, slope): (f64, f64) = (0..=3)
+                .map(|r| (b.at(0, r), b.at(1, r)))
+                .fold((0.0, 0.0), |a, v| (a.0 + v.0, a.1 + v.1));
+            assert!(crate::test_support::same_value(sum, 1.0) && slope.abs() < 1e-12, "{t}");
+        }
     }
 
     #[test]

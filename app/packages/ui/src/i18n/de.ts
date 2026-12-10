@@ -227,6 +227,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Helix um die Achse eines Kreises oder Kreisbogens einer Skizze oder einer kreisförmigen Kante erzeugen, die auf ihm beginnt.',
   'tip.projectCurve':
     'Kurven einer Skizze oder Konstruktionskurven entlang der Normalen einer Ebene auf Flächen projizieren, als Konstruktionskurve auf ihnen.',
+  'tip.editCurve':
+    'Eine Kette aus Kanten, Skizzenkurven oder Konstruktionskurven als einen Spline neu aufbauen und ihn durch Verschieben seiner Kontrollpunkte formen.',
   'tip.plane':
     'Eine Konstruktionsebene erstellen: parallel, durch Punkte, senkrecht zu einer Linie oder Kurve, in der Mitte oder im Winkel.',
   'tip.extrude':
@@ -884,6 +886,48 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'projectCurve.allFaces': 'Alle Flächen',
   'projectCurve.faces': 'Flächen',
   'projectCurve.facesHint': 'Die Flächen wählen, auf die projiziert wird.',
+  'projectCurve.rebuildSection': 'Neuaufbau',
+  'projectCurve.rebuild': 'Als Splines neu aufbauen',
+  'curve.degree': 'Grad',
+  'curve.tolerance': 'Toleranz',
+  'curve.count': 'Kontrollpunkte',
+  'curve.deviation': 'Abweichung',
+  'editCurve.inputSection': 'Eingabe',
+  'editCurve.inputs': 'Kurven',
+  'editCurve.inputsHint': 'Kanten, Skizzenkurven oder Konstruktionskurven wählen, die eine Kette bilden.',
+  'editCurve.rebuildSection': 'Neuaufbau',
+  'editCurve.method': 'Nach',
+  'editCurve.method.count': 'Anzahl der Kontrollpunkte',
+  'editCurve.method.tolerance': 'Toleranz',
+  'editCurve.count': 'Kontrollpunkte',
+  'editCurve.holdEnds': 'Enden halten',
+  'editCurve.holdTangents': 'Endtangenten halten',
+  'editCurve.keepCorners': 'Ecken behalten',
+  'editCurve.movesSection': 'Verschiebungen',
+  'editCurve.movesHint': 'Einen Kontrollpunkt in der 3D-Ansicht ziehen, um ihn zu verschieben.',
+  'editCurve.move.point': 'Kontrollpunkt {n0}',
+  'editCurve.move.frame': 'Achsen',
+  'editCurve.move.frame.world': 'Welt',
+  'editCurve.move.frame.curve': 'Kurve',
+  'editCurve.move.x': 'x',
+  'editCurve.move.y': 'y',
+  'editCurve.move.z': 'z',
+  'editCurve.move.along': 'Entlang',
+  'editCurve.move.normal': 'Normale',
+  'editCurve.move.binormal': 'Binormale',
+  'editCurve.move.to': 'Bezugspunkt',
+  'editCurve.move.toHint':
+    'Eine Ecke oder einen Punkt wählen, auf den der Kontrollpunkt gesetzt wird, plus die Verschiebung.',
+  'editCurve.move.weight': 'Gewicht',
+  'editCurve.move.active': 'Aktiv',
+  'editCurve.move.remove': 'Verschiebung entfernen',
+  'editCurve.updateMoves': 'Verschiebungen auf ihre Punkte aktualisieren',
+  'editCurve.flattenSection': 'Abflachen',
+  'editCurve.flatten': 'Auf eine Ebene abflachen',
+  'editCurve.flattenPlane': 'Ebene',
+  'editCurve.flattenHint': 'Eine Ebene oder ebene Fläche wählen, in die die Kontrollpunkte gelegt werden.',
+  'editCurve.rebuildDeviation': 'Abweichung des Neuaufbaus',
+  'editCurve.editedDeviation': 'Abweichung der bearbeiteten Kurve',
   'curve.resultSection': 'Ergebnis',
   'curve.pieces': 'Stücke',
   'curve.corners': 'Ecken',
@@ -1138,6 +1182,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.vector': 'Vektor',
   'parameter.factor': 'Faktor',
   'parameter.share': 'Anteil',
+  'parameter.degree': 'Grad',
+  'parameter.controlPoints': 'Kontrollpunkte',
+  'parameter.tolerance': 'Toleranz',
+  'parameter.moveOffset': 'Verschiebung',
+  'parameter.moveWeight': 'Gewicht einer Verschiebung',
   'pattern.skipSection': 'Zu überspringende Instanzen',
   'pattern.skip': 'Übersprungen',
   'pattern.skipHint': 'Klicke den Marker einer Instanz in der Ansicht an.',
@@ -1392,6 +1441,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.ConstructionPoint': 'Punkt',
   'token.Helix': 'Helix',
   'token.ProjectCurve': 'Projizierte Kurve',
+  'token.EditCurve': 'Kurve bearbeiten',
   'token.SurfaceSketch': 'Flächenskizze',
   'token.Boundary': 'Rand',
   'token.SplitLine': 'Trennlinie',
@@ -1519,6 +1569,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
   'warning.Sweep.SelfIntersecting':
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
+  'warning.Curve.ToleranceNotReached':
+    'Der Neuaufbau erreicht die Toleranz von {n1} mm nicht: Mit den meisten Kontrollpunkten ({n2}) weicht er bis zu {n0} mm von der Eingabe ab.',
+  'warning.Curve.MovesMatchedByPlace':
+    'Die Kurve hat jetzt {n0} Kontrollpunkte: Verschiebungen wirken auf die Punkte, die ihrem Ort am nächsten liegen. Die Verschiebungen aktualisieren, um sie dort zu halten.',
   'error.Parameter.ProfileFromDifferentSketches':
     'Das Profil liegt in mehr als einer Skizze ({objects}). Bereiche und Kurven einer Skizze wählen.',
   'error.Parameter.ProfileOfSketchAndEdges':
@@ -1735,7 +1789,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Curve.NotAChain':
     'An einem Punkt enden mehr als zwei der Kurven {objects}, sie bilden also keine Kette. Kurven wählen, die aufeinander folgen.',
   'error.Curve.NotOneChain':
-    'Die gewählten Kurven bilden mehrere Ketten (sie beginnen bei {objects}), eine Projektion nimmt eine. Die Kurven einer Kette wählen.',
+    'Die gewählten Kurven bilden mehrere Ketten (sie beginnen bei {objects}), das Feature nimmt eine. Die Kurven einer Kette wählen.',
   'error.Curve.ProjectionNoDirection':
     'Die Kurven {objects} liegen in keiner Ebene und geben so keine Richtung. Die Ebene wählen, entlang der projiziert wird.',
   'error.Curve.SourceAlongDirection':
@@ -1750,6 +1804,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Curve.FaceOnProjection':
     '{o0} liegt entlang der Richtung unter {o1}, die Projektion bedeckt so ein Gebiet davon. Die Fläche weglassen oder eine andere Ebene wählen.',
   'error.Curve.ProjectionFailed': 'Die Projektion auf {objects} ließ sich nicht berechnen.',
+  'error.Curve.NoInput': 'Die Kurven wählen, die neu aufgebaut werden.',
+  'error.Curve.DegreeOutOfRange': 'Der Grad muss zwischen {n1} und {n2} liegen (er ist {n0}).',
+  'error.Curve.CountOutOfRange':
+    'Mit ihrem Grad und dem, was sie behält, nimmt die Kurve {n1} bis {n2} Kontrollpunkte (sie hat {n0}).',
+  'error.Curve.ToleranceBelowResolution':
+    'Die Toleranz muss größer als die lineare Auflösung des Kernels sein (sie ist {n0} mm).',
+  'error.Curve.TangentNotHeld':
+    'Die Endtangente lässt sich nicht halten: Die neu aufgebaute Kurve verließe ihr Ende rückwärts. Mehr Kontrollpunkte nehmen oder die Tangenten nicht halten.',
+  'error.Curve.RebuildFailed': 'Die Kurven ließen sich nicht als Spline neu aufbauen.',
+  'error.Curve.WeightNotPositive': 'Das Gewicht eines Kontrollpunkts muss größer als 0 sein.',
+  'error.Curve.EditedCurveSingular':
+    'Die bearbeitete Kurve steht am markierten Punkt still, wo ihre Kontrollpunkte zusammenfallen. Sie auseinanderschieben oder in eine andere Ebene legen.',
   'error.Subd.Fold':
     'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
   'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',
@@ -2164,7 +2230,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.curvature': 'Krümmung',
   'tip.curvature': 'Die Flächen nach ihrer Krümmung einfärben.',
   'command.comb': 'Krümmungskamm',
-  'tip.comb': 'Die Krümmung entlang Kanten, Skizzenkurven und Linien auf Flächen als Kamm zeigen.',
+  'tip.comb': 'Die Krümmung entlang Kanten, Skizzenkurven, Konstruktionskurven und Linien auf Flächen als Kamm zeigen.',
   'command.continuity': 'Stetigkeit',
   'tip.continuity': 'Prüfen, wie glatt die Flächen an ihren Kanten aneinanderstoßen, von G0 bis G3.',
   'command.appearance': 'Material und Licht',
@@ -2225,7 +2291,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'curvature.legend': 'Legende der Farben',
   'curvature.flat': 'Eben',
   'curvature.underPointer': 'Unter dem Zeiger',
-  'comb.hint': 'Kanten, Skizzenkurven oder Flächen für den Kamm auswählen.',
+  'comb.hint': 'Kanten, Skizzenkurven, Konstruktionskurven oder Flächen für den Kamm auswählen.',
   'comb.density': 'Zähne pro Kurve',
   'comb.scale': 'Länge der Zähne',
   'comb.flip': 'Zähne umklappen',

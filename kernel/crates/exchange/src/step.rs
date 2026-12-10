@@ -37,19 +37,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Cone, Curve, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Plane,
-    Sphere, Surface, Torus, clamp_ends, remove_knot,
+    Circle, Cone, Curve, Cylinder, Ellipse, Frame, HomogeneousNet, KnotVector, Line, NurbsCurve, NurbsError,
+    NurbsSurface, Plane, Sphere, SplineCut, Surface, Torus, allowed_multiplicity, clamp_ends, inner_kinks, remove_knot,
+    same_knot, same_weight,
 };
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, same_parameter};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, same_parameter};
 use pm_operations::prelude::*;
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 use pm_topology::{BodyId, Direction, Facing, World};
 
-use crate::kinks::{
-    Cut, KinkedCurve, KinkedFace, KinkedSurface, ShellPlace, SplineCurve, SplineNet, allowed_multiplicity, inner_kinks,
-    split_faces,
-};
+use crate::kinks::{KinkedCurve, KinkedFace, KinkedSurface, ShellPlace, SplineCurve, SplineNet, split_faces};
 use crate::part21::{Instance, Parameter, Part21, SyntaxError};
 
 /// Millimetres per metre: the factor of an SI length without prefix.
@@ -950,7 +948,8 @@ impl Reader<'_> {
         let knots = repaired_knots(degree, closed, knots, &mut net, &mut net_weights);
         if !inner_kinks(degree, &knots, net[0].len()).is_empty() {
             let rational = !net_weights.is_empty();
-            let cut = Cut::new(degree, closed, &knots, homogeneous(&net, &net_weights)).expect("a curve with kinks");
+            let cut =
+                SplineCut::new(degree, closed, &knots, homogeneous(&net, &net_weights)).expect("a curve with kinks");
             return KinkedCurve::of(number, &cut, rational);
         }
         let knots = spline_knots(number, degree, closed, knots, &mut net, &mut net_weights)?;
@@ -1172,11 +1171,6 @@ fn collapse_poles(rows: &mut [Vec<Vec3>]) {
     }
 }
 
-/// True if two weights agree within the linear resolution relative to the first: weights are ratios without unit.
-pub(crate) fn same_weight(a: f64, b: f64) -> bool {
-    compare_with_tolerance(a, b, LINEAR_RESOLUTION * a.abs()) == Comparison::Within
-}
-
 /// The distance within which removing a knot of too high a multiplicity must leave a spline of a file where it is, in
 /// mm: the linear resolution, so that the import does not change the shape in any way the kernel could tell.
 const KNOT_REMOVAL_TOLERANCE: f64 = LINEAR_RESOLUTION;
@@ -1226,22 +1220,10 @@ fn expanded_knots(
     Ok(knots)
 }
 
-/// Lines of homogeneous control points (w · P, w) along one direction of a spline.
-pub(crate) type HomogeneousNet = Vec<Vec<(Vec3, f64)>>;
-
 /// The rows of `net` as columns; empty for an empty net.
 pub(crate) fn transposed<T: Copy>(net: &[Vec<T>]) -> Vec<Vec<T>> {
     let columns = net.first().map_or(0, Vec::len);
     (0..columns).map(|j| net.iter().map(|row| row[j]).collect()).collect()
-}
-
-/// True if two knots of one spline as a file gives them are one knot of a multiplicity.
-pub(crate) fn same_knot(a: f64, b: f64) -> bool {
-    compare_exact(
-        a,
-        b,
-        "knots of one spline as the file gives them: a multiple knot repeats one value",
-    ) == Ordering::Equal
 }
 
 /// Prepares a spline for the rules of the kernel where a file carries a knot of too high a multiplicity although the

@@ -218,6 +218,8 @@ export const en = {
   'tip.helix': 'Make a helix about the axis of a circle or an arc of a sketch or of a circular edge, starting on it.',
   'tip.projectCurve':
     'Project curves of a sketch or construction curves along the normal of a plane onto faces, as a construction curve on them.',
+  'tip.editCurve':
+    'Rebuild a chain of edges, curves of sketches or construction curves as one spline, and shape it by moving its control points.',
   'tip.plane':
     'Make a construction plane: parallel, through points, perpendicular to a line or a curve, in the middle, or at an angle.',
   'tip.extrude':
@@ -854,6 +856,47 @@ export const en = {
   'projectCurve.allFaces': 'All faces',
   'projectCurve.faces': 'Faces',
   'projectCurve.facesHint': 'Pick the faces to project onto.',
+  'projectCurve.rebuildSection': 'Rebuild',
+  'projectCurve.rebuild': 'Rebuild as splines',
+  'curve.degree': 'Degree',
+  'curve.tolerance': 'Tolerance',
+  'curve.count': 'Control points',
+  'curve.deviation': 'Deviation',
+  'editCurve.inputSection': 'Input',
+  'editCurve.inputs': 'Curves',
+  'editCurve.inputsHint': 'Pick edges, curves of sketches or construction curves that form one chain.',
+  'editCurve.rebuildSection': 'Rebuild',
+  'editCurve.method': 'By',
+  'editCurve.method.count': 'Number of control points',
+  'editCurve.method.tolerance': 'Tolerance',
+  'editCurve.count': 'Control points',
+  'editCurve.holdEnds': 'Hold the ends',
+  'editCurve.holdTangents': 'Hold the end tangents',
+  'editCurve.keepCorners': 'Keep the corners',
+  'editCurve.movesSection': 'Moves',
+  'editCurve.movesHint': 'Drag a control point in the 3D view to move it.',
+  'editCurve.move.point': 'Control point {n0}',
+  'editCurve.move.frame': 'Axes',
+  'editCurve.move.frame.world': 'World',
+  'editCurve.move.frame.curve': 'Curve',
+  'editCurve.move.x': 'x',
+  'editCurve.move.y': 'y',
+  'editCurve.move.z': 'z',
+  'editCurve.move.along': 'Along',
+  'editCurve.move.normal': 'Normal',
+  'editCurve.move.binormal': 'Binormal',
+  'editCurve.move.to': 'Reference point',
+  'editCurve.move.toHint': 'Pick a vertex or a point to place the control point at, plus the offset.',
+  'editCurve.move.weight': 'Weight',
+  'editCurve.move.active': 'Active',
+  'editCurve.move.remove': 'Remove the move',
+  'editCurve.updateMoves': 'Update the moves to their points',
+  'editCurve.flattenSection': 'Flatten',
+  'editCurve.flatten': 'Flatten onto a plane',
+  'editCurve.flattenPlane': 'Plane',
+  'editCurve.flattenHint': 'Pick a plane or a planar face to lay the control points into.',
+  'editCurve.rebuildDeviation': 'Deviation of the rebuild',
+  'editCurve.editedDeviation': 'Deviation of the edited curve',
   'curve.resultSection': 'Result',
   'curve.pieces': 'Pieces',
   'curve.corners': 'Corners',
@@ -1105,6 +1148,11 @@ export const en = {
   'parameter.vector': 'Vector',
   'parameter.factor': 'Factor',
   'parameter.share': 'Share',
+  'parameter.degree': 'Degree',
+  'parameter.controlPoints': 'Control points',
+  'parameter.tolerance': 'Tolerance',
+  'parameter.moveOffset': 'Offset of a move',
+  'parameter.moveWeight': 'Weight of a move',
   'pattern.skipSection': 'Instances to skip',
   'pattern.skip': 'Skipped',
   'pattern.skipHint': 'Click the marker of an instance in the view.',
@@ -1341,6 +1389,7 @@ export const en = {
   'token.ConstructionPoint': 'Point',
   'token.Helix': 'Helix',
   'token.ProjectCurve': 'Projected Curve',
+  'token.EditCurve': 'Edit Curve',
   'token.SurfaceSketch': 'Surface Sketch',
   'token.Boundary': 'Boundary',
   'token.SplitLine': 'Split Line',
@@ -1467,6 +1516,10 @@ export const en = {
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
   'warning.Sweep.SelfIntersecting':
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
+  'warning.Curve.ToleranceNotReached':
+    'The rebuild does not reach the tolerance of {n1} mm: with its most control points ({n2}) it lies up to {n0} mm from the input.',
+  'warning.Curve.MovesMatchedByPlace':
+    'The curve now has {n0} control points: moves act on the points nearest to where they were made. Update the moves to keep them there.',
   'error.Parameter.ProfileFromDifferentSketches':
     'The profile lies in more than one sketch ({objects}). Choose regions and curves of one sketch.',
   'error.Parameter.ProfileOfSketchAndEdges':
@@ -1662,7 +1715,7 @@ export const en = {
   'error.Curve.NotAChain':
     'More than two of the curves {objects} end at one point, so they make no chain. Choose curves that follow each other.',
   'error.Curve.NotOneChain':
-    'The chosen curves make several chains (they start at {objects}), and a projection takes one. Choose the curves of one chain.',
+    'The chosen curves make several chains (they start at {objects}), and the feature takes one. Choose the curves of one chain.',
   'error.Curve.ProjectionNoDirection':
     'The curves {objects} lie in no plane, so they give no direction. Choose the plane to project along.',
   'error.Curve.SourceAlongDirection':
@@ -1676,6 +1729,18 @@ export const en = {
   'error.Curve.FaceOnProjection':
     '{o0} lies along the direction under {o1}, so the projection covers an area of it. Leave the face out or choose another plane.',
   'error.Curve.ProjectionFailed': 'The projection onto {objects} could not be computed.',
+  'error.Curve.NoInput': 'Choose the curves to rebuild.',
+  'error.Curve.DegreeOutOfRange': 'The degree must lie between {n1} and {n2} (it is {n0}).',
+  'error.Curve.CountOutOfRange':
+    'With its degree and what it keeps, the curve takes {n1} to {n2} control points (it has {n0}).',
+  'error.Curve.ToleranceBelowResolution':
+    'The tolerance must be greater than the linear resolution of the kernel (it is {n0} mm).',
+  'error.Curve.TangentNotHeld':
+    'The end tangent cannot be held: the rebuilt curve would leave its end backwards. Use more control points or do not hold the tangents.',
+  'error.Curve.RebuildFailed': 'The curves could not be rebuilt as a spline.',
+  'error.Curve.WeightNotPositive': 'The weight of a control point must be greater than 0.',
+  'error.Curve.EditedCurveSingular':
+    'The edited curve stands still at the marked point, where its control points coincide. Move them apart or lay them into another plane.',
   'error.Subd.Fold':
     'The surface of the cage folds over itself at {objects}: move the vertices of these faces apart or smooth them.',
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',
@@ -2057,7 +2122,7 @@ export const en = {
   'command.curvature': 'Curvature',
   'tip.curvature': 'Colour the faces by their curvature.',
   'command.comb': 'Curvature comb',
-  'tip.comb': 'Show the curvature along edges, sketch curves and lines on faces as a comb.',
+  'tip.comb': 'Show the curvature along edges, sketch curves, construction curves and lines on faces as a comb.',
   'command.continuity': 'Continuity',
   'tip.continuity': 'Check how smoothly the faces join at their edges, from G0 to G3.',
   'command.appearance': 'Material and Light',
@@ -2117,7 +2182,7 @@ export const en = {
   'curvature.legend': 'Legend of the colours',
   'curvature.flat': 'Flat',
   'curvature.underPointer': 'Under the pointer',
-  'comb.hint': 'Select edges, sketch curves or faces to comb.',
+  'comb.hint': 'Select edges, sketch curves, construction curves or faces to comb.',
   'comb.density': 'Teeth per curve',
   'comb.scale': 'Length of the teeth',
   'comb.flip': 'Flip the teeth',

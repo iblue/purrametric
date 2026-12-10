@@ -6,13 +6,14 @@ import type { CurvePreviewView, Revived } from '@purrametric/protocol';
 import { type AppState, createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
+import { curveReportOf } from './curve-report';
 import type { SelectionField, SpecOf } from './feature-module';
 import {
-  curveReportOf,
   flippedSense,
   newProjectCurve,
   PROJECT_CURVE_FEATURE,
   projectCurveComplete,
+  projectCurveNumbers,
 } from './project-curve-feature';
 import { HELIX_FEATURE } from './helix-feature';
 import { FEATURES, SPEC_NAMES, SPEC_NUMBERS } from './registry';
@@ -80,7 +81,14 @@ function previewing(curve: Revived<CurvePreviewView> | null): { readonly mode: M
 
 describe('newProjectCurve', () => {
   it('starts along the plane of its source, both ways, onto Faces still to be picked', () => {
-    expect(newProjectCurve()).toEqual({ type: 'projectCurve', source: [], along: null, faces: [], sense: 'both' });
+    expect(newProjectCurve()).toEqual({
+      type: 'projectCurve',
+      source: [],
+      along: null,
+      faces: [],
+      sense: 'both',
+      rebuild: null,
+    });
   });
 
   it('starts on the curve of a sketch or the construction curve it is opened on, else awaits its curves', () => {
@@ -158,10 +166,21 @@ describe('flippedSense', () => {
 
 describe('curveReportOf', () => {
   it('is what the kernel reported of the previewed curve, none without one or a page', () => {
-    const report = { pieces: 2, corners: 1, length: 12.5, closed: false, direction: null };
+    const report = { pieces: 2, corners: 1, length: 12.5, closed: false, direction: null, fit: null, edit: null };
     expect(curveReportOf(previewing(report))).toEqual(report);
     expect(curveReportOf(previewing(null))).toBeNull();
     expect(curveReportOf(STATE)).toBeNull();
+  });
+});
+
+describe('projectCurveNumbers', () => {
+  it('are the degree and the tolerance of the rebuild, none for an exact curve', () => {
+    expect(projectCurveNumbers(ON_FACE)).toEqual([]);
+    expect(projectCurveNumbers({ ...ON_FACE, rebuild: { degree: 3, tolerance: 0.001 } })).toEqual([
+      { type: 'degree' },
+      { type: 'tolerance' },
+    ]);
+    expect(PROJECT_CURVE_FEATURE.numbers({ ...ON_FACE, rebuild: { degree: 3, tolerance: 0.001 } })).toHaveLength(2);
   });
 });
 

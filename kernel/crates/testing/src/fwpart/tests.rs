@@ -1347,6 +1347,132 @@ fn what_the_translation_of_curves_lacks_is_unsupported() {
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
 }
 
+#[test]
+fn an_old_projection_is_rebuilt_of_its_degree_within_its_tolerance_an_expression_driving_them() {
+    let translation = translate(projected_onto_the_top()).expect("translated");
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(
+        feature.rebuild_degree_and_tolerance(),
+        Some((3, 0.001)),
+        "the old defaults"
+    );
+    // A line rebuilt stays the line: nothing is fitted.
+    let fit = curve_of(&translation, 3).fit().expect("rebuilt");
+    assert_eq!((fit.count, fit.deviation), (0, 0.0));
+    let mut features = projected_onto_the_top();
+    features[3]["degree"] = json!("=d");
+    features[3]["tolerance"] = json!(0.02);
+    let variables = json!([{"name": "d", "expr": "4"}]);
+    let translation = translate_with(variables, features).expect("translated");
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(feature.rebuild_degree_and_tolerance(), Some((4, 0.02)));
+    assert_eq!(
+        drivers(&translation, 3),
+        vec![(FeatureParameter::Degree, "d".to_string())]
+    );
+}
+
+/// The old sketch `F1` on the old front plane with a spline through five points, and an old `editCurve` `F2` of it
+/// with `entries`, of degree 3 and 6 control points.
+fn edited_spline(entries: Value) -> Vec<Value> {
+    vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [
+                {"id": "p0", "x": 0, "y": 0}, {"id": "p1", "x": 10, "y": 6}, {"id": "p2", "x": 20, "y": -2},
+                {"id": "p3", "x": 30, "y": 5}, {"id": "p4", "x": 40, "y": 0}
+            ],
+            "entities": [{"id": "sp", "type": "spline", "pts": ["p0", "p1", "p2", "p3", "p4"]}],
+            "constraints": []
+        }),
+        json!({
+            "id": "F2", "type": "editCurve", "curves": [{"kind": "sketchCurve", "sketch": "F1", "entity": "sp"}],
+            "method": "count", "degree": 3, "count": 6, "keepEnds": true, "entries": entries, "visible": false
+        }),
+    ]
+}
+
+#[test]
+fn an_old_edit_of_a_curve_moves_the_control_points_of_its_entries_at_their_shares() {
+    let entries = json!([
+        {"cv": 2, "of": 6, "frame": "world", "dx": 0, "dy": "=h", "dz": 0},
+        {"cv": 4, "frame": "world", "dz": 3, "weight": 2, "disabled": true},
+        {"cv": 7, "of": 6, "frame": "world", "dx": 1}
+    ]);
+    let variables = json!([{"name": "h", "expr": "8"}]);
+    let translation = translate_with(variables, edited_spline(entries)).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::EditCurve(feature) = &translation.part.features()[1] else {
+        panic!("an Edit Curve");
+    };
+    assert!(feature.is_hidden());
+    assert_eq!(feature.inputs().len(), 1);
+    let rebuild = feature.rebuild();
+    assert_eq!(
+        (
+            rebuild.degree,
+            rebuild.method,
+            rebuild.hold_ends,
+            rebuild.hold_tangents,
+            rebuild.keep_corners
+        ),
+        (3, pm_geometric_algorithms::RebuildMethod::Count(6), true, false, false)
+    );
+    // The entry beyond the control points is left out; the others keep their points and their shares of the base.
+    let moves = feature.moves();
+    assert_eq!(moves.len(), 2);
+    let state = translation.part.state_before(1).expect("computed");
+    let report = translation.part.features()[1]
+        .edit_curve_report(state, &translation.part.features()[..1])
+        .expect("regenerates")
+        .expect("an Edit Curve");
+    assert_eq!(
+        (moves[0].index(), moves[0].of(), moves[0].share()),
+        (2, 6, report.shares[2])
+    );
+    assert_eq!(moves[0].offset(), Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(
+        (moves[1].index(), moves[1].weight(), moves[1].is_active()),
+        (4, Some(2.0), false)
+    );
+    assert_eq!(report.points[2], report.base[2] + Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(report.points[4], report.base[4], "an inactive entry does nothing");
+    assert_eq!(
+        drivers(&translation, 1),
+        vec![(
+            FeatureParameter::MoveOffset(0, pm_features::Coordinate::Y),
+            "h".to_string()
+        )]
+    );
+}
+
+#[test]
+fn an_old_entry_made_on_another_count_takes_the_old_share_and_one_in_the_curve_frame_is_unsupported() {
+    // Made on control point 2 of 5 over uniform clamped cubic knots: its Greville abscissa (0 + 1/2 + 1) / 3 = 1/2.
+    let entries = json!([{"cv": 2, "of": 5, "frame": "world", "dz": 1}]);
+    let translation = translate(edited_spline(entries)).expect("translated");
+    let Feature::EditCurve(feature) = &translation.part.features()[1] else {
+        panic!("an Edit Curve");
+    };
+    assert_eq!((feature.moves()[0].of(), feature.moves()[0].share()), (5, 0.5));
+    assert!(
+        translation
+            .part
+            .warnings(1)
+            .iter()
+            .any(|w| matches!(w, pm_features::FeatureWarning::MovesMatchedByPlace { count: 6, .. }))
+    );
+    let curve = json!([{"cv": 2, "frame": "curve", "dz": 1}]);
+    assert!(matches!(
+        translate(edited_spline(curve)),
+        Err(TranslationError::Unsupported(_))
+    ));
+}
+
 /// The old sketch `F1` on the old front plane: the U of the lines `e1` from (0, 10) down to (0, 0), `e2` along the
 /// bottom to (20, 0) and `e3` up to (20, 10), and apart from it the line `e4` from (30, 0) up to (30, 10).
 fn u_and_line() -> Value {

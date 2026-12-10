@@ -37,8 +37,8 @@ const LABEL_OFFSET_PX = 6;
 const NO_COMBS: readonly Revived<CombView>[] = [];
 
 /**
- * The question of the combs of `objects` (edges, faces, entities of sketches, also of the open sketch) of the state
- * the mode shows, with the teeth and lines of `settings`.
+ * The question of the combs of `objects` (edges, faces, entities of sketches, also of the open sketch, construction
+ * curves) of the state the mode shows, with the teeth and lines of `settings`.
  *
  * # Preconditions
  * None; the kernel refuses a name that is no such object.

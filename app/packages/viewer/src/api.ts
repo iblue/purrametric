@@ -1156,6 +1156,7 @@ export {
   parseCssHexColor,
   REGION_FILL_CSS,
   STRAIN_RAMP_CSS,
+  strainCssColor,
 } from './render/palette';
 export { strainPosition } from './render/strain';
 export { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './render/curvature';

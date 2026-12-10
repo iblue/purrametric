@@ -14,6 +14,7 @@ import { CIRCULAR_PATTERN_FEATURE } from './circular-pattern-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { DRAFT_FEATURE } from './draft-feature';
+import { EDIT_CURVE_FEATURE } from './edit-curve-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
@@ -65,6 +66,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   point: POINT_FEATURE,
   helix: HELIX_FEATURE,
   projectCurve: PROJECT_CURVE_FEATURE,
+  editCurve: EDIT_CURVE_FEATURE,
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
@@ -140,6 +142,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.helix, spec);
     case 'projectCurve':
       return apply(FEATURES.projectCurve, spec);
+    case 'editCurve':
+      return apply(FEATURES.editCurve, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
     case 'linearPattern':

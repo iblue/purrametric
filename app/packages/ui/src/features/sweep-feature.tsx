@@ -113,6 +113,11 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'vector':
       case 'factor':
       case 'share':
+      case 'degree':
+      case 'controlPoints':
+      case 'tolerance':
+      case 'moveOffset':
+      case 'moveWeight':
         return null;
     }
   },

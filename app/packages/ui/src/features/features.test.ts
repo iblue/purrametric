@@ -1277,7 +1277,7 @@ describe('the registry of features', () => {
   it('lists the commands of the Features tab in panels, the commands of a panel in one section', () => {
     expect(featurePanels('features').map((entry) => entry.sections)).toEqual([
       [['sketch', 'spatialSketch', 'surfaceSketch']],
-      [['plane', 'constructionPoint', 'helix', 'projectCurve']],
+      [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
@@ -1288,7 +1288,7 @@ describe('the registry of features', () => {
   it('lists on the Surfaces tab the commands of the features that work with sheets, in panels', () => {
     expect(featurePanels('surfaces').map((entry) => entry.sections)).toEqual([
       [['sketch', 'spatialSketch', 'surfaceSketch']],
-      [['plane', 'constructionPoint', 'helix', 'projectCurve']],
+      [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
       [['offsetSurface', 'extendSurface', 'trimSurface', 'knit', 'thicken']],

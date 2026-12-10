@@ -291,7 +291,7 @@ segments: number, } | { "type": "comb",
  */
 view: ViewKind, 
 /**
- * The edges, faces and entities of sketches.
+ * The edges, faces, entities of sketches and construction curves.
  */
 objects: Array<NameId>, 
 /**

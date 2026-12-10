@@ -229,14 +229,16 @@ impl Corners {
 
 /// Curves joined into a chain of curves: the pieces in the direction of travel and what each is taken from.
 ///
-/// Invariant: `sources` has the source of each piece of `chain`, in its order. Established by
-/// [`BoundaryCurve::chains`].
+/// Invariant: `sources` and `tolerances` have the source and the tolerance of each piece of `chain`, in its order.
+/// Established by [`BoundaryCurve::chains`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundaryChain {
     /// The curves end to end in the direction of travel, open or closed.
     pub chain: CurveChain,
     /// Per piece the source of its curve ([`BoundaryCurve::source`]).
     pub sources: Vec<Name>,
+    /// Per piece the tolerance of its curve ([`BoundaryCurve::tol`]).
+    pub tolerances: Vec<f64>,
 }
 
 /// Why curves do not join into chains: more than two ends meet at one corner. The sources of the curves whose ends meet
@@ -321,6 +323,7 @@ impl BoundaryCurve {
                 Ok(BoundaryChain {
                     chain: CurveChain::new(pieces, link.closed),
                     sources,
+                    tolerances: link.steps.iter().map(|&(i, _)| curves[i].tol).collect(),
                 })
             })
             .collect()
