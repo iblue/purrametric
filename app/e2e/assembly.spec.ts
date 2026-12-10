@@ -2,11 +2,10 @@
 // inserted into a new assembly as a component, the component is moved by a shift typed on its page, the bill of
 // materials lists it, and the assembly, named as an assembly, is stored and opened again with the component where it
 // was moved to.
-import { readFile } from 'node:fs/promises';
-
 import type { Page } from '@playwright/test';
 
-import { appUrl, choose, expect, openFile, settled, snapshot, test } from './fixtures';
+import { insert, leftColumn, storePart } from './assembly';
+import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
 
 /** The shift the test moves the component by along x, in mm. */
 const SHIFT = 30;
@@ -32,11 +31,6 @@ function assemblyOf(page: Page): Promise<AssemblyRead | null> {
   });
 }
 
-/** The left column, where the pages of the feature settings and the trees are. */
-function leftColumn(page: Page) {
-  return page.locator('aside.left');
-}
-
 /** Opens the page and waits for the kernel. */
 async function start(page: Page, url: string): Promise<void> {
   await page.goto(url);
@@ -50,10 +44,7 @@ test('a stored part is inserted into an assembly, moved, counted, and the assemb
   await start(page, appUrl(kernel));
 
   // A part in the library to insert.
-  const content = await readFile(new URL('../../kernel/parts/extrude/blind/box.part.json', import.meta.url));
-  await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: content });
-  await page.keyboard.press('Control+S');
-  await expect.poll(async () => (await snapshot(page)).document).toEqual({ name: 'box', stored: true });
+  await storePart(page, 'extrude/blind/box.part.json', 'box');
 
   // A new assembly: the tab Assembly takes the place of those of a part.
   page.once('dialog', (question) => void question.accept());
@@ -63,9 +54,7 @@ test('a stored part is inserted into an assembly, moved, counted, and the assemb
   await expect(page.getByTitle('Click to rename the assembly.')).toHaveText('Unnamed assembly');
 
   // Insert Component: the part chosen from the library, placed at the origin by OK.
-  await choose(page, 'insertComponent');
-  await leftColumn(page).getByRole('option', { name: 'box', exact: true }).click();
-  await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
+  await insert(page, 'box');
   await expect.poll(async () => (await assemblyOf(page))?.components.map((c) => c.origin)).toEqual([[0, 0, 0]]);
   await expect(page.getByRole('treeitem', { name: /box<1>/ })).toBeVisible();
 

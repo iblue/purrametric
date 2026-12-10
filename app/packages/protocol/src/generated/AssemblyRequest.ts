@@ -5,6 +5,7 @@ import type { ComponentMotion } from "./ComponentMotion";
 import type { ComponentPatternSpec } from "./ComponentPatternSpec";
 import type { ComponentSource } from "./ComponentSource";
 import type { ExplodeMotionView } from "./ExplodeMotionView";
+import type { InterferenceOptionsView } from "./InterferenceOptionsView";
 import type { LookChange } from "./LookChange";
 import type { MateReferenceView } from "./MateReferenceView";
 import type { MateSpec } from "./MateSpec";
@@ -12,6 +13,7 @@ import type { MeshQualityView } from "./MeshQualityView";
 import type { MovedView } from "./MovedView";
 import type { NameId } from "./NameId";
 import type { OccurrenceReferenceView } from "./OccurrenceReferenceView";
+import type { OccurrenceSolidView } from "./OccurrenceSolidView";
 
 /**
  * What the UI asks of an assembly document. Every request that changes the assembly or what is shown of it is
@@ -210,7 +212,28 @@ quality: MeshQualityView | null, } | { "type": "bom",
 /**
  * Its structure.
  */
-structure: BomStructureView, } | { "type": "editInContext", 
+structure: BomStructureView, } | { "type": "interference", 
+/**
+ * The occurrences checked, each with those under it, as paths of component names from the root; none for
+ * every occurrence.
+ */
+scope: Array<Array<NameId>>, 
+/**
+ * What is listed and which solids are taken.
+ */
+options: InterferenceOptionsView, } | { "type": "interferenceRegion", 
+/**
+ * The first solid.
+ */
+a: OccurrenceSolidView, 
+/**
+ * The second solid.
+ */
+b: OccurrenceSolidView, 
+/**
+ * The quality of the meshes and polylines; the default if none.
+ */
+quality: MeshQualityView | null, } | { "type": "editInContext", 
 /**
  * The occurrence.
  */

@@ -1,9 +1,11 @@
 //! Interference detection on the wire: the solids of a part handed to the check of the operations
-//! ([`pm_operations::interference`]), its pairs turned into their views, and the region of a pair into meshes and
+//! ([`pm_operations::interference`]), or the occurrences of an assembly to the check of the assembly
+//! ([`AssemblyDocument::interference`]), their pairs turned into their views, and the region of a pair into meshes and
 //! polylines for its view. The kernel decides and measures; the UI only lists and draws what comes here.
 
 use pm_analysis::MeshQuality;
 use pm_analysis::prelude::*;
+use pm_assembly::{AssemblyDocument, InterferenceOptions, OccurrencePath, OccurrenceSolid};
 use pm_features::State;
 use pm_geometric_algorithms::prelude::*;
 use pm_naming::Name;
@@ -13,7 +15,8 @@ use pm_operations::{
     pair_region,
 };
 use pm_protocol::interference::{
-    BodyInterferenceView, BodyPairView, ContactView, InterferenceRegionView, MeetingView, RegionMeshView,
+    AssemblyInterferenceView, BodyInterferenceView, BodyPairView, ContactView, InterferenceOptionsView,
+    InterferenceRegionView, MeetingView, OccurrencePairView, OccurrenceSolidView, RegionMeshView,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyId, BodyKind, FaceId, World};
@@ -111,15 +114,100 @@ pub fn body_region_view(
     let world = state.world();
     let solid = |body| InterferenceSolid { world, body };
     let identity = Transform::IDENTITY;
-    let region = pair_region((solid(a), &identity), (solid(b), &identity)).map_err(|error| {
-        let (objects, position) = error.objects(world);
-        Refusal::Interference(InterferenceRefusal::Undecided(Undecided::Classification {
-            error,
-            objects,
-            position,
-        }))
-    })?;
+    let region = pair_region((solid(a), &identity), (solid(b), &identity))
+        .map_err(|undecided| Refusal::Interference(InterferenceRefusal::Undecided(undecided)))?;
     Ok(region_view(&region, quality, writer))
+}
+
+/// Which solids of the occurrences of `scope` of `document` share volume and, with the option, which touch: the check
+/// of [`AssemblyDocument::interference`] on the wire.
+///
+/// # Parameters
+/// - `document`: the assembly, regenerated.
+/// - `scope`: the occurrences checked, each with those under it; empty for every occurrence.
+/// - `options`: what is listed and which solids are taken.
+/// - `cache`: the results of the last check, reused for the pairs of the same versions of the worlds and replaced.
+/// - `names`: the names of the session.
+///
+/// # Returns
+/// The solids checked in the order of the tree, and the pairs, sorted by the first solid, then the second.
+///
+/// # Errors
+/// [`Refusal::Assembly`] with [`pm_assembly::AssemblyError::ComponentLost`] for a path of `scope` that names no
+/// occurrence.
+///
+/// # Cost
+/// That of [`AssemblyDocument::interference`], and a lookup of a name per name of the paths of the solids.
+pub fn assembly_interference_view(
+    document: &AssemblyDocument,
+    scope: &[OccurrencePath],
+    options: InterferenceOptionsView,
+    cache: &mut InterferenceCache,
+    names: &mut NameTable,
+) -> Result<AssemblyInterferenceView, Refusal> {
+    let options = InterferenceOptions {
+        contacts: options.contacts,
+        sub_assemblies_as_components: options.sub_assemblies,
+        multi_body: options.multi_body,
+        hidden: options.hidden,
+    };
+    let check = document
+        .interference(scope, options, cache)
+        .map_err(Refusal::Assembly)?;
+    let mut pairs = Vec::new();
+    for pair in &check.pairs {
+        let (a, b) = (
+            occurrence_solid_view(&pair.a, names),
+            occurrence_solid_view(&pair.b, names),
+        );
+        for meeting in meeting_views(&pair.meeting, names) {
+            pairs.push(OccurrencePairView {
+                a: a.clone(),
+                b: b.clone(),
+                meeting,
+            });
+        }
+    }
+    Ok(AssemblyInterferenceView {
+        solids: check
+            .solids
+            .iter()
+            .map(|solid| occurrence_solid_view(solid, names))
+            .collect(),
+        pairs,
+    })
+}
+
+/// The region the solids `a` and `b` of occurrences of `document` share and where they touch, as meshes and
+/// polylines in the root's coordinates ([`region_view`]).
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for one solid asked twice; [`Refusal::Assembly`] with the errors of
+/// [`AssemblyDocument::interference_region`].
+///
+/// # Cost
+/// The classification of the pair ([`AssemblyDocument::interference_region`]) and the meshes of its faces.
+pub fn assembly_region_view(
+    document: &AssemblyDocument,
+    (a, b): (&OccurrenceSolid, &OccurrenceSolid),
+    quality: MeshQuality,
+    writer: &mut EnvelopeWriter,
+) -> Result<InterferenceRegionView, Refusal> {
+    if a == b {
+        return Err(Refusal::BadRequest(
+            "the region of a pair is that of two different solids".into(),
+        ));
+    }
+    let region = document.interference_region(a, b).map_err(Refusal::Assembly)?;
+    Ok(region_view(&region, quality, writer))
+}
+
+/// The wire form of a solid of an occurrence.
+fn occurrence_solid_view(solid: &OccurrenceSolid, names: &mut NameTable) -> OccurrenceSolidView {
+    OccurrenceSolidView {
+        path: solid.path.names().iter().map(|name| names.id(name)).collect(),
+        body: names.id(&solid.body),
+    }
 }
 
 /// The bodies of `state` asked for in `bodies`, in the order of the state, all solids where `bodies` is empty.
@@ -146,7 +234,7 @@ fn solids_asked(state: &State, bodies: &[NameId], names: &NameTable) -> Result<V
 ///
 /// # Cost
 /// O(objects of an undecided pair).
-pub(crate) fn meeting_views(meeting: &Meeting, names: &mut NameTable) -> Vec<MeetingView> {
+fn meeting_views(meeting: &Meeting, names: &mut NameTable) -> Vec<MeetingView> {
     match meeting {
         Meeting::Decided { shared, contact } => shared
             .iter()
@@ -176,11 +264,7 @@ pub(crate) fn meeting_views(meeting: &Meeting, names: &mut NameTable) -> Vec<Mee
 /// # Cost
 /// The meshes of the faces at `quality`, the polylines of the curves at its chord and angle, and one transformed
 /// point per point of them.
-pub(crate) fn region_view(
-    pair: &PairRegion,
-    quality: MeshQuality,
-    writer: &mut EnvelopeWriter,
-) -> InterferenceRegionView {
+fn region_view(pair: &PairRegion, quality: MeshQuality, writer: &mut EnvelopeWriter) -> InterferenceRegionView {
     let motion = &pair.motion;
     let carried = |points: &[Vec3]| points.iter().map(|&p| motion.apply_point(p)).collect::<Vec<Vec3>>();
     let contacts = &pair.region.contacts;

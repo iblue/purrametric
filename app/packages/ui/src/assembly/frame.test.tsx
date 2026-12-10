@@ -2,12 +2,13 @@
 // The frame on an assembly, on the kernel double: the tab Assembly in place of those of a part, the tree of the
 // components with their states and the nested ones inside, the mates in their folder and under their components, the
 // menu of a component acting on it, the bill of materials with its CSV, a page of the assembly in the left column (the
-// page of a mate previewing it), and the banner of a part edited in context.
+// page of a mate previewing it), the page of a check of interference with its list and the region of a pair, and the
+// banner of a part edited in context.
 import type { AssemblyRequest } from '@purrametric/protocol';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { barCommand, commandEnabled, renderShell } from '../components/shell.fixture';
+import { barCommand, commandEnabled, renderShell, ViewerDouble } from '../components/shell.fixture';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import { assemblyAnswer, BRACKET, MATE, MATE_KINDS } from './assembly.fixture';
 import { CSV_LINE_END } from './bom';
@@ -19,13 +20,14 @@ function t(key: MessageKey, params?: MessageParams): string {
   return translate('en', key, params);
 }
 
-/** The frame with a new assembly the kernel double answers as the fixture's view. */
+/** The frame with a new assembly the kernel double answers as the fixture's view, drawn by a viewer double. */
 async function assemblyShell() {
-  const rendered = renderShell({ languages: ['en'], answer: assemblyAnswer });
+  const viewer = new ViewerDouble();
+  const rendered = renderShell({ languages: ['en'], answer: assemblyAnswer, viewer });
   await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
   await rendered.app.actions.newAssembly('Machine');
   const tree = await screen.findByRole('tree', { name: t('left.assemblyTree') });
-  return { ...rendered, tree };
+  return { ...rendered, tree, viewer };
 }
 
 /** The requests of the assembly of the type `type` sent so far. */
@@ -197,6 +199,38 @@ describe('the frame on an assembly', () => {
       ]),
     );
     await waitFor(() => expect(rendered.app.store.getState().mode.kind).toBe('model'));
+  });
+
+  it('checks the interference of the components, lists the pairs and shows the region of a chosen one', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.click(barCommand(t('command.interference')));
+    fireEvent.click(await screen.findByRole('button', { name: t('interf.calculate') }));
+    const table = await screen.findByRole('table', { name: t('interf.group.interferences', { count: 1 }) });
+    expect(within(table).getByRole('rowheader').textContent).toBe('Bracket<1> and Bracket<2>');
+    expect(within(table).getByRole('cell').textContent).toBe('24 mm³');
+    expect(sent(rendered, 'interference')).toEqual([
+      {
+        type: 'interference',
+        scope: [],
+        options: { contacts: false, subAssemblies: false, multiBody: false, hidden: false },
+      },
+    ]);
+    fireEvent.click(within(table).getByRole('row'));
+    await waitFor(() => expect(rendered.viewer.marks?.areas).toHaveLength(1));
+    expect(sent(rendered, 'interferenceRegion')).toMatchObject([{ a: { path: [11] }, b: { path: [12] } }]);
+    // The two brackets as they are, the pin, the instance and the mirror image faded.
+    const placements = rendered.viewer.assemblies.at(-1)?.placements ?? [];
+    expect(placements.map((placement) => placement.emphasis)).toEqual([null, null, 'faded', 'faded', 'faded']);
+    // OK closes the page without a request, and the region goes with it.
+    const [ok] = screen.getAllByRole('button', { name: t('common.ok') });
+    if (ok === undefined) {
+      throw new Error('the page has an OK');
+    }
+    const before = rendered.transport.requestsOf('assembly').length;
+    fireEvent.click(ok);
+    await waitFor(() => expect(rendered.app.store.getState().mode.kind).toBe('model'));
+    expect(rendered.transport.requestsOf('assembly')).toHaveLength(before);
+    expect(rendered.viewer.marks).toBeNull();
   });
 
   it('offers a circular pattern of components the rows of a circular pattern of features', async () => {

@@ -1754,6 +1754,9 @@ impl Coded for AssemblyError {
             AssemblyError::InContextItself => {
                 data.segment("InContext").segment("Itself");
             }
+            AssemblyError::InterferenceUndecided(undecided) => {
+                undecided.describe(data);
+            }
             AssemblyError::ExplodeMotion => {
                 data.segment("Explode").segment("Motion");
             }

@@ -8,7 +8,8 @@
 //!   regeneration of the part definitions and of their mirror images, and what is derived from it: the occurrences
 //!   with their poses ([`AssemblyDocument::occurrences`]), references through occurrences
 //!   ([`AssemblyDocument::resolve`]), the shown poses of an exploded view ([`AssemblyDocument::shown`]), the bill of
-//!   materials ([`AssemblyDocument::bom`]) and the mass properties of all occurrences.
+//!   materials ([`AssemblyDocument::bom`]), the mass properties of all occurrences, and which solids of occurrences
+//!   share volume ([`AssemblyDocument::interference`]).
 //! - [`Definition`] and [`Content`]: a part, an assembly, or the mirror image of another definition.
 //! - [`Assembly`] and [`Component`]: the components of an assembly with their stored poses, its component patterns
 //!   and mirrors, its exploded views and the links of values its parts took in context.
@@ -33,6 +34,7 @@ mod element;
 mod error;
 mod explode;
 mod in_context;
+mod interference;
 mod mate;
 mod motion;
 mod occurrence;
@@ -67,6 +69,7 @@ pub use document::{AssemblyDocument, ComponentSettings, Incoming};
 pub use element::{ElementForm, ElementKind, MateElement};
 pub use error::{AssemblyError, Malformed, MateError};
 pub use explode::{Exploded, Shown};
+pub use interference::{AssemblyInterference, InterferenceOptions, OccurrencePair, OccurrenceSolid};
 pub use mate::{
     Alignment, BaseGeometry, Mate, MateCode, MateKind, MateKinds, MateParameterError, MateReference, PathAlong, Side,
 };

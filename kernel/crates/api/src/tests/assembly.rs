@@ -1,6 +1,6 @@
 //! The tests of an assembly document in the session: inserting and placing components, the meshes sent per
-//! definition, patterns, mirrors, exploded views, the bill of materials, editing a part in context, and undo across
-//! all of it.
+//! definition, patterns, mirrors, exploded views, the bill of materials, the check of interference, editing a part in
+//! context, and undo across all of it.
 
 use pm_protocol::assembly::{
     AlignmentView, AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMotion,
@@ -8,6 +8,7 @@ use pm_protocol::assembly::{
     DefinitionMeshes, ExplodeMotionView, MateKindCode, MateKindView, MateReferenceView, MateSpec, MateStatusView,
     MateView, MirrorPlaneSpec, MovedView, OccurrenceReferenceView, OccurrenceView, OriginView,
 };
+use pm_protocol::interference::InterferenceOptionsView;
 
 use super::*;
 
@@ -717,4 +718,74 @@ fn a_definition_exports_as_the_file_of_its_kind() {
         panic!("an assembly file");
     };
     let _ = occurrence(&ui, &view, "Component 1");
+}
+
+#[test]
+fn interference_lists_overlapping_occurrences_by_their_solids_and_draws_the_region_of_a_pair() {
+    let (content, _) = block_file(10.0);
+    let mut ui = new_assembly();
+    let (_, meshes) = insert(&mut ui, &content, "Block", [0.0; 3]);
+    // The second block 12 mm along x: the two share 8 × 10 × 10 mm³.
+    let (view, _) = insert(&mut ui, &content, "Block", [12.0, 0.0, 0.0]);
+    let check = |ui: &mut Ui, scope: Vec<Vec<NameId>>| {
+        let request = AssemblyRequest::Interference {
+            scope,
+            options: InterferenceOptionsView::default(),
+        };
+        match assembly_request(ui, request) {
+            ReplyBody::AssemblyInterference { interference } => interference,
+            other => panic!("not a check of interference: {other:?}"),
+        }
+    };
+    let all = check(&mut ui, Vec::new());
+    assert_eq!(all.solids.len(), 2);
+    let [pair] = all.pairs.as_slice() else {
+        panic!("one pair, got {:?}", all.pairs);
+    };
+    let paths = [&view.occurrences[0].path, &view.occurrences[1].path];
+    assert_eq!([&pair.a.path, &pair.b.path], paths);
+    // A solid is named by the body the meshes of its definition carry.
+    let body = meshes[0].view.bodies[0].name;
+    assert_eq!((pair.a.body, pair.b.body), (body, body));
+    let MeetingView::Interference { volume, .. } = pair.meeting else {
+        panic!("they share volume, not {:?}", pair.meeting);
+    };
+    assert!((volume - 800.0).abs() < 1e-6, "{volume}");
+    assert!(
+        check(&mut ui, vec![paths[1].clone()]).pairs.is_empty(),
+        "one block alone has no pair"
+    );
+
+    let region = assembly_request(
+        &mut ui,
+        AssemblyRequest::InterferenceRegion {
+            a: pair.a.clone(),
+            b: pair.b.clone(),
+            quality: None,
+        },
+    );
+    let ReplyBody::InterferenceRegion { region } = region else {
+        panic!("a region, got {region:?}");
+    };
+    assert_eq!(region.shared.len(), 6, "the box both share has six faces");
+    assert!(region.areas.is_empty() && region.curves.is_empty());
+
+    let lost = ui.refused(RequestBody::Assembly {
+        request: AssemblyRequest::Interference {
+            scope: vec![vec![body]],
+            options: InterferenceOptionsView::default(),
+        },
+    });
+    let RequestError::Refused { error } = lost else {
+        panic!("a path naming no occurrence is an error of the kernel: {lost:?}");
+    };
+    assert_eq!(error.code, "Reference.Lost");
+    let twice = ui.refused(RequestBody::Assembly {
+        request: AssemblyRequest::InterferenceRegion {
+            a: pair.a.clone(),
+            b: pair.a.clone(),
+            quality: None,
+        },
+    });
+    assert!(matches!(twice, RequestError::BadRequest { .. }), "{twice:?}");
 }

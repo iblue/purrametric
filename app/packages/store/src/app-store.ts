@@ -17,6 +17,7 @@ import {
   type Transport,
 } from '@purrametric/kernel-client';
 import {
+  type AssemblyInterferenceView,
   type AssemblyRequest,
   type BasePlaneView,
   type BomRowView,
@@ -34,6 +35,8 @@ import {
   type FrameView,
   composeView,
   EMPTY_VIEWS,
+  type InterferenceOptionsView,
+  type InterferenceRegionView,
   type MateKindCode,
   type MateReferenceView,
   type MeshQualityView,
@@ -41,6 +44,7 @@ import {
   type ModelViews,
   type NameId,
   type NumberKindView,
+  type OccurrenceSolidView,
   type PartView,
   type SnapPointView,
   type ReplyBody,
@@ -401,6 +405,24 @@ export interface AppActions {
    * user is told why). Changes nothing.
    */
   bom(structure: BomStructureView): Promise<readonly Revived<BomRowView>[] | null>;
+  /**
+   * Which solids of the occurrences of the assembly at or under the paths of `scope` share volume and, as `options`
+   * asks, which touch, at their poses in the root; none in `scope` for every occurrence. The answer, or none if the
+   * kernel refused (the user is told why). Changes nothing.
+   */
+  assemblyInterference(
+    scope: readonly (readonly NameId[])[],
+    options: InterferenceOptionsView,
+  ): Promise<Revived<AssemblyInterferenceView> | null>;
+  /**
+   * The region two solids of occurrences of the assembly share and where they touch, for the view of their pair: its
+   * meshes and polylines in the root's coordinates, or none if the kernel refused (the user is told why). A later call
+   * replaces an answer still awaited. Changes nothing.
+   */
+  assemblyInterferenceRegion(
+    a: Revived<OccurrenceSolidView>,
+    b: Revived<OccurrenceSolidView>,
+  ): Promise<Revived<InterferenceRegionView> | null>;
   /**
    * The definition `definition` of the assembly in the kernel's file format: a part file, or an assembly file with it
    * as the root; none if the kernel refused (e.g. for a mirror image). Changes nothing.
@@ -1650,6 +1672,18 @@ export function createApp(dependencies: AppDependencies): App {
     async bom(structure) {
       const outcome = await send({ type: 'assembly', request: { type: 'bom', structure } });
       return outcome.kind === 'ok' && outcome.body.type === 'bom' ? outcome.body.rows : null;
+    },
+
+    async assemblyInterference(scope, options) {
+      const request = { type: 'interference', scope: scope.map((path) => [...path]), options } as const;
+      const outcome = await send({ type: 'assembly', request });
+      return outcome.kind === 'ok' && outcome.body.type === 'assemblyInterference' ? outcome.body.interference : null;
+    },
+
+    async assemblyInterferenceRegion(a, b) {
+      const request = { type: 'interferenceRegion', a, b, quality: null } as const;
+      const outcome = await send({ type: 'assembly', request }, { replace: 'interferenceRegion' });
+      return outcome.kind === 'ok' && outcome.body.type === 'interferenceRegion' ? outcome.body.region : null;
     },
 
     async exportDefinition(definition) {

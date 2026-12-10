@@ -14,7 +14,7 @@ import {
   threeSolidsAnswer,
   ViewerDouble,
 } from '../shell.fixture';
-import { pairGroups, regionMarks } from './InterferencePanel';
+import { pairGroups, regionMarks } from './InterferenceList';
 import { pointsOf } from './marks';
 
 afterEach(cleanup);
