@@ -27,10 +27,12 @@
 //! | at a step | per corner of a face at a step a point: an edge ends where it meets the image of the step on its face, and where the two edges of a corner end apart, the line between them is an edge of the face and of the step face ([`step_vertex_plan`]) |
 //! | its corners end at different points | as many points as its corners have, with new edges between them ([`split`]) |
 //!
-//! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
-//! fails ([`SkinError`]); the topology changes only at steps, at vertices that split and where a face keeps no region
-//! on its offset: that face vanishes, and the faces around it close the gap ([`gap`]). No face appears but the step
-//! faces.
+//! An edge that has to run on beyond its old end to its new vertex runs on along its curve, in the parameter plane as
+//! far as the domain of the surface reaches: past a pole it fails. What does not work out fails ([`SkinError`]); the
+//! topology changes only at steps, at vertices that split, where a face keeps no region on its offset (that face
+//! vanishes, and the faces around it close the gap) and where an edge collapses at a vertex that carries no shape (the
+//! edge goes with that vertex, [`gap`]). No face appears but the step faces. The curves of the lanes of every new loop
+//! form a chain in the parameter plane, whichever way it winds around the surface ([`chained`]).
 //! Where it would have to, the plan finds it: an edge that turns around, two loops of a face that cross each other
 //! ([`loop_sides`]), and for the offset of a solid two faces apart whose offsets cut each other.
 //!
@@ -105,7 +107,8 @@ pub enum SkinError {
     /// 2 from both sides.
     LoopsPass(FaceId),
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found, or a
-    /// curve the edge has to run on along ends before its new vertex.
+    /// curve the edge has to run on along ends before its new vertex or leaves the domain of the surface of a face of
+    /// it on the way (a meridian of a sphere run on past its pole).
     EdgeLost(EdgeId),
     /// The face is deleted ([`patched`]), and the faces around the gap it leaves do not close it: they meet neither in
     /// one point nor in the points every three of them meet in with edges between them, the faces across a face
@@ -2616,6 +2619,10 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             match planned_around(world, &kept, &at, &gaps) {
                 Ok(plan) => return Ok(plan),
                 Err(Stop::Fails(error)) => return Err(error),
+                Err(Stop::Drawn(edge, why)) => match gaps.with_drawn(world, edge) {
+                    Some(with) => gaps = with,
+                    None => return Err(why),
+                },
                 Err(Stop::Gone(gone, why)) => {
                     let mut grown = false;
                     for face in gone {
@@ -2676,7 +2683,7 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
         return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
     }
     planned_around(world, faces, &vec![FaceImage::identity(); faces.len()], &gaps).map_err(|stop| match stop {
-        Stop::Fails(error) | Stop::Gone(_, error) => Unpatched::Fails(error),
+        Stop::Fails(error) | Stop::Gone(_, error) | Stop::Drawn(_, error) => Unpatched::Fails(error),
     })
 }
 
@@ -2687,6 +2694,9 @@ enum Stop {
     /// An edge collapses, or the loops of a face pass each other (the failure), and these faces keep no region: they
     /// are gaps of the next plan.
     Gone(Vec<FaceId>, SkinError),
+    /// This edge collapses (the failure) at a vertex that carries no shape: it is drawn to a point in the next plan
+    /// ([`Gaps::with_drawn`]).
+    Drawn(EdgeId, SkinError),
 }
 
 /// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
@@ -2712,42 +2722,43 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         let mut edge_ids: Vec<EdgeId> = Vec::new();
         let mut vertex_ids: Vec<VertexId> = Vec::new();
         for &face in faces {
-            let mut bounded = false;
-            let mut kept = false;
-            for lane in world.face(face).lanes() {
-                bounded = true;
-                if gaps.holds_edge(lane.edge().id()) {
-                    continue;
-                }
-                // The other edge of a face of two edges that vanishes is drawn into the one of the lower ID.
-                let edge = world.edge(gaps.kept_of(lane.edge().id()));
-                kept = true;
-                if !edge_ids.contains(&edge.id()) {
-                    edge_ids.push(edge.id());
-                    let nodes: Vec<VertexId> = [edge.start(), edge.end()]
-                        .into_iter()
-                        .flatten()
-                        .map(|vertex| gaps.node_of(vertex.id()))
-                        .collect();
-                    // An edge outside a gap that joins two of its vertices would close on the node: the gap is no
-                    // disk.
-                    if let (Some(start), Some(end), [a, b]) = (edge.start(), edge.end(), nodes.as_slice())
-                        && a == b
-                        && start.id() != end.id()
-                    {
-                        return Err(Stop::Fails(at_node(*a, SkinError::Collapses(edge.id()))));
+            for lane_loop in world.face(face).loops() {
+                let mut kept = false;
+                for lane in lane_loop.lanes() {
+                    if gaps.holds_edge(lane.edge().id()) {
+                        continue;
                     }
-                    for node in nodes {
-                        if !vertex_ids.contains(&node) {
-                            vertex_ids.push(node);
+                    // The other edge of a face of two edges that vanishes is drawn into the one of the lower ID.
+                    let edge = world.edge(gaps.kept_of(lane.edge().id()));
+                    kept = true;
+                    if !edge_ids.contains(&edge.id()) {
+                        edge_ids.push(edge.id());
+                        let nodes: Vec<VertexId> = [edge.start(), edge.end()]
+                            .into_iter()
+                            .flatten()
+                            .map(|vertex| gaps.node_of(vertex.id()))
+                            .collect();
+                        // An edge outside a gap that joins two of its vertices would close on the node: the gap is no
+                        // disk.
+                        if let (Some(start), Some(end), [a, b]) = (edge.start(), edge.end(), nodes.as_slice())
+                            && a == b
+                            && start.id() != end.id()
+                        {
+                            return Err(Stop::Fails(at_node(*a, SkinError::Collapses(edge.id()))));
+                        }
+                        for node in nodes {
+                            if !vertex_ids.contains(&node) {
+                                vertex_ids.push(node);
+                            }
                         }
                     }
                 }
-            }
-            // A face that loses every edge to the gaps beside it without vanishing itself: the gap is no disk. A face
-            // without loops (a whole sphere) has no edge to lose: its image is the whole of its image surface.
-            if bounded && !kept {
-                return Err(Stop::Fails(gaps.first_cause().unwrap_or(SkinError::LoopsPass(face))));
+                // A loop of a face that loses every edge to the gaps beside it, the face not vanishing itself, would close
+                // on a node: the gap is no disk. A face without loops (a whole sphere) has no edge to lose: its image is
+                // the whole of its image surface.
+                if !kept {
+                    return Err(Stop::Fails(gaps.first_cause().unwrap_or(SkinError::LoopsPass(face))));
+                }
             }
         }
         let moving: Vec<Moving> = faces
@@ -2854,9 +2865,17 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             let mut ranges = Vec::with_capacity(edge_plans.len());
             for (image, edge) in &edge_plans {
                 let old = world.edge(image.edge());
-                match new_range(old, *image, edge, &by_vertex, gaps) {
+                match new_range(old, *image, edge, &by_vertex, gaps, (&face_plans, &index)) {
                     Ok(range) => ranges.push(range),
-                    // Where an edge collapses, a face of it may keep no region: its edges have moved past its corners.
+                    // An edge that collapses at a vertex that carries no shape takes that vertex with it: it is no
+                    // corner of a face, and the edge beyond it runs on from the other end.
+                    Err(collapses @ SkinError::Collapses(_))
+                        if old.vertices().any(|vertex| vertex.carries_no_shape()) =>
+                    {
+                        return Err(Stop::Drawn(old.id(), collapses));
+                    }
+                    // Where an edge between two corners collapses, a face of it may keep no region: its edges have
+                    // moved past its corners.
                     Err(collapses @ SkinError::Collapses(_)) => {
                         let gone: Vec<FaceId> = lanes_in(old, &index)
                             .into_iter()
@@ -3193,16 +3212,21 @@ fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) -> Direction 
 
 /// The range of the new edge `image` of `edge` between its new vertices, in the direction of its new curve: the
 /// parameters of its old start and of its old end on the new curve, in the order the new curve runs through them.
+/// Over it the new curve and the curve of every lane are defined, and the curve of every lane lies in the domain of
+/// the offset of its face (`faces`, `index` by their IDs) within the tolerance of the edge
+/// ([`Surface::holds_pcurve`]): an edge that runs on beyond its old end along its curve in the parameter plane runs
+/// past no pole of its faces, where that curve leaves the surface.
 ///
 /// # Errors
-/// [`SkinError::Collapses`] where they pass each other or fall together; [`SkinError::EdgeLost`] where a curve of a
-/// lane is not defined over the range.
+/// [`SkinError::Collapses`] where they pass each other or fall together; [`SkinError::EdgeLost`] where a curve is not
+/// defined over the range, or the curve of a lane leaves the domain of its surface.
 fn new_range(
     edge: EdgeRef<'_>,
     image: Image,
     plan: &EdgePlan,
     vertices: &BTreeMap<VertexId, &VertexPlan>,
     gaps: &Gaps,
+    (faces, index): (&[(FaceId, FacePlan)], &BTreeMap<FaceId, usize>),
 ) -> Result<(f64, f64), SkinError> {
     let on = |end: usize, vertex: Option<VertexRef<'_>>| {
         vertex.map_or(plan.at[end], |v| vertices[&gaps.node_of(v.id())].on[&(image, end)].1)
@@ -3226,11 +3250,11 @@ fn new_range(
             compare_parameters(r.lo(), lo) != Comparison::Greater && compare_parameters(r.hi(), hi) != Comparison::Less
         })
     };
+    let surface_of = |lane: LaneId| &faces[index[&edge.world().lane(lane).face().id()]].1.surface;
     let whole = defined(plan.curve.domain(lo, hi).range)
-        && plan
-            .lanes
-            .iter()
-            .all(|(_, pcurve)| defined(pcurve.domain(lo, hi).range));
+        && plan.lanes.iter().all(|(lane, pcurve)| {
+            defined(pcurve.domain(lo, hi).range) && surface_of(*lane).holds_pcurve(pcurve, (lo, hi), plan.tol)
+        });
     if !whole {
         return Err(SkinError::EdgeLost(edge.id()));
     }
@@ -3516,7 +3540,9 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                             sides.push(None);
                         }
                     }
-                    LoopSpec { lanes }
+                    LoopSpec {
+                        lanes: chained(world, &face.surface, facing, lanes),
+                    }
                 })
                 .collect();
             let new = world.add_face(
@@ -3536,8 +3562,8 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             let loops: Vec<LoopSpec> = step
                 .loops
                 .iter()
-                .map(|lanes| LoopSpec {
-                    lanes: lanes
+                .map(|lanes| {
+                    let lanes = lanes
                         .iter()
                         .map(|(edge, direction, pcurve)| LaneSpec {
                             edge: match edge {
@@ -3547,7 +3573,10 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                             direction: *direction,
                             pcurve: pcurve.clone(),
                         })
-                        .collect(),
+                        .collect();
+                    LoopSpec {
+                        lanes: chained(world, &step.surface, step.facing, lanes),
+                    }
                 })
                 .collect();
             let new = world.add_face(
@@ -3605,6 +3634,34 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         merged_at(world, &mut skin, &lenses);
         skin
     })
+}
+
+/// The planned lanes `lanes` of a new loop on `surface`, of a face facing `facing`, with their curves in the parameter
+/// plane moved by whole periods so that they form a chain from where the first one begins ([`crate::align::aligned`]).
+/// Each curve of the plan is laid near the curve of its old lane, or near the point it was found from, which keeps a
+/// chain only where the loop winds around the surface as the old one did. Where a pole of the surface passes through
+/// the loop (the hole of a face around a pole of a sphere that grows or shrinks past it), the winding of the loop
+/// changes, and only the curves moved after each other form a chain. The first lane keeps its curve.
+///
+/// # Preconditions
+/// The edges of the lanes exist in `world`.
+///
+/// # Cost
+/// Nothing on a surface without periods; else two evaluations and a clone of the curve per lane.
+fn chained(world: &World, surface: &Surface, facing: Facing, lanes: Vec<LaneSpec>) -> Vec<LaneSpec> {
+    let Some(first) = lanes.first().filter(|_| surface.is_periodic()) else {
+        return lanes;
+    };
+    let anchor = first.pcurve.eval(first.range(world).0);
+    let ranged: Vec<(LaneSpec, f64, f64)> = lanes
+        .into_iter()
+        .map(|lane| {
+            let edge = world.edge(lane.edge);
+            let (t0, t1) = (edge.t0(), edge.t1());
+            (lane, t0, t1)
+        })
+        .collect();
+    crate::align::aligned(world, surface, ranged, Some(anchor), facing)
 }
 
 /// Merges the two edges at each vertex of `vertices` of the new body of `skin` where the vertex carries no shape: it

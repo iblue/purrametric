@@ -98,7 +98,7 @@ impl Layout {
 
     /// The ball and the column united, each where it is there ([`Layout::has_ball`], [`Layout::has_column`]): one
     /// solid, two where they lie apart, none where neither is there. The ball is named after 1, the column after 2.
-    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
+    pub(crate) fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
         let ball = self.has_ball().then(|| ball(world, 1, self.centre, self.radius));
         let column = self.has_column().then(|| {
             let frame = Frame::new(self.start, self.along, self.seam).expect("the seam is not parallel to the axis");
@@ -118,7 +118,7 @@ impl Layout {
     }
 
     /// The faces of `body` that are `part` and no blend.
-    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
+    pub(crate) fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
         world
             .body(body)
             .faces()
@@ -150,7 +150,7 @@ fn named(token: Token, n: u32) -> Name {
 }
 
 /// The name of every new solid and face of a local operation, as Move Face names them.
-fn keep(cell: SkinCell<'_>) -> Name {
+pub(crate) fn keep(cell: SkinCell<'_>) -> Name {
     match cell {
         SkinCell::Body => named(Token::Body, 1),
         SkinCell::Face(_, source) => source.clone(),

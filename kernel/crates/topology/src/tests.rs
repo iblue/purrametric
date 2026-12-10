@@ -1668,6 +1668,30 @@ fn splitting_an_edge_replaces_each_lane_by_two_in_order() {
 }
 
 #[test]
+fn a_vertex_that_splits_an_edge_between_two_faces_carries_no_shape_and_a_corner_does() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let corner = world.edge(edge).start().expect("a vertex").id();
+    // A corner of the cube: three edges, three faces.
+    assert!(!world.vertex(corner).carries_no_shape());
+    let middle = world.add_vertex(Vec3::new(0.5, 0.0, 0.0), None, None);
+    // A vertex without edges is no point of a run.
+    assert!(!world.vertex(middle).carries_no_shape());
+    world.split_edge(edge, 0.5, middle);
+    // Two pieces of one edge between the same two faces.
+    assert!(world.vertex(middle).carries_no_shape());
+    assert!(!world.vertex(corner).carries_no_shape());
+    // A ring split at a vertex is one closed edge there: the vertex is no point between two edges.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let ring = world.body(body).edges().next().expect("edges").id();
+    let v = world.add_vertex(Vec3::new(0.0, 1.0, 0.0), None, None);
+    world.split_edge(ring, 1.0, v);
+    assert!(!world.vertex(v).carries_no_shape());
+}
+
+#[test]
 fn splitting_a_ring_edge_closes_it_at_the_vertex() {
     let mut world = World::new();
     let body = cylinder(&mut world);

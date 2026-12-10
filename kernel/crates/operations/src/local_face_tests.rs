@@ -14,6 +14,7 @@ use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
+use crate::local_sweep_tests::{Case, Outcome, Part, keep, layouts, orientations, run};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
 use crate::{BoolOp, EdgeSplit, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
@@ -862,4 +863,111 @@ fn a_pocket_with_a_dimple_in_its_floor_moves_its_top_and_its_floor() {
         matches!(failed, Err(SolidOffsetError::Skin(SkinError::Collapses(_)))),
         "{failed:?}"
     );
+}
+
+/// The case of the sweep of a ball united with a column ([`crate::local_sweep_tests`]) in the layout `layout`, turned
+/// by `turn`, without rounds: the face `part` moved by `distance`.
+fn sweep_case(layout: &str, turn: &str, part: Part, distance: f64) -> Case {
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == layout)
+        .expect("a layout of the sweep")
+        .1;
+    let axes = orientations()
+        .into_iter()
+        .find(|(name, _)| *name == turn)
+        .expect("an orientation of the sweep")
+        .1;
+    Case {
+        layout: layout.turned(axes),
+        rounds: Vec::new(),
+        radius: 0.0,
+        part,
+        distance,
+    }
+}
+
+/// Asserts that the case of the sweep gives the solids of its general case.
+fn as_general(layout: &str, turn: &str, part: Part, distance: f64) {
+    let outcome = run(&sweep_case(layout, turn, part, distance));
+    assert!(
+        matches!(outcome, Outcome::Same),
+        "{layout} {turn} {part:?} {distance}: {} {}",
+        outcome.kind(),
+        outcome.detail()
+    );
+}
+
+#[test]
+fn the_hole_of_a_ball_around_its_pole_that_the_pole_leaves_is_a_loop_that_no_longer_winds() {
+    // A ball on the rim of the end of a column: the hole the column leaves in the sphere holds its lower pole, and
+    // the loop of the hole winds once around the sphere. Grown by 4, the pole lies outside the column: the new loop
+    // does not wind, and its lanes form a chain only where they are laid after each other.
+    let case = sweep_case("ball-on-rim", "y", Part::Sphere, 4.0);
+    let mut world = World::new();
+    let body = case.layout.united(&mut world).expect("the ball and the column unite")[0];
+    let chosen = case.layout.faces(&world, body, Part::Sphere);
+    let old_sphere = chosen[0];
+    let wound = world.face(old_sphere).loops().map(|l| l.winding()).collect::<Vec<_>>();
+    assert!(
+        wound.iter().all(|&w| w != (0, 0)),
+        "the hole winds around the pole: {wound:?}"
+    );
+    let image = |face: FaceId| {
+        if chosen.contains(&face) {
+            FaceImage::offset(4.0)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let skin = crate::skin::solid_skin(&mut world, body, image, keep).expect("the skin keeps the topology");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![]);
+    let (_, sphere) = *skin
+        .faces
+        .iter()
+        .find(|(old, _)| *old == old_sphere)
+        .expect("the image of the sphere");
+    assert!(
+        world
+            .face(sphere)
+            .loops()
+            .all(|l| l.is_aligned() && l.winding() == (0, 0))
+    );
+    for distance in [4.0, 8.0, 12.0, 17.0] {
+        as_general("ball-on-rim", "y", Part::Sphere, distance);
+    }
+    as_general("report", "oblique", Part::Side, -8.0);
+    as_general("off-centre", "z", Part::Side, 17.0);
+}
+
+#[test]
+fn an_edge_that_would_run_on_past_a_pole_takes_the_solid_by_its_pieces() {
+    // The start of the column lies in the plane through the centre and the poles of the ball. The side of the column
+    // grown by 31 cuts that plane beyond both poles: the circle of the start, an edge between the ball and the start
+    // that keep their places, would run on over both poles, past the domain of the sphere. The skin fails, and the
+    // solid is taken by its pieces.
+    for distance in [31.0, 42.0] {
+        as_general("report", "y", Part::Side, distance);
+        as_general("report", "x", Part::Side, distance);
+    }
+}
+
+#[test]
+fn the_circle_of_the_start_of_a_column_through_the_poles_of_a_ball_carries_no_shape_at_them() {
+    // A column wider than the ball, whose start lies in the plane through the poles: the circle of the start is
+    // split at the poles. The side narrowed by 12 moves the corners of the cap past the poles: the edges from them to
+    // the poles are drawn to points, and the skin builds. The sphere shrunk by 8 lies inside the side: the cap is a
+    // lens whose side along the start runs through the poles, and the column is closed by its own faces.
+    for (part, distance) in [
+        (Part::Side, -12.0),
+        (Part::Side, -31.0),
+        (Part::Sphere, -8.0),
+        (Part::Sphere, 17.0),
+        (Part::Start, 4.0),
+        (Part::End, -42.0),
+    ] {
+        as_general("wide", "y", part, distance);
+        as_general("wide", "x", part, distance);
+    }
 }
