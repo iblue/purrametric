@@ -27,6 +27,11 @@
 //! All results of phases 1 to 4 lie in one table. The phases run one after the other, in the fixed order of the pairs;
 //! the result is the same as that of the phases run in parallel per pair.
 //!
+//! **Classification without assembling.** Phases 1 to 6 alone are an entry point of their own
+//! ([`crate::OperationsWorld::shared_region`], module `shared`): the region two solids share and where they only
+//! touch, read from the classification instead of assembled into a body. Interference detection decides by it
+//! ([`crate::interference`]), so that a pair whose intersection would not be a manifold body is still decided.
+//!
 //! **Sheets.** A sheet has no inside; in its place stands the side behind it, from which its normals point away,
 //! locally at the seams and, for a region without one, at the nearest point of the sheet. With that the phases and
 //! the table of the selection stay as they are:
@@ -49,6 +54,7 @@
 
 mod assemble;
 mod regions;
+pub(crate) mod shared;
 
 use regions::Classes;
 
@@ -59,6 +65,7 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
+use pm_naming::Name;
 use pm_numerics::{Box3, BoxTree, MAX_LOCAL_TOL, Vec3};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
@@ -132,6 +139,48 @@ pub enum BooleanError {
     /// What the intersections give for operands that touch within their tolerances
     /// need not be consistent.
     Unresolved(FaceId),
+}
+
+impl BooleanError {
+    /// What the error names in `world`, the world the boolean ran in: the names of its objects, in the order the
+    /// variant gives them, those without a name left out (objects new in the boolean, such as its cut edges, have
+    /// none), and the place it names, if any (where a group of points needs a tolerance too large, or near which an
+    /// intersection failed).
+    ///
+    /// # Parameters
+    /// - `world`: the world the boolean ran in, as it failed.
+    ///
+    /// # Returns
+    /// The names, and the place in the coordinates of `world`.
+    ///
+    /// # Cost
+    /// A lookup per object.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::BooleanError;
+    /// use pm_topology::World;
+    ///
+    /// // A tolerance too large names no object, only its place.
+    /// let error = BooleanError::ToleranceExceeded(Vec3::new(1.0, 2.0, 3.0), 0.01);
+    /// assert_eq!(error.objects(&World::new()), (vec![], Some(Vec3::new(1.0, 2.0, 3.0))));
+    /// ```
+    pub fn objects(&self, world: &World) -> (Vec<Name>, Option<Vec3>) {
+        let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match self {
+            BooleanError::OpenOperand(b) | BooleanError::SheetOperands(b) | BooleanError::NotDividing(b) => {
+                (vec![world.body_name(*b)], None)
+            }
+            BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
+            BooleanError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
+            BooleanError::NotManifold(edges) => (edges.iter().map(|&e| world.edge_name(e)).collect(), None),
+            BooleanError::SeamedRing(e) => (vec![world.edge_name(*e)], None),
+            BooleanError::Unresolved(f) => (vec![world.face_name(*f)], None),
+            BooleanError::Touching(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
+            BooleanError::IntersectionFailed(pair, why) => (pair.names(world), Some(why.near())),
+        };
+        (objects.into_iter().flatten().collect(), position)
+    }
 }
 
 impl From<ArrangementError> for BooleanError {
@@ -237,6 +286,27 @@ impl Operands {
     }
 }
 
+/// Fails for the first solid of `bodies` whose faces do not close: a solid without an inside cannot take part in a
+/// boolean. Sheets are passed over; they have no inside to close.
+///
+/// # Parameters
+/// - `faces`: the faces of each body, in the order of `bodies`.
+///
+/// # Errors
+/// [`BooleanError::OpenOperand`] with that solid.
+///
+/// # Cost
+/// O(f + e) for the faces and edges of the solids.
+fn solids_closed(world: &World, bodies: &[BodyId], faces: &[Vec<FaceId>]) -> Result<(), BooleanError> {
+    for (&body, faces) in bodies.iter().zip(faces) {
+        let solid = world.body(body).kind() == BodyKind::Solid;
+        if solid && Closedness::of_faces(faces.iter().map(|&f| world.face(f))) == Closedness::Open {
+            return Err(BooleanError::OpenOperand(body));
+        }
+    }
+    Ok(())
+}
+
 /// See [`crate::OperationsWorld::boolean`].
 pub(crate) fn boolean(
     world: &mut World,
@@ -258,13 +328,10 @@ pub(crate) fn boolean(
             .collect();
         let sheet = |b: BodyId| sheets[&b];
         // The faces of all operands in one pass over the world, not one per body: a pattern has thousands of tools.
-        let operand_faces = world.faces_of_bodies(&[target].iter().chain(tools).copied().collect::<Vec<BodyId>>());
+        let given: Vec<BodyId> = [target].iter().chain(tools).copied().collect();
+        let operand_faces = world.faces_of_bodies(&given);
         let faces_of = |i: usize| operand_faces[i].iter().map(|&f| world.face(f));
-        for (i, &body) in [target].iter().chain(tools).enumerate() {
-            if !sheet(body) && Closedness::of_faces(faces_of(i)) == Closedness::Open {
-                return Err(BooleanError::OpenOperand(body));
-            }
-        }
+        solids_closed(world, &given, &operand_faces)?;
         for &tool in tools {
             if (sheet(tool) || sheet(target)) && op == BoolOp::Unite {
                 return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
@@ -436,22 +503,12 @@ fn step(
     if world.body(tool).kind() == BodyKind::Sheet && solid_target && rim_inside(world, bodies, tool) {
         return Err(BooleanError::NotDividing(tool));
     }
-    let operands = Operands::new(world, bodies, round.tools);
-    let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
-    let stamping = Stamping::plan(world, &operands.participants, &table)?;
-    // A chain of cut edges that ends in a face of the target, against a sheet tool: the rim of the sheet crosses the
-    // target, solid or sheet, so the sheet does not divide it. Against a solid tool the chains close, and a loose end
-    // is a bug of the imprinting.
-    if operands.sheets[TOOL.0]
-        && stamping
-            .imprints_of(TARGET)
-            .iter()
-            .any(|(&face, edges)| loose_end(world, face, edges))
-    {
-        return Err(BooleanError::NotDividing(operands.tools()[0]));
-    }
-    let stamped = stamping.imprint(world)?;
-    let classes = regions::classify(world, &operands, &table, &stamped)?;
+    let Classified {
+        operands,
+        table,
+        stamped,
+        classes,
+    } = classified(world, bodies, round.tools)?;
     let shared = tool_overlaps(world, &operands, &stamped, &classes, round.boxes);
     if let Some(at) = round.at {
         for (slot, overlap) in progress.overlaps[at..].iter_mut().zip(shared) {
@@ -488,6 +545,52 @@ fn step(
     progress.edges.extend(assembled.edges);
     progress.edges.extend(stamped.touched(world));
     Ok(())
+}
+
+/// What phases 1 to 6 of a step leave: the operands, the table of their arrangement, both imprinted, and every piece
+/// of their faces classified against the other operand. What the boolean assembles from (phase 7), and what the
+/// region two solids share is read from ([`shared::shared_region`]).
+pub(crate) struct Classified {
+    pub(crate) operands: Operands,
+    pub(crate) table: Table,
+    pub(crate) stamped: Stamped,
+    pub(crate) classes: Classes,
+}
+
+/// Phases 1 to 6 of a step of the bodies `bodies` of the target with the tools `tools`: the table of their
+/// arrangement, both imprinted into `world`, and every region of their faces inside, outside or on the other
+/// operand. Between the halves of the imprinting a sheet tool whose cut edges end inside a face of the target is
+/// refused: its rim crosses the target, solid or sheet, so it does not divide it; against a solid tool the chains
+/// close, and a loose end is a bug of the imprinting.
+///
+/// # Preconditions
+/// As for [`Operands::new`].
+///
+/// # Errors
+/// Those of the phases; [`BooleanError::NotDividing`] for a sheet tool whose rim crosses the target.
+///
+/// # Cost
+/// The phases 1 to 6 (see the module).
+fn classified(world: &mut World, bodies: &[BodyId], tools: &[BodyId]) -> Result<Classified, BooleanError> {
+    let operands = Operands::new(world, bodies, tools);
+    let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
+    let stamping = Stamping::plan(world, &operands.participants, &table)?;
+    if operands.sheets[TOOL.0]
+        && stamping
+            .imprints_of(TARGET)
+            .iter()
+            .any(|(&face, edges)| loose_end(world, face, edges))
+    {
+        return Err(BooleanError::NotDividing(operands.tools()[0]));
+    }
+    let stamped = stamping.imprint(world)?;
+    let classes = regions::classify(world, &operands, &table, &stamped)?;
+    Ok(Classified {
+        operands,
+        table,
+        stamped,
+        classes,
+    })
 }
 
 /// How far apart, at least, the boxes of the tools of a batch lie: each box is grown by it. The largest local

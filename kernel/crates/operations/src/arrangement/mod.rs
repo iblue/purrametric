@@ -279,6 +279,46 @@ pub enum CandidatePair {
     CutFace([FaceId; 2], FaceId),
 }
 
+impl CandidatePair {
+    /// The names of the two or three objects of the pair in `world`, in the order of the pair: what a failure of the
+    /// question of the pair names. Empty for an object that has no name yet or does not live in `world`.
+    ///
+    /// # Parameters
+    /// - `world`: the world the pair was asked in.
+    ///
+    /// # Returns
+    /// One entry per object of the pair: two, or three for [`CandidatePair::CutFace`].
+    ///
+    /// # Cost
+    /// A lookup per object.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::CandidatePair;
+    /// use pm_topology::World;
+    ///
+    /// // A named vertex and one without a name, e.g. one a running operation made.
+    /// let mut world = World::new();
+    /// let name = Name::numbered(None, Token::Point, 1);
+    /// let named = world.add_vertex(Vec3::ZERO, None, Some(name.clone()));
+    /// let new = world.add_vertex(Vec3::X, None, None);
+    /// assert_eq!(CandidatePair::VertexVertex(named, new).names(&world), vec![Some(name), None]);
+    /// ```
+    pub fn names(&self, world: &World) -> Vec<Option<Name>> {
+        match *self {
+            CandidatePair::VertexVertex(a, b) => vec![world.vertex_name(a), world.vertex_name(b)],
+            CandidatePair::VertexEdge(v, e) => vec![world.vertex_name(v), world.edge_name(e)],
+            CandidatePair::EdgeEdge(a, b) => vec![world.edge_name(a), world.edge_name(b)],
+            CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
+            CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
+            CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
+            CandidatePair::CutFace([a, b], c) => vec![world.face_name(a), world.face_name(b), world.face_name(c)],
+        }
+    }
+}
+
 /// Why an arrangement failed. All are failures, not bugs: they depend on the model. The operation on top of it maps
 /// them onto its own errors.
 #[derive(Clone, Debug, PartialEq)]

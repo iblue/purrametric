@@ -226,10 +226,19 @@ export interface AppState {
 /**
  * The questions about the model that the Evaluate tools ask the kernel, each answered by a reply of the same type: mass
  * properties, the measure of picked objects, the direction of a plane or line, the continuity of edges, curvature
- * combs, the curvature map of the shown meshes, and the curvature at a point.
+ * combs, the curvature map of the shown meshes, the curvature at a point, which solids interfere, and the region of a
+ * pair of them.
  */
 export type EvaluationKind =
-  'massProperties' | 'measure' | 'direction' | 'continuity' | 'comb' | 'curvatureMap' | 'curvatureAt';
+  | 'massProperties'
+  | 'measure'
+  | 'direction'
+  | 'continuity'
+  | 'comb'
+  | 'curvatureMap'
+  | 'curvatureAt'
+  | 'interference'
+  | 'interferenceRegion';
 
 /** The kinds of evaluations, each once. */
 export const EVALUATION_KINDS: readonly EvaluationKind[] = [
@@ -240,6 +249,8 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'comb',
   'curvatureMap',
   'curvatureAt',
+  'interference',
+  'interferenceRegion',
 ];
 
 /** The Faces a Surface Sketch can take next, as the kernel finds them (see `AppActions.smoothNeighbours`). */
@@ -292,6 +303,8 @@ export const NO_EVALUATIONS: Evaluations = {
   comb: null,
   curvatureMap: null,
   curvatureAt: null,
+  interference: null,
+  interferenceRegion: null,
 };
 
 /** An object of the main view and what the kernel knows about it. */

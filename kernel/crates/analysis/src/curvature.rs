@@ -47,7 +47,7 @@ pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: QuadratureTarget) -> R
         let faces = faces_of(body);
         let edges: Vec<EdgeRef<'_>> = body.edges().collect();
         let share = target.share(1.0 / (faces.len() + edges.len()) as f64);
-        let parts = per_face(body, &faces, size, |face, region| {
+        let parts = per_face(body.world(), &faces, size, |face, region| {
             let surface = face.surface();
             face_density_integral(face, region, share, &|uv: Vec2| {
                 let d = surface.derivatives(uv.x, uv.y, 2);

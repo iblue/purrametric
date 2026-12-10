@@ -342,6 +342,22 @@ const BODIES = {
     `<path d="M12 12L12.00 4.50" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
     `<path d="M12.00 2.00L13.40 4.50L10.60 4.50Z" fill="${A}" stroke="none"/>` +
     `<circle cx="12" cy="12" r="2" fill="${A}" stroke="${PAPER}" stroke-width="${OUTLINE}"/>`,
+  interference:
+    `<path d="M9.29 6.47L15.00 9.77L9.29 13.07L3.57 9.77Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.57 16.37L9.29 19.67L9.29 13.07L3.57 9.77Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M15.00 16.37L9.29 19.67L9.29 13.07L15.00 9.77Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M9.29 6.47L15.00 9.77L15.00 16.37L9.29 19.67L3.57 16.37L3.57 9.77ZM9.29 13.07L3.57 9.77` +
+    `M9.29 13.07L15.00 9.77M9.29 13.07L9.29 19.67" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.71 4.33L20.43 7.63L14.71 10.93L9.00 7.63Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M9.00 14.23L14.71 17.53L14.71 10.93L9.00 7.63Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.43 14.23L14.71 17.53L14.71 10.93L20.43 7.63Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M14.71 4.33L20.43 7.63L20.43 14.23L14.71 17.53L9.00 14.23L9.00 7.63ZM14.71 10.93L9.00 7.63` +
+    `M14.71 10.93L20.43 7.63M14.71 10.93L14.71 17.53" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12.14 8.12L15.00 9.77L11.86 11.59L9.00 9.94Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M9.00 14.23L11.86 15.88L11.86 11.59L9.00 9.94Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.00 14.06L11.86 15.88L11.86 11.59L15.00 9.77Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12.14 8.12L15.00 9.77L15.00 14.06L11.86 15.88L9.00 14.23L9.00 9.94ZM11.86 11.59L9.00 9.94` +
+    `M11.86 11.59L15.00 9.77M11.86 11.59L11.86 15.88" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   xray:
     `<path d="M10 2.6L16.41 6.3L10 10L3.59 6.3Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M3.59 6.3L10 10L10 17.4L3.59 13.7Z" fill="${GREY_MID}" stroke="none"/>` +

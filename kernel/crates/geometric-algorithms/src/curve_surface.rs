@@ -2692,15 +2692,6 @@ fn oriented_piece(points: &[Vec3], reach: f64) -> OrientedBox {
     OrientedBox::new(axes, ranges)
 }
 
-/// The box `b` as an oriented box along the axes of space, to test it against the oriented boxes of nodes
-/// ([`OrientedBox::parts_from`]).
-fn axis_box(b: &Box3) -> OrientedBox {
-    OrientedBox::new(
-        [Vec3::X, Vec3::Y, Vec3::Z],
-        std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))),
-    )
-}
-
 impl Job<'_> {
     /// The pieces of the curve over [t0, t1] for the way on patches: per span its Taylor piece, halved while its
     /// deviation exceeds [`NODE_APPROXIMATION_SHARE`] of its size. Empty where the curve has no approximation or a
@@ -2808,7 +2799,7 @@ impl Job<'_> {
                 continue;
             }
             let oriented = if hi - lo > 1 {
-                axis_box(&curve_box)
+                OrientedBox::from_box(&curve_box)
             } else {
                 pieces[lo].oriented
             };

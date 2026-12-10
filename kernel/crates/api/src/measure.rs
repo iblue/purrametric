@@ -68,27 +68,9 @@ pub fn mass_properties_view(
     if !positive {
         return Err(Refusal::BadRequest(format!("a density is above 0, got {density}")));
     }
-    let mut chosen: BTreeSet<BodyId> = BTreeSet::new();
-    for &id in bodies {
-        let name = known(id, names)?;
-        match state.locate(&name) {
-            Some(Located::Body(body)) => {
-                chosen.insert(body);
-            }
-            _ => {
-                return Err(Refusal::BadRequest(format!(
-                    "{} is no body of the state shown",
-                    name.to_text()
-                )));
-            }
-        }
-    }
     let world = state.world();
     let (mut area, mut solids, mut measured) = (0.0, Vec::new(), Vec::new());
-    for &body in state.bodies() {
-        if !(bodies.is_empty() || chosen.contains(&body)) {
-            continue;
-        }
+    for body in bodies_asked(state, bodies, names)? {
         let body = world.body(body);
         let measure = body.measure().map_err(|error| Refusal::Measure {
             body: body.name().clone(),
@@ -106,6 +88,38 @@ pub fn mass_properties_view(
             .map(|mass| solid_view(&mass, density))
             .transpose()?,
     })
+}
+
+/// The bodies of `state` named in `bodies`, as the session numbered them, in the order of the state, each once; every
+/// body of `state` where `bodies` is empty: the bodies a request about bodies of a part takes.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no body of `state`.
+///
+/// # Cost
+/// A lookup per name, O(b log b) for b bodies named, and a pass over the bodies of the state.
+pub(crate) fn bodies_asked(state: &State, bodies: &[NameId], names: &NameTable) -> Result<Vec<BodyId>, Refusal> {
+    let mut chosen: BTreeSet<BodyId> = BTreeSet::new();
+    for &id in bodies {
+        let name = known(id, names)?;
+        match state.locate(&name) {
+            Some(Located::Body(body)) => {
+                chosen.insert(body);
+            }
+            _ => {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no body of the state shown",
+                    name.to_text()
+                )));
+            }
+        }
+    }
+    Ok(state
+        .bodies()
+        .iter()
+        .copied()
+        .filter(|body| bodies.is_empty() || chosen.contains(body))
+        .collect())
 }
 
 /// The wire form of the mass properties `mass` of solids of density 1, scaled by `density`.

@@ -528,6 +528,82 @@ pub trait AnalysisWorld {
     /// and O(faces of the world) to find them.
     fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh>;
 
+    /// The volume, the centroid and the inertia tensor about the centroid (density 1) of the region the faces `faces`
+    /// enclose, by the divergence theorem over them as [`AnalysisBodyRef::mass_properties`] takes it over the faces of
+    /// a solid, which is this for all faces of the solid: e.g. the region two solids share, bounded by pieces of the
+    /// faces of both, which belong to two bodies. `target` bounds the error of the volume, in mm³; the integrals of
+    /// the centroid and the inertia are bounded alike in units of the box of the faces.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces that bound the region, of any bodies of this world, each once.
+    /// - `target`: the largest error of the volume, in mm³.
+    ///
+    /// # Returns
+    /// The mass properties of the region for density 1.
+    ///
+    /// # Preconditions
+    /// `faces` is not empty; the faces are valid (their loops closed) and together bound a region with their normals
+    /// (out of the material of their bodies) out of it: every edge of a face of the set lies between two faces of the
+    /// set, or the faces of the set meet along it within the tolerances, as the pieces two solids share after
+    /// imprinting do. A violation is not checked; it gives a volume that is not positive, which is a bug
+    /// ([`pm_errors::BugKind::Inconsistent`]), or a wrong one. `target` > 0 and finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] as for [`AnalysisBodyRef::mass_properties`].
+    ///
+    /// # Cost
+    /// As [`AnalysisBodyRef::mass_properties`] for these faces, and their edges found once.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// # use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// # use pm_numerics::{Vec2, Vec3};
+    /// # use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
+    /// use pm_topology::FaceId;
+    ///
+    /// // A cube of edge 2 from the origin, built face by face. Its six faces enclose a volume of 8 about (1, 1, 1).
+    /// # let mut world = World::new();
+    /// # let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// # let shell = world.add_shell(body);
+    /// # let p = |i: usize| Vec3::new((i & 1) as f64 * 2.0, (i >> 1 & 1) as f64 * 2.0, (i >> 2 & 1) as f64 * 2.0);
+    /// # let vertices: Vec<VertexId> = (0..8).map(|i| world.add_vertex(p(i), None, None)).collect();
+    /// # let mut edges = std::collections::BTreeMap::new();
+    /// # // Each face by its corners counterclockwise seen from outside, with its outward normal.
+    /// # let quads: [([usize; 4], Vec3); 6] = [
+    /// #     ([0, 2, 3, 1], -Vec3::Z), ([4, 5, 7, 6], Vec3::Z), ([0, 1, 5, 4], -Vec3::Y),
+    /// #     ([2, 6, 7, 3], Vec3::Y), ([0, 4, 6, 2], -Vec3::X), ([1, 3, 7, 5], Vec3::X),
+    /// # ];
+    /// # let mut faces: Vec<FaceId> = Vec::new();
+    /// # for (n, (corners, normal)) in quads.iter().enumerate() {
+    /// #     let (a, b) = (p(corners[0]), p(corners[1]));
+    /// #     let frame = Frame::new(a, *normal, b - a).expect("not parallel");
+    /// #     let plane = Plane::new(frame);
+    /// #     let uv = |x: Vec3| Vec2::new((x - a).dot(frame.x()), (x - a).dot(frame.y()));
+    /// #     let lanes = (0..4).map(|k| {
+    /// #         let (i, j) = (corners[k], corners[(k + 1) % 4]);
+    /// #         let (lo, hi) = (i.min(j), i.max(j));
+    /// #         let edge = *edges.entry((lo, hi)).or_insert_with(|| {
+    /// #             let line = Curve::Line(Line::new(p(lo), (p(hi) - p(lo)) * 0.5));
+    /// #             world.add_edge(line, 0.0, 2.0, Some(vertices[lo]), Some(vertices[hi]), None, None)
+    /// #         });
+    /// #         let (from, to) = (uv(p(i)), uv(p(j)));
+    /// #         let direction = if i == lo { Direction::Along } else { Direction::Against };
+    /// #         let start = if i == lo { from } else { to };
+    /// #         let end = if i == lo { to } else { from };
+    /// #         LaneSpec { edge, direction, pcurve: PCurve::Line2(Line2::new(start, (end - start) * 0.5)) }
+    /// #     }).collect();
+    /// #     let name = Name::numbered(None, Token::Side, n as u32 + 1);
+    /// #     let loops = vec![LoopSpec { lanes }];
+    /// #     faces.push(world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, loops));
+    /// # }
+    /// let region = world.enclosed_mass_properties(&faces, 1e-9).expect("converges");
+    /// assert!((region.volume - 8.0).abs() < 1e-9);
+    /// assert!(region.centroid.dist(Vec3::new(1.0, 1.0, 1.0)) < 1e-9);
+    /// ```
+    fn enclosed_mass_properties(&self, faces: &[FaceId], target: f64) -> Result<MassProperties, SolveError>;
+
     /// The minimum distance between the elements `a` and `b` (a face trimmed by its loops, an edge over its range or a
     /// vertex, in any pairing) and the two nearest points, by branch and bound over pieces of both with lower bounds
     /// from enclosures of second order and upper bounds from Newton on the squared distance; see the module
@@ -848,6 +924,10 @@ impl AnalysisWorld for World {
 
     fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh> {
         mesh::meshes_of(self, faces, quality)
+    }
+
+    fn enclosed_mass_properties(&self, faces: &[FaceId], target: f64) -> Result<MassProperties, SolveError> {
+        mass::enclosed_mass_properties(self, faces, target)
     }
 
     fn come_within(&self, a: Element, b: Element, tol: f64) -> bool {

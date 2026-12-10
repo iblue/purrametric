@@ -24,6 +24,7 @@ pub mod evaluate;
 pub mod export;
 pub mod features;
 pub mod file;
+pub mod interference;
 pub mod measure;
 pub mod names;
 pub mod session;

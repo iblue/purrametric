@@ -11,8 +11,10 @@
 //! tool. A sheet target keeps no face of its tool, solid or sheet, which has no faces to cap a sheet with, and every
 //! connected piece of a sheet becomes a body of its own (a sheet has one shell).
 //!
-//! A pair that would get more than two lanes stays apart, and so do groups at which no joined edge ends; whether such a
-//! touch is allowed decides the body the sides end in.
+//! Joined is every pair of an edge and its counterpart of which both sides still have lanes, two together
+//! ([`join`]), the target's edge surviving because the target is the first participant and keeps its names.
+//! A pair that would get more than two lanes stays apart, and so do
+//! groups at which no joined edge ends; whether such a touch is allowed decides the body the sides end in.
 //!
 //! **Touching pieces.** Two pieces of the result that touch along a line or in a point are two bodies, as two bodies
 //! that touch are; in one body the touch fails the boolean. Joining pairs the lanes of four faces along a pair anew by
@@ -30,9 +32,9 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, FaceIndex};
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_numerics::{Comparison, classify, compare_exact};
+use pm_numerics::{Box3, Comparison, Vec3, classify, compare_exact};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, ShellId, VertexId, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, FaceRef, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::inconsistent;
@@ -44,7 +46,7 @@ use crate::boolean::{BoolOp, BooleanError, Operands};
 use crate::product::sheet_bodies;
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.
-fn kept(op: BoolOp, side: usize, class: Class) -> bool {
+pub(crate) fn kept(op: BoolOp, side: usize, class: Class) -> bool {
     match (op, class) {
         (BoolOp::Unite, Class::Outside) => true,
         (BoolOp::Subtract, Class::Outside) => side == 0,
@@ -145,17 +147,7 @@ pub(crate) fn assemble(
                     .root
                     .iter()
                     .filter(|&(&f, &r)| r == root && world.faces().try_get(f).is_some())
-                    .filter(|&(&f, _)| {
-                        let face = world.face(f);
-                        let (uv, distance) = face.surface().project(at.position, face.uv_box());
-                        // Within the largest tolerance of a touch, the point lies on the surface. A distance is not
-                        // negative.
-                        let on_surface = match classify(distance, MAX_TOUCH_TOL) {
-                            Comparison::Less | Comparison::Within => true,
-                            Comparison::Greater => false,
-                        };
-                        on_surface && face.classify(uv) != Containment::Outside
-                    })
+                    .filter(|&(&f, _)| carries(world.face(f), at.position))
                     .map(|(&f, _)| world.face(f).body().id())
                     .collect()
             };
@@ -197,6 +189,29 @@ fn arrange_sheets(world: &mut World, ops: &Operands) -> Vec<BodyId> {
 /// The largest distance at which a surviving piece of a face counts as carrying a touch: the largest local
 /// tolerance, since the point of the touch lies within the tolerance of the surfaces of both faces.
 const MAX_TOUCH_TOL: f64 = pm_numerics::MAX_LOCAL_TOL;
+
+/// Whether the piece `face` of an imprinted operand carries the point `at` where the operands touch: the point lies
+/// within [`MAX_TOUCH_TOL`] of its surface, at a place of its parameter plane not outside it.
+///
+/// # Cost
+/// A projection onto the surface over the range of the face and a classification in it.
+pub(crate) fn carries(face: FaceRef<'_>, at: Vec3) -> bool {
+    let (uv, distance) = face.surface().project(at, face.uv_box());
+    // Within the largest tolerance of a touch, the point lies on the surface. A distance is not negative.
+    let on_surface = match classify(distance, MAX_TOUCH_TOL) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    on_surface && face.classify(uv) != Containment::Outside
+}
+
+/// The box in which every point a face carries ([`carries`]) lies: its box grown by [`MAX_TOUCH_TOL`].
+///
+/// # Cost
+/// The box of the face.
+pub(crate) fn carrying_box(face: FaceRef<'_>) -> Box3 {
+    face.space_box().expanded(MAX_TOUCH_TOL)
+}
 
 /// The body of an edge through one of its lanes; empty for an edge that no longer exists.
 fn body_of_edge(world: &World, edge: EdgeId) -> Option<BodyId> {

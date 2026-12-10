@@ -8,7 +8,7 @@
 //! a scale, and the sign of the determinant of a transform that preserves or mirrors. The scale of a rigid motion is
 //! measured and compared with its tolerance.
 
-use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION};
+use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION, total_order_key};
 use crate::compare::{Comparison, classify, compare_with_tolerance};
 use crate::math::{atan2, sin_cos};
 use crate::matrix3::Mat3;
@@ -250,6 +250,35 @@ impl Transform {
         self.translation
     }
 
+    /// A key that orders transforms totally and is equal exactly for the transforms equal bit for bit: the key of
+    /// [`total_order_key`] of every entry of the linear part, row by row, and of the translation. For an ordered map
+    /// of results that hold for one transform exactly, e.g. those of a pair of bodies at a relative motion.
+    ///
+    /// # Returns
+    /// Twelve keys: the nine of the linear part, then those of x, y and z of the translation.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// let t = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0));
+    /// assert_eq!(t.total_order_key(), t.then(&Transform::IDENTITY).total_order_key());
+    /// // Two motions that differ in the last bit of one entry have different keys.
+    /// let near = Transform::from_translation(Vec3::new(1.0, 2.0, f64::from_bits(3.0f64.to_bits() + 1)));
+    /// assert_ne!(t.total_order_key(), near.total_order_key());
+    /// ```
+    pub fn total_order_key(&self) -> [i64; 12] {
+        let t = self.translation;
+        let mut key = [0; 12];
+        for (k, x) in key.iter_mut().zip(self.linear.values.iter().chain(&[t.x, t.y, t.z])) {
+            *k = total_order_key(*x);
+        }
+        key
+    }
+
     /// `linear · p + translation`.
     #[inline]
     pub fn apply_point(&self, p: Vec3) -> Vec3 {
@@ -398,6 +427,25 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
+
+    #[test]
+    fn the_key_of_a_transform_tells_transforms_apart_by_their_bits() {
+        let t = Transform::from_rotation_about(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.7);
+        assert_eq!(t.total_order_key(), t.total_order_key());
+        assert_ne!(t.total_order_key(), Transform::IDENTITY.total_order_key());
+        // Every entry counts: the identity against a translation along z only and a turn about z only.
+        assert_ne!(
+            Transform::from_translation(Vec3::Z).total_order_key(),
+            Transform::IDENTITY.total_order_key()
+        );
+        assert_ne!(
+            Transform::from_rotation(Vec3::Z, 1e-300).total_order_key(),
+            Transform::IDENTITY.total_order_key()
+        );
+        // Zero and minus zero are different bits.
+        let minus_zero = Transform::from_translation(Vec3::new(-0.0, 0.0, 0.0));
+        assert_ne!(minus_zero.total_order_key(), Transform::IDENTITY.total_order_key());
+    }
 
     #[test]
     fn a_power_is_the_transform_composed_with_itself() {

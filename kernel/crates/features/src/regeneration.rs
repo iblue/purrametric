@@ -8,9 +8,8 @@ use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_errors::{Bug, BugKind};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
+use pm_operations::{BoolOp, BooleanResult};
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
@@ -246,23 +245,11 @@ impl<'a> Regeneration<'a> {
             done.edges.retain(|&edge| world.edges().try_get(edge).is_some());
         }
         result.map_err(|error| {
-            let world = self.state().world();
-            let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
-                BooleanError::OpenOperand(b) | BooleanError::SheetOperands(b) | BooleanError::NotDividing(b) => {
-                    (vec![world.body_name(*b)], None)
-                }
-                BooleanError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
-                BooleanError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
-                BooleanError::NotManifold(edges) => (edges.iter().map(|&e| world.edge_name(e)).collect(), None),
-                BooleanError::SeamedRing(e) => (vec![world.edge_name(*e)], None),
-                BooleanError::Unresolved(f) => (vec![world.face_name(*f)], None),
-                BooleanError::Touching(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
-                BooleanError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
-            };
+            let (objects, position) = error.objects(self.state().world());
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::Boolean,
                 error: OperationError::Boolean(Box::new(error)),
-                objects: objects.into_iter().flatten().collect(),
+                objects,
                 position,
             })
         })
@@ -451,21 +438,4 @@ pub(crate) fn resolve_parameter(
     reference
         .resolve(input, need)
         .map_err(|e| FeatureError::Reference(index, e))
-}
-
-/// The names of the two or three objects of a pair an arrangement asked about, in the order of the pair: what a
-/// failure of the question names. Empty for an object that has no name yet.
-///
-/// # Cost
-/// A lookup per object.
-pub(crate) fn pair_names(world: &World, pair: CandidatePair) -> Vec<Option<Name>> {
-    match pair {
-        CandidatePair::VertexVertex(a, b) => vec![world.vertex_name(a), world.vertex_name(b)],
-        CandidatePair::VertexEdge(v, e) => vec![world.vertex_name(v), world.edge_name(e)],
-        CandidatePair::EdgeEdge(a, b) => vec![world.edge_name(a), world.edge_name(b)],
-        CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
-        CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
-        CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
-        CandidatePair::CutFace([a, b], c) => vec![world.face_name(a), world.face_name(b), world.face_name(c)],
-    }
 }

@@ -707,6 +707,22 @@ describe('Scene', () => {
     expect(scene.sceneBounds()).toBeNull();
   });
 
+  it('keeps the marks shown when an area of new marks is inconsistent', () => {
+    const scene = new Scene();
+    const shown = {
+      lines: [],
+      points: [{ point: [1, 2, 3] as const, style: { color: [0, 0, 0, 1] as const, width: 2 } }],
+    };
+    scene.setAnalysisMarks(shown);
+    const broken = { positions: [0, 0, 0], normals: [0, 0, 1], triangles: [0, 1, 2], color: [1, 0, 0, 1] as const };
+    expect(() => scene.setAnalysisMarks({ lines: [], points: [], areas: [broken] })).toThrow(
+      'area 0: triangle 0 beyond',
+    );
+    expect(scene.marks?.layers).toHaveLength(1);
+    // The marks shown before are still those given: setting them again changes nothing.
+    expect(scene.setAnalysisMarks(shown)).toBe(false);
+  });
+
   it('tells a change of the views only where a frame draws them: the active view, the ghost, the overlays', () => {
     const scene = new Scene();
     const main = composedView({ bodies: [box], faces });
