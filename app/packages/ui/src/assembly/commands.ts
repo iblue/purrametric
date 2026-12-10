@@ -81,8 +81,16 @@ function selectedComponents(state: AppState): readonly Revived<OccurrenceView>[]
   return selectedMembers(state).filter((occurrence) => occurrence.origin.type === 'component');
 }
 
-/** The one component selected, or none if not exactly one is. */
-function soleComponent(state: AppState): Revived<OccurrenceView> | null {
+/**
+ * The one component selected, or none if not exactly one is (or the assembly is not the model).
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(occurrences + selection).
+ */
+export function soleComponent(state: AppState): Revived<OccurrenceView> | null {
   const [only, ...more] = selectedComponents(state);
   return only !== undefined && more.length === 0 ? only : null;
 }
@@ -609,7 +617,7 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'mate',
-    icon: 'coincident',
+    icon: 'mateCoincident',
     label: 'command.mate',
     tip: 'tip.mate',
     enabled: inAssembly,

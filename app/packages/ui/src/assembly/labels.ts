@@ -105,25 +105,21 @@ export function mateReferenceText(
   }
 }
 
-/**
- * The icon of each kind of mate: those of the sketch's relations of the same meaning (the symmetric mate the symmetric
- * relation, the width the midpoint, the profile centre the concentric relation, the path the point on a curve, the
- * linear coupler equal lengths); the mechanical mates, which no relation has the meaning of, their own.
- */
+/** The icon of each kind of mate: the sketch relation of the nearest meaning, its lines drawn as parts. */
 export const MATE_KIND_ICONS: Readonly<Record<MateKindCode, IconName>> = {
-  coincident: 'coincident',
-  parallel: 'parallel',
-  perpendicular: 'perpendicular',
-  tangent: 'tangent',
-  concentric: 'concentric',
-  lock: 'fix',
-  distance: 'dimension',
-  angle: 'dimension',
-  profileCentre: 'concentric',
-  symmetric: 'symmetric',
-  width: 'midpoint',
-  path: 'pointOnCurve',
-  linearCoupler: 'equalLength',
+  coincident: 'mateCoincident',
+  parallel: 'mateParallel',
+  perpendicular: 'matePerpendicular',
+  tangent: 'mateTangent',
+  concentric: 'mateConcentric',
+  lock: 'mateLock',
+  distance: 'mateDistance',
+  angle: 'mateAngle',
+  profileCentre: 'mateProfileCentre',
+  symmetric: 'mateSymmetric',
+  width: 'mateWidth',
+  path: 'matePath',
+  linearCoupler: 'mateLinearCoupler',
   cam: 'mateCam',
   slot: 'mateSlot',
   hinge: 'mateHinge',
@@ -132,6 +128,20 @@ export const MATE_KIND_ICONS: Readonly<Record<MateKindCode, IconName>> = {
   screw: 'mateScrew',
   universalJoint: 'mateUniversalJoint',
 };
+
+/**
+ * What the status bar says of the state of a component: the tip of its marker, or that its mates define it fully; none
+ * for an occurrence that follows a seed (an instance of a pattern, a mirrored component) and has no state of its own.
+ *
+ * # Preconditions
+ * None.
+ */
+export function componentStatus(occurrence: Revived<OccurrenceView>, locale: Locale): string | null {
+  if (occurrence.origin.type !== 'component') {
+    return null;
+  }
+  return stateMarker(occurrence, locale)?.tip ?? translate(locale, 'component.fullyDefined');
+}
 
 /** The marker of a state: the key of its short text, and its explanation. */
 export interface StateMarker {

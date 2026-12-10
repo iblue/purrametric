@@ -99,7 +99,7 @@ function pageHead(page: AssemblyPage, t: Translate): { readonly icon: IconName; 
     case 'explode':
       return { icon: 'explodedView', title: t('command.explodedView') };
     case 'mate':
-      return { icon: 'coincident', title: t('command.mate') };
+      return { icon: 'mateCoincident', title: t('command.mate') };
     case 'interference':
       return { icon: 'interference', title: t('command.interference') };
   }

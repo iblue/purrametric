@@ -3116,6 +3116,7 @@ export const en = {
   'tree.mates': 'Mates',
   'component.dof.one': 'Under-defined: {count} degree of freedom is left.',
   'component.dof.other': 'Under-defined: {count} degrees of freedom are left.',
+  'component.fullyDefined': 'Fully defined: its mates leave it no motion.',
   'command.mate': 'Mate',
   'tip.mate': 'Place components by relations between their faces or the base planes.',
   'mate.type': 'Kind',

@@ -3244,6 +3244,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tree.mates': 'Verknüpfungen',
   'component.dof.one': 'Unterbestimmt: {count} Freiheitsgrad bleibt.',
   'component.dof.other': 'Unterbestimmt: {count} Freiheitsgrade bleiben.',
+  'component.fullyDefined': 'Vollständig bestimmt: Ihre Verknüpfungen lassen ihr keine Bewegung.',
   'command.mate': 'Verknüpfung',
   'tip.mate': 'Komponenten durch Beziehungen zwischen ihren Flächen oder den Grundebenen platzieren.',
   'mate.type': 'Art',
