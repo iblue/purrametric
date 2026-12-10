@@ -130,6 +130,7 @@ describe('the instances to vary', () => {
           seedParameters,
           fillet: null,
           curve: null,
+          freeform: null,
           changedObjects: [],
         },
       },

@@ -291,6 +291,7 @@ describe('the connectors of the open page', () => {
         seedParameters: [],
         fillet: null,
         curve: null,
+        freeform: null,
         changedObjects: [],
       },
     },

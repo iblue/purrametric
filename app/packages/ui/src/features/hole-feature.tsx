@@ -287,6 +287,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'tolerance':
       case 'moveOffset':
       case 'moveWeight':
+      case 'moveRadius':
         return null;
     }
   },
@@ -348,6 +349,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'tolerance':
       case 'moveOffset':
       case 'moveWeight':
+      case 'moveRadius':
         return spec;
     }
   },

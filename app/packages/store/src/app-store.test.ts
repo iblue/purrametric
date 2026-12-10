@@ -255,6 +255,7 @@ class FakeKernel {
             seedParameters: [],
             fillet: null,
             curve: null,
+            freeform: null,
           },
         };
       }

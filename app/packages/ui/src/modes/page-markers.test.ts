@@ -81,6 +81,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
         seedParameters: [],
         fillet: null,
         curve: null,
+        freeform: null,
         changedObjects: [],
       },
     },

@@ -16,6 +16,7 @@ import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { DRAFT_FEATURE } from './draft-feature';
 import { EDIT_CURVE_FEATURE } from './edit-curve-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
+import { FREEFORM_FEATURE } from './freeform-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
@@ -83,6 +84,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   draft: DRAFT_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
   extendSurface: EXTEND_SURFACE_FEATURE,
+  freeform: FREEFORM_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
@@ -168,6 +170,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.planarSurface, spec);
     case 'meowNurbs':
       return apply(FEATURES.meowNurbs, spec);
+    case 'freeform':
+      return apply(FEATURES.freeform, spec);
     case 'knit':
       return apply(FEATURES.knit, spec);
     case 'thicken':

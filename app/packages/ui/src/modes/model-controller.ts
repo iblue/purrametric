@@ -12,6 +12,7 @@ import { componentDrag } from '../assembly/drag';
 import { placedComponent } from '../assembly/shown';
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
 import { controlPointsController } from './control-points';
+import { freeformNetsController } from './freeform-nets';
 import { combinedHandles } from './handles';
 import { connectorsController } from './loft-connectors';
 import { marksController } from './parameter-marks';
@@ -125,7 +126,8 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
 /**
  * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
  * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); a press on a
- * control point of an Edit Curve or on an arrow of its axes drags it (see `controlPointsController`); a press on
+ * control point of an Edit Curve or on an arrow of its axes drags it (see `controlPointsController`); a press on a
+ * control point of the net of a Freeform picks it and drags the picked ones (see `freeformNetsController`); a press on
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
  * `markersController`); elsewhere a click puts the object under the pointer into the active selection field, or takes
  * it out. While a handle has the pointer, the hovered object is the one it stands for, if any.
@@ -140,6 +142,7 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
     marksController(dependencies),
     connectorsController(dependencies),
     controlPointsController(dependencies),
+    freeformNetsController(dependencies),
     markersController(dependencies),
   ]);
   return {

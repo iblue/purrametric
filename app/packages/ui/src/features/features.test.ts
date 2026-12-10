@@ -1293,7 +1293,7 @@ describe('the registry of features', () => {
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
-      [['offsetSurface', 'extendSurface', 'trimSurface', 'knit', 'thicken']],
+      [['offsetSurface', 'extendSurface', 'freeform', 'rebuildFace', 'trimSurface', 'knit', 'thicken']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);

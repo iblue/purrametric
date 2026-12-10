@@ -293,6 +293,10 @@ export const en = {
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.meowNurbs':
     'Fill a closed boundary of edges and curves of sketches with the fairest NURBS surface, tangent or curvature continuous to the faces beside it.',
+  'tip.freeform':
+    'Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them.',
+  'tip.rebuildFace':
+    'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
@@ -1076,6 +1080,39 @@ export const en = {
   'meowNurbs.guidesHint':
     'Optional: pick curves of sketches, construction curves or edges inside the hole. The fill nestles to them but does not pass through them.',
   'meowNurbs.strength': 'Strength',
+  'freeform.rebuildFace': 'Rebuild Face',
+  'freeform.section': 'Freeform',
+  'freeform.faces': 'Faces',
+  'freeform.facesHint': 'Pick faces of solids or surface bodies. Each is rebuilt on its own.',
+  'freeform.net': 'Net',
+  'freeform.degreeU': 'Degree U',
+  'freeform.degreeV': 'Degree V',
+  'freeform.spansU': 'Spans U',
+  'freeform.spansV': 'Spans V',
+  'freeform.direction': 'Direction',
+  'freeform.directionHint':
+    'Pick an edge of the face along which U runs; empty for the side along which the face changes most.',
+  'freeform.edges': 'Edges',
+  'freeform.edgesHint': 'Click the tag of an edge to change its continuity. Free is offered on open edges only.',
+  'freeform.free': 'Free',
+  'freeform.edits': 'Edits',
+  'freeform.editsHint':
+    'Pick control points of the net (Shift adds, Alt a row, Alt + Shift a column) and drag the arrows.',
+  'freeform.editsOneFace': 'Edits move the control points of one face: pick a single face to edit its net.',
+  'freeform.entry': 'Entry {n0}: {n1} control points',
+  'freeform.frame': 'Frame',
+  'freeform.frameWorld': 'World',
+  'freeform.frameSurface': 'Surface',
+  'freeform.framePlane': 'Plane',
+  'freeform.plane': 'Plane',
+  'freeform.offsetX': 'dx',
+  'freeform.offsetY': 'dy',
+  'freeform.offsetZ': 'dz',
+  'freeform.radius': 'Falloff',
+  'freeform.symmetric': 'Symmetric to',
+  'freeform.enabled': 'Enabled',
+  'freeform.deleteEntry': 'Delete the entry',
+  'freeform.kept': '{n0} % kept',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -1205,6 +1242,7 @@ export const en = {
   'parameter.tolerance': 'Tolerance',
   'parameter.moveOffset': 'Offset of a move',
   'parameter.moveWeight': 'Weight of a move',
+  'parameter.moveRadius': 'Falloff of an entry',
   'pattern.skipSection': 'Instances to skip',
   'pattern.skip': 'Skipped',
   'pattern.skipHint': 'Click the marker of an instance in the view.',
@@ -1452,6 +1490,7 @@ export const en = {
   'token.CageFace': 'Face',
   'token.VertexCap': 'Vertex Cap',
   'token.FaceCap': 'Face Cap',
+  'token.Freeform': 'Freeform',
   'token.Component': 'Component',
   'token.Mate': 'Mate',
   'token.ComponentLinearPattern': 'Linear Component Pattern',
@@ -1567,6 +1606,10 @@ export const en = {
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
+  'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
+  'warning.Freeform.EditsBound':
+    'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
+  'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -1628,6 +1671,14 @@ export const en = {
   'error.Parameter.HelixRadius':
     'The taper shrinks the helix to nothing: its radius at the end would be {n0} mm. Make the taper angle or the helix smaller, or taper it outward.',
   'error.Parameter.StrengthOutOfRange': 'The strength of the guides must lie between 0 and 1 (it is {n0}).',
+  'error.Parameter.DegreeOutOfRange': 'The degree of a net must lie between 1 and 11 (it is {n0}).',
+  'error.Parameter.SpansOutOfRange': 'The number of spans of a net must lie between 1 and 50 (it is {n0}).',
+  'error.Parameter.SpansBelowCubic':
+    'A net of degree {n0} has a single span in that direction ({n1} asked). Raise the degree to 3 for more spans.',
+  'error.Parameter.RadiusOutOfRange': 'The falloff of entry {n0} must not be negative (it is {n1}).',
+  'error.Parameter.EditsNeedOneFace': 'Edits move the control points of one face, but {n0} faces are chosen.',
+  'error.Parameter.EntryWithoutPoints': 'Entry {n0} moves no control point.',
+  'error.Parameter.EntryPointOutside': 'Entry {n0} names the control point ({n1}, {n2}), which its net does not have.',
   'error.Parameter.LengthUnmeasured': 'The length of {o0} could not be measured.',
   'error.Parameter.NoDirection':
     '{o0} gives no direction. Choose a straight or circular edge, a line or circle of a sketch, a planar or round face, or a plane.',
@@ -2024,6 +2075,31 @@ export const en = {
   'error.Operation.Meow.Invalid': 'The fill is not a valid face.',
   'error.Operation.Meow.OffEdges':
     'The fill cannot follow its boundary closely enough (it would lie farther from its edges than the model allows). A lower continuity at the edges where the boundary bends sharply can help.',
+  'error.Operation.Freeform.NoChart.Pole': '{o0} cannot be rebuilt as one net: its surface has a pole on it.',
+  'error.Operation.Freeform.NoChart.Wraps': '{o0} cannot be rebuilt as one net: it wraps around its surface.',
+  'error.Operation.Freeform.NoChart.OutsideSurface':
+    '{o0} cannot be rebuilt as one net: it reaches beyond its surface.',
+  'error.Operation.Freeform.NoChart.Tube': '{o0} is a tube between two loops; such a face cannot be rebuilt yet.',
+  'error.Operation.Freeform.NoChart.BoxMap': '{o0} does not have four sides; such a face cannot be rebuilt yet.',
+  'error.Operation.Freeform.DirectionNotOnFace': 'The direction {o0} is not an edge of the face.',
+  'error.Operation.Freeform.DirectionAmbiguous':
+    'Along which side of {o0} U runs is not decided. Pick an edge as the direction.',
+  'error.Operation.Freeform.FreeOnSharedEdge': '{o0} is shared with another face and cannot be free.',
+  'error.Operation.Freeform.NoCommonTangentPlane':
+    'The faces at {o0} have no common tangent plane to keep. Choose G0 for this edge.',
+  'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
+  'error.Operation.Freeform.EdgeOff':
+    'The net cannot reach {o0}: it lies up to {n0} mm from the edge. More spans or a higher degree can help.',
+  'error.Operation.Freeform.ContinuityMissed':
+    'The net misses G{n0} at {o0} (measured {n1}). More spans or a higher degree can help.',
+  'error.Operation.Freeform.BaseFolds':
+    'The rebuilt net of {o0} folds over itself. More spans or another direction can help.',
+  'error.Operation.Freeform.Folds':
+    'Entry {n0} folds the net of {o0} over itself. A smaller offset or a falloff can help.',
+  'error.Operation.Freeform.Crosses': 'The rebuilt {o0} crosses {o1}.',
+  'error.Operation.Freeform.NotSymmetric':
+    'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
+  'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
