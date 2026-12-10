@@ -35,7 +35,7 @@ use pm_topology::{FaceId, LaneRef};
 
 use super::{
     Corner, CornerPlan, CornerPoint, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
-    VertexPoints, at_point, corners_at, lane_end, lanes_in, passes, place, search_region,
+    VertexPoints, at_point, corners_at, lane_end, lanes_of_new_edge, own_end, passes, place, search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -94,17 +94,15 @@ pub(super) fn triples(
     if !(4..=SPLIT_FACES_MAX).contains(&k) {
         return found;
     }
-    let none = BTreeSet::new();
     let of = |i: usize| &moving[index[&fan[i].face]];
     // (u, v) on the base surface of the face of a corner of the vertex nearest to `position`: the image of where its
     // lane that arrives ends or, across a gap, of where the one that leaves starts.
     let at_vertex = |i: usize, position: Vec3| {
         let end = |lane: LaneRef<'_>, entering: bool| {
             let edge = lane.edge();
-            of(i).carry.point(
-                lane.pcurve()
-                    .eval([edge.t0(), edge.t1()][lane_end(lane, entering, &none).1]),
-            )
+            of(i)
+                .carry
+                .point(lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)]))
         };
         let (into, out) = (end(fan[i].into, true), end(fan[i].out, false));
         let off = |uv: Vec2| of(i).surface.eval(uv.x, uv.y).dist(position);
@@ -199,7 +197,12 @@ pub(super) fn split_vertex_plan(
     let splits = SkinError::VertexSplits(vertex.id());
     let (corners, closed) = fan(vertex, index, gaps).ok_or(splits)?;
     let none = BTreeSet::new();
-    let ends = |corner: &Corner<'_>| (lane_end(corner.into, true, &none), lane_end(corner.out, false, &none));
+    let ends = |corner: &Corner<'_>| {
+        (
+            lane_end(corner.into, true, &none, gaps),
+            lane_end(corner.out, false, &none, gaps),
+        )
+    };
     if closed {
         let fan = ClosedFan {
             tolerance: vertex.tolerance(),
@@ -288,7 +291,9 @@ pub(super) fn split_vertex_plan(
 fn fan<'w>(vertex: &Node<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Option<(Vec<Corner<'w>>, bool)> {
     let corners = corners_at(vertex, index, gaps);
     let beside = |lane: LaneRef<'w>| {
-        let mut others = lanes_in(lane.edge(), index).into_iter().filter(|l| l.id() != lane.id());
+        let mut others = lanes_of_new_edge(lane.edge(), index, gaps)
+            .into_iter()
+            .filter(|l| l.id() != lane.id());
         let other = others.next();
         others.next().is_none().then_some(other)
     };

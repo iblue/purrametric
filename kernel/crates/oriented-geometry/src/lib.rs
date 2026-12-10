@@ -167,6 +167,57 @@ pub trait OrientedFaceRef {
     /// costs nothing more.
     fn outer_loop(self) -> Option<usize>;
 
+    /// The loops each of which bounds a disc of the surface of the face on the side away from the face, as their places
+    /// among the loops of the face ([`FaceRef::loops`]), ascending: once such a loop is gone, the face covers that
+    /// disc. By the topology of the surface:
+    ///
+    /// | The face | Its loops that bound a disc away from it |
+    /// |---|---|
+    /// | lies inside one of its loops (a plane, a patch of a cylinder, a torus or a bounded patch) | every other loop that does not wind |
+    /// | lies inside one of its loops on a closed surface (a patch of a sphere) | every loop: the rest of a sphere is a disc too |
+    /// | reaches beyond all its loops, none of which winds (a ball or a torus with holes) | every loop |
+    /// | lies beside a loop that winds around a pole (a sphere, the mantle of a cone) | that loop where the face lies on the far side of it from the pole: it bounds the cap at the pole |
+    /// | lies between loops that wind on a surface open or periodic across them (the mantle of a cylinder, a band around a torus) | no loop that winds; a loop that does not wind and does not surround the face (a hole in the wall) |
+    ///
+    /// A loop whose area leaves undecided which side the face lies on ([`OrientedLoopRef::surrounds_face`]) is none.
+    ///
+    /// # Returns
+    /// The places of those loops; empty for a face without loops.
+    ///
+    /// # Cost
+    /// The windings of the loops; the sign of the area of every loop that does not wind; the domain of the surface over
+    /// the whole plane for a loop that winds and for one that surrounds its face on a surface periodic in one
+    /// direction.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometry::{Circle, Circle2, Curve, Frame, Frame2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // An annulus on the ground plane between the circles of radius 3 and 1: its outer circle bounds the rest of the
+    /// // plane, no disc; its inner circle bounds the disc of radius 1 away from it.
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Extrude, 1));
+    /// let shell = world.add_shell(body);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let mut circle = |r: f64, direction: Direction| {
+    ///     let edge = world.add_edge(Curve::Circle(Circle::new(frame, r)), 0.0, TAU, None, None, None, None);
+    ///     let pcurve = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), r));
+    ///     LoopSpec { lanes: vec![LaneSpec { edge, direction, pcurve }] }
+    /// };
+    /// let loops = vec![circle(3.0, Direction::Along), circle(1.0, Direction::Against)];
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// let name = Name::numbered(None, Token::Extrude, 2);
+    /// let annulus = world.add_face(shell, plane, Facing::Outward, name, None, loops);
+    /// assert_eq!(world.face(annulus).disc_loops(), vec![1]);
+    /// ```
+    fn disc_loops(self) -> Vec<usize>;
+
     /// The (u, v) range the planned loops `loops` would have on this face: the union of the boxes of the curves of
     /// their lanes over the ranges of their edges, as [`OrientedFaceRef::uv_box`]; without loops the domain of the
     /// surface.
@@ -490,6 +541,10 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn outer_loop(self) -> Option<usize> {
         layout::outer_loop(self)
+    }
+
+    fn disc_loops(self) -> Vec<usize> {
+        layout::disc_loops(self)
     }
 
     fn uv_layout(self) -> UvLayout {

@@ -1,0 +1,16 @@
+description = "Bug report 2026-12-10-180316: the column standing in the ball, its end moved 42 into the material, past the lowest point where the column enters the ball. The solid is taken by its features: the ball and the column closed by its own faces, the end moved on the column, the two united."
+
+# Checked by hand against the general case of the rule (the plan of the Move Face reports): the ball and the column
+# built apart, the end moved on the column built apart and the column united with the ball: one solid of 4 faces, volume
+# 118356.960.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 118356.9603080076
+area = 13135.261767462505
+centroid = [-24.833765949954355, -1.1189813636958919, -0.00000000005690799283142581]

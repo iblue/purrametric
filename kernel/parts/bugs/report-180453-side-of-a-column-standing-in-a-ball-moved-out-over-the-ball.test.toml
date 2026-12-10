@@ -1,0 +1,16 @@
+description = "Bug report 2026-12-10-180453: the side of the column standing in the ball moved 46 out of the material, over the ball. The solid is taken by its features: the wider column united with the ball, whose half beyond the start rises out of it."
+
+# Checked by hand against the general case of the rule (the plan of the Move Face reports): the ball and the column
+# built apart, the side moved on the column built apart and the wider column united with the ball: one solid of 4 faces,
+# volume 837036.099.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 837036.098891584
+area = 53168.93586278023
+centroid = [1.093819232364344, -27.45043868388556, 0.00000000000000015994592820580486]

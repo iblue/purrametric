@@ -12,7 +12,7 @@ use pm_numerics::{Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
-use crate::blend_tests::chamfered_hole;
+use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
@@ -426,4 +426,182 @@ fn a_side_moved_into_a_hole_near_it_is_the_moved_block_without_the_hole() {
     let segment = 25.0 * acos(0.8) - 4.0 * sqrt(9.0);
     let expected = 40.0 * 37.0 * 20.0 - (25.0 * PI - segment) * 20.0;
     assert!(near(volume, expected), "{volume} against {expected}");
+}
+
+/// A face of the ball or of the column of [`ball_and_column`], by what it is.
+#[derive(Clone, Copy, Debug)]
+enum OfBallAndColumn {
+    /// The sphere.
+    Sphere,
+    /// The side of the column.
+    Side,
+    /// The start of the column, at y = 0, which the ball cuts.
+    Start,
+    /// The end of the column, at y = −60.
+    End,
+}
+
+impl OfBallAndColumn {
+    /// The face of `body` this is.
+    fn of(self, world: &World, body: BodyId) -> FaceId {
+        let on = |sphere: bool| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| match sphere {
+                    true => matches!(f.surface(), pm_geometry::Surface::Sphere(_)),
+                    false => matches!(f.surface(), pm_geometry::Surface::Cylinder(_)),
+                })
+                .expect("a face on that surface")
+                .id()
+        };
+        match self {
+            OfBallAndColumn::Sphere => on(true),
+            OfBallAndColumn::Side => on(false),
+            OfBallAndColumn::Start => facing(world, body, Vec3::Y),
+            OfBallAndColumn::End => facing(world, body, -Vec3::Y),
+        }
+    }
+}
+
+/// The faces, edges and vertices of a solid with its volume.
+type Census = (usize, usize, usize, f64);
+
+/// The faces, edges and vertices and the volume of each of `bodies`, ordered by the volume.
+fn census(world: &World, bodies: &[BodyId]) -> Vec<Census> {
+    let mut all: Vec<Census> = bodies
+        .iter()
+        .map(|&b| {
+            let body = world.body(b);
+            // To a billionth of the volume, of which a first rough one tells the size.
+            let rough = body.mass_properties(1.0).expect("converges").volume;
+            let volume = body.mass_properties(1e-9 * rough).expect("converges").volume;
+            (
+                body.faces().count(),
+                body.edges().count(),
+                body.vertices().count(),
+                volume,
+            )
+        })
+        .collect();
+    all.sort_by(|a, b| a.3.total_cmp(&b.3));
+    all
+}
+
+/// The face `which` of the ball standing in the column moved by `distance`, against the general case: the ball and the
+/// column built apart, the face moved on its own primitive, the two united. Returns the census of the result.
+fn moved_against_the_two_apart(which: OfBallAndColumn, distance: f64) -> Vec<Census> {
+    let mut world = World::new();
+    let (body, _) = ball_and_column(&mut world);
+    let face = which.of(&world, body);
+    let result = moved(&mut world, body, &[face], distance).expect("taken by its features");
+    let got = census(&world, &result);
+
+    let mut world = World::new();
+    let (ball, column) = ball_and_column_apart(&mut world);
+    let (ball, column) = match which {
+        OfBallAndColumn::Sphere => {
+            let sphere = which.of(&world, ball);
+            (moved(&mut world, ball, &[sphere], distance).expect("a ball")[0], column)
+        }
+        OfBallAndColumn::Side | OfBallAndColumn::Start | OfBallAndColumn::End => {
+            let face = which.of(&world, column);
+            (ball, moved(&mut world, column, &[face], distance).expect("a column")[0])
+        }
+    };
+    let united = world.boolean(ball, &[column], BoolOp::Unite).expect("united").bodies;
+    let general = census(&world, &united);
+    assert_eq!(
+        got.len(),
+        general.len(),
+        "{which:?} by {distance}: {got:?} against {general:?}"
+    );
+    for (a, b) in got.iter().zip(&general) {
+        assert_eq!(
+            (a.0, a.1, a.2),
+            (b.0, b.1, b.2),
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+        assert!(
+            (a.3 - b.3).abs() <= 1e-6 * b.3,
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+    }
+    got
+}
+
+#[test]
+fn a_column_standing_in_a_ball_with_a_face_moved_is_the_ball_and_the_column_each_moved_and_united() {
+    // The ball is B₀ and the whole column, closed by its side and its start over the cap where it entered the ball,
+    // is the feature: each piece moves its own face, and the union finds every edge between them anew.
+    use OfBallAndColumn::{End, Side, Sphere, Start};
+    let (ball, column) = (30.0, 18.0);
+    let disc = |r: f64| PI * r * r;
+    let sphere = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    // The end moved into the material past the lowest point where the side enters the ball (y = −26): the shorter
+    // column, whose end the ball cuts. The start moved out of the material: the longer column.
+    let end = moved_against_the_two_apart(End, -42.0);
+    assert_eq!(end.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(), vec![(4, 6, 4)]);
+    let start = moved_against_the_two_apart(Start, 10.0);
+    assert_eq!(
+        start.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(4, 4, 2)]
+    );
+    // The ball moved out of the material over the whole start: the larger ball and the column, the start gone.
+    let grown = moved_against_the_two_apart(Sphere, 23.0);
+    assert_eq!(
+        grown.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(3, 2, 0)]
+    );
+    // The ball moved into the material off the column: the smaller ball and the whole column, two solids.
+    let apart = moved_against_the_two_apart(Sphere, -19.0);
+    assert_eq!(
+        apart.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(1, 0, 0), (3, 2, 0)]
+    );
+    assert!((apart[0].3 - sphere(ball - 19.0)).abs() < 1e-6 * apart[0].3);
+    assert!((apart[1].3 - disc(column) * 60.0).abs() < 1e-6 * apart[1].3);
+    // The side moved out of the material over the ball: the wider column, out of whose start the half of the ball
+    // beyond y = 0 rises. The circle where the start cuts the ball runs through both poles of the sphere (its axis is
+    // z), which split it into two edges.
+    let wide = moved_against_the_two_apart(Side, 46.0);
+    assert_eq!(
+        wide.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(4, 4, 2)]
+    );
+    let half = sphere(ball) / 2.0;
+    assert!((wide[0].3 - (disc(column + 46.0) * 60.0 + half)).abs() < 1e-6 * wide[0].3);
+    // The side moved into the material off the ball: the ball and the thinner column, two solids.
+    let thin = moved_against_the_two_apart(Side, -17.0);
+    assert_eq!(
+        thin.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(3, 2, 0), (1, 0, 0)]
+    );
+    assert!((thin[0].3 - disc(column - 17.0) * 60.0).abs() < 1e-6 * thin[0].3);
+    assert!((thin[1].3 - sphere(ball)).abs() < 1e-6 * thin[1].3);
+}
+
+#[test]
+fn two_balls_united_with_one_moved_off_the_other_are_two_balls() {
+    // The ball of radius 8 about (12, 0, 0) on the ball of radius 10 about the origin, moved into the material by 7:
+    // the ball of radius 1 lies apart. Each sphere is a feature of the other: one decomposition, two balls.
+    let mut world = World::new();
+    let a = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+    let b = crate::boolean_tests::ball(&mut world, 2, Vec3::new(12.0, 0.0, 0.0), 8.0);
+    let united = world.boolean(a, &[b], BoolOp::Unite).expect("two balls").bodies[0];
+    let smaller = world
+        .body(united)
+        .faces()
+        .find(|f| f.point(f.inner_point()).x > 10.0)
+        .expect("the sphere of the smaller ball")
+        .id();
+    let result = moved(&mut world, united, &[smaller], -7.0).expect("two balls");
+    let got = census(&world, &result);
+    let sphere = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    assert_eq!(
+        got.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(1, 0, 0), (1, 0, 0)]
+    );
+    assert!((got[0].3 - sphere(1.0)).abs() < 1e-6 * got[0].3);
+    assert!((got[1].3 - sphere(10.0)).abs() < 1e-6 * got[1].3);
 }

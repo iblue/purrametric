@@ -1,0 +1,16 @@
+description = "Bug report 2026-12-10-180406: the ball moved 23 out of the material, over the whole start of the column standing in it. The solid is taken by its features: the larger ball united with the column, the start gone."
+
+# Checked by hand against the general case of the rule (the plan of the Move Face reports): the ball and the column
+# built apart, the sphere moved on the ball built apart and the larger ball united with the column: one solid of 3
+# faces, volume 619479.571; the start lies inside the larger ball and is gone.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 619479.571116393
+area = 36726.81270019839
+centroid = [-27.816520016313852, -1.820238074786566, 0.000000000002208223171625983]
