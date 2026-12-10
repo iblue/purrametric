@@ -47,7 +47,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
 | 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session, protocol and UI built; the translation of mates, component patterns and lumps not built |
-| 21 | Mates | [mates.md](mates.md) | 20 | not built |
+| 21 | Mates | [mates.md](mates.md) | 20 | the standard mates built in kernel, file, session, protocol and UI (page, tree, drag); the advanced and mechanical mates, their held values, the query of the kinds of a pair and the translation of old mates not built (mates.md, State of the implementation) |
 | 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |
 
 Later stages that the documents name and no old file needs (the apex of a variable fillet, sharp Edges inside the sets of a full round, tube Faces and Edges that follow in a Freeform, Translate and Rotate of Move Face, sheets in the local face operations) are not rows of this table.

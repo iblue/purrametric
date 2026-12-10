@@ -17,8 +17,8 @@ The earlier application solved a mate by moving the component of its first refer
 1. **Unknowns.** Each placed (not fixed) component has an unknown rigid pose. Fixed components, the components inside rigid sub-assemblies and the assembly's base geometry are known. The poses of pattern instances and mirrored components are functions of other poses ([assemblies.md](assemblies.md)); they have no unknowns of their own, and a mate on them acts through those functions. The poses are the only unknowns of a solve (a drag adds the grabbed point, which carries the pull of the pointer). What a mate keeps besides them (how often a turning side has turned, where a follower touches its path or cam) is a function of the poses on the branch its stored value names (Held values, below), so the motion that principle 4 measures is the motion of the components and of nothing else.
 2. **Elements.** Each reference of a mate is reduced to an element (table below) in the coordinates of its definition, and carried into the assembly by the pose of its occurrence.
 3. **Mates are equations.** A mate is a set of equations on its elements (and, for limits, inequalities). Every equation is a residual in mm: a distance directly, an angle times a lever.
-4. **Nearest.** Among the poses that satisfy all equations, the solve takes the one at which the components move least: the sum over the free components of |t|² + ℓ²·|ω|², with t the translation of the centre of the component's box, ω the rotation vector of the change of pose and ℓ the component's lever (half the diagonal of its definition's box). This is the squared motion of a typical point of the component; it does not depend on the order of mates or components, and for poses that already satisfy everything it is zero: nothing moves.
-5. **States.** After the solve, the analysis of the equations at the solution gives each component's degrees of freedom, the mates that are redundant (dependent on others, yet holding) and the mates in conflict (the residual no motion can remove). Redundant mates are allowed; conflicting mates leave their block of components where it was and are reported.
+4. **Nearest.** Among the poses that satisfy all equations, the solve takes the one at which the components move least: the sum over the free components of |t|² + ℓ²·|ω|², with t the translation of the centre of the component's box, ω the rotation vector of the change of pose and ℓ the component's lever (half the diagonal of its definition's box; 1 mm, the unit of lengths, for a definition without extent, so that its turn weighs as a shift by the angle in mm). This is the squared motion of a typical point of the component; it does not depend on the order of mates or components, and for poses that already satisfy everything it is zero: nothing moves.
+5. **States.** After the solve, the analysis of the equations at the solution gives each component's degrees of freedom, the mates that are redundant (the others make them superfluous, and they hold) and the mates in conflict (the residual no motion can remove). Redundant mates are allowed; conflicting mates leave their block of components where it was and are reported.
 
 ### Elements
 
@@ -35,7 +35,7 @@ The earlier application solved a mate by moving the component of its first refer
 | Any other face (B-spline, offset, swept, …) | surface | the face, evaluated at a foot (u, v) |
 | Any other edge or curve | curve | the curve, evaluated at a foot u |
 
-The element of a face or an edge is what `AnalysisWorld::shape` reports for it (`Shape::Plane`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Line`, `Circle`, `Vertex`, `Other`), so a B-spline face that is a plane within its tolerance is a plane, by the one recognition the kernel has.
+The element of a face or an edge is what `AnalysisWorld::shape` reports for it (`Shape::Plane`, `Cylinder`, `Cone` with its apex, `Sphere`, `Torus`, `Line`, `Circle`, `Vertex`, and `Free` for any other face or curve, given in a frame of its own), so a B-spline face that is a plane within its tolerance is a plane, by the one recognition the kernel has. A free surface is mated by its foot only where the other core is a point or a sphere (tangent, coincident with a point); with another core the pair is `Mate.Unsupported` until the common normal of a line or a plane with a surface exists (New functions in lower crates).
 
 **The core and the radius.** For tangency and for distances between round elements, each element has a core: a plane is its own core (radius 0), a cylinder's core is its axis (radius r), a sphere's its centre (r), a torus' its spine circle (r), a line and a point are their own cores (0).
 
@@ -68,7 +68,7 @@ Neither is an unknown of the solve. As unknowns they would count in the least mo
 
 ### Alignment and side
 
-Where a mate relates two directions that may point the same way or opposite ways, the mate stores which (`Aligned`, `AntiAligned`). It is chosen when the mate is created, as the directions lie at the stored poses: `side_within(a, b, lever, LINEAR_RESOLUTION)` → `Greater` aligned, `Less` anti-aligned, `Within` (perpendicular at creation: neither is nearer) the default of the kind: anti-aligned for two planar faces of a coincident, distance or tangent mate (faces touch face to face), aligned otherwise. The page has a flip. A signed distance to a plane likewise stores its side, chosen as the side on which the element lies at creation (`Within`: the positive side).
+Where a mate relates two directions that may point the same way or opposite ways, the mate stores which (`Aligned`, `AntiAligned`). A signed distance to a plane likewise stores its side, and a tangency of two round elements whether it is outside (the cores at the sum of the radii, `Side::Positive`) or inside (at their difference, `Side::Negative`). What the user leaves open is chosen when the mate is added or edited, by one rule: **the choice under which the mate is nearer to holding at the stored poses**, the norm of its residuals compared with `compare_with_tolerance(·, ·, CONSTRAINT_RESOLUTION)`. For two directions this is the sign of their cosine, for a signed distance the side the element lies on, for a tangency the nearer of the two distances of the cores. `Within` (neither is nearer, e.g. perpendicular directions) takes the default of the kind: anti-aligned for two planar faces of a coincident, distance or tangent mate (faces touch face to face), aligned otherwise; the positive side. The page has a choice for each, the kernel's first. A choice the kind does not use stays empty.
 
 ### Cases: the standard mates
 
@@ -115,7 +115,7 @@ Where the distance is a norm (point–point, point–line, line–line), d = 0 i
 
 **Perpendicular**: two directions of the same kind (plane–plane, line–line) are perpendicular (1 row); a line and a plane: the line is parallel to the normal, with alignment (2 rows).
 
-**Angle θ** (θ ∈ [0, π] rad): the angle between the directions (the second reversed when anti-aligned) is θ (1 row); for a line and a plane, the angle between the line and the plane, π/2 minus its angle to the normal. θ within `ANGULAR_RESOLUTION` of 0 or π is parallel (2 rows), by the same geometry as a distance of 0; θ = π/2 is not special (perpendicular has 1 row, as the angle has).
+**Angle θ** (θ ∈ [0, π] rad): the angle between the directions (the second reversed when anti-aligned) is θ (1 row); for a line and a plane, the angle between the line and the plane (its elevation), π/2 minus its angle to the normal, which lies in [0, π/2]: a larger angle or limit for a line and a plane is `Parameter.AngleOutOfRange`. θ within `ANGULAR_RESOLUTION` of 0 or π is parallel (2 rows), by the same geometry as a distance of 0; θ = π/2 is not special (perpendicular has 1 row, as the angle has).
 
 **Tangent**: the surfaces touch; their cores lie at r_a + r_b (outside) or \|r_a − r_b\| (inside; stored like the alignment, chosen at creation as the elements lie), and they touch along the largest set their kinds allow.
 
@@ -182,16 +182,19 @@ Mate
   alignment:  Option<Alignment>   where the kind relates directions
   side:       Option<Side>        where it has a signed distance or inside/outside
   limits:     Option<(f64, f64)>  min ≤ max, in the unit of the measure
-  held:       Held                what the mate keeps from its creation (table)
   suppressed: bool
 ```
 
-| Kind | References (`OccurrenceReference`) | Parameters (range, unit) | Held |
+What a mate keeps from its creation is part of its kind (column Held): the lock's relative pose is `MateKind::Lock { relative }`, written and read with the mate. The kinds with held values that change with every solve (the phases and feet of the coupled kinds) carry them in their kinds alike.
+
+A reference of a mate is a `MateReference`: a face, edge or vertex of an occurrence or the occurrence as a whole (`On(OccurrenceReference)`), a base plane, base axis or the origin of the assembly (`Assembly(BaseGeometry)`), or of a component (`Base { path, base }`). A base object is a reference like any other: it is reduced to its element (a plane, a line, a point) in the coordinates of the occurrence it belongs to, the assembly's own fixed.
+
+| Kind | References (`MateReference`) | Parameters (range, unit) | Held |
 |---|---|---|---|
 | Coincident, Concentric, Parallel, Perpendicular, Tangent | a, b | — | — |
 | Distance | a, b | d ≥ 0, mm | — |
 | Angle | a, b | θ ∈ [0, π], rad | — |
-| Lock | a, b (occurrences or entities in them) | — | the relative pose L |
+| Lock | a, b (occurrences or entities in them) | — | the relative pose L = P_b⁻¹ ∘ P_a |
 | Symmetric | a, b, plane | — | — |
 | Width | tab a, optional a2; groove b, b2 | mode (centred) | — |
 | ProfileCentre | a, b | offset, mm (any sign) | — |
@@ -205,17 +208,17 @@ Mate
 | Screw | a, b | p > 0, mm; reverse | phase τ; travel s0 |
 | UniversalJoint | shafts a, b | — | pins y_A, y_B |
 
-In the file a mate is `{ "name", "kind", "a": {"path": [name, …], "reference": {…}}, "b": …, <parameters>, "alignment"?, "side"?, "limits"?, "held"?, "suppressed"? }`, the variants by their names, as in the part file. Angles are stored in radians, lengths in mm. The held values are file data: they are written by the kernel and read back exactly; the phases and feet change with every solve that turns a coupled side or moves a follower.
+In the file a mate is `{ "name", "kind", "a": {"path"?: [name, …], "reference"?: {…}, "base"?: {…}}, "b": …, <parameters>, "relative"?, "alignment"?, "side"?, "limits"?, "suppressed"? }`, the variants by their names, as in the part file; a side with a path and a reference is an object of an occurrence, with a path alone the occurrence as a whole, with a path and a base a base object of a component, with a base alone one of the assembly. A side, a parameter or a limit that breaks this (two of reference and base, a distance on an angle, reversed limits) is a format error of the file. Angles are stored in radians, lengths in mm. The held values are file data: they are written by the kernel and read back exactly; the phases and feet change with every solve that turns a coupled side or moves a follower.
 
 ## Algorithm
 
 ### The solve
 
 1. **Collect.** The free components in the order of the assembly; for each, its stored pose P and lever ℓ. The held phases and feet of the mates, which name the branch of their measures and are no unknowns.
-2. **Elements.** Resolve each reference ([assemblies.md](assemblies.md), `OccurrenceReference::resolve`) and reduce it to its element in the definition's coordinates; cached per definition revision, so a solve after a pose change only moves elements.
+2. **Elements.** Resolve each reference ([assemblies.md](assemblies.md), `OccurrenceReference::resolve`) and reduce it to its element in the definition's coordinates. An assembly keeps its last solution with the revisions of itself and of every definition it reaches; the regeneration solves an assembly again only when one of them changed (any change of a component's pose, a mate or a part it places changes one), and then reduces the references anew. A cache of the elements per definition revision, so that a solve after a pose change only moves elements, is an optimization not built yet: the reduction costs one resolution and one shape per reference, small beside the solve.
 3. **Unknowns.** For a free component, x = (t, ℓ·ω) ∈ ℝ⁶: the pose at x is P(x) = translate(t) ∘ rotate(exp(ω)) about the centre c of the component's box at the stored pose ∘ P. At x = 0 it is the stored pose. The exponential chart is regular for |ω| < 2π, and the nearest pose has |ω| ≤ π, so a solve never meets its singularity. Every unknown is in mm, and weight 1 is the motion of a point of the component.
 4. **Residuals and Jacobian.** Per mate its rows (case tables), with the analytic Jacobian: a point q of a component moves by dq = dt + dω × (q − c) at x = 0 and by the Jacobian of the exponential map elsewhere. Derived poses (pattern instances, mirrors) are composed from their sources, and their Jacobians by the chain rule. A turn is taken on the branch of its held phase and a foot from its held foot (Held values); the foot found at one evaluation is the start of the search at the next within the solve.
-5. **Blocks.** `Matrix::blocks` on the structure of the Jacobian splits the system into independent blocks (components connected through mates among free components; a mate to a fixed component couples nothing). Each block is solved alone; blocks are ordered by their smallest component index and the result of each does not depend on the others.
+5. **Blocks.** The components connected through mates among free components (a mate to a fixed component couples nothing; a mate on a pattern instance or a mirrored component couples its seed and carriers) form the independent blocks, found by `DisjointSets` over the members of each mate. Each block is solved alone; blocks are ordered by their smallest component index and the result of each does not depend on the others.
 6. **Solve each block.** `GaussNewton::solve(residuals, start = 0, anchor = 0, weights = 1, target = MATE_TARGET, accepted = MATE_RESOLUTION)`. Its restore phase finds a solution, its slide phase the one nearest the anchor in the weighted norm, which is the principle's least motion; "for a start that is solved and equal to anchor, nothing moves".
 7. **Limits.** An active-set iteration around step 6: solve with the limits that are active (as equations at their bound); then every inactive limit whose measure lies beyond its range (`compare_with_tolerance` → `Less` than min or `Greater` than max) becomes active at that bound, and every active limit whose multiplier pulls the measure into its range is released. The multipliers come from the Jacobian at the solution: the λ with x = −Jᵀ λ in the least-squares sense (λ = −(J Jᵀ)⁺ J x, the stationarity of the least motion under the equations; least-norm where rows depend). All changes of a round are made at once, so the result does not depend on the order of the limits. The rounds end when a round changes nothing: the limits are settled. Changing several limits at once can also return to a set of active limits it had before, and would then repeat for ever; the sets of the rounds are kept, and a set that comes a second time ends the rounds with `Mate.LimitsUnsettled`. So do more than `LIMIT_ROUNDS` rounds, twice the number of limits of the block plus one: each limit activated once and released once and the round that finds nothing to change, which is what a motion that runs into its stops needs. That number is a budget, not a bound of the method (the sets of k limits number up to 3ᵏ); a block that exceeds it is reported instead of searched further, and keeps its stored poses like a block in conflict.
 8. **Analysis** (section Degrees of freedom).
@@ -226,7 +229,7 @@ In the file a mate is `{ "name", "kind", "a": {"path": [name, …], "reference":
 At the solution of each block, from the Jacobian J (rows: equations and active limits; columns: the block's unknowns):
 
 - The null space of J (`Matrix::qr`, `null_space` with the relative threshold the sketch's analysis uses, `ANALYSIS_RATIO` times the largest column norm). The degrees of freedom of a component are the rank of the null-space basis restricted to the component's six columns: the number of independent ways it can still move, others moving along.
-- Redundant rows: the rows that depend on the others (the rank of J is below the number of rows). A mate all of whose dependent rows hold is redundant and allowed.
+- Redundant mates: a mate is redundant where removing all of its rows leaves the rank of J unchanged and it holds; it is allowed. This is decided per mate, not per row, and does not depend on the order of the mates (`Matrix::removable_groups`, from the rows of the left null space). A rule per row (a mate with a row that depends on earlier rows) would mark a hinge (concentric and a coincident plane) or a slider (two coincident planes and a parallel) as redundant, since the turn rows of a plane repeat those of an axis; the rule per mate marks only what the others make superfluous, e.g. the same coincident twice.
 - Conflict: the residual that no motion can remove is the projection of r onto the left null space of J, r⊥ = r − J J⁺ r. The mates whose rows carry a component of r⊥ above `CONSTRAINT_RESOLUTION` are in conflict, all of them: which of two contradicting mates is "the wrong one" is not decided by their order.
 
 The null space per block is the same computation as the sketch's analysis (`pm-sketch`, `free_unknowns`, private): it moves to `pm-numerics` as one function both call (DRY).
@@ -235,13 +238,15 @@ States of a component, shown in the tree: fixed; fully defined (0 degrees of fre
 
 ### Drag
 
-`Drag { path, grab, ray }`: `grab` is the point of the occurrence under the pointer when the drag began (in the definition's coordinates, from the pick), `ray` the pointer's ray in the assembly. The target is the point of the ray nearest the grab point at its current pose. Each frame solves the block of the dragged component with one more unknown, the grab point q, the rows q − P(x)·grab = 0, q anchored at the target with the weight `DRAG_WEIGHT` and every other unknown anchored at the previous frame's solution with weight 1. `GaussNewton` keeps heavy unknowns closer to their anchors, so the grab point follows the pointer as far as the mates allow and the rest moves least. A drag of a fully defined component moves nothing.
+`Drag { path, grab, origin, direction }`: `grab` is the point of the occurrence under the pointer when the drag began, in the coordinates of the occurrence's definition (the viewer's pick gives it, so the UI computes no geometry), `origin` and `direction` the pointer's ray in the assembly. A drag frame answers `Placed` (the occurrences with their states, and the mates) and makes no step; frames still queued in the client are superseded by the newest. The target is the point of the ray nearest the grab point at its current pose. Each frame solves the block of the dragged component with one more unknown, the grab point q, the rows q − P(x)·grab = 0, q anchored at the target with the weight `DRAG_WEIGHT` and every other unknown anchored at the previous frame's solution with weight 1. `GaussNewton` keeps heavy unknowns closer to their anchors, so the grab point follows the pointer as far as the mates allow and the rest moves least. A drag of a fully defined component moves nothing.
 
-During a drag, components with 0 degrees of freedom (from the last analysis) are treated as known: they cannot move without breaking a mate, so this gives the same result as solving them, and the drag's system is only the mechanism (tested against the full solve). Limits act as in the solve. `EndDrag` stores the last frame's poses as one step of the history.
+During a drag, components with 0 degrees of freedom (from the last analysis) are treated as known: they cannot move without breaking a mate, so this gives the same result as solving them, and the drag's system is only the mechanism (tested against the full solve). Limits act as in the solve. The solution of a frame with known components is not the assembly's solution (it analyses the mechanism only): the frame keeps its poses, and the solution and the states come from the full solve of the next regeneration. `EndDrag` stores the last frame's poses as one step of the history.
 
-`MoveComponent { path, pose }` (the triad, typed coordinates) is the same with the whole pose anchored: the component goes to the requested pose if its mates allow, else as near as they allow.
+`MoveComponent` of a free component of the root (the triad, typed coordinates) is the same with the whole pose anchored: the component goes to the requested pose if its mates allow, else as near as they allow. A fixed or suppressed component takes the pose as it is.
 
-`PreviewMate` solves with the new or edited mate and returns the poses as a preview, without a step.
+`PreviewMate` solves with the new or edited mate and answers `Placed` without a step: the occurrences as the solve leaves them, and the mates with their states, the new mate last, completed as `AddMate` would complete it (its alignment and side).
+
+Deleting components deletes the mates with a reference in them only when the request says so (`DeleteComponents { with_mates }`, the command Delete with Mates); otherwise those mates stay and fail with their lost reference until the user points them elsewhere or deletes them.
 
 ### Tolerances
 
@@ -278,7 +283,7 @@ The unknowns are ordered as the components of the assembly, the rows as the mate
 
 | Code | Data | When |
 |---|---|---|
-| `Mate.Unsupported` | mate; the two element kinds | a pair outside the case tables |
+| `Mate.Unsupported` | mate (the two element kinds stay in the kernel's error: a code carries names and numbers only) | a pair outside the case tables |
 | `Mate.SameOccurrence` | mate | both references in one rigid occurrence |
 | `Mate.SidesMixed` | mate; the reference | a second reference on the other side |
 | `Mate.RadiiDiffer` | mate; r_a, r_b | coincident or symmetric round elements of different radii |
@@ -290,6 +295,7 @@ The unknowns are ordered as the components of the assembly, the rows as the mate
 | `Mate.LimitsUnsettled` | the limited mates of the block | the active set came back to a set it had, or used up its rounds |
 | `Mate.FootLost` | mate | a path or cam mate whose follower has no foot near the held one (it left the chain where the chain does not continue, or the search did not converge) |
 | `Parameter.DistanceNegative`, `AngleOutOfRange`, `LimitsReversed`, `RatioNotPositive`, `PitchNotPositive`, `PercentageOutOfRange`, `CouplerRatioZero` | mate; the value; the range | on add or edit |
+| `Parameter.MateMalformed` | mate | a whole occurrence as the reference of a kind that relates objects, or the name of an edited mate that names no mate |
 | `Reference.*` | mate; path; name | from the resolution of a reference |
 
 Preconditions (violated = bug): the residuals are finite; a pose is rigid and proper; the unknowns of a block are its columns. A mate between two known occurrences is not an error: it holds or is in conflict. The earlier application's `MateFixed` (both sides fixed) therefore has no counterpart.
@@ -313,8 +319,9 @@ A block of several hundred components makes the dense step cost seconds. `GaussN
 
 - **Mate page.** The kinds in three groups as in the earlier application (`MATE_GROUPS`): Standard (coincident, parallel, perpendicular, tangent, concentric, lock, distance, angle), Advanced (profile centre, symmetric, width, path, linear coupler; minimum and maximum on distance and angle), Mechanical (cam, slot, hinge, gear, rack and pinion, screw, universal joint). One selection box per role of the kind (table in Definition; the earlier `MATE_REFS`). When two references are selected, the kernel answers which kinds the pair supports (from the case tables) and the page offers those, the first applicable of coincident, concentric, tangent as the default. Fields: distance and angle with units, flip (alignment), outside/inside, minimum and maximum, ratio (two numbers, teeth or diameters of A and B, or the ratio itself), reverse, pitch, distance per revolution, mode of slot, width and path. The preview is `PreviewMate`; OK adds the mate.
 - **Mates are a module** of the registry like a feature; the frame knows no kind.
-- **Tree.** The folder Mates and the mates under each component, with markers for conflict, lost reference, suppressed; a click selects the references in the view.
-- **Drag.** Dragging a component with the left button drags it (`Drag`); a free component without mates follows the pointer; the status line shows its degrees of freedom.
+- **Tree.** The folder Mates and the mates under each component, with markers for conflict, lost reference, suppressed; a click selects the mate, and the view shows the components it relates as selected (the view emphasizes components, not faces of occurrences). A component shows `(-)` while it has degrees of freedom (the count in its tip), `(+)` while it is in a block in conflict, `(f)` fixed, nothing when fully defined.
+- **Drag.** Dragging a component with the left button drags it (`Drag`); a free component without mates follows the pointer. The degrees of freedom are shown in the tip of the component's marker in the tree; the status line does not show them yet.
+- **Built so far.** The page offers the standard kinds; until the kernel answers which kinds a pair of references supports, it opens with coincident and the user picks the kind (a pair the kind does not support answers `Mate.Unsupported` in the preview). The icons of the kinds are those of the sketch relations of the same meaning (coincident, parallel, perpendicular, tangent, concentric; fix for the lock, dimension for distance and angle); the mates have no icons of their own yet.
 - **i18n keys** (the earlier application's `mate.*` keys are the source for English and German): `mate.group.standard`, `mate.group.advanced`, `mate.group.mechanical`; `mate.kind.<kind>` and `mate.tip.<kind>` for coincident, parallel, perpendicular, tangent, concentric, lock, distance, angle, profileCentre, symmetric, width, path, linearCoupler, cam, slot, hinge, gear, rackPinion, screw, universalJoint; `mate.ref.a`, `mate.ref.b`, `mate.ref.a2`, `mate.ref.b2`, `mate.ref.plane`, `mate.ref.tab`, `mate.ref.groove`, `mate.ref.path`, `mate.ref.pin`, `mate.ref.slot`, `mate.ref.follower`, `mate.ref.cam`, `mate.ref.pinion`, `mate.ref.rack`, `mate.ref.shaft`; `mate.flip`, `mate.alignment.aligned`, `mate.alignment.antiAligned`, `mate.tangent.outside`, `mate.tangent.inside`, `mate.distance`, `mate.angle`, `mate.offset`, `mate.limit`, `mate.min`, `mate.max`, `mate.ratio`, `mate.ratio.a`, `mate.ratio.b`, `mate.reverse`, `mate.pitch`, `mate.perRev`, `mate.mode.free`, `mate.mode.centred`, `mate.mode.distance`, `mate.mode.percentage`; `mate.state.holds`, `mate.state.redundant`, `mate.state.conflict`, `mate.state.lost`, `mate.state.suppressed`; `component.dof` (the count); `error.Mate.<code>` and `error.Parameter.<code>` for the codes above.
 
 ## Translation of old files
@@ -364,6 +371,19 @@ Unit tests per public function:
 - File: a mate of each kind round-trips; held values are read back bit for bit.
 
 Assembly tests: the five translated assemblies open with every mate holding and no motion; dragging the joystick's stick moves the gimbal and the pots by their mates; the gearmotor's gear train turns by its ratios.
+
+## State of the implementation
+
+Built: the exponential map of a rotation vector, its Jacobian and the logarithm (`pm-numerics`); one pair of constants and one null-space analysis for the sketch and the mates; the elements of every reference; the measures and the rows of the standard kinds (coincident, concentric, parallel, perpendicular, tangent, distance, angle with limits, lock) with their analytic gradients; the solve with least motion, blocks, limits, conflicts, redundancy and degrees of freedom; in the assembly the list of mates, the file, the solve at the end of every regeneration, Move Component by the mates, the drag and the deletion with or without mates; in the session and the protocol the requests and replies of section Drag and the states of components and mates; in the UI the page of the standard kinds with its preview, the tree, the drag, Delete with Mates, Suppress and Unsuppress.
+
+Not built yet, each a part of this design that the built part does not depend on:
+
+- The advanced and the mechanical kinds, with the held values (phases and feet) and the codes only they raise (`Mate.SidesMixed`, `NotAGroove`, `NotASlot`, `NotPlanar`, `FootLost`; `Parameter.RatioNotPositive`, `PitchNotPositive`, `PercentageOutOfRange`, `CouplerRatioZero`).
+- The kernel's answer which kinds a pair of references supports (UI).
+- The cache of elements per definition revision (The solve, step 2).
+- The degrees of freedom in the status line (UI).
+- The translation of old mates (Translation of old files). It needs, per old mate, the elements its references resolved to and its old sign from the located block ([assemblies.md](assemblies.md), item 2 of what the translator needs), which no file carries until the locator is rebuilt ([fwpart-compatibility.md](fwpart-compatibility.md)), and the decoding of old face names to occurrence references, which the component patterns and the exploded lumps need as well. An old assembly with a mate stays `Unsupported` in translation.
+- Icons of the mates' own.
 
 ## Not part of this design
 
