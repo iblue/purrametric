@@ -52,7 +52,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 544,
+        "CurveEvaluations": 704,
+        "Projections": 32,
         "SurfaceEvaluations": 456
       }
     },
@@ -68,13 +69,13 @@
       "counters": {
         "CandidatePairs": 59,
         "Classifications": 61,
-        "CurveEvaluations": 2321,
+        "CurveEvaluations": 2179,
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 12,
         "Fits": 1,
         "IsolationParts": 2341,
         "LeafCopies": 9,
-        "Projections": 1130,
+        "Projections": 1082,
         "RootSteps": 26,
         "SurfaceEvaluations": 323,
         "SurfaceIntersections": 12

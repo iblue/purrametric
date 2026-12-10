@@ -390,13 +390,19 @@ pub trait AnalysisWorld {
     ///   and its vertices, at least of the linear resolution);
     /// - the geometry within the tolerances: the curve of every lane on its surface at the same parameter as the curve
     ///   of its edge, every vertex at the ends of the curves of its edges and of its lanes, and the curves of every
-    ///   loop chained in the parameter plane (no jump by a period between two lanes).
+    ///   loop chained in the parameter plane (no jump by a period between two lanes);
+    /// - the loops of every face bound a region: no edge of one loop lies on an edge of another
+    ///   ([`DeepCheckError::LoopsCoincide`]), and no two lanes cross at one place of the face away from their vertices
+    ///   ([`DeepCheckError::LoopsCross`]).
     ///
     /// Not yet checked are the width and the waist of faces against their minimum size (they need a measure of the
-    /// inscribed width) and the contact edges of blend faces (blend faces join with the blend).
+    /// inscribed width), loops that touch off a vertex they share, and the contact edges of blend faces (blend faces
+    /// join with the blend).
     ///
     /// # Cost
-    /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body.
+    /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body, and per
+    /// face an intersection of the curves of every two of its edges whose boxes meet, at least of the edges that follow
+    /// each other in a loop.
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
     /// The full check ([`AnalysisWorld::deep_check`]) of a body, or of the whole world if `body` is empty, after
@@ -423,7 +429,8 @@ pub trait AnalysisWorld {
     /// # Cost
     /// O(objects of the world) for the topology, a pass over the loops of the shells of the bodies for their genus,
     /// the diff of the arenas (O(changed leaves), independent of the size of the world), plus a few evaluations per
-    /// span of every edge whose check is repeated.
+    /// span of every edge whose check is repeated, and per face whose check is repeated an intersection of the curves
+    /// of every two of its edges whose boxes meet.
     ///
     /// # Examples
     /// ```
@@ -468,16 +475,17 @@ pub trait AnalysisWorld {
     /// The part of the full check ([`AnalysisWorld::deep_check`]) that looks at the geometry of faces, for `faces`
     /// alone: every edge of them at least as long as its minimum size, the curve of every lane on its surface at the
     /// same parameter as the curve of its edge, every vertex at the ends of the curves of its edges and of its lanes,
-    /// the curves of every loop chained in the parameter plane, and no loop of a face on another loop of it. Without
-    /// the topology of the world, the names and the formula of Euler–Poincaré, which are not those of single faces.
-    /// The check of an operation that changed these faces and refuses a result that is no valid face, before the
-    /// feature checks the whole body.
+    /// the curves of every loop chained in the parameter plane, no loop of a face on another loop of it, and no two
+    /// lanes of a face that cross in it. Without the topology of the world, the names and the formula of
+    /// Euler–Poincaré, which are not those of single faces. The check of an operation that changed these faces and
+    /// refuses a result that is no valid face, before the feature checks the whole body.
     ///
     /// # Preconditions
     /// The faces live in this world, and its topology is consistent ([`World::check_topology`]).
     ///
     /// # Cost
-    /// A few evaluations per span of every edge of the faces.
+    /// A few evaluations per span of every edge of the faces, and per face an intersection of the curves of every two
+    /// of its edges whose boxes meet.
     fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them

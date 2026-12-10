@@ -63,10 +63,11 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 1276,
-        "Projections": 2,
-        "QuadratureIntervals": 8,
-        "SurfaceEvaluations": 736
+        "CurveEvaluations": 3279,
+        "NewtonSolves": 126,
+        "NewtonSteps": 136,
+        "Projections": 424,
+        "SurfaceEvaluations": 1838
       }
     },
     {
@@ -74,15 +75,14 @@
       "counters": {
         "BlendSections": 195,
         "Classifications": 8,
-        "CurveEvaluations": 12569,
+        "CurveEvaluations": 5570,
         "CurveSurfaceIntersections": 2,
         "Fits": 5,
-        "NewtonSolves": 552,
-        "NewtonSteps": 264,
-        "NotConverged": 10,
-        "Projections": 171,
+        "NewtonSolves": 528,
+        "NewtonSteps": 219,
+        "Projections": 147,
         "RootSteps": 202,
-        "SurfaceEvaluations": 5534
+        "SurfaceEvaluations": 2788
       }
     }
   ]

@@ -91,7 +91,10 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 4488,
+        "CurveEvaluations": 20674,
+        "NewtonSolves": 1018,
+        "NewtonSteps": 1536,
+        "Projections": 3120,
         "SurfaceEvaluations": 4488
       }
     }

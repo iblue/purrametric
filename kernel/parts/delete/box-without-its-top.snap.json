@@ -48,15 +48,15 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 312,
+        "CurveEvaluations": 408,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 48,
-        "LeafCopies": 6,
+        "CurveEvaluations": 104,
+        "LeafCopies": 8,
         "SurfaceEvaluations": 52
       }
     }

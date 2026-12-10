@@ -50,12 +50,13 @@
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 1114,
+        "CurveEvaluations": 2148,
         "CurveSurfaceIntersections": 1,
-        "Projections": 1,
+        "NewtonSolves": 27,
+        "Projections": 61,
         "QuadratureIntervals": 21,
         "RootSteps": 2,
-        "SurfaceEvaluations": 34
+        "SurfaceEvaluations": 294
       }
     }
   ]

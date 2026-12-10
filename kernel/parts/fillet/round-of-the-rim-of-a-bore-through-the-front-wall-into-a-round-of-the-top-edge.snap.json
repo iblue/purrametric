@@ -60,23 +60,23 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 408,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 78,
-        "CurveEvaluations": 4187,
+        "Classifications": 94,
+        "CurveEvaluations": 5065,
         "CurveSurfaceIntersections": 48,
         "IsolationParts": 4144,
         "LeafCopies": 17,
-        "NewtonSolves": 44,
-        "NewtonSteps": 96,
-        "Projections": 529,
+        "NewtonSolves": 60,
+        "NewtonSteps": 120,
+        "Projections": 707,
         "RootSteps": 140,
-        "SurfaceEvaluations": 1660,
+        "SurfaceEvaluations": 1676,
         "SurfaceIntersections": 12
       }
     },
@@ -91,15 +91,15 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 7,
-        "CurveEvaluations": 700,
+        "CurveEvaluations": 1483,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 2,
         "IsolationParts": 272,
         "LeafCopies": 10,
         "MarchingSteps": 24,
-        "NewtonSolves": 54,
-        "NewtonSteps": 26,
-        "Projections": 45,
+        "NewtonSolves": 78,
+        "NewtonSteps": 38,
+        "Projections": 186,
         "RootSteps": 14,
         "SubdivisionPairs": 17,
         "SurfaceEvaluations": 886,
@@ -111,17 +111,17 @@
       "counters": {
         "BlendSections": 4793,
         "Classifications": 60,
-        "CurveEvaluations": 48801,
+        "CurveEvaluations": 50611,
         "CurveSurfaceIntersections": 32,
         "Fits": 60,
         "LeafCopies": 29,
         "MarchingSteps": 112,
-        "NewtonSolves": 9834,
-        "NewtonSteps": 8805,
+        "NewtonSolves": 9915,
+        "NewtonSteps": 8907,
         "NotConverged": 28,
-        "Projections": 1339,
-        "RootSteps": 147,
-        "SurfaceEvaluations": 43401
+        "Projections": 1697,
+        "RootSteps": 159,
+        "SurfaceEvaluations": 44607
       }
     }
   ]

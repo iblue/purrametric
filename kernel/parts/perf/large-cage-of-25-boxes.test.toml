@@ -6,9 +6,10 @@ description = "The large cage of the cost budgets: 25 boxes of 10 mm with 8 × 8
 # 0. The boxes stand at (20 i, 20 j, 0) with a side of 10, so each centroid is (20 i + 5, 20 j + 5, 5); the volume and
 # the area of one are those of a fine mesh of the limit surface, below the 1000 and 600 of the
 # box itself. The counters are the evaluations of the surfaces and the edge curves of the check at the end of the feature,
-# measured at 256200 each, with the margin of 10% (rounded up to tens); the time is that of the whole feature (layout,
-# surface, conversion, naming, check) measured at 300 ms on the development machine, with a margin of 30% (rounded to
-# tens).
+# measured at 256200 and 663509 (256200 before the check intersected the Edges of every Face for Loops that cross), with
+# the margin of 10% (rounded up to tens); the time is that of the whole feature (layout, surface, conversion, naming,
+# check) measured at 283 ms on the development machine before that check and 21 % longer with it, 344 ms, with a margin
+# of 30% (rounded to tens).
 
 [[bodies]]
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
@@ -286,8 +287,8 @@ area = 560.0072360241375
 centroid = [85.0, 85.0, 4.999999999999997]
 
 [budget]
-curve_evaluations = 281820
+curve_evaluations = 729860
 surface_evaluations = 281820
 
 [budget.time_ms]
-"Subd 1" = 390
+"Subd 1" = 450

@@ -1778,6 +1778,7 @@ export const en = {
   'error.Subd.Match': 'The stored match {n0} cannot be applied to the cage: {reason}',
   'error.Check.EdgeTooShort': 'The edge {o1} is shorter than the minimum size ({n0} mm).',
   'error.Check.LoopsCoincide': 'The face {o1} has no width: two of its boundaries lie on each other along {o2}.',
+  'error.Check.LoopsCross': 'The face {o1} bounds no region: its boundaries cross where {o2} crosses {o3}.',
   'error.Check.FaceTooNarrow': 'The face {o0} is narrower than the minimum size ({n0} mm).',
   'error.Check.Waist': 'The face {o0} narrows to {n0} mm, below the minimum size.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',

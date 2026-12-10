@@ -80,9 +80,11 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 472,
+        "CurveEvaluations": 1278,
         "Fits": 4,
-        "Projections": 28,
+        "NewtonSolves": 34,
+        "NewtonSteps": 70,
+        "Projections": 220,
         "SurfaceEvaluations": 462
       }
     },
