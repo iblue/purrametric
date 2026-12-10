@@ -2209,12 +2209,6 @@ fn placement_refusal(error: FeatureError) -> Refusal {
     }
 }
 
-/// The reference to the object named `id` in `input`.
-///
-/// # Errors
-/// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
-/// [`Input::missing`]); [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a
-/// number the session never gave.
 /// The vertex a place inside the edge `id` is measured from where the user gave none: the start of the edge in the
 /// input, where the name is one edge with a start; none for a ring edge, which has no vertex, and for a name that is
 /// not one edge there, which the feature then reports.
@@ -2236,6 +2230,12 @@ fn first_vertex(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<
         .map_err(Refusal::Reference)
 }
 
+/// The reference to the object named `id` in `input`.
+///
+/// # Errors
+/// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
+/// [`Input::missing`]); [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a
+/// number the session never gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
     match Reference::new(input.state()?, name.clone()) {

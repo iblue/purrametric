@@ -102,6 +102,15 @@ describe('withinRange', () => {
     expect(withinRange('fraction', 0.5)).toBe(true);
   });
 
+  it('takes a share below the whole from 0 on, as a fraction takes it inside the whole', () => {
+    expect(withinRange('shareBelowWhole', 0)).toBe(true);
+    expect(withinRange('shareBelowWhole', 1)).toBe(false);
+    expect(withinRange('shareBelowWhole', -0.01)).toBe(false);
+    for (const value of [0.01, 0.5, 0.99]) {
+      expect(withinRange('shareBelowWhole', value)).toBe(withinRange('fraction', value));
+    }
+  });
+
   it('takes zero but no negative value when not negative, and any finite value of any sign', () => {
     expect(withinRange('nonNegative', 0)).toBe(true);
     expect(withinRange('nonNegative', -1)).toBe(false);

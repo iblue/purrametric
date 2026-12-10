@@ -1938,6 +1938,112 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
     ));
 }
 
+/// A session with a circle of radius 10 about the origin of the top plane extruded by 10: a cylinder whose rims are
+/// ring edges. Returns the views of the part.
+fn circle_extruded(ui: &mut Ui) -> Vec<ModelView> {
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                radius: 10.0,
+            },
+            construction: false,
+        }],
+    }));
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let region = views[0].sketches[0].regions[0].name;
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    views
+}
+
+#[test]
+fn a_place_at_0_percent_without_a_vertex_is_the_start_of_a_ring_and_refused_on_an_edge_with_a_vertex() {
+    // The page sends a place inside an edge without the vertex it is measured from. On the rim of a cylinder, a ring
+    // edge, 0 % is the start of its range, a place inside it: the fillet from 1 there to 3 at 50 % is built, and the
+    // place stays without a vertex. On an edge of the lid of a block the kernel measures from its start, where 0 % is
+    // that vertex, and refuses the place as one inside the edge.
+    let along = |edge: NameId, fraction: f64, size: f64| FilletControl {
+        place: ControlPlace::Along {
+            edge,
+            from: None,
+            fraction,
+        },
+        size: Some(size),
+        rho: None,
+    };
+    let fillet = |edge: NameId, controls: Vec<FilletControl>| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![edge],
+            size: 1.0,
+            controls,
+        }],
+        size_kind: FilletSizeKind::Radius,
+        propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
+        overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
+    };
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        let (rounded, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        rounded.features[2].clone()
+    };
+
+    let mut ring = Ui::new();
+    let views = circle_extruded(&mut ring);
+    let lid = views[0]
+        .faces
+        .iter()
+        .find(|f| ring.text(f.face).contains("· End("))
+        .expect("the lid");
+    assert!(lid.vertices.is_empty(), "the rim of the lid is a ring");
+    let rim = lid.edges[0].edge;
+    let spec = fillet(rim, vec![along(rim, 0.0, 1.0), along(rim, 0.5, 3.0)]);
+    let rounded = insert(&mut ring, spec.clone());
+    assert_eq!(rounded.status, FeatureStatus::Ok);
+    assert_eq!(rounded.spec, spec);
+
+    let mut block_ui = Ui::new();
+    let (_, _, views) = block(&mut block_ui, 10.0);
+    let (edge, _) = lid_edge_and_its_ends(&block_ui, &views[0]);
+    let refused = insert(&mut block_ui, fillet(edge, vec![along(edge, 0.0, 1.0)]));
+    let FeatureStatus::Failed { error } = &refused.status else {
+        panic!("0 % on an edge with a vertex is that vertex: {:?}", refused.status)
+    };
+    assert_eq!(error.code, "Parameter.ControlFractionOutOfRange");
+}
+
 #[test]
 fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
     let mut ui = Ui::new();

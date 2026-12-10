@@ -7,6 +7,7 @@ import type { ControlMarkerView, Revived, SpringView } from '@purrametric/protoc
 import { createApp, memoryFonts, memoryLibrary, type Mode, type Spec } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
+import { plainWireValue } from './expression';
 import type { SpecOf } from './feature-module';
 import {
   controlMarkersOf,
@@ -183,10 +184,19 @@ describe('the numbers of the controls', () => {
     expect(FILLET_MEASURES.value(VARIABLE, fraction)).toBe(0.25);
     expect(FILLET_MEASURES.unit(size)).toBe('length');
     expect(FILLET_MEASURES.range(size)).toBe('nonNegative');
-    expect(FILLET_MEASURES.range(fraction)).toBe('fraction');
+    expect(FILLET_MEASURES.range(fraction)).toBe('shareBelowWhole');
     const changed = FILLET_MEASURES.withValue(VARIABLE, size, 4);
     expect(onlySet(changed).controls[1]?.size).toBe(4);
     expect(onlySet(changed).controls[0]).toEqual(onlySet(VARIABLE).controls[0]);
+  });
+
+  it('take a fraction of 0 %, the start of a ring edge, and leave its refusal on an edge with a vertex to the kernel', () => {
+    const fraction = { type: 'controlFraction', set: 0, control: 1 } as const;
+    const range = FILLET_MEASURES.range(fraction);
+    expect(plainWireValue('0', FILLET_MEASURES.unit(fraction), range)).toBe(0);
+    expect(plainWireValue('100', FILLET_MEASURES.unit(fraction), range)).toBeNull();
+    const atStart = FILLET_MEASURES.withValue(VARIABLE, fraction, 0);
+    expect(onlySet(atStart).controls[1]?.place).toMatchObject({ type: 'along', fraction: 0 });
   });
 
   it('are listed as the kernel lists them: a size and a rho where a control has one, the rho on a conic only', () => {

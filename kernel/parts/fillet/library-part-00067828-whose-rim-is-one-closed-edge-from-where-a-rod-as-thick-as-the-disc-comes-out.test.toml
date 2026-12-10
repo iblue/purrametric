@@ -1,10 +1,16 @@
 # The reference of the library is the round around the whole rim with the rod kept: the volume of the disc and of the
 # rod beyond its rim less the round around the whole rim, plus the part of that round inside the rod
-# (31808.626 + 393.041 - 240.299 + 2.165 = 31963.533, integrated numerically), 6 faces. The rim goes on into itself at
-# its vertex, and the round is one closed chain through it, as on the same rim in two edges (the unit test
-# a_closed_edge_whose_vertex_a_rod_comes_out_at_gives_the_band_of_the_same_rim_in_two_edges): at the rod the ball
-# goes over the line in which the rod touches the top onto the rod, two faces of the band stand on the rod, and the
-# body keeps 0.589 more than the reference. Faces, area and centroid are those of this kernel.
+# (31808.626 + 393.041 - 240.299 + 2.165 = 31963.533, integrated numerically), 6 faces.
+# 8 faces, 12 edges and 6 vertices, where this test had 6, 8 and 4, by the rule of the run of a fillet: a closed edge
+# that goes on into itself at its vertex is a closed run of one edge, the same run as the ring edge on its circle. The
+# round is one closed chain through the vertex, built as on the same rim in two edges (the unit test
+# a_closed_edge_whose_vertex_a_rod_comes_out_at_gives_the_band_of_the_same_rim_in_two_edges): at the rod the ball goes
+# over the line in which the rod touches the top onto the rod, and the two further faces are the two pieces of the band
+# that stand on the rod, with their edges and vertices. The 6 faces came from the refusal of an edge as its own
+# continuation, which left the chain with two open ends at the vertex. No regression: the reference still holds, the
+# body keeps 0.589 (0.002 %) more than it, within the 1 % of a volume of the part tests. Which support the band keeps
+# where other material touches both supports at a vertex is open for the rim in two edges as well. Faces, area and
+# centroid are those of this kernel.
 description = "Library part 00067828: a disc of radius 45 and thickness 5 with a rod of diameter 5 along a radius and 20 beyond the rim, so that the rod touches both faces of the disc along a line. The rim of the disc at a face is one closed edge, the whole circle from its only vertex, where the rod comes out, round to it again; it goes on into itself there. Its round of radius 2 is one closed chain around the rim and through the vertex, as on the rim in two edges."
 
 [[bodies]]
