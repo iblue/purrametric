@@ -54,14 +54,15 @@ import {
   FIRST_FIELD,
   MATE_A_FIELD,
   MATE_B_FIELD,
+  matePage,
   matePreviewRequest,
   moveRequest,
+  offeredMateKinds,
   PLANE_FIELD,
   SECOND_FIELD,
   SEEDS_FIELD,
-  STANDARD_MATE_KINDS,
-  type StandardMateKind,
   withMateKind,
+  withMateKinds,
   withSecondDirection,
 } from './pages';
 
@@ -348,10 +349,15 @@ interface ChoiceBoxProps {
   readonly hint: MessageKey;
   /** The text of the choice, none while there is none. */
   readonly text: string | null;
+  /** Takes the choice out of the box; none for a box whose choice only a pick replaces. */
+  readonly remove: (() => void) | null;
 }
 
-/** A choice taken from the view: a click makes it the field the picks of the view go to. */
-function ChoiceBox({ field, label, hint, text }: ChoiceBoxProps) {
+/**
+ * A choice taken from the view: a click makes it the field the picks of the view go to, and so does taking the choice
+ * out, since the empty box is what the next pick fills.
+ */
+function ChoiceBox({ field, label, hint, text, remove }: ChoiceBoxProps) {
   const t = useTranslate();
   const { ui } = useUiContext();
   const active = useUi((current) => current.activeField === field);
@@ -369,6 +375,20 @@ function ChoiceBox({ field, label, hint, text }: ChoiceBoxProps) {
         ) : (
           <div className="pm-selitem" role="option" aria-selected="true">
             <span>{text}</span>
+            {remove !== null && (
+              <button
+                className="pm-x"
+                title={t('pm.removeItem')}
+                aria-label={t('pm.removeItem')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  ui.setState({ activeField: field });
+                  remove();
+                }}
+              >
+                {t('pm.removeSymbol')}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -462,7 +482,13 @@ function DirectionFields({ field, title, choice, carrier, flip, setWorldAxis, se
   const view = useAppState((state) => state.assembly?.view ?? null);
   return (
     <>
-      <ChoiceBox field={field} label={title} hint="asm.directionHint" text={axisText(view, choice, carrier, t)} />
+      <ChoiceBox
+        field={field}
+        label={title}
+        hint="asm.directionHint"
+        text={axisText(view, choice, carrier, t)}
+        remove={null}
+      />
       <WorldAxisField axis={choice} setWorldAxis={setWorldAxis} flip={flip} setFlip={setFlip} />
     </>
   );
@@ -665,6 +691,7 @@ function MirrorPage({ page }: { readonly page: AssemblyPage & { kind: 'mirror' }
         label="mirror.plane"
         hint="asm.mirror.planeHint"
         text={planeText(view, page.plane, t)}
+        remove={null}
       />
     </Section>
   );
@@ -760,12 +787,6 @@ function ExplodePage({ page }: { readonly page: AssemblyPage & { kind: 'explode'
   );
 }
 
-/** The kinds a mate page offers. */
-const MATE_KIND_OPTIONS: readonly ChoiceOption<StandardMateKind>[] = STANDARD_MATE_KINDS.map((kind) => ({
-  value: kind,
-  label: `mate.kind.${kind}`,
-}));
-
 /** The value of a choice the kernel makes as the references lie. */
 const AUTO = 'auto';
 
@@ -831,14 +852,32 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
   const { app } = useUiContext();
   const change = useChange();
   const assembly = useAppState((state) => state.assembly);
-  const { draft } = page;
+  const { target, draft } = page;
   const setDraft = (next: MateDraft) => change({ ...page, draft: next });
+  // The preview follows what the mate is to be, not what else the page holds.
   useEffect(() => {
-    const request = matePreviewRequest(page);
+    const request = matePreviewRequest(matePage(target, draft));
     if (request !== null) {
       void app.actions.placeRequest(request, 'previewMate');
     }
-  }, [app, page]);
+  }, [app, target, draft]);
+  // A new pair of references: the kernel says which kinds it supports, and the answer goes into the page as it is then.
+  const { a, b } = draft;
+  useEffect(() => {
+    if (a === null || b === null) {
+      return;
+    }
+    void app.actions.mateKinds(a, b).then((answer) => {
+      const { mode } = app.store.getState();
+      if (answer !== null && mode.kind === 'assembly') {
+        const answered = withMateKinds(mode.page, a, b, answer);
+        if (answered !== mode.page) {
+          app.actions.setAssemblyPage(answered);
+        }
+      }
+    });
+  }, [app, a, b]);
+  const kinds = offeredMateKinds(page).map((kind) => ({ value: kind, label: `mate.kind.${kind}` }) as const);
   const view = assembly?.view ?? null;
   const reference = (chosen: Revived<MateReferenceView> | null) =>
     chosen === null || view === null ? null : mateReferenceText(view, chosen, t);
@@ -858,11 +897,23 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
         <ChoiceField
           label="mate.type"
           value={draft.kind.type}
-          options={MATE_KIND_OPTIONS}
+          options={kinds}
           change={(kind) => setDraft(withMateKind(draft, kind))}
         />
-        <ChoiceBox field={MATE_A_FIELD} label="mate.ref.a" hint={hint} text={reference(draft.a)} />
-        <ChoiceBox field={MATE_B_FIELD} label="mate.ref.b" hint={hint} text={reference(draft.b)} />
+        <ChoiceBox
+          field={MATE_A_FIELD}
+          label="mate.ref.a"
+          hint={hint}
+          text={reference(draft.a)}
+          remove={() => setDraft({ ...draft, a: null })}
+        />
+        <ChoiceBox
+          field={MATE_B_FIELD}
+          label="mate.ref.b"
+          hint={hint}
+          text={reference(draft.b)}
+          remove={() => setDraft({ ...draft, b: null })}
+        />
       </Section>
       {measure !== null && (
         <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">

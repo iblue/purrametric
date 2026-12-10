@@ -16,7 +16,15 @@ import { BOLT, EXPLODE, PLACED, startedAssembly } from './assembly.fixture';
 import { assemblyController } from './controller';
 import { DRAG_THRESHOLD, grabbedBy } from './drag';
 import { createGizmo } from './gizmo';
-import { closeAssemblyPage, MATE_B_FIELD, newMate, openAssemblyPage, PLANE_FIELD, SEEDS_FIELD } from './pages';
+import {
+  closeAssemblyPage,
+  MATE_B_FIELD,
+  matePage,
+  newMate,
+  openAssemblyPage,
+  PLANE_FIELD,
+  SEEDS_FIELD,
+} from './pages';
 
 /** A press or a move of the primary button at a position of the screen. */
 const at = (x: number, y: number): PointerInput => ({
@@ -196,7 +204,7 @@ describe('the 3D view on a page of the assembly', () => {
     const context = await startedAssembly();
     const { app, ui, viewer } = context;
     const controller = assemblyController(context);
-    openAssemblyPage(app, ui, { kind: 'mate', target: null, draft: newMate() });
+    openAssemblyPage(app, ui, matePage(null, newMate()));
     viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [0, 0, 0], local: [0, 0, 0] };
     controller.pointerDown(at(0, 0));
     expect(ui.getState().activeField).toBe(MATE_B_FIELD);

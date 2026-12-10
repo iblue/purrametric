@@ -261,6 +261,14 @@ pub enum AssemblyRequest {
         /// What it relates and how.
         spec: MateSpec,
     },
+    /// The kinds a mate between two references can have, by the case tables of the kinds, and the kind a new mate
+    /// between them takes first. Changes nothing. The reply is [`crate::part::ReplyBody::MateKinds`].
+    MateKinds {
+        /// The first reference.
+        a: MateReferenceView,
+        /// The second reference.
+        b: MateReferenceView,
+    },
     /// Pull a point of an occurrence towards the pointer as far as the mates allow, the other free components moving
     /// least: one frame of a drag. The poses are kept for the next frame but are no step of the history until
     /// [`AssemblyRequest::EndDrag`]. The reply is [`crate::part::ReplyBody::Placed`].
@@ -437,6 +445,29 @@ pub enum MateKindView {
         angle: f64,
     },
     /// The relative pose of the two occurrences stays as it is when the mate is added.
+    Lock,
+}
+
+/// The kind of a mate without its parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MateKindCode {
+    /// [`MateKindView::Coincident`].
+    Coincident,
+    /// [`MateKindView::Concentric`].
+    Concentric,
+    /// [`MateKindView::Parallel`].
+    Parallel,
+    /// [`MateKindView::Perpendicular`].
+    Perpendicular,
+    /// [`MateKindView::Tangent`].
+    Tangent,
+    /// [`MateKindView::Distance`].
+    Distance,
+    /// [`MateKindView::Angle`].
+    Angle,
+    /// [`MateKindView::Lock`].
     Lock,
 }
 

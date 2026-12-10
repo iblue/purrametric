@@ -13,7 +13,7 @@ import type {
 } from '@purrametric/protocol';
 import { definitionOf, occurrenceAt } from '@purrametric/store';
 
-import type { MessageKey, Translate } from '../i18n/i18n';
+import { type Locale, type MessageKey, pluralKey, translate, type Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
 
 /**
@@ -115,7 +115,8 @@ export interface StateMarker {
  * # Preconditions
  * None.
  */
-export function stateMarker(occurrence: Revived<OccurrenceView>, t: Translate): StateMarker | null {
+export function stateMarker(occurrence: Revived<OccurrenceView>, locale: Locale): StateMarker | null {
+  const t: Translate = (key, params) => translate(locale, key, params);
   if (occurrence.origin.type !== 'component') {
     return null;
   }
@@ -130,7 +131,10 @@ export function stateMarker(occurrence: Revived<OccurrenceView>, t: Translate): 
     case 'free':
       return state.freedom === 0
         ? null
-        : { text: 'tree.state.free', tip: t('component.dof', { count: state.freedom }) };
+        : {
+            text: 'tree.state.free',
+            tip: t(pluralKey(locale, 'component.dof', state.freedom), { count: String(state.freedom) }),
+          };
     case 'conflict':
       return { text: 'tree.state.conflict', tip: t('tree.state.conflictTip') };
   }

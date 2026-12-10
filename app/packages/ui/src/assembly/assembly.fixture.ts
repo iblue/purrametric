@@ -8,6 +8,7 @@ import {
   type AssemblyView,
   type BomRowView,
   EMPTY_VIEW,
+  type MateKindCode,
   type ModelView,
   type NameId,
   type OccurrenceView,
@@ -179,6 +180,12 @@ function noFaces(): ModelView {
 /** The meshes the kernel sends with the assembly: those of the parts and of the mirror image. */
 const MESHES = [BRACKET, BOLT, PIN, BRACKET_IMAGE].map((definition) => ({ definition, view: noFaces() }));
 
+/** The kinds of mates the kernel answers for any pair of references: those of two planar faces less the angles. */
+export const MATE_KINDS = {
+  kinds: ['coincident', 'parallel', 'distance', 'lock'],
+  first: 'coincident',
+} as const satisfies { kinds: readonly MateKindCode[]; first: MateKindCode };
+
 /** The rows of the bill of materials the kernel sends, whatever its structure: two brackets and a bolt. */
 export const BOM_ROWS: readonly BomRowView[] = [
   { level: 0, definition: BRACKET, quantity: 2, volume: 1500 },
@@ -196,7 +203,8 @@ export const PLACED: readonly OccurrenceView[] = VIEW.occurrences.map((placed) =
 /**
  * How the kernel answers on the assembly: every request of the assembly with `VIEW` (Edit Part with the part of the
  * test part, `VIEW` around it edited at the path asked for), Save with `SAVED_ASSEMBLY`, the bill of materials with
- * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`; every other request as for the test part.
+ * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`, the kinds of a pair with `MATE_KINDS`; every other
+ * request as for the test part.
  */
 export function assemblyAnswer(request: Request): ScriptedAnswer {
   const { body } = request;
@@ -209,6 +217,9 @@ export function assemblyAnswer(request: Request): ScriptedAnswer {
   }
   if (asked.type === 'bom') {
     return { kind: 'ok', body: { type: 'bom', rows: [...BOM_ROWS] } };
+  }
+  if (asked.type === 'mateKinds') {
+    return { kind: 'ok', body: { type: 'mateKinds', kinds: [...MATE_KINDS.kinds], first: MATE_KINDS.first } };
   }
   if (asked.type === 'drag' || asked.type === 'previewMate') {
     return { kind: 'ok', body: { type: 'placed', occurrences: [...PLACED], mates: VIEW.mates } };

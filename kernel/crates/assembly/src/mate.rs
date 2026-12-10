@@ -251,6 +251,57 @@ pub enum MateCode {
     Lock,
 }
 
+impl MateCode {
+    /// Every kind, in the order of the enum.
+    pub const ALL: [MateCode; 8] = [
+        MateCode::Coincident,
+        MateCode::Concentric,
+        MateCode::Parallel,
+        MateCode::Perpendicular,
+        MateCode::Tangent,
+        MateCode::Distance,
+        MateCode::Angle,
+        MateCode::Lock,
+    ];
+
+    /// The kinds a new mate takes first where its pair supports them, in this order: the mates that put the two
+    /// elements onto each other as far as their forms allow.
+    pub const FIRST_CHOICES: [MateCode; 3] = [MateCode::Coincident, MateCode::Concentric, MateCode::Tangent];
+
+    /// The kind of this code between `a` and `b`: a distance and an angle at 0, a lock's relative pose the identity
+    /// (completed when the mate is added). Whether a pair of elements has equations for a kind does not depend on
+    /// these values.
+    pub fn kind(self, a: MateReference, b: MateReference) -> MateKind {
+        match self {
+            MateCode::Coincident => MateKind::Coincident { a, b },
+            MateCode::Concentric => MateKind::Concentric { a, b },
+            MateCode::Parallel => MateKind::Parallel { a, b },
+            MateCode::Perpendicular => MateKind::Perpendicular { a, b },
+            MateCode::Tangent => MateKind::Tangent { a, b },
+            MateCode::Distance => MateKind::Distance { a, b, distance: 0.0 },
+            MateCode::Angle => MateKind::Angle { a, b, angle: 0.0 },
+            MateCode::Lock => MateKind::Lock {
+                a,
+                b,
+                relative: Pose::IDENTITY,
+            },
+        }
+    }
+}
+
+/// The kinds of mates a pair of references supports.
+///
+/// Invariant: `kinds` is not empty, in the order of [`MateCode::ALL`], and holds `first`. Established by
+/// [`crate::AssemblyDocument::mate_kinds`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MateKinds {
+    /// The kinds whose case tables have equations for the pair.
+    pub kinds: Vec<MateCode>,
+    /// The kind a new mate of the pair takes: the first of [`MateCode::FIRST_CHOICES`] among `kinds`, else the first
+    /// of `kinds`.
+    pub first: MateCode,
+}
+
 /// Why the parameters of a mate are refused on add or edit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MateParameterError {

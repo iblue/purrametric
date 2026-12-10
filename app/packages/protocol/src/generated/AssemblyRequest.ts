@@ -6,6 +6,7 @@ import type { ComponentPatternSpec } from "./ComponentPatternSpec";
 import type { ComponentSource } from "./ComponentSource";
 import type { ExplodeMotionView } from "./ExplodeMotionView";
 import type { LookChange } from "./LookChange";
+import type { MateReferenceView } from "./MateReferenceView";
 import type { MateSpec } from "./MateSpec";
 import type { MeshQualityView } from "./MeshQualityView";
 import type { MovedView } from "./MovedView";
@@ -301,7 +302,15 @@ mate: NameId | null,
 /**
  * What it relates and how.
  */
-spec: MateSpec, } | { "type": "drag", 
+spec: MateSpec, } | { "type": "mateKinds", 
+/**
+ * The first reference.
+ */
+a: MateReferenceView, 
+/**
+ * The second reference.
+ */
+b: MateReferenceView, } | { "type": "drag", 
 /**
  * The occurrence grabbed; its first name is the component of the root that moves.
  */

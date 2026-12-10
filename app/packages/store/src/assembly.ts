@@ -12,6 +12,7 @@ import {
   type DefinitionMeshes,
   type DefinitionView,
   EMPTY_VIEW,
+  type MateKindCode,
   type MateKindView,
   type MateReferenceView,
   type MateView,
@@ -63,6 +64,17 @@ export interface MateDraft {
 }
 
 /**
+ * The kinds of mates the kernel answered a pair of references supports, for the page of a mate: the references asked,
+ * the very objects of the draft then, and the kinds. It is the answer for the draft while the draft holds those
+ * objects; a reference picked again is a new object, and the pair is asked again.
+ */
+export interface OfferedMateKinds {
+  readonly a: Revived<MateReferenceView>;
+  readonly b: Revived<MateReferenceView>;
+  readonly kinds: readonly MateKindCode[];
+}
+
+/**
  * A page of the assembly in the feature settings, with what the user has set on it so far. The kernel is asked when
  * the page applies (or, on the pages that move, when a drag ends); until then nothing of the assembly changes.
  */
@@ -87,8 +99,16 @@ export type AssemblyPage =
     }
   /** Exploded View: the exploded view whose steps the page adds, and the components a step is to move. */
   | { readonly kind: 'explode'; readonly view: NameId; readonly moved: readonly NameId[] }
-  /** Mate: the mate edited, none for a new one, and what it is to be. */
-  | { readonly kind: 'mate'; readonly target: NameId | null; readonly draft: MateDraft };
+  /**
+   * Mate: the mate edited, none for a new one, what it is to be, and the kinds the kernel answered a pair of its
+   * references supports, none before it answered.
+   */
+  | {
+      readonly kind: 'mate';
+      readonly target: NameId | null;
+      readonly draft: MateDraft;
+      readonly offered: OfferedMateKinds | null;
+    };
 
 /** A definition chosen for a component, with the text the page shows for it. */
 export interface InsertedSource {

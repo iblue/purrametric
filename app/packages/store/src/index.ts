@@ -64,6 +64,7 @@ export {
   contentHash,
   definitionOf,
   type MateDraft,
+  type OfferedMateKinds,
   modelAssembly,
   occurrenceAt,
   type Placed,

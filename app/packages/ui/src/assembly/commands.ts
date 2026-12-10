@@ -32,6 +32,7 @@ import { definitionText, occurrenceText } from './labels';
 import {
   closeAssemblyPage,
   mateDraft,
+  matePage,
   newCircularPattern,
   newLinearPattern,
   newMate,
@@ -227,7 +228,7 @@ async function deleteSelection({ app, state }: CommandContext, withMates: boolea
 export function openObjectPage(app: App, ui: StoreApi<UiState>, view: Revived<AssemblyView>, name: NameId): boolean {
   const mate = view.mates.find((candidate) => candidate.name === name);
   if (mate !== undefined) {
-    openAssemblyPage(app, ui, { kind: 'mate', target: name, draft: mateDraft(mate.spec) });
+    openAssemblyPage(app, ui, matePage(name, mateDraft(mate.spec)));
     return true;
   }
   const pattern = view.patterns.find((candidate) => candidate.name === name);
@@ -605,7 +606,7 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     label: 'command.mate',
     tip: 'tip.mate',
     enabled: inAssembly,
-    run: ({ app, ui }) => openAssemblyPage(app, ui, { kind: 'mate', target: null, draft: newMate() }),
+    run: ({ app, ui }) => openAssemblyPage(app, ui, matePage(null, newMate())),
   }),
   command({
     id: 'suppressMate',

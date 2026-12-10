@@ -11,7 +11,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{
     Alignment, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings, ComponentState,
-    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateKind, MateReference, MateSettings, MateStatus,
+    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference, MateSettings, MateStatus,
     MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown, Side, Source,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
@@ -21,9 +21,9 @@ use pm_protocol::assembly::{
     AlignmentView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView, ComponentMirrorSpec,
     ComponentMirrorView, ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView,
     ComponentSource, ComponentStateView, DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView,
-    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindView,
-    MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView, OccurrenceReferenceView,
-    OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
+    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindCode,
+    MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView,
+    OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
 use pm_protocol::model::ViewKind;
@@ -599,6 +599,16 @@ impl SessionState {
                 .map_err(Refusal::Assembly)?;
                 document.regenerate();
                 Ok(placed(&document, &mut self.names))
+            }
+            AssemblyRequest::MateKinds { a, b } => {
+                let document = self.unedited()?;
+                let a = kernel_mate_reference(a, document, &self.names)?;
+                let b = kernel_mate_reference(b, document, &self.names)?;
+                let kinds = document.mate_kinds(&a, &b).map_err(Refusal::Assembly)?;
+                Ok(ReplyBody::MateKinds {
+                    kinds: kinds.kinds.into_iter().map(mate_code_view).collect(),
+                    first: mate_code_view(kinds.first),
+                })
             }
             AssemblyRequest::Drag {
                 path,
@@ -1203,27 +1213,51 @@ fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
     }
 }
 
-/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+/// The kernel's reference of a side of a mate.
 ///
 /// # Errors
-/// Those of [`occurrence_path`] and [`reference_in`].
-fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) -> Result<MateSettings, Refusal> {
+/// Those of [`occurrence_path`] and [`occurrence_reference`].
+fn kernel_mate_reference(
+    view: &MateReferenceView,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<MateReference, Refusal> {
     let base = |base: &BaseGeometryView| match base {
         BaseGeometryView::Plane { plane } => BaseGeometry::Plane(kernel_plane(*plane)),
         BaseGeometryView::Axis { axis } => BaseGeometry::Axis(kernel_base_axis(*axis)),
         BaseGeometryView::Origin => BaseGeometry::Origin,
     };
-    let side = |view: &MateReferenceView| -> Result<MateReference, Refusal> {
-        Ok(match view {
-            MateReferenceView::Assembly { base: b } => MateReference::Assembly(base(b)),
-            MateReferenceView::Base { path, base: b } => MateReference::Base {
-                path: occurrence_path(path, names)?,
-                base: base(b),
-            },
-            MateReferenceView::On { source } => MateReference::On(occurrence_reference(source, document, names)?),
-        })
-    };
-    let (a, b) = (side(&spec.a)?, side(&spec.b)?);
+    Ok(match view {
+        MateReferenceView::Assembly { base: b } => MateReference::Assembly(base(b)),
+        MateReferenceView::Base { path, base: b } => MateReference::Base {
+            path: occurrence_path(path, names)?,
+            base: base(b),
+        },
+        MateReferenceView::On { source } => MateReference::On(occurrence_reference(source, document, names)?),
+    })
+}
+
+/// The protocol's code of a kind of mate.
+fn mate_code_view(code: MateCode) -> MateKindCode {
+    match code {
+        MateCode::Coincident => MateKindCode::Coincident,
+        MateCode::Concentric => MateKindCode::Concentric,
+        MateCode::Parallel => MateKindCode::Parallel,
+        MateCode::Perpendicular => MateKindCode::Perpendicular,
+        MateCode::Tangent => MateKindCode::Tangent,
+        MateCode::Distance => MateKindCode::Distance,
+        MateCode::Angle => MateKindCode::Angle,
+        MateCode::Lock => MateKindCode::Lock,
+    }
+}
+
+/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+///
+/// # Errors
+/// Those of [`kernel_mate_reference`].
+fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) -> Result<MateSettings, Refusal> {
+    let a = kernel_mate_reference(&spec.a, document, names)?;
+    let b = kernel_mate_reference(&spec.b, document, names)?;
     Ok(MateSettings {
         kind: match spec.kind {
             MateKindView::Coincident => MateKind::Coincident { a, b },

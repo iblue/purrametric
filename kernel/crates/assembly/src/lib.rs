@@ -42,6 +42,8 @@ mod rows;
 mod solve;
 
 #[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
 mod element_tests;
 #[cfg(test)]
 mod place_tests;
@@ -63,7 +65,7 @@ pub use document::{AssemblyDocument, ComponentSettings, Incoming};
 pub use element::{ElementForm, ElementKind, MateElement};
 pub use error::{AssemblyError, Malformed, MateError};
 pub use explode::{Exploded, Shown};
-pub use mate::{Alignment, BaseGeometry, Mate, MateCode, MateKind, MateParameterError, MateReference, Side};
+pub use mate::{Alignment, BaseGeometry, Mate, MateCode, MateKind, MateKinds, MateParameterError, MateReference, Side};
 pub use occurrence::{Member, Occurrence, OccurrencePath, OccurrenceReference, Occurrences, Origin, Resolved};
 pub use place::MateSettings;
 pub use pose::Pose;

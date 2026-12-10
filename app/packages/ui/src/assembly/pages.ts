@@ -11,6 +11,7 @@ import type {
   ComponentPatternSpec,
   ExplodeMotionView,
   InstanceIndex,
+  MateKindCode,
   MateKindView,
   MateReferenceView,
   MateSpec,
@@ -102,6 +103,54 @@ export type StandardMateKind = (typeof STANDARD_MATE_KINDS)[number];
  */
 export function newMate(): MateDraft {
   return { kind: { type: 'coincident' }, a: null, b: null, alignment: null, side: null, limits: null };
+}
+
+/**
+ * The page of a mate with `draft`: the edit of the mate `target`, or a new mate without one. The kernel has not been
+ * asked which kinds its references support.
+ *
+ * # Preconditions
+ * None.
+ */
+export function matePage(target: NameId | null, draft: MateDraft): AssemblyPage & { kind: 'mate' } {
+  return { kind: 'mate', target, draft, offered: null };
+}
+
+/**
+ * The kinds the page of a mate offers: those the kernel answered the draft's pair of references supports, in the
+ * page's order; every kind while a reference is missing or the pair is not answered yet.
+ *
+ * # Preconditions
+ * None.
+ */
+export function offeredMateKinds(page: AssemblyPage & { kind: 'mate' }): readonly StandardMateKind[] {
+  const { offered, draft } = page;
+  return offered === null || offered.a !== draft.a || offered.b !== draft.b
+    ? STANDARD_MATE_KINDS
+    : STANDARD_MATE_KINDS.filter((kind) => offered.kinds.includes(kind));
+}
+
+/**
+ * The page with the kernel's answer for the pair `a`, `b`: the kinds it supports, which the page then offers, and
+ * `first`, the kind a mate of the pair takes first. The kind stays where the pair supports it, else it becomes `first`
+ * (with the choices `withMateKind` resets). The page as it is if it is no longer a mate page with that pair: the answer
+ * is for a pair the user has since replaced.
+ *
+ * # Preconditions
+ * `first` is one of `kinds`.
+ */
+export function withMateKinds(
+  page: AssemblyPage,
+  a: Revived<MateReferenceView>,
+  b: Revived<MateReferenceView>,
+  answer: { readonly kinds: readonly MateKindCode[]; readonly first: MateKindCode },
+): AssemblyPage {
+  if (page.kind !== 'mate' || page.draft.a !== a || page.draft.b !== b) {
+    return page;
+  }
+  const { kinds, first } = answer;
+  const draft = kinds.includes(page.draft.kind.type) ? page.draft : withMateKind(page.draft, first);
+  return { ...page, draft, offered: { a, b, kinds } };
 }
 
 /**

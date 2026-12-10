@@ -151,7 +151,7 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
     const top = occurrence.path.length === 1 && occurrence.origin.type === 'component';
     const mates = top ? view.mates.filter((mate) => mateComponents(mate.spec).includes(member)) : [];
     const expanded = children.length > 0 || mates.length > 0 ? open.has(key) : undefined;
-    const marker = stateMarker(occurrence, t);
+    const marker = stateMarker(occurrence, locale);
     const failure = definition?.failure ?? null;
     const outdated =
       definition?.source != null &&

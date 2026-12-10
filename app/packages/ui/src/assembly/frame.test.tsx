@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { barCommand, commandEnabled, renderShell } from '../components/shell.fixture';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
-import { assemblyAnswer, BRACKET, MATE } from './assembly.fixture';
+import { assemblyAnswer, BRACKET, MATE, MATE_KINDS } from './assembly.fixture';
 import { CSV_LINE_END } from './bom';
 
 afterEach(cleanup);
@@ -115,6 +115,17 @@ describe('the frame on an assembly', () => {
     fireEvent.doubleClick(underComponent);
     const kind = await screen.findByRole('combobox', { name: t('mate.type') });
     expect(kind.textContent).toContain(t('mate.kind.coincident'));
+    // The page asks which kinds the pair supports and offers only those, in its own order.
+    await waitFor(() => expect(sent(rendered, 'mateKinds')).toHaveLength(1));
+    const offered = (['coincident', 'parallel', 'lock', 'distance'] as const).map((code) => t(`mate.kind.${code}`));
+    expect(MATE_KINDS.kinds).toHaveLength(offered.length);
+    await waitFor(() =>
+      expect(
+        within(kind)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(offered),
+    );
     expect(screen.getByText(t('asm.onFace', { component: 'Bracket<2>' }))).toBeTruthy();
     // The page previews the mate it holds; the 3D view shows the poses the kernel found.
     await waitFor(() => expect(sent(rendered, 'previewMate')).toMatchObject([{ mate: MATE }]));

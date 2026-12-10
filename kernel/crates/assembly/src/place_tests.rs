@@ -8,8 +8,8 @@ use pm_features::FeaturesReference;
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Vec3};
 
-use crate::solve_tests::{assert_same_pose, component_state, face, face_on, statuses, two_blocks, vertex};
-use crate::tests::{along_x, block, canonical, insert};
+use crate::solve_tests::{assert_same_pose, component_state, face, face_on, round_face, statuses, two_blocks, vertex};
+use crate::tests::{along_x, block, canonical, insert, round};
 use crate::*;
 
 /// The settings of a mate of `kind` with nothing chosen.
@@ -397,4 +397,57 @@ fn a_restored_assembly_refuses_a_mate_that_breaks_its_invariant() {
         b: MateReference::Assembly(BaseGeometry::Plane(pm_features::BasePlane::Front)),
     };
     assert_eq!(restored(vec![high]), Err(Malformed::Counters));
+}
+
+#[test]
+fn a_pair_of_references_supports_the_kinds_its_case_tables_have_equations_for() {
+    use MateCode::{Angle, Coincident, Concentric, Distance, Lock, Parallel, Perpendicular, Tangent};
+    let (mut document, a, b) = two_blocks(Pose::translation(Vec3::new(30.0, 0.0, 5.0)));
+    let rod = insert(&mut document, round(4.0, 10.0), "Rod", Pose::IDENTITY);
+    // Of another height: the canonical form of a test part tells parts apart by their features, not their sketches.
+    let pin = insert(&mut document, round(5.0, 12.0), "Pin", Pose::IDENTITY);
+    document.regenerate();
+    // Two planar faces: everything with a direction and a distance; no centres, no touch of round faces.
+    let planes = document
+        .mate_kinds(&face(&document, &b, -Vec3::Z), &face(&document, &a, Vec3::Z))
+        .expect("resolved");
+    assert_eq!(
+        planes.kinds,
+        [Coincident, Parallel, Perpendicular, Distance, Angle, Lock]
+    );
+    assert_eq!(planes.first, Coincident);
+    // Two cylinders of different radii: not onto each other, but on one axis or touching.
+    let (rod_face, pin_face) = (round_face(&document, &rod), round_face(&document, &pin));
+    let rods = document.mate_kinds(&rod_face, &pin_face).expect("resolved");
+    assert!(!rods.kinds.contains(&Coincident), "{rods:?}");
+    assert!(rods.kinds.contains(&Tangent) && rods.kinds.contains(&Lock), "{rods:?}");
+    assert_eq!(rods.first, Concentric);
+    // Each kind offered is one a mate can be added with.
+    for code in &rods.kinds {
+        let mut added = document.clone();
+        let kind = code.kind(rod_face.clone(), pin_face.clone());
+        added.add_mate(settings(kind)).expect("a kind the pair supports");
+    }
+    // One occurrence on both sides: no kind; the error names the mate the pair would be added as.
+    let same = document.mate_kinds(&face(&document, &a, Vec3::Z), &face(&document, &a, -Vec3::Z));
+    let next = document.root_assembly().next_name(pm_naming::Token::Mate);
+    match same {
+        Err(AssemblyError::Mate(error)) => {
+            assert!(
+                matches!(*error, MateError::SameOccurrence { ref mate } if *mate == next),
+                "{error:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // A reference in a suppressed occurrence has no element: every kind, as adding takes any.
+    let suppressed = ComponentSettings {
+        suppressed: Some(true),
+        ..ComponentSettings::default()
+    };
+    document.set_component(&rod, suppressed).expect("a component");
+    document.regenerate();
+    let unknown = document.mate_kinds(&rod_face, &pin_face).expect("resolved");
+    assert_eq!(unknown.kinds, MateCode::ALL);
+    assert_eq!(unknown.first, Coincident);
 }

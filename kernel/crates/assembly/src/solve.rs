@@ -89,9 +89,9 @@ pub struct SolveRequest<'a> {
 /// The state of a mate after a solve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MateStatus {
-    /// Every row holds and none depends on the others.
+    /// Every row holds, and the other mates do not make it superfluous.
     Holds,
-    /// Every row holds, and some depend on other mates' rows.
+    /// Every row holds, and the other mates make it superfluous: without its rows the rank of the equations is the same.
     Redundant,
     /// Its rows carry a residual no motion of its block removes.
     Conflict,

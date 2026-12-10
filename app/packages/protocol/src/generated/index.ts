@@ -149,6 +149,7 @@ export * from './LookAxis';
 export * from './LookChange';
 export * from './LookView';
 export * from './MassPropertiesView';
+export * from './MateKindCode';
 export * from './MateKindView';
 export * from './MateReferenceView';
 export * from './MateSpec';

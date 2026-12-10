@@ -251,9 +251,20 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
   if (request.type === 'drag' || request.type === 'previewMate') {
     return { kind: 'ok', body: { type: 'placed', occurrences: [...MOVED], mates: [] } };
   }
+  if (request.type === 'mateKinds') {
+    return JSON.stringify(request.a) === JSON.stringify(request.b)
+      ? { kind: 'failed', error: { type: 'refused', error: SAME_OCCURRENCE } }
+      : { kind: 'ok', body: { type: 'mateKinds', kinds: ['coincident', 'lock'], first: 'coincident' } };
+  }
   const meshes = [{ definition: 1, view: view([40], true) }];
   return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes } };
 }
+
+/** The refusal of a mate between two references on one component. */
+const SAME_OCCURRENCE = { code: 'Mate.SameOccurrence', objects: [], numbers: [], position: null };
+
+/** A reference on the face 1 of the occurrence at `path`. */
+const faceOn = (path: number[]) => ({ type: 'on', source: { path, reference: 1 } }) as const;
 
 /** A kernel that answers a part's requests with an empty part and an assembly's with `shown`. */
 function kernel(shown: { assembly: AssemblyView }) {
@@ -350,6 +361,21 @@ describe('an assembly in the store', () => {
     expect(documentReady({ ...state, part: null, assembly: null })).toBe(false);
   });
 
+  it('asks which kinds a pair of references supports, and leaves a refusal to the caller', async () => {
+    const { app } = await started();
+    await app.actions.newAssembly('Frame');
+    const before = app.store.getState();
+    expect(await app.actions.mateKinds(faceOn([5]), faceOn([6]))).toEqual({
+      type: 'mateKinds',
+      kinds: ['coincident', 'lock'],
+      first: 'coincident',
+    });
+    expect(await app.actions.mateKinds(faceOn([5]), faceOn([5]))).toBeNull();
+    // Nothing changes, and the refusal is not told.
+    const after = app.store.getState();
+    expect([after.assembly, after.mode, after.notices]).toEqual([before.assembly, before.mode, before.notices]);
+  });
+
   it('saves the assembly as an assembly, counts it, and gives way to a part that replaces it', async () => {
     const { app, transport } = await started();
     await app.actions.newAssembly('Frame');
@@ -391,7 +417,7 @@ describe('an assembly in the store', () => {
     const preview: Revived<AssemblyRequest> = { type: 'previewMate', mate: null, spec };
     expect(await app.actions.placeRequest(preview, 'previewMate')).toBe(true);
     expect(app.store.getState().assembly?.placed).toBeNull();
-    app.actions.setAssemblyPage({ kind: 'mate', target: null, draft: spec });
+    app.actions.setAssemblyPage({ kind: 'mate', target: null, draft: spec, offered: null });
     await app.actions.placeRequest(preview, 'previewMate');
     expect(app.store.getState().assembly?.placed).toEqual({ occurrences: MOVED, mates: [] });
     app.actions.closeAssemblyPage();
