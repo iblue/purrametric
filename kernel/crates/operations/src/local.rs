@@ -12,7 +12,8 @@
 //! 3. **The offset of the solid** without them, the faces under their images.
 //! 4. **Built again** ([`crate::blend::blend_again`]): the edge of a blend in the result is the set of edges between
 //!    the faces that carry the names of its two supports, which every face keeps under the operation; each blend is
-//!    built there with its cross section and its name, the larger first.
+//!    built there with its cross section and its name, the larger first, with the corners and ends the blend makes:
+//!    a corner face or an end face in the place of one taken out keeps its name ([`joint_names`]).
 //!
 //! | Situation | Result |
 //! |---|---|
@@ -27,16 +28,18 @@
 //! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres or end
 //! at faces that cap them, or that are rings: of a constant cross section, or with a course along an open run, whose
 //! faces are one band from end to end of the run and are built again by the control places of the course at the same
-//! shares of the length of the run in the result. Every other blend in T is in the way: a course on a closed run, a
-//! run whose supports change, a corner face, an end face, a band whose sides its face does not record. A round of a
-//! chord width is built again with its width, its ball solved anew on its new edge.
+//! shares of the length of the run in the result. With them go the corner faces where they meet and the end faces
+//! that close them: the bands a corner face joins end at the point of their supports, and those of an end face at the
+//! vertex where its chain ended. Every other blend in T is in the way: a course on a closed run, a run whose supports
+//! change, a band whose sides its face does not record, an end of bands with fewer than three supports and no edge
+//! that arrives. A round of a chord width is built again with its width, its ball solved anew on its new edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_naming::Name;
-use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, VertexId, World};
 
-use crate::blend::{BlendError, Spine, blend_again, unblend};
+use crate::blend::{BlendError, Joint, JointNames, Spine, blend_again, unblend};
 use crate::skin::{FaceImage, SkinCell};
 use crate::solid_offset::{self, SolidOffsetError};
 
@@ -56,9 +59,9 @@ pub enum LocalOperationError {
 /// Why a blend that a local operation takes out is not built again. Each names the blend faces of the solid given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RebuildError {
-    /// The blend cannot be taken out at this stage (a course on a closed run, a corner or an end face, a band whose
-    /// sides its face does not record), its sharp edge cannot be brought back, or its supports share another edge
-    /// besides it: the operation is refused rather than built against the old blend surface.
+    /// The blend cannot be taken out at this stage (a course on a closed run, a band whose sides its face does not
+    /// record), its sharp edge or the sharp vertex at an end cannot be brought back, or its supports share another
+    /// edge besides it: the operation is refused rather than built against the old blend surface.
     InTheWay(FaceId),
     /// The faces with the names of the two supports of the blend share no edge in the result: the change has parted
     /// them.
@@ -156,7 +159,8 @@ pub(crate) fn local_operation(
         rebuilt.entry(result).or_default().push(spine);
     }
     for (&result, spines) in &rebuilt {
-        blend_again(&mut work, result, spines).map_err(|error| {
+        let joints = joint_names(&work, spines, &unblended.joints, |old| name(SkinCell::Face(old)));
+        blend_again(&mut work, result, spines, &joints).map_err(|error| {
             LocalOperationError::Rebuild(RebuildError::Fails(
                 spines.iter().map(|s| s.round).collect(),
                 Box::new(error),
@@ -221,8 +225,9 @@ fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
 }
 
 /// Whether this stage takes the blend face `face` out: a band whose every course is constant or a part of the course of
-/// a run, as the blend records it ([`pm_geometry::Law::of_run`]). Whether it is a band between two supports, as its
-/// face records them, and the faces of its run one band, is found by taking it out.
+/// a run, as the blend records it ([`pm_geometry::Law::of_run`]), or a corner face or an end face, which goes with the
+/// bands it joins. Whether it is a band between two supports, as its face records them, the faces of its run one band,
+/// and whether the ends of the bands a corner or end face joins have a sharp vertex, is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
         Some(BlendKind::Section(section)) => section
@@ -230,8 +235,62 @@ fn can_be_taken_out(face: FaceRef<'_>) -> bool {
             .into_iter()
             .flatten()
             .all(|law| law.is_constant() || law.of_run().is_some()),
-        Some(BlendKind::Corner | BlendKind::End) | None => false,
+        Some(BlendKind::Corner | BlendKind::End) => true,
+        None => false,
     }
+}
+
+/// The names of the corner faces and end faces taken out (`joints`) at their places in the result, where the blends
+/// `spines` are built again ([`JointNames`]): a corner face at the one vertex the edges of all its blends share, an end
+/// face at the vertex at the same end of the run of its blend, the start or the end of the path the lanes of the
+/// support on its left take ([`Spine::in_run_order`]). Each name is the one the operation gives that face (`name`). A
+/// face whose blends are not all among `spines`, or whose place is no one vertex, has none: the blend names what it
+/// makes there after its blend.
+///
+/// # Cost
+/// Per corner face the vertices of the edges of its spines; per end face the order of the edges of its spine.
+fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(&Name) -> Name) -> JointNames {
+    let mut names = JointNames::default();
+    for joint in joints {
+        let Some(old) = &joint.name else { continue };
+        let found: Option<Vec<&Spine>> = joint
+            .ends
+            .iter()
+            .map(|&(round, _)| spines.iter().find(|s| s.round == round))
+            .collect();
+        let Some(found) = found else { continue };
+        if joint.corner {
+            let vertices = |spine: &Spine| -> BTreeSet<VertexId> {
+                spine
+                    .edges
+                    .iter()
+                    .flat_map(|&e| world.edge(e).vertices().map(|v| v.id()))
+                    .collect()
+            };
+            let mut common = vertices(found[0]);
+            for spine in &found[1..] {
+                common = common.intersection(&vertices(spine)).copied().collect();
+            }
+            if let [vertex] = common.into_iter().collect::<Vec<_>>()[..] {
+                names.corners.insert(vertex, name(old));
+            }
+            continue;
+        }
+        for (spine, &(round, end)) in found.iter().zip(&joint.ends) {
+            let Some(order) = spine.in_run_order(world) else {
+                continue;
+            };
+            let lane = |e: EdgeId| world.edge(e).lane_in(spine.supports[0]);
+            let vertex = match end {
+                0 => lane(order[0]).and_then(|l| l.start_vertex()),
+                _ => lane(order[order.len() - 1]).and_then(|l| l.end_vertex()),
+            };
+            if let Some(vertex) = vertex {
+                names.ends.insert((vertex.id(), round), name(old));
+            }
+        }
+    }
+    names
 }
 
 /// The edges of `body` between a face named `names[0]` and one named `names[1]`, ascending.
@@ -262,12 +321,13 @@ pub(crate) mod tests {
 
     use pm_analysis::prelude::*;
     use pm_face_algorithms::prelude::*;
-    use pm_geometry::{BlendSection, Law};
+    use pm_geometry::{BlendSection, Curve, CurveEval, Law};
     use pm_naming::Token;
-    use pm_numerics::Vec3;
+    use pm_numerics::{Vec3, cos, sin};
     use pm_oriented_geometry::prelude::*;
 
     use super::*;
+    use crate::blend_tests::{D_HALF_ANGLE, D_RADIUS, d_prism, spandrel, spandrel_centroid};
     use crate::boolean_tests::{block, column, name_all};
     use crate::prelude::*;
     use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, SectionCourses};
@@ -851,8 +911,193 @@ pub(crate) mod tests {
                 }
             })
             .collect();
-        blend_again(&mut work, sharp[0], &spines).expect("the round of 6");
+        blend_again(&mut work, sharp[0], &spines, &JointNames::default()).expect("the round of 6");
         let general = work.body(sharp[0]).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - general).abs() < 1e-6, "{volume} against {general}");
+    }
+
+    /// The block 40 × 40 × 20 with the three edges at its corner (40, 40, 20) rounded by 5, which meet in a corner
+    /// face; with that face.
+    fn cornered_block(world: &mut World) -> (BodyId, FaceId) {
+        let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let corner = Vec3::new(40.0, 40.0, 20.0);
+        let edges = [
+            Vec3::new(0.0, 40.0, 20.0),
+            Vec3::new(40.0, 0.0, 20.0),
+            Vec3::new(40.0, 40.0, 0.0),
+        ]
+        .map(|other| edge(world, body, corner, other));
+        blended(world, body, &edges, BlendSection::circular(Law::Constant(5.0)));
+        let face = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend() == Some(&BlendKind::Corner))
+            .expect("the corner face")
+            .id();
+        (body, face)
+    }
+
+    #[test]
+    fn rounds_that_meet_in_a_corner_face_are_built_again_with_it_at_the_point_of_their_supports() {
+        // The side y = 40 of the block with the rounded corner moved out by 1: the three rounds and the corner face
+        // are taken out, the sharp corner comes back at the point of the top and the two sides, (40, 41, 20), and
+        // the blend makes the corner again, under its name. The same as the sharp block with the side moved and then
+        // rounded at the same three edges.
+        let mut world = World::new();
+        let (body, corner) = cornered_block(&mut world);
+        let faces = world.body(body).faces().count();
+        let side = facing(&world, body, Vec3::Y);
+        let result = moved(&mut world, body, &[side], 1.0).expect("the corner is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let made = world.body(result[0]);
+        assert_eq!(
+            made.faces().count(),
+            faces,
+            "the rounds and the corner again, no step face"
+        );
+        let again = made
+            .faces()
+            .find(|f| f.name() == world.face(corner).name())
+            .expect("the corner, by its name");
+        assert_eq!(again.blend(), Some(&BlendKind::Corner));
+
+        let mut general = World::new();
+        let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
+        let at = Vec3::new(40.0, 41.0, 20.0);
+        let edges = [
+            Vec3::new(0.0, 41.0, 20.0),
+            Vec3::new(40.0, 0.0, 20.0),
+            Vec3::new(40.0, 41.0, 0.0),
+        ]
+        .map(|other| edge(&general, sharp, at, other));
+        blended(&mut general, sharp, &edges, BlendSection::circular(Law::Constant(5.0)));
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+    }
+
+    /// The volume of the block `a` × `b` × `c` with every edge rounded by `r`: the box of the centres of the balls
+    /// grown by r, its slabs on the faces, quarter cylinders along the edges and eighth balls at the corners.
+    fn rounded_box(a: f64, b: f64, c: f64, r: f64) -> f64 {
+        let [x, y, z] = [a, b, c].map(|l| l - 2.0 * r);
+        x * y * z + 2.0 * r * (x * y + y * z + z * x) + PI * r * r * (x + y + z) + 4.0 / 3.0 * PI * r * r * r
+    }
+
+    #[test]
+    fn a_block_rounded_on_every_edge_follows_its_moved_top_with_every_corner() {
+        // The block 40 × 40 × 20 with all twelve edges rounded by 2, its top moved out by 3: the four top rounds are
+        // taken out (rule 1), and over the corners every round and corner face (rule 3). The block 40 × 40 × 23
+        // rounded on every edge, with 26 faces as before and every corner by its name.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+        blended(&mut world, body, &edges, BlendSection::circular(Law::Constant(2.0)));
+        let corners: Vec<Name> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend() == Some(&BlendKind::Corner))
+            .map(|f| f.name().clone())
+            .collect();
+        assert_eq!((world.body(body).faces().count(), corners.len()), (26, 8));
+        let top = facing(&world, body, Vec3::Z);
+        let result = moved(&mut world, body, &[top], 3.0).expect("every round and corner is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let expected = rounded_box(40.0, 40.0, 23.0, 2.0);
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+        let made = world.body(result[0]);
+        assert_eq!(made.faces().count(), 26);
+        for name in &corners {
+            let again = made.faces().find(|f| f.name() == name).expect("a corner, by its name");
+            assert_eq!(again.blend(), Some(&BlendKind::Corner));
+        }
+    }
+
+    #[test]
+    fn three_chamfers_that_meet_in_a_flat_corner_are_built_again_with_it() {
+        // The three edges at the corner (40, 40, 20) of the block 40 × 40 × 20 chamfered by 2 × 2, which meet in the
+        // flat corner, the triangle of the three points 2 from the corner on its edges. The top moved out by 3: the
+        // block 40 × 40 × 23 less the three prisms of the chamfers and the corner, as the block of that height
+        // chamfered at the same three edges.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let at = Vec3::new(40.0, 40.0, 20.0);
+        let edges = [
+            Vec3::new(0.0, 40.0, 20.0),
+            Vec3::new(40.0, 0.0, 20.0),
+            Vec3::new(40.0, 40.0, 0.0),
+        ]
+        .map(|other| edge(&world, body, at, other));
+        let section = || BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
+        blended(&mut world, body, &edges, section());
+        let corner = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend() == Some(&BlendKind::Corner))
+            .expect("the flat corner")
+            .id();
+        let top = facing(&world, body, Vec3::Z);
+        let result = moved(&mut world, body, &[top], 3.0).expect("the chamfers and the corner are built again");
+        let volume = volume_of_one(&mut world, &result);
+        let again = world
+            .body(result[0])
+            .faces()
+            .find(|f| f.name() == world.face(corner).name())
+            .expect("the corner, by its name");
+        assert_eq!(again.blend(), Some(&BlendKind::Corner));
+
+        let mut general = World::new();
+        let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 23.0));
+        let at = Vec3::new(40.0, 40.0, 23.0);
+        let edges = [
+            Vec3::new(0.0, 40.0, 23.0),
+            Vec3::new(40.0, 0.0, 23.0),
+            Vec3::new(40.0, 40.0, 0.0),
+        ]
+        .map(|other| edge(&general, sharp, at, other));
+        blended(&mut general, sharp, &edges, section());
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+    }
+
+    #[test]
+    fn a_round_with_end_faces_follows_its_moved_top_and_ends_again_with_them() {
+        // The top edge of the arc of the D-shaped prism rounded by 1: its contact curve on the top turns away from the
+        // lines of the D, and the round ends at its cross sections through the vertical edges at the corners, each
+        // closed by an end face. The top moved out by 1: the round and its end faces are taken out, the sharp edge
+        // comes back up to the vertices at the corners, which stay, and the round is built again with its end faces
+        // under their names. The D of height 11 less the spandrel turned by 2π/3 about the axis at the radius of its
+        // centroid (Pappus).
+        let mut world = World::new();
+        let body = d_prism(&mut world);
+        let arc = world
+            .body(body)
+            .edges()
+            .find(|e| matches!(e.curve(), Curve::Circle(_)) && (e.curve().eval(e.t0()).z - 10.0).abs() < 1e-9)
+            .map(|e| e.id())
+            .expect("the top edge of the arc");
+        blended(&mut world, body, &[arc], BlendSection::circular(Law::Constant(1.0)));
+        let ends: Vec<Name> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend() == Some(&BlendKind::End))
+            .map(|f| f.name().clone())
+            .collect();
+        assert_eq!(ends.len(), 2);
+        let top = facing(&world, body, Vec3::Z);
+        let result = moved(&mut world, body, &[top], 1.0).expect("the round and its end faces are built again");
+        let volume = volume_of_one(&mut world, &result);
+        let (s, c) = (sin(D_HALF_ANGLE) * D_RADIUS, cos(D_HALF_ANGLE) * D_RADIUS);
+        let area = 2.0 * s * (c + D_RADIUS) + (D_HALF_ANGLE - sin(2.0 * D_HALF_ANGLE) / 2.0) * D_RADIUS * D_RADIUS;
+        let removed = spandrel(1.0) * (D_RADIUS - 1.0 + spandrel_centroid(1.0)) * 2.0 * D_HALF_ANGLE;
+        let expected = area * 11.0 - removed;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+        let made = world.body(result[0]);
+        assert_eq!(made.faces().count(), 9);
+        for name in &ends {
+            let again = made
+                .faces()
+                .find(|f| f.name() == name)
+                .expect("an end face, by its name");
+            assert_eq!(again.blend(), Some(&BlendKind::End));
+        }
     }
 }

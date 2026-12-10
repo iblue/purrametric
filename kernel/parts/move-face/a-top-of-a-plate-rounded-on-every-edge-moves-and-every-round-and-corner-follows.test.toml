@@ -1,0 +1,18 @@
+description = "The plate of 110 by 210 by 10 with all twelve edges rounded by 2, its top moved 3 out of the material: every round and every corner face is taken out (rule 3 closes over the corners), the top moves on the sharp plate, and all are built again: the plate of 13 rounded on every edge."
+
+# Checked by hand as the Minkowski sum of the box of the centres, 106 × 206 × 9, and a ball of r = 2: volume
+# 106·206·9 + 2·r·(106·206 + 206·9 + 9·106) + π·r²·(106 + 206 + 9) + (4/3)·π·r³ = 196524 + 98576 + 1284·π + 32·π/3 =
+# 299167.315291; area 2·(106·206 + 206·9 + 9·106) + 2·π·r·(106 + 206 + 9) + 4·π·r² = 49288 + 1300·π = 53372.070450.
+# The centroid lies in the middle, at half the height 13. 26 faces (6 planes, 12 rounds, 8 corners), 48 edges (two
+# contact edges per round, three cross curves per corner), 24 vertices (three per corner).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 48
+vertices = 24
+genus = 0
+volume = 299167.315291138
+area = 53372.07044980998
+centroid = [0.0, 0.0, 6.5]

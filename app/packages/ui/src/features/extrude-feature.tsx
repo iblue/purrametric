@@ -56,6 +56,8 @@ import {
   selectedProfile,
   tabResultKind,
   withResultKind,
+  resultNumbers,
+  ThinSection,
 } from './tool-body';
 
 type ExtrudeSpec = SpecOf<'extrude'>;
@@ -364,10 +366,16 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'upToOffset':
     case 'modifiedPlace':
     case 'thickness':
+    case 'secondThickness':
     case 'strength':
     case 'vector':
     case 'factor':
     case 'share':
+    case 'degree':
+    case 'controlPoints':
+    case 'tolerance':
+    case 'moveOffset':
+    case 'moveWeight':
       return null;
   }
 }
@@ -436,8 +444,12 @@ function onFacesAfterPick(field: SelectionField<'extrude'>): SelectionField<'ext
   };
 }
 
-/** The fields of the profile of solids and of sheets (see `onFacesAfterPick`). */
-const PROFILE_FIELDS = { solid: onFacesAfterPick(PROFILE.solid), surface: onFacesAfterPick(PROFILE.surface) };
+/** The fields of the profile of solids, of walls and of sheets (see `onFacesAfterPick`). */
+const PROFILE_FIELDS = {
+  solid: onFacesAfterPick(PROFILE.solid),
+  thin: onFacesAfterPick(PROFILE.thin),
+  surface: onFacesAfterPick(PROFILE.surface),
+};
 
 const SCOPE: SelectionField<'extrude'> = scopeField<ExtrudeSpec>();
 
@@ -824,7 +836,7 @@ function StartSection({ spec, change }: Omit<FeaturePageProps<'extrude'>, 'failu
   );
 }
 
-function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
+function ExtrudePage({ spec, awaiting, failure, change }: FeaturePageProps<'extrude'>) {
   const { app, ui } = useUiContext();
   const { extent } = spec;
   const kind = extentKind(extent, awaiting);
@@ -888,7 +900,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
         {kind === 'twoSides' && (
           <>
             <EndEditor {...props} slot="first" choosable leading={atLength ? direction : undefined} />
-            {spec.result.type === 'solid' && (
+            {spec.result.type !== 'surface' && (
               <DraftEditor
                 label="extrude.draft"
                 number={DRAFT}
@@ -897,7 +909,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
               />
             )}
             <EndEditor {...props} slot="second" choosable />
-            {spec.result.type === 'solid' && (
+            {spec.result.type !== 'surface' && (
               <DraftEditor
                 label="extrude.secondDraft"
                 number={SECOND_DRAFT}
@@ -907,7 +919,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
             )}
           </>
         )}
-        {kind !== 'twoSides' && spec.result.type === 'solid' && (
+        {kind !== 'twoSides' && spec.result.type !== 'surface' && (
           <DraftEditor
             label="extrude.draft"
             number={DRAFT}
@@ -916,6 +928,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           />
         )}
       </Section>
+      <ThinSection {...props} failure={failure} />
       <DirectionSection {...props} />
       <OperationSection {...props} scope={SCOPE} />
     </>
@@ -942,7 +955,8 @@ function endNumbers(end: End, blind: 'extent' | 'first' | 'second', side: OfTwo)
 
 /**
  * The numbers of an extrusion: of each end its length if it is blind, its offset if it goes up to something, none
- * through all; the distance of an offset start; the angle of each draft.
+ * through all; the distance of an offset start; the angle of each draft; the thicknesses of a wall (see
+ * `resultNumbers`).
  */
 function extrudeNumbers(spec: ExtrudeSpec): readonly Revived<FeatureParameter>[] {
   const { extent } = spec;
@@ -957,6 +971,7 @@ function extrudeNumbers(spec: ExtrudeSpec): readonly Revived<FeatureParameter>[]
     ...(spec.start.type === 'offset' ? [{ type: 'startOffset' } as const] : []),
     ...(spec.draft === null ? [] : [{ type: 'draft' } as const]),
     ...(spec.secondDraft === null ? [] : [{ type: 'secondDraft' } as const]),
+    ...resultNumbers(spec.result),
   ];
 }
 

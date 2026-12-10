@@ -76,6 +76,15 @@ pub enum SketchError {
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
     NotOffsettable(Name),
+    /// `walls`: the offset of the piece of the entity to one side of its contour has no length or is no curve: the
+    /// distance reaches a centre of its curvature on that side, or its joints with its neighbours meet or pass each
+    /// other (the piece is shorter than they cut it back). The entity.
+    WallTooThick(Name),
+    /// `walls`: the offsets of the two entities that meet at a corner of a contour, continued, do not cross, or cross
+    /// twice at the same distance from the corner. The entities, sorted.
+    WallCornerOpen(Vec<Name>),
+    /// `walls`: the contour runs back the way it came at the corner of the two entities. The entities, sorted.
+    WallReverses(Vec<Name>),
     /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays, a plane
     /// of the frame of a spatial sketch, or remove or change the boundary of a Surface Sketch, which it has with itself
     /// as its origin.

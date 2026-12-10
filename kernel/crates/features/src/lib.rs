@@ -40,6 +40,7 @@ mod derive;
 mod draft;
 mod drivers;
 mod edge_piece;
+mod edit_curve;
 mod error;
 mod extend_surface;
 mod extrude;
@@ -89,12 +90,13 @@ pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
-pub use curves::{ChainFailure, CurveEntry, CurveFailure, PieceOnFace, curve_piece_names};
+pub use curves::{ChainFailure, CurveEntry, CurveFailure, CurveFit, PieceOnFace, curve_piece_names};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
 pub use draft::DraftFeature;
 pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
+pub use edit_curve::{ControlMove, EditCurveFeature, EditCurveReport, MoveFrame, MoveTarget};
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -147,7 +149,7 @@ pub use surface_regions::{SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
-pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
+pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ThinWall, ToolOperation};
 pub use transform::{Motion, TransformFeature};
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
 
@@ -242,6 +244,8 @@ mod surface_tests;
 mod tests;
 #[cfg(test)]
 mod thicken_tests;
+#[cfg(test)]
+mod thin_tests;
 #[cfg(test)]
 mod tool_tests;
 #[cfg(test)]

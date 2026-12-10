@@ -82,6 +82,7 @@ mod sources;
 mod spline_edit;
 mod system;
 mod text;
+mod wall;
 
 #[cfg(test)]
 mod test_support;
@@ -94,6 +95,8 @@ mod pieces_tests;
 
 #[cfg(test)]
 mod regions_tests;
+#[cfg(test)]
+mod wall_tests;
 
 #[cfg(test)]
 mod continuity_tests;
@@ -154,6 +157,7 @@ pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, sn
 pub use solve::DragPull;
 pub use sources::PointOnSource;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
+pub use wall::ContourSide;
 
 use pm_numerics::{ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, classify};
 

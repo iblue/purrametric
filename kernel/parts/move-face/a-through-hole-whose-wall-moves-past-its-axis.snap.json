@@ -83,9 +83,9 @@
       "counters": {
         "CurveEvaluations": 20,
         "NewtonSolves": 10,
-        "NewtonSteps": 30,
-        "NotConverged": 6,
-        "SurfaceEvaluations": 726
+        "NewtonSteps": 10,
+        "Projections": 10,
+        "SurfaceEvaluations": 86
       }
     }
   ]

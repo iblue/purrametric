@@ -1,20 +1,30 @@
 // The Project Curve feature: curves of sketches or construction curves projected along the normal of a plane onto
-// Faces, a construction curve on the Faces. Its page (the source, the plane and the sense of the direction, the Faces,
-// and what the kernel reports of the curve) and its command; hiding and showing it are the commands of every curve
-// feature.
-import type { CurvePreviewView, NameId, ProjectionSense, Revived } from '@purrametric/protocol';
-import { type AppState, shownAnswer } from '@purrametric/store';
+// Faces, a construction curve on the Faces, exact or rebuilt as B-splines of a degree within a tolerance. Its page
+// (the source, the plane and the sense of the direction, the Faces, the rebuild, and what the kernel reports of the
+// curve), its numbers (the degree and the tolerance of the rebuild) and its command; hiding and showing it are the
+// commands of every curve feature.
+import type { FeatureParameter, NameId, ProjectionRebuild, ProjectionSense, Revived } from '@purrametric/protocol';
 
 import { command, inModel } from '../commands/command';
-import { useAppState, useTranslate, useUi } from '../context';
-import { formatNumber } from '../i18n/i18n';
-import { CheckField, ChoiceField, type ChoiceOption, DirectionToggle, Section, SelectionBox, ValueRow } from './fields';
+import { useTranslate } from '../context';
+import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
+import { CurveReportRows } from './curve-report';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  DirectionToggle,
+  MeasureField,
+  Section,
+  SelectionBox,
+  ValueRow,
+  WholeNumberField,
+} from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
   nameListField,
-  noNumbers,
   ON_BOTH_TABS,
   openPage,
   type PickedObject,
@@ -24,6 +34,25 @@ import {
 import { optionalPlaneChoiceField } from './plane-choice';
 
 type ProjectCurveSpec = SpecOf<'projectCurve'>;
+
+/** The lowest degree of a rebuilt curve, as the kernel takes it: 2, a quadratic, the lowest degree that bends. */
+export const MIN_REBUILD_DEGREE = 2;
+
+/** The degree of a projection when the page turns its rebuild on: 3, that of the earlier application. */
+export const DEFAULT_PROJECTION_DEGREE = 3;
+
+/**
+ * The tolerance of a projection when the page turns its rebuild on, in millimetres: 0.001, that of the earlier
+ * application, ten times the linear resolution of the kernel.
+ */
+export const DEFAULT_PROJECTION_TOLERANCE = 0.001;
+
+/** The rebuild a projection gets when the page turns it on. */
+const NEW_REBUILD: ProjectionRebuild = { degree: DEFAULT_PROJECTION_DEGREE, tolerance: DEFAULT_PROJECTION_TOLERANCE };
+
+/** The codes of the errors of the degree and of the tolerance of a rebuild. */
+export const DEGREE_FAILURE = 'Curve.DegreeOutOfRange';
+export const TOLERANCE_FAILURE = 'Curve.ToleranceBelowResolution';
 
 /** The senses of a projection, as the page offers them. */
 const SENSES: readonly ChoiceOption<ProjectionSense>[] = [
@@ -80,7 +109,17 @@ export function projectCurveComplete({ source, faces }: ProjectCurveSpec): boole
  */
 export function newProjectCurve(on: PickedObject | null = null): ProjectCurveSpec {
   const source = on !== null && (on.kind === 'sketchCurve' || on.kind === 'curve') ? [on.name] : [];
-  return { type: 'projectCurve', source, along: null, faces: NO_FACES, sense: 'both' };
+  return { type: 'projectCurve', source, along: null, faces: NO_FACES, sense: 'both', rebuild: null };
+}
+
+/**
+ * The numbers of a projection: the degree and the tolerance of its rebuild, none for an exact curve.
+ *
+ * # Preconditions
+ * None.
+ */
+export function projectCurveNumbers(spec: ProjectCurveSpec): readonly Revived<FeatureParameter>[] {
+  return spec.rebuild === null ? [] : [{ type: 'degree' }, { type: 'tolerance' }];
 }
 
 /**
@@ -100,40 +139,50 @@ export function flippedSense(spec: ProjectCurveSpec): ProjectCurveSpec {
   }
 }
 
-/**
- * What the kernel reported of the curve with the preview shown (or the one still in view while the next is pending);
- * none without a page, a preview or a curve feature.
- *
- * # Preconditions
- * None.
- */
-export function curveReportOf(state: Pick<AppState, 'mode'>): Revived<CurvePreviewView> | null {
-  const { mode } = state;
-  const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
-  return answer?.status === 'shown' ? answer.curve : null;
+/** Properties of the section of the rebuild. */
+interface RebuildRowsProps {
+  readonly spec: ProjectCurveSpec;
+  readonly failure: string | null;
+  readonly change: (spec: ProjectCurveSpec) => void;
 }
 
-/** The rows of what the kernel reports of the curve: its pieces, corners and length, and whether it closes. */
-function CurveReportRows() {
-  const t = useTranslate();
-  const locale = useUi((state) => state.locale);
-  const report = useAppState(curveReportOf);
-  if (report === null || report.pieces === 0) {
-    return null;
-  }
+/** The section of the rebuild: whether the curve is rebuilt, and its degree and tolerance while it is. */
+function RebuildRows({ spec, failure, change }: RebuildRowsProps) {
+  const { rebuild } = spec;
+  const changeRebuild = (next: ProjectionRebuild | null) => change({ ...spec, rebuild: next });
   return (
-    <Section title="curve.resultSection" icon="projectCurve">
-      <ValueRow label="curve.pieces" value={formatNumber(locale, report.pieces)} />
-      <ValueRow label="curve.corners" value={formatNumber(locale, report.corners)} />
-      {report.length !== null && (
-        <ValueRow label="curve.length" value={t('curve.lengthValue', { n0: formatNumber(locale, report.length) })} />
+    <Section title="projectCurve.rebuildSection" icon="projectCurve">
+      <CheckField
+        label="projectCurve.rebuild"
+        checked={rebuild !== null}
+        change={(on) => changeRebuild(on ? NEW_REBUILD : null)}
+      />
+      {rebuild !== null && (
+        <>
+          <WholeNumberField
+            label="curve.degree"
+            number={{ type: 'degree' }}
+            value={rebuild.degree}
+            min={MIN_REBUILD_DEGREE}
+            max={MAX_SPLINE_DEGREE}
+            change={(degree) => changeRebuild({ ...rebuild, degree })}
+            invalid={failure === DEGREE_FAILURE}
+          />
+          <MeasureField
+            label="curve.tolerance"
+            number={{ type: 'tolerance' }}
+            unit="length"
+            value={rebuild.tolerance}
+            change={(tolerance) => changeRebuild({ ...rebuild, tolerance })}
+            invalid={failure === TOLERANCE_FAILURE}
+          />
+        </>
       )}
-      <ValueRow label="curve.closed" value={t(report.closed ? 'curve.closedYes' : 'curve.closedNo')} />
     </Section>
   );
 }
 
-function ProjectCurvePage({ spec, change }: FeaturePageProps<'projectCurve'>) {
+function ProjectCurvePage({ spec, failure, change }: FeaturePageProps<'projectCurve'>) {
   const t = useTranslate();
   const every = spec.faces === null;
   return (
@@ -164,7 +213,8 @@ function ProjectCurvePage({ spec, change }: FeaturePageProps<'projectCurve'>) {
         />
         {!every && <SelectionBox field={FACES} spec={spec} change={change} />}
       </Section>
-      <CurveReportRows />
+      <RebuildRows spec={spec} failure={failure} change={change} />
+      <CurveReportRows icon="projectCurve" deviation="curve.deviation" />
     </>
   );
 }
@@ -174,7 +224,7 @@ export const PROJECT_CURVE_FEATURE: FeatureModule<'projectCurve'> = {
   kind: 'projectCurve',
   icon: 'projectCurve',
   label: 'token.ProjectCurve',
-  numbers: noNumbers,
+  numbers: projectCurveNumbers,
   fields: (spec) => (spec.faces === null ? [SOURCE, ALONG] : [SOURCE, ALONG, FACES]),
   previewable: projectCurveComplete,
   // A projection has a curve to show once its source and Faces are picked.

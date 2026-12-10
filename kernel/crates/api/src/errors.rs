@@ -78,9 +78,9 @@ impl ErrorData {
         self
     }
 
-    /// Appends an index as a number; indices of a model are far below 2⁵³, where `f64` stops being exact.
+    /// Appends an index as a number ([`index_number`]).
     fn index(&mut self, index: usize) -> &mut ErrorData {
-        self.numbers.push(index as f64);
+        self.numbers.push(index_number(index));
         self
     }
 }
@@ -187,6 +187,41 @@ impl Coded for CurveFailure {
             }
             CurveFailure::ProjectionFailed { faces } => {
                 data.segment("ProjectionFailed").objects(faces);
+            }
+            CurveFailure::NoInput => {
+                data.segment("NoInput");
+            }
+            CurveFailure::DegreeOutOfRange {
+                degree,
+                lowest,
+                highest,
+            } => {
+                data.segment("DegreeOutOfRange")
+                    .number(f64::from(*degree))
+                    .number(f64::from(*lowest))
+                    .number(f64::from(*highest));
+            }
+            CurveFailure::CountOutOfRange { count, fewest, most } => {
+                data.segment("CountOutOfRange")
+                    .number(f64::from(*count))
+                    .number(f64::from(*fewest))
+                    .number(f64::from(*most));
+            }
+            CurveFailure::ToleranceBelowResolution { tolerance } => {
+                data.segment("ToleranceBelowResolution").number(*tolerance);
+            }
+            CurveFailure::TangentNotHeld { end } => {
+                data.segment("TangentNotHeld").index(*end);
+            }
+            CurveFailure::RebuildFailed => {
+                data.segment("RebuildFailed");
+            }
+            CurveFailure::WeightNotPositive { index } => {
+                data.segment("WeightNotPositive").index(*index);
+            }
+            CurveFailure::EditedCurveSingular { at } => {
+                data.segment("EditedCurveSingular");
+                data.position = Some(*at);
             }
         }
     }
@@ -324,6 +359,9 @@ impl Coded for ParameterError {
             }
             ParameterError::SectionsOpenAndClosed => {
                 data.segment("SectionsOpenAndClosed");
+            }
+            ParameterError::ThinLoft => {
+                data.segment("ThinLoft");
             }
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
@@ -1166,6 +1204,15 @@ impl Coded for SketchError {
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);
             }
+            SketchError::WallTooThick(name) => {
+                data.segment("WallTooThick").objects([name]);
+            }
+            SketchError::WallCornerOpen(names) => {
+                data.segment("WallCornerOpen").objects(names);
+            }
+            SketchError::WallReverses(names) => {
+                data.segment("WallReverses").objects(names);
+            }
             SketchError::KnotMultiplicity(name) => {
                 data.segment("KnotMultiplicity").objects([name]);
             }
@@ -1225,7 +1272,32 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             numbers: index.map_or_else(Vec::new, |(first, second)| vec![f64::from(first), f64::from(second)]),
             position: None,
         },
+        FeatureWarning::ToleranceNotReached {
+            deviation,
+            tolerance,
+            count,
+        } => ErrorView {
+            code: "Curve.ToleranceNotReached".to_string(),
+            objects: Vec::new(),
+            numbers: vec![*deviation, *tolerance, index_number(*count)],
+            position: None,
+        },
+        FeatureWarning::MovesMatchedByPlace { moves, count } => ErrorView {
+            code: "Curve.MovesMatchedByPlace".to_string(),
+            objects: Vec::new(),
+            numbers: std::iter::once(*count)
+                .chain(moves.iter().copied())
+                .map(index_number)
+                .collect(),
+            position: None,
+        },
     }
+}
+
+/// An index or a count as a number of the data of an error; those of a model are far below 2⁵³, where `f64` stops
+/// being exact.
+fn index_number(index: usize) -> f64 {
+    index as f64
 }
 
 /// `Internal.<kind>`, the objects the bug named, and the number of its reproduction file.

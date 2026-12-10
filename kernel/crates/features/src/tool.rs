@@ -21,11 +21,12 @@ use pm_operations::prelude::*;
 use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
-use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
+use pm_sketch::{EntityId, Sketch, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceRef, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
 use crate::state::State;
@@ -134,71 +135,237 @@ impl ToolOperation {
 /// | Result | References of the profile | Swept | Bodies |
 /// |---|---|---|---|
 /// | `Solid` | regions | their areas, neighbouring ones joined | a solid per profile, the tools, and what `ToolOperation` makes of them |
+/// | `Thin` | regions and curves (entities of a sketch) | the wall of their contours ([`pm_sketch::Sketch::walls`]), overlapping walls united | as for `Solid` |
 /// | `Surface` | regions and curves (entities of a sketch) | the contours: the loops of the profiles of the regions, and the chains of the curves | a sheet per connected piece, each a new body |
 ///
 /// The profile of a feature is one list of references in the order the user chose them, which a loft reads as the
 /// order of its sections. A curve bounds no area: in the profile of a solid it fails as a reference of the wrong kind.
-/// A surface has no scope: joining sheets with other bodies or trimming them are tools of their own.
+/// A wall is a profile like the area of a region: every step after the profiles is that of a solid. A surface has no
+/// scope: joining sheets with other bodies or trimming them are tools of their own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProfileResult {
     /// Solids from the areas of the regions, and what happens to them.
     Solid(ToolOperation),
+    /// Solids from the wall of the contours of the regions and the curves, and what happens to them.
+    Thin {
+        /// What happens to the solids.
+        operation: ToolOperation,
+        /// The thickness of the wall on each side of the contours.
+        wall: ThinWall,
+    },
     /// Sheets from the contours of the regions and the curves.
     Surface,
 }
 
 impl ProfileResult {
-    /// The references of the scope of a solid ([`ToolOperation::scope`]); empty for a surface.
+    /// The references of the scope of a solid or a wall ([`ToolOperation::scope`]); empty for a surface.
     ///
     /// # Examples
     /// ```
-    /// use pm_features::ProfileResult;
+    /// use pm_features::{ProfileResult, ThinWall, ToolOperation};
     ///
     /// // The sheets of a surface are new bodies: there is no scope.
     /// assert!(ProfileResult::Surface.scope().is_empty());
+    /// // A wall has the scope of its operation.
+    /// let thin = ProfileResult::Thin { operation: ToolOperation::NewBody, wall: ThinWall::Front(2.0) };
+    /// assert!(thin.scope().is_empty());
     /// ```
     pub fn scope(&self) -> &[Reference] {
-        match self {
-            ProfileResult::Solid(operation) => operation.scope(),
-            ProfileResult::Surface => &[],
+        match self.operation() {
+            Some(operation) => operation.scope(),
+            None => &[],
         }
     }
 
     /// The references of the scope, writable.
     pub(crate) fn scope_mut(&mut self) -> &mut [Reference] {
         match self {
-            ProfileResult::Solid(operation) => operation.scope_mut(),
+            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => operation.scope_mut(),
             ProfileResult::Surface => &mut [],
         }
     }
 
+    /// What happens to the solids of a solid or a wall; none for a surface, whose sheets are new bodies.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{ProfileResult, ThinWall, ToolOperation};
+    ///
+    /// let thin = ProfileResult::Thin { operation: ToolOperation::NewBody, wall: ThinWall::Back(1.0) };
+    /// assert_eq!(thin.operation(), Some(&ToolOperation::NewBody));
+    /// assert_eq!(ProfileResult::Surface.operation(), None);
+    /// ```
+    pub fn operation(&self) -> Option<&ToolOperation> {
+        match self {
+            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => Some(operation),
+            ProfileResult::Surface => None,
+        }
+    }
+
     /// The kinds of objects the references of the profile may name: regions for a solid, regions and entities of a
-    /// sketch for a surface.
+    /// sketch for a wall and a surface.
     pub(crate) fn profile_kinds(&self) -> &'static [EntityKind] {
         match self {
             ProfileResult::Solid(_) => &[EntityKind::Region],
-            ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity],
+            ProfileResult::Thin { .. } | ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity],
         }
     }
 
     /// The kinds of objects the references of the profile of a loft or a sweep may name: as for a profile of one sketch
-    /// ([`ProfileResult::profile_kinds`]), and edges of bodies for a surface, which form chains.
+    /// ([`ProfileResult::profile_kinds`]), and edges of bodies for a surface, which form chains. A wall lies in the
+    /// plane of a sketch: it takes no edges.
     pub(crate) fn section_kinds(&self) -> &'static [EntityKind] {
         match self {
             ProfileResult::Solid(_) => &[EntityKind::Region],
+            ProfileResult::Thin { .. } => &[EntityKind::Region, EntityKind::SketchEntity],
             ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity, EntityKind::Edge],
         }
     }
 
-    /// The bodies of the scope of a solid ([`ToolOperation::resolve_scope`], the first reference of the scope at
-    /// `first`); empty for a surface.
+    /// The bodies of the scope of a solid or a wall ([`ToolOperation::resolve_scope`], the first reference of the scope
+    /// at `first`); empty for a surface.
     ///
     /// # Errors
     /// Those of [`ToolOperation::resolve_scope`].
     pub(crate) fn resolve_scope(&self, ctx: &mut Regeneration<'_>, first: usize) -> Result<Vec<BodyId>, FeatureError> {
+        match self.operation() {
+            Some(operation) => operation.resolve_scope(ctx, first),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The profiles a solid or a wall sweeps, of the regions and curves `profile` of `sketch`: for a solid the areas
+    /// of the regions, neighbouring ones joined ([`pm_sketch::Sketch::profiles`]); for a wall the wall of the contours
+    /// of the regions and the curves ([`pm_sketch::Sketch::walls`]) at the distances of [`ThinWall::distances`].
+    ///
+    /// # Preconditions
+    /// Not a surface, which sweeps contours; `profile` is of `sketch`.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a thickness of the wall not above 0 or not finite;
+    /// [`FeatureError::Sketch`] with the errors of [`pm_sketch::Sketch::profiles`] or [`pm_sketch::Sketch::walls`].
+    ///
+    /// # Cost
+    /// That of the profiles or the walls.
+    pub(crate) fn profiles(&self, sketch: &Sketch, profile: &ProfileNames) -> Result<Vec<SketchProfile>, FeatureError> {
         match self {
-            ProfileResult::Solid(operation) => operation.resolve_scope(ctx, first),
-            ProfileResult::Surface => Ok(Vec::new()),
+            ProfileResult::Solid(_) => sketch.profiles(&profile.regions).map_err(FeatureError::Sketch),
+            ProfileResult::Thin { wall, .. } => {
+                wall.check().map_err(FeatureError::Parameter)?;
+                let (front, back) = wall.distances();
+                sketch
+                    .walls(&profile.regions, &profile.entities, front, back)
+                    .map_err(FeatureError::Sketch)
+            }
+            ProfileResult::Surface => panic!("a surface sweeps contours, not profiles"),
+        }
+    }
+
+    /// The names of what a solid or a wall sweeps, for the errors that name them: the regions of a solid, the regions
+    /// and the curves of a wall.
+    ///
+    /// # Preconditions
+    /// Not a surface.
+    pub(crate) fn swept_names(&self, profile: &ProfileNames) -> Vec<Name> {
+        match self {
+            ProfileResult::Solid(_) => profile.regions.clone(),
+            ProfileResult::Thin { .. } => profile.all(),
+            ProfileResult::Surface => panic!("a surface sweeps contours, not profiles"),
+        }
+    }
+}
+
+/// The thickness of a wall on each side of its contours ([`ProfileResult::Thin`]), lengths in mm. The front of a
+/// contour lies right of it seen from the normal of its sketch, which is away from a region for the outline of a
+/// region ([`pm_sketch::Sketch::walls`]).
+///
+/// | Variant | Front f | Back b | Range |
+/// |---|---|---|---|
+/// | `Front(t)` | t | 0 | t > 0 |
+/// | `Back(t)` | 0 | t | t > 0 |
+/// | `Symmetric(t)` | t / 2 | t / 2 | t > 0 |
+/// | `TwoSides { front, back }` | front | back | both > 0 |
+///
+/// The variants keep what the user chose when a number changes: a symmetric wall stays symmetric.
+///
+/// Invariant: none; the ranges are checked when the feature regenerates ([`ThinWall::check`]), so that the parameters
+/// of a page can be invalid while the user types.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ThinWall {
+    /// The whole thickness in front of the contours.
+    Front(f64),
+    /// The whole thickness behind the contours.
+    Back(f64),
+    /// Half the thickness on each side.
+    Symmetric(f64),
+    /// A thickness of its own on each side.
+    TwoSides {
+        /// The thickness in front.
+        front: f64,
+        /// The thickness behind.
+        back: f64,
+    },
+}
+
+impl ThinWall {
+    /// The distances (f, b) of the wall to the front and the back of its contours, as the table of [`ThinWall`] gives
+    /// them: exactly 0 on the side without thickness of `Front` and `Back`, so that the wall is bounded by the contour
+    /// itself there. Also for numbers out of their range, which [`ThinWall::check`] refuses.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ThinWall;
+    ///
+    /// assert_eq!(ThinWall::Front(2.0).distances(), (2.0, 0.0));
+    /// assert_eq!(ThinWall::Back(2.0).distances(), (0.0, 2.0));
+    /// assert_eq!(ThinWall::Symmetric(2.0).distances(), (1.0, 1.0));
+    /// assert_eq!(ThinWall::TwoSides { front: 1.0, back: 3.0 }.distances(), (1.0, 3.0));
+    /// ```
+    pub fn distances(&self) -> (f64, f64) {
+        match *self {
+            ThinWall::Front(t) => (t, 0.0),
+            ThinWall::Back(t) => (0.0, t),
+            ThinWall::Symmetric(t) => (t / 2.0, t / 2.0),
+            ThinWall::TwoSides { front, back } => (front, back),
+        }
+    }
+
+    /// Checks the numbers of the wall against their ranges: every thickness above 0 and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] with the first thickness out of its range (of two sides the front first).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{ParameterError, ThinWall};
+    ///
+    /// assert_eq!(ThinWall::Symmetric(2.0).check(), Ok(()));
+    /// assert_eq!(
+    ///     ThinWall::TwoSides { front: 1.0, back: 0.0 }.check(),
+    ///     Err(ParameterError::LengthNotPositive { length: 0.0 })
+    /// );
+    /// ```
+    pub fn check(&self) -> Result<(), ParameterError> {
+        match *self {
+            ThinWall::Front(t) | ThinWall::Back(t) | ThinWall::Symmetric(t) => ParameterError::check_length(t),
+            ThinWall::TwoSides { front, back } => {
+                ParameterError::check_length(front)?;
+                ParameterError::check_length(back)
+            }
+        }
+    }
+
+    /// The thicknesses of the wall, each with the number of the feature it is: [`FeatureParameter::Thickness`], and
+    /// for two sides [`FeatureParameter::SecondThickness`] for the back.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match self {
+            ThinWall::Front(t) | ThinWall::Back(t) | ThinWall::Symmetric(t) => {
+                vec![(FeatureParameter::Thickness, NumberSlot::length(t))]
+            }
+            ThinWall::TwoSides { front, back } => vec![
+                (FeatureParameter::Thickness, NumberSlot::length(front)),
+                (FeatureParameter::SecondThickness, NumberSlot::length(back)),
+            ],
         }
     }
 }
@@ -359,15 +526,15 @@ pub(crate) fn swept_tool(
 ) -> Result<Tool, FeatureError> {
     let loops = profile_loops(&profile.loops, place);
     let creator = ctx.creator().clone();
-    let cap = ctx.created(Token::Start, profile.regions.clone());
+    let cap = ctx.created(Token::Start, profile.sources.clone());
     let names = motion.path_names();
-    let name = |world: &World, cell| cell_name(&creator, &profile.regions, names, None, world, motion.named_cell(cell));
+    let name = |world: &World, cell| cell_name(&creator, &profile.sources, names, None, world, motion.named_cell(cell));
     let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
-    let marker = marker(ctx, solid, &profile.regions);
+    let marker = marker(ctx, solid, &profile.sources);
     Ok(Tool {
         body: solid,
         marker,
-        regions: profile.regions.clone(),
+        regions: profile.sources.clone(),
     })
 }
 
@@ -761,7 +928,7 @@ pub(crate) fn profile_sheet(
     plane: Plane,
 ) -> BodyId {
     let loops = profile_loops(&profile.loops, place);
-    let cap = ctx.created(Token::Start, profile.regions.clone());
+    let cap = ctx.created(Token::Start, profile.sources.clone());
     sheet(ctx, &loops, plane, cap)
 }
 

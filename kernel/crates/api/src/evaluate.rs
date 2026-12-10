@@ -550,16 +550,17 @@ fn comb_view(object: NameId, runs: &[Vec<CombTooth>], writer: &mut EnvelopeWrite
     }
 }
 
-/// The curvature combs of edges, faces and entities of sketches of `state`: an edge along its curve
+/// The curvature combs of edges, faces, entities of sketches and construction curves of `state`: an edge along its curve
 /// ([`pm_analysis::AnalysisEdgeRef::comb`]), a face along its parameter lines
-/// ([`pm_analysis::AnalysisFaceRef::isoline_combs`]), an entity of a sketch along its curve carried into the world;
-/// a point of a sketch, or an entity that is degenerate where it was solved, has no teeth. An entity or a point of the
+/// ([`pm_analysis::AnalysisFaceRef::isoline_combs`]), an entity of a sketch along its curve carried into the world,
+/// a construction curve along each of its pieces; a point of a sketch or of a construction curve, or an entity that is
+/// degenerate where it was solved, has no teeth. An entity or a point of the
 /// sketch `open` that is being edited is taken from it as it is now, before `state` holds it.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a density outside 1 to [`COMB_MAX_DENSITY`], a number of lines outside 1 to
-/// [`COMB_MAX_LINES`], a number the session never gave, or an object that is no edge, face or entity of a sketch of
-/// `state`; [`Refusal::Inspect`] with a face whose lines do not meet its boundary in a way that can be found.
+/// [`COMB_MAX_LINES`], a number the session never gave, or an object that is no edge, face, entity of a sketch or
+/// construction curve of `state`; [`Refusal::Inspect`] with a face whose lines do not meet its boundary in a way that can be found.
 ///
 /// # Cost
 /// One evaluation with second derivatives per tooth; per line of a face its crossings with the boundary.
@@ -610,10 +611,17 @@ pub fn comb_views(
                 let entry = state.sketch_at(i);
                 entity_comb(&entry.sketch, entry.place(), entity, density)
             }
-            (None, Some(Located::SketchPoint(..))) => Vec::new(),
+            (None, Some(Located::Curve(c))) => state
+                .curve_at(c)
+                .chain()
+                .pieces()
+                .iter()
+                .flat_map(|piece| piece.curve.comb(piece.t0, piece.t1, density))
+                .collect(),
+            (None, Some(Located::SketchPoint(..) | Located::CurvePoint(..))) => Vec::new(),
             _ => {
                 return Err(Refusal::BadRequest(format!(
-                    "{} is no edge, face or entity of a sketch of the state shown",
+                    "{} is no edge, face, entity of a sketch or construction curve of the state shown",
                     name.to_text()
                 )));
             }

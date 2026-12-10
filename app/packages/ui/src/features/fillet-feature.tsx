@@ -449,10 +449,16 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':
       case 'share':
+      case 'degree':
+      case 'controlPoints':
+      case 'tolerance':
+      case 'moveOffset':
+      case 'moveWeight':
         return null;
     }
   },

@@ -6,6 +6,8 @@ import { newExtrude } from './extrude-feature';
 import { newFillet } from './fillet-feature';
 import { newLinearPattern } from './linear-pattern-feature';
 import { SPEC_NUMBERS } from './registry';
+import { newRevolve } from './revolve-feature';
+import { newSweep } from './sweep-feature';
 import { stateWithSketches } from './testing';
 
 describe('the numbers of the parameters of a feature', () => {
@@ -37,6 +39,23 @@ describe('the numbers of the parameters of a feature', () => {
         secondDraft: { angle: 0.2, outward: true },
       }),
     ).toEqual([{ type: 'startOffset' }, { type: 'draft' }, { type: 'secondDraft' }]);
+  });
+
+  it('are of an extrusion, a revolution and a sweep of a wall besides their own its thicknesses', () => {
+    const twoSides = { type: 'twoSides', front: 1, back: 2 } as const;
+    const extrusion = newExtrude(state, 'thin');
+    expect(SPEC_NUMBERS(extrusion)).toEqual([{ type: 'extent' }, { type: 'thickness' }]);
+    const revolution = newRevolve(state, 'thin');
+    expect(SPEC_NUMBERS(revolution)).toEqual([{ type: 'extent' }, { type: 'thickness' }]);
+    if (revolution.result.type !== 'thin') {
+      throw new Error('a new revolution of a wall builds one');
+    }
+    expect(SPEC_NUMBERS({ ...revolution, result: { ...revolution.result, wall: twoSides } })).toEqual([
+      { type: 'extent' },
+      { type: 'thickness' },
+      { type: 'secondThickness' },
+    ]);
+    expect(SPEC_NUMBERS(newSweep(state, 'thin'))).toEqual([{ type: 'twist' }, { type: 'thickness' }]);
   });
 
   it('are of a fillet the radius of every set, and the shape of a conic cross section', () => {

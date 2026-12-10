@@ -37,7 +37,7 @@ The offset has no errors of its own; the existing ones apply relative to the sta
 
 ### 2. Draft: the boundary moves in its plane, corners stay corners
 
-A side with draft (α, direction) is the body the profile sweeps while it moves from the start plane along the side and its boundary at every height h (the distance from the start plane) moves by h · tan α perpendicular to itself in the plane: away from the region (outward) or into it (inward). Each edge of the profile moves this way by itself; neighboring edges are extended or shortened to where they meet again: a corner stays a corner (no rounding), a tangent transition stays tangent. The cross section at height 0 is the profile itself, the start plane is the neutral plane.
+A side with draft (α, direction) is the body the profile sweeps while it moves from the start plane along the side and its boundary at every height h (the distance from the start plane) moves by h · tan α perpendicular to itself in the plane: away from the region (outward) or into it (inward). Each edge of the profile moves this way by itself; neighboring edges are extended or shortened to where they meet again: a corner stays a corner (no rounding), a tangent transition stays tangent. The cross section at height 0 is the profile itself, the start plane is the neutral plane. The wall of a thin extrude is a profile like a region, and a draft acts on it as here: outward it thickens with the height, inward it thins ([thin-features.md](thin-features.md), section 5).
 
 From this the surfaces and edges follow, without a further rule:
 

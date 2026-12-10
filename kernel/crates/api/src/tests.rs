@@ -9,14 +9,15 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
-    CircularDirection, CircularSecond, ControlPlace, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent,
-    ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind,
-    FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
-    LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed,
-    SeedParameterView, SurfaceOrigin, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
+    DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl,
+    FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape,
+    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec,
+    ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
+    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -29,7 +30,7 @@ use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
     SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
-use pm_protocol::variables::NumberKindView;
+use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
@@ -5618,6 +5619,106 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
         quality: None,
     });
     assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+}
+
+#[test]
+fn a_thin_extrusion_survives_the_file_and_a_solid_writes_no_wall() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let with = |result: ProfileResult| FeatureSpec::Extrude {
+        profile: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::Blind { length: 3.0 },
+        },
+        flip: false,
+        start: ExtrudeStart::Sketch,
+        draft: None,
+        second_draft: None,
+        direction: None,
+        result,
+    };
+    let wall = ThinWallSpec::TwoSides { front: 1.0, back: 0.5 };
+    let thin = with(ProfileResult::Thin {
+        operation: ToolOperation::NewBody,
+        wall,
+    });
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: thin.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[1].status, FeatureStatus::Ok);
+    assert_eq!(built.features[1].spec, thin);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        file["features"][1]["thin"],
+        serde_json::json!({ "twoSides": { "front": 1.0, "back": 0.5 } })
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(opened.features[1].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[1].spec,
+        FeatureSpec::Extrude {
+            result: ProfileResult::Thin {
+                operation: ToolOperation::NewBody,
+                wall: w,
+            },
+            ..
+        } if w == wall
+    ));
+
+    // A wall with a surface as its operation is no feature.
+    let mut malformed = file.clone();
+    malformed["features"][1]["operation"] = serde_json::json!("surface");
+    let refused = Ui::new().refused(RequestBody::OpenPart {
+        content: malformed.to_string(),
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    // A wall thicker than half the rectangle on its inside fails and names the curve.
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: built.features[1].name,
+            spec: with(ProfileResult::Thin {
+                operation: ToolOperation::NewBody,
+                wall: ThinWallSpec::Back { thickness: 6.0 },
+            }),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[1].status else {
+        panic!("the wall is too thick")
+    };
+    assert_eq!(error.code, "Sketch.WallTooThick");
+    assert_eq!(error.objects.len(), 1);
+
+    // A solid writes no wall, as files written before features could build walls.
+    let (replaced, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: built.features[1].name,
+            spec: with(ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            }),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(replaced.features[1].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert!(file["features"][1].get("thin").is_none(), "{content}");
 }
 
 #[test]
@@ -12299,6 +12400,7 @@ fn a_projected_curve_reports_its_curve_takes_a_plane_at_its_point_hides_and_surv
         along: None,
         faces: Some(vec![end]),
         sense,
+        rebuild: None,
     };
     let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -12383,4 +12485,178 @@ fn a_projected_curve_reports_its_curve_takes_a_plane_at_its_point_hides_and_surv
         panic!("a file")
     };
     assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_file_with_its_drivers() {
+    let mut ui = Ui::new();
+    // The first line of the sketch a block stands on, rebuilt with five control points, the middle one lifted.
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let line = drawn.entities[0].name;
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let rebuild = CurveRebuild {
+        degree: 3,
+        method: RebuildMethod::Count { count: 5 },
+        hold_ends: true,
+        hold_tangents: false,
+        keep_corners: false,
+    };
+    let lift = ControlMove {
+        index: 2,
+        of: 5,
+        share: 0.5,
+        frame: MoveFrame::World,
+        offset: [0.0, 0.0, 4.0],
+        to: None,
+        weight: Some(2.0),
+        active: true,
+    };
+    let spec = |moves: Vec<ControlMove>| FeatureSpec::EditCurve {
+        inputs: vec![line],
+        rebuild,
+        moves,
+        flatten_onto: None,
+    };
+    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![lift]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    let report = curve.expect("the report of the curve");
+    assert_eq!((report.pieces, report.corners, report.closed), (1, 0, false));
+    assert_eq!(report.fit.map(|f| f.count), Some(5));
+    let edit = report.edit.expect("the control points of an Edit Curve");
+    assert_eq!((edit.degree, edit.points.len(), edit.frames.len()), (3, 5, 5));
+    assert_eq!(edit.points[2][2] - edit.base[2][2], 4.0);
+    assert_eq!(edit.weights[2], 2.0);
+    assert_eq!(
+        edit.moves,
+        vec![MoveTargetView {
+            point: 2,
+            by_place: false
+        }]
+    );
+    assert!(edit.base_deviation < 1e-9, "a line rebuilt: {}", edit.base_deviation);
+
+    // A move beyond the control points it counts is refused at the request.
+    let beyond = ControlMove { index: 5, ..lift };
+    let error = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![beyond]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    });
+    assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
+
+    // Inserted with its lift driven by an expression: the driver and the move are in the file and read back.
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![lift]),
+            expressions: vec![DriverView {
+                number: FeatureParameter::MoveOffset {
+                    entry: 0,
+                    axis: Coordinate::Z,
+                },
+                expression: "=2 * 3".to_string(),
+            }],
+        },
+        quality: None,
+    }));
+    assert!(inserted.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_eq!(ui.text(inserted.features[2].name), "EditCurve 1");
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let FeatureSpec::EditCurve { moves, .. } = &reopened.features[2].spec else {
+        panic!("an Edit Curve: {:?}", reopened.features[2].spec)
+    };
+    assert_eq!(moves[0].offset, [0.0, 0.0, 6.0], "the driven offset");
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_rebuilt_projection_reports_its_fit_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let line = drawn.entities[0].name;
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let end = face_named(&ui, &views[0], "End");
+    let spec = FeatureSpec::ProjectCurve {
+        source: vec![line],
+        along: None,
+        faces: Some(vec![end]),
+        sense: ProjectionSense::Both,
+        rebuild: Some(ProjectionRebuild {
+            degree: 3,
+            tolerance: 0.01,
+        }),
+    };
+    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    // A line stays a line: nothing is rebuilt.
+    let report = curve.expect("the report of the curve");
+    assert_eq!(
+        report.fit,
+        Some(CurveFitView {
+            count: 0,
+            deviation: 0.0
+        })
+    );
+    assert!(report.edit.is_none());
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert!(inserted.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::ProjectCurve { rebuild, .. } = &reopened.features[2].spec else {
+        panic!("a Project Curve")
+    };
+    assert_eq!(
+        *rebuild,
+        Some(ProjectionRebuild {
+            degree: 3,
+            tolerance: 0.01
+        })
+    );
 }

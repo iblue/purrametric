@@ -75,8 +75,20 @@ entry: number,
 /**
  * The direction or the arm.
  */
-direction: OfTwo, } | { "type": "thickness" } | { "type": "strength" } | { "type": "vector", 
+direction: OfTwo, } | { "type": "thickness" } | { "type": "secondThickness" } | { "type": "strength" } | { "type": "vector", 
 /**
  * The coordinate.
  */
-axis: Coordinate, } | { "type": "factor" } | { "type": "share" };
+axis: Coordinate, } | { "type": "factor" } | { "type": "share" } | { "type": "degree" } | { "type": "controlPoints" } | { "type": "tolerance" } | { "type": "moveOffset", 
+/**
+ * The index of the move.
+ */
+entry: number, 
+/**
+ * The coordinate.
+ */
+axis: Coordinate, } | { "type": "moveWeight", 
+/**
+ * The index of the move.
+ */
+entry: number, };

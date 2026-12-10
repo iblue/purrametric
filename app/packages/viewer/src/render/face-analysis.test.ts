@@ -16,6 +16,7 @@ import {
   STRAIN_LARGEST,
   STRAIN_NONE,
   STRAIN_RAMP_CSS,
+  strainCssColor,
 } from './palette';
 import { Renderer } from './renderer';
 import { analysisFragment } from './shaders/analysis';
@@ -99,6 +100,16 @@ describe('strainPosition', () => {
   it('shows no tint for no change even when the largest is 0', () => {
     expect(strainPosition(0, 0)).toBe(0);
     expect(strainPosition(STRAIN_LEAST_LARGEST, 0)).toBe(1);
+  });
+});
+
+describe('strainCssColor', () => {
+  it('runs from the colour of no change to that of the largest, mixed linearly in between', () => {
+    expect(strainCssColor(0)).toBe(STRAIN_RAMP_CSS[0]);
+    expect(strainCssColor(1)).toBe(STRAIN_RAMP_CSS[1]);
+    const [r0, g0, b0] = STRAIN_NONE;
+    const [r1, g1, b1] = STRAIN_LARGEST;
+    expect(strainCssColor(0.5)).toBe(cssColor([(r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2]));
   });
 });
 

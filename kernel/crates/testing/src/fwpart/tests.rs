@@ -1346,3 +1346,242 @@ fn what_the_translation_of_curves_lacks_is_unsupported() {
     features[3]["direction"] = json!("sideways");
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
 }
+
+#[test]
+fn an_old_projection_is_rebuilt_of_its_degree_within_its_tolerance_an_expression_driving_them() {
+    let translation = translate(projected_onto_the_top()).expect("translated");
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(
+        feature.rebuild_degree_and_tolerance(),
+        Some((3, 0.001)),
+        "the old defaults"
+    );
+    // A line rebuilt stays the line: nothing is fitted.
+    let fit = curve_of(&translation, 3).fit().expect("rebuilt");
+    assert_eq!((fit.count, fit.deviation), (0, 0.0));
+    let mut features = projected_onto_the_top();
+    features[3]["degree"] = json!("=d");
+    features[3]["tolerance"] = json!(0.02);
+    let variables = json!([{"name": "d", "expr": "4"}]);
+    let translation = translate_with(variables, features).expect("translated");
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(feature.rebuild_degree_and_tolerance(), Some((4, 0.02)));
+    assert_eq!(
+        drivers(&translation, 3),
+        vec![(FeatureParameter::Degree, "d".to_string())]
+    );
+}
+
+/// The old sketch `F1` on the old front plane with a spline through five points, and an old `editCurve` `F2` of it
+/// with `entries`, of degree 3 and 6 control points.
+fn edited_spline(entries: Value) -> Vec<Value> {
+    vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [
+                {"id": "p0", "x": 0, "y": 0}, {"id": "p1", "x": 10, "y": 6}, {"id": "p2", "x": 20, "y": -2},
+                {"id": "p3", "x": 30, "y": 5}, {"id": "p4", "x": 40, "y": 0}
+            ],
+            "entities": [{"id": "sp", "type": "spline", "pts": ["p0", "p1", "p2", "p3", "p4"]}],
+            "constraints": []
+        }),
+        json!({
+            "id": "F2", "type": "editCurve", "curves": [{"kind": "sketchCurve", "sketch": "F1", "entity": "sp"}],
+            "method": "count", "degree": 3, "count": 6, "keepEnds": true, "entries": entries, "visible": false
+        }),
+    ]
+}
+
+#[test]
+fn an_old_edit_of_a_curve_moves_the_control_points_of_its_entries_at_their_shares() {
+    let entries = json!([
+        {"cv": 2, "of": 6, "frame": "world", "dx": 0, "dy": "=h", "dz": 0},
+        {"cv": 4, "frame": "world", "dz": 3, "weight": 2, "disabled": true},
+        {"cv": 7, "of": 6, "frame": "world", "dx": 1}
+    ]);
+    let variables = json!([{"name": "h", "expr": "8"}]);
+    let translation = translate_with(variables, edited_spline(entries)).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::EditCurve(feature) = &translation.part.features()[1] else {
+        panic!("an Edit Curve");
+    };
+    assert!(feature.is_hidden());
+    assert_eq!(feature.inputs().len(), 1);
+    let rebuild = feature.rebuild();
+    assert_eq!(
+        (
+            rebuild.degree,
+            rebuild.method,
+            rebuild.hold_ends,
+            rebuild.hold_tangents,
+            rebuild.keep_corners
+        ),
+        (3, pm_geometric_algorithms::RebuildMethod::Count(6), true, false, false)
+    );
+    // The entry beyond the control points is left out; the others keep their points and their shares of the base.
+    let moves = feature.moves();
+    assert_eq!(moves.len(), 2);
+    let state = translation.part.state_before(1).expect("computed");
+    let report = translation.part.features()[1]
+        .edit_curve_report(state, &translation.part.features()[..1])
+        .expect("regenerates")
+        .expect("an Edit Curve");
+    assert_eq!(
+        (moves[0].index(), moves[0].of(), moves[0].share()),
+        (2, 6, report.shares[2])
+    );
+    assert_eq!(moves[0].offset(), Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(
+        (moves[1].index(), moves[1].weight(), moves[1].is_active()),
+        (4, Some(2.0), false)
+    );
+    assert_eq!(report.points[2], report.base[2] + Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(report.points[4], report.base[4], "an inactive entry does nothing");
+    assert_eq!(
+        drivers(&translation, 1),
+        vec![(
+            FeatureParameter::MoveOffset(0, pm_features::Coordinate::Y),
+            "h".to_string()
+        )]
+    );
+}
+
+#[test]
+fn an_old_entry_made_on_another_count_takes_the_old_share_and_one_in_the_curve_frame_is_unsupported() {
+    // Made on control point 2 of 5 over uniform clamped cubic knots: its Greville abscissa (0 + 1/2 + 1) / 3 = 1/2.
+    let entries = json!([{"cv": 2, "of": 5, "frame": "world", "dz": 1}]);
+    let translation = translate(edited_spline(entries)).expect("translated");
+    let Feature::EditCurve(feature) = &translation.part.features()[1] else {
+        panic!("an Edit Curve");
+    };
+    assert_eq!((feature.moves()[0].of(), feature.moves()[0].share()), (5, 0.5));
+    assert!(
+        translation
+            .part
+            .warnings(1)
+            .iter()
+            .any(|w| matches!(w, pm_features::FeatureWarning::MovesMatchedByPlace { count: 6, .. }))
+    );
+    let curve = json!([{"cv": 2, "frame": "curve", "dz": 1}]);
+    assert!(matches!(
+        translate(edited_spline(curve)),
+        Err(TranslationError::Unsupported(_))
+    ));
+}
+
+/// The old sketch `F1` on the old front plane: the U of the lines `e1` from (0, 10) down to (0, 0), `e2` along the
+/// bottom to (20, 0) and `e3` up to (20, 10), and apart from it the line `e4` from (30, 0) up to (30, 10).
+fn u_and_line() -> Value {
+    json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [
+            {"id": "p1", "x": 0, "y": 10}, {"id": "p2", "x": 0, "y": 0}, {"id": "p3", "x": 20, "y": 0},
+            {"id": "p4", "x": 20, "y": 10}, {"id": "p5", "x": 30, "y": 0}, {"id": "p6", "x": 30, "y": 10}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+            {"id": "e3", "type": "line", "p1": "p3", "p2": "p4"}, {"id": "e4", "type": "line", "p1": "p5", "p2": "p6"}
+        ],
+        "constraints": []
+    })
+}
+
+/// The old extrude `F2` of [`u_and_line`] by 5 with the walls `thin` and the block `located`.
+fn thin_extrude(thin: Value, located: Value) -> Value {
+    json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1", "thin": thin,
+        "located": located})
+}
+
+/// The located chains of [`u_and_line`]: the U at the middle of `e1`, its old front outside (−x), and the line at the
+/// middle of `e4` with its old front towards `line_front`.
+fn chains(line_front: [f64; 3]) -> Value {
+    json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}, {"at": [30, 5, 0], "front": line_front}]})
+}
+
+#[test]
+fn an_old_thin_extrude_of_both_sides_is_one_symmetric_wall_of_every_curve() {
+    let both = translate(vec![
+        u_and_line(),
+        thin_extrude(json!({"thickness": 2, "side": "both"}), Value::Null),
+    ])
+    .expect("translated");
+    assert!(both.result.is_ok());
+    // The U 2 · 40 with its mitres, the line 2 · 10, each 5 high.
+    assert_volumes(&both, &[100.0, 400.0]);
+    assert_eq!(kinds(&both), ["Sketch", "Extrude"]);
+    let b = bounds(&both);
+    assert!((b.min.x + 1.0).abs() < 1e-9 && (b.max.x - 31.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn an_old_thin_extrude_of_one_side_keeps_every_wall_on_its_old_front_by_the_located_chains() {
+    // The line with its old front at +x and at −x: the U agrees with its new direction in both or in neither, the
+    // line in one of them, which becomes a second feature with the opposite side.
+    let mut counts = Vec::new();
+    for (line_front, far) in [([1.0, 0.0, 0.0], 32.0), ([-1.0, 0.0, 0.0], 30.0)] {
+        let thin = json!({"thickness": 2, "side": "front"});
+        let walls = translate(vec![u_and_line(), thin_extrude(thin, chains(line_front))]).expect("translated");
+        assert!(walls.result.is_ok());
+        // The U outside, 24 · 12 less 20 · 10, and the line, each 5 high.
+        assert_volumes(&walls, &[100.0, 440.0]);
+        let b = bounds(&walls);
+        assert!((b.min.x + 2.0).abs() < 1e-9 && (b.max.x - far).abs() < 1e-9, "{b:?}");
+        counts.push(kinds(&walls).len());
+    }
+    counts.sort();
+    assert_eq!(
+        counts,
+        [2, 3],
+        "one extrude where the chains agree, two where they do not"
+    );
+
+    // The old back is the other side of every chain.
+    let thin = json!({"thickness": 2, "side": "back"});
+    let back = translate(vec![u_and_line(), thin_extrude(thin, chains([1.0, 0.0, 0.0]))]).expect("translated");
+    assert_volumes(&back, &[100.0, 360.0]);
+    let b = bounds(&back);
+    assert!(b.min.x.abs() < 1e-9 && (b.max.x - 30.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn an_old_thin_extrude_of_one_side_without_located_chains_is_not_translated() {
+    let thin = json!({"thickness": 2, "side": "front"});
+    let unlocated = translate(vec![u_and_line(), thin_extrude(thin.clone(), Value::Null)]);
+    assert!(matches!(unlocated, Err(TranslationError::Query(_))));
+    // A chain the block does not locate, and a point far from every chain.
+    let one = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}]});
+    let partly = translate(vec![u_and_line(), thin_extrude(thin.clone(), one)]);
+    assert!(matches!(partly, Err(TranslationError::Query(_))));
+    let far = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}, {"at": [60, 5, 0], "front": [1, 0, 0]}]});
+    let beside = translate(vec![u_and_line(), thin_extrude(thin, far)]);
+    assert!(matches!(beside, Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn an_old_thin_revolve_turns_the_walls_of_its_curves_but_the_axis() {
+    // The bottom from the axis to (10, 0) and the side up to (10, 20), the axis the line e3 along y.
+    let sketch = json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [
+            {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 10, "y": 0}, {"id": "p3", "x": 10, "y": 20},
+            {"id": "p4", "x": 0, "y": 30}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+            {"id": "e3", "type": "line", "p1": "p1", "p2": "p4"}
+        ],
+        "constraints": []
+    });
+    let revolve = json!({"id": "F2", "type": "revolve", "op": "add", "sketch": "F1", "axis": "e3", "angle": 360,
+        "thin": {"thickness": 1.5, "side": "both"}});
+    let cup = translate(vec![sketch, revolve]).expect("translated");
+    assert!(cup.result.is_ok());
+    // Symmetric about the two lines: a disc of radius 10.75 from −0.75 to 0.75 and a tube between the radii 9.25 and
+    // 10.75 from 0.75 to 20.
+    let expected = std::f64::consts::PI * (10.75 * 10.75 * 1.5 + (10.75 * 10.75 - 9.25 * 9.25) * 19.25);
+    assert_volumes(&cup, &[expected]);
+}

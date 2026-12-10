@@ -206,6 +206,8 @@ pub enum ParameterError {
     /// Loft as a surface: some sections are open chains of curves and others closed contours. A loft runs through
     /// loops or from end to end, not both.
     SectionsOpenAndClosed,
+    /// Loft with a thin wall: which wall of one section belongs to which wall of the next has no rule.
+    ThinLoft,
     /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile, and no vertex
     /// at a corner of a section of edges.
     StartNotOnSection,
@@ -883,6 +885,23 @@ pub enum FeatureWarning {
         index: Option<(u32, u32)>,
         /// The seed feature without effect.
         feature: Name,
+    },
+    /// A rebuild within a tolerance misses it even with the most control points: the curve is the closest fit found.
+    ToleranceNotReached {
+        /// The deviation of the closest fit, in mm.
+        deviation: f64,
+        /// The tolerance asked for, in mm.
+        tolerance: f64,
+        /// The number of control points of the closest fit.
+        count: usize,
+    },
+    /// Edit Curve: moves made on a base with another number of control points act on the control points nearest to
+    /// their shares.
+    MovesMatchedByPlace {
+        /// The indices of the moves, ascending.
+        moves: Vec<usize>,
+        /// The number of control points of the base now.
+        count: usize,
     },
 }
 

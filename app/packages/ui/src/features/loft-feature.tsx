@@ -38,6 +38,7 @@ import {
   selectedProfile,
   tabResultKind,
   withResultKind,
+  LOFT_RESULTS,
 } from './tool-body';
 import type { AppState } from '@purrametric/store';
 
@@ -198,6 +199,7 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
         {...props}
         fields={SECTIONS}
         title="loft.sections"
+        kinds={LOFT_RESULTS}
         changeKind={(kind) => change(withResultKind(spec, kind, app.store.getState()))}
       />
       <Section title="loft.start" icon="loft">

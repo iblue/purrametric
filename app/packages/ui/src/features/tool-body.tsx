@@ -1,26 +1,40 @@
 // What the features that build from the profile of a sketch share on their pages (Extrude, Revolve, Sweep, Loft): the
-// field of the profile, what the feature builds from it (solids from the areas of the regions, or sheets from the
-// contours of regions and curves), and for solids the result kind with its scope (a new body, or added to, removed
-// from or intersected with bodies). The kernel shares the same among them. What a new feature builds follows the tab
-// of features the user works on: solids on Features, sheets on Surfaces.
-import type { NameId, ProfileResult, Revived, ToolOperation } from '@purrametric/protocol';
+// field of the profile, what the feature builds from it (solids from the areas of the regions, solids from the wall of
+// the contours of regions and curves, or sheets from those contours), and for solids the result kind with its scope (a
+// new body, or added to, removed from or intersected with bodies), for a wall its thickness. The kernel shares the
+// same among them. What a new feature builds follows the tab of features the user works on: solids on Features,
+// sheets on Surfaces; a wall only when the user chooses it.
+import type {
+  FeatureParameter,
+  NameId,
+  ProfileResult,
+  Revived,
+  ThinWallSpec,
+  ToolOperation,
+} from '@purrametric/protocol';
 import { inputView, type AppState, bodyNames, type PreviewMode, sketchOfRegion, viewObjects } from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import type { UiState } from '../ui-store';
 import {
+  ChoiceField,
+  type ChoiceOption,
   type IconChoiceOption,
   IconChoiceField,
   IconSelectField,
   type IconSelectOption,
+  MeasureField,
   Section,
   SelectionBox,
 } from './fields';
+import { withinRange } from './expression';
 import { nameListField, pickedBody, type SpecField } from './feature-module';
+import { DEFAULT_THICKNESS } from './thicken-feature';
 
 type Operation = Revived<ToolOperation>;
 type Result = Revived<ProfileResult>;
+type Wall = Revived<ThinWallSpec>;
 
 /**
  * What the parameters of a feature that builds solids or sheets from a profile have: the profile in the order chosen
@@ -34,8 +48,11 @@ export interface ProfileSpec {
 /** The kind of operation. */
 export type OperationKind = Operation['type'];
 
-/** What a feature builds from its profile: solids or sheets. */
+/** What a feature builds from its profile: solids, solids of a wall, or sheets. */
 export type ResultKind = Result['type'];
+
+/** On which side of its contours a wall lies: in front, behind, half on each, or a thickness of its own on each. */
+export type WallSide = Wall['type'];
 
 const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
   { value: 'newBody', label: 'toolBody.operation.newBody', icon: 'operationNew' },
@@ -46,8 +63,25 @@ const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
 
 const RESULT_OPTIONS: readonly IconSelectOption<ResultKind>[] = [
   { value: 'solid', label: 'toolBody.result.solid', tip: 'toolBody.result.solidTip', icon: 'solidBody' },
+  { value: 'thin', label: 'toolBody.result.thin', tip: 'toolBody.result.thinTip', icon: 'thicken' },
   { value: 'surface', label: 'toolBody.result.surface', tip: 'toolBody.result.surfaceTip', icon: 'sheetBody' },
 ];
+
+/** What a loft can build of its sections: solids or sheets; a loft has no wall. */
+export const LOFT_RESULTS: readonly ResultKind[] = ['solid', 'surface'];
+
+const WALL_SIDES: readonly ChoiceOption<WallSide>[] = [
+  { value: 'front', label: 'thin.side.front' },
+  { value: 'back', label: 'thin.side.back' },
+  { value: 'symmetric', label: 'thin.side.symmetric' },
+  { value: 'twoSides', label: 'thin.side.twoSides' },
+];
+
+/** The wall of a feature that newly builds one: `DEFAULT_THICKNESS` in front of its contours. */
+export const DEFAULT_WALL: Wall = { type: 'front', thickness: DEFAULT_THICKNESS };
+
+/** The code of the error of a thickness that is not above zero. */
+const THICKNESS_FAILURE = 'Parameter.LengthNotPositive';
 
 /**
  * What a new feature builds by default: sheets while the user works on the Surfaces tab, solids on the Features tab
@@ -71,9 +105,9 @@ export function profilePreview(spec: ProfileSpec): PreviewMode {
   return spec.result.type === 'surface' ? 'full' : 'ghost';
 }
 
-/** The operation of the solids the parameters build, none while they build sheets. */
+/** The operation of the solids the parameters build, of regions or of a wall; none while they build sheets. */
 function solidOperation(spec: ProfileSpec): Operation | null {
-  return spec.result.type === 'solid' ? spec.result.operation : null;
+  return spec.result.type === 'surface' ? null : spec.result.operation;
 }
 
 /** The scope of an operation, empty for a new body. */
@@ -118,20 +152,29 @@ export function newOperation(state: AppState): Operation {
 }
 
 /**
- * What a new feature builds from its profile: sheets, or solids with the operation of a new feature (see
- * `newOperation`).
+ * What a new feature builds from its profile: sheets, or solids, of regions or of a wall of `DEFAULT_WALL`, with the
+ * operation of a new feature (see `newOperation`).
  *
  * # Preconditions
  * None.
  */
 export function newResult(state: AppState, kind: ResultKind): Result {
-  return kind === 'surface' ? { type: 'surface' } : { type: 'solid', operation: newOperation(state) };
+  switch (kind) {
+    case 'surface':
+      return { type: 'surface' };
+    case 'solid':
+      return { type: 'solid', operation: newOperation(state) };
+    case 'thin':
+      return { type: 'thin', operation: newOperation(state), wall: DEFAULT_WALL };
+  }
 }
 
 /**
- * The parameters after the user chose what the feature builds: sheets of the same profile, or solids with the
- * operation of a new feature and without the curves of the profile, which bound no area. Parameters that build the
- * kind already stay as they are.
+ * The parameters after the user chose what the feature builds. The profile keeps what the new kind takes of it (see
+ * `profileTakes`): sheets keep it whole, solids of regions keep the regions, a wall the regions and the curves of
+ * sketches. Sheets drop the operation and the wall; solids of regions keep the operation of a wall; a wall keeps the
+ * operation of solids and takes `DEFAULT_WALL`. Where the parameters have no operation, the one of a new feature (see
+ * `newOperation`). Parameters that build the kind already stay as they are.
  *
  * # Preconditions
  * None.
@@ -140,24 +183,98 @@ export function withResultKind<S extends ProfileSpec>(spec: S, kind: ResultKind,
   if (spec.result.type === kind) {
     return spec;
   }
-  if (kind === 'surface') {
-    return { ...spec, result: { type: 'surface' } };
+  const operation = solidOperation(spec) ?? newOperation(state);
+  switch (kind) {
+    case 'surface':
+      return { ...spec, result: { type: 'surface' } };
+    case 'thin':
+      return {
+        ...spec,
+        profile: spec.profile.filter(profileTakes(state, kind)),
+        result: { type: 'thin', operation, wall: DEFAULT_WALL },
+      };
+    case 'solid':
+      return { ...spec, profile: spec.profile.filter(profileTakes(state, kind)), result: { type: 'solid', operation } };
   }
-  const view = inputView(state);
-  const regions = spec.profile.filter((name) => sketchOfRegion(view, name) !== null);
-  return { ...spec, profile: regions, result: newResult(state, 'solid') };
 }
 
-/** The curves the profile of a feature that builds sheets takes besides regions, unless it says otherwise. */
+/**
+ * The wall after the user chose another side: the one thickness stays (for both sides the total), and two sides take
+ * it for each; from two sides the one in front stays.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withWallSide(wall: Wall, side: WallSide): Wall {
+  if (wall.type === side) {
+    return wall;
+  }
+  const thickness = wall.type === 'twoSides' ? wall.front : wall.thickness;
+  return side === 'twoSides' ? { type: 'twoSides', front: thickness, back: thickness } : { type: side, thickness };
+}
+
+/**
+ * The numbers of what a feature builds: the thickness of a wall, and of two sides the second one; none for solids of
+ * regions and for sheets.
+ *
+ * # Preconditions
+ * None.
+ */
+export function resultNumbers(result: Result): readonly Revived<FeatureParameter>[] {
+  if (result.type !== 'thin') {
+    return [];
+  }
+  return result.wall.type === 'twoSides'
+    ? [{ type: 'thickness' }, { type: 'secondThickness' }]
+    : [{ type: 'thickness' }];
+}
+
+/**
+ * The curves the profile of a feature that builds sheets takes besides regions, unless it says otherwise; those of a
+ * wall, which lies in the plane of its sketch.
+ */
 const SURFACE_CURVES: readonly CurvePickKind[] = ['sketchCurve'];
+
+/**
+ * Whether the profile of a feature that builds `kind` takes an object: a region always; besides, for solids of regions
+ * nothing, for a wall the curves of sketches, for sheets the curves of the kinds `curves`.
+ *
+ * # Cost
+ * O(objects of the view) to set up, then O(regions of the view's sketches) per object.
+ */
+function profileTakes(
+  state: AppState,
+  kind: ResultKind,
+  curves: readonly CurvePickKind[] = SURFACE_CURVES,
+): (name: NameId) => boolean {
+  const view = inputView(state);
+  const objects = viewObjects(view);
+  const taken = ((): readonly CurvePickKind[] => {
+    switch (kind) {
+      case 'solid':
+        return [];
+      case 'thin':
+        return SURFACE_CURVES;
+      case 'surface':
+        return curves;
+    }
+  })();
+  return (name) => {
+    if (sketchOfRegion(view, name) !== null) {
+      return true;
+    }
+    const object = objects.get(name);
+    return object !== undefined && taken.some((curve) => curve === object.kind);
+  };
+}
 
 /** The kinds of curves a profile of sheets may take: the curves of sketches, and for some features edges of bodies. */
 export type CurvePickKind = 'sketchCurve' | 'edge';
 
 /**
- * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: the regions, and
- * for sheets also the curves of the kinds `curves` (by default the curves of sketches) that no other field of the
- * feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep).
+ * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: what a profile
+ * of the kind takes (see `profileTakes`; for sheets the curves of the kinds `curves`, by default the curves of
+ * sketches) that no other field of the feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep).
  *
  * # Preconditions
  * None.
@@ -168,15 +285,8 @@ export function selectedProfile(
   taken: readonly NameId[] = [],
   curves: readonly CurvePickKind[] = SURFACE_CURVES,
 ): readonly NameId[] {
-  const view = inputView(state);
-  const objects = viewObjects(view);
-  const isCurve = (name: NameId): boolean => {
-    const object = objects.get(name);
-    return object !== undefined && curves.some((curve) => curve === object.kind);
-  };
-  return state.selection.filter(
-    (name) => sketchOfRegion(view, name) !== null || (kind === 'surface' && isCurve(name) && !taken.includes(name)),
-  );
+  const takes = profileTakes(state, kind, curves);
+  return state.selection.filter((name) => takes(name) && !taken.includes(name));
 }
 
 /** Whether the scope of the operation is set where it needs one. */
@@ -185,8 +295,8 @@ export function operationComplete(operation: Operation): boolean {
 }
 
 /**
- * Whether the profile and the result of a feature are complete: a profile of at least one object, and for solids the
- * scope of their operation.
+ * Whether the profile and the result of a feature are complete: a profile of at least one object, and for solids and
+ * walls the scope of their operation.
  *
  * # Preconditions
  * None.
@@ -217,19 +327,21 @@ const PROFILE_TEXTS: ProfileTexts = {
 const PROFILE_FIELD = 'regions';
 
 /**
- * The fields of the profile of a feature that builds solids or sheets, one per kind of result: regions for solids,
- * whose areas are swept; regions and curves of a sketch for sheets, the boundaries of the regions and the chains of
- * the curves. They share their id, so that the field stays active when the kind changes.
+ * The fields of the profile of a feature that builds solids, walls or sheets, one per kind of result: regions for
+ * solids, whose areas are swept; regions and curves of a sketch for walls and sheets, the boundaries of the regions
+ * and the chains of the curves. They share their id, so that the field stays active when the kind changes.
  */
 export interface ProfileFields<S> {
   readonly solid: SpecField<S>;
+  readonly thin: SpecField<S>;
   readonly surface: SpecField<S>;
 }
 
 /**
- * The fields of the profile of a feature that builds solids or sheets, labelled by `texts`: by default one profile; a
- * feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch or chain of edges).
- * For sheets the field takes regions and the curves of the kinds `curves`, by default the curves of sketches.
+ * The fields of the profile of a feature that builds solids, walls or sheets, labelled by `texts`: by default one
+ * profile; a feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch or chain of
+ * edges). For sheets the field takes regions and the curves of the kinds `curves`, by default the curves of sketches;
+ * for a wall, which lies in the plane of a sketch, regions and the curves of sketches, labelled as for sheets.
  *
  * # Preconditions
  * None.
@@ -242,6 +354,11 @@ export function profileFields<S extends ProfileSpec>(
   const withProfile = (spec: S, names: readonly NameId[]): S => ({ ...spec, profile: names });
   return {
     solid: nameListField({ id: PROFILE_FIELD, ...texts.solid, kinds: ['region'] }, profile, withProfile),
+    thin: nameListField(
+      { id: PROFILE_FIELD, ...texts.surface, kinds: ['region', ...SURFACE_CURVES] },
+      profile,
+      withProfile,
+    ),
     surface: nameListField({ id: PROFILE_FIELD, ...texts.surface, kinds: ['region', ...curves] }, profile, withProfile),
   };
 }
@@ -284,9 +401,10 @@ export function scopeField<S extends ProfileSpec>(): SpecField<S> {
   return operationScopeField<S>(solidOperation, withOperation);
 }
 
-/** The parameters with the operation of their solids set; they build solids then. */
+/** The parameters with the operation of their solids set: a wall stays a wall, anything else builds solids then. */
 function withOperation<S extends ProfileSpec>(spec: S, operation: Operation): S {
-  return { ...spec, result: { type: 'solid', operation } };
+  const result: Result = spec.result.type === 'thin' ? { ...spec.result, operation } : { type: 'solid', operation };
+  return { ...spec, result };
 }
 
 /** Properties of a section of a feature with a tool body. */
@@ -303,14 +421,14 @@ interface ProfileSectionProps<S extends ProfileSpec> extends ToolSectionProps<S>
   readonly changeKind: (kind: ResultKind) => void;
   /** The title of the section; by default the profile. */
   readonly title?: MessageKey;
-  /** What the feature can build of this profile; both kinds by default. */
+  /** What the feature can build of this profile; every kind by default. */
   readonly kinds?: readonly ResultKind[];
 }
 
 /**
- * The section of the profile, or of what the feature makes of it (`title`): whether the feature builds solids or
- * sheets, chosen in a list with an icon and a name per kind, and the regions, or for sheets the regions and curves,
- * that form the profile.
+ * The section of the profile, or of what the feature makes of it (`title`): whether the feature builds solids, a wall
+ * or sheets, chosen in a list with an icon and a name per kind, and the regions, or for a wall and for sheets the
+ * regions and curves, that form the profile.
  */
 export function ProfileSection<S extends ProfileSpec>({
   spec,
@@ -330,6 +448,59 @@ export function ProfileSection<S extends ProfileSpec>({
   );
 }
 
+/** Properties of the section of a wall. */
+interface ThinSectionProps<S extends ProfileSpec> extends ToolSectionProps<S> {
+  /** The code of the error the feature failed with, if it did. */
+  readonly failure: string | null;
+}
+
+/**
+ * The section of a wall: its thickness, the side of the contours it lies on, and for two sides the thickness behind.
+ * A thickness is marked while the feature fails for a length not above zero and the thickness lies outside the range
+ * of lengths (see `withinRange`), as another length of the feature may be the one that failed. Nothing while the
+ * parameters build no wall.
+ */
+export function ThinSection<S extends ProfileSpec>({ spec, change, failure }: ThinSectionProps<S>) {
+  const { result } = spec;
+  if (result.type !== 'thin') {
+    return null;
+  }
+  const { wall } = result;
+  const setWall = (next: Wall) => change({ ...spec, result: { ...result, wall: next } });
+  const invalid = (thickness: number) => failure === THICKNESS_FAILURE && !withinRange('positive', thickness);
+  const first = wall.type === 'twoSides' ? wall.front : wall.thickness;
+  return (
+    <Section title="thin.section" icon="thicken">
+      <ChoiceField
+        label="thin.side"
+        value={wall.type}
+        options={WALL_SIDES}
+        change={(side) => setWall(withWallSide(wall, side))}
+      />
+      <MeasureField
+        label="thin.thickness"
+        number={{ type: 'thickness' }}
+        unit="length"
+        value={first}
+        change={(thickness) =>
+          setWall(wall.type === 'twoSides' ? { ...wall, front: thickness } : { type: wall.type, thickness })
+        }
+        invalid={invalid(first)}
+      />
+      {wall.type === 'twoSides' && (
+        <MeasureField
+          label="thin.secondThickness"
+          number={{ type: 'secondThickness' }}
+          unit="length"
+          value={wall.back}
+          change={(back) => setWall({ ...wall, back })}
+          invalid={invalid(wall.back)}
+        />
+      )}
+    </Section>
+  );
+}
+
 /** Properties of the section of the result. */
 interface OperationSectionProps<S> extends ToolSectionProps<S> {
   /** The field of the scope, the module's own, so that the page and the module share one. */
@@ -337,8 +508,8 @@ interface OperationSectionProps<S> extends ToolSectionProps<S> {
 }
 
 /**
- * The section of the result of solids: the operation and the bodies it acts on (`OperationRows`). Nothing while the
- * parameters build sheets, which are always new bodies.
+ * The section of the result of solids, of regions or of a wall: the operation and the bodies it acts on
+ * (`OperationRows`). Nothing while the parameters build sheets, which are always new bodies.
  */
 export function OperationSection<S extends ProfileSpec>({ spec, change, scope }: OperationSectionProps<S>) {
   const operation = solidOperation(spec);

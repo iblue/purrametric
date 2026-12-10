@@ -1,20 +1,24 @@
 //! The translation of old curves: the references to curves (an entity of a sketch, an edge, a curve feature), the old
-//! `projectCurve` as a Project Curve, and an old plane normal to a curve feature at one of its ends.
+//! `projectCurve` as a Project Curve, the old `editCurve` as an Edit Curve, and an old plane normal to a curve feature
+//! at one of its ends.
 //!
 //! A curve feature of the earlier code base became one feature of the kernel, whose construction curve has the name of
 //! that feature; a reference `{"kind": "curve", "id"}` is that curve. The old projection always rebuilt what it
-//! projected as one NURBS of its `degree` within its `tolerance`; the kernel keeps the exact pieces on the Faces, so
-//! the two numbers have no counterpart, and a sweep along the curve has a Face per piece where the old one had a Face
-//! per run between corners.
+//! projected as one NURBS of its `degree` within its `tolerance`, its ends held and its corners kept; the Project Curve
+//! takes the same rebuild per run between corners.
 
+use pm_expression::NumberKind;
 use pm_features::{
-    FaceScope, Feature, PlaneDefinition, PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
+    ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, MoveFrame, PlaneDefinition,
+    PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
 };
+use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+use pm_geometry::greville_abscissae;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::LINEAR_RESOLUTION;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use serde_json::Value;
 
-use super::document::{OldFeature, old_edge, vec3};
+use super::document::{OldFeature, old_edge, old_number, vec3};
 use super::solids::against;
 use super::{Builder, Step, reference, unsupported};
 use crate::translator::TranslationError;
@@ -65,7 +69,9 @@ impl Builder {
 
     /// An old `projectCurve` as a Project Curve: the curves of its sketch (as a profile takes them) or its curve
     /// feature, along the normal of its plane, else of the plane they lie in, onto its Faces (every Face where it
-    /// names none), both ways or to one side; hidden where it was not shown.
+    /// names none), both ways or to one side, rebuilt of its `degree` (3 where absent) within its `tolerance` (0.001
+    /// where absent) as the old projection always was ([`ProjectCurveFeature::rebuild_within`]), an expression of
+    /// either driving it; hidden where it was not shown.
     ///
     /// The side follows the old normal: `forward` (along it) and `reverse` are exchanged where the normal of the
     /// kernel runs against it, for a chosen plane as [`Builder::plane_choice`] says, for the plane of a sketch by the
@@ -73,7 +79,7 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] for a projection without a source; [`TranslationError::Query`] for a reference
-    /// that does not resolve; [`TranslationError::Unsupported`] for another `direction`, and for one side of the plane
+    /// that does not resolve; [`TranslationError::Unsupported`] for another `direction`, for one side of the plane
     /// of a curve feature, whose old normal the file does not give.
     pub(super) fn project_curve(&mut self, f: &OldFeature<'_>) -> Step {
         let (source, old_normal) = match (f.text("curve"), f.text("sketch")) {
@@ -142,9 +148,162 @@ impl Builder {
                 }
             }
         };
-        let mut feature = ProjectCurveFeature::new(name, source, along, faces, sense);
+        let values = self.part.variable_values();
+        let degree = f.driven_number("degree", OLD_PROJECTION_DEGREE, NumberKind::Count, values)?;
+        let tolerance = f.driven_number("tolerance", OLD_PROJECTION_TOLERANCE, NumberKind::Length, values)?;
+        let rebuild = ProjectCurveFeature::rebuild_within(degree.count(), tolerance.real());
+        let mut feature = ProjectCurveFeature::new(name, source, along, faces, sense).with_rebuild(Some(rebuild));
         feature.set_hidden(!shown(f));
-        Ok(self.add(Feature::ProjectCurve(feature)))
+        let mut feature = Feature::ProjectCurve(feature);
+        let drivers = [
+            degree.driver(FeatureParameter::Degree),
+            tolerance.driver(FeatureParameter::Tolerance),
+        ];
+        feature.set_drivers(drivers.into_iter().flatten().collect());
+        Ok(self.add(feature))
+    }
+
+    /// An old `editCurve` as an Edit Curve: its `curves` as the inputs, its rebuild (`method`, `degree`, `count`,
+    /// `tolerance`, `keepEnds`, `keepTangents`, `keepCorners` with the old defaults), its `entries` as moves, its
+    /// `plane` as the plane it flattens onto where `planar`; hidden where it was not shown.
+    ///
+    /// An entry acts on control point `cv` of `of` (the count of the translated base where absent), at the share the
+    /// report of the feature without moves gives that point where `of` is the count of the base, else at the share the
+    /// old regeneration matched it by: the Greville abscissa of `cv` among `of` control points over uniform clamped
+    /// knots. Its `dx`, `dy`, `dz` are the offset in the world; `ref`, a vertex or a point of a sketch, is its
+    /// reference point; `weight` its weight; `disabled` makes it inactive. An entry beyond the count of the base (`cv`
+    /// not below it, `of` absent or equal to it) and one whose `ref` does not resolve did nothing in the old
+    /// regeneration and are left out. An expression drives the degree, the count, the tolerance and the offsets, which
+    /// are the old numbers; one at the control point, the count of an entry or a weight is unsupported.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for an input that does not resolve; [`TranslationError::Unsupported`] for another
+    /// `method`, an entry in the frame of the curve (whose old frame the file does not locate), `planar` without a
+    /// plane, an expression where none drives, and a number its kind does not take ([`old_number`]);
+    /// [`TranslationError::Syntax`] for an entry without `cv` or one beyond its `of`.
+    pub(super) fn edit_curve(&mut self, f: &OldFeature<'_>) -> Step {
+        let inputs = f
+            .get("curves")
+            .and_then(Value::as_array)
+            .map(|curves| curves.iter().map(|c| self.curve(f, c)).collect::<Result<Vec<_>, _>>())
+            .transpose()?
+            .unwrap_or_default();
+        let values = self.part.variable_values().clone();
+        let old_degree = f.driven_number("degree", OLD_EDIT_DEGREE, NumberKind::Count, &values)?;
+        let degree = old_degree.count();
+        let mut drivers: Vec<_> = old_degree.driver(FeatureParameter::Degree).into_iter().collect();
+        let method = match f.text("method").unwrap_or("count") {
+            "count" => {
+                let count = f.driven_number("count", f64::from(degree) + 1.0, NumberKind::Count, &values)?;
+                drivers.extend(count.driver(FeatureParameter::ControlPoints));
+                RebuildMethod::Count(count.count())
+            }
+            "tolerance" => {
+                let tolerance = f.driven_number("tolerance", OLD_EDIT_TOLERANCE, NumberKind::Length, &values)?;
+                drivers.extend(tolerance.driver(FeatureParameter::Tolerance));
+                RebuildMethod::Tolerance(tolerance.real())
+            }
+            other => return Err(unsupported(format!("a rebuild by {other}"))),
+        };
+        let rebuild = Rebuild {
+            degree,
+            method,
+            hold_ends: f.get("keepEnds").and_then(Value::as_bool) != Some(false),
+            hold_tangents: f.flag("keepTangents"),
+            keep_corners: f.flag("keepCorners"),
+        };
+        let flatten_onto = match (f.flag("planar"), f.get("plane")) {
+            (false, _) => None,
+            (true, Some(plane)) => Some(self.plane_choice(f, plane)?.0),
+            (true, None) => return Err(unsupported("an edit of a curve flattened onto no plane")),
+        };
+        let name = self.part.new_feature_name(Token::EditCurve);
+        // The base as the feature without moves rebuilds it: its count and the shares of its control points.
+        let bare = Feature::EditCurve(EditCurveFeature::new(
+            name.clone(),
+            inputs.clone(),
+            rebuild,
+            Vec::new(),
+            flatten_onto.clone(),
+        ));
+        let shares = match bare.edit_curve_report(self.state(), self.part.features()) {
+            Ok(report) => report.map(|r| r.shares).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let mut moves = Vec::new();
+        let plain = |value: Option<&Value>, default: f64, kind: NumberKind| {
+            let number = old_number(value, default, kind, &values)?;
+            match number.expression {
+                None => Ok(number),
+                Some(_) => Err(unsupported("an expression at an entry of an edit of a curve")),
+            }
+        };
+        for entry in f.get("entries").and_then(Value::as_array).into_iter().flatten() {
+            let cv = entry
+                .get("cv")
+                .filter(|v| !v.is_null())
+                .ok_or_else(|| TranslationError::Syntax("the control point of an entry".into()))?;
+            let cv = plain(Some(cv), 0.0, NumberKind::Count)?.count();
+            let count = u32::try_from(shares.len()).expect("a base has fewer than 2³² control points");
+            let of = match entry.get("of").filter(|v| !v.is_null()) {
+                None => count,
+                Some(of) => plain(Some(of), 0.0, NumberKind::Count)?.count(),
+            };
+            if of == count && cv >= count {
+                continue;
+            }
+            if cv >= of {
+                return Err(TranslationError::Syntax(format!(
+                    "an entry at control point {cv} of {of}"
+                )));
+            }
+            if entry
+                .get("frame")
+                .and_then(Value::as_str)
+                .is_some_and(|frame| frame != "world")
+            {
+                return Err(unsupported("an entry in the frame of the curve"));
+            }
+            let to = match entry.get("ref").filter(|v| !v.is_null()) {
+                None => None,
+                Some(point) => match self.point(point) {
+                    Ok(point) => Some(point),
+                    Err(TranslationError::Query(_)) => continue,
+                    Err(other) => return Err(other),
+                },
+            };
+            let share = if of == count {
+                shares[cv as usize]
+            } else {
+                old_share(degree, cv, of)
+            };
+            let index = moves.len();
+            let mut offset = [0.0; 3];
+            for (k, (key, axis)) in [("dx", Coordinate::X), ("dy", Coordinate::Y), ("dz", Coordinate::Z)]
+                .into_iter()
+                .enumerate()
+            {
+                let value = old_number(entry.get(key), 0.0, NumberKind::Length, &values)?;
+                offset[k] = value.real();
+                drivers.extend(value.driver(FeatureParameter::MoveOffset(index, axis)));
+            }
+            let weight = match entry.get("weight").filter(|v| !v.is_null()) {
+                None => None,
+                Some(w) => Some(plain(Some(w), 1.0, NumberKind::Plain)?.real()),
+            };
+            moves.push(
+                ControlMove::new(cv, of, share)
+                    .with_offset(MoveFrame::World, Vec3::from(offset))
+                    .with_to(to)
+                    .with_weight(weight)
+                    .with_active(entry.get("disabled").and_then(Value::as_bool) != Some(true)),
+            );
+        }
+        let mut feature = EditCurveFeature::new(name, inputs, rebuild, moves, flatten_onto);
+        feature.set_hidden(!shown(f));
+        let mut feature = Feature::EditCurve(feature);
+        feature.set_drivers(drivers);
+        Ok(self.add(feature))
     }
 
     /// An old plane normal to a curve feature (mode `normal`, `path` the id of the curve feature) as a Plane normal to
@@ -204,6 +363,34 @@ impl Builder {
 }
 
 /// Whether the old feature `f` was shown: neither `visible: false` nor hidden by the user.
+/// The degree of an old projection without one.
+const OLD_PROJECTION_DEGREE: f64 = 3.0;
+
+/// The tolerance of an old projection without one, in mm.
+const OLD_PROJECTION_TOLERANCE: f64 = 0.001;
+
+/// The degree of an old edit of a curve without one.
+const OLD_EDIT_DEGREE: f64 = 5.0;
+
+/// The tolerance of an old edit of a curve by a tolerance without one, in mm.
+const OLD_EDIT_TOLERANCE: f64 = 0.01;
+
+/// The share the old regeneration matched an entry made on control point `cv` of `of` by: its Greville abscissa among
+/// `of` control points of `degree` over uniform clamped knots on [0, 1].
+///
+/// # Preconditions
+/// `cv` < `of`; `of` > `degree`.
+fn old_share(degree: u32, cv: u32, of: u32) -> f64 {
+    let p = degree as usize;
+    let n = of as usize;
+    assert!(n > p, "an old entry counts more control points than its degree");
+    let spans = n - p;
+    let mut knots = vec![0.0; p + 1];
+    knots.extend((1..spans).map(|i| i as f64 / spans as f64));
+    knots.extend(std::iter::repeat_n(1.0, p + 1));
+    greville_abscissae(p, &knots, false)[cv as usize]
+}
+
 fn shown(f: &OldFeature<'_>) -> bool {
     f.get("visible").and_then(Value::as_bool) != Some(false) && !f.flag("userHidden")
 }

@@ -355,12 +355,12 @@ pub enum RequestBody {
         /// The number of segments each edge is sampled in, from 1 to 1000.
         segments: u32,
     },
-    /// The curvature combs of edges, of the parameter lines of faces and of entities of sketches of the state the view
-    /// `view` shows. Changes nothing. The reply is [`ReplyBody::Comb`].
+    /// The curvature combs of edges, of the parameter lines of faces, of entities of sketches and of construction curves
+    /// of the state the view `view` shows. Changes nothing. The reply is [`ReplyBody::Comb`].
     Comb {
         /// The view whose state is combed: `main` or `preview`.
         view: ViewKind,
-        /// The edges, faces and entities of sketches.
+        /// The edges, faces, entities of sketches and construction curves.
         objects: Vec<NameId>,
         /// The teeth per curve, from 1 to 1000.
         density: u32,

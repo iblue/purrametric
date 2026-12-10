@@ -100,10 +100,16 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   upToOffset: 'parameter.upToOffset',
   modifiedPlace: 'parameter.modifiedPlace',
   thickness: 'parameter.thickness',
+  secondThickness: 'parameter.secondThickness',
   strength: 'parameter.strength',
   vector: 'parameter.vector',
   factor: 'parameter.factor',
   share: 'parameter.share',
+  degree: 'parameter.degree',
+  controlPoints: 'parameter.controlPoints',
+  tolerance: 'parameter.tolerance',
+  moveOffset: 'parameter.moveOffset',
+  moveWeight: 'parameter.moveWeight',
 };
 
 /**
