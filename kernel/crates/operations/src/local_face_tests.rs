@@ -14,6 +14,7 @@ use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
+use crate::local_sweep_tests::{Case, Outcome, Part, keep, layouts, orientations, run};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
 use crate::{BoolOp, EdgeSplit, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
@@ -283,20 +284,97 @@ fn an_edge_the_solid_keeps_split_beside_a_moved_face_stays_split() {
 }
 
 #[test]
-fn the_wall_of_a_hole_moved_out_of_the_material_narrows_it_and_fails_where_it_would_close() {
+fn the_wall_of_a_hole_moved_out_of_the_material_narrows_it_and_closes_it_onto_its_axis_and_past() {
     // The block 40 × 40 × 20 with a through hole of radius 5: its wall moved by 1 along its normal, into the hole,
-    // leaves the radius 4. By 5 and by 6 the hole would close, which the skin does not build: the wall is named.
+    // leaves the radius 4. By 5 and by 6 the wall keeps no region, and the top and the bottom, parallel, do not meet:
+    // each closes the ring of the hole, and the hole closes. The general case is the block without the hole, its six
+    // faces, twelve edges and eight vertices.
     let mut world = World::new();
     let (body, wall) = holed(&mut world, 20.0, 20.0, -1.0);
     let result = moved(&mut world, body, &[wall], 1.0).expect("a hole narrows");
     let volume = volume_of_one(&world, &result);
     assert!(near(volume, 32000.0 - 320.0 * PI), "{volume}");
     for distance in [5.0, 6.0] {
-        let failed = moved(&mut world, body, &[wall], distance);
-        assert_eq!(
-            failed,
-            Err(SolidOffsetError::Skin(SkinError::SurfaceEnds(wall))),
-            "{distance}"
+        let closed = moved(&mut world, body, &[wall], distance).expect("the hole closes");
+        let volume = volume_of_one(&world, &closed);
+        assert!(near(volume, 32000.0), "{distance}: {volume}");
+        let block = world.body(closed[0]);
+        let counts = (block.faces().count(), block.edges().count(), block.vertices().count());
+        assert_eq!(counts, (6, 12, 8), "{distance}");
+    }
+}
+
+#[test]
+fn a_boss_whose_top_moves_below_its_foot_is_gone() {
+    // The block 40 × 40 × 10 with the boss of radius 5 about (20, 20) up to z = 20 on it. Its top moved in by 15 lies
+    // at z = 5, below the foot: the side of the boss keeps no region, and the top of the block and the top of the
+    // boss, parallel, do not meet. The top of the block closes the ring of the foot and covers its disc; the top of
+    // the boss lies inside its ring on its plane and goes. The general case: the block alone, 16000. By 5 the boss
+    // is 5 high.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 10.0));
+    let boss = column(&mut world, 2, 20.0, 20.0, 5.0, 10.0, 10.0);
+    let united = world.boolean(body, &[boss], BoolOp::Unite).expect("a boss").bodies[0];
+    let top = world
+        .body(united)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).coincides(Vec3::Z, 1e-9) && f.loops().count() == 1)
+        .expect("the top of the boss")
+        .id();
+    let lower = moved(&mut world, united, &[top], -5.0).expect("a lower boss");
+    assert!(near(volume_of_one(&world, &lower), 16000.0 + 125.0 * PI));
+    let gone = moved(&mut world, united, &[top], -15.0).expect("the boss is gone");
+    assert!(near(volume_of_one(&world, &gone), 16000.0));
+    let block = world.body(gone[0]);
+    assert_eq!(
+        (block.faces().count(), block.edges().count(), block.vertices().count()),
+        (6, 12, 8)
+    );
+}
+
+#[test]
+fn a_primitive_or_a_piece_of_which_nothing_is_left_is_left_out() {
+    // A ball united with a column, each case against the general case: the ball and the column built apart with the
+    // face moved, one whose face moved through it left out, the two united (the sweep of the local operation).
+    use crate::local_sweep_tests::{Case, Outcome, Part, layouts, run};
+    let layout = |name: &str| {
+        layouts()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("a layout of the sweep")
+            .1
+    };
+    for (name, part, distance) in [
+        // The column in the ball of radius 30, its side of radius 18 moved in by 19: the ball alone. The side keeps
+        // no region, and the start and the end, parallel, close their rings and go.
+        ("report", Part::Side, -19.0),
+        // Its end moved past its start, 60 away: the ball alone.
+        ("report", Part::End, -64.0),
+        // The ball of radius 12 on the side of the column moved in by its radius: the whole sphere goes, and the side
+        // of the column closes the ring it stood in: the column alone.
+        ("ball-on-side", Part::Sphere, -12.0),
+        // The column through the ball, its start moved in past where it enters: the start and the sphere meet only
+        // where the start grew away from the column, not over it, so each closes its ring, and the start goes: the
+        // ball with the rest of the column below it.
+        ("through", Part::Start, -23.0),
+        ("through", Part::End, -64.0),
+        // The column whose start lies inside the ball, its end moved in past where it enters: the ball alone.
+        ("start-inside", Part::End, -31.0),
+        ("start-inside", Part::End, -64.0),
+    ] {
+        let case = Case {
+            layout: layout(name),
+            rounds: Vec::new(),
+            radius: 0.0,
+            part,
+            distance,
+        };
+        let outcome = run(&case);
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{name} {part:?} {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
         );
     }
 }
@@ -862,4 +940,122 @@ fn a_pocket_with_a_dimple_in_its_floor_moves_its_top_and_its_floor() {
         matches!(failed, Err(SolidOffsetError::Skin(SkinError::Collapses(_)))),
         "{failed:?}"
     );
+}
+
+/// The case of the sweep of a ball united with a column ([`crate::local_sweep_tests`]) in the layout `layout`, turned
+/// by `turn`, without rounds: the face `part` moved by `distance`.
+fn sweep_case(layout: &str, turn: &str, part: Part, distance: f64) -> Case {
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == layout)
+        .expect("a layout of the sweep")
+        .1;
+    let axes = orientations()
+        .into_iter()
+        .find(|(name, _)| *name == turn)
+        .expect("an orientation of the sweep")
+        .1;
+    Case {
+        layout: layout.turned(axes),
+        rounds: Vec::new(),
+        radius: 0.0,
+        part,
+        distance,
+    }
+}
+
+/// Asserts that the case of the sweep gives the solids of its general case.
+fn as_general(layout: &str, turn: &str, part: Part, distance: f64) {
+    let outcome = run(&sweep_case(layout, turn, part, distance));
+    assert!(
+        matches!(outcome, Outcome::Same),
+        "{layout} {turn} {part:?} {distance}: {} {}",
+        outcome.kind(),
+        outcome.detail()
+    );
+}
+
+#[test]
+fn the_hole_of_a_ball_around_its_pole_that_the_pole_leaves_is_a_loop_that_no_longer_winds() {
+    // A ball on the rim of the end of a column: the hole the column leaves in the sphere holds its lower pole, and
+    // the loop of the hole winds once around the sphere. Grown by 4, the pole lies outside the column: the new loop
+    // does not wind, and its lanes form a chain only where they are laid after each other.
+    let case = sweep_case("ball-on-rim", "y", Part::Sphere, 4.0);
+    let mut world = World::new();
+    let body = case.layout.united(&mut world).expect("the ball and the column unite")[0];
+    let chosen = case.layout.faces(&world, body, Part::Sphere);
+    let old_sphere = chosen[0];
+    let wound = world.face(old_sphere).loops().map(|l| l.winding()).collect::<Vec<_>>();
+    assert!(
+        wound.iter().all(|&w| w != (0, 0)),
+        "the hole winds around the pole: {wound:?}"
+    );
+    let image = |face: FaceId| {
+        if chosen.contains(&face) {
+            FaceImage::offset(4.0)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let skin = crate::skin::solid_skin(&mut world, body, image, keep)
+        .expect("the skin keeps the topology")
+        .expect("something is left");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![]);
+    let (_, sphere) = *skin
+        .faces
+        .iter()
+        .find(|(old, _)| *old == old_sphere)
+        .expect("the image of the sphere");
+    assert!(
+        world
+            .face(sphere)
+            .loops()
+            .all(|l| l.is_aligned() && l.winding() == (0, 0))
+    );
+    for distance in [4.0, 8.0, 12.0, 17.0] {
+        as_general("ball-on-rim", "y", Part::Sphere, distance);
+    }
+    as_general("report", "oblique", Part::Side, -8.0);
+    as_general("off-centre", "z", Part::Side, 17.0);
+}
+
+#[test]
+fn an_edge_that_would_run_on_past_a_pole_takes_the_solid_by_its_pieces() {
+    // The start of the column lies in the plane through the centre and the poles of the ball. The side of the column
+    // grown by 31 cuts that plane beyond both poles: the circle of the start, an edge between the ball and the start
+    // that keep their places, would run on over both poles, past the domain of the sphere. The skin fails, and the
+    // solid is taken by its pieces.
+    for distance in [31.0, 42.0] {
+        as_general("report", "y", Part::Side, distance);
+        as_general("report", "x", Part::Side, distance);
+    }
+}
+
+#[test]
+fn the_circle_of_the_start_of_a_column_through_the_poles_of_a_ball_carries_no_shape_at_them() {
+    // A column wider than the ball, whose start lies in the plane through the poles: the circle of the start is
+    // split at the poles. The side narrowed by 12 moves the corners of the cap past the poles: the edges from them to
+    // the poles are drawn to points, and the skin builds. The sphere shrunk by 8 lies inside the side: the cap is a
+    // lens whose side along the start runs through the poles, and the column is closed by its own faces.
+    for (part, distance) in [
+        (Part::Side, -12.0),
+        (Part::Side, -31.0),
+        (Part::Sphere, -8.0),
+        (Part::Sphere, 17.0),
+        (Part::Start, 4.0),
+        (Part::End, -42.0),
+    ] {
+        as_general("wide", "y", part, distance);
+        as_general("wide", "x", part, distance);
+    }
+}
+
+#[test]
+fn an_edge_that_runs_on_beyond_its_old_end_holds_its_lanes_there_within_its_tolerance() {
+    // The side of a column standing off the centre of a ball grown by 8: the circle in which the start of the column
+    // cuts the ball, an edge between two faces that keep their places, runs on beyond its old start to the corner of
+    // the grown side. The curve of its lane on the sphere, run on past its data, parts from the circle there by more
+    // than the tolerance the edge had, which the new edge takes over.
+    as_general("off-centre", "oblique", Part::Side, 8.0);
 }

@@ -1067,7 +1067,8 @@ fn uncovered(
 /// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
 /// side on one surface merged ([`brought_together`]), where the skin holds and, for a solid read by its pieces
 /// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
-/// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]).
+/// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
+/// leaves nothing of it ([`skin::solid_skin`]).
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
@@ -1084,7 +1085,9 @@ fn regularized(
         return Ok(vec![unchanged(world, body, name)]);
     }
     let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
-        Ok(skin) => match (reading == Reading::Pieces)
+        // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
+        Ok(None) => return Ok(Vec::new()),
+        Ok(Some(skin)) => match (reading == Reading::Pieces)
             .then(|| uncovered(world, body, images, &skin))
             .flatten()
         {
@@ -1106,8 +1109,9 @@ fn regularized(
 /// The image of `body` taken by its pieces: at its shells, the outer shell less the image of every cavity; or at its
 /// features, B₀ ([`without_features`]) united with the image of every protrusion and less that of every depression,
 /// each feature closed as [`feature_piece`] closes it. Each piece gets the images of the faces it comes from, along the
-/// other normal where it is turned, and is taken by the same rule ([`regularized`]). None where `body` has no pieces,
-/// or the image of a piece fails with the failure of its skin: no piece helps, and the pieces made are removed.
+/// other normal where it is turned, and is taken by the same rule ([`regularized`]); a piece of which nothing is left
+/// is left out of the union or the difference ([`combined`]). None where `body` has no pieces, or the image of a piece
+/// fails with the failure of its skin: no piece helps, and the pieces made are removed.
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails; the bodies made are
@@ -1249,7 +1253,8 @@ fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Nam
 }
 
 /// The bodies `target` combined with `parts` by `op`, a union or a difference, with the faces the boolean leaves side
-/// by side on one surface merged; all bodies given are used up.
+/// by side on one surface merged; all bodies given are used up. An empty side is left out: no parts leave `target` as
+/// it is, and of no target the union is `parts`, the difference nothing.
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean fails; the bodies are removed then.
@@ -1270,6 +1275,7 @@ fn combined(
         return Ok(target);
     }
     match op {
+        BoolOp::Unite if target.is_empty() => Ok(parts),
         BoolOp::Unite => {
             let mut all = target;
             all.extend(parts);
@@ -1454,7 +1460,9 @@ mod tests {
             }
         };
         let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
-        let skin = skin::solid_skin(world, body, image, keep).expect("the skin holds: the topology stays");
+        let skin = skin::solid_skin(world, body, image, keep)
+            .expect("the skin holds: the topology stays")
+            .expect("something is left of the ball and the column");
         (body, images, skin)
     }
 

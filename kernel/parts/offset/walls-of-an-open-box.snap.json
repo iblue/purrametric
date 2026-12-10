@@ -13,7 +13,7 @@
       "vertices": 8,
       "genus": 0,
       "volume": 0.0,
-      "area": 600.0000000000005,
+      "area": 599.9999999999999,
       "centroid": [
         10.0,
         5.0,
@@ -79,18 +79,18 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 240,
+        "CurveEvaluations": 316,
         "SurfaceEvaluations": 176
       }
     },
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 576,
         "NewtonSolves": 40,
         "NewtonSteps": 36,
         "Projections": 20,
-        "SurfaceEvaluations": 580,
+        "SurfaceEvaluations": 772,
         "SurfaceIntersections": 4
       }
     }

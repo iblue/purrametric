@@ -1922,7 +1922,9 @@ pub trait OperationsWorld {
     ///
     /// # Returns
     /// The solids of the result, with the shells their faces make: one where the raw image keeps the topology, none
-    /// where nothing is left (a ring thinner than twice the distance), several where it falls apart.
+    /// where nothing is left (a ring thinner than twice the distance; every face vanishes, as the faces of a disc
+    /// thinner than twice the distance; the raw image is turned inside out), several where it falls apart. A piece
+    /// of a decomposition of which nothing is left is left out of the union or the difference.
     ///
     /// # Preconditions
     /// `body` is a solid; not every image is the identity.

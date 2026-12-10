@@ -388,9 +388,13 @@ pub(crate) fn thicken(
         if zero(distance) {
             return Ok(None);
         }
-        skin::planned(world, &faces, &vec![FaceImage::offset(distance); faces.len()])
-            .map(Some)
-            .map_err(ThickenError::Skin)
+        let plan = skin::planned(world, &faces, &vec![FaceImage::offset(distance); faces.len()])
+            .map_err(ThickenError::Skin)?;
+        // A skin of no face thickens nothing: where every face vanishes, the first gap is the failure.
+        match plan.nothing_left() {
+            Some(why) => Err(ThickenError::Skin(why)),
+            None => Ok(Some(plan)),
+        }
     };
     let plans = [plan_of(front)?, plan_of(-behind)?];
     let layers = [
