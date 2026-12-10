@@ -28,18 +28,9 @@ use crate::vector::Vec3;
 /// below 10⁻¹⁸. Depends on nothing else.
 pub const ROTATION_SERIES_BELOW: f64 = 0.1;
 
-/// The matrix of the cross product with `v`: [v]×·w = v × w.
-fn cross_matrix(v: Vec3) -> Mat3 {
-    Mat3::from_rows(
-        Vec3::new(0.0, -v.z, v.y),
-        Vec3::new(v.z, 0.0, -v.x),
-        Vec3::new(-v.y, v.x, 0.0),
-    )
-}
-
 /// I + f·[ω]× + g·[ω]×², the form of every map of this module.
 fn rodrigues(omega: Vec3, f: f64, g: f64) -> Mat3 {
-    let k = cross_matrix(omega);
+    let k = Mat3::cross_product(omega);
     let k2 = k * k;
     let mut values = [0.0; 9];
     for (i, value) in values.iter_mut().enumerate() {

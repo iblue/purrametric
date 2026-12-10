@@ -616,6 +616,29 @@ pub trait AnalysisWorld {
     /// ```
     fn shape(&self, element: Element) -> Shape;
 
+    /// How far `element` may lie from its exact place: the largest tolerance of the edges of a face, of an edge and
+    /// its vertices, of a vertex; at least the linear resolution. Two elements agree within the sum of their
+    /// tolerances.
+    ///
+    /// # Preconditions
+    /// The element exists in the world.
+    ///
+    /// # Cost
+    /// O(edges of a face); O(1) for an edge or a vertex.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::Element;
+    /// use pm_analysis::prelude::*;
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    /// use pm_topology::World;
+    ///
+    /// let mut world = World::new();
+    /// let v = world.add_vertex(Vec3::ZERO, None, None);
+    /// assert_eq!(world.tolerance(Element::Vertex(v)), LINEAR_RESOLUTION);
+    /// ```
+    fn tolerance(&self, element: Element) -> f64;
+
     /// What `a` and `b` measure against each other: their distance ([`AnalysisWorld::distance`]), the angle between
     /// planes and lines, the distance of parallel planes and of centres or axes ([`PairMeasure`]). Parallel means
     /// parallel within the sum of the tolerances of both over the diagonal of their box.
@@ -829,6 +852,10 @@ impl AnalysisWorld for World {
 
     fn shape(&self, element: Element) -> Shape {
         inquiry::shape(self, element)
+    }
+
+    fn tolerance(&self, element: Element) -> f64 {
+        inquiry::tolerance(self, element)
     }
 
     fn measure_pair(&self, a: Element, b: Element) -> PairMeasure {

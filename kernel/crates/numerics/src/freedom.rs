@@ -16,7 +16,7 @@
 
 use crate::accuracy::CONSTRAINT_RESOLUTION;
 use crate::compare::{Comparison, classify};
-use crate::linalg::{Matrix, max_abs};
+use crate::linalg::{Matrix, Vector, max_abs};
 
 /// Relative size below which a pivot of the QR decomposition of the Jacobian of a system of constraints, or a
 /// component of a direction of its null space, counts as zero in the analysis.
@@ -129,6 +129,48 @@ impl Matrix {
             .collect();
         rows.sort_unstable();
         rows
+    }
+
+    /// Per group of rows of a Jacobian whether removing the group leaves the rank: the redundant constraints of a
+    /// system whose constraints have several rows each, whatever their order. With L an orthonormal basis of the left
+    /// null space (the dependencies among the rows, the trailing columns of Q), removing the rows S lowers the rank by
+    /// |S| − rank(L_S), so a group is removable where its rows of L have full rank: each of its rows is a combination
+    /// of the rows outside it. The rank of the Jacobian is decided with [`ANALYSIS_RATIO`] times its largest column
+    /// norm, as in [`Matrix::freedom`]; the rank of L_S, whose columns are unit vectors, with [`ANALYSIS_RATIO`].
+    ///
+    /// # Preconditions
+    /// Every row of a group is a row of the Jacobian.
+    ///
+    /// # Cost
+    /// O(m · n · min(m, n)) for the decomposition and O(m² · n) for the left null space; per group a decomposition
+    /// of its rows of L.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x = 1 twice and y = 2, three constraints of one row each: either x is removable, y is not.
+    /// let jacobian = Matrix::from_rows(3, 2, vec![1.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    /// assert_eq!(jacobian.removable_groups(&[vec![0], vec![1], vec![2]]), vec![true, true, false]);
+    /// ```
+    pub fn removable_groups(&self, groups: &[Vec<usize>]) -> Vec<bool> {
+        let qr = self.qr();
+        let rank = qr.rank(ANALYSIS_RATIO * self.largest_column_norm());
+        let dependencies: Vec<Vector> = (rank..self.rows()).map(|j| qr.q_column(j)).collect();
+        groups
+            .iter()
+            .map(|group| {
+                if group.len() > dependencies.len() {
+                    return false;
+                }
+                let values = group
+                    .iter()
+                    .flat_map(|&row| dependencies.iter().map(move |d| d[row]))
+                    .collect();
+                let rows_of_l = Matrix::from_rows(group.len(), dependencies.len(), values);
+                rows_of_l.qr().rank(ANALYSIS_RATIO) == group.len()
+            })
+            .collect()
     }
 }
 
@@ -243,6 +285,39 @@ mod tests {
         let whole = jacobian.dependent_rows(ANALYSIS_RATIO * jacobian.qr().largest_pivot());
         assert_eq!(jacobian.redundant_rows(), whole);
         assert_eq!(whole, vec![2], "the doubled first row");
+    }
+
+    #[test]
+    fn a_group_of_rows_is_removable_where_the_other_rows_give_each_of_its_rows() {
+        // Two planes of three rows each, the same twice (both removable), and a plane across them that shares one
+        // turn with them (one dependent row, but the group not removable).
+        let plane = |normal: usize, turns: [usize; 2]| {
+            let mut rows = vec![0.0; 18];
+            rows[normal] = 1.0;
+            rows[6 + 3 + turns[0]] = 1.0;
+            rows[12 + 3 + turns[1]] = 1.0;
+            rows
+        };
+        let mut values = plane(2, [0, 1]);
+        values.extend(plane(2, [0, 1]));
+        values.extend(plane(0, [1, 2]));
+        let jacobian = Matrix::from_rows(9, 6, values);
+        let groups = [vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]];
+        assert_eq!(jacobian.removable_groups(&groups), vec![true, true, false]);
+        // Against the general case: the rank without the group.
+        let rank = |rows: &[usize]| {
+            let all: Vec<usize> = (0..6).collect();
+            6 - jacobian.submatrix(rows, &all).freedom().directions()
+        };
+        for (k, group) in groups.iter().enumerate() {
+            let others: Vec<usize> = (0..9).filter(|r| !group.contains(r)).collect();
+            assert_eq!(rank(&others) == rank(&(0..9).collect::<Vec<_>>()), k < 2);
+        }
+        // A group of more rows than there are dependencies is never removable; without rows always.
+        assert_eq!(
+            jacobian.removable_groups(&[vec![0, 1, 2, 6], vec![]]),
+            vec![false, true]
+        );
     }
 
     #[test]

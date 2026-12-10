@@ -6,6 +6,8 @@ use pm_features::{FeatureError, ReferenceError};
 use pm_naming::Name;
 
 use crate::definition::DefinitionId;
+use crate::element::ElementKind;
+use crate::mate::{MateCode, MateParameterError};
 use crate::occurrence::OccurrencePath;
 
 /// Why an edit of an assembly document is refused or a derived object fails.
@@ -120,6 +122,70 @@ pub enum AssemblyError {
         definition: DefinitionId,
         /// Which integral did not converge.
         error: MeasureError,
+    },
+}
+
+/// Why a mate is not solved, or why the mates of a block of components do not hold.
+#[derive(Clone, Debug)]
+pub enum MateError {
+    /// The pair of elements is outside the case tables of the kind.
+    Unsupported {
+        /// The mate.
+        mate: Name,
+        /// Its kind.
+        kind: MateCode,
+        /// The kind of the element of its first reference.
+        a: ElementKind,
+        /// The kind of the element of its second reference.
+        b: ElementKind,
+    },
+    /// Both references lie in one rigid occurrence (one component, two components of one rigid sub-assembly, or
+    /// both in the assembly itself): the mate relates nothing that can move.
+    SameOccurrence {
+        /// The mate.
+        mate: Name,
+    },
+    /// Round elements that are to coincide have radii (or half-angles) that differ beyond the sum of their
+    /// tolerances.
+    RadiiDiffer {
+        /// The mate.
+        mate: Name,
+        /// The radius of the first element.
+        ra: f64,
+        /// The radius of the second element.
+        rb: f64,
+    },
+    /// The mates carry a residual no motion of their block removes; the block keeps its poses.
+    Conflict {
+        /// The mates in conflict, all of them.
+        mates: Vec<Name>,
+        /// The largest residual no motion removes, in mm.
+        residual: f64,
+    },
+    /// The solve of a block stopped above the resolution without a proven conflict; the block keeps its poses.
+    Unsolved {
+        /// The mates whose residuals stay above the resolution.
+        mates: Vec<Name>,
+    },
+    /// The active set of the limits of a block came back to a set it had, or used up its rounds; the block keeps
+    /// its poses.
+    LimitsUnsettled {
+        /// The limited mates of the block.
+        mates: Vec<Name>,
+    },
+    /// A reference of the mate does not resolve.
+    Reference {
+        /// The mate.
+        mate: Name,
+        /// Why, as for a reference through an occurrence.
+        error: Box<AssemblyError>,
+    },
+    /// A parameter of the mate is out of its range.
+    Parameter {
+        /// The mate.
+        mate: Name,
+        /// Which.
+        error: MateParameterError,
     },
 }
 

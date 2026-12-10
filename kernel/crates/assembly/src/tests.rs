@@ -13,12 +13,12 @@ use pm_features::{
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
-use pm_sketch::{EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
+use pm_sketch::{CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
 
 use crate::*;
 
 /// A sink for bugs that no test of assemblies may meet.
-struct NoBugs;
+pub(crate) struct NoBugs;
 
 impl BugSink for NoBugs {
     fn write(&self, _file: BugFile) -> BugId {
@@ -27,8 +27,7 @@ impl BugSink for NoBugs {
 }
 
 /// A part of rectangles in the plane Top, each extruded by `height` as a body of its own.
-fn part_of(rectangles: &[(f64, f64, f64, f64)], height: f64) -> Part {
-    let mut part = Part::new(Arc::new(NoBugs));
+pub(crate) fn part_of(rectangles: &[(f64, f64, f64, f64)], height: f64) -> Part {
     let mut edits = Vec::new();
     for &(x, y, w, d) in rectangles {
         let first = edits.len();
@@ -51,14 +50,36 @@ fn part_of(rectangles: &[(f64, f64, f64, f64)], height: f64) -> Part {
             });
         }
     }
+    extruded(&edits, rectangles.len(), height)
+}
+
+/// A round bar: a circle of `radius` about the origin of the plane Top, extruded by `height`.
+pub(crate) fn round(radius: f64, height: f64) -> Part {
+    let edits = [
+        SketchEdit::AddPoint { position: Vec3::ZERO },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: SketchRef::Created { edit: 0, index: 0 },
+                radius,
+            }),
+            construction: false,
+        },
+    ];
+    extruded(&edits, 1, height)
+}
+
+/// A part of one sketch in the plane Top made by `edits`, whose first `regions` regions are each extruded by
+/// `height` as a body of its own.
+fn extruded(edits: &[SketchEdit], regions: usize, height: f64) -> Part {
+    let mut part = Part::new(Arc::new(NoBugs));
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
-        .edit(&edits)
+        .edit(edits)
         .expect("the sketch solves");
     let feature = SketchFeature::new(name, PlaneChoice::Base(BasePlane::Top), false, sketch);
     part.insert(Feature::Sketch(feature));
     part.regenerate(0).expect("the sketch regenerates");
-    for k in 0..rectangles.len() {
+    for k in 0..regions {
         let state = part.state_after(0).expect("computed");
         let regions = &state.sketches().last().expect("a sketch").regions;
         let region = Reference::new(state, regions[k].name.clone()).expect("the region exists");
@@ -77,12 +98,12 @@ fn part_of(rectangles: &[(f64, f64, f64, f64)], height: f64) -> Part {
 }
 
 /// A block from the origin to (w, d, h).
-fn block(w: f64, d: f64, h: f64) -> Part {
+pub(crate) fn block(w: f64, d: f64, h: f64) -> Part {
     part_of(&[(0.0, 0.0, w, d)], h)
 }
 
 /// The canonical bytes of a content for the tests: what the features, the assembly or the original are.
-fn canonical(content: &Content) -> Vec<u8> {
+pub(crate) fn canonical(content: &Content) -> Vec<u8> {
     match content {
         Content::Part(part) => format!("{:?}", part.features()),
         Content::Assembly(assembly) => format!("{assembly:?}"),
@@ -92,7 +113,7 @@ fn canonical(content: &Content) -> Vec<u8> {
 }
 
 /// Inserts a component of `part` into `document` at `pose`.
-fn insert(document: &mut AssemblyDocument, part: Part, label: &str, pose: Pose) -> Name {
+pub(crate) fn insert(document: &mut AssemblyDocument, part: Part, label: &str, pose: Pose) -> Name {
     let incoming = Incoming::Part {
         part: Box::new(part),
         label: label.into(),
@@ -104,12 +125,12 @@ fn insert(document: &mut AssemblyDocument, part: Part, label: &str, pose: Pose) 
 }
 
 /// A rotation about z by `angle` through `origin`, then a shift to `at`.
-fn turned(angle: f64, at: Vec3) -> Pose {
+pub(crate) fn turned(angle: f64, at: Vec3) -> Pose {
     Pose::new(Transform::from_rotation(Vec3::Z, angle).then(&Transform::from_translation(at)))
 }
 
 /// The name of the planar face of `state` whose normal is `normal`.
-fn face(state: &State, normal: Vec3) -> Name {
+pub(crate) fn face(state: &State, normal: Vec3) -> Name {
     let world = state.world();
     world
         .faces()
@@ -123,7 +144,7 @@ fn face(state: &State, normal: Vec3) -> Name {
 }
 
 /// The reference to the face of `state` whose normal is `normal`.
-fn face_reference(state: &State, normal: Vec3) -> Reference {
+pub(crate) fn face_reference(state: &State, normal: Vec3) -> Reference {
     Reference::new(state, face(state, normal)).expect("the face exists")
 }
 
@@ -148,14 +169,14 @@ fn member(document: &AssemblyDocument, name: &Name) -> Member {
 }
 
 /// Two poses within rounding of each other, compared by their images of a few points.
-fn assert_same_pose(a: &Pose, b: &Pose) {
+pub(crate) fn assert_same_pose(a: &Pose, b: &Pose) {
     for p in [Vec3::ZERO, Vec3::X * 10.0, Vec3::new(3.0, -7.0, 11.0)] {
         assert!(a.apply_point(p).dist(b.apply_point(p)) < 1e-9, "{a:?} against {b:?}");
     }
 }
 
 /// A linear layout along X with `count` instances `spacing` apart.
-fn along_x(count: u32, spacing: f64) -> PatternLayout {
+pub(crate) fn along_x(count: u32, spacing: f64) -> PatternLayout {
     PatternLayout::Linear {
         first: LinearDirection {
             direction: AxisChoice::Base(BaseAxis::X),
