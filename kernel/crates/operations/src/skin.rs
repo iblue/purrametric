@@ -91,8 +91,10 @@ pub enum SkinError {
     /// surface holds its images, its images end at one point, or a corner of it is no edge of exactly two faces.
     Steps(EdgeId),
     /// The two faces of the new solid, which share no edge and no vertex, cut each other: the image of a solid would
-    /// run through itself, e.g. where a hole near a wall grows into the offset of the wall. Each named by what it
-    /// comes from: the image of a face, or the step face at a step edge.
+    /// run through itself, e.g. where a hole near a wall grows into the offset of the wall. For a solid read by its
+    /// pieces also: the first face, where it goes on behind what stands on it, is cut by the second, which did not cut
+    /// it before (a ball that comes out through the end of the column standing in it). Each named by what it comes
+    /// from: the image of a face, or the step face at a step edge.
     Crosses(SkinFace, SkinFace),
     /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
     /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a

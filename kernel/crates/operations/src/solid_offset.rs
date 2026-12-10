@@ -35,8 +35,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Convexity, EnclosedFace};
+use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
 use pm_numerics::MAX_LOCAL_TOL;
 use pm_oriented_geometry::prelude::*;
@@ -45,7 +46,7 @@ use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
 use crate::patch;
-use crate::skin::{self, FaceImage, SkinCell, SkinError};
+use crate::skin::{self, FaceImage, SkinCell, SkinError, SkinFace};
 
 /// Why a solid has no offset.
 #[derive(Clone, Debug, PartialEq)]
@@ -476,13 +477,14 @@ fn rebuilt_without(world: &mut World, face: FaceId, closed: &[usize]) -> FaceId 
 
 /// Replaces the face `face` by a cap per loop of it at the places `loops`: the disc each bounds on the surface of the
 /// face on the side away from it, the face turned around and bounded by that loop alone, with its name. The face is
-/// stripped; its edges stay. The caps in the order of `loops`.
+/// removed; an edge of it stays where a cap or another face runs along it, and is removed with it otherwise (a slit,
+/// an edge to a face that was removed the same way). The caps in the order of `loops`.
 ///
 /// # Preconditions
 /// Every place of `loops` is that of a loop of `face`.
 ///
 /// # Cost
-/// The lanes of the loops copied; one face added per cap.
+/// The lanes of the face visited and those of the loops copied; one face added per cap.
 fn caps_on(world: &mut World, face: FaceId, loops: &[usize]) -> Vec<FaceId> {
     let old = world.face(face);
     let (shell, surface, facing, name) = (
@@ -503,8 +505,9 @@ fn caps_on(world: &mut World, face: FaceId, loops: &[usize]) -> Vec<FaceId> {
                 .collect(),
         })
         .collect();
+    let edges: BTreeSet<EdgeId> = old.lanes().map(|lane| lane.edge().id()).collect();
     world.strip_face(face);
-    specs
+    let caps = specs
         .into_iter()
         .map(|spec| {
             world.add_face(
@@ -516,7 +519,13 @@ fn caps_on(world: &mut World, face: FaceId, loops: &[usize]) -> Vec<FaceId> {
                 vec![spec],
             )
         })
-        .collect()
+        .collect();
+    for edge in edges {
+        if world.edge(edge).lanes().next().is_none() {
+            world.remove_edge(edge);
+        }
+    }
+    caps
 }
 
 /// The feet `feet` grouped by their faces: per face the places of its loops that are feet, in the order of the faces.
@@ -779,12 +788,46 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Piece, Vec<Piece>) {
     (outer_piece, cavities)
 }
 
+/// How the solid is read whose image is taken ([`image_of_solid`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reading {
+    /// The solid is the set of points its boundary encloses, and its image the regularized image of that boundary:
+    /// an offset of the solid, the inner side of a hollow. Its skin is its image wherever the skin holds.
+    Boundary,
+    /// The solid is what it is made of: a face belongs to one piece of it and moves that piece alone (the end of a
+    /// column standing in a ball shortens the column and leaves the ball whole). Its skin is its image only while
+    /// what the solid hides stays hidden ([`uncovered`]).
+    Pieces,
+}
+
 /// See [`crate::OperationsWorld::offset_solid`].
 pub(crate) fn offset_solid(
     world: &mut World,
     body: BodyId,
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
+) -> Result<Vec<BodyId>, SolidOffsetError> {
+    image_of_solid(world, body, image, name, Reading::Boundary)
+}
+
+/// The regularized image of the solid `body`, each face under its image (`image`), read as `reading` says: the
+/// offset of a solid ([`crate::OperationsWorld::offset_solid`], [`Reading::Boundary`]) or the solid of a local
+/// operation ([`crate::OperationsWorld::local_operation`], [`Reading::Pieces`]). The new solids, named by `name`.
+///
+/// # Preconditions
+/// `body` is a solid; not every image is the identity.
+///
+/// # Errors
+/// Those of [`crate::OperationsWorld::offset_solid`].
+///
+/// # Cost
+/// That of [`regularized`].
+pub(crate) fn image_of_solid(
+    world: &mut World,
+    body: BodyId,
+    image: impl Fn(FaceId) -> FaceImage,
+    name: impl Fn(SkinCell<'_>) -> Name,
+    reading: Reading,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
@@ -795,7 +838,7 @@ pub(crate) fn offset_solid(
         !images.values().all(FaceImage::is_identity),
         "a local operation moves a face of the solid: not every image is the identity"
     );
-    regularized(world, body, &images, &name)
+    regularized(world, body, &images, &name, reading)
 }
 
 /// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
@@ -837,34 +880,230 @@ fn brought_together(world: &World, skin: &skin::Skin, images: &BTreeMap<FaceId, 
         .collect()
 }
 
+/// The loops of the faces of `body` that bound a disc of the surface of their face on the side away from it
+/// ([`OrientedFaceRef::disc_loops`]), as (face, place among its loops), ascending: where a face goes on behind what
+/// stands on the loop. A blend has none: it is the blend of the edge between its supports and ends where they do.
+///
+/// # Cost
+/// Per face that is no blend the sign of the area of every loop that does not wind.
+fn loops_with_discs(world: &World, body: BodyId) -> Vec<(FaceId, usize)> {
+    let mut found: Vec<(FaceId, usize)> = world
+        .body(body)
+        .faces()
+        .filter(|face| face.blend().is_none())
+        .flat_map(|face| face.disc_loops().into_iter().map(move |index| (face.id(), index)))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// The faces of `body` whose continuation beyond one of the loops `feet` is cut by another face of `body`, among the
+/// pairs `asked` names: per loop the faces that cut the disc it bounds along a curve and have no edge and no vertex of
+/// the loop, as (the face of the disc, the face that cuts it). The disc is where the face goes on behind what stands
+/// on the loop: the part of a ball inside the column that stands in it, the top of a plate under a boss. A face that
+/// cuts it runs through that part. `asked` gets the face of a disc, the faces along its loop (the face itself among
+/// them) and another face, and says whether that pair is looked at.
+///
+/// # Preconditions
+/// `feet` are loops of faces of `body` that bound discs ([`loops_with_discs`]), ascending.
+///
+/// # Cost
+/// Nothing without feet; else one copy of the body for the discs as a sheet ([`disc_sheet`]), per disc `asked` for
+/// every face of the body, the box test for the pairs it names, and an intersection of the disc with every such face
+/// whose box meets its own.
+fn cut_continuations(
+    world: &mut World,
+    body: BodyId,
+    feet: &[(FaceId, usize)],
+    asked: &dyn Fn(FaceId, &BTreeSet<FaceId>, FaceId) -> bool,
+) -> BTreeSet<(FaceId, FaceId)> {
+    if feet.is_empty() {
+        return BTreeSet::new();
+    }
+    // Per disc the edges, the vertices and the faces of its loop: a face at one of its edges or vertices bounds the
+    // disc and does not cut it.
+    let rims: Vec<Rim> = feet
+        .iter()
+        .map(|&(face, index)| {
+            let rim = world
+                .face(face)
+                .loops()
+                .nth(index)
+                .expect("a disc loop is a loop of its face");
+            Rim {
+                edges: rim.lanes().map(|lane| lane.edge().id()).collect(),
+                vertices: rim
+                    .lanes()
+                    .flat_map(|lane| lane.edge().vertices())
+                    .map(|v| v.id())
+                    .collect(),
+                faces: rim
+                    .lanes()
+                    .flat_map(|lane| lane.edge().faces())
+                    .map(|f| f.id())
+                    .collect(),
+            }
+        })
+        .collect();
+    let (sheet, discs) = disc_sheet(world, body, feet);
+    let mut found = BTreeSet::new();
+    {
+        let mut others: Vec<(EnclosedFace<'_>, BTreeSet<EdgeId>, BTreeSet<VertexId>)> = world
+            .body(body)
+            .faces()
+            .map(|f| {
+                let edges = f.lanes().map(|l| l.edge().id()).collect();
+                let vertices = f.lanes().flat_map(|l| l.edge().vertices()).map(|v| v.id()).collect();
+                (EnclosedFace::new(f), edges, vertices)
+            })
+            .collect();
+        for ((&(face, _), &disc), rim) in feet.iter().zip(&discs).zip(&rims) {
+            let mut disc = EnclosedFace::new(world.face(disc));
+            for (other, edges, vertices) in &mut others {
+                let cuts = other.face().id() != face
+                    && asked(face, &rim.faces, other.face().id())
+                    && rim.edges.is_disjoint(edges)
+                    && rim.vertices.is_disjoint(vertices)
+                    && !disc.is_apart_from(other)
+                    && disc
+                        .face()
+                        .intersect(other.face(), &Hints::default())
+                        .is_ok_and(|x| !x.pieces.is_empty());
+                if cuts {
+                    found.insert((face, other.face().id()));
+                }
+            }
+        }
+    }
+    world.remove_body(sheet);
+    found
+}
+
+/// What runs along a loop that bounds a disc ([`cut_continuations`]): its edges, their vertices and the faces at its
+/// edges, the face of the loop among them.
+struct Rim {
+    edges: BTreeSet<EdgeId>,
+    vertices: BTreeSet<VertexId>,
+    faces: BTreeSet<FaceId>,
+}
+
+/// A face of `body` whose continuation beyond a loop a feature can stand on is cut in `skin`, the skin of `body`
+/// under `images`, by a face that did not cut it in `body` ([`cut_continuations`]), with that face: both by what they
+/// come from. None where every such continuation is cut by the faces that cut it before.
+///
+/// A feature can stand on a loop that bounds a disc ([`loops_with_discs`]) and whose edges are all convex or all
+/// concave ([`kind_of`]): the disc is then what closes the solid without the feature. The skin keeps the topology of
+/// the solid, so it holds as the image of the solid only while what the solid hides there stays hidden: a face that
+/// goes on behind what stands on it (a ball inside the column that stands in it) and comes out through a face it did
+/// not touch, or is run into by one, changes the topology where the skin does not look. In the skin the loop is the
+/// one that runs along the image of an edge of it. A disc and a face that cuts it are looked at only where one of
+/// them or a face along the loop of the disc moved or is a step face: where all of them keep their place, the face
+/// cuts the disc exactly where it did.
+///
+/// # Preconditions
+/// `images` holds the image of every face of `body`, and `skin` is the skin of `body` under them.
+///
+/// # Cost
+/// The loops of `body` and of the skin that bound discs, the convexity of every edge of those of `body` at one place;
+/// [`cut_continuations`] on the skin for the pairs with a face that moved, and on `body` for the pairs found there.
+fn uncovered(
+    world: &mut World,
+    body: BodyId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    skin: &skin::Skin,
+) -> Option<(SkinFace, SkinFace)> {
+    let stood_on: Vec<(FaceId, usize)> = loops_with_discs(world, body)
+        .into_iter()
+        .filter(|&foot| kind_of(world, &[foot]).is_some())
+        .collect();
+    let edges: BTreeSet<EdgeId> = stood_on
+        .iter()
+        .flat_map(|&(face, index)| ring_of(world, face, index))
+        .collect();
+    let along: BTreeSet<EdgeId> = skin
+        .edges
+        .iter()
+        .filter(|(old, _)| edges.contains(old))
+        .map(|&(_, new)| new)
+        .collect();
+    let still: Vec<(FaceId, usize)> = loops_with_discs(world, skin.body)
+        .into_iter()
+        .filter(|&(face, index)| ring_of(world, face, index).iter().any(|edge| along.contains(edge)))
+        .collect();
+    let sources: BTreeMap<FaceId, SkinFace> = world
+        .body(skin.body)
+        .faces()
+        .map(|face| {
+            let source = skin
+                .source(face.id())
+                .expect("every face of the image of a solid is the image of a face or a step face");
+            (face.id(), source)
+        })
+        .collect();
+    let moved = |face: &FaceId| match sources[face] {
+        SkinFace::Image(old) => !images[&old].is_identity(),
+        SkinFace::Step(_) => true,
+    };
+    let after = cut_continuations(world, skin.body, &still, &|face, along, other| {
+        moved(&face) || moved(&other) || along.iter().any(moved)
+    });
+    let mut cut: Vec<(FaceId, FaceId)> = Vec::new();
+    for (face, other) in after {
+        match (sources[&face], sources[&other]) {
+            (SkinFace::Image(face), SkinFace::Image(other)) => cut.push((face, other)),
+            // A step face is the image of no face: it cut nothing in the solid.
+            pair @ ((SkinFace::Step(_), _) | (_, SkinFace::Step(_))) => return Some(pair),
+        }
+    }
+    if cut.is_empty() {
+        return None;
+    }
+    let before = cut_continuations(world, body, &stood_on, &|face, _, other| cut.contains(&(face, other)));
+    cut.into_iter()
+        .find(|pair| !before.contains(pair))
+        .map(|(face, other)| (SkinFace::Image(face), SkinFace::Image(other)))
+}
+
 /// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
-/// side on one surface merged ([`brought_together`]), or, wherever the skin fails, its pieces taken and combined
-/// ([`decomposed`]). A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the
-/// skin leaves nothing of it ([`skin::solid_skin`]).
+/// side on one surface merged ([`brought_together`]), where the skin holds and, for a solid read by its pieces
+/// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
+/// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
+/// leaves nothing of it ([`skin::solid_skin`]).
 ///
 /// # Errors
-/// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn;
+/// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
+/// [`SkinError::Crosses`] with the two faces where the continuation of the first is newly cut by the second;
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails.
 fn regularized(
     world: &mut World,
     body: BodyId,
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
+    reading: Reading,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
     if images.values().all(FaceImage::is_identity) {
         return Ok(vec![unchanged(world, body, name)]);
     }
     let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
-        Ok(Some(skin)) => {
-            let edges = brought_together(world, &skin, images);
-            merge::merge_faces_along(world, &edges);
-            return Ok(vec![skin.body]);
-        }
-        // Every face vanishes, or the image is turned inside out: nothing is left.
+        // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
         Ok(None) => return Ok(Vec::new()),
+        Ok(Some(skin)) => match (reading == Reading::Pieces)
+            .then(|| uncovered(world, body, images, &skin))
+            .flatten()
+        {
+            None => {
+                let edges = brought_together(world, &skin, images);
+                merge::merge_faces_along(world, &edges);
+                return Ok(vec![skin.body]);
+            }
+            Some((face, other)) => {
+                world.remove_body(skin.body);
+                SkinError::Crosses(face, other)
+            }
+        },
         Err(error) => error,
     };
-    decomposed(world, body, images, name)?.ok_or(SolidOffsetError::Skin(failure))
+    decomposed(world, body, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
 }
 
 /// The image of `body` taken by its pieces: at its shells, the outer shell less the image of every cavity; or at its
@@ -886,6 +1125,7 @@ fn decomposed(
     body: BodyId,
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
+    reading: Reading,
 ) -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
     // A face of a piece takes the image of the face it comes from, along the other normal where it is turned.
     let moved = |piece: &Piece| -> BTreeMap<FaceId, FaceImage> {
@@ -900,7 +1140,13 @@ fn decomposed(
     };
     // The image of a piece, which is removed; none where its skin fails and no piece of it helps.
     let image_of = |world: &mut World, piece: &Piece| -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
-        let offset = regularized(world, piece.body, &moved(piece), &|cell| name(piece.source_of(cell)));
+        let offset = regularized(
+            world,
+            piece.body,
+            &moved(piece),
+            &|cell| name(piece.source_of(cell)),
+            reading,
+        );
         world.remove_body(piece.body);
         match offset {
             Ok(result) => Ok(Some(result)),
@@ -1089,8 +1335,10 @@ mod tests {
 
     use super::*;
     use crate::blend_tests::ball_and_column;
-    use crate::boolean_tests::ball;
+    use crate::boolean_tests::{ball, block, name_all};
+    use crate::local::tests::keep;
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
+    use crate::local_sweep_tests::{Layout, Part};
     use crate::prelude::*;
 
     /// The radius of the ball of [`ball_and_column`].
@@ -1180,6 +1428,147 @@ mod tests {
         assert_ne!(feature.faces[0], feature.feet[0].0);
         // The other ball, closed by its own sphere over the cap.
         assert_eq!(world.body(piece.body).faces().count(), 1);
+    }
+
+    /// A ball of radius 30 in a column of radius 56 and length 60 whose axis runs along −z beside the centre of the
+    /// ball, its start in the plane through that centre: the ball pokes out of the start and of the side, and its part
+    /// inside the column ends 30 before the end of the column.
+    fn ball_in_a_wide_column() -> Layout {
+        Layout {
+            centre: Vec3::new(-30.0, 0.0, 0.0),
+            radius: 30.0,
+            start: Vec3::new(3.0, 0.0, 0.0),
+            along: -Vec3::Z,
+            seam: Vec3::X,
+            width: 56.0,
+            length: 60.0,
+        }
+    }
+
+    /// The solid of [`ball_in_a_wide_column`] with its ball moved out by `distance`: the solid, the images of its
+    /// faces and its skin, which holds because the sphere keeps its one loop along the start and the side.
+    fn ball_moved_out(world: &mut World, distance: f64) -> (BodyId, BTreeMap<FaceId, FaceImage>, skin::Skin) {
+        let layout = ball_in_a_wide_column();
+        let body = layout.united(world).expect("the union")[0];
+        name_all(world);
+        let sphere = layout.faces(world, body, Part::Sphere)[0];
+        let image = |face: FaceId| {
+            if face == sphere {
+                FaceImage::offset(distance)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
+        let skin = skin::solid_skin(world, body, image, keep)
+            .expect("the skin holds: the topology stays")
+            .expect("something is left of the ball and the column");
+        (body, images, skin)
+    }
+
+    /// The result of the local operation on `body` under `images`, one solid, against the general case: the ball and
+    /// the column of [`ball_in_a_wide_column`] united with the ball larger by `distance`.
+    fn assert_the_ball_grows(world: &mut World, body: BodyId, images: &BTreeMap<FaceId, FaceImage>, distance: f64) {
+        let image = |face: FaceId| images[&face].clone();
+        let [result] = image_of_solid(world, body, image, keep, Reading::Pieces).expect("the ball grows")[..] else {
+            panic!("one solid");
+        };
+        let general = ball_in_a_wide_column()
+            .moved(Part::Sphere, distance)
+            .united(world)
+            .expect("the union")[0];
+        assert_same_solid(world, result, general);
+    }
+
+    #[test]
+    fn a_ball_that_stays_inside_the_column_standing_in_it_leaves_its_skin_as_the_image() {
+        // The ball grown from 30 to 50: its part inside the column ends 10 before the end of the column, so nothing
+        // cuts the disc of the sphere, and the skin is the result of the operation.
+        let grown = 20.0;
+        let mut world = World::new();
+        let (body, images, skin) = ball_moved_out(&mut world, grown);
+        assert_eq!(uncovered(&mut world, body, &images, &skin), None);
+        world.remove_body(skin.body);
+        assert_the_ball_grows(&mut world, body, &images, grown);
+    }
+
+    #[test]
+    fn a_ball_that_comes_out_through_the_end_of_the_column_standing_in_it_is_taken_by_its_features() {
+        // The ball grown from 30 to 61, past the end of the column 60 from its centre: the skin holds, but the part
+        // of the sphere inside the column now passes through the end, which has no edge with it. The operation gives
+        // the larger ball united with the column, the end cut by the ball.
+        let grown = 31.0;
+        let mut world = World::new();
+        let (body, images, skin) = ball_moved_out(&mut world, grown);
+        let layout = ball_in_a_wide_column();
+        let (sphere, end) = (
+            layout.faces(&world, body, Part::Sphere)[0],
+            layout.faces(&world, body, Part::End)[0],
+        );
+        assert_eq!(
+            uncovered(&mut world, body, &images, &skin),
+            Some((SkinFace::Image(sphere), SkinFace::Image(end)))
+        );
+        world.remove_body(skin.body);
+        assert_the_ball_grows(&mut world, body, &images, grown);
+    }
+
+    #[test]
+    fn the_offset_of_a_solid_does_not_ask_what_the_solid_hides() {
+        // The same solid and images read as the set of points its boundary encloses: the skin is the image.
+        let mut world = World::new();
+        let (body, images, skin) = ball_moved_out(&mut world, 31.0);
+        let faces = world.body(skin.body).faces().count();
+        world.remove_body(skin.body);
+        let image = |face: FaceId| images[&face].clone();
+        let [result] = offset_solid(&mut world, body, image, keep).expect("the skin")[..] else {
+            panic!("one solid");
+        };
+        assert_eq!(world.body(result).faces().count(), faces);
+    }
+
+    #[test]
+    fn the_discs_of_faces_that_share_an_edge_leave_no_edge_behind() {
+        // A block with a dimple in its top and one in the side beside it: the two faces share an edge, and both are
+        // replaced by the discs of their dimples. Removed again, the sheet of the discs leaves the world as it was.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let top = ball(&mut world, 2, Vec3::new(20.0, 20.0, 20.0), 5.0);
+        let side = ball(&mut world, 3, Vec3::new(40.0, 20.0, 10.0), 5.0);
+        world
+            .boolean(body, &[top, side], BoolOp::Subtract)
+            .expect("two dimples");
+        let feet = loops_with_discs(&world, body);
+        // The loop of each dimple on its plane and on its sphere.
+        assert_eq!(feet.len(), 4);
+        let counts = |world: &World| {
+            (
+                world.faces().iter().count(),
+                world.edges().iter().count(),
+                world.vertices().iter().count(),
+            )
+        };
+        let before = counts(&world);
+        let (sheet, discs) = disc_sheet(&mut world, body, &feet);
+        assert_eq!(discs.len(), feet.len());
+        world.remove_body(sheet);
+        assert_eq!(counts(&world), before);
+    }
+
+    /// Asserts that the solids `a` and `b` have the same numbers of faces and edges, the same volume and the same
+    /// area, both within a millionth.
+    fn assert_same_solid(world: &World, a: BodyId, b: BodyId) {
+        let (a, b) = (world.body(a), world.body(b));
+        assert_eq!(a.faces().count(), b.faces().count());
+        assert_eq!(a.edges().count(), b.edges().count());
+        let volume = |body: pm_topology::BodyRef<'_>| {
+            let rough = body.mass_properties(1.0).expect("converges").volume;
+            body.mass_properties(1e-9 * rough).expect("converges").volume
+        };
+        let (va, vb) = (volume(a), volume(b));
+        assert!((va - vb).abs() < 1e-6 * vb, "volume {va} against {vb}");
+        let (aa, ab) = (a.area(1e-9).expect("converges"), b.area(1e-9).expect("converges"));
+        assert!((aa - ab).abs() < 1e-6 * ab, "area {aa} against {ab}");
     }
 
     /// The face of `body` on a sphere.
