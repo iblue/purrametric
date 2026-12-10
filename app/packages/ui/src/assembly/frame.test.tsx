@@ -5,7 +5,7 @@
 // page of a mate previewing it), the page of a check of interference with its list and the region of a pair, and the
 // banner of a part edited in context.
 import type { AssemblyRequest } from '@purrametric/protocol';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { barCommand, commandEnabled, renderShell, ViewerDouble } from '../components/shell.fixture';
@@ -69,6 +69,23 @@ describe('the frame on an assembly', () => {
     }
     fireEvent.click(toggle);
     expect(row(tree, 'Pin<1>')).toBeTruthy();
+  });
+
+  it('says in the status bar how many degrees of freedom the one component selected has left', async () => {
+    const rendered = await assemblyShell();
+    const bar = document.querySelector('.statusbar');
+    if (!(bar instanceof HTMLElement)) {
+      throw new Error('the frame has a status bar');
+    }
+    const free = t('component.dof.other', { count: '3' });
+    expect(bar.textContent).not.toContain(free);
+    fireEvent.click(row(rendered.tree, 'Bracket<1>'));
+    await waitFor(() => expect(bar.textContent).toContain(free));
+    // Two components selected: neither is the one the bar speaks of.
+    act(() => rendered.app.store.setState({ selection: [11, 12] }));
+    expect(bar.textContent).not.toContain(free);
+    act(() => rendered.app.store.setState({ selection: [12] }));
+    expect(bar.textContent).toContain(t('tree.state.fixedTip'));
   });
 
   it('opens the menu of a component on it, and its commands act on it', async () => {
