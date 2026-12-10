@@ -9,8 +9,8 @@
 
 use pm_expression::NumberKind;
 use pm_features::{
-    ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, MoveFrame, PlaneDefinition,
-    PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
+    ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, Located, MoveFrame,
+    PlaneDefinition, PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
 };
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
 use pm_geometry::greville_abscissae;
@@ -218,7 +218,8 @@ impl Builder {
             (true, None) => return Err(unsupported("an edit of a curve flattened onto no plane")),
         };
         let name = self.part.new_feature_name(Token::EditCurve);
-        // The base as the feature without moves rebuilds it: its count and the shares of its control points.
+        // The base as the feature without moves rebuilds it, in a copy of the part: its count and the shares of its
+        // control points, from the report the feature hands out with its curve.
         let bare = Feature::EditCurve(EditCurveFeature::new(
             name.clone(),
             inputs.clone(),
@@ -226,10 +227,16 @@ impl Builder {
             Vec::new(),
             flatten_onto.clone(),
         ));
-        let shares = match bare.edit_curve_report(self.state(), self.part.features()) {
-            Ok(report) => report.map(|r| r.shares).unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
+        let mut trial = self.part.clone();
+        let at = trial.insert(bare);
+        let shares = match (trial.regenerate(at), trial.state_after(at)) {
+            (Ok(()), Some(state)) => match state.locate(&name) {
+                Some(Located::Curve(c)) => state.curve_at(c).edit().map(|r| r.shares.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+        .unwrap_or_default();
         let mut moves = Vec::new();
         let plain = |value: Option<&Value>, default: f64, kind: NumberKind| {
             let number = old_number(value, default, kind, &values)?;

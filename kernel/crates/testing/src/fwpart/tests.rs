@@ -1425,11 +1425,11 @@ fn an_old_edit_of_a_curve_moves_the_control_points_of_its_entries_at_their_share
     // The entry beyond the control points is left out; the others keep their points and their shares of the base.
     let moves = feature.moves();
     assert_eq!(moves.len(), 2);
-    let state = translation.part.state_before(1).expect("computed");
-    let report = translation.part.features()[1]
-        .edit_curve_report(state, &translation.part.features()[..1])
-        .expect("regenerates")
-        .expect("an Edit Curve");
+    let state = translation.part.state_after(1).expect("computed");
+    let Some(pm_features::Located::Curve(c)) = state.locate(translation.part.features()[1].name()) else {
+        panic!("the curve is in the state");
+    };
+    let report = state.curve_at(c).edit().expect("an Edit Curve hands out its report");
     assert_eq!(
         (moves[0].index(), moves[0].of(), moves[0].share()),
         (2, 6, report.shares[2])
@@ -1756,4 +1756,167 @@ fn an_old_rib_the_file_does_not_locate_is_not_translated() {
     features.push(lines_sketch("F3", &[], &[([30.0, 30.0], 2.0)]));
     features.push(old_rib(6.0, json!([])));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+/// The old surface extrude `F3` of `curves`, blind by 3, with the fields of `extra` beside.
+fn curves_extrude(curves: Value, extra: Value) -> Value {
+    let mut feature = json!({"id": "F3", "type": "surfaceExtrude", "curves": curves, "end": "blind", "depth": 3});
+    for (key, value) in extra.as_object().expect("fields").iter() {
+        feature[key] = value.clone();
+    }
+    feature
+}
+
+/// The upper edge of the old box at the side of the sketch line `line`, by its middle `at`.
+fn upper_edge(line: &str, at: [f64; 3]) -> Value {
+    json!({"kind": "edge", "faces": ["F2.C1", format!("F2.S.{line}")], "at": at})
+}
+
+/// The four upper edges of the old box.
+fn upper_edges() -> Value {
+    json!([
+        upper_edge("e1", [10.0, 0.0, 5.0]),
+        upper_edge("e2", [20.0, 5.0, 5.0]),
+        upper_edge("e3", [10.0, 10.0, 5.0]),
+        upper_edge("e4", [0.0, 5.0, 5.0])
+    ])
+}
+
+/// The lowest and the highest z of the vertices of the last body of a translation, a sheet.
+fn sheet_heights(translation: &Translation) -> (f64, f64) {
+    let state = translation.part.current();
+    let last = *state.bodies().last().expect("a body");
+    let heights: Vec<f64> = state.world().body(last).vertices().map(|v| v.point().z).collect();
+    let lowest = heights.iter().copied().fold(f64::INFINITY, f64::min);
+    let highest = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    (lowest, highest)
+}
+
+/// True if `a` and `b` are the same pair of heights.
+fn same_heights(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
+}
+
+#[test]
+fn an_old_extrude_of_an_edge_along_an_axis_goes_its_way_and_flip_turns_it() {
+    for (flip, expected) in [(false, (5.0, 8.0)), (true, (2.0, 5.0))] {
+        let mut features = block();
+        let up = json!({"direction": {"kind": "axis", "axis": "z"}, "flip": flip});
+        features.push(curves_extrude(json!([upper_edge("e1", [10.0, 0.0, 5.0])]), up));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        let Feature::Extrude(extrude) = &translation.part.features()[2] else {
+            panic!("an Extrude");
+        };
+        // The trial that tells the kernel's direction draws no number of its own.
+        assert_eq!(translation.part.features()[2].name().to_text(), "Extrude 2");
+        assert_eq!(
+            extrude.direction(),
+            Some(&pm_features::AxisChoice::Base(pm_features::BaseAxis::Z))
+        );
+        assert!(same_heights(sheet_heights(&translation), expected), "{flip}");
+    }
+}
+
+#[test]
+fn an_old_extrude_of_edges_without_a_direction_goes_along_its_located_direction() {
+    for (located, expected) in [([0.0, 0.0, 1.0], (5.0, 8.0)), ([0.0, 0.0, -1.0], (2.0, 5.0))] {
+        let mut features = block();
+        let along = json!({"located": {"direction": located}});
+        features.push(curves_extrude(upper_edges(), along));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        assert!(same_heights(sheet_heights(&translation), expected), "{located:?}");
+    }
+    // Without its located direction the side of the old extrusion is not known.
+    let mut features = block();
+    features.push(curves_extrude(upper_edges(), json!({})));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn an_old_extrude_of_edges_up_to_a_point_ends_at_the_plane_through_it() {
+    let mut features = block();
+    let down = json!({
+        "located": {"direction": [0.0, 0.0, -1.0]},
+        "end": "upToPoint", "point": {"kind": "sketchPoint", "sketch": "F1", "point": "p1"}
+    });
+    features.push(curves_extrude(upper_edges(), down));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (0.0, 5.0)));
+}
+
+#[test]
+fn an_old_extrude_of_a_curve_feature_goes_along_its_located_direction() {
+    let mut features = edited_spline(json!([]));
+    let up = json!({"located": {"direction": [0.0, 0.0, 1.0]}});
+    features.push(curves_extrude(json!([{"kind": "curve", "id": "F2"}]), up));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (0.0, 3.0)));
+}
+
+#[test]
+fn an_old_extrude_of_mixed_curves_or_with_a_draft_is_unsupported() {
+    let line = json!({"kind": "sketchCurve", "sketch": "F1", "entity": "e1"});
+    let mut mixed = block();
+    let located = json!({"located": {"direction": [0.0, 0.0, 1.0]}});
+    mixed.push(curves_extrude(
+        json!([line, upper_edge("e3", [10.0, 10.0, 5.0])]),
+        located.clone(),
+    ));
+    assert!(matches!(translate(mixed), Err(TranslationError::Unsupported(_))));
+    let mut drafted = block();
+    let draft = json!({"located": {"direction": [0.0, 0.0, 1.0]}, "draft": 5});
+    drafted.push(curves_extrude(upper_edges(), draft));
+    assert!(matches!(translate(drafted), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn an_old_extrude_of_edges_along_a_sketch_line_goes_from_its_first_point_to_its_second() {
+    // A line of a sketch on the old right plane, whose x runs along -z in the world, from (0, 0) to (-1, 0): along +z;
+    // reversed, from (-1, 0) to (0, 0).
+    for (from, to, expected) in [("q1", "q2", (5.0, 8.0)), ("q2", "q1", (2.0, 5.0))] {
+        let mut features = block();
+        features.insert(
+            2,
+            json!({
+                "id": "F4", "type": "sketch", "plane": {"kind": "std", "id": "right"},
+                "points": [{"id": "q1", "x": 0, "y": 0}, {"id": "q2", "x": -1, "y": 0}],
+                "entities": [{"id": "l", "type": "line", "p1": from, "p2": to}],
+                "constraints": []
+            }),
+        );
+        let along = json!({"direction": {"kind": "sketchLine", "sketch": "F4", "entity": "l"}});
+        features.push(curves_extrude(upper_edges(), along));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        assert!(same_heights(sheet_heights(&translation), expected), "{from} {to}");
+    }
+}
+
+#[test]
+fn an_old_extrude_of_edges_along_a_picked_direction_up_to_an_object_is_unsupported() {
+    let mut features = block();
+    let up_to = json!({
+        "direction": {"kind": "axis", "axis": "z"},
+        "end": "upToPoint", "point": {"kind": "sketchPoint", "sketch": "F1", "point": "p1"}
+    });
+    features.push(curves_extrude(upper_edges(), up_to));
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn an_old_offset_start_of_an_extrude_of_edges_moves_them_along_the_old_normal_without_its_flip() {
+    // The old normal of the upper edges is +z; the extrusion went down (`flip`), from 2 above the edges by 3.
+    let mut features = block();
+    let down = json!({
+        "located": {"direction": [0.0, 0.0, -1.0]}, "flip": true,
+        "from": {"kind": "offset", "offset": 2}
+    });
+    features.push(curves_extrude(upper_edges(), down));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (4.0, 7.0)));
 }

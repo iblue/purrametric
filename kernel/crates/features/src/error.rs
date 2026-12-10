@@ -83,16 +83,22 @@ pub enum ParameterError {
     ProfileFromDifferentSketches(Vec<Name>),
     /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
     ProfileInSpace(Name),
-    /// Sweep: the profile holds both curves of a sketch and edges of bodies.
+    /// Sweep and Extrude of a surface: the profile holds both curves of a sketch and curves of the model (edges of
+    /// bodies, construction curves).
     ProfileOfSketchAndEdges,
-    /// Sweep: more than two edges of the profile meet at one vertex, so they form no chain: the edges that meet there,
-    /// by the names of their references.
+    /// Sweep and Extrude of a surface: more than two edges of the profile meet at one vertex, so they form no chain:
+    /// the edges that meet there, by the names of their references.
     ProfileBranches(Vec<Name>),
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie on one line that runs along the path, so no plane
-    /// across the path holds them.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie on one line that runs
+    /// along the path or the chosen direction, so no plane across it holds them.
     ProfileAlongPath,
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie in no plane within their tolerance.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie in no plane within their
+    /// tolerance, and no direction is chosen for the Extrude, over whose plane across it they would be read; or one
+    /// lies at its tolerance from their plane, where whether it lies in it is not decided.
     ProfileInNoPlane,
+    /// Extrude of a surface without a chosen direction: the contours of curves without a plane of a sketch enclose no
+    /// area (a line, a symmetric S), so nothing tells the side the extrusion goes to.
+    ProfileWithoutSide,
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {
@@ -487,7 +493,8 @@ pub enum ParameterError {
         feature: Name,
     },
     /// Pattern, mirror: a seed feature has nothing that moves with a copy (no sketch and no object of an earlier seed
-    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane).
+    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane, point or
+    /// curve).
     NotPatternable {
         /// The feature.
         feature: Name,

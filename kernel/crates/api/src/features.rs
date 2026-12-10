@@ -2544,12 +2544,14 @@ pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTabl
 }
 
 /// What the curve feature that `edit` inserts or replaces in `part` (the part with the edit applied) reports for its
-/// page ([`pm_features::CurveReport::of`] of its curve in the state after it), with the direction of a projection in
+/// page ([`pm_features::CurveReport::of`] of its curve in the state after it, and the report of an Edit Curve that its
+/// regeneration handed out with the curve, [`pm_features::CurveEntry::edit`]), with the direction of a projection in
 /// the state before it ([`Feature::projection_direction`]); none for other edits and other features. Where the curve
 /// fails the report counts nothing and only the direction is given, where it resolves.
 ///
 /// # Cost
-/// The length of the curve, and for a projection the resolution of its source and plane.
+/// The length of the curve, a copy of the report of an Edit Curve, and for a projection the resolution of its source
+/// and plane: no rebuild.
 pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<CurvePreviewView> {
     let at = edited_at(part, edit, names)?;
     let features = part.features();
@@ -2561,15 +2563,13 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
             at: at.into(),
             direction: direction.into(),
         });
-    let report = part.state_after(at).and_then(|state| match state.locate(name) {
-        Some(pm_features::Located::Curve(c)) => Some(pm_features::CurveReport::of(state.curve_at(c))),
+    let entry = part.state_after(at).and_then(|state| match state.locate(name) {
+        Some(pm_features::Located::Curve(c)) => Some(state.curve_at(c)),
         _ => None,
     });
+    let report = entry.map(pm_features::CurveReport::of);
     let count = |n: usize| u32::try_from(n).expect("a curve has fewer than 2³² pieces");
-    let edit = report
-        .and_then(|_| part.state_before(at))
-        .and_then(|input| features[at].edit_curve_report(input, &features[..at]).ok().flatten())
-        .map(|report| edit_curve_view(&report));
+    let edit = entry.and_then(pm_features::CurveEntry::edit).map(edit_curve_view);
     match (report, direction) {
         (None, None) => None,
         (report, direction) => Some(CurvePreviewView {

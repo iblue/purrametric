@@ -213,7 +213,7 @@ pub struct MoveTarget {
 /// What a regenerated Edit Curve reports for its page and its handles.
 ///
 /// Invariant: `base`, `points`, `weights`, `shares` and `frames` have one entry per control point; `moves` one per
-/// move. Established by [`EditCurveFeature::report`].
+/// move. Established by [`EditCurveFeature::regenerate`], which hands it out with the curve ([`CurveEntry::edit`]).
 ///
 /// # Cost
 /// About 150 bytes per control point, 16 per move and 32 per place of the deviation.
@@ -244,12 +244,6 @@ pub struct EditCurveReport {
     pub deviations: Vec<(Vec3, f64)>,
     /// False where a tolerance was asked and even the most control points miss it.
     pub reached: bool,
-}
-
-/// The curve of an Edit Curve and its report.
-struct Edited {
-    entry: CurveEntry,
-    report: EditCurveReport,
 }
 
 impl EditCurveFeature {
@@ -432,7 +426,10 @@ impl EditCurveFeature {
     ///    [`CurveFailure::EditedCurveSingular`] with the place.
     /// 9. **State:** the pieces as a chain ([`CurveEntry::new`]), each named after the curve and the input curves at
     ///    its ends: at a kept corner the two that meet there, at an end of the curve the one there; the base's count and
-    ///    deviation as its fit ([`CurveEntry::with_fit`]). A joint that turns back is [`CurveFailure::TurnsBack`].
+    ///    deviation as its fit ([`CurveEntry::with_fit`]); the report of the page and the handles, the base and the
+    ///    edited control points, their shares and frames, where each move acts and the deviations, with the curve
+    ///    ([`CurveEntry::with_edit`]), so that a preview reads it from the state without a second rebuild. A joint that
+    ///    turns back is [`CurveFailure::TurnsBack`].
     ///
     /// # Errors
     /// [`FeatureError::Reference`]; [`FeatureError::Curve`] with [`CurveFailure::NoInput`] for no input, the failures
@@ -443,25 +440,13 @@ impl EditCurveFeature {
     /// # Cost
     /// See the module.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let edited = self.edited(ctx)?;
-        ctx.state_mut().push_curve(edited.entry);
+        let entry = self.edited(ctx)?;
+        ctx.state_mut().push_curve(entry);
         Ok(())
     }
 
-    /// What the curve reports in the input of `ctx`, as [`EditCurveFeature::regenerate`] builds it: the base and the
-    /// edited control points, their shares and frames, where each move acts and the deviations.
-    ///
-    /// # Errors
-    /// Those of [`EditCurveFeature::regenerate`].
-    ///
-    /// # Cost
-    /// That of [`EditCurveFeature::regenerate`].
-    pub fn report(&self, ctx: &mut Regeneration<'_>) -> Result<EditCurveReport, FeatureError> {
-        Ok(self.edited(ctx)?.report)
-    }
-
-    /// The curve and its report (see [`EditCurveFeature::regenerate`]).
-    fn edited(&self, ctx: &mut Regeneration<'_>) -> Result<Edited, FeatureError> {
+    /// The curve with its report (see [`EditCurveFeature::regenerate`]).
+    fn edited(&self, ctx: &mut Regeneration<'_>) -> Result<CurveEntry, FeatureError> {
         if self.inputs.is_empty() {
             return Err(FeatureError::Curve(CurveFailure::NoInput));
         }
@@ -602,7 +587,7 @@ impl EditCurveFeature {
             deviations: along.into_iter().map(|(t, d)| (edited.eval(t), d)).collect(),
             reached: rebuilt.reached(),
         };
-        Ok(Edited { entry, report })
+        Ok(entry.with_edit(report))
     }
 }
 

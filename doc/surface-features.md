@@ -107,7 +107,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 
 ### Extrude: a profile of curves in space
 
-*Signed off; not built.*
+*Signed off; built.* Where the code deviates from the text below, the list "As built" at the end of this section says how.
 
 **Goal:** a surface Extrude takes curves that no planar sketch holds: Edges of bodies, construction curves (a Helix, a Projected Curve, an Edit Curve) and the curves of a spatial sketch, as the old `surfaceExtrude` with `curves` did. In the old corpus (509 files) 5 surface extrudes have `curves`: 3 extrude an Edit Curve, 2 extrude Edges; none has a `direction`. The rule was decided at the sign-off of [curve-features.md](curve-features.md#open-points): a surface Extrude takes the profile a surface Sweep takes, plus `Curve`; its direction is the chosen one, else the normal of the plane its curves lie in (the plane rule of the planar surface, step 1 of `planar.rs`); curves in no plane without a direction fail with `ProfileInNoPlane`; the ends are lengths, as for every surface. This section states that rule against the code. One point deviates from its letter and is marked **(deviation)**; what the code lacks is listed at the end.
 
@@ -146,7 +146,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 | curves without a sketch plane in one plane, no direction | along N, faced by the area of the contours; `flip` reverses | `Plane::of_curves`, `PlanarLoop::signed_area` |
 | the same, the contours enclose no area (an open S, a line), no direction | fails: no side, inherently | `ProfileWithoutSide` (new) |
 | curves without a sketch plane, a direction | along the direction as given, whatever their area; `flip` reverses; their plane faced along it | principle 3 |
-| curves on one line, no direction | fails | `ProfileInNoPlane` (`CurvesPlane::OnLine` of `Plane::of_curves`) |
+| curves on one line, no direction | fails | `ProfileInNoPlane` (`CurvesPlane::Straight` of `Plane::of_curves`) |
 | curves on one line, a direction across them | the strip between the line and d, N the part of d across the line | principle 2 |
 | curves on one line, a direction along them | fails | `ProfileAlongPath` |
 | curves in no plane, no direction | fails | `ProfileInNoPlane` (`CurvesPlane::Off`) |
@@ -247,6 +247,15 @@ The corpus: `fill-fillet-gap-195123` (F44, Edit Curve F42, blind 58), `knit-soli
 6. **Two rules decide whether curves lie in a plane**: `BoundaryCurve::plane_of` (at the samples of every curve) and the Sweep's `CurveFit` with the box of the curves in the fitted frame. They can disagree for a NURBS piece that leaves the plane between its samples. They are replaced by one function, `Plane::of_curves` (principle 2), which the planar surface, the Sweep's profile and the Extrude call.
 7. **The translator** cannot know the old side without `located.direction`, a new entry for the locator (prerequisite 1).
 8. **`Feature::reflect`** has no state today, and the references alone do not tell the entities of a spatial sketch from those of a planar one; it takes the state (principle 4).
+
+**As built** (where the code deviates from the text above):
+
+1. **The image** of a piece along d is `GeometricAlgorithmsCurve::image_along`, the one rule Project Curve uses as well (exact where the curve has an exact image, else the image of its fit with held ends), not `Curve::projected_along`. Curves on one line are `CurvesPlane::Straight` (the text called it `OnLine`).
+2. **One way to sheets of curves:** `CurveSource::sheets` in `tool.rs` (the contours of a sketch, or Edges and construction curves) builds the sheets of the Extrude, the Revolve and the Sweep; `swept_sheets` went into it. A surface profile is resolved by `resolve_surface_profile` into `SurfaceProfile::Sketch` or `SurfaceProfile::Model`, for the Sweep and the Extrude alike.
+3. **The meetings of principle 5 are asked of the loops of regions as well:** `sheet_arises_once` asks every contour carried out of its plane. The costs above, which name the loops of regions skipped, are higher by the O(n²) boxes of each loop.
+4. **The joints of a construction curve** are corners of its contour and must lie within the linear resolution of each other (`ProfileError::GapAtCorner` of `OperationsWorld::curve_profile`, reported as `Operation.Profile.GapAtCorner` with the curve); a curve whose pieces meet only within a larger tolerance of their own fails.
+5. **Copies.** A construction curve is no seed: a curve feature changes no body and fails a pattern or a mirror with `NotPatternable`, as a sketch does (`Feature::is_construction`, the one list of construction features; the Edit Curve was missing from the list of the seed rule and reached a bug), and a sheet of a curve of the model has nothing that moves (`NotPatternable`). The rule of the copies for a construction curve a seed feature made therefore has no case today; the copies are tested for the linear and the circular pattern and the mirror of three profiles of Edges (the loop of the upper Edges of a box without a direction and with the direction of an upright Edge, and one straight upper Edge with it), compared by area, vertices and box under the motion, not by the normals of the Faces. A direction along a base axis is not carried by a copy, as for every feature, so the copies take the direction of an upright Edge.
+6. **The translation** maps `direction` of the kinds `axis` (the base axis, its sign positive), `sketchLine` (the entity, from its first point to its second) and `edge` (the Edge, its sign from `located.direction`); `std`, `feature` and `face`, which the table maps, are unsupported. An end at an object with a picked `direction` is unsupported: whether the old feature trimmed the sheet depends on the angle between the direction and the plane of the curves, which the translation does not compute. The trial Extrude that tells the kernel's direction carries the name the translated one takes and draws no number; where it finds no direction the Extrude is inserted with `flip` false and fails as the kernel fails it. The offset of a start is measured along the old axis without the old `flip`, as for a sketch.
 
 ### Revolve and Sweep: the profile at the axis
 

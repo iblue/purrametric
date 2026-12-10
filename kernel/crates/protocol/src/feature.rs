@@ -35,9 +35,12 @@ pub enum FeatureSpec {
         /// Where the origin lies on them.
         origin: SurfaceOrigin,
     },
-    /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives.
+    /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives;
+    /// for a surface also curves without a plane of a sketch, extruded from the plane they lie in or read over the
+    /// plane across the direction.
     Extrude {
-        /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+        /// The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
+        /// instead edges of bodies and construction curves, not mixed with those of a sketch.
         profile: Vec<NameId>,
         /// How far.
         extent: ExtrudeExtent,

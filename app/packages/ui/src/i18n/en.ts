@@ -631,6 +631,8 @@ export const en = {
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.contoursHint': 'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies.',
+  'extrude.contoursHint':
+    'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies and construction curves.',
   'sweep.path': 'Path',
   'sweep.pathHint':
     'Pick lines, arcs, ellipses and splines of sketches or a construction curve (a helix, a projected curve) that form a chain.',
@@ -1544,9 +1546,11 @@ export const en = {
     'The profile holds curves of a sketch and edges of bodies. Choose one of the two.',
   'error.Parameter.ProfileBranches': 'More than two edges of the profile meet at one point: {objects}.',
   'error.Parameter.ProfileInNoPlane':
-    'The curves of the profile lie in no plane. Choose curves or edges that lie in one plane.',
+    'The curves of the profile lie in no plane. Choose curves or edges that lie in one plane, or for an extrusion a direction.',
   'error.Parameter.ProfileAlongPath':
-    'The straight profile runs along the path. Choose a profile that crosses the path.',
+    'The straight profile runs along the path or the direction. Choose a profile that crosses it.',
+  'error.Parameter.ProfileWithoutSide':
+    'The curves of the profile enclose no area, so they do not tell the side to extrude to. Choose a direction.',
   'error.Parameter.ProfileInSpace':
     'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':

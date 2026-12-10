@@ -69,7 +69,7 @@ fn blind(length: f64) -> ExtrudeExtent {
 }
 
 /// The sheets of `state`, in its order of the bodies.
-fn sheets(state: &State) -> Vec<BodyId> {
+pub(crate) fn sheets(state: &State) -> Vec<BodyId> {
     let world = state.world();
     state
         .bodies()
@@ -119,7 +119,8 @@ fn heights(state: &State, body: BodyId) -> (f64, f64) {
         .fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
 }
 
-fn area(state: &State, body: BodyId) -> f64 {
+/// The area of `body` in `state`.
+pub(crate) fn area(state: &State, body: BodyId) -> f64 {
     state.world().body(body).area(1e-9).expect("converges")
 }
 
@@ -412,8 +413,9 @@ fn the_profile_of_a_surface_lies_in_one_sketch_and_its_handle_at_the_middle_of_i
 }
 
 #[test]
-fn the_curves_of_a_spatial_sketch_are_no_profile() {
-    // A line along z and one along x, the first along the normal the frame of the spatial sketch has.
+fn the_curves_of_a_spatial_sketch_in_a_plane_are_a_profile_of_a_surface_and_no_profile_of_a_solid() {
+    // A line along z and one along x, the first along the normal the frame of the spatial sketch has. They lie in the
+    // plane y = 0, and the L closed by its chord turns about +y: the sheet goes along +y.
     let mut part = new_part();
     let mut edits: Vec<SketchEdit> = [(0.0, 0.0, 0.0), (0.0, 0.0, 5.0), (4.0, 0.0, 5.0)]
         .iter()
@@ -438,10 +440,29 @@ fn the_curves_of_a_spatial_sketch_are_no_profile() {
     let at = part.insert(Feature::Sketch(SketchFeature::spatial(name.clone(), sketch)));
     part.regenerate(at).expect("the spatial sketch regenerates");
     let profile = vec![reference(&part, &names[3][0]), reference(&part, &names[4][0])];
-    let error = extruded(&mut part, profile, blind(3.0), ProfileResult::Surface).expect_err("no profile");
+    let mut solid = part.clone();
+    let thin = ProfileResult::Thin {
+        operation: ToolOperation::NewBody,
+        wall: crate::ThinWall::Front(1.0),
+    };
+    let error = extruded(&mut solid, profile.clone(), blind(3.0), thin).expect_err("no profile");
     assert!(
         matches!(&error, FeatureError::Parameter(ParameterError::ProfileInSpace(sketch)) if *sketch == name),
         "{error:?}"
+    );
+    let at = extruded(&mut part, profile, blind(3.0), ProfileResult::Surface).expect("a sheet");
+    let state = part.state_after(at).expect("computed");
+    let [sheet] = sheets(state)[..] else {
+        panic!("one sheet");
+    };
+    assert!((area(state, sheet) - 9.0 * 3.0).abs() < 1e-8, "{}", area(state, sheet));
+    let bounds = state
+        .world()
+        .body(sheet)
+        .bounding_box(&pm_numerics::Transform::IDENTITY);
+    assert!(
+        bounds.min.y.abs() < 1e-9 && (bounds.max.y - 3.0).abs() < 1e-9,
+        "{bounds:?}"
     );
 }
 

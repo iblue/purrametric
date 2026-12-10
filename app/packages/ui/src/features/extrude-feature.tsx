@@ -45,6 +45,7 @@ import {
 import { axisChoiceField } from './pattern';
 import { pickedChoice, pickedPoint } from './plane-choice';
 import {
+  type CurvePickKind,
   newResult,
   OperationSection,
   profileComplete,
@@ -401,7 +402,19 @@ export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
   },
 };
 
-const PROFILE = profileFields<ExtrudeSpec>();
+/**
+ * The curves the profile of an extrusion into sheets takes besides regions: curves of sketches, edges of bodies and
+ * construction curves.
+ */
+const PROFILE_CURVES: readonly CurvePickKind[] = ['sketchCurve', 'edge', 'curve'];
+
+const PROFILE = profileFields<ExtrudeSpec>(
+  {
+    solid: { label: 'toolBody.regions', hint: 'toolBody.regionsHint' },
+    surface: { label: 'toolBody.contours', hint: 'extrude.contoursHint' },
+  },
+  PROFILE_CURVES,
+);
 
 /**
  * Whether the profile of the extrusion holds regions of a Surface Sketch, which extrude along the normals of its Faces
@@ -627,7 +640,7 @@ function complete(spec: ExtrudeSpec): boolean {
 export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
   const spec: ExtrudeSpec = {
     type: 'extrude',
-    profile: selectedProfile(state, kind),
+    profile: selectedProfile(state, kind, [], PROFILE_CURVES),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
     result: newResult(state, kind),

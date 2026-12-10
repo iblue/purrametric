@@ -2,11 +2,14 @@
 //! the frame of the curve, with reference points and weights, the flattening, the kept corners and their names, and
 //! the failures of the checks.
 
+use std::sync::{Arc, Mutex};
+
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
 use pm_geometry::{CubicEnds, Curve, CurveEval, JointKind, MAX_NURBS_DEGREE};
 use pm_naming::{NameBody, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, LineEntity, Sketch, SketchEdit};
+use pm_trace::{Counter, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use super::*;
 use crate::planar_tests::new_part;
@@ -105,13 +108,12 @@ fn curve(part: &Part, at: usize) -> &CurveEntry {
     state.curve_at(c)
 }
 
-/// The report of the Edit Curve at `at`.
+/// The report of the Edit Curve at `at`, handed out with its curve.
 fn report(part: &Part, at: usize) -> EditCurveReport {
-    let input = part.state_before(at).expect("computed");
-    part.features()[at]
-        .edit_curve_report(input, &part.features()[..at])
-        .expect("the curve regenerates")
-        .expect("an Edit Curve")
+    curve(part, at)
+        .edit()
+        .expect("an Edit Curve hands out its report")
+        .clone()
 }
 
 /// The wave of a new part as the input of an Edit Curve of `rebuild` with `moves`: the part and the index.
@@ -155,6 +157,58 @@ fn a_spline_rebuilt_by_a_count_is_one_piece_named_as_the_feature_its_ends_held()
     assert!(report.edited_deviation <= report.base_deviation);
     assert!(report.reached && report.corners.is_empty());
     assert!(part.warnings(at).is_empty());
+}
+
+/// The rebuilds the recorded features counted, summed.
+#[derive(Default)]
+struct Rebuilds(u64);
+
+impl TraceSink for Rebuilds {
+    fn write(&mut self, record: TraceRecord) {
+        self.0 += record.counters.get(Counter::Rebuilds);
+    }
+}
+
+#[test]
+fn the_regeneration_rebuilds_the_base_once_and_hands_out_the_report_with_the_curve() {
+    let mut part = new_part();
+    let (inputs, _) = sketch(&mut part, &WAVE, true);
+    let rebuilds = Arc::new(Mutex::new(Rebuilds::default()));
+    part.set_trace(TraceLevel::Spans, Some(rebuilds.clone()), monotonic_clock);
+    let up = ControlMove::new(2, 6, 0.4).with_offset(MoveFrame::World, Vec3::new(0.0, 0.0, 7.0));
+    let at = edited(&mut part, inputs, by_count(3, 6), vec![up], None).expect("a curve");
+    assert_eq!(rebuilds.lock().expect("not poisoned").0, 1, "one rebuild of the base");
+    let entry = curve(&part, at);
+    let report = entry.edit().expect("an Edit Curve hands out its report");
+    assert_eq!((report.points.len(), report.moves[0].point), (6, 2));
+    assert_eq!(entry.fit().map(|fit| fit.deviation), Some(report.base_deviation));
+}
+
+#[test]
+fn an_edit_curve_extrudes_into_a_sheet_named_after_its_piece_and_its_start() {
+    // The wave lies in Top; closed by its chord it encloses an area, which gives the side.
+    let (mut part, at) = wave_edited(by_count(3, 6), Vec::new());
+    let curve_name = part.features()[at].name().clone();
+    let profile = vec![Reference::new(part.state_after(at).expect("computed"), curve_name.clone()).expect("the curve")];
+    let name = part.new_feature_name(Token::Extrude);
+    let extent = crate::ExtrudeExtent::OneSide(crate::EndCondition::Blind(2.0));
+    let extrude = crate::ExtrudeFeature::new(name.clone(), profile, extent, false, crate::ProfileResult::Surface);
+    let sheet = part.insert(Feature::Extrude(extrude));
+    part.regenerate(sheet).expect("a sheet");
+    let state = part.state_after(sheet).expect("computed");
+    let side = Name::created(name.clone(), Token::Side, vec![curve_name.clone()]);
+    let start = Name::created(curve_name, Token::Start, vec![]);
+    let side_edge = Name::created(name, Token::SideEdge, vec![start]);
+    let world = state.world();
+    assert!(
+        world.faces().iter().any(|(_, f)| *f.name() == side),
+        "the face Side(piece)"
+    );
+    let edges = state.bodies().iter().flat_map(|&b| world.body(b).edges());
+    assert!(
+        edges.filter_map(|e| e.name()).any(|n| *n == side_edge),
+        "the edge SideEdge(Start(curve))"
+    );
 }
 
 #[test]

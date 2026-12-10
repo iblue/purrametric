@@ -351,6 +351,9 @@ impl Coded for ParameterError {
             ParameterError::ProfileInNoPlane => {
                 data.segment("ProfileInNoPlane");
             }
+            ParameterError::ProfileWithoutSide => {
+                data.segment("ProfileWithoutSide");
+            }
             ParameterError::ProfileAlongPath => {
                 data.segment("ProfileAlongPath");
             }

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, no constraints |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
-//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch |
+//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch; a `surfaceExtrude` of `curves`, Edges and curve features, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
 //! | `sweep`, `loft` | Sweep, Loft |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
 //! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
@@ -42,7 +42,9 @@
 //! with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the middle of its
 //! first piece and the unit vector `front` towards its old front there, in space), for a rib its `ribs` (per open
 //! chain a point `at` of it and a point `inside` of the piece the old rib kept, in space), and `after` (the error
-//! of the feature in the old regeneration and, for a plane, its frame). A face is then the face of this kernel at such a
+//! of the feature in the old regeneration and, for a plane, its frame); for a surface extrude whose file does not
+//! tell the sign of its direction (curves without a `direction`, or an Edge as the `direction`) its `direction`, the
+//! unit vector the first side of the old extrusion went along. A face is then the face of this kernel at such a
 //! point, an edge the edge nearest to its point within [`locate::AT_REACH`] of the size of the part with as many faces
 //! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose
 //! faces the reference names). A name the file does not locate, an object that is not there or one that is not told

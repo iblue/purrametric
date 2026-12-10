@@ -10,16 +10,15 @@ use std::cmp::Ordering;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, CurvePart, Frame, Plane};
+use pm_geometry::{ChainPiece, CurveEval, CurvePart, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
     larger_tolerance,
 };
-use pm_operations::prelude::*;
 use pm_operations::{BoolOp, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile, SketchSpace};
-use pm_topology::{BodyId, EdgeChain, EdgeId};
+use pm_topology::BodyId;
 
 use crate::axis_choice::AxisChoice;
 use crate::curves::curve_path;
@@ -29,8 +28,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    CoursePlane, EdgeNames, OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, course_plane, marker,
-    path_failure, profile_contours, resolve_profiles, sketch_names, swept_curve_sheets, swept_sheets, swept_tool,
+    CoursePlane, CurveSource, ProfileResult, SideFaces, SurfaceProfile, Tool, ToolMotion, course_plane, marker,
+    path_failure, resolve_surface_profile, swept_tool,
 };
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
@@ -218,10 +217,11 @@ impl SweepFeature {
     ///    step 4), a planar sheet from them, the sheet swept along the path ([`swept_tool`]). The faces are named
     ///    `Side(entity, entity of the path)`, `Start(regions)` and `End(regions)` (no caps for a closed path).
     ///    **Sheets** of a surface: the contours carried the same way, their curves swept along the path
-    ///    ([`swept_sheets`]), a sheet per connected piece, each a new body. The faces are named as those of the solid,
-    ///    the edges at the ends of an open path `StartEdge(entity)` and `EndEdge(entity)`, the edges beside an open
-    ///    contour `SideEdge(point, entity of the path)`. Steps 7 and 8 unite solids, which sheets cannot be: a sheet of
-    ///    several segments that runs through itself fails, and so does a closed path whose twist does not close.
+    ///    ([`CurveSource::sheets`]), a sheet per connected piece, each a new body. The faces are named as those of the
+    ///    solid, the edges at the ends of an open path `StartEdge(entity)` and `EndEdge(entity)`, the edges beside an
+    ///    open contour `SideEdge(point, entity of the path)`. Steps 7 and 8 unite solids, which sheets cannot be: a
+    ///    sheet of several segments that runs through itself fails, and so does a closed path whose twist does not
+    ///    close.
     /// 7. **Crossing itself:** a tool of several segments whose faces cut each other
     ///    ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]) is built again as the union of the pieces of
     ///    the path ([`SweepPath::pieces`]), with the edges where it runs through itself, and the feature warns
@@ -270,7 +270,7 @@ impl SweepFeature {
             ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => operation,
             ProfileResult::Surface => return self.sweep_sheets(ctx, chosen),
         };
-        let Chosen::Sketch(profile) = chosen else {
+        let SurfaceProfile::Sketch(profile) = chosen else {
             panic!("the profile of a solid or a wall holds regions and curves of a sketch only");
         };
         let entry = ctx.input().sketch_at(profile.sketch);
@@ -327,7 +327,7 @@ impl SweepFeature {
     /// # Cost
     /// Per contour O(segments × segments of the path) objects, and the check of the faces of every sheet along a path
     /// of several segments.
-    fn sweep_sheets(&self, ctx: &mut Regeneration<'_>, chosen: Chosen) -> Result<(), FeatureError> {
+    fn sweep_sheets(&self, ctx: &mut Regeneration<'_>, chosen: SurfaceProfile) -> Result<(), FeatureError> {
         let (path, place) = self.path_chain(ctx)?;
         let curves = self.curves_to_sweep(ctx, chosen, &path, &place)?;
         let PlacedPath {
@@ -339,17 +339,7 @@ impl SweepFeature {
             start_of_profile(&sweep_path, crossing).map_err(|e| path_failure(OperationKind::Sweep, e, &names))?;
         let plane = Plane::new(curves.frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
-        let sheets = match curves.source {
-            CurveSource::Sketch { contours, to_world } => {
-                swept_sheets(ctx, &contours, &to_world.then(&back), plane, motion)?
-            }
-            CurveSource::Edges(chains) => {
-                let profile = ctx.operation(OperationKind::CurveProfile, |world| {
-                    world.edge_profile(&chains, &back).on_plane(plane)
-                });
-                swept_curve_sheets(ctx, profile, motion, EdgeNames::Edges)?
-            }
-        };
+        let sheets = curves.source.sheets(ctx, &back, plane, false, motion)?;
         let world = ctx.state().world();
         if sweep_path.chain.pieces().len() > 1 && sheets.iter().any(|&sheet| world.body(sheet).crosses_itself()) {
             return Err(FeatureError::Parameter(ParameterError::SurfaceCrossesItself));
@@ -371,13 +361,12 @@ impl SweepFeature {
     fn curves_to_sweep(
         &self,
         ctx: &mut Regeneration<'_>,
-        chosen: Chosen,
+        chosen: SurfaceProfile,
         path: &SketchPath,
         place: &Transform,
     ) -> Result<CurvesToSweep, FeatureError> {
-        // The curves in space with their tolerance, and what builds them.
-        let (pieces, tol, source) = match chosen {
-            Chosen::Sketch(profile) => {
+        let source = match chosen {
+            SurfaceProfile::Sketch(profile) => {
                 let sketch = &ctx.input().sketch_at(profile.sketch).sketch;
                 let contours = sketch
                     .contours(&profile.regions, &profile.entities)
@@ -396,43 +385,29 @@ impl SweepFeature {
                         mark,
                     });
                 }
-                let pieces: Vec<(Curve, f64, f64, f64)> = profile_contours(&contours, &to_world)
-                    .into_iter()
-                    .flat_map(|c| c.segments)
-                    .map(|s| (s.curve, s.t0, s.t1, LINEAR_RESOLUTION))
-                    .collect();
-                (pieces, LINEAR_RESOLUTION, CurveSource::Sketch { contours, to_world })
+                CurveSource::Sketch { contours, to_world }
             }
-            Chosen::Edges(chains) => {
-                let world = ctx.state().world();
-                let edges = || chains.iter().flat_map(|c| &c.edges).map(|&e| world.edge(e));
-                let tol = edges().fold(LINEAR_RESOLUTION, |tol, e| larger_tolerance(e.tolerance(), tol));
-                let pieces: Vec<(Curve, f64, f64, f64)> = edges()
-                    .map(|e| {
-                        (
-                            e.curve().clone(),
-                            e.t0(),
-                            e.t1(),
-                            larger_tolerance(e.tolerance(), LINEAR_RESOLUTION),
-                        )
-                    })
-                    .collect();
-                (pieces, tol, CurveSource::Edges(chains))
-            }
+            SurfaceProfile::Model { chains, curves } => CurveSource::Model { chains, curves },
         };
+        // The curves in space with their tolerance.
+        let contours = source.space_contours(ctx.input());
+        let pieces: Vec<&(ChainPiece, f64)> = contours.iter().flat_map(|c| &c.pieces).collect();
+        let tol = pieces
+            .iter()
+            .fold(LINEAR_RESOLUTION, |tol, &&(_, piece)| larger_tolerance(piece, tol));
         let boxed = |into: &Transform| {
-            pieces.iter().fold(Box3::empty(), |bounds, (curve, t0, t1, _)| {
-                bounds.union(&curve.transformed(into).bounding_box(*t0, *t1))
+            pieces.iter().fold(Box3::empty(), |bounds, (p, _)| {
+                bounds.union(&p.curve.transformed(into).bounding_box(p.t0, p.t1))
             })
         };
         let space = boxed(&Transform::IDENTITY);
         let course = course_at(path, place, space.center());
         let parts: Vec<CurvePart<'_>> = pieces
             .iter()
-            .map(|(curve, t0, t1, tol)| CurvePart {
-                curve,
-                t0: *t0,
-                t1: *t1,
+            .map(|(p, tol)| CurvePart {
+                curve: &p.curve,
+                t0: p.t0,
+                t1: p.t1,
                 tol: *tol,
             })
             .collect();
@@ -446,8 +421,8 @@ impl SweepFeature {
         let frame = Frame::new(plane.frame().origin(), normal, normal.any_perpendicular())
             .expect("a perpendicular is not parallel");
         let bounds = boxed(&frame.to_world().inverse());
-        let (curve, t0, _, _) = &pieces[0];
-        let mark = curve.eval(*t0);
+        let (first, _) = pieces[0];
+        let mark = first.curve.eval(first.t0);
         Ok(CurvesToSweep {
             source,
             frame,
@@ -456,43 +431,16 @@ impl SweepFeature {
         })
     }
 
-    /// The profile: regions and curves of one sketch, or for a surface edges of bodies joined into chains.
+    /// The profile: regions and curves of one sketch, or for a surface edges of bodies joined into chains
+    /// ([`resolve_surface_profile`] with the kinds of [`ProfileResult::section_kinds`]).
     ///
     /// # Errors
-    /// [`FeatureError::Reference`]; [`ParameterError::ProfileFromDifferentSketches`];
-    /// [`ParameterError::ProfileOfSketchAndEdges`]; [`ParameterError::ProfileBranches`] where more than two chosen
-    /// edges meet at a vertex.
+    /// Those of [`resolve_surface_profile`].
     ///
     /// # Cost
     /// The resolutions and the chains of the edges.
-    fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<Chosen, FeatureError> {
-        let mut chosen = resolve_profiles(
-            ctx,
-            0..self.profile.len(),
-            self.result.section_kinds(),
-            OnFaces::Refused,
-        )?;
-        if chosen.edges.is_empty() {
-            if chosen.sketches.len() == 1 {
-                return Ok(Chosen::Sketch(chosen.sketches.remove(0)));
-            }
-            let sketches = chosen.sketches.iter().map(|group| group.sketch).collect();
-            return Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
-                sketch_names(ctx, sketches),
-            )));
-        }
-        if !chosen.sketches.is_empty() {
-            return Err(FeatureError::Parameter(ParameterError::ProfileOfSketchAndEdges));
-        }
-        let ids: Vec<EdgeId> = chosen.edges.iter().map(|&(e, _)| e).collect();
-        let chains = ctx.state().world().edge_chains(&ids).map_err(|branch| {
-            let names = branch
-                .items
-                .iter()
-                .map(|&i| self.profile[chosen.edges[i].1].name().clone());
-            FeatureError::Parameter(ParameterError::ProfileBranches(names.collect()))
-        })?;
-        Ok(Chosen::Edges(chains))
+    fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<SurfaceProfile, FeatureError> {
+        resolve_surface_profile(ctx, &self.profile, self.result.section_kinds())
     }
 
     /// The index of the first reference of the path in the order of [`SweepFeature::references`].
@@ -767,14 +715,6 @@ fn course_at(path: &SketchPath, place: &Transform, at: Vec3) -> Vec3 {
         .expect("a path has a tangent everywhere")
 }
 
-/// The profile of a sweep as resolved.
-enum Chosen {
-    /// Regions and curves of one sketch.
-    Sketch(ProfileNames),
-    /// Chains of edges of bodies.
-    Edges(Vec<EdgeChain>),
-}
-
 /// The curves a surface sweeps, with their plane.
 ///
 /// Invariant: `bounds` is the box of the curves in the coordinates of `frame`, `mark` the start of the first of them.
@@ -785,17 +725,6 @@ struct CurvesToSweep {
     frame: Frame,
     bounds: Box3,
     mark: Vec3,
-}
-
-/// What the curves of a profile are built from.
-enum CurveSource {
-    /// Contours of a sketch, in its coordinates, which `to_world` carries into space.
-    Sketch {
-        contours: Vec<SketchContour>,
-        to_world: Transform,
-    },
-    /// Chains of edges of bodies.
-    Edges(Vec<EdgeChain>),
 }
 
 /// The path of a sweep in space, where the profile lies on it ([`SweepFeature::placed_path`]).

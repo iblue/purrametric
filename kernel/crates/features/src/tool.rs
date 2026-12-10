@@ -13,18 +13,22 @@
 //! become Cut 1. The same holds for a revolved cut.
 
 use pm_analysis::prelude::*;
-use pm_geometry::{CurveEval, CurvePart, CurvesPlane, Frame, Line, Plane};
+use pm_geometry::{ChainPiece, CurveEval, CurvePart, CurvesPlane, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Box3, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3, larger_tolerance,
+    same_parameter,
+};
 use pm_operations::prelude::*;
 use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
 use pm_operations::{CurveFit, CurveProfile};
 use pm_sketch::{EntityId, Sketch, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, FaceId, FaceRef, World};
 
 use crate::copies::Creator;
+use crate::curves::CurveEntry;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
@@ -755,48 +759,20 @@ pub(crate) fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Optio
     copy
 }
 
-/// The sheets of the contours `contours` of a sketch: carried into space by `place`, their curves put into the world on
-/// `plane` ([`OperationsWorld::curve_profile`]) and swept by `motion` into new bodies named `Body()` of the feature, one
-/// per connected piece; the cells named by [`cell_name`] with the boundary of a sheet, the side faces on one surface
-/// merged into one face with both names ([`Regeneration::merge_swept`]), the curves removed again. Edges and vertices
-/// [`cell_name`] leaves implicit are named after their faces at the end of the feature, and the sheets, which all carry
-/// the same name, are told apart there.
+/// The sheets of the curves `profile`, in the world, swept by `motion` into new bodies named `Body()` of the feature,
+/// one per connected piece; the cells named by [`cell_name`] with the boundary of a sheet, after the edges of the
+/// profile as `edges` says what their names are; the side faces on one surface merged into one face with both names
+/// ([`Regeneration::merge_swept`]), the curves removed again. Edges and vertices [`cell_name`] leaves implicit are
+/// named after their faces at the end of the feature, and the sheets, which all carry the same name, are told apart
+/// there.
 ///
 /// # Preconditions
-/// `plane` is the plane of the contours as moved by `place`, which curves of a spatial sketch only fit; `motion` has no draft, which a contour without an
-/// area does not know the outside of.
+/// `profile` has the plane the motion needs; `motion` has no draft, which a contour without an area does not know the
+/// outside of.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]), its objects named by the edges of the
 /// profile.
-///
-/// # Cost
-/// Per segment of the contours a vertex and an edge of the profile, and the sweep: O(segments × segments of the path)
-/// objects, plus O(faces of the world) to tell the sheets apart.
-pub(crate) fn swept_sheets(
-    ctx: &mut Regeneration<'_>,
-    contours: &[SketchContour],
-    place: &Transform,
-    plane: Plane,
-    motion: ToolMotion<'_>,
-) -> Result<Vec<BodyId>, FeatureError> {
-    let contours = profile_contours(contours, place);
-    let profile = ctx
-        .operation(OperationKind::CurveProfile, |world| {
-            world.curve_profile(plane, &contours)
-        })
-        .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
-    swept_curve_sheets(ctx, profile, motion, EdgeNames::Entities)
-}
-
-/// The sheets of the curves `profile`, in the world, swept by `motion`: the sweep, naming, merging and removal of the
-/// curves of [`swept_sheets`], the cells named after the edges of the profile as `edges` says what their names are.
-///
-/// # Preconditions
-/// `profile` has the plane the motion needs; `motion` has no draft.
-///
-/// # Errors
-/// As [`swept_sheets`].
 ///
 /// # Cost
 /// The sweep, O(segments × segments of the path) objects, plus O(faces of the world) to tell the sheets apart.
@@ -870,15 +846,17 @@ impl ProfileNames {
 }
 
 /// The profile of a feature as its references resolve ([`resolve_profiles`]): what it holds of each sketch, and the
-/// edges of the state it holds.
+/// edges and the construction curves of the state it holds.
 ///
-/// Invariant: every edge once. Established by [`resolve_profiles`].
+/// Invariant: every edge and every curve once. Established by [`resolve_profiles`].
 #[derive(Clone, Debug)]
 pub(crate) struct ChosenProfile {
     /// Per sketch hit what the profile holds of it, in the order the sketches are first hit.
     pub(crate) sketches: Vec<ProfileNames>,
     /// The edges hit, in the order first hit, each with the index of the first reference that hits it.
     pub(crate) edges: Vec<(EdgeId, usize)>,
+    /// The construction curves hit, by their index in the state, in the order first hit.
+    pub(crate) curves: Vec<u32>,
 }
 
 /// Whether a profile takes the regions of a Surface Sketch, which lie on its Faces.
@@ -891,12 +869,13 @@ pub(crate) enum OnFaces {
 }
 
 /// The profile of a feature: the references at `indices`, each resolved with [`Need::Many`] to objects of the kinds
-/// `kinds` (regions, entities of a sketch, edges; [`ProfileResult::profile_kinds`] for a profile that is swept), the
-/// objects of sketches grouped by sketch in the order the sketches are first hit, which is the order of the choice,
-/// the edges apart. One group for a profile that is swept; one section per group, or per chain of edges, for a loft.
+/// `kinds` (regions, entities of a sketch, edges, construction curves; [`ProfileResult::profile_kinds`] for a profile
+/// that is swept), the objects of sketches grouped by sketch in the order the sketches are first hit, which is the
+/// order of the choice, the edges and the curves apart. One group for a profile that is swept; one section per group,
+/// or per chain of edges, for a loft.
 ///
 /// # Preconditions
-/// `kinds` holds regions, entities of a sketch or edges only.
+/// `kinds` holds regions, entities of a sketch, edges or construction curves only.
 ///
 /// # Errors
 /// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for an
@@ -914,6 +893,7 @@ pub(crate) fn resolve_profiles(
 ) -> Result<ChosenProfile, FeatureError> {
     let mut groups: Vec<ProfileNames> = Vec::new();
     let mut edges: Vec<(EdgeId, usize)> = Vec::new();
+    let mut curves: Vec<u32> = Vec::new();
     for index in indices {
         for hit in ctx.resolve_among(index, kinds, Need::Many)?.hits {
             let sketch = match hit {
@@ -924,7 +904,13 @@ pub(crate) fn resolve_profiles(
                     }
                     continue;
                 }
-                _ => panic!("a reference of a profile resolves to regions, entities of a sketch or edges"),
+                Located::Curve(curve) => {
+                    if !curves.contains(&curve) {
+                        curves.push(curve);
+                    }
+                    continue;
+                }
+                _ => panic!("a reference of a profile resolves to regions, entities of a sketch, edges or curves"),
             };
             let taken = on_faces == OnFaces::Regions && matches!(hit, Located::Region(..));
             if ctx.input().on_faces(hit) && !taken {
@@ -961,7 +947,302 @@ pub(crate) fn resolve_profiles(
     Ok(ChosenProfile {
         sketches: groups,
         edges,
+        curves,
     })
+}
+
+/// The profile of a surface as its references resolve ([`resolve_surface_profile`]).
+#[derive(Clone, Debug)]
+pub(crate) enum SurfaceProfile {
+    /// Regions and curves of one sketch.
+    Sketch(ProfileNames),
+    /// Curves of the model, each chain a contour of its own: the chains the chosen Edges join into at their Vertices,
+    /// and the construction curves.
+    Model {
+        /// The chains of the Edges.
+        chains: Vec<EdgeChain>,
+        /// The construction curves, by their index in the state.
+        curves: Vec<u32>,
+    },
+}
+
+/// The profile of a surface that a feature sweeps or extrudes: the references `profile`, the first of the feature,
+/// resolved to objects of the kinds `kinds` ([`resolve_profiles`], no region of a Surface Sketch): regions and curves
+/// of one sketch, or curves of the model, the Edges joined into chains only where they share a Vertex
+/// ([`World::edge_chains`](pm_topology::World::edge_chains)) and each construction curve a chain of its own. Curves
+/// of a sketch are not mixed with curves of the model. The one resolution of a surface profile for the Sweep and the
+/// Extrude, each with its kinds.
+///
+/// # Errors
+/// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] for regions and curves of more than
+/// one sketch; [`ParameterError::ProfileOfSketchAndEdges`] for curves of a sketch with Edges or construction curves;
+/// [`ParameterError::ProfileBranches`] where more than two chosen Edges meet at a Vertex, by the names of the
+/// references that hit them.
+///
+/// # Cost
+/// The resolutions and the chains of the Edges.
+pub(crate) fn resolve_surface_profile(
+    ctx: &mut Regeneration<'_>,
+    profile: &[Reference],
+    kinds: &[EntityKind],
+) -> Result<SurfaceProfile, FeatureError> {
+    let mut chosen = resolve_profiles(ctx, 0..profile.len(), kinds, OnFaces::Refused)?;
+    if chosen.edges.is_empty() && chosen.curves.is_empty() {
+        if chosen.sketches.len() == 1 {
+            return Ok(SurfaceProfile::Sketch(chosen.sketches.remove(0)));
+        }
+        let sketches = chosen.sketches.iter().map(|group| group.sketch).collect();
+        return Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
+            sketch_names(ctx, sketches),
+        )));
+    }
+    if !chosen.sketches.is_empty() {
+        return Err(FeatureError::Parameter(ParameterError::ProfileOfSketchAndEdges));
+    }
+    let ids: Vec<EdgeId> = chosen.edges.iter().map(|&(e, _)| e).collect();
+    let chains = if ids.is_empty() {
+        Vec::new()
+    } else {
+        ctx.state().world().edge_chains(&ids).map_err(|branch| {
+            let names = branch.items.iter().map(|&i| profile[chosen.edges[i].1].name().clone());
+            FeatureError::Parameter(ParameterError::ProfileBranches(names.collect()))
+        })?
+    };
+    Ok(SurfaceProfile::Model {
+        chains,
+        curves: chosen.curves,
+    })
+}
+
+/// What the curves of a profile of a surface are built from.
+#[derive(Clone, Debug)]
+pub(crate) enum CurveSource {
+    /// Contours of a sketch, in its coordinates, which `to_world` carries into space.
+    Sketch {
+        /// The contours.
+        contours: Vec<SketchContour>,
+        /// The motion from the sketch into space.
+        to_world: Transform,
+    },
+    /// Curves of the model, in space: chains of Edges and construction curves ([`curve_contour`]).
+    Model {
+        /// The chains of the Edges.
+        chains: Vec<EdgeChain>,
+        /// The construction curves, by their index in the state.
+        curves: Vec<u32>,
+    },
+}
+
+/// A contour of a profile of curves in space, as its plane and its side are read from it: its pieces in the direction
+/// of travel, each with its tolerance, and whether it is closed.
+///
+/// Invariant: at least one piece; the pieces follow each other. Established by [`CurveSource::space_contours`].
+#[derive(Clone, Debug)]
+pub(crate) struct SpaceContour {
+    /// The pieces with their tolerances, each at least the linear resolution.
+    pub(crate) pieces: Vec<(ChainPiece, f64)>,
+    /// The contour returns to its start.
+    pub(crate) closed: bool,
+}
+
+impl CurveSource {
+    /// The contours in space: a contour of a sketch carried by its motion, a piece of it with the linear resolution;
+    /// a chain of Edges with the tolerance of every Edge; a construction curve with the tolerance of every piece
+    /// ([`crate::CurveEntry::piece_tolerance`]); every tolerance at least the linear resolution.
+    ///
+    /// # Cost
+    /// A clone of every curve, a transformed one for a sketch.
+    pub(crate) fn space_contours(&self, state: &State) -> Vec<SpaceContour> {
+        let of_segments = |contour: &ProfileContour, tol: &dyn Fn(usize) -> f64| SpaceContour {
+            pieces: contour
+                .segments
+                .iter()
+                .enumerate()
+                .map(|(k, s)| {
+                    let reversed = s.direction == Direction::Against;
+                    (ChainPiece::new(s.curve.clone(), s.t0, s.t1, reversed), tol(k))
+                })
+                .collect(),
+            closed: contour.ends.is_none(),
+        };
+        match self {
+            CurveSource::Sketch { contours, to_world } => profile_contours(contours, to_world)
+                .iter()
+                .map(|c| of_segments(c, &|_| LINEAR_RESOLUTION))
+                .collect(),
+            CurveSource::Model { chains, curves } => {
+                let world = state.world();
+                let of_edges = chains.iter().map(|chain| SpaceContour {
+                    pieces: chain
+                        .chain
+                        .pieces()
+                        .iter()
+                        .zip(&chain.edges)
+                        .map(|(piece, &e)| {
+                            (
+                                piece.clone(),
+                                larger_tolerance(world.edge(e).tolerance(), LINEAR_RESOLUTION),
+                            )
+                        })
+                        .collect(),
+                    closed: chain.chain.is_closed(),
+                });
+                let of_curves = curves.iter().map(|&c| {
+                    let entry = state.curve_at(c);
+                    of_segments(&curve_contour(entry, &Transform::IDENTITY), &|k| {
+                        larger_tolerance(entry.piece_tolerance(k), LINEAR_RESOLUTION)
+                    })
+                });
+                of_edges.chain(of_curves).collect()
+            }
+        }
+    }
+
+    /// The names of what the profile holds of the model, which errors give: the names of the Edges and of the
+    /// construction curves; empty for a sketch.
+    ///
+    /// # Cost
+    /// A name per Edge and per curve.
+    pub(crate) fn model_names(&self, state: &State) -> Vec<Name> {
+        match self {
+            CurveSource::Sketch { .. } => Vec::new(),
+            CurveSource::Model { chains, curves } => {
+                let world = state.world();
+                let edges = chains
+                    .iter()
+                    .flat_map(|c| &c.edges)
+                    .filter_map(|&e| world.edge(e).name().cloned());
+                edges
+                    .chain(curves.iter().map(|&c| state.curve_at(c).name().clone()))
+                    .collect()
+            }
+        }
+    }
+
+    /// The sheets of the curves moved by `place`, a motion in space, after a sketch is carried into space: the curves
+    /// put into the world on `plane` ([`OperationsWorld::curve_profile`], [`OperationsWorld::edge_profile`], each
+    /// construction curve a contour of its own), which they lie in, or read over it with `read_over`
+    /// ([`CurveProfile::read_over`]), swept by `motion` into a sheet per connected piece, each a new body
+    /// ([`swept_curve_sheets`]): the cells named after the entities of a sketch, or after the Edges and the pieces of
+    /// the construction curves. The one way the Extrude, the Revolve and the Sweep build the sheets of a surface.
+    ///
+    /// # Preconditions
+    /// `plane` is the plane of the curves moved by `place`, which they lie in unless they are read over it (curves of
+    /// a spatial sketch only fit it); `motion` has no draft, and is a translation along the normal of `plane` where
+    /// the curves are read over it.
+    ///
+    /// # Errors
+    /// [`FeatureError::Operation`] with [`OperationKind::CurveProfile`] and the gap of a construction curve whose
+    /// pieces meet farther apart than the linear resolution; those of [`swept_curve_sheets`].
+    ///
+    /// # Cost
+    /// Per piece a vertex and an edge of the profile, and the sweep: O(pieces × segments of the path) objects, plus
+    /// O(faces of the world) to tell the sheets apart.
+    pub(crate) fn sheets(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        place: &Transform,
+        plane: Plane,
+        read_over: bool,
+        motion: ToolMotion<'_>,
+    ) -> Result<Vec<BodyId>, FeatureError> {
+        let placed = move |profile: CurveProfile| {
+            if read_over {
+                profile.read_over(plane)
+            } else {
+                profile.on_plane(plane)
+            }
+        };
+        match self {
+            CurveSource::Sketch { contours, to_world } => {
+                let contours = profile_contours(contours, &to_world.then(place));
+                let profile = ctx
+                    .operation(OperationKind::CurveProfile, |world| {
+                        world.curve_profile(plane, &contours)
+                    })
+                    .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
+                swept_curve_sheets(ctx, placed(profile), motion, EdgeNames::Entities)
+            }
+            CurveSource::Model { chains, curves } => {
+                let input = ctx.input();
+                let contours: Vec<ProfileContour> = curves
+                    .iter()
+                    .map(|&c| curve_contour(input.curve_at(c), place))
+                    .collect();
+                let names: Vec<Name> = curves.iter().map(|&c| input.curve_at(c).name().clone()).collect();
+                let profile = ctx.operation(OperationKind::CurveProfile, |world| {
+                    let of_curves = if contours.is_empty() {
+                        None
+                    } else {
+                        Some(world.curve_profile(plane, &contours)?)
+                    };
+                    let of_edges = (!chains.is_empty()).then(|| world.edge_profile(chains, place));
+                    Ok(match (of_edges, of_curves) {
+                        (Some(edges), Some(curves)) => edges.joined(curves),
+                        (Some(one), None) | (None, Some(one)) => one,
+                        (None, None) => unreachable!("a profile of the model holds an Edge or a curve"),
+                    })
+                });
+                let profile = profile.map_err(|error| {
+                    FeatureError::Operation(OperationFailure {
+                        operation: OperationKind::CurveProfile,
+                        error: OperationError::Profile(error),
+                        objects: names,
+                        position: None,
+                    })
+                })?;
+                swept_curve_sheets(ctx, placed(profile), motion, EdgeNames::Edges)
+            }
+        }
+    }
+}
+
+/// The construction curve `entry` as a contour of a profile, moved by `place`: a segment per piece, named after the
+/// piece, in the direction of the curve; a corner at the start of every piece, and at the end of an open curve, whose
+/// ends carry the names of its first and last points (`Start(curve)` and `End(curve)`); a closed curve of one piece
+/// over a whole period of its curve has no corner, as a ring edge.
+///
+/// # Cost
+/// A transformed clone of every curve.
+pub(crate) fn curve_contour(entry: &CurveEntry, place: &Transform) -> ProfileContour {
+    let pieces = entry.chain().pieces();
+    let closed = entry.chain().is_closed();
+    let segments = pieces
+        .iter()
+        .zip(entry.piece_names())
+        .map(|(piece, name)| ProfileSegment {
+            curve: piece.curve.transformed(place),
+            t0: piece.t0,
+            t1: piece.t1,
+            direction: if piece.reversed {
+                Direction::Against
+            } else {
+                Direction::Along
+            },
+            name: name.clone(),
+        })
+        .collect();
+    let ring = match (closed, pieces) {
+        (true, [piece]) => piece
+            .curve
+            .period()
+            .is_some_and(|p| same_parameter(piece.t1 - piece.t0, p)),
+        _ => false,
+    };
+    let mut corners: Vec<Vec3> = if ring {
+        Vec::new()
+    } else {
+        pieces.iter().map(|p| place.apply_point(p.start())).collect()
+    };
+    if !closed {
+        corners.push(place.apply_point(pieces[pieces.len() - 1].end()));
+    }
+    let points = entry.point_names();
+    ProfileContour {
+        segments,
+        corners,
+        ends: (!closed).then(|| [points[0].clone(), points[points.len() - 1].clone()]),
+    }
 }
 
 /// The profile of a feature that sweeps it or grows from it: the references at `indices` resolved to objects of the

@@ -1,6 +1,6 @@
 # Curve features: construction curves made from other objects
 
-Status: signed off, built with Project Curve ([project-curve.md](project-curve.md)) and Edit Curve ([edit-curve.md](edit-curve.md)); the Extrude of curves in space is open (row 17 of [fwpart-compatibility.md](fwpart-compatibility.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
+Status: signed off, built with Project Curve ([project-curve.md](project-curve.md)) and Edit Curve ([edit-curve.md](edit-curve.md)); the Extrude of curves in space is built as a change of Extrude ([surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space), row 17 of [fwpart-compatibility.md](fwpart-compatibility.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
 
 This document specifies what a curve feature is in the kernel: a feature whose result is one construction curve in the state, made from other objects (a circle, a sketch, Faces, Edges, other curves). It decides how the curve is stored, named, referenced and selected, and how every feature that takes a curve takes it. The two curve features of the earlier application are specified on top of it: Project Curve in [project-curve.md](project-curve.md) and Edit Curve in [edit-curve.md](edit-curve.md). The Helix, the first curve feature of the kernel, is in [space-curves.md](space-curves.md) (principle 3); the sweep along a curve is in [sweep.md](sweep.md); Convert of a curve into a sketch is in [sketch-outside.md](sketch-outside.md) and, into a Surface Sketch, in [surface-sketch.md](surface-sketch.md) (section 10); B-splines the kernel holds only as pieces are in [spline-kinks.md](spline-kinks.md).
 
@@ -77,7 +77,7 @@ Each field keeps its own list of kinds and gains `Curve`. A constant of kinds sh
 | Loft guides | no (SketchEntity, Edge) | takes `Curve` |
 | meowNURBS boundary and guides (`MeowNurbsFeature::KINDS`) | no | takes `Curve`: a `BoundaryCurve` per piece, which `BoundaryCurve::chains` joins again |
 | Planar surface (`PlanarSurfaceFeature::KINDS`) | no | takes `Curve` (a closed planar curve bounds a Face) |
-| Extrude of curves in space into a sheet (the old `surfaceExtrude` with `curves`) | no: Extrude takes the profile of a planar sketch only (`ProfileInSpace`) | specified in [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space) |
+| Extrude of curves in space into a sheet (the old `surfaceExtrude` with `curves`) | no: Extrude takes the profile of a planar sketch only (`ProfileInSpace`) | built as specified in [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space): the profile of a surface takes Edges and `Curve` |
 | Edit Curve input | (new) | Edge, EdgePiece, SketchEntity, SketchPiece, Curve |
 | Project Curve source | (new) | SketchEntity, Curve |
 | Helix circle (`HelixFeature::CIRCLE_KINDS`) | no | unchanged |
@@ -232,7 +232,6 @@ Unit tests:
 - Consumers: a sweep along a curve of two straight pieces with a corner (mitre); a sweep along a piece that is a Curve on a Surface (a line projected onto a cylinder across its axis) against the sweep along the fit of that piece given as a spline (the same Faces within the accuracy of the fit); a plane normal to a curve at Start, at End and at a `Corner` joint (`PlaneUndetermined`); Convert of a curve of three pieces gives three sketch curves sharing two points; Convert of a piece on the Faces of a Surface Sketch into that sketch.
 
 Part tests: those of [project-curve.md](project-curve.md) and [edit-curve.md](edit-curve.md); the existing Helix part tests stay unchanged.
-
 
 ## Open points
 

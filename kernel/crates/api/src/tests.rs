@@ -37,6 +37,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
 mod evaluate;
+mod extrude_curves;
 mod shared_stretches;
 mod subd;
 mod subd_codes;
@@ -12524,13 +12525,19 @@ fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_
         moves,
         flatten_onto: None,
     };
-    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert {
-            spec: spec(vec![lift]),
-            expressions: Vec::new(),
-        },
-        quality: None,
-    }) else {
+    // The session runs its features without a trace, so a recording around the preview counts the rebuilds beside
+    // the regeneration of the feature: none, as the report comes with the curve the regeneration made.
+    let (reply, record) = Trace::record(TraceLevel::Spans, "Preview".to_string(), monotonic_clock, || {
+        ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec: spec(vec![lift]),
+                expressions: Vec::new(),
+            },
+            quality: None,
+        })
+    });
+    assert_eq!(record.expect("recorded").counters.get(Counter::Rebuilds), 0);
+    let ReplyBody::Previewed { curve, .. } = reply else {
         panic!("a preview reply")
     };
     let report = curve.expect("the report of the curve");

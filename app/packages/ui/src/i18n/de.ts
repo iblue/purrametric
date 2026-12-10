@@ -657,6 +657,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.firstAngle': 'Winkel der Richtung 1',
   'revolve.secondAngle': 'Winkel der Richtung 2',
   'sweep.contoursHint': 'Bereiche oder Kurven einer Skizze, auch einer 3D-Skizze, oder Kanten von Körpern wählen.',
+  'extrude.contoursHint':
+    'Bereiche oder Kurven einer Skizze, auch einer 3D-Skizze, oder Kanten von Körpern und Konstruktionskurven wählen.',
   'sweep.path': 'Pfad',
   'sweep.pathHint':
     'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Konstruktionskurve (eine Helix, eine projizierte Kurve) wählen, die eine Kette bilden.',
@@ -1600,9 +1602,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Profil enthält Kurven einer Skizze und Kanten von Körpern. Wählen Sie eines von beiden.',
   'error.Parameter.ProfileBranches': 'Mehr als zwei Kanten des Profils treffen sich in einem Punkt: {objects}.',
   'error.Parameter.ProfileInNoPlane':
-    'Die Kurven des Profils liegen in keiner Ebene. Wählen Sie Kurven oder Kanten, die in einer Ebene liegen.',
+    'Die Kurven des Profils liegen in keiner Ebene. Wählen Sie Kurven oder Kanten, die in einer Ebene liegen, oder für einen linearen Austrag eine Richtung.',
   'error.Parameter.ProfileAlongPath':
-    'Das gerade Profil verläuft längs des Pfads. Wählen Sie ein Profil, das ihn kreuzt.',
+    'Das gerade Profil verläuft längs des Pfads oder der Richtung. Wählen Sie ein Profil, das quer dazu liegt.',
+  'error.Parameter.ProfileWithoutSide':
+    'Die Kurven des Profils umschließen keine Fläche und geben daher keine Seite für den Austrag vor. Wählen Sie eine Richtung.',
   'error.Parameter.ProfileInSpace':
     'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder Kurven einer 2D-Skizze.',
   'error.Parameter.EndTrimsSurface':

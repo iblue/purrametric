@@ -779,10 +779,10 @@ describe('a feature that builds sheets', () => {
     expect(FEATURES.extrude.previewable({ ...surface, profile: [7] })).toBe(true);
   });
 
-  it('takes regions and curves of sketches into its profile in the order picked, where solids take regions alone', () => {
+  it('takes regions and curves of sketches, edges and construction curves into its profile in the order picked, where solids take regions alone', () => {
     const state = stateWithFaces([]);
     const [profile] = FEATURES.extrude.fields(surface);
-    expect(profile?.kinds).toEqual(['region', 'sketchCurve']);
+    expect(profile?.kinds).toEqual(['region', 'sketchCurve', 'edge', 'curve']);
     const withCurve = profile?.pick(surface, { kind: 'sketchCurve', name: 7 }, state);
     expect(withCurve?.profile).toEqual([7]);
     const withBoth = withCurve && profile?.pick(withCurve, { kind: 'region', name: 6 }, state);
@@ -793,12 +793,14 @@ describe('a feature that builds sheets', () => {
     ]);
     expect(withBoth && profile?.remove(withBoth, { kind: 'name', name: 7 }).profile).toEqual([6]);
     expect(withCurve && profile?.pick(withCurve, { kind: 'sketchCurve', name: 7 }, state)?.profile).toEqual([]);
-    expect(profile?.pick(surface, { kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(profile?.pick(surface, { kind: 'edge', name: 5 }, state)?.profile).toEqual([5]);
+    expect(profile?.pick(surface, { kind: 'curve', name: 4 }, state)?.profile).toEqual([4]);
     // The field of solids has the same id, so that it stays active, and takes no curve.
     const [regions] = FEATURES.extrude.fields(solid);
     expect(regions?.id).toBe(profile?.id);
     expect(regions?.kinds).toEqual(['region']);
     expect(regions?.pick(solid, { kind: 'sketchCurve', name: 7 }, state)).toBeNull();
+    expect(regions?.pick(solid, { kind: 'edge', name: 5 }, state)).toBeNull();
   });
 
   it('has no scope: its sheets are new bodies', () => {
