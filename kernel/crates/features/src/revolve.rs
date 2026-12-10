@@ -20,7 +20,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, ToolMotion, profile_center, resolve_profile, swept_sheets, swept_tool,
+    OnFaces, ProfileNames, ProfileResult, SideFaces, ToolMotion, profile_center, resolve_profile, swept_sheets,
+    swept_tool,
 };
 
 /// How far a revolution turns, in rad.
@@ -227,7 +228,7 @@ impl RevolveFeature {
                 let profiles = self.result.profiles(&entry.sketch, &profile)?;
                 let tools = profiles
                     .iter()
-                    .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
+                    .map(|profile| swept_tool(ctx, profile, &place, plane, motion, SideFaces::Merged))
                     .collect::<Result<Vec<_>, _>>()?;
                 operation.apply(ctx, &targets, &tools)
             }
@@ -244,7 +245,12 @@ impl RevolveFeature {
 
     /// The regions and the curves of the profile, all of one sketch ([`resolve_profile`]).
     fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<ProfileNames, FeatureError> {
-        resolve_profile(ctx, 0..self.profile.len(), &self.result, OnFaces::Refused)
+        resolve_profile(
+            ctx,
+            0..self.profile.len(),
+            self.result.profile_kinds(),
+            OnFaces::Refused,
+        )
     }
 
     /// The index of the reference to the axis in the order of [`RevolveFeature::references`].

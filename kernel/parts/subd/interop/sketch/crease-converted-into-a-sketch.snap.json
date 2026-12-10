@@ -255,7 +255,10 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 62779,
+        "NewtonSolves": 3745,
+        "NewtonSteps": 6398,
+        "Projections": 10332,
         "SurfaceEvaluations": 8928
       }
     },
@@ -271,11 +274,11 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 7991,
+        "CurveEvaluations": 14175,
         "CurveSurfaceIntersections": 28,
-        "NewtonSolves": 960,
+        "NewtonSolves": 1096,
         "NewtonSteps": 171,
-        "Projections": 1260,
+        "Projections": 2620,
         "QuadratureIntervals": 48,
         "SurfaceEvaluations": 1320
       }

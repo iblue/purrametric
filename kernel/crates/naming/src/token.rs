@@ -189,7 +189,8 @@ pub enum Token {
     Helix = 86,
     /// Feature: a sketch on Faces that are not planar, laid flat (Surface Sketch).
     SurfaceSketch = 87,
-    /// Derivation of a sketch: the boundary of the Faces of a Surface Sketch, its Edges that join nothing, laid flat.
+    /// Derivation of a sketch: the boundary of the Faces of a Surface Sketch, its Edges that join nothing, laid flat;
+    /// role: the boundary of the disc in the plane of a sketch within which a rib grows from its chain.
     Boundary = 88,
     /// Feature: the Faces of a Surface Sketch split along its curves; role: an Edge of the split, named after the
     /// entities lying on it.
@@ -232,10 +233,13 @@ pub enum Token {
     ProjectCurve = 105,
     /// Feature: curves rebuilt as one clean B-spline and shaped by moves of its control points.
     EditCurve = 106,
+    /// Feature: material grown from a chain of a sketch in its plane up to the bodies, as a slab of a thickness about
+    /// the plane, added to the bodies.
+    Rib = 107,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::EditCurve as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Rib as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -346,6 +350,7 @@ impl Token {
         Token::MirroredDefinition,
         Token::ProjectCurve,
         Token::EditCurve,
+        Token::Rib,
     ];
 
     /// The stored value.
@@ -477,6 +482,7 @@ impl Token {
             Token::MirroredDefinition => "MirroredDefinition",
             Token::ProjectCurve => "ProjectCurve",
             Token::EditCurve => "EditCurve",
+            Token::Rib => "Rib",
         }
     }
 }
@@ -552,7 +558,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 106] = [
+    const STORED: [(Token, u16); 107] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -659,6 +665,7 @@ mod tests {
         (Token::MirroredDefinition, 104),
         (Token::ProjectCurve, 105),
         (Token::EditCurve, 106),
+        (Token::Rib, 107),
     ];
 
     #[test]

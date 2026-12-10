@@ -2,13 +2,16 @@
 
 use std::f64::consts::PI;
 
-use pm_naming::{Name, RegionSide};
+use pm_geometry::{Curve, Line};
+use pm_naming::{Bound, Name, RegionSide, Token};
 use pm_numerics::{Vec2, Vec3, asin, cos, sin};
 
+use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
+use crate::graph::ArrangementEdge;
 use crate::id::SketchObject;
-use crate::regions::Region;
+use crate::regions::{Region, areas};
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, created, empty, halved_rectangle, line, line_edits, point, position,
     rectangle,
@@ -222,7 +225,6 @@ fn a_line_sticking_out_of_a_rectangle_is_a_bridge() {
 
 #[test]
 fn regions_are_named_by_their_bounds_and_those_with_equal_bounds_ranked_by_their_boxes() {
-    use pm_naming::Bound;
     use pm_numerics::Box3;
     let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
     let bound = |e: usize, side| Bound {
@@ -691,6 +693,87 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
         assert_eq!(
             region.entities_on(seg, &s).cloned().collect::<Vec<_>>(),
             vec![seg.entity.clone()]
+        );
+    }
+}
+
+#[test]
+fn two_named_curves_that_coincide_over_a_stretch_bound_it_with_both_names() {
+    // The square 10 × 10 of four named lines, counterclockwise, and a named line back along its bottom side from
+    // (7, 0) to (2, 0), as two offsets that run along each other over a stretch. The stretch is one edge that records
+    // both curves, the line running against the edge; the square is one area with both names among its bounds, each
+    // with the side the area lies on: left of the side, right of the line that runs back. Either name may be the
+    // smaller one: the curve of the edge is the one with the smaller name, the bounds are the same.
+    let s = empty();
+    let sketch = s.name().clone();
+    let name = |role: Token, k: u32| {
+        Name::created(
+            sketch.clone(),
+            role,
+            vec![Name::numbered(Some(sketch.clone()), Token::Line, k)],
+        )
+    };
+    let segment = |name: Name, from: (f64, f64), to: (f64, f64)| {
+        let (a, b) = (Vec3::new(from.0, from.1, 0.0), Vec3::new(to.0, to.1, 0.0));
+        NamedCurve {
+            name,
+            curve: EntityCurve {
+                curve: Curve::Line(Line::new(a, (b - a).normalized().expect("apart"))),
+                t0: 0.0,
+                t1: a.dist(b),
+                closed: false,
+                start: None,
+                end: None,
+            },
+        }
+    };
+    for (square, back) in [(Token::Front, Token::Back), (Token::Back, Token::Front)] {
+        let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let sides: Vec<Name> = (1..=4).map(|k| name(square, k)).collect();
+        let mut curves: Vec<NamedCurve> = (0..4)
+            .map(|k| segment(sides[k].clone(), corners[k], corners[(k + 1) % 4]))
+            .collect();
+        let line = name(back, 9);
+        curves.push(segment(line.clone(), (7.0, 0.0), (2.0, 0.0)));
+        let arrangement = s.arranged(curves).expect("arranged").without_bridges();
+        let shared: Vec<&ArrangementEdge> = arrangement.edges.iter().filter(|e| !e.others.is_empty()).collect();
+        assert_eq!(shared.len(), 1, "one edge on both curves");
+        let edge = shared[0];
+        assert!(
+            (edge.t1 - edge.t0 - 5.0).abs() < 1e-9,
+            "the stretch from x = 2 to x = 7"
+        );
+        let (first, other) = if sides[0] < line {
+            (&sides[0], &line)
+        } else {
+            (&line, &sides[0])
+        };
+        assert_eq!(
+            &arrangement.curves[edge.curve].name, first,
+            "the curve of the smaller name"
+        );
+        assert_eq!(edge.others.len(), 1);
+        let (index, same) = edge.others[0];
+        assert_eq!(&arrangement.curves[index].name, other);
+        assert!(!same, "the line runs against the side");
+        let areas = areas(&arrangement).expect("areas");
+        assert_eq!(areas.len(), 1, "the square");
+        let mut expected: Vec<Bound> = sides
+            .iter()
+            .map(|n| Bound {
+                entity: n.clone(),
+                side: RegionSide::Left,
+            })
+            .collect();
+        expected.push(Bound {
+            entity: line.clone(),
+            side: RegionSide::Right,
+        });
+        assert_eq!(areas[0].bounds.len(), expected.len());
+        assert!(
+            expected.iter().all(|b| areas[0].bounds.contains(b)),
+            "{:?}",
+            areas[0].bounds
         );
     }
 }

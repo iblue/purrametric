@@ -162,6 +162,8 @@ The errors are those of the end without an offset, referred to the moved object:
 
 **Data layout.** The offset is part of the end at an object: `EndCondition::UpTo { object, offset }` with `EndObject` (Vertex, Face, Next, Body). So an end without an object has no offset, already in the type, and the one rule lives in one place (`side_end`): move the object, then end as without an offset. The protocol and the file keep the flat kinds of the end as the UI offers them (`upToFace`, `upToNext`, …), each with the field `offset`; the file writes it only where it is not 0, so old files stay the same.
 
+**The cut at the bodies is shared.** The pieces of a tool outside all solids (`outside_solids` of the tool module) serve the end up to the next body and the Rib, which grows a slab in the plane of its sketch up to the bodies ([rib.md](rib.md)); a rib normal to its sketch would be a thin Extrude up to the next body.
+
 **Translation:** `hasOffset` with `offsetDistance` d: o = d, with `offsetOppositeDirection` o = −d; `hasSecondDirectionOffset` with the fields of the second direction is the offset of the second side and acts only with `hasSecondDirection`. At an end without an object (blind, symmetric, through all) the switch has no effect.
 
 ## Open points

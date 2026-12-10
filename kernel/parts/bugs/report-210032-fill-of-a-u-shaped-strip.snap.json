@@ -116,9 +116,9 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 530,
+        "CurveEvaluations": 646,
         "CurveSurfaceIntersections": 10,
-        "Projections": 50,
+        "Projections": 78,
         "SurfaceEvaluations": 280
       }
     },
@@ -138,18 +138,18 @@
       "counters": {
         "CandidatePairs": 24,
         "Classifications": 19,
-        "CurveEvaluations": 704,
+        "CurveEvaluations": 788,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 6,
         "IsolationParts": 1140,
         "LeafCopies": 2,
         "MarchingSteps": 48,
-        "NewtonSolves": 96,
+        "NewtonSolves": 104,
         "NewtonSteps": 53,
-        "Projections": 80,
+        "Projections": 118,
         "RootSteps": 33,
         "SubdivisionPairs": 8,
-        "SurfaceEvaluations": 1098,
+        "SurfaceEvaluations": 1032,
         "SurfaceIntersections": 6
       }
     },
@@ -162,7 +162,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 118,
+        "CurveEvaluations": 140,
         "Projections": 1,
         "SurfaceEvaluations": 44
       }
@@ -185,8 +185,8 @@
     {
       "feature": "Extrude 3",
       "counters": {
-        "CurveEvaluations": 293,
-        "Projections": 4,
+        "CurveEvaluations": 373,
+        "Projections": 8,
         "SurfaceEvaluations": 236
       }
     },
@@ -195,18 +195,18 @@
       "counters": {
         "CandidatePairs": 19,
         "Classifications": 26,
-        "CurveEvaluations": 745,
+        "CurveEvaluations": 896,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 5,
         "IsolationParts": 1383,
         "LeafCopies": 5,
         "MarchingSteps": 48,
-        "NewtonSolves": 95,
+        "NewtonSolves": 101,
         "NewtonSteps": 95,
-        "Projections": 108,
+        "Projections": 140,
         "RootSteps": 142,
         "SubdivisionPairs": 12,
-        "SurfaceEvaluations": 1081,
+        "SurfaceEvaluations": 1072,
         "SurfaceIntersections": 5
       }
     },
@@ -219,13 +219,14 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 33136,
+        "CurveEvaluations": 34144,
         "Fits": 12,
-        "NewtonSolves": 3694,
-        "NewtonSteps": 5403,
-        "Projections": 114,
+        "NewtonSolves": 3724,
+        "NewtonSteps": 5395,
+        "Projections": 322,
         "QuadratureIntervals": 544,
-        "SurfaceEvaluations": 33814
+        "RootSteps": 4,
+        "SurfaceEvaluations": 26431
       }
     }
   ]

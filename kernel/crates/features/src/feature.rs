@@ -33,6 +33,7 @@ use crate::point_feature::PointFeature;
 use crate::project_curve::ProjectCurveFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
+use crate::rib::RibFeature;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
 use crate::state::State;
@@ -179,6 +180,8 @@ pub enum Feature {
     Transform(TransformFeature),
     /// Solids hollowed into walls of a thickness, open at the faces chosen.
     Hollow(HollowFeature),
+    /// Material grown from chains of a sketch in its plane up to the bodies, added to them.
+    Rib(RibFeature),
     /// Faces of solids moved along their normals by a distance, the faces around them following.
     MoveFace(MoveFaceFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
@@ -220,6 +223,7 @@ impl Feature {
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
             Feature::Hollow(f) => f.header(),
+            Feature::Rib(f) => f.header(),
             Feature::MoveFace(f) => f.header(),
             Feature::Draft(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
@@ -266,6 +270,7 @@ impl Feature {
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
+            Feature::Rib(_) => Token::Rib,
             Feature::MoveFace(_) => Token::MoveFace,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
@@ -313,6 +318,7 @@ impl Feature {
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
             Feature::Hollow(f) => f.header_mut(),
+            Feature::Rib(f) => f.header_mut(),
             Feature::MoveFace(f) => f.header_mut(),
             Feature::Draft(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
@@ -364,6 +370,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::Rib(_)
             | Feature::MoveFace(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
@@ -434,6 +441,7 @@ impl Feature {
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
             Feature::Hollow(f) => f.references(),
+            Feature::Rib(f) => f.references(),
             Feature::MoveFace(f) => f.references(),
             Feature::Draft(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
@@ -475,6 +483,7 @@ impl Feature {
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
             Feature::Hollow(f) => f.set_reference(index, reference),
+            Feature::Rib(f) => f.set_reference(index, reference),
             Feature::MoveFace(f) => f.set_reference(index, reference),
             Feature::Draft(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
@@ -617,6 +626,7 @@ impl Feature {
             Feature::Thicken(f) => f.numbers(),
             Feature::Transform(f) => f.numbers(),
             Feature::Hollow(f) => f.numbers(),
+            Feature::Rib(f) => f.numbers(),
             Feature::MoveFace(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
             Feature::Sketch(_)
@@ -645,6 +655,7 @@ impl Feature {
             Feature::Sweep(f) => f.reflect(),
             Feature::Hole(f) => f.reflect(),
             Feature::Transform(f) => f.reflect(),
+            Feature::Rib(f) => f.reflect(),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -707,6 +718,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::Rib(_)
             | Feature::MoveFace(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
@@ -745,6 +757,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::Rib(_)
             | Feature::MoveFace(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
@@ -779,6 +792,7 @@ impl Feature {
     /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
     /// - A hole consumes the sketches of its points.
     /// - A planar surface consumes the sketches of the regions and curves of its boundary.
+    /// - A rib consumes the sketches of its curves.
     /// - A meowNURBS fill consumes the sketches of the curves of its boundary and of its guides.
     /// - A projection of curves consumes the sketches of its source; a construction curve of its source stays shown.
     ///
@@ -833,6 +847,7 @@ impl Feature {
             Feature::EditCurve(f) => f.inputs().iter().collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
+            Feature::Rib(f) => f.profile().iter().collect(),
             Feature::MeowNurbs(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(_)
@@ -909,6 +924,7 @@ impl Feature {
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
             Feature::Hollow(f) => f.regenerate(ctx),
+            Feature::Rib(f) => f.regenerate(ctx),
             Feature::MoveFace(f) => f.regenerate(ctx),
             Feature::Draft(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
@@ -963,6 +979,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::Rib(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)

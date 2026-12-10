@@ -50,8 +50,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 344,
-        "Projections": 8,
+        "CurveEvaluations": 432,
+        "Projections": 24,
         "SurfaceEvaluations": 264
       }
     },
@@ -67,14 +67,14 @@
       "counters": {
         "CandidatePairs": 85,
         "Classifications": 37,
-        "CurveEvaluations": 1102,
+        "CurveEvaluations": 1964,
         "CurveSurfaceIntersections": 37,
         "FaceIntersections": 16,
         "IsolationParts": 4106,
         "LeafCopies": 11,
-        "NewtonSolves": 21,
-        "NewtonSteps": 4,
-        "Projections": 263,
+        "NewtonSolves": 53,
+        "NewtonSteps": 60,
+        "Projections": 437,
         "RootSteps": 57,
         "SurfaceEvaluations": 330,
         "SurfaceIntersections": 16

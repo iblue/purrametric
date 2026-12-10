@@ -1,8 +1,9 @@
 // The assembly the session holds, as the store keeps it beside the part's document (`PartDocument`, its name in the
 // library, which both kinds of documents share): the kernel's view of the assembly and the meshes of its definitions,
-// composed from the changes the kernel sends, and the questions the frame asks about them. The kernel places every
-// occurrence; the store composes no pose and no geometry.
+// composed from the changes the kernel sends, the poses a drag or the preview of a mate shows meanwhile, and the
+// questions the frame asks about them. The kernel places every occurrence; the store composes no pose and no geometry.
 import {
+  type AlignmentView,
   type AssemblyView,
   type ComponentPatternSpec,
   type ComponentSource,
@@ -11,25 +12,66 @@ import {
   type DefinitionMeshes,
   type DefinitionView,
   EMPTY_VIEW,
+  type MateKindCode,
+  type MateKindView,
+  type MateReferenceView,
+  type MateView,
   type MirrorPlaneSpec,
   type NameId,
   type OccurrenceView,
   type ReplyBody,
   type Revived,
+  type SideView,
 } from '@purrametric/protocol';
 
 /**
  * The assembly the session holds.
  *
  * Invariant: `meshes` holds a view of every definition of `view` the kernel sent meshes of, and no other; each is the
- * composition of every change the kernel sent of it since the session sent it first. Established by
- * `composeAssembly`.
+ * composition of every change the kernel sent of it since the session sent it first. `placed`, if any, holds the
+ * occurrences of `view` in its order at the poses of a drag or a preview. Established by `composeAssembly` and
+ * `withPlaced`.
  */
 export interface AssemblyDocument {
   /** The kernel's view: definitions, occurrences, patterns, mirrors, exploded views, problems, the edit in context. */
   readonly view: Revived<AssemblyView>;
   /** The meshes of the bodies of each definition in its own coordinates, by the definition's id. */
   readonly meshes: ReadonlyMap<number, ComposedView>;
+  /**
+   * The occurrences and mates as a drag or the preview of a mate placed them, shown in place of the view's until the
+   * next change of the assembly; none outside of a drag or a preview.
+   */
+  readonly placed: Placed | null;
+}
+
+/** The occurrences and the mates of the assembly as a drag or the preview of a mate placed them, without a step. */
+export interface Placed {
+  readonly occurrences: readonly Revived<OccurrenceView>[];
+  readonly mates: readonly Revived<MateView>[];
+}
+
+/**
+ * What a mate page holds before the kernel is asked: the kind with its value, the two references, none before one is
+ * picked, and the alignment, side and limits the user set, none to have the kernel choose them as the references lie.
+ */
+export interface MateDraft {
+  readonly kind: Revived<MateKindView>;
+  readonly a: Revived<MateReferenceView> | null;
+  readonly b: Revived<MateReferenceView> | null;
+  readonly alignment: AlignmentView | null;
+  readonly side: SideView | null;
+  readonly limits: readonly [number, number] | null;
+}
+
+/**
+ * The kinds of mates the kernel answered a pair of references supports, for the page of a mate: the references asked,
+ * the very objects of the draft then, and the kinds. It is the answer for the draft while the draft holds those
+ * objects; a reference picked again is a new object, and the pair is asked again.
+ */
+export interface OfferedMateKinds {
+  readonly a: Revived<MateReferenceView>;
+  readonly b: Revived<MateReferenceView>;
+  readonly kinds: readonly MateKindCode[];
 }
 
 /**
@@ -56,7 +98,17 @@ export type AssemblyPage =
       readonly plane: Revived<MirrorPlaneSpec> | null;
     }
   /** Exploded View: the exploded view whose steps the page adds, and the components a step is to move. */
-  | { readonly kind: 'explode'; readonly view: NameId; readonly moved: readonly NameId[] };
+  | { readonly kind: 'explode'; readonly view: NameId; readonly moved: readonly NameId[] }
+  /**
+   * Mate: the mate edited, none for a new one, what it is to be, and the kinds the kernel answered a pair of its
+   * references supports, none before it answered.
+   */
+  | {
+      readonly kind: 'mate';
+      readonly target: NameId | null;
+      readonly draft: MateDraft;
+      readonly offered: OfferedMateKinds | null;
+    };
 
 /** A definition chosen for a component, with the text the page shows for it. */
 export interface InsertedSource {
@@ -108,7 +160,38 @@ export function composeAssembly(held: AssemblyDocument | null, change: AssemblyC
   for (const { definition, view } of change.meshes) {
     meshes.set(definition, composeView(meshes.get(definition) ?? EMPTY_VIEW, view));
   }
-  return { view: change.view, meshes };
+  return { view: change.view, meshes, placed: null };
+}
+
+/**
+ * The occurrences and mates a reply places without a step: the answer to a drag or to the preview of a mate; none for
+ * another reply.
+ *
+ * # Preconditions
+ * None.
+ */
+export function placedOf(reply: Revived<ReplyBody>): Placed | null {
+  return reply.type === 'placed' ? { occurrences: reply.occurrences, mates: reply.mates } : null;
+}
+
+/**
+ * The assembly `held` showing the occurrences and mates of a drag or a preview, or, for none, those of its view again.
+ *
+ * # Preconditions
+ * `placed` answers a drag or a preview on `held`, whose occurrences it places in the same order.
+ */
+export function withPlaced(held: AssemblyDocument, placed: Placed | null): AssemblyDocument {
+  return { ...held, placed };
+}
+
+/**
+ * The occurrences the assembly shows: those a drag or a preview placed while it lasts, else those of the view.
+ *
+ * # Preconditions
+ * None.
+ */
+export function shownOccurrences(assembly: AssemblyDocument): readonly Revived<OccurrenceView>[] {
+  return assembly.placed?.occurrences ?? assembly.view.occurrences;
 }
 
 /**

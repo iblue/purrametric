@@ -1,22 +1,29 @@
 // The pages of the assembly in the feature settings: Insert Component and Replace Part with the parts to choose from,
 // Move Component with its shift, the component patterns and Mirror Components with their seeds, directions and plane,
-// and Exploded View with its steps. A page holds what the user chose; the kernel is asked when it applies, or, on the
-// pages that move, when a motion is entered.
+// Exploded View with its steps, and Mate with its kind and references. A page holds what the user chose; the kernel is
+// asked when it applies, or, on the pages that move, when a motion is entered; a mate is previewed as it changes.
 import type {
+  AlignmentView,
   AssemblyView,
   AxisChoice,
   BaseAxis,
   ComponentPatternSpec,
   ExplodeMotionView,
+  MateKindView,
+  MateReferenceView,
+  MateView,
   MirrorPlaneSpec,
   NameId,
   Revived,
+  SideView,
 } from '@purrametric/protocol';
 import {
+  type AssemblyDocument,
   type AssemblyPage,
   contentHash,
   documentKind,
   type InsertedSource,
+  type MateDraft,
   samePath,
   type StoredPart,
 } from '@purrametric/store';
@@ -27,21 +34,35 @@ import { commandAction, PageHeader } from '../components/PageHeader';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { ArmRows, SecondArmRows } from '../features/circular-pattern-feature';
-import { CheckField, MeasureField, Section, WholeNumberField } from '../features/fields';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  MeasureField,
+  Section,
+  WholeNumberField,
+} from '../features/fields';
 import { MIN_INSTANCES, SkipList, WorldAxisField } from '../features/pattern';
 import { formatNumber, type Locale, type MessageKey, type Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import type { ModeConfirmation, ModePageProps } from '../modes/mode';
 import { componentText } from './commands';
-import { definitionText, occurrenceText } from './labels';
+import { definitionText, MATE_KIND_ICONS, mateReferenceText, occurrenceText } from './labels';
 import {
   AXIS_FIELD,
   explodeRequest,
   FIRST_FIELD,
+  MATE_A_FIELD,
+  MATE_B_FIELD,
+  matePage,
+  matePreviewRequest,
   moveRequest,
+  offeredMateKinds,
   PLANE_FIELD,
   SECOND_FIELD,
   SEEDS_FIELD,
+  withMateKind,
+  withMateKinds,
   withSecondDirection,
 } from './pages';
 
@@ -62,6 +83,8 @@ function pageHead(page: AssemblyPage, t: Translate): { readonly icon: IconName; 
       return { icon: 'mirrorComponents', title: t('command.mirrorComponents') };
     case 'explode':
       return { icon: 'explodedView', title: t('command.explodedView') };
+    case 'mate':
+      return { icon: 'coincident', title: t('command.mate') };
   }
 }
 
@@ -112,6 +135,8 @@ function PageBody({ page }: { readonly page: AssemblyPage }) {
       return <MirrorPage page={page} />;
     case 'explode':
       return <ExplodePage page={page} />;
+    case 'mate':
+      return <MatePage page={page} />;
   }
 }
 
@@ -324,10 +349,15 @@ interface ChoiceBoxProps {
   readonly hint: MessageKey;
   /** The text of the choice, none while there is none. */
   readonly text: string | null;
+  /** Takes the choice out of the box; none for a box whose choice only a pick replaces. */
+  readonly remove: (() => void) | null;
 }
 
-/** A choice taken from the view: a click makes it the field the picks of the view go to. */
-function ChoiceBox({ field, label, hint, text }: ChoiceBoxProps) {
+/**
+ * A choice taken from the view: a click makes it the field the picks of the view go to, and so does taking the choice
+ * out, since the empty box is what the next pick fills.
+ */
+function ChoiceBox({ field, label, hint, text, remove }: ChoiceBoxProps) {
   const t = useTranslate();
   const { ui } = useUiContext();
   const active = useUi((current) => current.activeField === field);
@@ -345,6 +375,20 @@ function ChoiceBox({ field, label, hint, text }: ChoiceBoxProps) {
         ) : (
           <div className="pm-selitem" role="option" aria-selected="true">
             <span>{text}</span>
+            {remove !== null && (
+              <button
+                className="pm-x"
+                title={t('pm.removeItem')}
+                aria-label={t('pm.removeItem')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  ui.setState({ activeField: field });
+                  remove();
+                }}
+              >
+                {t('pm.removeSymbol')}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -438,7 +482,13 @@ function DirectionFields({ field, title, choice, carrier, flip, setWorldAxis, se
   const view = useAppState((state) => state.assembly?.view ?? null);
   return (
     <>
-      <ChoiceBox field={field} label={title} hint="asm.directionHint" text={axisText(view, choice, carrier, t)} />
+      <ChoiceBox
+        field={field}
+        label={title}
+        hint="asm.directionHint"
+        text={axisText(view, choice, carrier, t)}
+        remove={null}
+      />
       <WorldAxisField axis={choice} setWorldAxis={setWorldAxis} flip={flip} setFlip={setFlip} />
     </>
   );
@@ -641,6 +691,7 @@ function MirrorPage({ page }: { readonly page: AssemblyPage & { kind: 'mirror' }
         label="mirror.plane"
         hint="asm.mirror.planeHint"
         text={planeText(view, page.plane, t)}
+        remove={null}
       />
     </Section>
   );
@@ -732,6 +783,188 @@ function ExplodePage({ page }: { readonly page: AssemblyPage & { kind: 'explode'
           </button>
         </div>
       </Section>
+    </>
+  );
+}
+
+/** The value of a choice the kernel makes as the references lie. */
+const AUTO = 'auto';
+
+/** The alignments of a mate, the kernel's choice first. */
+const ALIGNMENT_OPTIONS: readonly ChoiceOption<AlignmentView | typeof AUTO>[] = [
+  { value: AUTO, label: 'mate.alignment.auto' },
+  { value: 'aligned', label: 'mate.alignment.aligned' },
+  { value: 'antiAligned', label: 'mate.alignment.antiAligned' },
+];
+
+/** The sides of a distance, the kernel's choice first. */
+const DISTANCE_SIDE_OPTIONS: readonly ChoiceOption<SideView | typeof AUTO>[] = [
+  { value: AUTO, label: 'mate.side.auto' },
+  { value: 'positive', label: 'mate.side.positive' },
+  { value: 'negative', label: 'mate.side.negative' },
+];
+
+/** The sides of a tangency of round faces, the kernel's choice first. */
+const TANGENT_SIDE_OPTIONS: readonly ChoiceOption<SideView | typeof AUTO>[] = [
+  { value: AUTO, label: 'mate.side.auto' },
+  { value: 'positive', label: 'mate.tangent.outside' },
+  { value: 'negative', label: 'mate.tangent.inside' },
+];
+
+/**
+ * The mate of the page as the kernel completed it in the last preview, or as it is stored before one: the edited
+ * mate by its name; a new mate is the last of the assembly's mates, as the kernel adds it after the others.
+ */
+function completedMate(
+  page: AssemblyPage & { kind: 'mate' },
+  assembly: AssemblyDocument | null,
+): Revived<MateView> | null {
+  const mates = assembly?.placed?.mates ?? (page.target === null ? null : assembly?.view.mates) ?? null;
+  if (mates === null) {
+    return null;
+  }
+  return (page.target === null ? mates.at(-1) : mates.find((mate) => mate.name === page.target)) ?? null;
+}
+
+/** The value of a distance or an angle of a kind, none for another kind. */
+function measureOf(kind: Revived<MateKindView>): number | null {
+  switch (kind.type) {
+    case 'distance':
+      return kind.distance;
+    case 'angle':
+      return kind.angle;
+    case 'coincident':
+    case 'concentric':
+    case 'lock':
+    case 'parallel':
+    case 'perpendicular':
+    case 'tangent':
+      return null;
+  }
+}
+
+/**
+ * Mate: the kind, the two references, the distance or the angle with its limits, and the alignment and side, chosen by
+ * the kernel as the references lie unless the user chooses them. Every change with both references set is previewed.
+ */
+function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  const change = useChange();
+  const assembly = useAppState((state) => state.assembly);
+  const { target, draft } = page;
+  const setDraft = (next: MateDraft) => change({ ...page, draft: next });
+  // The preview follows what the mate is to be, not what else the page holds.
+  useEffect(() => {
+    const request = matePreviewRequest(matePage(target, draft));
+    if (request !== null) {
+      void app.actions.placeRequest(request, 'previewMate');
+    }
+  }, [app, target, draft]);
+  // A new pair of references: the kernel says which kinds it supports, and the answer goes into the page as it is then.
+  const { a, b } = draft;
+  useEffect(() => {
+    if (a === null || b === null) {
+      return;
+    }
+    void app.actions.mateKinds(a, b).then((answer) => {
+      const { mode } = app.store.getState();
+      if (answer !== null && mode.kind === 'assembly') {
+        const answered = withMateKinds(mode.page, a, b, answer);
+        if (answered !== mode.page) {
+          app.actions.setAssemblyPage(answered);
+        }
+      }
+    });
+  }, [app, a, b]);
+  const kinds = offeredMateKinds(page).map((kind) => ({ value: kind, label: `mate.kind.${kind}` }) as const);
+  const view = assembly?.view ?? null;
+  const reference = (chosen: Revived<MateReferenceView> | null) =>
+    chosen === null || view === null ? null : mateReferenceText(view, chosen, t);
+  const hint = draft.kind.type === 'lock' ? 'mate.refHintLock' : 'mate.refHint';
+  const completed = completedMate(page, assembly)?.spec ?? null;
+  const measure = measureOf(draft.kind);
+  const unit = draft.kind.type === 'angle' ? 'angle' : 'length';
+  const setMeasure = (value: number) =>
+    setDraft({
+      ...draft,
+      kind: draft.kind.type === 'angle' ? { type: 'angle', angle: value } : { type: 'distance', distance: value },
+    });
+  const sides = draft.kind.type === 'tangent' ? TANGENT_SIDE_OPTIONS : DISTANCE_SIDE_OPTIONS;
+  return (
+    <>
+      <Section title="mate.references" icon={MATE_KIND_ICONS[draft.kind.type]}>
+        <ChoiceField
+          label="mate.type"
+          value={draft.kind.type}
+          options={kinds}
+          change={(kind) => setDraft(withMateKind(draft, kind))}
+        />
+        <ChoiceBox
+          field={MATE_A_FIELD}
+          label="mate.ref.a"
+          hint={hint}
+          text={reference(draft.a)}
+          remove={() => setDraft({ ...draft, a: null })}
+        />
+        <ChoiceBox
+          field={MATE_B_FIELD}
+          label="mate.ref.b"
+          hint={hint}
+          text={reference(draft.b)}
+          remove={() => setDraft({ ...draft, b: null })}
+        />
+      </Section>
+      {measure !== null && (
+        <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">
+          <MeasureField
+            label={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'}
+            unit={unit}
+            range="nonNegative"
+            value={measure}
+            change={setMeasure}
+          />
+          <CheckField
+            label="mate.limit"
+            checked={draft.limits !== null}
+            change={(checked) => setDraft({ ...draft, limits: checked ? [measure, measure] : null })}
+          />
+          {draft.limits !== null && (
+            <>
+              <MeasureField
+                label="mate.min"
+                unit={unit}
+                range="nonNegative"
+                value={draft.limits[0]}
+                change={(min) => setDraft({ ...draft, limits: [min, draft.limits?.[1] ?? min] })}
+              />
+              <MeasureField
+                label="mate.max"
+                unit={unit}
+                range="nonNegative"
+                value={draft.limits[1]}
+                change={(max) => setDraft({ ...draft, limits: [draft.limits?.[0] ?? max, max] })}
+              />
+            </>
+          )}
+        </Section>
+      )}
+      {(draft.alignment !== null || completed?.alignment != null) && (
+        <ChoiceField
+          label="mate.alignment"
+          value={draft.alignment ?? AUTO}
+          options={ALIGNMENT_OPTIONS}
+          change={(value) => setDraft({ ...draft, alignment: value === AUTO ? null : value })}
+        />
+      )}
+      {(draft.side !== null || completed?.side != null) && (
+        <ChoiceField
+          label="mate.side"
+          value={draft.side ?? AUTO}
+          options={sides}
+          change={(value) => setDraft({ ...draft, side: value === AUTO ? null : value })}
+        />
+      )}
     </>
   );
 }

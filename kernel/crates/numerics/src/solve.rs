@@ -99,25 +99,36 @@ impl<P> Minimum<P> {
 ///
 /// The slides converge linearly, and every kept full slide at least halves the remaining way to the closest solution
 /// ([`GN_SLIDE_RATIO`]). From the farthest an anchor can lie, across the model space ([`crate::MODEL_EXTENT`], about
-/// 2¹⁹ mm), down to the target of a sketch ([`crate::SKETCH_TARGET`], about 2⁻²⁷ mm) that takes at most
-/// log₂(`MODEL_EXTENT` / `SKETCH_TARGET`) ≈ 46 halvings; 60 leaves room for slides that had to be shrunk. Restoring
+/// 2¹⁹ mm), down to the target of a sketch ([`crate::CONSTRAINT_TARGET`], about 2⁻²⁷ mm) that takes at most
+/// log₂(`MODEL_EXTENT` / `CONSTRAINT_TARGET`) ≈ 46 halvings; 60 leaves room for slides that had to be shrunk. Restoring
 /// converges quadratically near a solution, like Newton ([`NEWTON_MAX_STEPS`]), and needs far fewer steps; it shares
-/// the limit, so that one constant bounds the work per phase. Depends on the model space and the sketch target: a
+/// the limit, so that one constant bounds the work per phase. Depends on the model space and the constraint target: a
 /// larger ratio of the two needs more steps.
 pub const GN_MAX_STEPS: usize = 60;
 
 /// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ.
 ///
-/// Without damping the matrix is singular for redundant but consistent equations (e.g. a sketch constrained twice
-/// the same way), and its Cholesky decomposition fails when a pivot is at most [`SINGULAR_PIVOT`] (about 1.4·10⁻¹⁴)
-/// times the largest. The damping raises every pivot to at least λ: four orders of magnitude above `SINGULAR_PIVOT`, so
-/// that the decomposition succeeds even where rounding makes the undamped matrix slightly indefinite. Upwards it is
-/// bounded by how much it shifts a step: along a direction whose eigenvalue σ is near the largest, the damped step
-/// leaves the share λ / (σ + λ) ≈ 10⁻¹⁰ of the residual, so that one step from a residual of 100 mm (a large drag in a
-/// sketch) lands at 10⁻⁸ mm, the order of [`crate::SKETCH_TARGET`]; the next step removes the rest. Directions with an
+/// Without damping the matrix is singular for redundant but consistent equations (e.g. a sketch constrained twice the
+/// same way), and its Cholesky decomposition fails when a pivot is at most [`SINGULAR_PIVOT`] (about 1.4·10⁻¹⁴) times
+/// the largest. The damping raises every pivot to at least λ: four orders of magnitude above `SINGULAR_PIVOT`, so that
+/// the decomposition succeeds even where rounding makes the undamped matrix slightly indefinite. Upwards it is bounded
+/// by how much it shifts a step: along a direction whose eigenvalue σ is near the largest, the damped step leaves the
+/// share λ / (σ + λ) ≈ 10⁻¹⁰ of the residual, so that one step from a residual of 100 mm (a large drag in a sketch)
+/// lands at 10⁻⁸ mm, the order of [`crate::CONSTRAINT_TARGET`]; the next step removes the rest. Directions with an
 /// eigenvalue below λ, conditioned worse than 10¹⁰, count as redundant and are hardly moved. Depends on
-/// `SINGULAR_PIVOT` (the lower bound) and on the ratio of the sketch target to the largest residual (the upper bound).
+/// `SINGULAR_PIVOT` (the lower bound) and on the ratio of the constraint target to the largest residual (the upper
+/// bound).
 pub const GN_DAMPING: f64 = 1e-10;
+
+/// Weight of what a drag pulls in a solve of constraints with [`GaussNewton::solve`] (the coordinates of a dragged
+/// point of a sketch, the grab point of a dragged component of an assembly); every other unknown has the weight 1.
+///
+/// The solver seeks the solution closest to the anchors in the weighted norm, what is dragged at its target and every
+/// other unknown where it is, so a heavy unknown stays near its target and the rest follows it instead of holding it
+/// back. 10⁴ leaves the dragged unknown behind its target by about 10⁻⁴ of how far an unknown that follows it moves,
+/// below what a user sees, while the system stays well conditioned (the weights enter the matrix of the step as their
+/// inverses, so 10⁴ costs four of the sixteen digits of `f64`).
+pub const DRAG_WEIGHT: f64 = 1e4;
 
 /// Factor by which a step shrinks when it does not make the largest residual smaller (and a slide when it is not
 /// kept). Used by Newton too.
@@ -1151,17 +1162,17 @@ mod tests {
         );
         assert_eq!(unheld, Err(SolveError::Unheld));
     }
-    use crate::accuracy::{MODEL_EXTENT, SKETCH_TARGET};
+    use crate::accuracy::{CONSTRAINT_TARGET, MODEL_EXTENT};
     use crate::math::{cos, log2, sin, sqrt};
 
     #[test]
     fn the_constants_of_gauss_newton_keep_their_relations() {
-        // The slides from across the model space down to the sketch target fit into the steps.
-        assert!(log2(MODEL_EXTENT / SKETCH_TARGET) < GN_MAX_STEPS as f64);
+        // The slides from across the model space down to the constraint target fit into the steps.
+        assert!(log2(MODEL_EXTENT / CONSTRAINT_TARGET) < GN_MAX_STEPS as f64);
         // The damping lies orders of magnitude above the pivot that counts as zero, and leaves of a residual of
-        // 100 mm no more than the order of the sketch target after one step.
+        // 100 mm no more than the order of the constraint target after one step.
         const { assert!(GN_DAMPING >= 1e3 * SINGULAR_PIVOT) };
-        const { assert!(GN_DAMPING * 100.0 <= 10.0 * SKETCH_TARGET) };
+        const { assert!(GN_DAMPING * 100.0 <= 10.0 * CONSTRAINT_TARGET) };
         // The shortest step tried changes practically nothing.
         let shortest = (0..GN_MAX_SHRINKS).fold(1.0, |f, _| f * GN_SHRINK);
         assert!(shortest < 1e-8);
@@ -1309,8 +1320,8 @@ mod tests {
 
     #[test]
     fn a_minimum_on_a_bound_is_the_minimum_of_the_function_restricted_to_it() {
-        // φ = (x − 3)² + (y − 1)² + c·(x − 3)·(y − 1) over [0, 2] × [−10, 10], c = 1: its minimum 3, 1 lies beyond x = 2.
-        // Held on x = 2, the others step by the Hessian restricted to them: the minimum within the box is that of
+        // φ = (x − 3)² + (y − 1)² + c·(x − 3)·(y − 1) over [0, 2] × [−10, 10], c = 1: its minimum 3, 1 lies beyond x =
+        // 2. Held on x = 2, the others step by the Hessian restricted to them: the minimum within the box is that of
         // φ(2, y), the general case, a solve of one unknown, at y = 1 + c / 2. From every start, also those whose full
         // step would move x and so mislead the step of y.
         let c = 1.0;
@@ -1537,7 +1548,8 @@ mod tests {
 
     #[test]
     fn a_small_solve_over_some_unknowns_leaves_out_the_others() {
-        // Over every unknown it is the general solve; over some, the solve of their rows and columns alone, the others 0.
+        // Over every unknown it is the general solve; over some, the solve of their rows and columns alone, the others
+        // 0.
         let a = [[4.0, 1.0, 2.0], [1.0, 3.0, 0.5], [2.0, 0.5, 5.0]];
         let b = [1.0, 2.0, 3.0];
         assert_eq!(solve_small_over(a, b, [true; 3]), solve_small(a, b));

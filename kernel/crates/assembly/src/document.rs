@@ -14,6 +14,7 @@ use crate::assembly::{
 use crate::build::Built;
 use crate::definition::{Content, Definition, DefinitionId, Source};
 use crate::error::{AssemblyError, Malformed};
+use crate::place::Solved;
 use crate::pose::Pose;
 
 /// A definition of the table with what its regeneration built.
@@ -24,6 +25,8 @@ pub(crate) struct Entry {
     /// The final state of a part or of the mirror image of a part, at the revision it was built for; none before the
     /// first regeneration and for an assembly or the mirror image of one.
     pub(crate) built: Option<Arc<Built>>,
+    /// The solution of an assembly's mates at the last regeneration; none before it and for a part or a mirror image.
+    pub(crate) solved: Option<Arc<Solved>>,
 }
 
 /// What an inserted component places, or what replaces a definition's content.
@@ -84,6 +87,7 @@ impl AssemblyDocument {
                 id: root,
                 definition: Arc::new(Definition::new(Content::Assembly(Box::default()), label)),
                 built: None,
+                solved: None,
             }]),
             next: 1,
             root,
@@ -119,6 +123,7 @@ impl AssemblyDocument {
                         id,
                         definition: Arc::new(definition),
                         built: None,
+                        solved: None,
                     })
                     .collect(),
             ),
@@ -383,6 +388,7 @@ impl AssemblyDocument {
             id,
             definition: Arc::new(definition),
             built,
+            solved: None,
         });
         id
     }
@@ -514,7 +520,7 @@ impl AssemblyDocument {
     }
 
     /// The definitions the root reaches, each after every definition it reaches.
-    fn children_first(&self) -> Vec<DefinitionId> {
+    pub(crate) fn children_first(&self) -> Vec<DefinitionId> {
         let mut order = Vec::new();
         let mut done: Vec<DefinitionId> = Vec::new();
         let mut stack = vec![(self.root, 0usize)];
@@ -685,16 +691,20 @@ impl AssemblyDocument {
 
     /// Deletes the components `names` of the root assembly: they leave the seeds of patterns and mirrors (a pattern
     /// or mirror without seeds goes with them), the steps of exploded views (a step that moves nothing goes), and the
-    /// in-context links made in them; a definition no longer used goes with its last component.
+    /// in-context links made in them; a definition no longer used goes with its last component. With `with_mates`
+    /// the mates with a reference in them go too ([`AssemblyDocument::mates_on`]); else those mates stay, and their
+    /// references no longer resolve.
     ///
     /// # Errors
     /// [`AssemblyError::UnknownName`] for a name that is no component; nothing is deleted then.
-    pub fn delete_components(&mut self, names: &[Name]) -> Result<(), AssemblyError> {
+    pub fn delete_components(&mut self, names: &[Name], with_mates: bool) -> Result<(), AssemblyError> {
         for name in names {
             self.component(name)?;
         }
+        let mates = if with_mates { self.mates_on(names) } else { Vec::new() };
         let gone = |path: &crate::OccurrencePath| names.contains(path.first());
         let root = self.root_mut();
+        root.mates_mut().retain(|m| !mates.contains(&m.name));
         root.components_mut().retain(|c| !names.contains(&c.name));
         root.patterns_mut().retain_mut(|p| {
             p.seeds.retain(|s| !names.contains(s));
@@ -834,7 +844,7 @@ impl AssemblyDocument {
 
     /// Applies `change` to a copy of the root assembly and keeps it if it meets the invariant of an assembly; `change`
     /// returns its result and the name of the object it changed, which a broken seed or carrier names.
-    fn change_root<T>(
+    pub(crate) fn change_root<T>(
         &mut self,
         change: impl FnOnce(&mut Assembly) -> Result<(T, Name), AssemblyError>,
     ) -> Result<T, AssemblyError> {

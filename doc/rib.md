@@ -1,12 +1,12 @@
 # Rib: material between a sketched chain and the body
 
-Status: signed off, not built.
+Status: signed off, built. What the build corrected in this text is listed with its reasons in "Corrections made while building" at the end.
 
 This document specifies the feature Rib: a chain of a sketch (a line, a polyline, an arc, a spline) grows in the plane of its sketch to one side until the bodies close it off, as a slab of a thickness about that plane, and is added to the bodies. The wall of a contour that Extrude and Revolve sweep is specified in [thin-features.md](thin-features.md); the operations the Rib reuses (the prism of a profile, the cut of a tool at bodies, Add) are those of Extrude ([extrude-start-draft.md](extrude-start-draft.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
-1. Old part files with a `rib` feature open with the same solids. The corpus (640 part files, top-level features) has 11 ribs in 7 files: the tutorial parts `tut-bracket`, `tut-cupRibs` and `tut-shelledRib`, the fixtures `rib-across-dome-key-opening` and `shell-lofted-handle-widened-133134` (two ribs each), and the real parts `hair-dryer-shell-left` and `hair-dryer-shell-right` (two ribs each). Every one is a sketch of one line, with a thickness and without `flip`. Further ribs lie inside the parts an assembly inserts (`hair-dryer-housing`); they open with those parts. Today the translator has no translation for `rib` (a test asserts that it is unsupported).
+1. Old part files with a `rib` feature open with the same solids. The corpus (640 part files, top-level features) has 11 ribs in 7 files: the tutorial parts `tut-bracket`, `tut-cupRibs` and `tut-shelledRib`, the fixtures `rib-across-dome-key-opening` and `shell-lofted-handle-widened-133134` (two ribs each), and the real parts `hair-dryer-shell-left` and `hair-dryer-shell-right` (two ribs each). Every one is a sketch of one line, with a thickness and without `flip`. Further ribs lie inside the parts an assembly inserts (`hair-dryer-housing`); they open with those parts. The translator translates `rib` from the side the old regeneration built (section "Translation of old files").
 2. A user sketches a diagonal line in the middle plane of an L-bracket, picks it, chooses Rib with 6 mm and gets the triangular gusset between the two legs, whether the line ends exactly on the legs, short of them or beyond them. The same with a polyline, an arc or a spline, several lines in one sketch, and a part of several bodies.
 3. One rule decides where a rib is; where the bodies close off nothing, the feature fails with an error that names the chain, instead of adding a slab that runs out of the part.
 
@@ -22,7 +22,7 @@ This document specifies the feature Rib: a chain of a sketch (a line, a polyline
 4. **The reach** is a disc in the plane of the sketch that contains the bodies of the scope and the chain: about the centre of the box of both, seen along the normal of the sketch, with half the diagonal of that box grown by `THROUGH_ALL_MARGIN` as its radius.
 5. **The growth areas** are the areas into which the extended chain divides the reach (the arrangement of its curves and the boundary of the reach) that have a piece of the chain on their boundary and lie on the material side of that piece. An extended chain that does not meet itself divides the reach into two parts, and the growth area is the one on the material side.
 6. **The slab** of a growth area is that area swept across the plane of the sketch by the thickness (`ThinWall` of [thin-features.md](thin-features.md), here about the plane: front along the normal of the sketch, back against it; `Symmetric(t)` by default).
-7. **The rib** is every connected piece of a slab outside the bodies of the scope that borders the chain (it has a Face swept from a piece of the chain, not only from an extension) and is closed off (it has no Face swept from the boundary of the reach).
+7. **The rib** is every connected piece of a slab outside the bodies of the scope that borders the chain (it has a Face swept from a piece of the chain, not only from an extension) and is closed off (it has no Face swept from the boundary of the reach). A piece of the arrangement that lies on several curves (an extension that runs back along a segment of the chain) carries the names of all of them, and "swept from a piece of the chain" asks for a name of the chain among them ([thin-features.md](thin-features.md), "A piece of the arrangement that lies on several curves").
 8. **A piece that borders the chain and is not closed off** is no rib: the bodies do not enclose it. It is left out, and the feature warns (`RibPartlyOpen`). Where no piece is a rib, the feature fails.
 9. **The result** is the bodies of the scope united with the ribs of all chains (`ToolOperation::Add`).
 
@@ -32,7 +32,7 @@ The reach plays no part in a rib: its boundary lies outside every body by the ma
 
 **Why the growth areas are areas of an arrangement.** The extension is a construction, and it must not decide whether a rib exists. A hook whose extension runs through its own chain, and an arc of more than half a turn whose two extensions cross, have an extended chain that divides the reach into more than two areas; "the material side" is still defined at every piece of the chain, and the areas on it are the growth areas. No such chain fails for its extension.
 
-**Why an open piece is left out and does not fail the rib.** A sketched line that runs through a wall of a shelled part borders, beyond the wall, a piece of the slab that nothing encloses. The rib inside the part is what the user drew the line for, and it is the same rib whether the line ends in the wall, on its far face or a little beyond it; a rule that failed in the last case would make the result jump with the end of the line. The earlier code base built that rib too (it kept the one piece next to the middle of the first segment). The warning says that part of the chain is not enclosed. This differs from an Extrude up to the next body, which fails where part of its profile meets no face: there the profile is the user's exact shape, here the chain is a line the feature itself extends and trims. Open point 1 asks the user to confirm it.
+**Why an open piece is left out and does not fail the rib.** A sketched line that runs through a wall of a shelled part borders, beyond the wall, a piece of the slab that nothing encloses. The rib inside the part is what the user drew the line for, and it is the same rib whether the line ends in the wall, on its far face or a little beyond it; a rule that failed in the last case would make the result jump with the end of the line. The earlier code base built that rib too (it kept the one piece next to the middle of the first segment). The warning says that part of the chain is not enclosed. This differs from an Extrude up to the next body, which fails where part of its profile meets no face: there the profile is the user's exact shape, here the chain is a line the feature itself extends and trims. The user confirmed it at the sign-off (section "Open points").
 
 **Not built:** a rib normal to its sketch (the wall of the chain swept along the normal up to the bodies: a thin Extrude up to the next body, with the chain extended in its plane), and a draft of the faces of a rib across its plane (the caps tilted about the chain as the neutral curve). No old file has either, and each needs a principle of its own.
 
@@ -59,7 +59,7 @@ The reach plays no part in a rib: its boundary lies outside every body by the ma
 | three curves at one point | fails `NotAChain` | step 1 |
 | an empty scope; a sheet in the scope | fails `EmptyScope`, `NotSolid` (exist) | step 9 |
 | a thickness not above 0 | fails `LengthNotPositive` (exists) | step 6 |
-| a Surface Sketch or a 3D Sketch | fails `PlanarOnly` (exists) | the plane |
+| a curve of a Surface Sketch; a curve of a 3D Sketch | fails `WrongKind` (a reference, as the curves of every profile that takes no faces); fails `ProfileInSpace` (both exist) | the plane |
 | `flip` | the other side; the feature does not change sides on its own | step 2 |
 | thickness to one side, symmetric, two sides | the slab from −b to f along the normal | step 6 |
 
@@ -90,7 +90,8 @@ The faces where the rib meets the bodies vanish in the union; the faces of the b
 | a thickness not above 0 | `ParameterError::LengthNotPositive` (exists) | the thickness |
 | an empty scope, a sheet in it | `ParameterError::EmptyScope`, `NotSolid` (exist) | — |
 | three curves at a point; a piece below the minimum size | `SketchError::NotAChain`, `BelowMinimumSize` (exist) | the curves |
-| the sketch is not planar | `SketchError::PlanarOnly` (exists) | the sketch |
+| a curve of a Surface Sketch | `FeatureError::Reference` with `ReferenceError::WrongKind` (exists) | the index of the reference |
+| a curve of a 3D Sketch | `ParameterError::ProfileInSpace` (exists) | the sketch |
 | the curves lie in different sketches | `ParameterError::ProfileFromDifferentSketches` (exists) | the sketches |
 
 Warning: `FeatureWarning::RibPartlyOpen` with the entities of the chain, where a piece that borders the chain is left out beside a rib.
@@ -112,9 +113,9 @@ Lengths in mm. Invariant: at least one reference of the profile; established by 
 
 ### References
 
-- **Profile:** curves (entities) of one sketch, resolved with `Need::Many` to `EntityKind::SketchEntity`, as the curves of a surface profile (`resolve_profile`); regions are not taken (a region has no open side to grow from).
+- **Profile:** curves (entities) of one sketch, resolved with `Need::Many` to `EntityKind::SketchEntity` (`resolve_profile` with these kinds and `OnFaces::Refused`, as the curves of a surface profile); regions are not taken (a region has no open side to grow from), and neither are the curves of a Surface Sketch.
 - **Scope:** bodies, resolved as the scope of `ToolOperation::Add`.
-- **Regeneration on a change of a reference:** every regeneration resolves them again; a moved line moves the rib; a reference that does not resolve fails as for Extrude (`FeatureError::Reference`). A curve added to the sketch later is not part of the rib until the user picks it (open point 2).
+- **Regeneration on a change of a reference:** every regeneration resolves them again; a moved line moves the rib; a reference that does not resolve fails as for Extrude (`FeatureError::Reference`). A curve added to the sketch later is not part of the rib until the user picks it (decided at the sign-off, section "Open points").
 
 ### Suppression, rollback, copies
 
@@ -131,32 +132,32 @@ Lengths in mm. Invariant: at least one reference of the profile; established by 
 
 `RibFeature::regenerate(&self, ctx) -> Result<(), FeatureError>`:
 
-1. **Profile:** the curves resolved, all of one sketch (`resolve_profile`, kinds of a surface without regions); the sketch must be planar (`SketchError::PlanarOnly`).
+1. **Profile:** the curves resolved, all of one sketch (`resolve_profile` with the kind `SketchEntity` and `OnFaces::Refused`): a curve of a Surface Sketch is refused (`ReferenceError::WrongKind`), curves of a 3D Sketch fail with `ParameterError::ProfileInSpace`.
 2. **Scope:** resolved (`ToolOperation::resolve_scope` of `Add`); `EmptyScope`, `NotSolid`.
-3. **Thickness:** `ThinWall::distances` → (f, b), every thickness above 0 (`positive`, shared with Extrude; `LengthNotPositive`).
+3. **Thickness:** every thickness above 0 (`ThinWall::check` of the thin features, `LengthNotPositive`); `ThinWall::distances` → (f, b).
 4. **Chains:** `Sketch::contours(&[], entities)`.
-5. **Reach:** the box of the bodies of the scope in the coordinates of the sketch (`Body::bounding_box` with the transform into the frame of the sketch), united with the boxes of the chains (`SketchContour::bounding_box`); the disc about the centre of its extent in x and y, with half the diagonal of that extent plus `THROUGH_ALL_MARGIN` as its radius.
+5. **Reach:** the box of the bodies of the scope in the coordinates of the sketch (`bodies_box` with the transform `into` the frame of the sketch, each body boxed by `Body::bounding_box` in those coordinates), united with the boxes of the chains (`SketchContour::bounding_box`); the disc about the centre of its extent in x and y, with half the diagonal of that extent plus `THROUGH_ALL_MARGIN` as its radius.
 6. **Per chain:**
-   1. **Growth areas:** `SketchContour::beside(side, reach)` (pm-sketch, below): one `SketchProfile` per area, its segments named after the entities of the chain, the end points (extensions) and `Boundary` (the boundary of the reach).
-   2. **Slab,** per area: the prism of the area from −b to f along the normal of the sketch (`prism`, shared with Extrude: `swept_tool` with `ToolMotion::Extrude`), its sides not merged; its faces `Side(E)`, `Side(P)`, `Side(Boundary…)`, `Start(entities)`, `End(entities)`.
-   3. **Subtraction:** the slab minus copies of the bodies of the scope whose boxes meet it, one boolean (`BoolOp::Subtract`): the step of `cut_at_bodies` that leaves the pieces of a tool outside all solids, which becomes a function both call.
-   4. **Ribs:** of the pieces, those with a face that is a piece of `Side(E)` for an entity E of the chain border it; the others are removed. None: `RibWithin`. Of those, the ones with a face that is a piece of `Side(Boundary…)` are open and are removed. All: `RibOpen`. Some: the warning `RibPartlyOpen`.
+   1. **Growth areas:** `SketchContour::beside(sketch, side, reach)` (pm-sketch, below): one `SketchProfile` per area, its segments named after the entities of the chain, the end points (extensions) and `Boundary` (the boundary of the reach).
+   2. **Slab,** per area: the prism of the area from −b to f along the normal of the sketch (`prism`, shared with Extrude: `swept_tool` with `ToolMotion::Extrude`), its sides not merged (`SideFaces::Apart`); its faces `Side(E)`, `Side(P)`, `Side(Boundary…)`, `Start(entities)`, `End(entities)`.
+   3. **Subtraction:** the slab minus copies of the bodies of the scope whose boxes meet it, one boolean (`BoolOp::Subtract`): `outside_solids` of the tool module, the step of `cut_at_bodies` that leaves the pieces of a tool outside all solids. The Extrude names every face of its copies after the end they make; the Rib gives no name, so the copies keep the names of the faces of the bodies.
+   4. **Ribs:** of the pieces, those with a face that is a piece of `Side(E)` for an entity E of the chain border it (read through `Name::parts`, which gives the names a face carries, several where faces were merged); the others are removed. A face swept from a stretch that the chain shares with an extension carries one name today, that of the loop segment, which is the entity of the chain for the numbered entities and points of a sketch (the state in [thin-features.md](thin-features.md), "A piece of the arrangement that lies on several curves"). None: `RibWithin`. Of those, the ones with a face that is a piece of `Side(Boundary…)` are open and are removed. All: `RibOpen`. Some: the warning `RibPartlyOpen`.
    5. **Merging:** the faces of each rib side by side on one surface (`Regeneration::merge_swept`).
 7. **Result:** `ToolOperation::Add(scope).apply` with the ribs of all chains as the tools.
 
-`SketchContour::beside(&self, side: ContourSide, reach: Circle) -> Result<Vec<SketchProfile>, SketchError>` (pm-sketch, module `wall` of [thin-features.md](thin-features.md), which holds the walls of contours):
+`SketchContour::beside(&self, sketch: &Sketch, side: ContourSide, reach: &Circle) -> Result<Vec<SketchProfile>, SketchError>` (pm-sketch, module `wall` of [thin-features.md](thin-features.md), which holds the walls of contours); the sketch arranges the curves and creates the name of the boundary of the reach, `SketchContour::reach_boundary(sketch)`, which the Rib compares the faces of the pieces with:
 
-1. **Extension:** an open contour continued at its start against its tangent there and at its end along its tangent, each a line from the end point to the boundary of the reach (the crossing of a ray from inside a circle with it, in closed form), named after the end point (`SketchContour::ends`). A closed contour has none.
+1. **Extension:** an open contour continued at its start against its tangent there and at its end along its tangent, each a line from the end point to the boundary of the reach (the crossing of a ray from inside a circle with it, in closed form, `Vec2::line_meets_circle`), named after the end point (`SketchContour::ends`). A closed contour has none.
 2. **Arrangement:** of the curves of the contour, the extensions and the circle of the reach, as named curves: the arrangement of the regions of a sketch, run on these curves (the rebuild of [thin-features.md](thin-features.md), "one arrangement for entities and for any named curves"), with its areas and, per area, the curves on its boundary with the side the area lies on (step 11 of the regions).
 3. **Areas:** every area with a segment of the contour on its boundary that lies on `side` of that segment in the direction of the contour (the side of the bound, turned where the contour runs against its entity). Each area is one profile with its own loops; areas beside each other are not joined, because the curve between them is the extended chain.
 
-`ContourSide` (pm-sketch, built with the thin features): `Front | Back`, the side of a contour, front right of it seen from +z, with the normal towards it (`ContourSide::normal`, and per segment `SketchContour::normals_towards`). The Rib chooses `Front`, or `Back` with `flip`.
+`ContourSide` (pm-sketch, built with the thin features): `Front | Back`, the side of a contour, front right of it seen from +z, with the normal towards it (`ContourSide::normal`, and per segment `SketchContour::normals_towards`, which gives a `ContourFoot`: the distance of a point from the segment, its foot on it and the normal there). The Rib chooses `Front`, or `Back` with `flip`.
 
 ### Tolerances
 
 | Decision | Quantity | Helper and tolerance | `Within` |
 |---|---|---|---|
-| a thickness above 0 | a parameter as given | `compare_exact` against 0 (`positive`) | — (exact) |
+| a thickness above 0 | a parameter as given | `compare_exact` against 0 (`ThinWall::check`) | — (exact) |
 | the reach | boxes | box arithmetic and `THROUGH_ALL_MARGIN`, a named constant of the tool module, measured for Extrude through all | — (no comparison) |
 | the direction of an extension | the unit tangent at the end point | from the curve, no comparison | — |
 | the end of an extension on the reach | a ray against a circle it starts inside by the margin | the crossing in closed form | — (always one crossing, across the circle) |
@@ -171,11 +172,11 @@ The configurations in which the slab meets the bodies degenerately are the ordin
 
 | Crate | What |
 |---|---|
-| `pm-naming` | `Token::Rib` |
-| `pm-sketch` | `SketchContour::beside` (`ContourSide` exists) |
-| `pm-features` | module `rib`: `RibFeature`; `Feature::Rib`; `ParameterError::RibOpen(Vec<Name>)`, `RibWithin(Vec<Name>)`; `FeatureWarning::RibPartlyOpen`; `positive`, `prism` and the subtraction of `cut_at_bodies` moved from the module of Extrude to the tool module and shared; `swept_body` gets the choice whether the sides on one surface are merged at once (as today) or by its caller |
+| `pm-naming` | `Token::Rib`; `Name::parts` (the names a merged face carries, one for any other) |
+| `pm-sketch` | `SketchContour::beside`, `SketchContour::reach_boundary`; `ContourFoot` as the result of `SketchContour::normals_towards`; `SketchSegment::travel_at` (`ContourSide` exists) |
+| `pm-features` | module `rib`: `RibFeature`; `Feature::Rib`; `ParameterError::RibOpen(Vec<Name>)`, `RibWithin(Vec<Name>)`; `FeatureWarning::RibPartlyOpen`; `prism`, `moved_along`, `named_copy` and the subtraction of `cut_at_bodies` (`outside_solids`) moved from the module of Extrude to the tool module and shared; `SideFaces` (`Merged`, `Apart`) for `swept_tool`, `swept_body` and `prism`: whether the sides on one surface are merged at once (as before) or by the caller; `resolve_profile` takes the kinds instead of a `ProfileResult`; `bodies_box` takes the coordinates it boxes in; `add` shared |
 | `pm-protocol`, `pm-api` | `FeatureSpec::Rib`, `FeatureFile::Rib`, the mapping |
-| `pm-testing` | the translation of `rib` |
+| `pm-testing` | the translation of `rib`; `located_chain`, the chain nearest a located point, shared with the walls |
 | UI | the feature module `rib` |
 
 ## Contracts
@@ -184,14 +185,14 @@ The configurations in which the slab meets the bodies degenerately are the ordin
 
 `RibFeature::regenerate(ctx)`:
 - **Postconditions:** on success, the bodies of the scope united with the ribs; every face of a rib that remains is named `Side(E)`, `Side(P)`, `Start(entities)` or `End(entities)`, or by two of them where faces on one surface were merged.
-- **Errors:** `FeatureError::Reference` for a curve or a body; `ParameterError::ProfileFromDifferentSketches`, `EmptyScope`, `NotSolid`, `LengthNotPositive { length }`, `RibOpen(entities)`, `RibWithin(entities)`, `NoContact`; `FeatureError::Sketch` with `PlanarOnly`, `NotAChain`, `BelowMinimumSize`; `FeatureError::Operation` with the errors of the booleans. Codes and names, never text.
+- **Errors:** `FeatureError::Reference` for a curve or a body; `ParameterError::ProfileFromDifferentSketches`, `EmptyScope`, `NotSolid`, `LengthNotPositive { length }`, `RibOpen(entities)`, `RibWithin(entities)`, `NoContact`; `ReferenceError::WrongKind` for a curve of a Surface Sketch, `ParameterError::ProfileInSpace` for curves of a 3D Sketch; `FeatureError::Sketch` with `NotAChain`, `BelowMinimumSize`; `FeatureError::Operation` with the errors of the booleans. Codes and names, never text.
 - **Warnings:** `RibPartlyOpen { entities }`.
 - **Cost:** below.
 
 `SketchContour::beside(side, reach)`:
 - **Preconditions:** the contour lies in a planar sketch and inside `reach`, apart from its boundary by more than the linear resolution (the caller grows it by a margin).
 - **Postconditions:** the areas of the reach on `side` of a segment of the contour, each one profile with its outer loop counterclockwise; one profile for a contour whose extension does not meet itself, the part of the reach on `side` of it.
-- **Errors:** those of the arrangement (`IntersectionFailed`); `BelowMinimumSize` for a piece of the boundary of an area (two extensions that end within the minimum size of each other on the reach).
+- **Errors:** `PlanarOnly` for a sketch that is not planar of its own (a 3D Sketch, a Surface Sketch; the Rib never asks for one); `Degenerate` for an end of an open contour whose curve has no tangent there; those of the arrangement (`IntersectionFailed`); `BelowMinimumSize` for a piece of the boundary of an area (two extensions that end within the minimum size of each other on the reach), with the sources of the contour for a piece of the circle.
 
 `ContourSide`: no invariant.
 
@@ -208,13 +209,13 @@ So a sketch of c chains costs c subtractions and one union. The booleans dominat
 
 ## UI
 
-- **Feature module** `rib-feature.tsx` in the registry: `kind: 'rib'`, icon `rib`, label `token.Rib`, group `modify` (it changes bodies, as Hole), on the tab of the features of solids.
-- **Fields:** the curves of the rib (`SelectionBox`, kinds `sketchCurve`; a pick toggles one curve), the bodies (`SelectionBox`, kinds `face`, the body of the picked face, as the scope of Extrude).
-- **Section:** thickness (`MeasureField`, invalid on `Parameter.LengthNotPositive`), side of the thickness (`ChoiceField`: both sides, along the normal, against it, two sides, with a second thickness), material side (`CheckField` flip).
-- **New feature:** the curves of the selection, or every curve of a selected sketch that is not construction geometry; the scope every solid of the part; `Symmetric(DEFAULT_THICKNESS)` (2 mm, imported from `thicken-feature.tsx`); `flip` false. Complete when it has a curve and a body.
+- **Feature module** `rib-feature.tsx` in the registry: `kind: 'rib'`, icon `rib`, label `token.Rib`, group `shapes` (it builds from a profile, as Hole), on the tab of the features of solids.
+- **Fields:** the curves of the rib (`SelectionBox`, kinds `sketchCurve`; a pick toggles one curve), the bodies (`SelectionBox`, kinds `face`, the solid of the picked face, `pickedSolid`, as the scope of Hole).
+- **Section:** side of the thickness (`ChoiceField`: both sides, along the normal, against it, two sides, with a second thickness) and the thicknesses (`MeasureField`, invalid on `Parameter.LengthNotPositive`): the rows of the wall of a thin feature (`WallRows`), with the texts of the Rib; material side (`CheckField` flip). The thickness and the second thickness are numbers of the feature (`Thickness`, `SecondThickness`), as for the wall of a thin feature ([variables.md](variables.md)).
+- **New feature:** the curves of the selection, or, where none is selected, every curve of a selected sketch that is not construction geometry (`sketchCurves` of the store); the scope every solid of the part; `Symmetric(DEFAULT_THICKNESS)` (2 mm, imported from `thicken-feature.tsx`); `flip` false. Complete when it has a curve and a body.
 - **Preview:** the result of the kernel (`ghostPreview`); the user sees the side the rib grows to and flips it there. The UI computes no geometry.
 - **Command:** `rib`, enabled in the model with a solid, opens the page.
-- **i18n keys** (English and German): `token.Rib`, `tip.rib`, `rib.section`, `rib.curves`, `rib.curvesHint`, `rib.bodies`, `rib.bodiesHint`, `rib.thickness`, `rib.secondThickness`, `rib.side`, `rib.side.symmetric`, `rib.side.front`, `rib.side.back`, `rib.side.twoSides`, `rib.flip`, `rib.flipTip`; errors `error.Parameter.RibOpen` (`{objects}`: the curves), `error.Parameter.RibWithin` (`{objects}`); warning `warning.Rib.PartlyOpen` (`{objects}`), the code `Rib.PartlyOpen` of `FeatureWarning::RibPartlyOpen` as the warnings of the kernel are coded (`Sweep.SelfIntersecting`).
+- **i18n keys** (English and German): `token.Rib`, `tip.rib`, `rib.section`, `rib.curves`, `rib.curvesHint`, `rib.bodies`, `rib.bodiesHint`, `rib.thickness`, `rib.secondThickness`, `rib.side`, `rib.side.symmetric`, `rib.side.front`, `rib.side.back`, `rib.side.twoSides`, `rib.flip`; errors `error.Parameter.RibOpen` (`{objects}`: the curves), `error.Parameter.RibWithin` (`{objects}`); warning `warning.Rib.PartlyOpen` (`{objects}`), the code `Rib.PartlyOpen` of `FeatureWarning::RibPartlyOpen` as the warnings of the kernel are coded (`Sweep.SelfIntersecting`).
 
 ## Translation of old files
 
@@ -228,7 +229,7 @@ The old feature: `rib` with `sketch`, `thickness` (default 0) and `flip` (defaul
 | `flip` and the side the old regeneration took | `flip` per chain, from the `located` block (below) |
 | the solid | the scope: every solid of the kernel |
 
-**Sides.** The old material side was left of the old direction of a chain (the order of its entities in the file), or right with `flip`, and the other one where that side found nothing. Which side was built is known only to the old regeneration. **The translator needs from the `located` block**, per rib and per open chain: a point of the chain and a point inside the piece the old regeneration kept (`located.ribs: [{ at: [x, y, z], inside: [x, y, z] }]`, the probe of the side it built), written by the earlier code base when it locates a file; the plan names it among the data of the locator ([fwpart-compatibility.md](fwpart-compatibility.md)). The translator finds the new chain through the first point and sets `flip` so that the material side contains the second (the side of the point against the chain at its foot, `side_within` of the vector to the point and the front normal; `Within` cannot occur for a point inside a rib of thickness above the resolution and fails the translation as a query error). Where the chains of one old rib need different `flip`, it becomes two Ribs, one per side, the second after the first. A failed old rib (`after`) is suppressed. Without the block `tut-bracket` cannot be translated: its line runs from (8, 40) to (50, 8), the old default side (left) is open, and the old regeneration built the other one.
+**Sides.** The old material side was left of the old direction of a chain (the order of its entities in the file), or right with `flip`, and the other one where that side found nothing. Which side was built is known only to the old regeneration. **The translator needs from the `located` block**, per rib and per open chain: a point of the chain and a point inside the piece the old regeneration kept (`located.ribs: [{ at: [x, y, z], inside: [x, y, z] }]`, the probe of the side it built), written by the earlier code base when it locates a file; the plan names it among the data of the locator ([fwpart-compatibility.md](fwpart-compatibility.md)). The translator finds the new chain through the first point and sets `flip` so that the material side contains the second (the side of the point against the chain at its foot: the signed distance, the front normal · (point − foot), classified against `LINEAR_RESOLUTION`; `Within` cannot occur for a point inside a rib of thickness above the resolution and fails the translation as a query error, as a point that no chain comes within the reach of, or that two come equally near). Where the chains of one old rib need different `flip`, it becomes two Ribs, one per side, the second after the first. A failed old rib (`after`) is suppressed. Without the block `tut-bracket` cannot be translated: its line runs from (8, 40) to (50, 8), the old default side (left) is open, and the old regeneration built the other one.
 
 **Behaviour that differs from the old one:**
 - **No change of side.** The old rib took the other side where the chosen one found nothing; the new one fails with `RibOpen`: a rib that changes sides on its own when an edit opens the side it had is a second rule behind the first. The translation takes the side the old one built, so old files do not see the difference.
@@ -261,9 +262,21 @@ The old feature: `rib` with `sketch`, `thickness` (default 0) and `flip` (defaul
 - Two crossing lines in a box: two ribs that cross, one union.
 - A rib between two bodies of the scope: both united with it.
 - `Front(t)`, `Back(t)`, `TwoSides`: the slab on the side the wall says; `reflect` exchanges front and back.
-- Thickness 0 and negative: `LengthNotPositive`; empty scope: `EmptyScope`; a Surface Sketch: `PlanarOnly`.
+- Thickness 0 and negative: `LengthNotPositive`; empty scope: `EmptyScope`; a curve of a Surface Sketch: `WrongKind`; a curve of a 3D Sketch: `ProfileInSpace`.
+- A line along a face of the body: towards the space it borders, that space; into the body, `RibWithin`.
+- A hook whose extensions run back along its own end segments, drawn in both orders: the same rib, including the area that touches the chain only where an extension runs along it.
 - Regeneration after moving the line keeps the names of the faces of the rib.
 - File round trip.
+
+### Part tests (small old parts)
+
+Written as old files and translated (`pm-testing translate-fwpart`), in `kernel/parts/rib/`, each value checked by hand in its expectations:
+
+| Part test | Rib | Volume (mm³) |
+|---|---|---|
+| `a-gusset-in-the-corner-of-an-l-bracket` | the gusset (8, 40) → (50, 8), 6 mm, of an L-bracket 40 deep | 36672 |
+| `a-line-through-the-walls-of-a-frame-fills-only-the-inside` | a line through both walls of a frame, 2 mm: the pieces outside left out | 16816 |
+| `two-lines-across-a-frame-grow-down-and-up` | two chains of one old rib on different sides: two Ribs, 2 mm | 17712 |
 
 ### Part tests (old files)
 
@@ -285,8 +298,33 @@ None. Decided at the sign-off:
 - **A piece that borders the chain and is open is left out, with a warning** (principle 1, step 8): the result does not jump when the end of a line passes through a wall, Goal 2 holds for a line that ends beyond the body, and every rib the earlier code base built is built. The stricter rule, failing the whole rib (`RibOpen`) as an adding Extrude up to the next body does (`Unreached::Fails`), would fail a line drawn through a wall and an old file with such a line.
 - **The profile is the chosen curves,** as every other profile of the kernel is given; a curve added to the sketch later is not part of the rib until the user picks it. The command of the UI takes every curve of a selected sketch, which covers the usual case, and the translation picks the curves of the old sketch (the earlier code base took the sketch as a whole).
 
-## Links to add
+## Links
+
+Added with the build:
 
 - `README.md`: an entry Rib in the list of features, with a link to this document.
 - [thin-features.md](thin-features.md) links here; this document links to it.
 - [extrude-start-draft.md](extrude-start-draft.md): from the end up to the next body to this document (the cut of a tool at bodies serves both; a rib normal to its sketch would be a thin Extrude up to the next body).
+- [variables.md](variables.md): the thickness and the second thickness of the Rib in the table of the numbers of features.
+
+## Corrections made while building
+
+The text above is the design as built. Against the signed-off text it differs in these points; none changes the principle or a case of the table but the curves of a Surface Sketch and of a 3D Sketch, whose row now follows from the section "References":
+
+- **A curve of a Surface Sketch fails as a reference, one of a 3D Sketch with `ProfileInSpace`.** The design said `PlanarOnly` for both, against its own section "References": the curves are resolved as the curves of a surface profile, which refuses the curves of a Surface Sketch with `WrongKind` and fails those of a 3D Sketch with `ProfileInSpace` before any chain is formed, as for the thin features ([thin-features.md](thin-features.md)). `SketchContour::beside` keeps `PlanarOnly` for a caller that hands it such a sketch.
+- **`beside` takes the sketch.** The arrangement of the regions is a method of the sketch, and the name `Boundary(sources)` of the circle is created by it; the contour knows neither. `SketchContour::reach_boundary(sketch)` gives that name, so that the Rib reads the open pieces from the same name the areas carry. The reach is passed by reference.
+- **The thickness is checked by `ThinWall::check`,** which the thin features already had; no function `positive` was moved.
+- **The subtraction is `outside_solids`,** shared with the end of Extrude up to the next body, with the name of the copies optional: the Extrude names every face of its copies after the end they make, the Rib keeps the names of the faces of the bodies on the copies (it reads only the names of its own slab). `named_copy` and `moved_along` moved with it and with `prism` to the tool module.
+- **The box of the bodies in the coordinates of the sketch** is `bodies_box` with the transform `into` them, not a second function: Extrude passes the identity.
+- **`resolve_profile` takes the kinds** of the references instead of a `ProfileResult`, since the Rib builds no result of a profile; the sweeps pass `ProfileResult::profile_kinds`.
+- **`Name::parts`** gives the names a face carries, the names of the faces merged into it or the name itself, so that a piece of a slab is classified by its faces whether or not the boolean merged any.
+- **`SketchContour::normals_towards` gives a `ContourFoot`** (distance, foot and normal) instead of the distance and the normal: the translator measures the side of the located point from the foot, which the distance alone does not give.
+- **The translator classifies a signed distance,** the front normal · (point − foot), against `LINEAR_RESOLUTION`, instead of `side_within`: the vector to the point is a length, not a direction, and its component along a unit normal is a distance.
+- **The UI:** the group is `shapes`, where Hole is (the design said `modify` "as Hole"); a check field has no tip, so there is no `rib.flipTip`; the bodies are picked as the solids of their faces (`pickedSolid`), as for Hole. After the user finishes a sketch of only open curves nothing is selected, so the command takes the curves only when the sketch or its curves are selected.
+
+Premises the build settled:
+
+1. **The boolean handles the slab on faces, edges and vertices of a body.** A line that ends exactly on a face, on an edge (the corners of a frame, an extrusion symmetric about the plane of the sketch) or at a vertex (an extrusion to one side, the slab to one side) gives the same rib as a line that ends a little inside the body (`RibFeature` tests).
+2. **Which pieces count.** A line through the wall of a shelled box builds the rib inside with the warning, of the volume of a line that ends in the wall; a line that ends on the inner faces or in the walls gives no warning. Two closed chambers give two ribs; one of them open, the other with the warning. A line short of a partition builds its rib up to the partition only. A line along a face of the body fills the space it borders, or fails `RibWithin` into the body.
+
+Not built with this row: the part tests on the 7 files of the corpus, which need `located.ribs` from the locator of the earlier code base ([fwpart-compatibility.md](fwpart-compatibility.md), point 1) and run once it exists (the translation is tested on small old parts written in the tests and in the part tests above); a draft of a rib and a rib normal to its sketch (section 1, "Not built"). Not built either: that the faces swept from a stretch the chain shares with an extension carry both names. The arrangement records both, but the loops of its areas carry one, so the rule of principle 1, step 7 holds for the numbered entities and points of a sketch through the order of their names, not by itself. Carrying all names to the faces is a change to the loops of every profile; [thin-features.md](thin-features.md), "A piece of the arrangement that lies on several curves", says what it is. A test covers the case: a hook whose extensions run back along its own end segments, drawn in both orders, gives the same rib, and the area below its line, which touches the chain only along the shared stretches, is part of it.

@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // The frame on an assembly, on the kernel double: the tab Assembly in place of those of a part, the tree of the
-// components with their states and the nested ones inside, the menu of a component acting on it, the bill of materials
-// with its CSV, a page of the assembly in the left column, and the banner of a part edited in context.
+// components with their states and the nested ones inside, the mates in their folder and under their components, the
+// menu of a component acting on it, the bill of materials with its CSV, a page of the assembly in the left column (the
+// page of a mate previewing it), and the banner of a part edited in context.
 import type { AssemblyRequest } from '@purrametric/protocol';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { barCommand, commandEnabled, renderShell } from '../components/shell.fixture';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
-import { assemblyAnswer, BRACKET } from './assembly.fixture';
+import { assemblyAnswer, BRACKET, MATE, MATE_KINDS } from './assembly.fixture';
 import { CSV_LINE_END } from './bom';
 
 afterEach(cleanup);
@@ -92,6 +93,50 @@ describe('the frame on an assembly', () => {
     const [file] = rendered.environment.saved;
     expect(file?.fileName).toBe(`${t('bom.fileName', { name: t('document.unnamedAssembly') })}.csv`);
     expect(typeof file?.content === 'string' && file.content.split(CSV_LINE_END)[1]).toBe('1;Bracket;2;1,500');
+  });
+
+  it('lists the mates in their folder and under their components, and edits one on a double click', async () => {
+    const rendered = await assemblyShell();
+    const mate = t('name.unknown', { id: String(MATE) });
+    expect(within(rendered.tree).queryByText(mate)).toBeNull();
+    fireEvent.click(row(rendered.tree, t('tree.mates')));
+    fireEvent.click(row(rendered.tree, mate));
+    expect(rendered.app.store.getState().selection).toEqual([MATE]);
+    const toggle = row(rendered.tree, 'Bracket<1>').querySelector('.tree-toggle');
+    if (!(toggle instanceof HTMLElement)) {
+      throw new Error('a component with mates opens');
+    }
+    fireEvent.click(toggle);
+    const [underComponent, ...inFolder] = within(rendered.tree).getAllByText(mate, { selector: '.tree-name' });
+    expect(inFolder).toHaveLength(1);
+    if (underComponent === undefined) {
+      throw new Error('the mate stands under its component');
+    }
+    fireEvent.doubleClick(underComponent);
+    const kind = await screen.findByRole('combobox', { name: t('mate.type') });
+    expect(kind.textContent).toContain(t('mate.kind.coincident'));
+    // The page asks which kinds the pair supports and offers only those, in its own order.
+    await waitFor(() => expect(sent(rendered, 'mateKinds')).toHaveLength(1));
+    const offered = (['coincident', 'parallel', 'lock', 'distance'] as const).map((code) => t(`mate.kind.${code}`));
+    expect(MATE_KINDS.kinds).toHaveLength(offered.length);
+    await waitFor(() =>
+      expect(
+        within(kind)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(offered),
+    );
+    expect(screen.getByText(t('asm.onFace', { component: 'Bracket<2>' }))).toBeTruthy();
+    // The page previews the mate it holds; the 3D view shows the poses the kernel found.
+    await waitFor(() => expect(sent(rendered, 'previewMate')).toMatchObject([{ mate: MATE }]));
+    await waitFor(() => expect(rendered.app.store.getState().assembly?.placed).not.toBeNull());
+    const [ok] = screen.getAllByRole('button', { name: t('common.ok') });
+    if (ok === undefined) {
+      throw new Error('the page has an OK');
+    }
+    fireEvent.click(ok);
+    await waitFor(() => expect(sent(rendered, 'editMate')).toMatchObject([{ mate: MATE }]));
+    await waitFor(() => expect(rendered.app.store.getState().assembly?.placed).toBeNull());
   });
 
   it('opens a page of the assembly in the left column, and sends what it holds on OK', async () => {

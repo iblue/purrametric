@@ -30,7 +30,7 @@
 //! perpendicular to the line" (line and arc) or "centres and common point on a straight line" (two arcs) instead of a
 //! distance equal to a radius. A common point is any point that the structure of the sketch puts on both curves: a
 //! shared end, or a point that a constraint puts on one curve and that lies on the other. Every residual is a length,
-//! so that "solved" means the same for every constraint: at most the sketch resolution.
+//! so that "solved" means the same for every constraint: at most the constraint resolution.
 //!
 //! **Signs** that a distance or an angle keeps (the side of a point, the sense of rotation) are taken when the system
 //! is built, so a solve never flips them: from the sketch before the change being solved where an object existed

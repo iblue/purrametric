@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use pm_assembly::{
-    AssemblyDocument, AssemblyError, ComponentSettings, Content, ExplodeMotion, Incoming, MirrorPlane, Moved,
-    OccurrencePath, OccurrenceReference, Pose,
+    AssemblyDocument, AssemblyError, BaseGeometry, ComponentSettings, Content, ExplodeMotion, Incoming, MateKind,
+    MateReference, MateSettings, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose,
 };
 use pm_errors::BugId;
 use pm_features::{
@@ -188,9 +188,14 @@ fn a_part_placed_at_three_levels_is_stored_once_and_two_equal_contents_stay_two(
     assert!(again.find(own).is_some());
 }
 
-/// The file of `document` as JSON, changed by `change`, read again.
+/// The file of the test's `document` as JSON, changed by `change`, read again.
 fn changed(change: impl FnOnce(&mut Value)) -> Result<AssemblyDocument, Refusal> {
-    let mut file: Value = serde_json::from_str(&write_assembly(&document())).expect("JSON");
+    changed_file(&document(), change)
+}
+
+/// The file of `document` as JSON, changed by `change`, read again.
+fn changed_file(document: &AssemblyDocument, change: impl FnOnce(&mut Value)) -> Result<AssemblyDocument, Refusal> {
+    let mut file: Value = serde_json::from_str(&write_assembly(document)).expect("JSON");
     change(&mut file);
     read(&file.to_string())
 }
@@ -320,5 +325,187 @@ fn a_fixed_plane_of_a_part_file_is_read_as_it_was_written() {
             point: Vec3::new(0.0, 0.0, 4.5),
             normal: Vec3::Z
         }
+    );
+}
+
+/// A reference to the construction plane of a plane part placed as the component `component` of the root.
+fn plane_of(component: &pm_naming::Name) -> MateReference {
+    MateReference::On(OccurrenceReference {
+        path: OccurrencePath::top(component.clone()),
+        reference: Some(Reference::restore(
+            EntityKind::Plane,
+            pm_naming::Name::numbered(None, Token::Plane, 1),
+        )),
+    })
+}
+
+/// The component `component` of the root as a whole.
+fn whole(component: &pm_naming::Name) -> MateReference {
+    MateReference::On(OccurrenceReference {
+        path: OccurrencePath::top(component.clone()),
+        reference: None,
+    })
+}
+
+/// Adds a mate of `kind` with `limits` to `document`, completed by the document.
+fn mate(document: &mut AssemblyDocument, kind: MateKind, limits: Option<(f64, f64)>) -> pm_naming::Name {
+    let settings = MateSettings {
+        kind,
+        alignment: None,
+        side: None,
+        limits,
+    };
+    document.add_mate(settings).expect("a mate")
+}
+
+/// Two plane parts, the first fixed, with a mate of every form a file holds: on an object of an occurrence, on a base
+/// object of an occurrence and of the assembly, on an occurrence as a whole; a distance with limits, an angle, a lock;
+/// the mates that would contradict the first are suppressed.
+fn mated() -> AssemblyDocument {
+    let mut document = AssemblyDocument::new("Mated".into());
+    let base = insert(&mut document, plane_part(1.0), "Base", Pose::IDENTITY);
+    let turned = Pose::new(Transform::from_rotation(Vec3::new(0.0, 0.6, 0.8), 0.3));
+    let moving = insert(&mut document, plane_part(2.0), "Moving", turned);
+    let settings = ComponentSettings {
+        fixed: Some(true),
+        ..ComponentSettings::default()
+    };
+    document.set_component(&base, settings).expect("set");
+    // A mate is completed on the built parts.
+    document.regenerate();
+    let assembly = |base: BaseGeometry| MateReference::Assembly(base);
+    let moving_base = |base: BaseGeometry| MateReference::Base {
+        path: OccurrencePath::top(moving.clone()),
+        base,
+    };
+    mate(
+        &mut document,
+        MateKind::Coincident {
+            a: plane_of(&base),
+            b: plane_of(&moving),
+        },
+        None,
+    );
+    let kinds = [
+        (
+            MateKind::Distance {
+                a: assembly(BaseGeometry::Plane(BasePlane::Top)),
+                b: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+                distance: 4.0,
+            },
+            Some((1.0, 6.0)),
+        ),
+        (
+            MateKind::Angle {
+                a: assembly(BaseGeometry::Axis(BaseAxis::X)),
+                b: moving_base(BaseGeometry::Axis(BaseAxis::Y)),
+                angle: 0.5,
+            },
+            None,
+        ),
+        (
+            MateKind::Perpendicular {
+                a: assembly(BaseGeometry::Plane(BasePlane::Front)),
+                b: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+            },
+            None,
+        ),
+        (
+            MateKind::Coincident {
+                a: assembly(BaseGeometry::Origin),
+                b: moving_base(BaseGeometry::Origin),
+            },
+            None,
+        ),
+        (
+            MateKind::Lock {
+                a: whole(&moving),
+                b: whole(&base),
+                relative: Pose::IDENTITY,
+            },
+            None,
+        ),
+    ];
+    for (kind, limits) in kinds {
+        let name = mate(&mut document, kind, limits);
+        document.suppress_mate(&name, true).expect("suppressed");
+    }
+    document.regenerate();
+    document
+}
+
+#[test]
+fn the_mates_of_an_assembly_file_are_read_as_they_were_written() {
+    let document = mated();
+    let written = write_assembly(&document);
+    let again = read(&written).expect("the file reads");
+    assert_eq!(
+        write_assembly(&again),
+        written,
+        "write, read, write gives the same bytes"
+    );
+    let (before, after) = (document.root_assembly().mates(), again.root_assembly().mates());
+    assert_eq!(before.len(), 6);
+    assert_eq!(before.len(), after.len());
+    for (a, b) in before.iter().zip(after) {
+        assert_eq!(
+            (&a.name, a.alignment, a.side, a.limits, a.suppressed),
+            (&b.name, b.alignment, b.side, b.limits, b.suppressed)
+        );
+        match (&a.kind, &b.kind) {
+            // A pose is stored as its origin and x and y axes, its z axis read as x × y.
+            (MateKind::Lock { relative: x, .. }, MateKind::Lock { relative: y, .. }) => {
+                assert_eq!(a.kind.references(), b.kind.references());
+                let p = Vec3::new(3.0, -2.0, 7.0);
+                assert!(x.apply_point(p).dist(y.apply_point(p)) < 1e-14);
+            }
+            (x, y) => assert_eq!(x, y),
+        }
+    }
+    let twice = read(&write_assembly(&again)).expect("the file reads");
+    assert_eq!(
+        twice.root_assembly().mates(),
+        after,
+        "the second reading gives the same mates bit for bit"
+    );
+}
+
+/// The first mate of the root's file.
+fn first_mate(file: &mut Value) -> &mut Value {
+    let root = definitions(file).iter_mut().find(|d| d["id"] == 0).expect("the root");
+    &mut root["assembly"]["mates"][0]
+}
+
+/// A case of a test that changes a file: what it is, and the change.
+type FileCase = (&'static str, fn(&mut Value));
+
+#[test]
+fn a_mate_whose_parameters_or_sides_break_the_format_is_refused() {
+    let document = mated();
+    let cases: [FileCase; 3] = [
+        ("a coincident mate with a distance", |file| {
+            first_mate(file)["distance"] = serde_json::json!(1.0);
+        }),
+        ("a side of neither path nor base", |file| {
+            first_mate(file)["a"] = serde_json::json!({});
+        }),
+        ("a base object of the assembly with a reference", |file| {
+            first_mate(file)["a"]["path"] = serde_json::json!([]);
+            first_mate(file)["a"]["base"] = serde_json::json!({ "type": "origin" });
+        }),
+    ];
+    for (case, change) in cases {
+        let refused = changed_file(&document, change);
+        assert!(matches!(refused, Err(Refusal::BadRequest(_))), "{case}: {refused:?}");
+    }
+    let unknown = changed_file(&document, |file| first_mate(file)["kind"] = serde_json::json!("weld"));
+    assert!(matches!(unknown, Err(Refusal::AssemblyFile(AssemblyFileError::Format))));
+    let negative = changed_file(&document, |file| {
+        let root = definitions(file).iter_mut().find(|d| d["id"] == 0).expect("the root");
+        root["assembly"]["mates"][1]["distance"] = serde_json::json!(-1.0);
+    });
+    assert!(
+        matches!(negative, Err(Refusal::BadRequest(_))),
+        "a mate that breaks its invariant breaks the assembly's: {negative:?}"
     );
 }

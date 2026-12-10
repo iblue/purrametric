@@ -160,6 +160,19 @@ export function bodyNames(state: Pick<AppState, 'mode' | 'views'>): readonly Nam
   return inputView(state).bodies.map((body) => body.name);
 }
 
+/**
+ * The solids a feature can act on, by name, in the part's order: the bodies of `bodyNames` that the kernel reports as
+ * solid.
+ *
+ * # Cost
+ * O(bodies).
+ */
+export function solidNames(state: Pick<AppState, 'mode' | 'views'>): readonly NameId[] {
+  return inputView(state)
+    .bodies.filter((body) => body.solid)
+    .map((body) => body.name);
+}
+
 /** A feature of the part with its position in the feature list. */
 export interface PlacedFeature {
   readonly feature: Revived<FeatureView>;

@@ -1,6 +1,7 @@
-//! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges and the geometry within
-//! the tolerances, over whole bodies or repeated only for what changed since an earlier version of the world; and
-//! apart from it, for the tests, faces that fold their surface.
+//! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges, the geometry within
+//! the tolerances and the loops of every face, which neither lie on each other nor cross, over whole bodies or
+//! repeated only for what changed since an earlier version of the world; and apart from it, for the tests, faces that
+//! fold their surface.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -9,8 +10,8 @@ use std::f64::consts::FRAC_PI_2;
 use pm_arena::ArenaChange;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, UV_CROSSING_TOL};
-use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{Contact, DistanceCheck, IntersectionError};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
@@ -79,6 +80,23 @@ pub enum DeepCheckError {
         /// The face.
         face: FaceId,
         /// An edge of one loop that lies on an edge of another one, and that edge.
+        edges: [EdgeId; 2],
+    },
+    /// Two lanes of a face cross: the curves of their edges cross at a point inside both, away from the meeting at a
+    /// vertex of either, so that near it the face would lie on both sides of each. The loops of such a face bound no
+    /// region (two loops that cross, or one loop that crosses itself); its mesh does not exist.
+    LoopsCross {
+        /// The face.
+        face: FaceId,
+        /// The two edges that cross, the first in the order of the search.
+        edges: [EdgeId; 2],
+    },
+    /// Whether two lanes of a face cross is not decided: the intersection of the curves of their edges failed, so
+    /// whether the loops of the face bound a region is not known.
+    CrossingUndecided {
+        /// The face.
+        face: FaceId,
+        /// The two edges.
         edges: [EdgeId; 2],
     },
     /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
@@ -159,7 +177,7 @@ pub(crate) fn check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError
 /// The objects the geometric checks of the full check look at, one check per object: per edge its minimum size and
 /// its deviation ([`check_edge`]), per vertex its deviation ([`check_vertex`]), per loop whether its curves are
 /// chained in the parameter plane ([`LoopRef::is_aligned`]), per face whether a loop of it lies on another one
-/// ([`coinciding_loops`]).
+/// ([`coinciding_loops`]) and whether two of its lanes cross ([`crossing_lanes`]).
 ///
 /// Each check reads these stored objects, and nothing else of the world:
 ///
@@ -168,7 +186,7 @@ pub(crate) fn check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError
 /// | edge | the edge, its vertices, its lanes, their loops, the faces of those |
 /// | vertex | the vertex, its edges, their lanes, their loops, the faces of those |
 /// | loop | the loop, its face, its lanes, their edges, the vertices of those |
-/// | face | the face, its loops, their lanes, their edges |
+/// | face | the face, its loops, their lanes, their edges, the vertices of those |
 ///
 /// Of those objects the check of an edge uses only some of what they hold ([`same_edge_check`]): the curve, the range
 /// and the tolerance of the edge, the tolerances of its vertices, and of each lane its curve in the parameter plane
@@ -223,7 +241,7 @@ impl CheckedObjects {
     /// | loop | the edges of its lanes and their vertices, its own, its face's |
     /// | lane | its edge and the vertices of that, its loop's, its face's |
     /// | edge | its own, its vertices', the loops and the faces of its lanes |
-    /// | vertex | its own, its edges', the loops of their lanes |
+    /// | vertex | its own, its edges', the loops and the faces of their lanes |
     ///
     /// A body new to the world consists of new objects, whose checks all run; objects it took over unchanged from
     /// another body, e.g. a lump split off, were checked there.
@@ -270,6 +288,7 @@ impl CheckedObjects {
                 for edge in vertex.edges() {
                     objects.edges.insert(edge.id());
                     objects.loops.extend(edge.lanes().map(|l| l.r#loop().id()));
+                    objects.faces.extend(edge.lanes().map(|l| l.face().id()));
                 }
             }
         }
@@ -328,7 +347,8 @@ impl CheckedObjects {
     ///
     /// # Cost
     /// A few evaluations per span of every edge, for every edge, every vertex at the ends of its edges and every loop
-    /// on a periodic surface; per face of several loops the sweep of [`coinciding_loops`].
+    /// on a periodic surface; per face the sweep of [`near_lanes`], and of the pairs it finds the distance of the
+    /// edges of two loops ([`coinciding_loops`]) and an intersection of two curves per pair ([`crossing_lanes`]).
     pub(crate) fn check(&self, world: &World) -> Vec<DeepCheckError> {
         let mut errors = Vec::new();
         for &e in &self.edges {
@@ -343,51 +363,164 @@ impl CheckedObjects {
             }
         }
         for &f in &self.faces {
-            if let Some(edges) = coinciding_loops(world.face(f)) {
+            let pairs = near_lanes(world.face(f));
+            if let Some(edges) = coinciding_loops(&pairs) {
                 errors.push(DeepCheckError::LoopsCoincide { face: f, edges });
+            }
+            if let Some(finding) = crossing_lanes(f, &pairs) {
+                errors.push(finding);
             }
         }
         errors
     }
 }
 
-/// An edge of a loop of `face` that lies on an edge of another loop of it, with that edge; none if no such pair
-/// exists. Two edges of different loops are compared when their boxes, grown by the tolerances, meet: the first one
-/// in a sweep along x whose curve lies wholly on the other within the sum of their tolerances. Edges that only touch
-/// at a point, as the loops at a vertex of the surface may, or cross, are not on each other. One edge with a lane in
-/// each of two loops is not two edges on each other: the face lies on both of its sides, at two places, as on a side
-/// edge of a twisted sweep that both rims of its side face run along.
+/// A lane of a face in the sweep of [`near_lanes`]: its edge, the box of the curve of the edge over its range grown
+/// by the tolerance of the edge, and the index of the loop of the lane among the loops of the face.
+#[derive(Clone, Copy)]
+struct SweptLane<'w> {
+    /// The box of the edge, grown by its tolerance.
+    bounds: Box3,
+    /// The index of the loop of the lane in the face.
+    r#loop: usize,
+    /// The edge of the lane.
+    edge: EdgeRef<'w>,
+}
+
+/// The pairs of lanes of `face` that the checks of its loops compare: two lanes of different edges whose boxes, grown
+/// by the tolerances of the edges, meet, found by a sweep along x; each pair once, the lane earlier in the sweep first,
+/// in the order of the sweep. Two edges whose grown boxes are apart neither lie on each other nor cross; two lanes of
+/// one edge (a seam, or an edge with the face on both sides) are one curve.
 ///
 /// # Cost
-/// Nothing on a face of one loop. Otherwise O(lanes · log lanes) for the sweep, plus the projection of the first
-/// sample that lies off the other curve for each pair of edges whose boxes meet, usually none.
-fn coinciding_loops(face: FaceRef<'_>) -> Option<[EdgeId; 2]> {
-    face.loops().nth(1)?;
-    let mut lanes: Vec<(Box3, usize, EdgeRef<'_>)> = face
+/// O(lanes · log lanes) for the sweep, O(1) per pair whose extents along x overlap; the pairs in one vector.
+fn near_lanes(face: FaceRef<'_>) -> Vec<[SweptLane<'_>; 2]> {
+    let mut lanes: Vec<SweptLane<'_>> = face
         .loops()
         .enumerate()
         .flat_map(|(k, l)| l.lanes().map(move |lane| (k, lane.edge())))
-        .map(|(k, e)| {
-            let bounds = e.curve().bounding_box(e.t0(), e.t1()).expanded(e.tolerance());
-            (bounds, k, e)
+        .map(|(k, edge)| SweptLane {
+            bounds: edge
+                .curve()
+                .bounding_box(edge.t0(), edge.t1())
+                .expanded(edge.tolerance()),
+            r#loop: k,
+            edge,
         })
         .collect();
-    lanes.sort_by_key(|(bounds, ..)| total_order_key(bounds.min.x));
-    for (i, (bounds, k, edge)) in lanes.iter().enumerate() {
-        let others = lanes[i + 1..].iter().take_while(|(other, ..)| {
+    lanes.sort_by_key(|lane| total_order_key(lane.bounds.min.x));
+    let mut pairs = Vec::new();
+    for (i, lane) in lanes.iter().enumerate() {
+        let others = lanes[i + 1..].iter().take_while(|other| {
             compare_exact(
-                other.min.x,
-                bounds.max.x,
+                other.bounds.min.x,
+                lane.bounds.max.x,
                 "the ends of two boxes grown by their tolerances: the growth is the margin of the sweep",
             ) != Ordering::Greater
         });
-        for (other, l, on) in others {
-            if k != l && edge.id() != on.id() && bounds.intersects(other) && lies_on(*edge, *on) {
-                return Some([edge.id(), on.id()]);
+        for other in others {
+            if lane.edge.id() != other.edge.id() && lane.bounds.intersects(&other.bounds) {
+                pairs.push([*lane, *other]);
             }
         }
     }
+    pairs
+}
+
+/// Of the pairs `pairs` of lanes of a face ([`near_lanes`]), the first of different loops whose edges lie on each
+/// other: the curve of one lies wholly on the other within the sum of their tolerances; its two edges, the one earlier
+/// in the sweep first. Edges that only touch at a point, as the loops at a vertex of the surface may, or cross, are not
+/// on each other. One edge with a lane in each of two loops is not two edges on each other: the face lies on both of
+/// its sides, at two places, as on a side edge of a twisted sweep that both rims of its side face run along.
+///
+/// # Cost
+/// The projection of the first sample that lies off the other curve for each pair of lanes of different loops, usually
+/// none; nothing on a face of one loop.
+fn coinciding_loops(pairs: &[[SweptLane<'_>; 2]]) -> Option<[EdgeId; 2]> {
+    pairs
+        .iter()
+        .find(|[a, b]| a.r#loop != b.r#loop && lies_on(a.edge, b.edge))
+        .map(|[a, b]| [a.edge.id(), b.edge.id()])
+}
+
+/// Of the pairs `pairs` of lanes of the face `face` ([`near_lanes`]), the first whose edges cross ([`crosses`]), as
+/// [`DeepCheckError::LoopsCross`], or whose crossing is not decided, as [`DeepCheckError::CrossingUndecided`]; none
+/// where no two lanes cross. A pair of edges with several lanes in the face is intersected once.
+///
+/// # Cost
+/// An intersection of two curves per pair of different edges ([`crosses`]): at least the pairs of lanes that follow
+/// each other in a loop, whose boxes meet at the vertex between them. Lines, circles and their pairs have closed
+/// forms; any other pair goes the general way over the spans of each curve that come within the tolerance of the
+/// other. A set of the pairs of edges asked.
+fn crossing_lanes(face: FaceId, pairs: &[[SweptLane<'_>; 2]]) -> Option<DeepCheckError> {
+    let mut asked: BTreeSet<[EdgeId; 2]> = BTreeSet::new();
+    for [a, b] in pairs {
+        let (a, b) = (a.edge, b.edge);
+        let key = if a.id() < b.id() {
+            [a.id(), b.id()]
+        } else {
+            [b.id(), a.id()]
+        };
+        if !asked.insert(key) {
+            continue;
+        }
+        let edges = [a.id(), b.id()];
+        match crosses(a, b, face) {
+            Ok(true) => return Some(DeepCheckError::LoopsCross { face, edges }),
+            Ok(false) => {}
+            Err(_) => return Some(DeepCheckError::CrossingUndecided { face, edges }),
+        }
+    }
     None
+}
+
+/// Whether the edges `a` and `b`, two different edges of the face `face`, cross in it: their curves, intersected
+/// within the sum of their tolerances, meet in the interior of both ([`FaceAlgorithmsEdgeRef::intersect_edge`]: a
+/// meeting within the tolerances of an end vertex of either, or one whose zone holds such a vertex lying on the other
+/// edge, belongs to the vertex), cross there ([`Contact::Transversal`]), and the two are at one place of the face
+/// ([`at_one_place`]). A touch is no crossing;
+/// nor is a meeting at a vertex, which is where the loops follow each other or meet, nor a point of space where the
+/// face lies twice, at two places of its surface. Curves that lie on each other along a stretch have no point there.
+///
+/// # Errors
+/// What the intersection of the curves fails with.
+///
+/// # Cost
+/// An intersection of the two curves over their ranges, which leaves the meetings at the vertices unclassified, and per
+/// crossing an evaluation of the surface ([`at_one_place`]).
+fn crosses(a: EdgeRef<'_>, b: EdgeRef<'_>, face: FaceId) -> Result<bool, IntersectionError> {
+    let tol = a.tolerance() + b.tolerance();
+    Ok(a.intersect_edge(b)?.points.iter().any(|p| match p.contact {
+        Contact::Tangential => false,
+        Contact::Transversal => at_one_place((a, p.t), (b, p.s), face, tol),
+    }))
+}
+
+/// Whether the edges `a` at its parameter t and `b` at its parameter s, whose curves meet there in space within `tol`,
+/// are at one place of the face `face`: for a lane of each in the face, the parameters of the two in the plane of the
+/// surface, the second taken by whole periods nearest the first ([`SurfaceEval::unrolled`]), lie apart by a step that
+/// the surface carries, to its first order at the first, no farther than twice `tol` in space, which is how far the two
+/// may lie apart where the lanes deviate from their edges by up to their tolerances. A surface that folds over itself,
+/// and a face that lies on both sides of an edge at two places, meet a point of space at two places, whose step is
+/// that between them.
+///
+/// # Preconditions
+/// Both edges have a lane in `face`; t and s are parameters of their ranges.
+///
+/// # Cost
+/// Per pair of lanes (one, two for an edge with two lanes in the face) an evaluation of each curve in the parameter
+/// plane and of the first derivatives of the surface.
+fn at_one_place((a, t): (EdgeRef<'_>, f64), (b, s): (EdgeRef<'_>, f64), face: FaceId, tol: f64) -> bool {
+    a.lanes().filter(|l| l.face().id() == face).any(|lane_a| {
+        let surface = lane_a.face().surface();
+        let p = lane_a.pcurve().eval(t);
+        let derivatives = surface.derivatives(p.x, p.y, 1);
+        b.lanes().filter(|l| l.face().id() == face).any(|lane_b| {
+            let q = surface.unrolled(lane_b.pcurve().eval(s), p);
+            let step = derivatives.at(1, 0) * (q.x - p.x) + derivatives.at(0, 1) * (q.y - p.y);
+            Vec3::ZERO.coincides(step, 2.0 * tol)
+        })
+    })
 }
 
 /// True if one of two edges lies wholly on the other within the sum of their tolerances.

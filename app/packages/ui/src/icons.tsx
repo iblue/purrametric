@@ -440,6 +440,24 @@ const BODIES = {
     `<path d="M12 5.55A4.24 2.45 0 0 0 12 10.45Z" fill="${ACCENT_DARK}" stroke="none"/>` +
     `<path d="M12 5.55A4.24 2.45 0 0 1 12 10.45Z" fill="${ACCENT_MID}" stroke="none"/>` +
     `<ellipse cx="12" cy="8" rx="4.24" ry="2.45" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  rib:
+    `<path d="M12 2L14.6 3.5L5.94 8.5L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M14.6 3.5L5.94 8.5L5.94 15.5L14.6 10.5Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M14.6 10.5L20.66 14L12 19L5.94 15.5Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M16.76 15.25L14.17 16.75L8.97 7.75L11.57 6.25Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M8.97 13.75L14.17 16.75L8.97 7.75Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M20.66 14L12 19L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 17L12 22L12 19L5.94 15.5L5.94 8.5L3.34 7Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12 2L14.6 3.5L14.6 10.5L20.66 14L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.6 3.5L5.94 8.5M3.34 7L5.94 8.5M5.94 8.5L5.94 15.5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.6 10.5L14.17 10.75M8.97 13.75L5.94 15.5M5.94 15.5L12 19" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.66 14L12 19M12 19L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.17 16.75L8.97 7.75M16.76 15.25L11.57 6.25M8.97 13.75L14.17 16.75" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.97 13.75L8.97 7.75M16.76 15.25L14.17 16.75M11.57 6.25L8.97 7.75" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   line:
     `<path d="M5 19L19 5" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +

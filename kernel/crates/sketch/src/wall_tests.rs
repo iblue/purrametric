@@ -1,11 +1,13 @@
 //! Tests of the walls of thin features ([`Sketch::walls`]): areas and loops against closed forms, the union of walls,
-//! the regions, the failures and the names.
+//! the regions, the failures and the names; and of the areas beside a contour in which a rib grows
+//! ([`crate::SketchContour::beside`]): areas against closed forms and a quadrature, extended chains that meet
+//! themselves, the independence of the reach, the failures and the names.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use pm_geometry::{CubicEnds, CurveEval};
+use pm_geometry::{Circle, CubicEnds, CurveEval, Frame};
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, Vec3, sqrt};
+use pm_numerics::{FIT_ACCURACY, Vec3, acos, atan2, cos, sin, sqrt};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
@@ -13,7 +15,7 @@ use crate::id::EntityId;
 use crate::loops::SketchLoop;
 use crate::profiles::SketchProfile;
 use crate::sketch::Sketch;
-use crate::test_support::{arc, build, circle, empty, entity_id, line, point, spline_edits};
+use crate::test_support::{arc, build, circle, empty, entity_id, ground, line, point, sketch_name, spline_edits};
 use crate::wall::ContourSide;
 
 /// The number of points the brute-force count of a band ([`band_area_on_grid`]) samples its curve at: chords of
@@ -171,7 +173,7 @@ fn a_side_names_its_role_signs_its_distance_and_points_its_normal_to_the_right_o
 #[test]
 fn the_normals_towards_a_point_follow_the_direction_of_travel_of_every_segment() {
     // A U of three lines; each segment of its contour runs from one corner to the next, whichever way the contour
-    // runs, and the point 1 off the middle of a segment lies at the distance 1 from it.
+    // runs, and the point 1 off the middle of a segment lies at the distance 1 from it, its foot the middle.
     let mut s = empty();
     let p = [(0.0, 10.0), (0.0, 0.0), (20.0, 0.0), (20.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
     let u = [
@@ -186,9 +188,10 @@ fn the_normals_towards_a_point_follow_the_direction_of_travel_of_every_segment()
         let off = (from + to) * 0.5 + front;
         let normals = contour.normals_towards(ContourSide::Front, off);
         assert_eq!(normals.len(), 3);
-        assert!((normals[k].0 - 1.0).abs() < 1e-12);
-        assert!(normals[k].1.dist(front) < 1e-15);
-        assert!(contour.normals_towards(ContourSide::Back, off)[k].1.dist(-front) < 1e-15);
+        assert!((normals[k].distance - 1.0).abs() < 1e-12);
+        assert!(normals[k].foot.dist((from + to) * 0.5) < 1e-12);
+        assert!(normals[k].normal.dist(front) < 1e-15);
+        assert!(contour.normals_towards(ContourSide::Back, off)[k].normal.dist(-front) < 1e-15);
     }
 }
 
@@ -656,4 +659,383 @@ fn the_names_do_not_depend_on_the_thickness() {
             assert!(thin.contains(&moved(&s, role, leg)));
         }
     }
+}
+
+/// The disc about (x, y) with `radius` in the plane of the sketch, as the circle that bounds it.
+fn reach(x: f64, y: f64, radius: f64) -> Circle {
+    Circle::new(
+        Frame::new(Vec3::new(x, y, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+        radius,
+    )
+}
+
+/// The areas beside the first contour of the entities on `side` within `reach`, all expected to succeed and to keep
+/// the invariant of a profile.
+fn beside(s: &Sketch, entities: &[EntityId], side: ContourSide, reach: &Circle) -> Vec<SketchProfile> {
+    let contour = &s.contours(&[], entities).expect("a contour")[0];
+    let profiles = contour.beside(s, side, reach).expect("areas beside the contour");
+    profiles.iter().for_each(check);
+    profiles
+}
+
+/// The name `Boundary(entities)` the sketch gives the circle of the reach of the contour of `entities`.
+fn boundary(s: &Sketch, entities: &[EntityId]) -> Name {
+    let sources = entities.iter().map(|&e| s.entity(e).name.clone()).collect();
+    Name::created(s.name().clone(), Token::Boundary, sources)
+}
+
+/// Whether the first contour of the entities starts at (x, y).
+fn starts_at(s: &Sketch, entities: &[EntityId], x: f64, y: f64) -> bool {
+    let contour = &s.contours(&[], entities).expect("a contour")[0];
+    contour.corners[0].dist(Vec3::new(x, y, 0.0)) < 1e-12
+}
+
+/// The sides (right, left) of a contour in the direction the test draws it: front and back where the contour starts
+/// where the test draws it from, exchanged where it runs the other way.
+fn sides(drawn_forward: bool) -> (ContourSide, ContourSide) {
+    if drawn_forward {
+        (ContourSide::Front, ContourSide::Back)
+    } else {
+        (ContourSide::Back, ContourSide::Front)
+    }
+}
+
+/// The area of the part of the disc of radius `r` beyond a chord at the distance `d` from its centre.
+fn segment_area(r: f64, d: f64) -> f64 {
+    r * r * acos(d / r) - d * sqrt(r * r - d * d)
+}
+
+/// The profiles among `profiles` whose boundary does not reach the circle of the reach of `entities`.
+fn enclosed<'a>(s: &Sketch, entities: &[EntityId], profiles: &'a [SketchProfile]) -> Vec<&'a SketchProfile> {
+    profiles
+        .iter()
+        .filter(|p| !names(std::slice::from_ref(*p)).contains(&boundary(s, entities)))
+        .collect()
+}
+
+#[test]
+fn a_line_through_the_reach_divides_it_into_two_parts_that_make_up_the_disc() {
+    // A line along y = 0 in a disc of radius 6 about (0, 1): the chord lies 1 below its centre.
+    let mut s = empty();
+    let a = point(&mut s, -2.0, 0.0);
+    let b = point(&mut s, 2.0, 0.0);
+    let l = line(&mut s, a, b);
+    let disc = reach(0.0, 1.0, 6.0);
+    // The front lies right of the direction of travel: below the line where it runs to +x.
+    let (below, above) = sides(runs_right(&s, &[l]));
+    let lower = beside(&s, &[l], below, &disc);
+    let upper = beside(&s, &[l], above, &disc);
+    assert_eq!((lower.len(), upper.len()), (1, 1));
+    assert!(
+        (total(&lower) - segment_area(6.0, 1.0)).abs() < 1e-9,
+        "{}",
+        total(&lower)
+    );
+    assert!(
+        (total(&lower) + total(&upper) - PI * 36.0).abs() < 1e-9,
+        "front and back make up the disc"
+    );
+    let (min, max) = extent(&lower);
+    assert!(max.y.abs() < 1e-9 && (min.y + 5.0).abs() < 1e-9, "{min:?} {max:?}");
+    assert_eq!(lower[0].sources, vec![s.entity(l).name.clone()]);
+}
+
+#[test]
+fn a_line_ending_inside_the_reach_is_extended_to_its_circle_under_the_names_of_its_end_points() {
+    let mut s = empty();
+    let a = point(&mut s, 1.0, 2.0);
+    let b = point(&mut s, 4.0, 6.0);
+    let l = line(&mut s, a, b);
+    let centre = Vec3::new(2.0, 3.0, 0.0);
+    let disc = reach(centre.x, centre.y, 10.0);
+    let ends = [s.point(a).name.clone(), s.point(b).name.clone()];
+    let contour = &s.contours(&[], &[l]).expect("a contour")[0];
+    assert_eq!(contour.reach_boundary(&s), boundary(&s, &[l]));
+    for side in [ContourSide::Front, ContourSide::Back] {
+        let profiles = beside(&s, &[l], side, &disc);
+        assert_eq!(profiles.len(), 1);
+        let mut expected = vec![
+            s.entity(l).name.clone(),
+            ends[0].clone(),
+            ends[1].clone(),
+            boundary(&s, &[l]),
+        ];
+        expected.sort();
+        assert_eq!(names(&profiles), expected, "{side:?}");
+        // The extensions run from the end points along the line to the circle.
+        let on_circle = |p: Vec3| ((p - centre).length() - 10.0).abs() < 1e-9;
+        for segment in profiles[0].loops[0]
+            .segments
+            .iter()
+            .filter(|g| ends.contains(&g.entity))
+        {
+            let (start, end) = (
+                segment.curve.eval(segment.start_parameter()),
+                segment.curve.eval(segment.end_parameter()),
+            );
+            assert!(
+                on_circle(start) != on_circle(end),
+                "one end of an extension on the circle"
+            );
+            let along = (end - start).normalized().expect("a length");
+            assert!(along.cross(Vec3::new(0.6, 0.8, 0.0)).length() < 1e-12, "along the line");
+        }
+    }
+}
+
+#[test]
+fn a_polyline_bounds_its_areas_with_its_corner() {
+    // From (0, 5) down to the origin and on to (5, 0), in a disc of radius 10 about the origin: extended, it runs
+    // along the positive y and x axes and cuts off the quarter of the disc on its left.
+    let mut s = empty();
+    let p = [(0.0, 5.0), (0.0, 0.0), (5.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let legs = [line(&mut s, p[0], p[1]), line(&mut s, p[1], p[2])];
+    let (right, left) = sides(starts_at(&s, &legs, 0.0, 5.0));
+    let disc = reach(0.0, 0.0, 10.0);
+    let quarter = beside(&s, &legs, left, &disc);
+    let rest = beside(&s, &legs, right, &disc);
+    assert!((total(&quarter) - 25.0 * PI).abs() < 1e-9, "{}", total(&quarter));
+    assert!((total(&rest) - 75.0 * PI).abs() < 1e-9, "{}", total(&rest));
+}
+
+#[test]
+fn an_arc_bounds_its_areas_with_itself_and_is_extended_along_its_tangents() {
+    // The quarter of the circle of radius 5 about the origin from (5, 0) to (0, 5), counterclockwise, in a disc of
+    // radius 10 about the origin: extended down from (5, 0) and to the left from (0, 5).
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let start = point(&mut s, 5.0, 0.0);
+    let mid = point(&mut s, 5.0 * sqrt(0.5), 5.0 * sqrt(0.5));
+    let end = point(&mut s, 0.0, 5.0);
+    let quarter = arc(&mut s, c, start, mid, end);
+    let (outside, inside) = sides(starts_at(&s, &[quarter], 5.0, 0.0));
+    let disc = reach(0.0, 0.0, 10.0);
+    // Outside: the disc beyond x = 5 and beyond y = 5 (counting their corner once), and the square between the arc
+    // and those lines.
+    let corner = 25.0 * PI / 3.0 - 5.0 * sqrt(75.0) + 25.0;
+    let square = 25.0 - 25.0 * PI / 4.0;
+    let outer = 2.0 * segment_area(10.0, 5.0) - corner + square;
+    let front = beside(&s, &[quarter], outside, &disc);
+    let back = beside(&s, &[quarter], inside, &disc);
+    assert!(
+        (total(&front) - outer).abs() < 1e-9,
+        "{} against {outer}",
+        total(&front)
+    );
+    assert!((total(&back) - (100.0 * PI - outer)).abs() < 1e-9, "{}", total(&back));
+}
+
+/// The number of points [`a_spline_bounds_its_areas_with_itself`] samples the spline at: chords of about a fiftieth of
+/// a unit on a curve of about 15, whose sagitta changes the area by far less than the tolerance of the test.
+const SPLINE_SAMPLES: usize = 800;
+
+/// The number of pieces [`a_spline_bounds_its_areas_with_itself`] divides the arc of the circle into: the polygon of
+/// the arc misses about r²·Δφ³/12 per piece of the angle Δφ, about 10⁻⁵ in all for a radius of 20.
+const ARC_SAMPLES: usize = 4000;
+
+/// The area by which [`a_spline_bounds_its_areas_with_itself`] lets the polygon differ: well above what the
+/// sampling misses, well below what a wrong side or a wrong extension would change.
+const SPLINE_AREA_TOLERANCE: f64 = 1e-2;
+
+#[test]
+fn a_spline_bounds_its_areas_with_itself() {
+    // The area left of the spline extended along its tangents, against the polygon of the extended spline sampled
+    // finely and closed counterclockwise along the circle.
+    let points = [(0.0, 0.0), (4.0, 3.0), (8.0, -1.0), (12.0, 2.0)];
+    let (s, names) = build(&spline_edits(0, &points, CubicEnds::Open([None, None])));
+    let spline = entity_id(&s, &names[points.len()][0]);
+    let (centre, radius) = (Vec3::new(6.0, 1.0, 0.0), 20.0);
+    let disc = reach(centre.x, centre.y, radius);
+    let contour = &s.contours(&[], &[spline]).expect("a contour")[0];
+    let segment = &contour.segments[0];
+    let (t0, t1) = (segment.start_parameter(), segment.end_parameter());
+    let at = |k: usize| t0 + (t1 - t0) * k as f64 / SPLINE_SAMPLES as f64;
+    let travel = |t: f64| {
+        let d = segment.curve.derivative(t);
+        if segment.reversed { -d } else { d }
+    };
+    // Where the ray from p along the unit u leaves the circle: p + s·u with |p + s·u − c| = r, s > 0.
+    let exit = |p: Vec3, u: Vec3| {
+        let w = p - centre;
+        let b = w.dot(u);
+        p + u * (-b + sqrt(b * b - (w.dot(w) - radius * radius)))
+    };
+    let into = exit(segment.curve.eval(t0), -travel(t0).normalized().expect("regular"));
+    let out = exit(segment.curve.eval(t1), travel(t1).normalized().expect("regular"));
+    let mut polygon = vec![into];
+    polygon.extend((0..=SPLINE_SAMPLES).map(|k| segment.curve.eval(at(k))));
+    polygon.push(out);
+    let angle = |p: Vec3| atan2(p.y - centre.y, p.x - centre.x);
+    let (from, mut to) = (angle(out), angle(into));
+    if to < from {
+        to += 2.0 * PI;
+    }
+    polygon.extend((1..ARC_SAMPLES).map(|k| {
+        let phi = from + (to - from) * k as f64 / ARC_SAMPLES as f64;
+        centre + Vec3::new(cos(phi), sin(phi), 0.0) * radius
+    }));
+    let shoelace: f64 = (0..polygon.len())
+        .map(|i| {
+            let (p, q) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+            p.x * q.y - q.x * p.y
+        })
+        .sum::<f64>()
+        / 2.0;
+    let left = total(&beside(&s, &[spline], ContourSide::Back, &disc));
+    let right = total(&beside(&s, &[spline], ContourSide::Front, &disc));
+    assert!(
+        (left - shoelace).abs() < SPLINE_AREA_TOLERANCE,
+        "{left} against {shoelace}"
+    );
+    assert!((left + right - PI * radius * radius).abs() < 1e-9);
+}
+
+#[test]
+fn a_circle_has_its_inside_behind_it_and_the_rest_of_the_reach_in_front() {
+    let mut s = empty();
+    let c = point(&mut s, 1.0, 2.0);
+    let ring = circle(&mut s, c, 3.0);
+    let disc = reach(0.0, 0.0, 10.0);
+    let back = beside(&s, &[ring], ContourSide::Back, &disc);
+    assert_eq!((back.len(), back[0].loops.len()), (1, 1));
+    assert!((total(&back) - 9.0 * PI).abs() < 1e-9);
+    let front = beside(&s, &[ring], ContourSide::Front, &disc);
+    assert_eq!(
+        (front.len(), front[0].loops.len()),
+        (1, 2),
+        "the disc with the inside as a hole"
+    );
+    assert!((total(&front) - 91.0 * PI).abs() < 1e-9);
+}
+
+#[test]
+fn a_hook_whose_extension_crosses_it_has_every_area_on_each_side_once() {
+    // From the origin to (10, 0), down to (10, −5), back to (5, −5) and up to (5, −2): the extension at the end
+    // crosses the first line at (5, 0) and encloses the square [5, 10] × [−5, 0].
+    let mut s = empty();
+    let p = [(0.0, 0.0), (10.0, 0.0), (10.0, -5.0), (5.0, -5.0), (5.0, -2.0)].map(|(x, y)| point(&mut s, x, y));
+    let hook: Vec<EntityId> = (0..4).map(|i| line(&mut s, p[i], p[i + 1])).collect();
+    let (right, left) = sides(starts_at(&s, &hook, 0.0, 0.0));
+    let r = 20.0;
+    let disc = reach(0.0, 0.0, r);
+    // Left of the first line before the crossing: the disc above y = 0 and left of x = 5.
+    let upper_left = (PI * r * r - segment_area(r, 5.0)) / 2.0;
+    let front = beside(&s, &hook, right, &disc);
+    let back = beside(&s, &hook, left, &disc);
+    assert_eq!((front.len(), back.len()), (2, 2));
+    assert!(
+        (total(&front) - (PI * r * r - upper_left)).abs() < 1e-9,
+        "the square and the rest"
+    );
+    assert!(
+        (total(&back) - (PI * r * r - 25.0)).abs() < 1e-9,
+        "the upper left and the rest"
+    );
+    let square = enclosed(&s, &hook, &front);
+    assert_eq!(square.len(), 1);
+    assert!((area(square[0]) - 25.0).abs() < 1e-9);
+}
+
+#[test]
+fn an_arc_of_three_quarters_whose_extensions_cross_has_its_inside_and_its_outside() {
+    // Three quarters of the circle of radius 5 about the origin, counterclockwise from (5, 0) to (0, −5): the
+    // extensions down from (5, 0) and to the right from (0, −5) cross at (5, −5). The wedge beyond the crossing
+    // borders only the extensions and lies on no side.
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let start = point(&mut s, 5.0, 0.0);
+    let mid = point(&mut s, -5.0 * sqrt(0.5), 5.0 * sqrt(0.5));
+    let end = point(&mut s, 0.0, -5.0);
+    let three = arc(&mut s, c, start, mid, end);
+    let (outside, inside) = sides(starts_at(&s, &[three], 5.0, 0.0));
+    let disc = reach(0.0, 0.0, 10.0);
+    let loop_area = 75.0 * PI / 4.0 + 25.0;
+    let wedge = 25.0 * PI / 3.0 - 5.0 * sqrt(75.0) + 25.0;
+    let back = beside(&s, &[three], inside, &disc);
+    let front = beside(&s, &[three], outside, &disc);
+    assert_eq!((back.len(), front.len()), (1, 1));
+    assert!((total(&back) - loop_area).abs() < 1e-9, "{}", total(&back));
+    assert!(
+        (total(&front) - (100.0 * PI - loop_area - wedge)).abs() < 1e-9,
+        "{}",
+        total(&front)
+    );
+}
+
+#[test]
+fn the_areas_along_the_chain_do_not_depend_on_the_reach() {
+    // The hook of the test above in two reaches: the square it encloses is the same, and as many areas lie on each
+    // side.
+    let mut s = empty();
+    let p = [(0.0, 0.0), (10.0, 0.0), (10.0, -5.0), (5.0, -5.0), (5.0, -2.0)].map(|(x, y)| point(&mut s, x, y));
+    let hook: Vec<EntityId> = (0..4).map(|i| line(&mut s, p[i], p[i + 1])).collect();
+    let square = |disc: &Circle| -> Vec<Vec3> {
+        let mut profiles = beside(&s, &hook, ContourSide::Front, disc);
+        profiles.extend(beside(&s, &hook, ContourSide::Back, disc));
+        assert_eq!(profiles.len(), 4);
+        let inside = enclosed(&s, &hook, &profiles);
+        assert_eq!(inside.len(), 1);
+        inside[0].loops[0].corners.clone()
+    };
+    let (small, large) = (square(&reach(0.0, 0.0, 20.0)), square(&reach(7.0, -3.0, 50.0)));
+    assert_eq!(small.len(), large.len());
+    assert!(small.iter().zip(&large).all(|(a, b)| a.dist(*b) < 1e-12));
+}
+
+#[test]
+fn a_diagonal_through_the_centre_of_a_square_ends_on_no_short_piece() {
+    // The reach of a square of 10 as a rib finds it, the half diagonal grown by a margin: the extended diagonal meets
+    // the circle across it, where a rectangle as the reach would have a corner.
+    let mut s = empty();
+    let a = point(&mut s, 0.0, 0.0);
+    let b = point(&mut s, 10.0, 10.0);
+    let l = line(&mut s, a, b);
+    let r = sqrt(50.0) + 1e-2;
+    let disc = reach(5.0, 5.0, r);
+    for side in [ContourSide::Front, ContourSide::Back] {
+        assert!(
+            (total(&beside(&s, &[l], side, &disc)) - PI * r * r / 2.0).abs() < 1e-9,
+            "{side:?}"
+        );
+    }
+}
+
+#[test]
+fn areas_beside_a_contour_fail_outside_a_planar_sketch_and_on_a_piece_below_the_minimum_size() {
+    let mut spatial = Sketch::new_spatial(sketch_name(), ground());
+    let a = point(&mut spatial, 0.0, 0.0);
+    let b = point(&mut spatial, 1.0, 0.0);
+    let l = line(&mut spatial, a, b);
+    let contour = &spatial.contours(&[], &[l]).expect("a contour")[0];
+    assert_eq!(
+        contour
+            .beside(&spatial, ContourSide::Front, &reach(0.0, 0.0, 5.0))
+            .err(),
+        Some(SketchError::PlanarOnly(Some(spatial.name().clone())))
+    );
+    // A loop that ends 5·10⁻⁵ below its start, running along it there in the other direction: the two extensions
+    // run side by side and end on the circle closer than the minimum size. The area between them, left of the loop,
+    // fails, named after the entities of the loop; the area on its right has the rest of the circle.
+    let gap = 5e-5;
+    let mut s = empty();
+    let p = [
+        (0.0, gap),
+        (-5.0, gap),
+        (-5.0, -5.0),
+        (-1.0, -5.0),
+        (-1.0, 0.0),
+        (0.0, 0.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let pieces: Vec<EntityId> = (0..5).map(|i| line(&mut s, p[i], p[i + 1])).collect();
+    let (right, left) = sides(starts_at(&s, &pieces, 0.0, gap));
+    let contour = &s.contours(&[], &pieces).expect("a contour")[0];
+    let disc = reach(0.0, 0.0, 20.0);
+    let mut entities: Vec<Name> = pieces.iter().map(|&e| s.entity(e).name.clone()).collect();
+    entities.sort();
+    assert_eq!(
+        contour.beside(&s, left, &disc).err(),
+        Some(SketchError::BelowMinimumSize(entities))
+    );
+    assert!(contour.beside(&s, right, &disc).is_ok());
 }

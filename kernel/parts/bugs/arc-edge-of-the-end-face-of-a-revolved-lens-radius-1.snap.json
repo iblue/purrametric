@@ -42,15 +42,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 59,
+        "CurveEvaluations": 61,
         "Projections": 18
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 341,
-        "Projections": 18,
+        "CurveEvaluations": 491,
+        "Projections": 56,
         "SurfaceEvaluations": 260
       }
     },
@@ -60,18 +60,18 @@
         "BandParts": 24,
         "BlendSections": 217,
         "Classifications": 16,
-        "CurveEvaluations": 8332,
+        "CurveEvaluations": 9521,
         "CurveSurfaceIntersections": 15,
         "Fits": 3,
         "IsolationParts": 140,
         "LeafCopies": 13,
         "MarchingSteps": 176,
-        "NewtonSolves": 1498,
-        "NewtonSteps": 1125,
+        "NewtonSolves": 1562,
+        "NewtonSteps": 1166,
         "NotConverged": 2,
-        "Projections": 1577,
-        "RootSteps": 752,
-        "SurfaceEvaluations": 8569,
+        "Projections": 1755,
+        "RootSteps": 762,
+        "SurfaceEvaluations": 9324,
         "SurfaceIntersections": 2
       }
     }

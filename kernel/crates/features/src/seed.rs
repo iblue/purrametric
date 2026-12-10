@@ -385,7 +385,7 @@ impl Seeds<'_> {
         match self {
             Seeds::Bodies { bodies, .. } => {
                 let ids: Vec<BodyId> = bodies.iter().map(|(_, body)| *body).collect();
-                bodies_box(state, &ids)
+                bodies_box(state, &ids, &Transform::IDENTITY)
             }
             Seeds::Features(features) => {
                 let world = state.world();

@@ -51,25 +51,25 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 468,
+        "CurveEvaluations": 640,
+        "Projections": 32,
         "SurfaceEvaluations": 392
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 24,
-        "CurveEvaluations": 2708,
-        "CurveSurfaceIntersections": 10,
+        "Classifications": 25,
+        "CurveEvaluations": 2160,
+        "CurveSurfaceIntersections": 23,
         "IsolationParts": 533,
         "LeafCopies": 16,
         "MarchingSteps": 40,
-        "NewtonSolves": 136,
-        "NewtonSteps": 73,
-        "Projections": 307,
-        "QuadratureIntervals": 16,
-        "RootSteps": 144,
-        "SurfaceEvaluations": 2634,
+        "NewtonSolves": 108,
+        "NewtonSteps": 69,
+        "Projections": 348,
+        "RootSteps": 214,
+        "SurfaceEvaluations": 1866,
         "SurfaceIntersections": 2
       }
     }

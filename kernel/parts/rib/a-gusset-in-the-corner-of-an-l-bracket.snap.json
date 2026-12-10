@@ -1,0 +1,80 @@
+{
+  "test": "rib/a-gusset-in-the-corner-of-an-l-bracket",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 27,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 36672.0,
+      "area": 11648.809090778657,
+      "centroid": [
+        19.591623036649214,
+        14.774869109947648,
+        0.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        -20.0
+      ],
+      "max": [
+        60.0,
+        50.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Side(Sketch 1 / Line 6)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
+        "Rib 1 · End(Sketch 2 / Line 1)",
+        "Rib 1 · Side(Sketch 2 / Line 1)",
+        "Rib 1 · Start(Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 66
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 504,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Rib 1",
+      "counters": {
+        "CandidatePairs": 123,
+        "Classifications": 148,
+        "CurveEvaluations": 3158,
+        "CurveSurfaceIntersections": 63,
+        "FaceIntersections": 29,
+        "LeafCopies": 8,
+        "Projections": 1597,
+        "SurfaceEvaluations": 549,
+        "SurfaceIntersections": 29
+      }
+    }
+  ]
+}

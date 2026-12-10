@@ -4,14 +4,17 @@
 //! definition is sent by its id, which is unique in the session's document; an object of an assembly (a component, a
 //! pattern, a mirror, an exploded view, a step) by the [`NameId`] of its name, and an occurrence by the path of the
 //! component names from the root assembly down. The meshes of a definition are sent once per revision and shown once
-//! per occurrence under its pose.
+//! per occurrence under its pose. A mate relates two objects of occurrences (or base objects of the assembly); the
+//! kernel solves the mates at every change and reports the state of every mate and component.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::appearance::LookView;
 use crate::error::ErrorView;
-use crate::feature::{AxisChoice, BasePlane, CircularDirection, CircularSecond, InstanceIndex, LinearDirection};
+use crate::feature::{
+    AxisChoice, BaseAxis, BasePlane, CircularDirection, CircularSecond, InstanceIndex, LinearDirection,
+};
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::NameId;
 
@@ -84,6 +87,8 @@ pub enum AssemblyRequest {
     DeleteComponents {
         /// The components.
         components: Vec<NameId>,
+        /// Delete the mates with a reference in them as well; else they stay with their references lost.
+        with_mates: bool,
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
@@ -96,7 +101,8 @@ pub enum AssemblyRequest {
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Move a component of the root by a motion after its pose.
+    /// Move a component of the root by a motion after its pose, as far as its mates allow; the other free components
+    /// move least.
     MoveComponent {
         /// The component.
         component: NameId,
@@ -214,6 +220,73 @@ pub enum AssemblyRequest {
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
+    /// Add a mate to the root. Where the alignment or the side is none, the kernel chooses the one under which the
+    /// mate is nearer to holding as the components lie.
+    AddMate {
+        /// What it relates and how.
+        spec: MateSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Change a mate of the root; it keeps its name and its suppression.
+    EditMate {
+        /// The mate.
+        mate: NameId,
+        /// What it relates and how now.
+        spec: MateSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Delete mates of the root.
+    DeleteMates {
+        /// The mates.
+        mates: Vec<NameId>,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Suppress a mate of the root or take its suppression back.
+    SuppressMate {
+        /// The mate.
+        mate: NameId,
+        /// Suppressed.
+        suppressed: bool,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Where the components would go with a mate added or edited, without changing the assembly. The reply is
+    /// [`crate::part::ReplyBody::Placed`].
+    PreviewMate {
+        /// The mate to change; none to add one.
+        mate: Option<NameId>,
+        /// What it relates and how.
+        spec: MateSpec,
+    },
+    /// The kinds a mate between two references can have, by the case tables of the kinds, and the kind a new mate
+    /// between them takes first. Changes nothing. The reply is [`crate::part::ReplyBody::MateKinds`].
+    MateKinds {
+        /// The first reference.
+        a: MateReferenceView,
+        /// The second reference.
+        b: MateReferenceView,
+    },
+    /// Pull a point of an occurrence towards the pointer as far as the mates allow, the other free components moving
+    /// least: one frame of a drag. The poses are kept for the next frame but are no step of the history until
+    /// [`AssemblyRequest::EndDrag`]. The reply is [`crate::part::ReplyBody::Placed`].
+    Drag {
+        /// The occurrence grabbed; its first name is the component of the root that moves.
+        path: Vec<NameId>,
+        /// The point grabbed, in the coordinates of the occurrence's definition, in mm.
+        grab: [f64; 3],
+        /// A point of the pointer's ray, in mm.
+        origin: [f64; 3],
+        /// The direction of the pointer's ray; not zero.
+        direction: [f64; 3],
+    },
+    /// End a drag: its last poses become a step of the history. Without a drag, nothing changes.
+    EndDrag {
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
     /// Write a definition as a file of its own: a part file, or an assembly file with the definition as its root.
     /// Changes nothing. The reply is [`crate::part::ReplyBody::DefinitionFile`].
     ExportDefinition {
@@ -301,6 +374,194 @@ pub struct OccurrenceReferenceView {
     pub path: Vec<NameId>,
     /// The object in the definition at the end of the path.
     pub reference: Option<NameId>,
+}
+
+/// A base object of a definition or of the assembly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum BaseGeometryView {
+    /// A base plane.
+    Plane {
+        /// Which.
+        plane: BasePlane,
+    },
+    /// A base axis.
+    Axis {
+        /// Which.
+        axis: BaseAxis,
+    },
+    /// The origin.
+    Origin,
+}
+
+/// What a side of a mate refers to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum MateReferenceView {
+    /// A base object of the root assembly.
+    Assembly {
+        /// Which.
+        base: BaseGeometryView,
+    },
+    /// A base object of the definition of an occurrence.
+    Base {
+        /// The occurrence.
+        path: Vec<NameId>,
+        /// Which.
+        base: BaseGeometryView,
+    },
+    /// An object of an occurrence; for a lock, the occurrence as a whole.
+    On {
+        /// The occurrence and the object.
+        source: OccurrenceReferenceView,
+    },
+}
+
+/// The kind of a mate with its parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum MateKindView {
+    /// The lower-dimensional element lies in the other; elements of the same dimension coincide.
+    Coincident,
+    /// The centres or axes coincide.
+    Concentric,
+    /// The directions are parallel.
+    Parallel,
+    /// The directions are perpendicular.
+    Perpendicular,
+    /// The surfaces touch.
+    Tangent,
+    /// The elements lie at a distance.
+    Distance {
+        /// In mm, at least 0.
+        distance: f64,
+    },
+    /// The directions enclose an angle.
+    Angle {
+        /// In rad, in [0, π].
+        angle: f64,
+    },
+    /// The relative pose of the two occurrences stays as it is when the mate is added.
+    Lock,
+}
+
+/// The kind of a mate without its parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MateKindCode {
+    /// [`MateKindView::Coincident`].
+    Coincident,
+    /// [`MateKindView::Concentric`].
+    Concentric,
+    /// [`MateKindView::Parallel`].
+    Parallel,
+    /// [`MateKindView::Perpendicular`].
+    Perpendicular,
+    /// [`MateKindView::Tangent`].
+    Tangent,
+    /// [`MateKindView::Distance`].
+    Distance,
+    /// [`MateKindView::Angle`].
+    Angle,
+    /// [`MateKindView::Lock`].
+    Lock,
+}
+
+/// Whether two directions a mate relates point the same way or opposite ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum AlignmentView {
+    /// The same way.
+    Aligned,
+    /// Opposite ways.
+    AntiAligned,
+}
+
+/// The side of a signed distance, or outside and inside of a tangency of two round surfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SideView {
+    /// The positive side; outside.
+    Positive,
+    /// The negative side; inside.
+    Negative,
+}
+
+/// What a mate relates and how.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MateSpec {
+    /// The kind and its parameter.
+    pub kind: MateKindView,
+    /// The first side.
+    pub a: MateReferenceView,
+    /// The second side.
+    pub b: MateReferenceView,
+    /// The alignment; none for the kernel to choose it, or where the kind relates no directions.
+    pub alignment: Option<AlignmentView>,
+    /// The side; none for the kernel to choose it, or where the kind has none.
+    pub side: Option<SideView>,
+    /// For a distance or an angle: the range its measure is kept in instead of its value, [min, max].
+    pub limits: Option<[f64; 2]>,
+}
+
+/// The state of a mate after the solve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MateStatusView {
+    /// It holds.
+    Holds,
+    /// It holds, and the other mates hold what it holds.
+    Redundant,
+    /// No motion makes it hold together with the mates it conflicts with.
+    Conflict,
+    /// The solve stopped before it held, without a proven conflict.
+    Unsolved,
+    /// Suppressed, itself or by an occurrence it refers to.
+    Suppressed,
+    /// Not solved: a reference is lost, or its pair of objects is one it cannot relate.
+    Failed,
+}
+
+/// A mate of the root assembly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MateView {
+    /// Its name.
+    pub name: NameId,
+    /// What it relates and how, with the alignment and side the kernel chose.
+    pub spec: MateSpec,
+    /// Suppressed by the user.
+    pub suppressed: bool,
+    /// Its state after the solve.
+    pub status: MateStatusView,
+    /// Why it fails or is in conflict, if it does.
+    pub error: Option<ErrorView>,
+}
+
+/// The state of a component after the solve of the assembly it lies in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ComponentStateView {
+    /// Fixed or suppressed: the solve does not move it.
+    Fixed,
+    /// Free with this many degrees of freedom; 0 is fully defined.
+    Free {
+        /// The degrees of freedom, 0 to 6.
+        freedom: u32,
+    },
+    /// In a group of components whose mates conflict or did not solve: it kept its pose.
+    Conflict,
 }
 
 /// The layout of a component pattern: that of the pattern feature, its directions and axis chosen in the definition
@@ -540,6 +801,9 @@ pub struct OccurrenceView {
     pub origin: OriginView,
     /// Fixed: its pose is not moved by a solve.
     pub fixed: bool,
+    /// For a component, at any level: its state after the solve of the assembly it lies in; none for a pattern
+    /// instance or a mirrored component, whose pose follows its seed's, and before the first solve.
+    pub state: Option<ComponentStateView>,
     /// Suppressed, or under a suppressed component: not shown, not counted.
     pub suppressed: bool,
     /// Hidden, or under a hidden component.
@@ -634,6 +898,8 @@ pub struct AssemblyView {
     pub patterns: Vec<ComponentPatternView>,
     /// The component mirrors of the root.
     pub mirrors: Vec<ComponentMirrorView>,
+    /// The mates of the root, in their order.
+    pub mates: Vec<MateView>,
     /// The exploded views of the root.
     pub explodes: Vec<ExplodedViewView>,
     /// The exploded view shown, if one is.

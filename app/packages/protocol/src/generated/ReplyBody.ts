@@ -20,9 +20,12 @@ import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
+import type { MateKindCode } from "./MateKindCode";
+import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
+import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { RequestError } from "./RequestError";
@@ -318,7 +321,23 @@ assembly: AssemblyView,
 /**
  * The changes of the meshes of definitions whose geometry or quality changed.
  */
-meshes: Array<DefinitionMeshes>, } | { "type": "assemblyFile", 
+meshes: Array<DefinitionMeshes>, } | { "type": "placed", 
+/**
+ * Every occurrence of the root, as in [`AssemblyView::occurrences`].
+ */
+occurrences: Array<OccurrenceView>, 
+/**
+ * The mates of the root.
+ */
+mates: Array<MateView>, } | { "type": "mateKinds", 
+/**
+ * The kinds whose case tables have equations for the pair, in the order of [`MateKindCode`]; never empty.
+ */
+kinds: Array<MateKindCode>, 
+/**
+ * The kind a new mate of the pair takes: one of `kinds`.
+ */
+first: MateKindCode, } | { "type": "assemblyFile", 
 /**
  * The content of the file.
  */

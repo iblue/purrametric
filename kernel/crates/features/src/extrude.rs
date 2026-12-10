@@ -36,8 +36,9 @@ use crate::sketch_feature::laid_on_input;
 use crate::state::State;
 use crate::surface_regions::SurfaceRegions;
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, marker,
-    profile_box, profile_center, resolve_profile, swept_sheets, swept_tool,
+    OnFaces, ProfileNames, ProfileResult, SideFaces, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box,
+    marker, moved_along, named_copy, outside_solids, prism, profile_box, profile_center, resolve_profile, swept_sheets,
+    swept_tool,
 };
 
 /// Where one side of an extrusion ends: at a length, at an object, or through every body.
@@ -688,7 +689,7 @@ impl ExtrudeFeature {
                 for profile in &profiles {
                     match sides.lengths() {
                         Some((a, b)) if tapers.straight() => {
-                            tools.push(prism(ctx, profile, &frame, direction, a, b)?);
+                            tools.push(prism(ctx, profile, &frame, direction, (a, b), SideFaces::Merged)?);
                         }
                         _ => tools.extend(bounded_tools(ctx, profile, &frame, course, &sides, &tapers)?),
                     }
@@ -843,7 +844,7 @@ impl ExtrudeFeature {
             ProfileResult::Solid(_) => OnFaces::Regions,
             ProfileResult::Thin { .. } | ProfileResult::Surface => OnFaces::Refused,
         };
-        resolve_profile(ctx, 0..self.profile.len(), &self.result, on_faces)
+        resolve_profile(ctx, 0..self.profile.len(), self.result.profile_kinds(), on_faces)
     }
 
     /// Where the lengths of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the line
@@ -1376,9 +1377,10 @@ fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Course) -
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
     let state = ctx.input();
-    let (_, far) = bodies_box(state, ahead.through).extent_along(side.normal);
+    let (_, far) = bodies_box(state, ahead.through, &Transform::IDENTITY).extent_along(side.normal);
     let distance = far - ahead.frame.origin().dot(side.normal);
-    let whole = bodies_box(state, state.bodies()).union(&ahead.profile_box(state, &Transform::IDENTITY));
+    let whole =
+        bodies_box(state, state.bodies(), &Transform::IDENTITY).union(&ahead.profile_box(state, &Transform::IDENTITY));
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.
@@ -1757,7 +1759,7 @@ fn bodies_end(
     if bodies.is_empty() {
         return Err(not_reached());
     }
-    let reached = bodies_box(ctx.input(), &bodies);
+    let reached = bodies_box(ctx.input(), &bodies, &Transform::IDENTITY);
     let (_, far) = motion
         .as_ref()
         .map_or(reached, |m| reached.transformed(m))
@@ -1772,24 +1774,6 @@ fn bodies_end(
         }),
         Comparison::Within | Comparison::Less => Err(not_reached()),
     }
-}
-
-/// The tool of `profile` of the sketch in `frame` between the distances a < b along `normal`: the loops carried into
-/// space and moved by a · n, the planar sheet on the moved plane of the sketch, extruded by (b − a) · n
-/// ([`swept_tool`]), its caps `Start(regions)` at a and `End(regions)` at b.
-///
-/// # Errors
-/// Those of [`swept_tool`].
-fn prism(
-    ctx: &mut Regeneration<'_>,
-    profile: &SketchProfile,
-    frame: &Frame,
-    normal: Vec3,
-    a: f64,
-    b: f64,
-) -> Result<Tool, FeatureError> {
-    let (place, plane) = moved_along(frame, normal, a);
-    swept_tool(ctx, profile, &place, plane, ToolMotion::Extrude(normal * (b - a)))
 }
 
 /// The drafted tool of `profile` of the sketch in `frame` on `side` of the extrusion along `course`: from the sketch to
@@ -1820,14 +1804,14 @@ fn drafted_prism(
         taper,
         reversed: side == Side::Against,
     };
-    swept_tool(ctx, profile, &frame.to_world(), Plane::new(*frame), motion)
-}
-
-/// Where a profile of the sketch in `frame` lies after it is moved by `a` along `normal`: the transform that carries
-/// it from the sketch into space there, and the plane of the sketch moved with it.
-fn moved_along(frame: &Frame, normal: Vec3, a: f64) -> (Transform, Plane) {
-    let shift = Transform::from_translation(normal * a);
-    (frame.to_world().then(&shift), Plane::new(frame.transformed(&shift)))
+    swept_tool(
+        ctx,
+        profile,
+        &frame.to_world(),
+        Plane::new(*frame),
+        motion,
+        SideFaces::Merged,
+    )
 }
 
 /// One side of an extrusion: along the direction n or against it.
@@ -1992,7 +1976,7 @@ fn side_pieces(
         let (a, b) = side.range(reach, behind);
         let tool = match taper {
             Some(taper) => drafted_prism(ctx, profile, frame, course, side, reach, taper)?.body,
-            None => prism(ctx, profile, frame, course.direction, a, b)?.body,
+            None => prism(ctx, profile, frame, course.direction, (a, b), SideFaces::Merged)?.body,
         };
         let own = side.course(course);
         let at = Cut {
@@ -2136,8 +2120,7 @@ fn cut_at_bodies(
         pieces.push(tool);
     } else {
         let outside = ctx.state_mut().world_mut().copy_body(tool);
-        let copies: Vec<BodyId> = solids.iter().map(|&b| named_copy(ctx, b, motion, &at.name)).collect();
-        pieces.extend(ctx.boolean(outside, &copies, BoolOp::Subtract)?.bodies);
+        pieces.extend(outside_solids(ctx, outside, &solids, motion, Some(&at.name))?);
         for (i, &b) in solids.iter().enumerate() {
             let inside = if i + 1 == solids.len() {
                 tool
@@ -2254,29 +2237,6 @@ fn not_dividing(error: &OperationError) -> bool {
         OperationError::Boolean(boolean) => matches!(**boolean, BooleanError::NotDividing(_)),
         _ => false,
     }
-}
-
-/// A copy of `body` in the world of the state, moved by `motion` if any, every face of it named `name`: a body that
-/// ends a side, whose faces become the end of the side where a piece of the tool ends at them.
-///
-/// # Preconditions
-/// `motion` is a rigid motion.
-///
-/// # Cost
-/// The copy, its image under `motion`, and a write per face.
-fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transform>, name: &Name) -> BodyId {
-    let world = ctx.state_mut().world_mut();
-    let copy = world.copy_body(body);
-    if let Some(motion) = motion {
-        world
-            .transform_body(copy, motion)
-            .expect("a rigid motion has an image of every body");
-    }
-    let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
-    for face in faces {
-        world.face_mut(face).set_name(name.clone());
-    }
-    copy
 }
 
 /// The failure of Thicken `error` in `world`, with the objects it names there ([`skin_objects`]).

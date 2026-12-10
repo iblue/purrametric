@@ -244,6 +244,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kanten entlang einer geraden Sehne abschrägen: gleiche Abstände, zwei Abstände oder Abstand und Winkel.',
   'tip.hole':
     'Bohrungen an Punkten von Skizzen: mit Flach- oder Kegelsenkung, blind oder durch alles, mit kosmetischem Gewinde.',
+  'tip.rib':
+    'Eine Rippe aus Kurven einer Skizze in ihrer Ebene bis an die Körper wachsen lassen, mit einer Dicke um die Ebene.',
   'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
@@ -813,6 +815,22 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hole.scopeSection': 'Körper',
   'hole.scope': 'Körper',
   'hole.scopeHint': 'Flächen der Körper wählen, in die gebohrt wird.',
+  'rib.section': 'Rippe',
+  'rib.curves': 'Kurven',
+  'rib.curvesHint':
+    'Kurven einer Skizze wählen. Die Rippe wächst aus jeder ihrer Ketten, an den Enden gerade verlängert, bis an die ' +
+    'Körper.',
+  'rib.bodies': 'Körper',
+  'rib.bodiesHint':
+    'Eine Fläche jedes Volumenkörpers wählen, bis an den die Rippe wächst und mit dem sie vereinigt wird.',
+  'rib.side': 'Dicke um die Ebene',
+  'rib.side.symmetric': 'Beide Seiten',
+  'rib.side.front': 'Entlang der Normalen',
+  'rib.side.back': 'Gegen die Normale',
+  'rib.side.twoSides': 'Zwei Dicken',
+  'rib.thickness': 'Dicke',
+  'rib.secondThickness': 'Dicke gegen die Normale',
+  'rib.flip': 'Material auf der anderen Seite der Kurven',
   'plane.offsetSection': 'Versatz',
   'plane.base': 'Parallel zu',
   'plane.distance': 'Abstand',
@@ -1469,6 +1487,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Chamfer': 'Fase',
   'token.Hollow': 'Wandung',
   'token.Thicken': 'Aufdickung',
+  'token.Rib': 'Rippe',
   'token.Fill': 'Füllfläche',
   'token.Pattern': 'Muster',
   'token.Mirror': 'Spiegelung',
@@ -1567,6 +1586,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Pattern.InstanceWithoutEffect':
     'Die Instanz ({n0}, {n1}) wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Rib.PartlyOpen':
+    'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'warning.Curve.ToleranceNotReached':
@@ -1731,6 +1752,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
+  'error.Parameter.RibOpen':
+    'Neben den Kurven {objects} schließen die Körper auf der Seite des Materials nichts ab. Das Material auf die ' +
+    'andere Seite legen?',
+  'error.Parameter.RibWithin': 'Die Kurven {objects} liegen in den Körpern: Neben ihnen ist kein Raum zu füllen.',
   'error.Parameter.NothingRemoved':
     'Nichts wurde entfernt: Kein Werkzeug trifft einen Körper. Bei einem Schnitt die Richtung umkehren?',
   'error.Parameter.NoOverlap': '{objects} haben kein gemeinsames Volumen.',
@@ -1833,6 +1858,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
   'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
   'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
+  'error.Check.LoopsCross':
+    'Die Fläche {o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
@@ -3175,6 +3202,54 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tree.state.free': '(-)',
   'tree.state.fixedTip': 'Fixiert: Die Komponente bleibt, wo sie ist.',
   'tree.state.freeTip': 'Frei platziert: Die Komponente kann bewegt werden.',
+  'tree.state.conflict': '(+)',
+  'tree.state.conflictTip': 'Überbestimmt: Ihre Verknüpfungen widersprechen sich, daher bleibt sie, wo sie war.',
+  'tree.mates': 'Verknüpfungen',
+  'component.dof.one': 'Unterbestimmt: {count} Freiheitsgrad bleibt.',
+  'component.dof.other': 'Unterbestimmt: {count} Freiheitsgrade bleiben.',
+  'command.mate': 'Verknüpfung',
+  'tip.mate': 'Komponenten durch Beziehungen zwischen ihren Flächen oder den Grundebenen platzieren.',
+  'mate.type': 'Art',
+  'mate.kind.coincident': 'Deckungsgleich',
+  'mate.kind.parallel': 'Parallel',
+  'mate.kind.perpendicular': 'Senkrecht',
+  'mate.kind.tangent': 'Tangential',
+  'mate.kind.concentric': 'Konzentrisch',
+  'mate.kind.lock': 'Sperren',
+  'mate.kind.distance': 'Abstand',
+  'mate.kind.angle': 'Winkel',
+  'mate.tip.coincident': 'Die Flächen liegen ineinander; ein Punkt liegt auf der anderen Fläche.',
+  'mate.tip.parallel': 'Die Richtungen der Flächen sind parallel.',
+  'mate.tip.perpendicular': 'Die Richtungen der Flächen stehen senkrecht.',
+  'mate.tip.tangent': 'Die Flächen berühren sich.',
+  'mate.tip.concentric': 'Die Achsen oder Mittelpunkte fallen zusammen.',
+  'mate.tip.lock': 'Die beiden Komponenten behalten ihre Lage zueinander.',
+  'mate.tip.distance': 'Die Flächen liegen in einem Abstand.',
+  'mate.tip.angle': 'Die Flächen liegen in einem Winkel.',
+  'mate.references': 'Bezüge',
+  'mate.ref.a': 'Erster',
+  'mate.ref.b': 'Zweiter',
+  'mate.refHint': 'Eine Fläche einer Komponente in der Ansicht oder eine Grundebene.',
+  'mate.refHintLock': 'Eine Komponente in der Ansicht oder im Baum.',
+  'mate.baseOf': '{base} von {component}',
+  'mate.origin': 'Ursprung',
+  'mate.distance': 'Abstand',
+  'mate.angle': 'Winkel',
+  'mate.alignment': 'Ausrichtung',
+  'mate.alignment.auto': 'Wie sie liegen',
+  'mate.alignment.aligned': 'Gleichgerichtet',
+  'mate.alignment.antiAligned': 'Entgegengerichtet',
+  'mate.side': 'Seite',
+  'mate.side.auto': 'Wie sie liegen',
+  'mate.side.positive': 'In Richtung der Normale',
+  'mate.side.negative': 'Gegen die Normale',
+  'mate.tangent.outside': 'Außen',
+  'mate.tangent.inside': 'Innen',
+  'mate.limit': 'Grenzen',
+  'mate.min': 'Minimum',
+  'mate.max': 'Maximum',
+  'mate.state.redundant': 'redundant',
+  'mate.state.redundantTip': 'Redundant: Die anderen Verknüpfungen halten schon, was sie hält.',
   'asm.component.instance': '{label}<{number}>',
   'asm.component.patternInstance': '{label} ({first}, {second})',
   'asm.definition.oppositeHand': '{label} (gegenhändig)',
@@ -3214,7 +3289,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.inContextPlane':
     'Dem Bauteil eine Ebene hinzufügen, wo diese Fläche einer anderen Komponente liegt, mit ihr verknüpft für Kontextbezüge aktualisieren.',
   'command.editAssemblyObject': 'Bearbeiten',
-  'tip.editAssemblyObject': 'Die Seite des gewählten Musters, der Spiegelung oder der Explosionsansicht öffnen.',
+  'tip.editAssemblyObject':
+    'Die Seite des gewählten Musters, der Spiegelung, der Verknüpfung oder der Explosionsansicht öffnen.',
   'tip.applyAssemblyPage': 'Die Seite anwenden und schließen.',
   'tip.closeAssemblyPage': 'Die Seite schließen, ohne sie anzuwenden.',
   'asm.menu.fix': 'Fixieren',
@@ -3238,7 +3314,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.replacePart': 'Ein anderes Bauteil an die Stelle des Bauteils der Komponente setzen.',
   'asm.menu.delete': 'Löschen',
   'tip.deleteAssemblySelection':
-    'Die gewählten Komponenten, Muster, Spiegelungen, Explosionsansichten oder Schritte löschen.',
+    'Die gewählten Komponenten, Verknüpfungen, Muster, Spiegelungen, Explosionsansichten oder Schritte löschen. Die Verknüpfungen einer gelöschten Komponente bleiben und werden als verloren gemeldet.',
+  'asm.menu.deleteWithMates': 'Mit Verknüpfungen löschen',
+  'tip.deleteWithMates': 'Die gewählten Komponenten und die Verknüpfungen löschen, die sich auf sie beziehen.',
+  'tip.suppressMate': 'Die Verknüpfung beim Platzieren der Komponenten auslassen.',
+  'tip.unsuppressMate': 'Die Verknüpfung wieder beim Platzieren der Komponenten berücksichtigen.',
   'asm.menu.open': 'Teil öffnen',
   'tip.openComponentPart': 'Das Bauteil der Komponente als eigenes Dokument öffnen, anstelle der Baugruppe.',
   'asm.menu.updateInContext': 'Kontextbezüge aktualisieren',
@@ -3329,6 +3409,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Assembly.Malformed.Carriers':
     'Die Baugruppe ist beschädigt: Eine Richtung eines Musters liegt auf einer Komponente, die sie nicht hat.',
   'error.Assembly.Malformed.MirrorPlaced': 'Die Baugruppe ist beschädigt: Ein Spiegelbild ist allein platziert.',
+  'error.Assembly.Malformed.Mates':
+    'Die Baugruppe ist beschädigt: Eine Verknüpfung hat Werte, die sie nicht haben kann.',
+  'error.Mate.Unsupported':
+    '{o0} kann diese beiden Bezüge nicht verknüpfen: Andere Bezüge oder eine andere Art wählen.',
+  'error.Mate.SameOccurrence': '{o0} verknüpft zwei Bezüge derselben Komponente.',
+  'error.Mate.RadiiDiffer': '{o0} verknüpft runde Flächen verschiedener Radien ({n0} mm und {n1} mm).',
+  'error.Mate.Conflict':
+    'Die Verknüpfungen {objects} widersprechen sich (sie verfehlen um {n0} mm): Ihre Komponenten bleiben, wo sie waren.',
+  'error.Mate.Unsolved': 'Die Verknüpfungen {objects} ließen sich nicht lösen: Ihre Komponenten bleiben, wo sie waren.',
+  'error.Mate.LimitsUnsettled':
+    'Die Grenzen der Verknüpfungen {objects} kommen nicht zur Ruhe: Ihre Komponenten bleiben, wo sie waren.',
+  'error.Mate.Reference': '{o0}: {error}',
+  'error.Parameter.AngleOutOfRange':
+    'Der Winkel muss zwischen 0° und 180° liegen, zwischen einer Linie und einer Ebene bis 90° (er ist {n0} rad).',
+  'error.Parameter.LimitsReversed':
+    'Die Grenzen {n0} und {n1} passen nicht: Nur ein Abstand oder ein Winkel hat Grenzen, in seinem Bereich, das Minimum nicht über dem Maximum.',
+  'error.Parameter.MateMalformed': '{o0} bezieht sich auf eine ganze Komponente, was nur Sperren kann.',
   'error.Assembly.UnknownName': 'Die Baugruppe hat kein {o0}.',
   'error.Assembly.PatternUnsupported':
     '{o0} kann für Komponenten nicht berechnet werden: Wählen Sie eine Achse der Welt oder eine Fläche als Richtung.',

@@ -10,18 +10,20 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_assembly::{
-    AssemblyDocument, AssemblyError, BomStructure, Built, ComponentSettings, Content, DefinitionId, ExplodeMotion,
-    Incoming, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown, Source,
+    Alignment, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings, ComponentState,
+    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference, MateSettings, MateStatus,
+    MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown, Side, Source,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
 use pm_naming::{Name, Reference};
 use pm_numerics::{Transform, Vec3};
 use pm_protocol::assembly::{
-    AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMirrorView,
-    ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView, ComponentSource,
-    DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView, ExplodeMotionView, ExplodeStepView,
-    ExplodedViewView, InContextAround, InContextView, LibrarySource, MirrorPlaneSpec, MovedView,
-    OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView,
+    AlignmentView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView, ComponentMirrorSpec,
+    ComponentMirrorView, ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView,
+    ComponentSource, ComponentStateView, DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView,
+    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindCode,
+    MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView,
+    OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
 use pm_protocol::model::ViewKind;
@@ -34,7 +36,7 @@ use crate::appearance::{kernel_look, look_view};
 use crate::errors::{ExplodeMissing, Refusal, error_view};
 use crate::features::{
     axis_view, circular_view, kernel_base_axis, kernel_circular, kernel_linear, kernel_plane, kernel_second,
-    linear_view, second_view, wire_plane,
+    linear_view, second_view, wire_base_axis, wire_plane,
 };
 use crate::file::assembly::{ASSEMBLY_FORMAT, AssemblyFileError, canonical, read_assembly, write_assembly};
 use crate::file::{PART_FORMAT, open_part, write_part};
@@ -74,16 +76,18 @@ struct Sent {
 /// The assembly of a session.
 ///
 /// Invariants: every document of the history is regenerated; `exploded` names an exploded view of the current root or
-/// none. Established by [`AssemblyState::new`] and kept by every request.
+/// none; `dragging` is the current document moved by the frames of a drag, its parts built, or none outside a drag.
+/// Established by [`AssemblyState::new`] and kept by every request.
 ///
 /// # Cost
-/// A clone is O(1): the history and the meshes sent are shared.
+/// A clone is O(1): the history, the meshes sent and the document of a drag are shared.
 #[derive(Clone)]
 pub(super) struct AssemblyState {
     history: History<AssemblyStep>,
     editing: Option<InContext>,
     exploded: Option<Name>,
     sent: Arc<BTreeMap<DefinitionId, Sent>>,
+    dragging: Option<AssemblyDocument>,
 }
 
 impl AssemblyState {
@@ -94,6 +98,7 @@ impl AssemblyState {
             editing: None,
             exploded: None,
             sent: Arc::default(),
+            dragging: None,
         }
     }
 
@@ -143,9 +148,10 @@ impl AssemblyState {
         editing.made += 1;
     }
 
-    /// Pushes a regenerated document made outside an edit in context.
+    /// Pushes a regenerated document made outside an edit in context; a drag that was not ended is dropped.
     fn push(&mut self, document: AssemblyDocument) {
         self.history.push(AssemblyStep { document, edited: None });
+        self.dragging = None;
         self.keep_exploded();
     }
 
@@ -200,6 +206,7 @@ impl AssemblyState {
     pub(super) fn undo(&mut self) -> bool {
         let can = self.can_undo();
         if can {
+            self.dragging = None;
             self.history.undo();
             if let Some(editing) = &mut self.editing {
                 editing.made -= 1;
@@ -213,6 +220,7 @@ impl AssemblyState {
     pub(super) fn redo(&mut self) -> bool {
         let can = self.can_redo();
         if can {
+            self.dragging = None;
             self.history.redo();
             if let Some(editing) = &mut self.editing {
                 editing.made += 1;
@@ -327,13 +335,19 @@ impl SessionState {
                     document.set_component(&name, settings).map_err(Refusal::Assembly)
                 })
             }
-            AssemblyRequest::DeleteComponents { components, quality } => {
+            AssemblyRequest::DeleteComponents {
+                components,
+                with_mates,
+                quality,
+            } => {
                 let names = components
                     .iter()
                     .map(|&id| known(id, &self.names))
                     .collect::<Result<Vec<_>, _>>()?;
                 self.change(*quality, writer, |document, _| {
-                    document.delete_components(&names).map_err(Refusal::Assembly)
+                    document
+                        .delete_components(&names, *with_mates)
+                        .map_err(Refusal::Assembly)
                 })
             }
             AssemblyRequest::ReplaceDefinition {
@@ -360,7 +374,7 @@ impl SessionState {
                 self.change(*quality, writer, |document, _| {
                     let pose = document.component(&name).map_err(Refusal::Assembly)?.pose;
                     document
-                        .move_component(&name, pose.then(&motion))
+                        .move_by_mates(&name, pose.then(&motion))
                         .map_err(Refusal::Assembly)
                 })
             }
@@ -543,6 +557,98 @@ impl SessionState {
                         .update_from_library(DefinitionId(*definition), incoming, source, &canonical)
                         .map_err(Refusal::Assembly)
                 })
+            }
+            AssemblyRequest::AddMate { spec, quality } => self.change(*quality, writer, |document, names| {
+                let settings = kernel_mate(spec, document, names)?;
+                document.add_mate(settings).map(|_| ()).map_err(Refusal::Assembly)
+            }),
+            AssemblyRequest::EditMate { mate, spec, quality } => {
+                let mate = known(*mate, &self.names)?;
+                self.change(*quality, writer, |document, names| {
+                    let settings = kernel_mate(spec, document, names)?;
+                    document.edit_mate(&mate, settings).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::DeleteMates { mates, quality } => {
+                let mates = mates
+                    .iter()
+                    .map(|&id| known(id, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.change(*quality, writer, |document, _| {
+                    document.delete_mates(&mates).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::SuppressMate {
+                mate,
+                suppressed,
+                quality,
+            } => {
+                let mate = known(*mate, &self.names)?;
+                self.change(*quality, writer, |document, _| {
+                    document.suppress_mate(&mate, *suppressed).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::PreviewMate { mate, spec } => {
+                let mate = mate.map(|id| known(id, &self.names)).transpose()?;
+                let mut document = self.unedited()?.clone();
+                let settings = kernel_mate(spec, &document, &self.names)?;
+                match &mate {
+                    Some(mate) => document.edit_mate(mate, settings),
+                    None => document.add_mate(settings).map(|_| ()),
+                }
+                .map_err(Refusal::Assembly)?;
+                document.regenerate();
+                Ok(placed(&document, &mut self.names))
+            }
+            AssemblyRequest::MateKinds { a, b } => {
+                let document = self.unedited()?;
+                let a = kernel_mate_reference(a, document, &self.names)?;
+                let b = kernel_mate_reference(b, document, &self.names)?;
+                let kinds = document.mate_kinds(&a, &b).map_err(Refusal::Assembly)?;
+                Ok(ReplyBody::MateKinds {
+                    kinds: kinds.kinds.into_iter().map(mate_code_view).collect(),
+                    first: mate_code_view(kinds.first),
+                })
+            }
+            AssemblyRequest::Drag {
+                path,
+                grab,
+                origin,
+                direction,
+            } => {
+                let path = occurrence_path(path, &self.names)?;
+                let direction = Vec3::from(*direction)
+                    .normalized()
+                    .ok_or_else(|| Refusal::BadRequest("a ray of direction zero".to_string()))?;
+                let mut document = match &self.assembly()?.dragging {
+                    Some(dragged) => dragged.clone(),
+                    None => self.unedited()?.clone(),
+                };
+                // The grabbed point in the coordinates of the root's component, and where it is now in the root.
+                let component = document.component(path.first()).map_err(Refusal::Assembly)?.pose;
+                let whole = OccurrenceReference {
+                    path: path.clone(),
+                    reference: None,
+                };
+                let occurrence = document.resolve(&whole, Need::One).map_err(Refusal::Assembly)?.pose;
+                let at = occurrence.apply_point(Vec3::from(*grab));
+                let target = at.nearest_on_line(Vec3::from(*origin), direction);
+                document
+                    .drag(path.first(), component.inverse().apply_point(at), target)
+                    .map_err(Refusal::Assembly)?;
+                let reply = placed(&document, &mut self.names);
+                self.assembly_mut()?.dragging = Some(document);
+                Ok(reply)
+            }
+            AssemblyRequest::EndDrag { quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.unedited()?;
+                let assembly = self.assembly_mut()?;
+                if let Some(mut document) = assembly.dragging.take() {
+                    document.regenerate();
+                    assembly.push(document);
+                }
+                Ok(self.assembly_body(quality, writer))
             }
             AssemblyRequest::ExportDefinition { definition } => {
                 let document = self.assembly()?.document();
@@ -884,9 +990,11 @@ impl SessionState {
                     at.map_or(&occurrence.pose, |s| &s.pose).inverse()
                 })
         });
+        let states = occurrence_states(document, &occurrences.list);
         let occurrence_views = placed
             .iter()
-            .map(|(occurrence, at)| occurrence_view(occurrence, *at, frame.as_ref(), names))
+            .zip(states)
+            .map(|((occurrence, at), state)| occurrence_view(occurrence, *at, frame.as_ref(), state, names))
             .collect();
         for link in root.links() {
             if let Err(error) = document.resolve(&link.source, Need::One) {
@@ -930,6 +1038,7 @@ impl SessionState {
                     },
                 })
                 .collect(),
+            mates: mate_views(document, names),
             explodes: root
                 .explodes()
                 .iter()
@@ -965,11 +1074,224 @@ impl SessionState {
     }
 }
 
-/// The wire form of an occurrence, at its shown pose in an exploded view if one is shown.
+/// The reply of a drag or a preview: the occurrences of the root of `document` and its mates, as its last solve left
+/// them.
+fn placed(document: &AssemblyDocument, names: &mut NameTable) -> ReplyBody {
+    let occurrences = document.occurrences();
+    let states = occurrence_states(document, &occurrences.list);
+    ReplyBody::Placed {
+        occurrences: occurrences
+            .list
+            .iter()
+            .zip(states)
+            .map(|(occurrence, state)| occurrence_view(occurrence, None, None, state, names))
+            .collect(),
+        mates: mate_views(document, names),
+    }
+}
+
+/// Per occurrence of `list` (depth first, a component before the components inside it) the state of a component in
+/// the last solve of the assembly it lies in; none for a pattern instance, a mirrored component, and an assembly not
+/// solved.
+///
+/// # Cost
+/// O(occurrences × components of an assembly): a component is found by name in its assembly's solution.
+fn occurrence_states(document: &AssemblyDocument, list: &[Occurrence]) -> Vec<Option<ComponentStateView>> {
+    // The definitions of the occurrences above the current one, by the length of their paths.
+    let mut above: Vec<DefinitionId> = Vec::new();
+    list.iter()
+        .map(|occurrence| {
+            let depth = occurrence.path.names().len();
+            above.truncate(depth - 1);
+            let parent = above.last().copied().unwrap_or(document.root());
+            above.push(occurrence.member.definition);
+            // A mirror image of an assembly places the components of its original, solved there.
+            let solved = match document.definition(parent).content {
+                Content::Mirror { of } => of,
+                Content::Part(_) | Content::Assembly(_) => parent,
+            };
+            match occurrence.member.origin {
+                Origin::Component { .. } => document.mate_solution(solved).and_then(|solution| {
+                    solution
+                        .components
+                        .iter()
+                        .find(|(name, _)| name == occurrence.path.last())
+                        .map(|(_, state)| match *state {
+                            ComponentState::Fixed => ComponentStateView::Fixed,
+                            ComponentState::Free(freedom) => ComponentStateView::Free {
+                                freedom: u32::try_from(freedom).expect("at most six degrees of freedom"),
+                            },
+                            ComponentState::Conflict => ComponentStateView::Conflict,
+                        })
+                }),
+                Origin::PatternInstance { .. } | Origin::Mirrored { .. } => None,
+            }
+        })
+        .collect()
+}
+
+/// The mates of the root of `document` with their states and errors from the last solve of the root.
+fn mate_views(document: &AssemblyDocument, names: &mut NameTable) -> Vec<MateView> {
+    let solution = document.mate_solution(document.root());
+    document
+        .root_assembly()
+        .mates()
+        .iter()
+        .map(|mate| {
+            let status = solution
+                .and_then(|s| s.mates.iter().find(|(n, _)| *n == mate.name))
+                .map_or(MateStatusView::Unsolved, |(_, status)| match status {
+                    MateStatus::Holds => MateStatusView::Holds,
+                    MateStatus::Redundant => MateStatusView::Redundant,
+                    MateStatus::Conflict => MateStatusView::Conflict,
+                    MateStatus::Unsolved => MateStatusView::Unsolved,
+                    MateStatus::Suppressed => MateStatusView::Suppressed,
+                    MateStatus::Failed => MateStatusView::Failed,
+                });
+            let error = solution
+                .and_then(|s| s.errors.iter().find(|e| e.mates().contains(&mate.name)))
+                .map(|error| error_view(error, names));
+            MateView {
+                name: names.id(&mate.name),
+                spec: mate_spec(mate, names),
+                suppressed: mate.suppressed,
+                status,
+                error,
+            }
+        })
+        .collect()
+}
+
+/// The wire form of what a mate relates and how.
+fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
+    let base = |base: &BaseGeometry| match base {
+        BaseGeometry::Plane(plane) => BaseGeometryView::Plane {
+            plane: wire_plane(*plane),
+        },
+        BaseGeometry::Axis(axis) => BaseGeometryView::Axis {
+            axis: wire_base_axis(*axis),
+        },
+        BaseGeometry::Origin => BaseGeometryView::Origin,
+    };
+    let mut side = |reference: &MateReference| match reference {
+        MateReference::Assembly(b) => MateReferenceView::Assembly { base: base(b) },
+        MateReference::Base { path, base: b } => MateReferenceView::Base {
+            path: names.ids(path.names()),
+            base: base(b),
+        },
+        MateReference::On(on) => MateReferenceView::On {
+            source: OccurrenceReferenceView {
+                path: names.ids(on.path.names()),
+                reference: on.reference.as_ref().map(|r| names.id(r.name())),
+            },
+        },
+    };
+    let [a, b] = mate.kind.references();
+    let (a, b) = (side(a), side(b));
+    MateSpec {
+        kind: match mate.kind {
+            MateKind::Coincident { .. } => MateKindView::Coincident,
+            MateKind::Concentric { .. } => MateKindView::Concentric,
+            MateKind::Parallel { .. } => MateKindView::Parallel,
+            MateKind::Perpendicular { .. } => MateKindView::Perpendicular,
+            MateKind::Tangent { .. } => MateKindView::Tangent,
+            MateKind::Distance { distance, .. } => MateKindView::Distance { distance },
+            MateKind::Angle { angle, .. } => MateKindView::Angle { angle },
+            MateKind::Lock { .. } => MateKindView::Lock,
+        },
+        a,
+        b,
+        alignment: mate.alignment.map(|a| match a {
+            Alignment::Aligned => AlignmentView::Aligned,
+            Alignment::AntiAligned => AlignmentView::AntiAligned,
+        }),
+        side: mate.side.map(|s| match s {
+            Side::Positive => SideView::Positive,
+            Side::Negative => SideView::Negative,
+        }),
+        limits: mate.limits.map(|(min, max)| [min, max]),
+    }
+}
+
+/// The kernel's reference of a side of a mate.
+///
+/// # Errors
+/// Those of [`occurrence_path`] and [`occurrence_reference`].
+fn kernel_mate_reference(
+    view: &MateReferenceView,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<MateReference, Refusal> {
+    let base = |base: &BaseGeometryView| match base {
+        BaseGeometryView::Plane { plane } => BaseGeometry::Plane(kernel_plane(*plane)),
+        BaseGeometryView::Axis { axis } => BaseGeometry::Axis(kernel_base_axis(*axis)),
+        BaseGeometryView::Origin => BaseGeometry::Origin,
+    };
+    Ok(match view {
+        MateReferenceView::Assembly { base: b } => MateReference::Assembly(base(b)),
+        MateReferenceView::Base { path, base: b } => MateReference::Base {
+            path: occurrence_path(path, names)?,
+            base: base(b),
+        },
+        MateReferenceView::On { source } => MateReference::On(occurrence_reference(source, document, names)?),
+    })
+}
+
+/// The protocol's code of a kind of mate.
+fn mate_code_view(code: MateCode) -> MateKindCode {
+    match code {
+        MateCode::Coincident => MateKindCode::Coincident,
+        MateCode::Concentric => MateKindCode::Concentric,
+        MateCode::Parallel => MateKindCode::Parallel,
+        MateCode::Perpendicular => MateKindCode::Perpendicular,
+        MateCode::Tangent => MateKindCode::Tangent,
+        MateCode::Distance => MateKindCode::Distance,
+        MateCode::Angle => MateKindCode::Angle,
+        MateCode::Lock => MateKindCode::Lock,
+    }
+}
+
+/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+///
+/// # Errors
+/// Those of [`kernel_mate_reference`].
+fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) -> Result<MateSettings, Refusal> {
+    let a = kernel_mate_reference(&spec.a, document, names)?;
+    let b = kernel_mate_reference(&spec.b, document, names)?;
+    Ok(MateSettings {
+        kind: match spec.kind {
+            MateKindView::Coincident => MateKind::Coincident { a, b },
+            MateKindView::Concentric => MateKind::Concentric { a, b },
+            MateKindView::Parallel => MateKind::Parallel { a, b },
+            MateKindView::Perpendicular => MateKind::Perpendicular { a, b },
+            MateKindView::Tangent => MateKind::Tangent { a, b },
+            MateKindView::Distance { distance } => MateKind::Distance { a, b, distance },
+            MateKindView::Angle { angle } => MateKind::Angle { a, b, angle },
+            MateKindView::Lock => MateKind::Lock {
+                a,
+                b,
+                relative: Pose::IDENTITY,
+            },
+        },
+        alignment: spec.alignment.map(|a| match a {
+            AlignmentView::Aligned => Alignment::Aligned,
+            AlignmentView::AntiAligned => Alignment::AntiAligned,
+        }),
+        side: spec.side.map(|s| match s {
+            SideView::Positive => Side::Positive,
+            SideView::Negative => Side::Negative,
+        }),
+        limits: spec.limits.map(|[min, max]| (min, max)),
+    })
+}
+
+/// The wire form of an occurrence, at its shown pose in an exploded view if one is shown, with the state of its
+/// component.
 fn occurrence_view(
     occurrence: &Occurrence,
     shown: Option<&Shown>,
     frame: Option<&Pose>,
+    state: Option<ComponentStateView>,
     names: &mut NameTable,
 ) -> OccurrenceView {
     let member = &occurrence.member;
@@ -997,6 +1319,7 @@ fn occurrence_view(
             },
         },
         fixed: member.fixed,
+        state,
         suppressed: occurrence.suppressed,
         hidden: occurrence.hidden,
         look: occurrence.appearance.as_ref().map(look_view),

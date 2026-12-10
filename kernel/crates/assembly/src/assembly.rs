@@ -9,6 +9,7 @@ use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, compare_exact, compare_w
 
 use crate::definition::DefinitionId;
 use crate::error::Malformed;
+use crate::mate::Mate;
 use crate::occurrence::{OccurrencePath, OccurrenceReference};
 use crate::pose::Pose;
 
@@ -193,20 +194,24 @@ pub struct InContextLink {
     pub edited_from: OccurrencePath,
 }
 
-/// An assembly: components, the patterns and mirrors of them, exploded views and in-context links.
+/// An assembly: components, the patterns and mirrors of them, the mates between them, exploded views and in-context
+/// links.
 ///
 /// Invariant: every name is unique among the objects of its kind, of the kind its token says, without an owner, and
 /// below the counter of its kind; a component's instance number is below the counter of its definition; the
-/// seeds and carriers of patterns and mirrors are components of it ([`ComponentPattern`], [`ComponentMirror`]).
-/// Established by [`Assembly::new`] and [`Assembly::restore`], kept by the edits of [`crate::AssemblyDocument`].
+/// seeds and carriers of patterns and mirrors are components of it ([`ComponentPattern`], [`ComponentMirror`]); every
+/// mate meets its own invariant ([`Mate::check`]). Established by [`Assembly::new`] and [`Assembly::restore`], kept by
+/// the edits of [`crate::AssemblyDocument`].
 ///
 /// # Cost
-/// About 160 bytes per component, the layout per pattern, a name per seed; the counters 4 bytes per token.
+/// About 160 bytes per component, the layout per pattern, a name per seed, two references per mate; the counters 4
+/// bytes per token.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembly {
     components: Vec<Component>,
     patterns: Vec<ComponentPattern>,
     mirrors: Vec<ComponentMirror>,
+    mates: Vec<Mate>,
     explodes: Vec<ExplodedView>,
     links: Vec<InContextLink>,
     counters: NameCounters,
@@ -219,6 +224,28 @@ impl Default for Assembly {
     }
 }
 
+/// The objects of an assembly and the counters their names were drawn from, as a file stores them; unchecked until
+/// [`Assembly::restore`] takes them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AssemblyObjects {
+    /// The components in their order.
+    pub components: Vec<Component>,
+    /// The component patterns in their order.
+    pub patterns: Vec<ComponentPattern>,
+    /// The component mirrors in their order.
+    pub mirrors: Vec<ComponentMirror>,
+    /// The mates in their order.
+    pub mates: Vec<Mate>,
+    /// The exploded views in their order.
+    pub explodes: Vec<ExplodedView>,
+    /// The links of the values its parts took in context.
+    pub links: Vec<InContextLink>,
+    /// The counters the names were drawn from.
+    pub counters: NameCounters,
+    /// Per definition the next instance number, in any order.
+    pub instances: Vec<(DefinitionId, u32)>,
+}
+
 impl Assembly {
     /// An empty assembly.
     pub fn new() -> Assembly {
@@ -226,6 +253,7 @@ impl Assembly {
             components: Vec::new(),
             patterns: Vec::new(),
             mirrors: Vec::new(),
+            mates: Vec::new(),
             explodes: Vec::new(),
             links: Vec::new(),
             counters: NameCounters::new(),
@@ -233,28 +261,25 @@ impl Assembly {
         }
     }
 
-    /// An assembly of these parts, as a file stores them, checked against the invariant.
-    ///
-    /// # Parameters
-    /// - `components`, `patterns`, `mirrors`, `explodes`, `links`: the objects in their order.
-    /// - `counters`: the counters the names were drawn from.
-    /// - `instances`: per definition the next instance number, in any order.
+    /// The assembly of the objects a file stores, checked against the invariant.
     ///
     /// # Errors
-    /// [`Malformed::Names`], [`Malformed::Counters`], [`Malformed::Seeds`], [`Malformed::Carriers`] for the part of
-    /// the invariant the data break.
+    /// [`Malformed::Names`], [`Malformed::Counters`], [`Malformed::Seeds`], [`Malformed::Carriers`],
+    /// [`Malformed::Mates`] for the part of the invariant the data break.
     ///
     /// # Cost
     /// O(n log n) in the number of objects.
-    pub fn restore(
-        components: Vec<Component>,
-        patterns: Vec<ComponentPattern>,
-        mirrors: Vec<ComponentMirror>,
-        explodes: Vec<ExplodedView>,
-        links: Vec<InContextLink>,
-        counters: NameCounters,
-        mut instances: Vec<(DefinitionId, u32)>,
-    ) -> Result<Assembly, Malformed> {
+    pub fn restore(objects: AssemblyObjects) -> Result<Assembly, Malformed> {
+        let AssemblyObjects {
+            components,
+            patterns,
+            mirrors,
+            mates,
+            explodes,
+            links,
+            counters,
+            mut instances,
+        } = objects;
         instances.sort_unstable();
         if instances.windows(2).any(|w| w[0].0 == w[1].0) {
             return Err(Malformed::Counters);
@@ -263,6 +288,7 @@ impl Assembly {
             components,
             patterns,
             mirrors,
+            mates,
             explodes,
             links,
             counters,
@@ -324,6 +350,11 @@ impl Assembly {
                 self.check_seeds(std::slice::from_ref(on.path.first()))?;
             }
         }
+        for mate in &self.mates {
+            name(&mate.name, &[Token::Mate])?;
+            names.push(&mate.name);
+            mate.check().map_err(|_| Malformed::Mates)?;
+        }
         for view in &self.explodes {
             name(&view.name, &[Token::ExplodedView])?;
             names.push(&view.name);
@@ -370,6 +401,19 @@ impl Assembly {
         &self.mirrors
     }
 
+    /// The mates, in their order.
+    pub fn mates(&self) -> &[Mate] {
+        &self.mates
+    }
+
+    /// The mate named `name`.
+    ///
+    /// # Cost
+    /// O(mates).
+    pub fn mate(&self, name: &Name) -> Option<&Mate> {
+        self.mates.iter().find(|m| m.name == *name)
+    }
+
     /// The exploded views.
     pub fn explodes(&self) -> &[ExplodedView] {
         &self.explodes
@@ -414,7 +458,14 @@ impl Assembly {
 
     /// Draws the name of a new object of the kind `kind`.
     pub(crate) fn new_name(&mut self, kind: Token) -> Name {
-        Name::numbered(None, kind, self.counters.next(kind))
+        let name = self.next_name(kind);
+        self.counters.next(kind);
+        name
+    }
+
+    /// The name [`Assembly::new_name`] draws next for an object of `kind`, without drawing it.
+    pub(crate) fn next_name(&self, kind: Token) -> Name {
+        Name::numbered(None, kind, self.counters.peek(kind))
     }
 
     /// This assembly with every definition `d` it names replaced by `map(d)`: what it is in another document.
@@ -453,6 +504,11 @@ impl Assembly {
     /// The component mirrors, to change.
     pub(crate) fn mirrors_mut(&mut self) -> &mut Vec<ComponentMirror> {
         &mut self.mirrors
+    }
+
+    /// The mates, to change.
+    pub(crate) fn mates_mut(&mut self) -> &mut Vec<Mate> {
+        &mut self.mates
     }
 
     /// The exploded views, to change.
@@ -498,8 +554,12 @@ mod tests {
     }
 
     fn restored(components: Vec<Component>, counted: u32, instances: u32) -> Result<Assembly, Malformed> {
-        let instances = vec![(DefinitionId(1), instances)];
-        Assembly::restore(components, vec![], vec![], vec![], vec![], counters(counted), instances)
+        Assembly::restore(AssemblyObjects {
+            components,
+            counters: counters(counted),
+            instances: vec![(DefinitionId(1), instances)],
+            ..AssemblyObjects::default()
+        })
     }
 
     #[test]
@@ -532,15 +592,13 @@ mod tests {
         };
         let mut counted = counters(1);
         counted.raise(Token::ComponentMirror, 2);
-        let restored = Assembly::restore(
-            vec![component(1, 1)],
-            vec![],
-            vec![mirror],
-            vec![],
-            vec![],
-            counted,
-            vec![(DefinitionId(1), 2)],
-        );
+        let restored = Assembly::restore(AssemblyObjects {
+            components: vec![component(1, 1)],
+            mirrors: vec![mirror],
+            counters: counted,
+            instances: vec![(DefinitionId(1), 2)],
+            ..AssemblyObjects::default()
+        });
         assert_eq!(restored, Err(Malformed::Seeds));
     }
 

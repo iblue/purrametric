@@ -1,10 +1,11 @@
-// The tree of an assembly: the assembly, its base planes, its components as `Label<k>` with their state (fixed or
-// placed freely, suppressed, hidden, a part that does not build, a library part the library holds another version of),
-// the components of a nested assembly under it, the component patterns and mirrors with the occurrences they make, and
-// the exploded views with their steps. A click selects a member of the root (or, with a page open, puts it into the
-// page), the context menu offers the commands of a component or of a pattern, a mirror or an exploded view, a double
-// click on an exploded view shows it or the assembly as it is placed.
-import type { AssemblyView, BasePlane, NameId, OccurrenceView, Revived } from '@purrametric/protocol';
+// The tree of an assembly: the assembly, its base planes, its components as `Label<k>` with their state (fixed, placed
+// freely with the degrees of freedom its mates leave, over-defined, suppressed, hidden, a part that does not build, a
+// library part the library holds another version of), the components of a nested assembly and the mates of a component
+// under it, the component patterns and mirrors with the occurrences they make, the folder of the mates with their
+// states, and the exploded views with their steps. A click selects a member of the root or a mate (or, with a page
+// open, puts it into the page), the context menu offers the commands of a component, a mate, a pattern, a mirror or an
+// exploded view, a double click on a mate opens its page, on an exploded view shows it or the assembly as it is placed.
+import type { AssemblyView, BasePlane, MateView, NameId, OccurrenceView, Revived } from '@purrametric/protocol';
 import { type App, contentHash, definitionOf, rootComponent, samePath } from '@purrametric/store';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 
@@ -13,9 +14,10 @@ import { TreeRow } from '../components/TreeRow';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { errorMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
-import { ASSEMBLY_OBJECT_MENU, COMPONENT_MENU, openObjectPage } from './commands';
-import { occurrenceText, stateMarker } from './labels';
-import { memberInto, PLANE_FIELD } from './pages';
+import { ASSEMBLY_OBJECT_MENU, COMPONENT_MENU, MATE_MENU, openObjectPage } from './commands';
+import { MATE_KIND_ICONS, occurrenceText, stateMarker } from './labels';
+import { basePlaneInto, fieldAfterPick, memberInto } from './pages';
+import { mateComponents } from './shown';
 
 /** The base planes in the order the tree lists them. */
 const BASE_PLANES: readonly BasePlane[] = ['Front', 'Top', 'Right'];
@@ -114,6 +116,7 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
       const next = memberInto(mode.page, activeField, member, view);
       if (next !== null) {
         app.actions.setAssemblyPage(next);
+        ui.setState({ activeField: fieldAfterPick(next, activeField) });
       }
     } else if (multiple) {
       app.actions.toggleSelected(member);
@@ -145,8 +148,10 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
     const definition = definitionOf(view, occurrence.definition);
     const children = childOccurrences(view, occurrence.path);
     const key = occurrence.path.join('/');
-    const expanded = children.length > 0 ? open.has(key) : undefined;
-    const marker = stateMarker(occurrence);
+    const top = occurrence.path.length === 1 && occurrence.origin.type === 'component';
+    const mates = top ? view.mates.filter((mate) => mateComponents(mate.spec).includes(member)) : [];
+    const expanded = children.length > 0 || mates.length > 0 ? open.has(key) : undefined;
+    const marker = stateMarker(occurrence, locale);
     const failure = definition?.failure ?? null;
     const outdated =
       definition?.source != null &&
@@ -158,7 +163,7 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
         <TreeRow
           icon={definition?.kind.type === 'assembly' ? 'assembly' : 'part'}
           text={occurrenceText(view, occurrence, t)}
-          tag={marker === null ? null : { text: t(marker.text), tip: t(marker.tip) }}
+          tag={marker === null ? null : { text: t(marker.text), tip: marker.tip }}
           depth={depth}
           className={classes}
           selected={occurrence.path.length === 1 && selection.includes(member)}
@@ -171,9 +176,32 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
           onMenu={(at) => menu(member, COMPONENT_MENU, at)}
         />
         {expanded && children.map((child) => occurrenceRows(child, depth + 1))}
+        {expanded && mates.map((mate) => mateRow(mate, depth + 1, `${key}/${mate.name}`))}
       </Fragment>
     );
   };
+
+  /** The row of a mate, in the folder Mates or under a component it relates. */
+  const mateRow = (mate: Revived<MateView>, depth: number, key: string): ReactNode => (
+    <TreeRow
+      key={key}
+      icon={MATE_KIND_ICONS[mate.spec.kind.type]}
+      text={nameLabel(mate.name)}
+      depth={depth}
+      className={mate.suppressed ? 'suppressed' : ''}
+      selected={selection.includes(mate.name)}
+      {...hoverRow(mate.name)}
+      tag={mate.status === 'redundant' ? { text: t('mate.state.redundant'), tip: t('mate.state.redundantTip') } : null}
+      error={mate.error === null ? null : messageText(errorMessage(locale, mate.error, nameLabel))}
+      onClick={(multiple) => (multiple ? app.actions.toggleSelected(mate.name) : app.actions.select([mate.name]))}
+      onDoubleClick={() => {
+        if (mode.kind === 'model') {
+          openObjectPage(app, ui, view, mate.name);
+        }
+      }}
+      onMenu={(at) => menu(mate.name, MATE_MENU, at)}
+    />
+  );
 
   /** The row of a pattern or a mirror and, if it is open, the occurrences it makes. */
   const makerRows = (
@@ -209,6 +237,7 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
   const top = childOccurrences(view, []);
   const components = top.filter((occurrence) => occurrence.origin.type === 'component');
   const explodesOpen = open.has('explodes');
+  const matesOpen = open.has('mates');
   return (
     <div className="tree" role="tree" aria-label={t('left.assemblyTree')}>
       <TreeRow
@@ -225,8 +254,10 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
           depth={1}
           hovered={hoverPlane === plane}
           onClick={() => {
-            if (mode.kind === 'assembly' && mode.page.kind === 'mirror' && activeField === PLANE_FIELD) {
-              app.actions.setAssemblyPage({ ...mode.page, plane: { type: 'base', plane } });
+            const next = mode.kind === 'assembly' ? basePlaneInto(mode.page, activeField, plane) : null;
+            if (next !== null) {
+              app.actions.setAssemblyPage(next);
+              ui.setState({ activeField: fieldAfterPick(next, activeField) });
             }
           }}
           onPointerEnter={() => ui.setState({ hoverPlane: plane })}
@@ -248,6 +279,17 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
           top.filter(({ origin }) => origin.type === 'mirrored' && origin.mirror === mirror.name),
         ),
       )}
+      {view.mates.length > 0 && (
+        <TreeRow
+          icon="folder"
+          text={t('tree.mates')}
+          depth={1}
+          className="tree-folder"
+          expanded={matesOpen}
+          onClick={() => toggle('mates')}
+        />
+      )}
+      {matesOpen && view.mates.map((mate) => mateRow(mate, 2, `mates/${mate.name}`))}
       {view.explodes.length > 0 && (
         <TreeRow
           icon="folder"

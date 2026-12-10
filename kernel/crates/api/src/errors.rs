@@ -16,7 +16,7 @@
 //! convention is written once and every error follows it.
 
 use pm_analysis::MeasureError;
-use pm_assembly::{AssemblyError, BuildFailure, Malformed, Moved};
+use pm_assembly::{AssemblyError, BuildFailure, Malformed, MateError, MateParameterError, Moved};
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
@@ -542,6 +542,12 @@ impl Coded for ParameterError {
             }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
+            }
+            ParameterError::RibOpen(entities) => {
+                data.segment("RibOpen").objects(entities);
+            }
+            ParameterError::RibWithin(entities) => {
+                data.segment("RibWithin").objects(entities);
             }
             ParameterError::NothingRemoved => {
                 data.segment("NothingRemoved");
@@ -1235,6 +1241,7 @@ impl Coded for CheckFailure {
             data.segment(match first {
                 CheckError::EdgeTooShort { .. } => "EdgeTooShort",
                 CheckError::LoopsCoincide { .. } => "LoopsCoincide",
+                CheckError::LoopsCross { .. } => "LoopsCross",
             });
         }
         data.objects([&self.body]);
@@ -1243,7 +1250,7 @@ impl Coded for CheckFailure {
                 CheckError::EdgeTooShort { edge, length } => {
                     data.objects([edge]).number(*length);
                 }
-                CheckError::LoopsCoincide { face, edges } => {
+                CheckError::LoopsCoincide { face, edges } | CheckError::LoopsCross { face, edges } => {
                     data.objects([face, &edges[0], &edges[1]]);
                 }
             }
@@ -1289,6 +1296,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
                 .chain(moves.iter().copied())
                 .map(index_number)
                 .collect(),
+            position: None,
+        },
+        FeatureWarning::RibPartlyOpen { entities } => ErrorView {
+            code: "Rib.PartlyOpen".to_string(),
+            objects: entities.iter().map(|e| names.id(e)).collect(),
+            numbers: Vec::new(),
             position: None,
         },
     }
@@ -1646,7 +1659,11 @@ impl Coded for AssemblyError {
                     Malformed::Seeds => "Seeds",
                     Malformed::Carriers => "Carriers",
                     Malformed::MirrorPlaced => "MirrorPlaced",
+                    Malformed::Mates => "Mates",
                 });
+            }
+            AssemblyError::Mate(error) => {
+                error.describe(data);
             }
             AssemblyError::ComponentLost { path } => {
                 data.segment("Reference").segment("Lost");
@@ -1705,6 +1722,59 @@ impl Coded for AssemblyError {
                         MeasureError::MassProperties => "MassProperties",
                     })
                     .number(f64::from(definition.0));
+            }
+        }
+    }
+}
+
+impl Coded for MateError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            MateError::Unsupported { mate, .. } => {
+                data.segment("Mate").segment("Unsupported").objects([mate]);
+            }
+            MateError::SameOccurrence { mate } => {
+                data.segment("Mate").segment("SameOccurrence").objects([mate]);
+            }
+            MateError::RadiiDiffer { mate, ra, rb } => {
+                data.segment("Mate")
+                    .segment("RadiiDiffer")
+                    .objects([mate])
+                    .number(*ra)
+                    .number(*rb);
+            }
+            MateError::Conflict { mates, residual } => {
+                data.segment("Mate")
+                    .segment("Conflict")
+                    .objects(mates)
+                    .number(*residual);
+            }
+            MateError::Unsolved { mates } => {
+                data.segment("Mate").segment("Unsolved").objects(mates);
+            }
+            MateError::LimitsUnsettled { mates } => {
+                data.segment("Mate").segment("LimitsUnsettled").objects(mates);
+            }
+            MateError::Reference { mate, error } => {
+                data.segment("Mate").segment("Reference").objects([mate]);
+                error.describe(data);
+            }
+            MateError::Parameter { mate, error } => {
+                data.segment("Parameter");
+                match *error {
+                    MateParameterError::DistanceNegative { value } => {
+                        data.segment("DistanceNegative").objects([mate]).number(value);
+                    }
+                    MateParameterError::AngleOutOfRange { value } => {
+                        data.segment("AngleOutOfRange").objects([mate]).number(value);
+                    }
+                    MateParameterError::LimitsReversed { min, max } => {
+                        data.segment("LimitsReversed").objects([mate]).number(min).number(max);
+                    }
+                    MateParameterError::Malformed => {
+                        data.segment("MateMalformed").objects([mate]);
+                    }
+                }
             }
         }
     }
@@ -2057,6 +2127,60 @@ mod tests {
     }
 
     #[test]
+    fn a_mate_error_names_its_mates_before_the_objects_and_numbers_of_its_cause() {
+        use pm_assembly::{ElementKind, MateCode, OccurrencePath};
+        let mut names = NameTable::new();
+        let (first, second) = (
+            Name::numbered(None, Token::Mate, 1),
+            Name::numbered(None, Token::Mate, 2),
+        );
+        let component = Name::numbered(None, Token::Component, 3);
+        let unsupported = MateError::Unsupported {
+            mate: first.clone(),
+            kind: MateCode::Coincident,
+            a: ElementKind::Point,
+            b: ElementKind::Plane,
+        };
+        let view = error_view(&AssemblyError::Mate(Box::new(unsupported)), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Mate.Unsupported", names.ids(std::slice::from_ref(&first)), vec![])
+        );
+        let conflict = MateError::Conflict {
+            mates: vec![first.clone(), second.clone()],
+            residual: 2.5,
+        };
+        let view = error_view(&conflict, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Mate.Conflict", names.ids(&[first.clone(), second]), vec![2.5]),
+            "every mate of a conflict is named"
+        );
+        let lost = MateError::Reference {
+            mate: first.clone(),
+            error: Box::new(AssemblyError::ComponentLost {
+                path: OccurrencePath::top(component.clone()),
+            }),
+        };
+        let view = error_view(&lost, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Mate.Reference.Reference.Lost", names.ids(&[first.clone(), component])),
+            "the mate, then the cause with its objects"
+        );
+        let reversed = MateError::Parameter {
+            mate: first.clone(),
+            error: MateParameterError::LimitsReversed { min: 3.0, max: 1.0 },
+        };
+        let view = error_view(&reversed, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Parameter.LimitsReversed", names.ids(&[first]), vec![3.0, 1.0]),
+            "a parameter of a mate is coded as a parameter of a feature"
+        );
+    }
+
+    #[test]
     fn the_code_is_the_path_of_the_variants() {
         let mut names = NameTable::new();
         let view = error_view(
@@ -2355,6 +2479,28 @@ mod tests {
     }
 
     #[test]
+    fn a_check_failure_names_the_face_and_the_edges_of_loops_that_cross() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![CheckError::LoopsCross {
+                face: face(),
+                edges: [edge(1), edge(2)],
+            }],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.LoopsCross");
+        // The body, then the face and the two edges.
+        assert_eq!(view.objects.len(), 4);
+        assert_eq!(
+            view.objects[1..],
+            [names.id(&face()), names.id(&edge(1)), names.id(&edge(2))]
+        );
+        assert!(view.numbers.is_empty());
+    }
+
+    #[test]
     fn a_warning_is_a_code_with_its_objects() {
         let mut names = NameTable::new();
         let warning = FeatureWarning::SweepSelfIntersecting { regions: vec![face()] };
@@ -2362,6 +2508,35 @@ mod tests {
         assert_eq!(view.code, "Sweep.SelfIntersecting");
         assert_eq!(view.objects.len(), 1);
         assert!(view.numbers.is_empty() && view.position.is_none());
+        let lines = vec![
+            Name::numbered(None, Token::Line, 1),
+            Name::numbered(None, Token::Line, 2),
+        ];
+        let warning = FeatureWarning::RibPartlyOpen {
+            entities: lines.clone(),
+        };
+        let view = warning_view(&warning, &mut names);
+        assert_eq!(view.code, "Rib.PartlyOpen");
+        assert_eq!(view.objects, lines.iter().map(|l| names.id(l)).collect::<Vec<_>>());
+        assert!(view.numbers.is_empty() && view.position.is_none());
+    }
+
+    #[test]
+    fn a_rib_that_finds_no_space_codes_the_entities_of_its_chain() {
+        let mut names = NameTable::new();
+        let lines = vec![
+            Name::numbered(None, Token::Line, 1),
+            Name::numbered(None, Token::Line, 2),
+        ];
+        for (error, code) in [
+            (ParameterError::RibOpen(lines.clone()), "Parameter.RibOpen"),
+            (ParameterError::RibWithin(lines.clone()), "Parameter.RibWithin"),
+        ] {
+            let view = error_view(&FeatureError::Parameter(error), &mut names);
+            assert_eq!(view.code, code);
+            assert_eq!(view.objects, lines.iter().map(|l| names.id(l)).collect::<Vec<_>>());
+            assert!(view.numbers.is_empty());
+        }
     }
 
     #[test]

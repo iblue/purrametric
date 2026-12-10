@@ -42,10 +42,10 @@ use pm_features::{
     MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
     Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
     PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
-    ProjectionSense, RevolveExtent, RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature,
-    SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool,
-    UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
@@ -871,6 +871,20 @@ enum FeatureFile {
         scope: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadFile>,
+    },
+    Rib {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        profile: Vec<ReferenceFile>,
+        wall: ThinFile,
+        /// To the back of the chains; not written where the ribs grow to their front.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+        scope: Vec<ReferenceFile>,
     },
 }
 
@@ -2098,6 +2112,26 @@ enum AxisFile {
     Z,
 }
 
+impl AxisFile {
+    /// The file form of `axis`.
+    fn of(axis: BaseAxis) -> AxisFile {
+        match axis {
+            BaseAxis::X => AxisFile::X,
+            BaseAxis::Y => AxisFile::Y,
+            BaseAxis::Z => AxisFile::Z,
+        }
+    }
+
+    /// The base axis.
+    fn axis(self) -> BaseAxis {
+        match self {
+            AxisFile::X => BaseAxis::X,
+            AxisFile::Y => BaseAxis::Y,
+            AxisFile::Z => BaseAxis::Z,
+        }
+    }
+}
+
 /// How a transform moves its bodies.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -2258,6 +2292,26 @@ enum PlaneFile {
     Right,
 }
 
+impl PlaneFile {
+    /// The file form of `plane`.
+    fn of(plane: BasePlane) -> PlaneFile {
+        match plane {
+            BasePlane::Top => PlaneFile::Top,
+            BasePlane::Front => PlaneFile::Front,
+            BasePlane::Right => PlaneFile::Right,
+        }
+    }
+
+    /// The base plane.
+    fn plane(self) -> BasePlane {
+        match self {
+            PlaneFile::Top => BasePlane::Top,
+            PlaneFile::Front => BasePlane::Front,
+            PlaneFile::Right => BasePlane::Right,
+        }
+    }
+}
+
 /// How far an extrusion goes.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -2316,13 +2370,18 @@ impl ThinFile {
     /// The file form of the wall of a feature: none for a solid or a surface.
     fn of(result: &ProfileResult) -> Option<ThinFile> {
         match result {
-            ProfileResult::Thin { wall, .. } => Some(match *wall {
-                ThinWall::Front(t) => ThinFile::Front(t),
-                ThinWall::Back(t) => ThinFile::Back(t),
-                ThinWall::Symmetric(t) => ThinFile::Symmetric(t),
-                ThinWall::TwoSides { front, back } => ThinFile::TwoSides { front, back },
-            }),
+            ProfileResult::Thin { wall, .. } => Some(ThinFile::of_wall(*wall)),
             ProfileResult::Solid(_) | ProfileResult::Surface => None,
+        }
+    }
+
+    /// The file form of `wall`.
+    fn of_wall(wall: ThinWall) -> ThinFile {
+        match wall {
+            ThinWall::Front(t) => ThinFile::Front(t),
+            ThinWall::Back(t) => ThinFile::Back(t),
+            ThinWall::Symmetric(t) => ThinFile::Symmetric(t),
+            ThinWall::TwoSides { front, back } => ThinFile::TwoSides { front, back },
         }
     }
 
@@ -3907,6 +3966,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             scope: f.scope().iter().map(|r| reference(r, table)).collect(),
             thread: f.thread().map(thread_file),
         },
+        Feature::Rib(f) => FeatureFile::Rib {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            profile: f.profile().iter().map(|r| reference(r, table)).collect(),
+            wall: ThinFile::of_wall(f.wall()),
+            flip: f.flip(),
+            scope: f.scope().iter().map(|r| reference(r, table)).collect(),
+        },
     }
 }
 
@@ -4057,11 +4125,7 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
 fn axis_file(choice: &AxisChoice, table: &mut NameWriter) -> AxisChoiceFile {
     match choice {
         AxisChoice::Base(axis) => AxisChoiceFile::Base {
-            axis: match axis {
-                BaseAxis::X => AxisFile::X,
-                BaseAxis::Y => AxisFile::Y,
-                BaseAxis::Z => AxisFile::Z,
-            },
+            axis: AxisFile::of(*axis),
         },
         AxisChoice::On(on) => AxisChoiceFile::On {
             reference: reference_file(on, table),
@@ -4231,11 +4295,7 @@ fn read_cage(feature: &Name, file: &CageFile) -> Result<Cage, Refusal> {
 fn choice_file(choice: &PlaneChoice, table: &mut NameWriter) -> PlaneChoiceFile {
     match choice {
         PlaneChoice::Base(plane) => PlaneChoiceFile::Base {
-            plane: match plane {
-                BasePlane::Top => PlaneFile::Top,
-                BasePlane::Front => PlaneFile::Front,
-                BasePlane::Right => PlaneFile::Right,
-            },
+            plane: PlaneFile::of(*plane),
         },
         PlaneChoice::On(on) => PlaneChoiceFile::On {
             reference: reference_file(on, table),
@@ -5124,11 +5184,7 @@ impl<'f> NameReader<'f> {
     /// The choice of a plane; the old form of a planar face as the reference to it.
     fn choice(&self, choice: &PlaneChoiceFile) -> Result<PlaneChoice, Refusal> {
         Ok(match choice {
-            PlaneChoiceFile::Base { plane } => PlaneChoice::Base(match plane {
-                PlaneFile::Top => BasePlane::Top,
-                PlaneFile::Front => BasePlane::Front,
-                PlaneFile::Right => BasePlane::Right,
-            }),
+            PlaneChoiceFile::Base { plane } => PlaneChoice::Base(plane.plane()),
             PlaneChoiceFile::On { reference } | PlaneChoiceFile::OnFace { face: reference } => {
                 PlaneChoice::On(self.reference(reference)?)
             }
@@ -5206,11 +5262,7 @@ impl<'f> NameReader<'f> {
     /// Those of the reference.
     fn axis(&self, choice: &AxisChoiceFile) -> Result<AxisChoice, Refusal> {
         Ok(match choice {
-            AxisChoiceFile::Base { axis } => AxisChoice::Base(match axis {
-                AxisFile::X => BaseAxis::X,
-                AxisFile::Y => BaseAxis::Y,
-                AxisFile::Z => BaseAxis::Z,
-            }),
+            AxisChoiceFile::Base { axis } => AxisChoice::Base(axis.axis()),
             AxisChoiceFile::On { reference } => AxisChoice::On(self.reference(reference)?),
             AxisChoiceFile::Dimension { dimension } => AxisChoice::Dimension(self.at(*dimension)?),
         })
@@ -6110,6 +6162,27 @@ impl<'f> NameReader<'f> {
                     thread.as_ref().map(thread_of),
                 ))
             }
+            FeatureFile::Rib {
+                name,
+                profile,
+                wall,
+                flip,
+                scope,
+                ..
+            } => {
+                if profile.is_empty() {
+                    return Err(Refusal::BadRequest("a rib without curves".to_string()));
+                }
+                let references =
+                    |list: &[ReferenceFile]| list.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
+                Feature::Rib(RibFeature::new(
+                    self.at(*name)?,
+                    references(profile)?,
+                    wall.wall(),
+                    *flip,
+                    references(scope)?,
+                ))
+            }
         };
         let (FeatureFile::Sketch {
             suppressed, drivers, ..
@@ -6208,6 +6281,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::Hole {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Rib {
             suppressed, drivers, ..
         }) = feature;
         built.set_suppressed(*suppressed);

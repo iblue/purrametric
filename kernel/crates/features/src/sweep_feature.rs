@@ -29,8 +29,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, Tool, ToolMotion, marker, profile_contours, resolve_profiles, sketch_names,
-    sweep_failure, swept_curve_sheets, swept_sheets, swept_tool,
+    OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, marker, profile_contours, resolve_profiles,
+    sketch_names, sweep_failure, swept_curve_sheets, swept_sheets, swept_tool,
 };
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
@@ -292,7 +292,7 @@ impl SweepFeature {
         let motion = ToolMotion::Path(&sweep_path, &names);
         let mut tools = Vec::with_capacity(profiles.len());
         for profile in &profiles {
-            let tool = match swept_tool(ctx, profile, &to_world, plane, motion) {
+            let tool = match swept_tool(ctx, profile, &to_world, plane, motion, SideFaces::Merged) {
                 Err(FeatureError::Operation(failure))
                     if failure.error == OperationError::Sweep(SweepError::TwistDoesNotClose) =>
                 {
@@ -823,7 +823,7 @@ fn united_halves(
         let place = frame.to_world().then(&half.place);
         let plane = Plane::new(frame.transformed(&half.place));
         let motion = ToolMotion::Path(&half.path, &names);
-        let tool = swept_tool(ctx, profile, &place, plane, motion)?;
+        let tool = swept_tool(ctx, profile, &place, plane, motion, SideFaces::Merged)?;
         bodies.push(through_itself(ctx, tool, profile, &place, plane, &half.path, &names)?.body);
     }
     united(ctx, profile, &bodies)
@@ -878,7 +878,8 @@ fn united_pieces(
         let names: Vec<Name> = piece.segments.iter().map(|&k| names[k].clone()).collect();
         let on_piece = Plane::new(plane.frame().transformed(&piece.place));
         let motion = ToolMotion::Path(&piece.path, &names);
-        bodies.push(swept_tool(ctx, profile, &place.then(&piece.place), on_piece, motion)?.body);
+        let place = place.then(&piece.place);
+        bodies.push(swept_tool(ctx, profile, &place, on_piece, motion, SideFaces::Merged)?.body);
     }
     united(ctx, profile, &bodies)
 }

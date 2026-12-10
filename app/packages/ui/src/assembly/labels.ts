@@ -1,10 +1,20 @@
-// The texts the frame shows for the definitions and occurrences of an assembly: a definition by the label the kernel
-// keeps with it (the mirror image of a definition by the label of its original, as the opposite hand), an occurrence of
-// a component as `Label<k>` with the instance number the kernel gave it, and the marker of its state.
-import type { AssemblyView, DefinitionView, OccurrenceView, Revived } from '@purrametric/protocol';
-import { definitionOf } from '@purrametric/store';
+// The texts the frame shows for the definitions, occurrences and mates of an assembly: a definition by the label the
+// kernel keeps with it (the mirror image of a definition by the label of its original, as the opposite hand), an
+// occurrence of a component as `Label<k>` with the instance number the kernel gave it, and the marker of its state; a
+// reference of a mate by what it lies on, and the icon of a kind of mate.
+import type {
+  AssemblyView,
+  BaseGeometryView,
+  DefinitionView,
+  MateKindView,
+  MateReferenceView,
+  OccurrenceView,
+  Revived,
+} from '@purrametric/protocol';
+import { definitionOf, occurrenceAt } from '@purrametric/store';
 
-import type { MessageKey, Translate } from '../i18n/i18n';
+import { type Locale, type MessageKey, pluralKey, translate, type Translate } from '../i18n/i18n';
+import type { IconName } from '../icons';
 
 /**
  * The text of a definition: its label, for the mirror image of a definition the label as the opposite hand.
@@ -39,24 +49,93 @@ export function occurrenceText(view: Revived<AssemblyView>, occurrence: Revived<
   }
 }
 
-/** The keys of the marker of a state: its short text and its explanation. */
-export interface StateMarker {
-  readonly text: MessageKey;
-  readonly tip: MessageKey;
+/** The text of a base object: a base plane, a base axis or the origin. */
+function baseText(base: Revived<BaseGeometryView>, t: Translate): string {
+  switch (base.type) {
+    case 'plane':
+      return t(`plane.${base.plane}`);
+    case 'axis':
+      return t(`pattern.worldAxis.${base.axis}`);
+    case 'origin':
+      return t('mate.origin');
+  }
 }
 
 /**
- * The marker of an occurrence's state in the tree: fixed or placed freely for a component; none for an instance of a
- * pattern or a mirrored component, which follow their seeds.
+ * The text of a reference of a mate: a base object of the assembly by its own text, one of a component with the
+ * component's, a face as the face of its component, a component as a whole as the component.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(occurrences · path length).
+ */
+export function mateReferenceText(
+  view: Revived<AssemblyView>,
+  reference: Revived<MateReferenceView>,
+  t: Translate,
+): string {
+  if (reference.type === 'assembly') {
+    return baseText(reference.base, t);
+  }
+  const path = reference.type === 'base' ? reference.path : reference.source.path;
+  const occurrence = occurrenceAt(view, path);
+  const component = occurrence === null ? '' : occurrenceText(view, occurrence, t);
+  if (reference.type === 'base') {
+    return t('mate.baseOf', { base: baseText(reference.base, t), component });
+  }
+  return reference.source.reference === null ? component : t('asm.onFace', { component });
+}
+
+/** The icon of each kind of mate: those of the sketch's relations of the same meaning. */
+export const MATE_KIND_ICONS: Readonly<Record<MateKindView['type'], IconName>> = {
+  coincident: 'coincident',
+  parallel: 'parallel',
+  perpendicular: 'perpendicular',
+  tangent: 'tangent',
+  concentric: 'concentric',
+  lock: 'fix',
+  distance: 'dimension',
+  angle: 'dimension',
+};
+
+/** The marker of a state: the key of its short text, and its explanation. */
+export interface StateMarker {
+  readonly text: MessageKey;
+  readonly tip: string;
+}
+
+/**
+ * The marker of an occurrence's state in the tree, by the state the solve of its mates gave it: fixed; placed freely
+ * with the degrees of freedom left; over-defined where its mates conflict; none for a component its mates define
+ * fully, as for an instance of a pattern or a mirrored component, which follow their seeds. Before a solve gave it a
+ * state, fixed or placed freely by its flag.
  *
  * # Preconditions
  * None.
  */
-export function stateMarker(occurrence: Revived<OccurrenceView>): StateMarker | null {
+export function stateMarker(occurrence: Revived<OccurrenceView>, locale: Locale): StateMarker | null {
+  const t: Translate = (key, params) => translate(locale, key, params);
   if (occurrence.origin.type !== 'component') {
     return null;
   }
-  return occurrence.fixed
-    ? { text: 'tree.state.fixed', tip: 'tree.state.fixedTip' }
-    : { text: 'tree.state.free', tip: 'tree.state.freeTip' };
+  const fixed: StateMarker = { text: 'tree.state.fixed', tip: t('tree.state.fixedTip') };
+  const { state } = occurrence;
+  if (state === null) {
+    return occurrence.fixed ? fixed : { text: 'tree.state.free', tip: t('tree.state.freeTip') };
+  }
+  switch (state.type) {
+    case 'fixed':
+      return fixed;
+    case 'free':
+      return state.freedom === 0
+        ? null
+        : {
+            text: 'tree.state.free',
+            tip: t(pluralKey(locale, 'component.dof', state.freedom), { count: String(state.freedom) }),
+          };
+    case 'conflict':
+      return { text: 'tree.state.conflict', tip: t('tree.state.conflictTip') };
+  }
 }

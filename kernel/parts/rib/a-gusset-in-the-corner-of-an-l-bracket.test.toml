@@ -1,0 +1,19 @@
+description = "A gusset 6 thick in the corner of an L-bracket, its line from leg to leg, from an old part."
+
+# Checked by hand: the L of legs 60 · 8 and 8 · 42 from z = −20 to 20, 816 · 40 = 32640, and the triangle (8, 8),
+# (50, 8), (8, 40) from z = −3 to 3, 672 · 6 = 4032: 36672. Area: the L 2 · 816 + 220 · 40 = 10432, the two
+# triangles 1344, the slope √2788 · 6 = 316.809, less the strips the gusset covers on the inner faces, 42 · 6 and
+# 32 · 6: 11648.809. Centroid: (32640 · (19.294, 14.294) + 4032 · (22, 18.667)) / 36672 = (19.592, 14.775).
+# Counts: the 8 faces of the L, the two triangles and the slope; the 18 edges of the L, the inner corner split at
+# z = ±3 into two, and the 8 edges of the gusset; the 12 vertices of the L and the 6 of the gusset.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 36672.0
+area = 11648.809090778657
+centroid = [19.591623036649214, 14.774869109947648, 0.0]

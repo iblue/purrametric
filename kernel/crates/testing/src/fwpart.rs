@@ -17,6 +17,7 @@
 //! | `moveBody`, `mirror`, `cpattern`, `lpattern` | Transform, Mirror, Circular and Linear Pattern |
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
+//! | `rib` | Rib: the curves of the open chains of its sketch, one Rib per side they grow to |
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
@@ -39,8 +40,9 @@
 //! where the old part has no such face, which the name then does not name), `sheets` (the same for the faces of the
 //! sheets it names by their keys), for a sketch its `frame` and its solved `points`, for a thin extrude or revolve
 //! with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the middle of its
-//! first piece and the unit vector `front` towards its old front there, in space), and `after` (the error of the
-//! feature in the old regeneration and, for a plane, its frame). A face is then the face of this kernel at such a
+//! first piece and the unit vector `front` towards its old front there, in space), for a rib its `ribs` (per open
+//! chain a point `at` of it and a point `inside` of the piece the old rib kept, in space), and `after` (the error
+//! of the feature in the old regeneration and, for a plane, its frame). A face is then the face of this kernel at such a
 //! point, an edge the edge nearest to its point within [`locate::AT_REACH`] of the size of the part with as many faces
 //! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose
 //! faces the reference names). A name the file does not locate, an object that is not there or one that is not told
@@ -305,6 +307,7 @@ impl Builder {
             "extend" => self.extend(f),
             "projectCurve" => self.project_curve(f),
             "editCurve" => self.edit_curve(f),
+            "rib" => self.rib(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }

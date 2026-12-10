@@ -1,15 +1,16 @@
 // What the 3D view shows of the assembly the session holds: the occurrences it draws, each the meshes of its definition
-// at the pose the kernel gave it, with the emphasis of its component, and which component a placement of the view stands
-// for. The UI composes no pose: every pose drawn is one the kernel sent, but for the component that follows the pointer
-// on its way into the assembly, which is drawn where the kernel will place it.
-import type { NameId, OccurrenceView, Revived } from '@purrametric/protocol';
-import { type AssemblyDocument, rootComponent, samePath } from '@purrametric/store';
+// at the pose the kernel gave it, with the emphasis of its component (selected also where a selected mate relates it),
+// and which component a placement of the view stands for. The UI composes no pose: every pose drawn is one the kernel
+// sent, but for the component that follows the pointer on its way into the assembly, which is drawn where the kernel
+// will place it.
+import type { MateReferenceView, NameId, OccurrenceView, Revived } from '@purrametric/protocol';
+import { type AssemblyDocument, rootComponent, samePath, shownOccurrences } from '@purrametric/store';
 import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametric/viewer/api';
 
 /**
  * The occurrences the 3D view draws, in the order of its placements: those whose definition has meshes (a part or the
  * mirror image of one; an assembly is drawn by the occurrences inside it), neither suppressed nor hidden, other than the
- * one edited in context, which is the part's own view.
+ * one edited in context, which is the part's own view; at the poses of a drag or a preview while one lasts.
  *
  * # Preconditions
  * None.
@@ -19,13 +20,64 @@ import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametri
  */
 export function drawnOccurrences(assembly: AssemblyDocument): readonly Revived<OccurrenceView>[] {
   const edited = assembly.view.editing?.path ?? null;
-  return assembly.view.occurrences.filter(
+  return shownOccurrences(assembly).filter(
     (occurrence) =>
       assembly.meshes.has(occurrence.definition) &&
       !occurrence.suppressed &&
       !occurrence.hidden &&
       (edited === null || !samePath(occurrence.path, edited)),
   );
+}
+
+/** The component of the root a reference of a mate lies in; none for a base object of the root. */
+function referenceComponent(reference: Revived<MateReferenceView> | null): NameId | null {
+  if (reference === null) {
+    return null;
+  }
+  switch (reference.type) {
+    case 'assembly':
+      return null;
+    case 'base':
+      return reference.path[0] ?? null;
+    case 'on':
+      return reference.source.path[0] ?? null;
+  }
+}
+
+/**
+ * The components of the root a mate relates: those its references lie in, each once; a reference not chosen yet
+ * relates none.
+ *
+ * # Preconditions
+ * None.
+ */
+export function mateComponents(references: {
+  readonly a: Revived<MateReferenceView> | null;
+  readonly b: Revived<MateReferenceView> | null;
+}): readonly NameId[] {
+  const components: NameId[] = [];
+  for (const component of [referenceComponent(references.a), referenceComponent(references.b)]) {
+    if (component !== null && !components.includes(component)) {
+      components.push(component);
+    }
+  }
+  return components;
+}
+
+/**
+ * The members of the root the 3D view shows as selected: those selected, and those a selected mate relates.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(mates · selection).
+ */
+export function emphasizedMembers(assembly: AssemblyDocument, selection: readonly NameId[]): readonly NameId[] {
+  const related = assembly.view.mates
+    .filter((mate) => selection.includes(mate.name))
+    .flatMap((mate) => mateComponents(mate.spec));
+  return [...selection, ...related];
 }
 
 /** What the user points at and has chosen among the components of the assembly, by their names in the root. */

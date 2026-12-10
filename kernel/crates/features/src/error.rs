@@ -396,6 +396,12 @@ pub enum ParameterError {
     /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
     /// copies, whose tools stay separate, sorted.
     NoContact(Vec<Name>),
+    /// Rib: pieces of the slab border the chain, and the bodies close none of them off: on the side the rib grows to
+    /// they reach beyond the bodies. The entities of the chain, sorted.
+    RibOpen(Vec<Name>),
+    /// Rib: no piece of the slab outside the bodies borders the chain: the chain lies inside the bodies on the side the
+    /// rib grows to. The entities of the chain, sorted.
+    RibWithin(Vec<Name>),
     /// Extrude with `Remove`, Boolean with `Subtract`: no tool shares volume with a body of the scope or a target,
     /// e.g. because the direction points away from the part.
     NothingRemoved,
@@ -865,6 +871,14 @@ pub enum CheckError {
         /// The two edges on each other.
         edges: [Name; 2],
     },
+    /// Two loops of a face of the result cross, or one loop crosses itself: these two edges cross inside the face, so
+    /// that the face bounds no region.
+    LoopsCross {
+        /// The face.
+        face: Name,
+        /// The two edges that cross.
+        edges: [Name; 2],
+    },
 }
 
 /// What a feature that built says about its result: not wrong enough to fail, but the user should know. The feature
@@ -902,6 +916,12 @@ pub enum FeatureWarning {
         moves: Vec<usize>,
         /// The number of control points of the base now.
         count: usize,
+    },
+    /// Rib: a piece of the slab borders the chain but is not closed off by the bodies, e.g. beyond a wall the chain
+    /// runs through; it is left out beside the ribs the bodies close off.
+    RibPartlyOpen {
+        /// The entities of the chain, sorted.
+        entities: Vec<Name>,
     },
 }
 

@@ -204,15 +204,21 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 62779,
+        "NewtonSolves": 3745,
+        "NewtonSteps": 6398,
+        "Projections": 10332,
         "SurfaceEvaluations": 8928
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 60,
-        "LeafCopies": 7,
+        "CurveEvaluations": 1383,
+        "LeafCopies": 10,
+        "NewtonSolves": 95,
+        "NewtonSteps": 174,
+        "Projections": 250,
         "SurfaceEvaluations": 60
       }
     }
