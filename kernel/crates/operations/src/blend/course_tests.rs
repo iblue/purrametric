@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Frame, Law};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
 use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use super::*;
@@ -586,7 +586,8 @@ fn a_closed_edge_whose_vertex_a_rod_comes_out_at_gives_the_band_of_the_same_rim_
             .expect("united")
             .bodies[0];
         name_all(&mut world);
-        let on_rim = |p: Vec3| (p.z - DISC_THICKNESS).abs() < 1e-9 && (p.x.hypot(p.y) - DISC_RADIUS).abs() < 1e-9;
+        let on_rim =
+            |p: Vec3| (p.z - DISC_THICKNESS).abs() < 1e-9 && (Vec2::new(p.x, p.y).length() - DISC_RADIUS).abs() < 1e-9;
         let rim = world
             .body(body)
             .edges()
