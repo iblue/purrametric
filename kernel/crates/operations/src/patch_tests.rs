@@ -404,21 +404,28 @@ fn a_through_hole_closes_over_both_ends() {
 }
 
 #[test]
-fn a_blind_hole_closes_with_its_floor_and_not_without_it() {
+fn a_blind_hole_closes_with_its_floor_and_without_it() {
     // A block of 10 × 10 × 4 with a hole of radius 2 and depth 3 from the top.
     let mut world = World::new();
     let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
     let tool = column(&mut world, 2, 5.0, 5.0, 2.0, 1.0, 4.0);
     world.boolean(solid, &[tool], BoolOp::Subtract).expect("the hole");
     let wall = faces_on(&world, solid, |s| matches!(s, Surface::Cylinder(_)));
+    // The wall alone leaves a band between the rim at the top and the floor, whose planes do not meet: each closes its
+    // ring. The top covers the disc of the hole; the floor, which lies inside its ring on its plane, keeps no region
+    // and goes. The same block as with the floor deleted too.
+    let patched = world
+        .delete_and_patch_faces(&wall)
+        .expect("the top closes over the hole");
+    assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
+
+    let mut world = World::new();
+    let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
+    let tool = column(&mut world, 2, 5.0, 5.0, 2.0, 1.0, 4.0);
+    world.boolean(solid, &[tool], BoolOp::Subtract).expect("the hole");
+    let wall = faces_on(&world, solid, |s| matches!(s, Surface::Cylinder(_)));
     let floor = face_at(&world, solid, 2, 1.0);
-    // The wall alone leaves a band between the rim at the top and the floor, whose planes do not meet.
-    let before = world.clone();
-    assert_eq!(
-        world.delete_and_patch_faces(&wall),
-        Err(PatchError::DoesNotClose(wall[0]))
-    );
-    assert_unchanged(&world, &before);
     let patched = world
         .delete_and_patch_faces(&[wall[0], floor])
         .expect("the top closes over the hole");

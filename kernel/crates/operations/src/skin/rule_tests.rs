@@ -241,6 +241,7 @@ fn drafted_faces_tangent_along_a_ruling_stay_tangent_and_a_drafted_face_cuts_an_
 fn skin(world: &mut World, body: BodyId, image: impl Fn(FaceId) -> FaceImage) -> (BodyId, f64, [usize; 3]) {
     let made = solid_skin(world, body, image, |_| name(9))
         .expect("the skin keeps the topology")
+        .expect("something is left")
         .body;
     let of = world.body(made);
     assert_eq!(of.kind(), BodyKind::Solid);

@@ -30,7 +30,7 @@
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
 //! fails ([`SkinError`]); the topology changes only at steps, at vertices that split and where a face keeps no region
 //! on its offset: that face vanishes, and the faces around it close the gap ([`gap`]). No face appears but the step
-//! faces.
+//! faces. Of a solid nothing is left where every face vanishes or its image is turned inside out ([`solid_skin`]).
 //! Where it would have to, the plan finds it: an edge that turns around, two loops of a face that cross each other
 //! ([`loop_sides`]), and for the offset of a solid two faces apart whose offsets cut each other.
 //!
@@ -45,7 +45,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
+    AtDistance, BranchEnds, BranchGuess, Hints, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve,
@@ -60,7 +60,7 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec,
-    LoopSpec, VertexId, VertexRef, World,
+    LoopSpec, ShellId, VertexId, VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -100,9 +100,8 @@ pub enum SkinError {
     VertexSplits(VertexId),
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so
-    /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): the two circles
-    /// of a short cylinder whose ends move past each other, whose parallel ends do not meet; the plate of 3 hollowed by
-    /// 2 from both sides.
+    /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): a face of two
+    /// loops that are not rings.
     LoopsPass(FaceId),
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found, or a
     /// curve the edge has to run on along ends before its new vertex.
@@ -556,7 +555,8 @@ struct StepPlan {
 /// between its new vertices in the direction of its new curve.
 ///
 /// Invariant: a plan that exists can be built: every edge keeps a length, and every curve is defined over its
-/// range. Established by [`planned`].
+/// range. A plan without faces has no edges, vertices or steps either, and at least one gap. Established by
+/// [`planned`].
 pub(crate) struct Plan {
     faces: Vec<(FaceId, FacePlan)>,
     edges: Vec<(Image, EdgePlan)>,
@@ -569,6 +569,35 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// The plan in which every face vanishes, into `gaps`: nothing is left of the faces.
+    ///
+    /// # Preconditions
+    /// `gaps` holds a face.
+    fn nothing(gaps: Gaps) -> Plan {
+        assert!(
+            gaps.first_cause().is_some(),
+            "nothing is left of faces only where they vanish"
+        );
+        Plan {
+            faces: Vec::new(),
+            edges: Vec::new(),
+            vertices: Vec::new(),
+            ranges: Vec::new(),
+            steps: Vec::new(),
+            gaps,
+        }
+    }
+
+    /// Where every face of the plan vanishes, so that nothing is left of them, the failure that showed the first gap
+    /// (the gap of the lowest face ID); none where a face is left.
+    pub(crate) fn nothing_left(&self) -> Option<SkinError> {
+        if self.faces.is_empty() {
+            self.gaps.first_cause()
+        } else {
+            None
+        }
+    }
+
     /// The new curve of the edge `edge` of the faces of the plan, its range on it, and whether it runs against the
     /// old curve.
     ///
@@ -1112,33 +1141,7 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
 /// Per place of each edge a projection onto the other edge and one point at three distances; per face the feet of the
 /// places of the edge across from it.
 fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
-    // Per edge and place the place, its point and (u, v) of it on both faces: on its own edge, and on the other edge
-    // where it lies nearest to the point.
-    let places: [Vec<(f64, Vec3, [Vec2; 2])>; 2] = [0, 1].map(|k| {
-        let (own, other) = (lanes[k].edge(), lanes[1 - k].edge());
-        (0..=EDGE_PLACES)
-            .map(|place| {
-                let t = part_bound(own.t0(), own.t1(), EDGE_PLACES, place);
-                let point = own.curve().eval(t);
-                let near = other.curve().project(point, other.t0(), other.t1()).0;
-                let mut uv = [lanes[k].pcurve().eval(t), lanes[1 - k].pcurve().eval(near)];
-                if k == 1 {
-                    uv.swap(0, 1);
-                }
-                (t, point, uv)
-            })
-            .collect()
-    });
-    let room = places.iter().flatten().fold(0.0, |most, (_, _, uv)| {
-        lever(most, lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])))
-    });
-    // Each face reaches over itself and the vanished face, to the places of the edge across from it.
-    let reach = [0, 1].map(|k| {
-        let across = places[1 - k]
-            .iter()
-            .map(|&(_, point, uv)| (point, moving[k].carry.point(uv[k])));
-        reach_around(moving[k], across, room)
-    });
+    let DrawnReach { places, room, reach } = DrawnReach::of(lanes, moving);
     let found = [0, 1].map(|k| {
         let ring = lanes[k].edge();
         places[k]
@@ -1168,6 +1171,127 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
             .collect()
     });
     (found, room)
+}
+
+/// Where the faces across the two edges of a face of two edges that vanishes (a band between two rings, a lens:
+/// [`Gaps`]) are sought to meet.
+///
+/// Invariant: `places` holds per edge [`EDGE_PLACES`] + 1 places, both ends included; `room` is not negative.
+/// Established by [`DrawnReach::of`].
+struct DrawnReach {
+    /// Per edge and place its parameter, its point and (u, v) of it on the faces across both edges, in the order of
+    /// the lanes: on its own edge, and on the other edge where that lies nearest to the point.
+    places: [Vec<(f64, Vec3, [Vec2; 2])>; 2],
+    /// The longest distance by which the image of a face moves a place of either edge.
+    room: f64,
+    /// Per face across its reach around the vanished face ([`reach_around`]): its box with the feet of the places of
+    /// the edge across from it, widened by the room.
+    reach: [Box2; 2],
+}
+
+impl DrawnReach {
+    /// The places, the room and the reach of the faces across the edges of the lanes `lanes`, whose images are
+    /// `moving`.
+    ///
+    /// # Cost
+    /// Per place of each edge a projection onto the other edge; per face the feet of the places of the edge across.
+    fn of(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> DrawnReach {
+        let places: [Vec<(f64, Vec3, [Vec2; 2])>; 2] = [0, 1].map(|k| {
+            let (own, other) = (lanes[k].edge(), lanes[1 - k].edge());
+            (0..=EDGE_PLACES)
+                .map(|place| {
+                    let t = part_bound(own.t0(), own.t1(), EDGE_PLACES, place);
+                    let point = own.curve().eval(t);
+                    let near = other.curve().project(point, other.t0(), other.t1()).0;
+                    let mut uv = [lanes[k].pcurve().eval(t), lanes[1 - k].pcurve().eval(near)];
+                    if k == 1 {
+                        uv.swap(0, 1);
+                    }
+                    (t, point, uv)
+                })
+                .collect()
+        });
+        let room = places.iter().flatten().fold(0.0, |most, (_, _, uv)| {
+            lever(most, lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])))
+        });
+        // Each face reaches over itself and the vanished face, to the places of the edge across from it.
+        let reach = [0, 1].map(|k| {
+            let across = places[1 - k]
+                .iter()
+                .map(|&(_, point, uv)| (point, moving[k].carry.point(uv[k])));
+            reach_around(moving[k], across, room)
+        });
+        DrawnReach { places, room, reach }
+    }
+}
+
+/// Whether the images of the faces across the two rings of a band that vanishes, whose lanes on the rings are `lanes`
+/// and whose images are `moving`, meet where the band was: each grows over the gap on its image, beyond its ring on
+/// the side away from it, and they meet where both have grown. The offsets of their base surfaces over their reaches
+/// ([`DrawnReach`], [`face_plan`]) are intersected over those regions and the space both reach
+/// ([`GeometricAlgorithmsSurface::intersect`]), to the tolerance of the rings and the deviation of the offsets. True
+/// where the intersection has a point, or a branch with one of its places ([`EDGE_PLACES`] parts with both ends), that
+/// lies beyond both rings ([`beyond_ring`]), or a region where they lie on each other; false where it has nothing else
+/// or the two reach no common space. None where that is not known: an offset fails over its reach, the intersection
+/// fails, or it leaves a region undecided and finds nothing that meets.
+///
+/// # Cost
+/// That of [`DrawnReach::of`], the offset of each base surface over its reach, one intersection of two surfaces, and
+/// per point and place of a branch two projections onto the rings.
+fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<bool> {
+    let DrawnReach { reach, .. } = DrawnReach::of(lanes, moving);
+    let plan = |k: usize| {
+        let needed = Needed {
+            region: reach[k],
+            room: 0.0,
+        };
+        face_plan(lanes[k].face().id(), moving[k], &needed).ok()
+    };
+    let (a, b) = (plan(0)?, plan(1)?);
+    let Some(region) = search_region(&a, &b) else {
+        return Some(false);
+    };
+    let tol = floored_tolerance(larger_tolerance(
+        larger_tolerance(lanes[0].edge().tolerance(), lanes[1].edge().tolerance()),
+        larger_tolerance(a.deviation, b.deviation),
+    ));
+    let found = a.surface.intersect(&b.surface, &region, &Hints::default(), tol).ok()?;
+    // A place of the intersection where both faces have grown over the gap.
+    let beyond_both =
+        |uv_a: Vec2, uv_b: Vec2| beyond_ring(lanes[0], &a, uv_a, tol) && beyond_ring(lanes[1], &b, uv_b, tol);
+    let at_point = found.points.iter().any(|point| beyond_both(point.uv_a, point.uv_b));
+    let on_branch = found.branches.iter().any(|branch| {
+        (0..=EDGE_PLACES).any(|place| {
+            let t = part_bound(branch.t0, branch.t1, EDGE_PLACES, place);
+            beyond_both(branch.pcurve_a.eval(t), branch.pcurve_b.eval(t))
+        })
+    });
+    if at_point || on_branch || !found.regions.is_empty() {
+        return Some(true);
+    }
+    found.uncertain.is_empty().then_some(false)
+}
+
+/// Whether the place `uv` of the image `plan` of the face of `lane`, a ring, lies beyond the ring: on the side of it
+/// away from the face, where the face grows over a gap beyond the ring, or on the ring within `tol`. Told on the face
+/// itself at the place the image comes from (μ⁻¹ of the place of the base surface, `uv` less the shift of the offset),
+/// by the side of the ring there ([`side_of`]).
+///
+/// # Cost
+/// An evaluation of the surface of the face and a projection onto the curve of the ring.
+fn beyond_ring(lane: LaneRef<'_>, plan: &FacePlan, uv: Vec2, tol: f64) -> bool {
+    let face = lane.face();
+    let at = plan.carry.frame().local(uv - plan.shift);
+    let point = face.surface().eval(at.x, at.y);
+    let edge = lane.edge();
+    let ring = SideLane {
+        curve: edge.curve(),
+        pcurve: lane.pcurve(),
+        range: (edge.t0(), edge.t1()),
+        along: lane.direction() == Direction::Along,
+        tol: edge.tolerance(),
+    };
+    side_of(&[ring], face.surface(), facing_sign(face), point, tol) != Ordering::Greater
 }
 
 /// The reach of the face `face` around a gap: the image of its box in the parameter plane of its base surface, with
@@ -2569,17 +2693,20 @@ fn step_plan(
 ///
 /// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
 /// as gaps ([`gap`]); where an edge collapses in step 4, the faces of it that keep no region are, and once the plan is
-/// made, the faces whose loops have passed each other ([`loop_sides`]). The plan is then made again around the gaps,
-/// until it holds or fails. A plan that fails at the node of a gap, or at the edge a face of two edges draws its edges
-/// into, fails with what showed the gap.
+/// made, the faces whose loops have passed each other ([`loop_sides`]). A band between two rings whose faces across
+/// do not meet where it was ([`images_meet`]) is parted: each ring closes on its face ([`Gaps::parted`]). The plan
+/// is then made again around the gaps, until it holds or fails. A plan that fails at the node of a gap, or at the edge
+/// a face of two edges draws its edges into, fails with what showed the gap. Where every face vanishes, the plan holds
+/// no face ([`Plan::nothing_left`]).
 ///
 /// # Preconditions
 /// At least one face, each named once; as many images as faces, not all the identity.
 ///
 /// # Cost
 /// Per place of a sharp edge and per corner at a vertex one point problem, per face one offset of its surface, per
-/// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve; all of it
-/// once more per round in which a face is found to vanish.
+/// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve, per band
+/// between two rings one intersection of the images of its faces across; all of it once more per round in which a
+/// face is found to vanish or a band to part.
 pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
     Trace::span(Span::SkinPlan, Module::Operations, || {
         assert!(!faces.is_empty(), "a skin is the image of at least one face");
@@ -2609,13 +2736,16 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
                 .filter(|(face, _)| !gaps.holds_face(**face))
                 .map(|(&face, image)| (face, image.clone()))
                 .unzip();
-            let failed = gaps.first_cause();
             if kept.is_empty() {
-                return Err(failed.expect("a skin without faces left has gaps"));
+                return Ok(Plan::nothing(gaps));
             }
             match planned_around(world, &kept, &at, &gaps) {
                 Ok(plan) => return Ok(plan),
                 Err(Stop::Fails(error)) => return Err(error),
+                Err(Stop::Parted(band)) => {
+                    let why = gaps.why(band).expect("a band that parts is a gap");
+                    gaps = gaps.parted(world, &all, band).ok_or(why)?;
+                }
                 Err(Stop::Gone(gone, why)) => {
                     let mut grown = false;
                     for face in gone {
@@ -2672,12 +2802,21 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
             .with(world, &all, face, SkinError::Unclosed(face))
             .ok_or(Unpatched::NoGap(face))?;
     }
-    if faces.is_empty() {
-        return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
+    loop {
+        // A face whose ring closed on it may have vanished in turn.
+        let kept: Vec<FaceId> = faces.iter().copied().filter(|&face| !gaps.holds_face(face)).collect();
+        if kept.is_empty() {
+            return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
+        }
+        match planned_around(world, &kept, &vec![FaceImage::identity(); kept.len()], &gaps) {
+            Ok(plan) => return Ok(plan),
+            Err(Stop::Parted(band)) => {
+                let why = gaps.why(band).expect("a band that parts is a gap");
+                gaps = gaps.parted(world, &all, band).ok_or(Unpatched::Fails(why))?;
+            }
+            Err(Stop::Fails(error) | Stop::Gone(_, error)) => return Err(Unpatched::Fails(error)),
+        }
     }
-    planned_around(world, faces, &vec![FaceImage::identity(); faces.len()], &gaps).map_err(|stop| match stop {
-        Stop::Fails(error) | Stop::Gone(_, error) => Unpatched::Fails(error),
-    })
 }
 
 /// Why a plan around gaps stops ([`planned_around`]).
@@ -2687,6 +2826,9 @@ enum Stop {
     /// An edge collapses, or the loops of a face pass each other (the failure), and these faces keep no region: they
     /// are gaps of the next plan.
     Gone(Vec<FaceId>, SkinError),
+    /// The faces across the rings of this band, a gap, do not meet where it was ([`images_meet`]): its rings
+    /// close on them in the next plan ([`Gaps::parted`]).
+    Parted(FaceId),
 }
 
 /// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
@@ -2702,7 +2844,8 @@ enum Stop {
 /// gap is no disk, the failure that showed the gap; where the loops of a face cross, [`SkinError::LoopsPass`].
 /// [`Stop::Gone`] where an edge collapses and a face of it keeps no region, or the loops of a face have passed each
 /// other: those faces are gaps of the next plan, before a face whose loops cross fails, since every face is judged
-/// again on it.
+/// again on it. [`Stop::Parted`] where the faces across the rings of a band do not meet where it was
+/// ([`images_meet`]); where that is not known, [`Stop::Fails`] with what showed the band.
 fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -2715,6 +2858,10 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             let mut bounded = false;
             let mut kept = false;
             for lane in world.face(face).lanes() {
+                // A ring that closes on the face bounds it no more: the face covers the side beyond it.
+                if gaps.closes(lane.edge().id()) {
+                    continue;
+                }
                 bounded = true;
                 if gaps.holds_edge(lane.edge().id()) {
                     continue;
@@ -2755,6 +2902,19 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             .zip(images)
             .map(|(&face, image)| Moving::of(world.face(face), image))
             .collect();
+        // The faces across the rings of a band meet where it was, or each ring closes on its face.
+        for &id in &edge_ids {
+            let Some(band) = gaps.band_of(world, id) else {
+                continue;
+            };
+            let lanes = lanes_around(world, world.edge(id), &index, gaps);
+            let (a, b) = (index[&lanes[0].face().id()], index[&lanes[1].face().id()]);
+            match images_meet([lanes[0], lanes[1]], [&moving[a], &moving[b]]) {
+                Some(true) => {}
+                Some(false) => return Err(Stop::Parted(band)),
+                None => return Err(Stop::Fails(gaps.why(band).expect("a band is a gap"))),
+            }
+        }
         // The faces across a face of two edges that vanishes meet along the branch of the intersection of their
         // images: a sharp edge.
         let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
@@ -3251,7 +3411,12 @@ pub(crate) fn offset_faces(
 ) -> Result<Vec<Skin>, SkinError> {
     let mut plans = Vec::new();
     for piece in connected(world, faces) {
-        plans.push(planned(world, &piece, &vec![FaceImage::offset(distance); piece.len()])?);
+        let plan = planned(world, &piece, &vec![FaceImage::offset(distance); piece.len()])?;
+        // A sheet of no face is none: where every face vanishes, the first gap is the failure.
+        if let Some(why) = plan.nothing_left() {
+            return Err(why);
+        }
+        plans.push(plan);
     }
     Ok(plans
         .iter()
@@ -3278,26 +3443,38 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 }
 
 /// The skin of all faces of the solid `body`, each under its own image (`image`), as a new solid: the plan
-/// ([`planned`]) built ([`built`]) and checked for faces apart that cut each other, of which at least one changed
-/// ([`changed_faces`]). The first step of [`crate::OperationsWorld::offset_solid`], which holds where the raw image
-/// keeps the topology of the solid.
+/// ([`planned`]) built ([`built`]), checked for faces apart that cut each other, of which at least one changed
+/// ([`changed_faces`]), and for shells turned inside out ([`turned_shells`]). The first step of
+/// [`crate::OperationsWorld::offset_solid`], which holds where the raw image keeps the topology of the solid.
+///
+/// A shell of the image winds around the region it encloses the way its normals point. Where the image of the outer
+/// shell points into its region, against the outer shell, the raw image is turned inside out and winds around nothing
+/// at least once: nothing is left of the solid. A cavity points into itself in the solid given and in its image alike.
 ///
 /// # Preconditions
 /// `body` is a solid; not every image is the identity.
 ///
+/// # Returns
+/// The skin; none where nothing is left of the solid: every face vanishes ([`Plan::nothing_left`]), or the image of
+/// its outer shell is turned inside out.
+///
 /// # Errors
 /// Those of [`planned`]; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut
-/// each other. The world is unchanged then.
+/// each other; the failure that showed the first gap of the plan where the image of a cavity is turned inside out, or
+/// the faces of one shell fall apart into several shells: the skin builds one solid with the shells of the solid
+/// given. The world is unchanged then.
 ///
 /// # Cost
-/// That of the plan for all faces of the solid, and the check of the changed faces of the new solid against every
-/// face of it ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]).
+/// That of the plan for all faces of the solid, the check of the changed faces of the new solid against every face of
+/// it ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and, only where a face vanishes, per shell of
+/// the solid and of its image the orientation of the shell ([`FaceAlgorithmsShellRef::points_outward`]): a shell
+/// turns only through a face that keeps no region.
 pub(crate) fn solid_skin(
     world: &mut World,
     body: BodyId,
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
-) -> Result<Skin, SkinError> {
+) -> Result<Option<Skin>, SkinError> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
         "the image of a solid is taken of a solid"
@@ -3305,6 +3482,9 @@ pub(crate) fn solid_skin(
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let images: Vec<FaceImage> = faces.iter().map(|&face| image(face)).collect();
     let plan = planned(world, &faces, &images)?;
+    if plan.nothing_left().is_some() {
+        return Ok(None);
+    }
     let changed = changed_faces(world, &plan);
     let skin = built(world, &plan, BodyKind::Solid, name);
     // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
@@ -3334,7 +3514,101 @@ pub(crate) fn solid_skin(
         world.remove_body(skin.body);
         return Err(error);
     }
-    Ok(skin)
+    // A shell turns or falls apart only through a face that keeps no region: without a gap every face lies on its
+    // image facing the side it faced, joined to its neighbours as before, and the shells are those of the solid.
+    let shells = match plan.gaps.first_cause() {
+        Some(_) => turned_shells(world, body, &skin),
+        None => Shells::Kept,
+    };
+    match shells {
+        Shells::Kept => Ok(Some(skin)),
+        Shells::Nothing => {
+            world.remove_body(skin.body);
+            Ok(None)
+        }
+        Shells::Unbuilt => {
+            world.remove_body(skin.body);
+            Err(plan
+                .gaps
+                .first_cause()
+                .expect("the shells are asked only where a face vanishes"))
+        }
+    }
+}
+
+/// How the shells of the image of a solid lie against the shells of the solid ([`turned_shells`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shells {
+    /// Every shell of the solid has at most one image shell, oriented as it is: the image is a solid.
+    Kept,
+    /// The image of the outer shell is turned inside out or gone: nothing is left of the solid.
+    Nothing,
+    /// The image of a cavity is turned inside out, or the faces of a shell fall apart into several shells: the image
+    /// is no solid with the shells of the solid, and the skin does not build it.
+    Unbuilt,
+}
+
+/// How the shells of the image `skin` of the solid `body` lie against those of `body` ([`Shells`]). Each image shell
+/// comes from the shell of the face (or of the faces of the step edge) its first face is the image of, and is turned
+/// inside out where its normals point the other way than those of that shell
+/// ([`FaceAlgorithmsShellRef::points_outward`]). The outer shell of `body` is the one whose normals point out of its
+/// region; a cavity's point into it. By the winding numbers, which add:
+///
+/// | The image of the outer shell | The images of the cavities | The image |
+/// |---|---|---|
+/// | none, or one turned inside out | any | [`Shells::Nothing`]: it winds around no point at least once |
+/// | one, as it was | each none or one, as it was | [`Shells::Kept`] |
+/// | one, as it was | one turned inside out, or several of one cavity | [`Shells::Unbuilt`] |
+/// | several | any | [`Shells::Unbuilt`] |
+///
+/// # Preconditions
+/// `skin` is the skin of `body`, built in the world as it is.
+///
+/// # Cost
+/// The orientation of every shell of `body` and of the image, each usually one segment against the faces of its
+/// shell; O(faces) to map the image shells to their sources.
+fn turned_shells(world: &World, body: BodyId, skin: &Skin) -> Shells {
+    let outward: BTreeMap<ShellId, bool> = world
+        .body(body)
+        .shells()
+        .map(|shell| (shell.id(), shell.points_outward(None)))
+        .collect();
+    // Per shell of the solid whether each of its image shells is turned inside out.
+    let mut images: BTreeMap<ShellId, Vec<bool>> = BTreeMap::new();
+    for shell in world.body(skin.body).shells() {
+        let first = shell.faces().next().expect("a shell of a built skin has faces");
+        let source = match skin
+            .source(first.id())
+            .expect("every face of the image of a solid is the image of a face or a step face")
+        {
+            SkinFace::Image(face) => world.face(face).shell().id(),
+            SkinFace::Step(edge) => world
+                .edge(edge)
+                .faces()
+                .next()
+                .expect("a step edge lies between two faces")
+                .shell()
+                .id(),
+        };
+        images
+            .entry(source)
+            .or_default()
+            .push(outward[&source] != shell.points_outward(None));
+    }
+    let outer: &[bool] = outward
+        .iter()
+        .find(|&(_, &out)| out)
+        .and_then(|(shell, _)| images.get(shell))
+        .map_or(&[], Vec::as_slice);
+    let cavities_kept = outward
+        .iter()
+        .filter(|&(_, &out)| !out)
+        .all(|(shell, _)| matches!(images.get(shell).map(Vec::as_slice), None | Some([false])));
+    match (outer, cavities_kept) {
+        ([] | [true], _) => Shells::Nothing,
+        ([false], true) => Shells::Kept,
+        ([false], false) | ([_, _, ..], _) => Shells::Unbuilt,
+    }
 }
 
 /// The faces of the plan whose image differs from the face as a point set: those whose image is not the identity, and
@@ -3518,6 +3792,8 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                     }
                     LoopSpec { lanes }
                 })
+                // A loop of a ring that closes on the face is gone: the face covers the side beyond it.
+                .filter(|spec| !spec.lanes.is_empty())
                 .collect();
             let new = world.add_face(
                 shell,
@@ -3734,5 +4010,121 @@ mod tests {
             (wide.max.x - 101.0).abs() < 1e-4 && (wide.min.x + 1.0).abs() < 1e-4,
             "{wide:?}"
         );
+    }
+
+    /// The lanes of the faces across the two rings of the band `band`, each on its ring, the ring of the lower ID
+    /// first.
+    fn across_band(world: &World, band: FaceId) -> [LaneRef<'_>; 2] {
+        let mut edges: Vec<EdgeRef<'_>> = world.face(band).lanes().map(|lane| lane.edge()).collect();
+        edges.sort_by_key(|edge| edge.id());
+        let rings: [EdgeRef<'_>; 2] = edges.try_into().expect("a band between two rings has two edges");
+        rings.map(|edge| {
+            edge.lanes()
+                .find(|lane| lane.face().id() != band)
+                .expect("a ring of a band has a face across it")
+        })
+    }
+
+    /// The image of a face across a band: the top (a plane) offset by `top`, the wall at rest.
+    fn top_moved(face: FaceRef<'_>, top: f64) -> FaceImage {
+        match face.surface() {
+            Surface::Plane(_) => FaceImage::offset(top),
+            _ => FaceImage::identity(),
+        }
+    }
+
+    #[test]
+    fn the_faces_across_a_band_meet_only_where_both_grew_over_it() {
+        // The chamfer 1 × 1 on the rim of the hole of radius 5 in the block 40 × 40 × 20, the top raised by 3: the top
+        // at z = 23 and the wall of the hole meet in the circle of radius 5 there, inside the ring of the top (radius
+        // 6) and above the ring of the wall (z = 19): both grew over the chamfer. Lowered by 3 instead, the top meets
+        // the wall at z = 17, below the ring of the wall, on the wall itself: no meeting over the band.
+        let mut world = World::new();
+        let (_, band) = crate::blend_tests::chamfered_hole(&mut world, 1.0);
+        let lanes = across_band(&world, band);
+        for (top, meet) in [(3.0, Some(true)), (-3.0, Some(false))] {
+            let moving = lanes.map(|lane| Moving::of(lane.face(), &top_moved(lane.face(), top)));
+            assert_eq!(images_meet(lanes, [&moving[0], &moving[1]]), meet, "{top}");
+        }
+        // The column of radius 5 and height 10 moved inwards by 6 everywhere: the start and the end across its side
+        // are parallel and do not meet at all.
+        let mut world = World::new();
+        let body = crate::boolean_tests::column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let side = world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .expect("the side")
+            .id();
+        let lanes = across_band(&world, side);
+        let moving = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(-6.0)));
+        assert_eq!(images_meet(lanes, [&moving[0], &moving[1]]), Some(false));
+    }
+
+    #[test]
+    fn the_shells_of_a_skin_without_gaps_are_those_of_the_solid() {
+        // The special case of the check of the shells: a skin without a gap keeps them. Against the check itself on
+        // the cube of 20 with a cubic cavity, moved inwards by 1 (two shells) and outwards by 1.
+        for distance in [-1.0, 1.0] {
+            let mut world = World::new();
+            let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+            let tool =
+                crate::boolean_tests::block(&mut world, 2, Vec3::new(8.0, 8.0, 8.0), Vec3::new(12.0, 12.0, 12.0));
+            let hollow = crate::boolean::boolean(&mut world, body, &[tool], crate::BoolOp::Subtract)
+                .expect("a cavity")
+                .bodies[0];
+            let faces: Vec<FaceId> = world.body(hollow).faces().map(|f| f.id()).collect();
+            let plan = planned(&world, &faces, &vec![FaceImage::offset(distance); faces.len()]).expect("a plan");
+            assert_eq!(plan.gaps.first_cause(), None, "no gap");
+            let skin = built(&mut world, &plan, BodyKind::Solid, |_| {
+                Name::numbered(None, pm_naming::Token::Body, 9)
+            });
+            assert_eq!(world.body(skin.body).shells().count(), 2);
+            assert_eq!(turned_shells(&world, hollow, &skin), Shells::Kept, "{distance}");
+        }
+    }
+
+    #[test]
+    fn a_place_lies_beyond_a_ring_on_the_side_away_from_its_face_or_on_it() {
+        // The top of the chamfered hole lies outside its ring of radius 6 about (20, 20) at z = 20, raised by 3: a
+        // place of its image inside the ring is beyond it, one outside is not, one on it is. The wall lies below its
+        // ring at z = 19: above it is beyond.
+        let mut world = World::new();
+        let (_, band) = crate::blend_tests::chamfered_hole(&mut world, 1.0);
+        let lanes = across_band(&world, band);
+        for lane in lanes {
+            let face = lane.face();
+            let moving = Moving::of(face, &top_moved(face, 3.0));
+            let plan = face_plan(
+                face.id(),
+                &moving,
+                &Needed {
+                    region: moving.own,
+                    room: 3.0,
+                },
+            )
+            .expect("an offset over the face");
+            // The place of the image over the point `p` of the surface of the face, which may lie beside the face.
+            let around = face.uv_box();
+            let room = Vec2::new(5.0, 5.0);
+            let at = |p: Vec3| {
+                face.surface()
+                    .project(p, Box2::new(around.min - room, around.max + room))
+                    .0
+                    + plan.shift
+            };
+            let beyond = |p: Vec3| beyond_ring(lane, &plan, at(p), LINEAR_RESOLUTION);
+            match face.surface() {
+                Surface::Plane(_) => {
+                    assert!(beyond(Vec3::new(25.0, 20.0, 20.0)), "inside the ring");
+                    assert!(beyond(Vec3::new(26.0, 20.0, 20.0)), "on the ring");
+                    assert!(!beyond(Vec3::new(30.0, 20.0, 20.0)), "outside the ring, on the top");
+                }
+                _ => {
+                    assert!(!beyond(Vec3::new(25.0, 20.0, 10.0)), "on the wall");
+                    assert!(beyond(Vec3::new(25.0, 20.0, 19.5)), "above the ring of the wall");
+                }
+            }
+        }
     }
 }

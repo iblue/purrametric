@@ -16,36 +16,48 @@
 //!   Two shapes have two edges: a **band between two rings** (a face of two loops, each one edge without vertices),
 //!   and a **lens** (a face of one loop of two edges that share their two vertices, the cap of a column where it
 //!   enters a ball beside its end). The vertices of a lens stay: they are vertices of the edge that stays.
+//! - **A ring that closes**: a ring of a face whose loops are each one ring, where the face across it meets no other
+//!   face across the gap (one ring, the same face across both rings, or a band whose faces across turn out not to meet
+//!   where it was, [`Gaps::parted`]), goes with the gap: the loop of that ring is gone from the face across it,
+//!   which covers the side of the ring away from it ([`Gaps::closing`]). Where that side is no disc of its surface
+//!   ([`OrientedFaceRef::disc_loops`]) and the face has no loop left (a plane inside its ring), that face keeps no
+//!   region and vanishes in turn; with a loop left (the side of a column beyond a ring) it is bounded on one side
+//!   only, and the gap is not closed.
+//! - **A face without loops** (a whole sphere turned inside out), or one whose every loop has closed, vanishes and draws
+//!   nothing together.
 //!
 //! The plan of the skin is made on that topology. Around the gaps, the new edge a lane of the faces of the skin lies on
-//! is that of its edge, or of the edge its edge is drawn into ([`Gaps::kept_of`]).
+//! is that of its edge, or of the edge its edge is drawn into ([`Gaps::kept_of`]); a lane of a ring that closes is no
+//! lane of its loop.
 //!
 //! | A face keeps no region | Told by |
 //! |---|---|
 //! | its surface is turned inside out everywhere by its distance (a round of a radius below the thickness) | the surface alone, before any point ([`GeometricAlgorithmsSurface::inverted_by`]) |
 //! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no corner of its new loop lies on its side of all its other edges ([`keeps_no_region`]) |
 //! | its loops have passed each other everywhere | once the plan is made: no point of a loop lies on the side of another it lay on before (`loop_sides` of the skin) |
+//! | a ring of it closed, the side of the ring away from it is no disc of its surface, and it has no loop left | the topology of its surface beside the ring ([`Gaps::closing`]) |
 //!
 //! | The gap | Faces around it | The new geometry |
 //! |---|---|---|
 //! | a face with three neighbours | 3 | the point the three meet in |
 //! | a strip between two faces with two ends | 4 | the two faces become neighbours: a point at each end and the edge between them |
 //! | a face with k neighbours, or several faces that are a disk together | k | the split of a vertex with k faces |
-//! | a band between two rings | 2 | the edge between the two faces across the rings |
+//! | a band between two rings whose faces across meet where it was | 2 | the edge between the two faces across the rings |
 //! | a lens: one loop of two edges that share their two vertices | 2 | the edge between the two faces across its edges, between its two vertices |
+//! | a face of one ring, of two rings with one face across, or a band whose faces across do not meet | 1 per ring | none: each ring closes on its face |
+//! | a face without loops left | 0 | none |
 //! | the faces around it do not meet so | | the failure that showed the gap |
 //!
 //! Not covered, and failing with what showed the gap: a face of more than two loops, or of two loops that are not one
-//! ring edge each; a face of two edges with the same face across both; a band whose faces across do not meet, which
-//! would close each ring on its own face (the wall of a through hole moved past its axis); a gap at the boundary of the
-//! faces of the skin or at a step; a gap that is no disk (a face around it loses every edge, or an edge outside it
-//! joins two of its vertices).
+//! ring edge each; a gap at the boundary of the faces of the skin or at a step; a gap that is no disk (a face around it
+//! loses every edge, or an edge outside it joins two of its vertices).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, LoopRef, VertexId, VertexRef, World};
 
 use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, lane_end, lanes_in, new_direction};
@@ -62,13 +74,16 @@ const JUDGED_EDGES_MIN: usize = 3;
 /// The gaps of a skin: the faces that vanish, the edges that go with them, the vertices they draw together and the
 /// edges they draw into one.
 ///
-/// Invariant: every face of `faces` is a disk or a face of two edges (a band or a lens). `edges` are the edges of the
-/// loops of the disks, each with two vertices and its other face among the faces of the skin; `node` maps every vertex
-/// of those edges to the vertex of the lowest ID among those it is drawn together with, itself among them. `pairs`
-/// holds per face of two edges its two edges, each with its other face one of the skin and no gap, the two faces
-/// different, and either both without vertices (a band) or both between the same two different vertices (a lens): by
-/// the edge of the lower ID the one of the higher ID and the face; no such edge is an edge of a disk. Established by
-/// [`Gaps::with`].
+/// Invariant: every face of `faces` is a disk, a face of two edges (a band or a lens), or a face whose loops left are
+/// none once its rings have closed. `edges` are the edges of the loops of the disks, each with two vertices and its
+/// other face among the faces of the skin; `node` maps every vertex of those edges to the vertex of the lowest ID among
+/// those it is drawn together with, itself among them. `pairs` holds per face of two edges its two edges, each with its
+/// other face one of the skin and no gap, the two faces different, and either both without vertices (a band) or both
+/// between the same two different vertices (a lens): by the edge of the lower ID the one of the higher ID and the face;
+/// no such edge is an edge of a disk. `closed` are rings (edges without vertices) of faces of `faces`, each between
+/// such a face and one face of the skin, which is either a gap as well or covers the side of the ring away from it,
+/// a disc of its surface; no such edge is one of `edges` or of `pairs`. Established by [`Gaps::with`] and
+/// [`Gaps::parted`].
 #[derive(Clone, Debug, Default)]
 pub(super) struct Gaps {
     /// Per face that vanishes, the failure that showed it.
@@ -76,6 +91,7 @@ pub(super) struct Gaps {
     edges: BTreeSet<EdgeId>,
     node: BTreeMap<VertexId, VertexId>,
     pairs: BTreeMap<EdgeId, (EdgeId, FaceId)>,
+    closed: BTreeSet<EdgeId>,
 }
 
 impl Gaps {
@@ -84,10 +100,33 @@ impl Gaps {
         self.faces.contains_key(&face)
     }
 
-    /// Whether `edge` goes with a face that vanishes: an edge of a disk. The edges of a face of two edges do not go;
+    /// Whether `edge` goes with a face that vanishes, so that its lanes are no lanes of the loops of the faces of the
+    /// skin: an edge of a disk, or a ring that closes ([`Gaps::closes`]). The edges of a face of two edges do not go;
     /// they are drawn into one ([`Gaps::kept_of`]).
     pub(super) fn holds_edge(&self, edge: EdgeId) -> bool {
-        self.edges.contains(&edge)
+        self.edges.contains(&edge) || self.closed.contains(&edge)
+    }
+
+    /// Whether `edge` is a ring that closes on the face across it: the loop of the ring is gone from that face
+    /// ([`Gaps::closing`]).
+    pub(super) fn closes(&self, edge: EdgeId) -> bool {
+        self.closed.contains(&edge)
+    }
+
+    /// The band between two rings whose rings are drawn into `edge`, the ring of the lower ID; none for any other edge,
+    /// also for the edge a lens draws its edges into.
+    ///
+    /// # Cost
+    /// O(log faces of two edges).
+    pub(super) fn band_of(&self, world: &World, edge: EdgeId) -> Option<FaceId> {
+        let &(_, face) = self.pairs.get(&edge)?;
+        let ring = world.edge(edge);
+        (ring.start().is_none() && ring.end().is_none()).then_some(face)
+    }
+
+    /// The failure that showed `face` to vanish; none for a face that does not.
+    pub(super) fn why(&self, face: FaceId) -> Option<SkinError> {
+        self.faces.get(&face).copied()
     }
 
     /// The edge whose image `edge` gets: for the edge of the higher ID of a face of two edges that vanishes, the other
@@ -136,14 +175,26 @@ impl Gaps {
         Node { vertices }
     }
 
-    /// The gaps with `face` added, which `why` showed to keep no region: as a face of two edges where it has two loops
-    /// of one ring each (a band) or one loop of two edges between the same two vertices (a lens) ([`Gaps::with_pair`]),
-    /// as a disk where it has one loop otherwise. None where the rule does not cover it: it vanishes already, has more
-    /// than two loops, or as a disk an edge of it has no two vertices or no second face among the faces of the skin
-    /// (`index` by their IDs), the boundary of the skin.
+    /// The gaps with `face` added, which `why` showed to keep no region, by its loops that are left once the rings of
+    /// it that close are gone ([`Gaps::closes`]):
+    ///
+    /// | Its loops left | The gap |
+    /// |---|---|
+    /// | none (a face without loops, or every loop closed) | the face alone, which draws nothing together |
+    /// | one or two, each one ring, with two different faces across two rings | a band, a face of two edges ([`Gaps::with_pair`]) |
+    /// | one or two, each one ring, otherwise (one ring, or one face across both) | each ring closes on the face across it ([`Gaps::closing`]) |
+    /// | one loop of two edges between the same two vertices | a lens, a face of two edges ([`Gaps::with_pair`]) |
+    /// | one loop otherwise | a disk |
+    ///
+    /// None where the rule does not cover it: it vanishes already, has more than two loops left or two that are not
+    /// rings, a ring has no face across it among the faces of the skin (`index` by their IDs) or the face across is
+    /// the face itself or a gap, a ring that closes leaves the gap open ([`Gaps::closing`]), or as a disk an edge of it
+    /// has no two vertices or no second face among the faces of the skin, the boundary of the skin.
     ///
     /// # Cost
-    /// O(lanes of the face + vertices of the gaps + faces of two edges).
+    /// O(lanes of the face + vertices of the gaps + faces of two edges); per ring that closes the topology of the
+    /// surface of the face across it beside its loops ([`OrientedFaceRef::disc_loops`]), and that of the faces that
+    /// vanish in turn.
     pub(super) fn with(
         &self,
         world: &World,
@@ -154,22 +205,20 @@ impl Gaps {
         if self.holds_face(face) {
             return None;
         }
-        let mut loops = world.face(face).loops();
-        let only = match (loops.next(), loops.next(), loops.next()) {
-            (Some(only), None, _) => only,
-            (Some(first), Some(second), None) => {
-                /// The one lane of a loop of one ring edge.
-                fn ring(lane_loop: LoopRef<'_>) -> Option<LaneRef<'_>> {
-                    let mut lanes = lane_loop.lanes();
-                    match (lanes.next(), lanes.next()) {
-                        (Some(lane), None) if lane.edge().start().is_none() && lane.edge().end().is_none() => {
-                            Some(lane)
-                        }
-                        _ => None,
-                    }
-                }
-                return self.with_pair(index, face, [ring(first)?, ring(second)?], why);
+        let loops: Vec<LoopRef<'_>> = world
+            .face(face)
+            .loops()
+            .filter(|l| !l.lanes().all(|lane| self.closes(lane.edge().id())))
+            .collect();
+        let rings: Option<Vec<LaneRef<'_>>> = loops.iter().map(|&l| ring_of(l)).collect();
+        let only = match (loops.as_slice(), rings) {
+            ([], _) => {
+                let mut gaps = self.clone();
+                gaps.faces.insert(face, why);
+                return Some(gaps);
             }
+            ([_] | [_, _], Some(rings)) => return self.with_rings(world, index, face, &rings, why),
+            ([only], None) => *only,
             _ => return None,
         };
         let lanes: Vec<LaneRef<'_>> = only.lanes().collect();
@@ -203,6 +252,106 @@ impl Gaps {
             gaps.node.insert(vertex, name);
         }
         Some(gaps)
+    }
+
+    /// The gaps with `face`, whose loops left are each one ring (the lanes `rings`, one or two), added, which `why`
+    /// showed to keep no region: a band ([`Gaps::with_pair`]) where two rings have two different faces across them,
+    /// else each ring closes on the face across it ([`Gaps::closing`]). None where a ring has no face across it among
+    /// the faces of the skin (`index` by their IDs), the face across is `face` itself or a gap, or a ring that closes
+    /// leaves the gap open.
+    ///
+    /// # Preconditions
+    /// `rings` are the lanes of `face` on the loops it has left, each the one lane of a loop on an edge without
+    /// vertices.
+    ///
+    /// # Cost
+    /// That of [`Gaps::with_pair`] or of [`Gaps::closing`] per ring.
+    fn with_rings(
+        &self,
+        world: &World,
+        index: &BTreeMap<FaceId, usize>,
+        face: FaceId,
+        rings: &[LaneRef<'_>],
+        why: SkinError,
+    ) -> Option<Gaps> {
+        let across = |lane: LaneRef<'_>| match lanes_in(lane.edge(), index)[..] {
+            [first, second] => Some(if first.id() == lane.id() { second } else { first }.face().id()),
+            _ => None,
+        };
+        let beyond: Vec<FaceId> = rings.iter().map(|&lane| across(lane)).collect::<Option<_>>()?;
+        if beyond.iter().any(|&other| other == face || self.holds_face(other)) {
+            return None;
+        }
+        if let ([first, second], [a, b]) = (rings, beyond.as_slice())
+            && a != b
+        {
+            return self.with_pair(index, face, [*first, *second], why);
+        }
+        let mut gaps = self.clone();
+        gaps.faces.insert(face, why);
+        rings
+            .iter()
+            .try_fold(gaps, |gaps, lane| gaps.closing(world, index, lane.edge().id(), why))
+    }
+
+    /// The gaps with the ring `ring` closed: it goes with the gap of its face, and its loop is gone from the face
+    /// across it, which covers the side of the ring away from it.
+    ///
+    /// | The side of the ring away from the face across | The face across |
+    /// |---|---|
+    /// | a disc of its surface ([`OrientedFaceRef::disc_loops`]: the top of a block over a hole, the rest of a sphere beyond a patch of it) | keeps a region: it covers the disc |
+    /// | no disc (a plane or the mantle of a cylinder, which run on without end), and the face has no loop left: it lay inside the ring | keeps no region: it vanishes in turn ([`Gaps::with`]), shown by `why` as well, and draws nothing together |
+    /// | no disc, and the face has a loop left (the side of a column beyond its ring at a ball) | is bounded on one side only: no face, and the gap is not closed |
+    ///
+    /// None where the ring has no two lanes in the faces of the skin (`index` by their IDs), or the gap is not closed.
+    ///
+    /// # Preconditions
+    /// `ring` has no vertices, and one of its two faces is a gap of `self`.
+    ///
+    /// # Cost
+    /// The topology of the surface of the face across beside its loops.
+    fn closing(&self, world: &World, index: &BTreeMap<FaceId, usize>, ring: EdgeId, why: SkinError) -> Option<Gaps> {
+        let lanes = lanes_in(world.edge(ring), index);
+        if lanes.len() != 2 {
+            return None;
+        }
+        let mut gaps = self.clone();
+        gaps.closed.insert(ring);
+        for lane in lanes {
+            let face = lane.face();
+            if gaps.holds_face(face.id()) {
+                continue;
+            }
+            let at = face
+                .loops()
+                .position(|l| l.id() == lane.r#loop().id())
+                .expect("a lane lies on a loop of its face");
+            if face.disc_loops().contains(&at) {
+                continue;
+            }
+            let bounded = face
+                .loops()
+                .any(|l| !l.lanes().all(|other| gaps.closes(other.edge().id())));
+            if bounded {
+                return None;
+            }
+            gaps = gaps.with(world, index, face.id(), why)?;
+        }
+        Some(gaps)
+    }
+
+    /// The gaps with the band `band` parted: its faces across do not meet where it was, so its two rings are no
+    /// longer drawn into one, and each closes on the face across it instead ([`Gaps::closing`]), shown by what showed
+    /// the band. None where `band` is no band of `self`, or a ring that closes leaves the gap open.
+    ///
+    /// # Cost
+    /// O(faces of two edges), and that of [`Gaps::closing`] per ring.
+    pub(super) fn parted(&self, world: &World, index: &BTreeMap<FaceId, usize>, band: FaceId) -> Option<Gaps> {
+        let (&kept, &(drawn, _)) = self.pairs.iter().find(|(_, (_, face))| *face == band)?;
+        let why = self.why(band)?;
+        let mut gaps = self.clone();
+        gaps.pairs.remove(&kept);
+        gaps.closing(world, index, kept, why)?.closing(world, index, drawn, why)
     }
 
     /// The gaps with `face`, a face of the two edges of `lanes` (a band between two rings, or a lens), added, which
@@ -265,6 +414,15 @@ impl Gaps {
     /// The failure of the first gap, for a plan that fails at no node: none without a gap.
     pub(super) fn first_cause(&self) -> Option<SkinError> {
         self.faces.values().next().copied()
+    }
+}
+
+/// The one lane of `lane_loop` where the loop is one ring: one lane on an edge without vertices; none otherwise.
+fn ring_of(lane_loop: LoopRef<'_>) -> Option<LaneRef<'_>> {
+    let mut lanes = lane_loop.lanes();
+    match (lanes.next(), lanes.next()) {
+        (Some(lane), None) if lane.edge().start().is_none() && lane.edge().end().is_none() => Some(lane),
+        _ => None,
     }
 }
 
@@ -418,9 +576,13 @@ mod tests {
     use pm_numerics::Vec3;
     use pm_topology::{EdgeRef, World};
 
+    use pm_geometry::Surface;
+
     use super::*;
+    use crate::BoolOp;
     use crate::blend_tests::chamfered_hole;
-    use crate::boolean_tests::block;
+    use crate::boolean_tests::{ball, block, column};
+    use crate::prelude::*;
 
     /// The cube of edge 10 with all its faces as the faces of a skin, and its face whose lanes all run along z = 10.
     fn cube() -> (World, BTreeMap<FaceId, usize>, FaceId) {
@@ -591,6 +753,154 @@ mod tests {
             none.with(&world, &index, top.id(), why).is_none(),
             "a loop of four edges is no ring"
         );
+    }
+
+    /// All faces of `body` as the faces of a skin, by their IDs.
+    fn index_of(world: &World, body: pm_topology::BodyId) -> BTreeMap<FaceId, usize> {
+        world.body(body).faces().enumerate().map(|(k, f)| (f.id(), k)).collect()
+    }
+
+    /// The face of `body` on a surface `kind` tells.
+    fn face_on(world: &World, body: pm_topology::BodyId, kind: impl Fn(&Surface) -> bool) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|f| kind(f.surface()))
+            .expect("a face on such a surface")
+            .id()
+    }
+
+    #[test]
+    fn a_face_of_one_ring_closes_it_on_the_face_across_which_covers_the_disc() {
+        // The ball of radius 3 about the middle of the top of the cube of edge 10: its sphere is one loop, the ring on
+        // the top. Vanished, it closes the ring on the top, which lies outside the ring and covers its disc.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let bump = ball(&mut world, 2, Vec3::new(5.0, 5.0, 10.0), 3.0);
+        world
+            .boolean(body, &[bump], BoolOp::Unite)
+            .expect("the ball on the cube");
+        let index = index_of(&world, body);
+        let sphere = face_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+        let lanes: Vec<LaneRef<'_>> = world.face(sphere).lanes().collect();
+        let [lane] = lanes[..] else {
+            panic!("one ring, got {} lanes", lanes.len());
+        };
+        let ring = lane.edge().id();
+        assert!(lane.edge().start().is_none(), "a ring without vertices");
+        let top = lane
+            .edge()
+            .faces()
+            .map(|f| f.id())
+            .find(|&f| f != sphere)
+            .expect("the top");
+        let none = Gaps::default();
+        assert!(!none.closes(ring) && !none.holds_edge(ring));
+        let why = SkinError::SurfaceEnds(sphere);
+        let gaps = none.with(&world, &index, sphere, why).expect("a face of one ring");
+        assert!(gaps.holds_face(sphere) && !gaps.holds_face(top));
+        assert!(gaps.closes(ring) && gaps.holds_edge(ring));
+        assert_eq!((gaps.band_of(&world, ring), gaps.drawn_into(ring)), (None, None));
+        assert_eq!((gaps.why(sphere), gaps.why(top)), (Some(why), None));
+        assert_eq!(gaps.first_cause(), Some(why));
+    }
+
+    #[test]
+    fn two_rings_with_one_face_across_both_close_on_it() {
+        // The ball of radius 10 with a hole of radius 3 through its centre: the wall is a band between two rings, both
+        // on the sphere. Vanished, both rings close on the sphere, which reaches beyond its loops and covers both
+        // discs; nothing is drawn together.
+        let mut world = World::new();
+        let body = ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let tool = column(&mut world, 2, 0.0, 0.0, 3.0, -20.0, 40.0);
+        world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole");
+        let index = index_of(&world, body);
+        let wall = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
+        let sphere = face_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+        let rings: Vec<EdgeId> = world.face(wall).lanes().map(|lane| lane.edge().id()).collect();
+        assert_eq!(rings.len(), 2);
+        let gaps = Gaps::default()
+            .with(&world, &index, wall, SkinError::SurfaceEnds(wall))
+            .expect("a band with one face across");
+        assert!(gaps.holds_face(wall) && !gaps.holds_face(sphere));
+        assert!(
+            rings
+                .iter()
+                .all(|&ring| gaps.closes(ring) && gaps.drawn_into(ring).is_none())
+        );
+    }
+
+    #[test]
+    fn a_band_parted_closes_its_rings_and_a_face_inside_its_ring_on_a_plane_goes_in_turn() {
+        // The column of radius 5 and height 10: the side is a band between the rims of the start and the end, two
+        // different faces. As a gap it draws its rims into one; parted, each rim closes on its disc, which lies inside
+        // its ring on a plane, the rest of which is no disc: the start and the end vanish in turn, and nothing is left.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let index = index_of(&world, body);
+        let side = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
+        let ends: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .map(|f| f.id())
+            .filter(|&f| f != side)
+            .collect();
+        let rims: Vec<EdgeId> = world.face(side).lanes().map(|lane| lane.edge().id()).collect();
+        let [low, high] = [rims[0].min(rims[1]), rims[0].max(rims[1])];
+        let why = SkinError::LoopsPass(side);
+        let gaps = Gaps::default().with(&world, &index, side, why).expect("a band");
+        assert_eq!(gaps.band_of(&world, low), Some(side));
+        assert_eq!(gaps.band_of(&world, high), None, "asked by the ring that stays");
+        assert_eq!(gaps.drawn_into(low), Some(high));
+        assert!(ends.iter().all(|&end| !gaps.holds_face(end)));
+        let parted = gaps.parted(&world, &index, side).expect("the rims close");
+        assert!(
+            rims.iter()
+                .all(|&rim| parted.closes(rim) && parted.drawn_into(rim).is_none())
+        );
+        assert!(
+            ends.iter().all(|&end| parted.why(end) == Some(why)),
+            "the ends go in turn"
+        );
+        assert!(parted.holds_face(side));
+        // A face that is no band does not part.
+        assert!(gaps.parted(&world, &index, ends[0]).is_none());
+    }
+
+    #[test]
+    fn a_ring_that_closes_on_a_face_bounded_on_one_side_only_leaves_the_gap_open() {
+        // The column of radius 5 from z = 0 to 20 with the ball of radius 8 about its top: the sphere is one ring on
+        // the side, which winds around it, and the top lies inside the ball. Closed on the side, the ring leaves the
+        // side bounded by the rim of its start alone, running on without end: no face, and the sphere is no gap.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 20.0);
+        let cap = ball(&mut world, 2, Vec3::new(0.0, 0.0, 20.0), 8.0);
+        world
+            .boolean(body, &[cap], BoolOp::Unite)
+            .expect("the ball on the column");
+        let index = index_of(&world, body);
+        let sphere = face_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+        assert_eq!(world.face(sphere).lanes().count(), 1, "one ring");
+        assert!(
+            Gaps::default()
+                .with(&world, &index, sphere, SkinError::SurfaceEnds(sphere))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_face_without_loops_vanishes_and_draws_nothing_together() {
+        let mut world = World::new();
+        let body = ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let index = index_of(&world, body);
+        let sphere = face_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+        let why = SkinError::SurfaceEnds(sphere);
+        let gaps = Gaps::default()
+            .with(&world, &index, sphere, why)
+            .expect("a face without loops");
+        assert!(gaps.holds_face(sphere));
+        assert_eq!(gaps.first_cause(), Some(why));
+        assert!(gaps.node.is_empty() && gaps.edges.is_empty() && gaps.closed.is_empty());
     }
 
     #[test]

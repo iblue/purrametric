@@ -1,22 +1,19 @@
 {
   "test": "move-face/a-through-hole-whose-wall-moves-past-its-axis",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "MoveFace 1",
-    "error": "Operation.Offset.SurfaceEnds"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 7,
-      "edges": 14,
+      "faces": 6,
+      "edges": 12,
       "vertices": 8,
-      "genus": 1,
-      "volume": 30429.20367320511,
-      "area": 6871.2388980384685,
+      "genus": 0,
+      "volume": 31999.999999999996,
+      "area": 6400.0,
       "centroid": [
         20.0,
         20.0,
@@ -38,8 +35,7 @@
         "Extrude 1 · Side(Sketch 1 / Line 2)",
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
-        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
-        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
       ]
     }
   ],
@@ -81,18 +77,13 @@
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CandidatePairs": 12,
-        "Classifications": 493,
-        "CurveEvaluations": 4114,
-        "CurveSurfaceIntersections": 6,
-        "FaceIntersections": 4,
-        "IsolationParts": 1204,
-        "NewtonSolves": 20,
-        "NewtonSteps": 20,
-        "Projections": 1520,
-        "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 832,
-        "SurfaceIntersections": 4
+        "Classifications": 4,
+        "CurveEvaluations": 362,
+        "CurveSurfaceIntersections": 2,
+        "LeafCopies": 36,
+        "Projections": 12,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 388
       }
     }
   ]

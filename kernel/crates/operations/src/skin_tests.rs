@@ -16,7 +16,7 @@ use crate::boolean_tests::{block, column, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::segment as side;
 use crate::tests::{segment, slot};
-use crate::{BoolOp, FaceImage, ProfileLoop, SkinCell, SkinError, SolidOffsetError};
+use crate::{BoolOp, FaceImage, ProfileLoop, SkinCell, SkinError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -664,7 +664,9 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
 /// offset keeps the topology of the solid and runs into nothing.
 fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinError> {
     let skin = crate::skin::solid_skin(world, body, |_| FaceImage::offset(distance), |_| name(Token::Body, 9))?;
-    world.remove_body(skin.body);
+    if let Some(skin) = skin {
+        world.remove_body(skin.body);
+    }
     Ok(())
 }
 
@@ -796,6 +798,80 @@ fn a_cavity_that_grows_into_the_offset_of_a_wall_is_cut_from_it() {
 }
 
 #[test]
+fn a_shell_turned_inside_out_leaves_nothing_and_a_cavity_keeps_pointing_into_itself() {
+    // The column of radius 5 from z = 0 to 20 less the ball of radius 10 about (0, 0, −8): its bottom is the sphere,
+    // turned towards the centre of the ball, from z = 0.66 at the rim up to z = 2. Its end moved in by 21 lies at
+    // z = −1, below the sphere: the side keeps no region, and the end and the sphere meet where both grew over it, in
+    // the circle of radius √51 at z = −1. The lens they bound, the ball above z = −1, has its normals pointing into
+    // it: the image is turned inside out, and nothing is left, as of the column 20 − 21 long of the general case.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 20.0);
+    let tool = crate::boolean_tests::ball(&mut world, 2, Vec3::new(0.0, 0.0, -8.0), 10.0);
+    let cut = world
+        .boolean(body, &[tool], BoolOp::Subtract)
+        .expect("the ball cut off")
+        .bodies[0];
+    assert_eq!(counts(&world, cut).0, 3, "the side, the end and the sphere");
+    let end = face_facing(&world, cut, Vec3::Z);
+    name_all(&mut world);
+    let before = sizes(&world);
+    let image = |face: FaceId| {
+        if face == end {
+            FaceImage::offset(-21.0)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let skin = crate::skin::solid_skin(&mut world, cut, image, |_| name(Token::Body, 9));
+    assert!(matches!(skin, Ok(None)), "{skin:?}");
+    assert_eq!(sizes(&world), before, "nothing is added to the world");
+    // By 10 the end lies at z = 10: the column of length 10 less the ball, the same shell turned the same way.
+    let shorter = world
+        .offset_solid(
+            cut,
+            |face| {
+                if face == end {
+                    FaceImage::offset(-10.0)
+                } else {
+                    FaceImage::identity()
+                }
+            },
+            |_| name(Token::Body, 9),
+        )
+        .expect("a shorter column");
+    // What is cut off lies above the ball.
+    assert!(
+        near(volume(&world, shorter[0]), volume(&world, cut) - 25.0 * PI * 10.0),
+        "{}",
+        volume(&world, shorter[0])
+    );
+
+    // The cube of 20 with a spherical cavity of radius 3 about its middle, moved outwards by 4: the sphere of the
+    // cavity is turned inside out everywhere and goes, the cavity is filled, and the outer shell is kept: the cube of
+    // 28. Moved outwards by 1 the cavity keeps pointing into itself, with radius 2.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+    let tool = crate::boolean_tests::ball(&mut world, 2, Vec3::new(10.0, 10.0, 10.0), 3.0);
+    let hollow = world.boolean(body, &[tool], BoolOp::Subtract).expect("a cavity").bodies[0];
+    assert_eq!(world.body(hollow).shells().count(), 2);
+    let filled = regular_offset(&mut world, hollow, |_| 4.0);
+    let [filled] = filled[..] else {
+        panic!("one solid, got {filled:?}");
+    };
+    assert_eq!(counts(&world, filled), (6, 12, 8));
+    assert_eq!(world.body(filled).shells().count(), 1);
+    assert!(
+        near(volume(&world, filled), 28.0 * 28.0 * 28.0),
+        "{}",
+        volume(&world, filled)
+    );
+    let kept = solid_offset(&mut world, hollow, |_| 1.0);
+    assert_eq!(world.body(kept).shells().count(), 2);
+    let expected = 22.0 * 22.0 * 22.0 - 4.0 / 3.0 * PI * 8.0;
+    assert!(near(volume(&world, kept), expected), "{}", volume(&world, kept));
+}
+
+#[test]
 fn a_ring_thinner_than_twice_the_distance_has_no_offset() {
     // The ring of radii 13 and 16, 10 high, open at its top, moved inwards by 3: the hole grows to the radius 16, the
     // outside shrinks to 13. The ring is the disc minus the hole, and of their offsets nothing is left.
@@ -809,19 +885,22 @@ fn a_ring_thinner_than_twice_the_distance_has_no_offset() {
 }
 
 #[test]
-fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out() {
+fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out_and_nothing_is_left() {
     // A disc of radius 10 and 3 thick moved inwards by 2: its top would lie at z = 1, below its bottom at z = 2, and
-    // the two circles of its side pass each other.
+    // the two circles of its side pass each other. The side keeps no region, and the top and the bottom, parallel, do
+    // not meet: each closes its ring, and as each lies inside its ring on its plane, it keeps no region either. Every
+    // face goes: nothing is left, as of the disc 3 − 4 thick of the general case. By 1 the disc of radius 9, 1 thick.
     let mut world = World::new();
     let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 3.0);
     name_all(&mut world);
     let before = sizes(&world);
-    let failed = world.offset_solid(body, |_| FaceImage::offset(-2.0), |_| name(Token::Body, 9));
-    assert!(
-        matches!(failed, Err(SolidOffsetError::Skin(SkinError::LoopsPass(_)))),
-        "{failed:?}"
-    );
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let nothing = world
+        .offset_solid(body, |_| FaceImage::offset(-2.0), |_| name(Token::Body, 9))
+        .expect("nothing is left");
+    assert!(nothing.is_empty(), "{nothing:?}");
+    assert_eq!(sizes(&world), before, "nothing is added to the world");
+    let thin = solid_offset(&mut world, body, |_| -1.0);
+    assert!(near(volume(&world, thin), PI * 81.0), "{}", volume(&world, thin));
 }
 
 #[test]
@@ -1040,15 +1119,19 @@ fn a_face_without_loops_is_its_image_on_the_whole_of_its_surface() {
         );
         assert_eq!(counts(&world, moved), (1, 0, 0), "one face, no edge, no vertex");
     }
-    // Moved inwards beyond its centre the sphere is turned inside out everywhere, and no face is beside it to close
-    // the gap: the failure of a face that keeps no region.
+    // Moved inwards beyond its centre the sphere is turned inside out everywhere: the face keeps no region, has no
+    // loop to draw together, and goes. Nothing is left, as of the ball of radius 10 − 12 of the general case.
     let mut world = World::new();
     let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
     name_all(&mut world);
     let before = sizes(&world);
-    let failed = raw_skin(&mut world, body, -12.0);
-    assert!(matches!(failed, Err(SkinError::SurfaceEnds(_))), "{failed:?}");
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let skin = crate::skin::solid_skin(&mut world, body, |_| FaceImage::offset(-12.0), |_| name(Token::Body, 9));
+    assert!(matches!(skin, Ok(None)), "{skin:?}");
+    let nothing = world
+        .offset_solid(body, |_| FaceImage::offset(-12.0), |_| name(Token::Body, 9))
+        .expect("nothing is left");
+    assert!(nothing.is_empty(), "{nothing:?}");
+    assert_eq!(sizes(&world), before, "nothing is added to the world");
 }
 
 #[test]
