@@ -13,7 +13,7 @@
       "vertices": 12,
       "genus": 0,
       "volume": 0.0,
-      "area": 44014.27851877326,
+      "area": 44014.278518773266,
       "centroid": [
         -1.3818822856656041,
         5.660893975800718e-11,
@@ -45,7 +45,7 @@
       "vertices": 6,
       "genus": 0,
       "volume": 0.0,
-      "area": 4070.3038094619437,
+      "area": 4070.3038094619305,
       "centroid": [
         65.77644779453797,
         7.146789506862206e-6,
@@ -81,11 +81,9 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 443,
+        "CurveEvaluations": 56,
         "LeafCopies": 1,
-        "NewtonSolves": 74,
-        "NewtonSteps": 4,
-        "Projections": 98
+        "Projections": 8
       }
     },
     {
@@ -106,7 +104,7 @@
         "CurveSurfaceIntersections": 6,
         "FaceIntersections": 2,
         "IsolationParts": 304,
-        "LeafCopies": 7,
+        "LeafCopies": 26,
         "MarchingSteps": 32,
         "NewtonSolves": 153,
         "NewtonSteps": 179,
@@ -129,12 +127,12 @@
       "counters": {
         "CandidatePairs": 72,
         "Classifications": 12,
-        "CurveEvaluations": 28878,
+        "CurveEvaluations": 28846,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 4,
         "Fits": 4,
         "IsolationParts": 1584,
-        "LeafCopies": 13,
+        "LeafCopies": 25,
         "MarchingSteps": 32,
         "NewtonSolves": 972,
         "NewtonSteps": 1200,
@@ -149,7 +147,7 @@
     {
       "feature": "PlanarSurface 1",
       "counters": {
-        "CurveEvaluations": 388,
+        "CurveEvaluations": 364,
         "Projections": 48,
         "SurfaceEvaluations": 82
       }
@@ -157,7 +155,7 @@
     {
       "feature": "PlanarSurface 2",
       "counters": {
-        "CurveEvaluations": 208,
+        "CurveEvaluations": 184,
         "Projections": 8,
         "SurfaceEvaluations": 66
       }
@@ -185,7 +183,7 @@
       "feature": "DeleteFace 1",
       "counters": {
         "CurveEvaluations": 288,
-        "LeafCopies": 20,
+        "LeafCopies": 24,
         "SurfaceEvaluations": 148
       }
     },
