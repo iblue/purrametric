@@ -1246,6 +1246,32 @@ impl<'w> VertexRef<'w> {
         self.data().name.as_ref()
     }
 
+    /// True if the vertex is no corner of any face: exactly two edges meet here, each with one end here, and both
+    /// bound the same two faces, one on each side. Only those two faces meet at the point, which is a point of the one
+    /// curve along which they meet; the vertex splits that run of edges into two pieces without changing any face, e.g.
+    /// where a circle runs through a pole of a sphere, which no curve in the parameter plane of the sphere passes.
+    ///
+    /// # Cost
+    /// O(lanes of the two edges); no allocation.
+    pub fn carries_no_shape(self) -> bool {
+        let mut edges = self.edges();
+        let (Some(a), Some(b), None) = (edges.next(), edges.next(), edges.next()) else {
+            return false;
+        };
+        // The two faces of an edge between two faces, the lower ID first.
+        let faces = |edge: EdgeRef<'w>| {
+            let mut lanes = edge.lanes();
+            match (lanes.next(), lanes.next(), lanes.next()) {
+                (Some(x), Some(y), None) if x.face().id() != y.face().id() => {
+                    let (x, y) = (x.face().id(), y.face().id());
+                    Some((x.min(y), x.max(y)))
+                }
+                _ => None,
+            }
+        };
+        a.id() != b.id() && !a.is_closed() && !b.is_closed() && faces(a).is_some() && faces(a) == faces(b)
+    }
+
     /// The number of fans of faces around the vertex: its corners (a lane that ends here and the next lane of its
     /// loop, which begins here) linked across the edges (from the lane that leaves a corner to its partner, which ends
     /// here in the next corner). At a vertex where the boundary of a solid is a manifold the corners form one cycle;

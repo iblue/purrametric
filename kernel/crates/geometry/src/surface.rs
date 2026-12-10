@@ -21,7 +21,9 @@ use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::{FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
-use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
+use crate::eval::{
+    AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, PCurveEval, SurfaceEval, each_enclosure,
+};
 use crate::extrusion::ExtrusionSurface;
 use crate::fit::FIT_SAMPLES_PER_SPAN;
 use crate::frame::Frame;
@@ -1347,6 +1349,63 @@ impl Surface {
                 self.eval(on.x, on.y).coincides(p, tol)
             })
             .map(|(i, s)| (i, s.axis))
+    }
+
+    /// True if the curve `pcurve` of the parameter plane lies in the domain of the surface over [t0, t1]
+    /// ([`SurfaceEval::domain`]), up to the change of the parameters that covers `reach` in space at the sides of the
+    /// domain ([`Surface::parameter_reach`]): it runs past no pole and beyond no other end of the surface. A curve that
+    /// runs on straight beyond a pole of a sphere (a meridian beyond v = π/2) names points of the surface that lie
+    /// across the pole, at u + π, by parameters outside the domain: no curve of a lane, which has to change its u at the
+    /// pole. A curve that ends on a pole lies in the domain.
+    ///
+    /// # Parameters
+    /// - `reach`: how far in space the curve may lie beyond an end, e.g. the tolerance of its edge, which covers the
+    ///   rounding and the fit of a curve that ends on a pole.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both in the domain of `pcurve`; `reach` ≥ 0.
+    ///
+    /// # Cost
+    /// The box of the curve ([`PCurveEval::bounding_box`]), the domain of the surface over it, and the first
+    /// derivatives at two corners of that domain. The box is conservative: where it is loose (the hull of a NURBS
+    /// curve), a curve close to an end may count as beyond it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Sphere, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 10.0));
+    /// // A meridian at u = 0, v = t.
+    /// let meridian = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0)));
+    /// assert!(sphere.holds_pcurve(&meridian, (-FRAC_PI_2, FRAC_PI_2), 1e-5));
+    /// assert!(!sphere.holds_pcurve(&meridian, (0.0, FRAC_PI_2 + 0.1), 1e-5));
+    /// ```
+    pub fn holds_pcurve(&self, pcurve: &PCurve, (t0, t1): (f64, f64), reach: f64) -> bool {
+        assert!(
+            compare_exact(
+                t0,
+                t1,
+                "the ends of a range as given, whose order the precondition states"
+            ) != Ordering::Greater,
+            "a curve is held over a range t0 <= t1, got [{t0}, {t1}]"
+        );
+        let bounds = pcurve.bounding_box(t0, t1);
+        let range = self.domain(bounds).range;
+        if range.is_empty() {
+            return false;
+        }
+        let slack = self.parameter_reach([range.min, range.max], reach);
+        // How far the curve lies beyond a side of the domain, against the change that covers the reach there.
+        let held = |beyond: f64, slack: f64| match classify(beyond, slack) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        held(range.min.x - bounds.min.x, slack.x)
+            && held(bounds.max.x - range.max.x, slack.x)
+            && held(range.min.y - bounds.min.y, slack.y)
+            && held(bounds.max.y - range.max.y, slack.y)
     }
 
     /// The box `b` cut at the sides beyond which the surface is not evaluated: evaluating the surface within the
@@ -3459,6 +3518,28 @@ mod tests {
             !Surface::Plane(Plane::new(frame)).is_pole(Vec2::ZERO, tol),
             "a plane has no period"
         );
+    }
+
+    #[test]
+    fn a_curve_of_the_parameter_plane_is_held_up_to_a_pole_within_the_reach_and_not_past_it() {
+        use crate::line2::Line2;
+
+        let radius = 10.0;
+        let sphere = Surface::Sphere(Sphere::new(axes(), radius));
+        let reach = 1e-5;
+        // The change of v that covers the reach at the pole, where v moves the point at the speed of the radius.
+        let at_pole = reach / radius;
+        let meridian = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.0), Vec2::new(0.0, 1.0)));
+        assert!(sphere.holds_pcurve(&meridian, (-FRAC_PI_2, FRAC_PI_2), reach));
+        assert!(sphere.holds_pcurve(&meridian, (0.0, FRAC_PI_2 + at_pole / 2.0), reach));
+        assert!(!sphere.holds_pcurve(&meridian, (0.0, FRAC_PI_2 + at_pole * 2.0), reach));
+        assert!(!sphere.holds_pcurve(&meridian, (-FRAC_PI_2 - 0.1, 0.0), reach));
+        // Around the period of u there is no end: a latitude over more than a turn is held.
+        let latitude = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.4), Vec2::new(1.0, 0.0)));
+        assert!(sphere.holds_pcurve(&latitude, (-1.0, TAU + 1.0), reach));
+        // A plane has no end.
+        let plane = Surface::Plane(Plane::new(axes()));
+        assert!(plane.holds_pcurve(&meridian, (-1e6, 1e6), 0.0));
     }
 
     #[test]

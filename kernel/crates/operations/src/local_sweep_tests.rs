@@ -150,7 +150,7 @@ fn named(token: Token, n: u32) -> Name {
 }
 
 /// The name of every new solid and face of a local operation, as Move Face names them.
-fn keep(cell: SkinCell<'_>) -> Name {
+pub(crate) fn keep(cell: SkinCell<'_>) -> Name {
     match cell {
         SkinCell::Body => named(Token::Body, 1),
         SkinCell::Face(_, source) => source.clone(),
