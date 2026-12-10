@@ -2115,6 +2115,15 @@ const COLUMN_OFFSET: f64 = 3.0;
 /// The length of the column of [`ball_and_column`] along −y.
 const COLUMN_LENGTH: f64 = 60.0;
 
+/// The ball and the column of [`ball_and_column`] apart: the ball of radius 30 about (−30, 0, 0), one face, and the
+/// column of radius 18 whose axis runs from (3, 0, 0) along −y, 60 long, three faces.
+pub(crate) fn ball_and_column_apart(world: &mut World) -> (BodyId, BodyId) {
+    let ball = boolean_tests::ball(world, 1, Vec3::new(-BALL_RADIUS, 0.0, 0.0), BALL_RADIUS);
+    let frame = Frame::new(Vec3::new(COLUMN_OFFSET, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let column = column_on(world, 2, frame, COLUMN_RADIUS, COLUMN_LENGTH);
+    (ball, column)
+}
+
 /// A ball of radius 30 about (−30, 0, 0) united with a column of radius 18 whose axis runs from (3, 0, 0) along −y,
 /// 60 long: its top in the plane of symmetry y = 0 of the ball, its bottom rim at y = −60 away from it. The edge where
 /// the side of the column enters the ball, the curve x = −(315 + y²)/66 down to y = −26 at x = −15, from one point of

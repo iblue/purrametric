@@ -108,8 +108,9 @@ pub enum SkinError {
     /// curve the edge has to run on along ends before its new vertex.
     EdgeLost(EdgeId),
     /// The face is deleted ([`patched`]), and the faces around the gap it leaves do not close it: they meet neither in
-    /// one point nor in the points every three of them meet in with edges between them, the faces across a band
-    /// between two rings do not meet in a ring, or the gap is neither a disk nor such a band.
+    /// one point nor in the points every three of them meet in with edges between them, the faces across a face
+    /// of two edges (a band between two rings, a lens) do not meet in an edge, or the gap is neither a disk nor such a
+    /// face.
     Unclosed(FaceId),
 }
 
@@ -349,7 +350,9 @@ pub enum SkinCell<'a> {
 /// their offset and vanish ([`gap`]), which have none; every edge of a face with an image has one, and a step edge
 /// two, one on the offset of each of its faces; every vertex has one, and a vertex at a step or one that splits one
 /// per point it resolves into. The vertices a face that vanishes draws together are listed as the one of the lowest
-/// ID among them, and the two rings of a band that vanishes as the one of the lower ID. The maps list the objects in
+/// ID among them, and the two edges of a face of two edges that vanishes as the one of the lower ID. A vertex of a
+/// lens that carries no shape afterwards is gone, its two edges merged into one, which the maps name for both
+/// ([`merged_at`]). The maps list the objects in
 /// the order of the faces given, each where it first occurs in their loops; the edges between the points of a vertex
 /// are images of nothing, and every step face is listed with its step edge. Established by the operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -665,7 +668,8 @@ fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneR
 }
 
 /// The lanes of the new edge `edge` in the faces of the plan around `gaps`: those of `edge` ([`lanes_in`]), and for the
-/// ring of a band that vanishes, after them those of the ring drawn into it ([`Gaps::drawn_into`]).
+/// edge of the lower ID of a face of two edges that vanishes, after them those of the edge drawn into it
+/// ([`Gaps::drawn_into`]).
 fn lanes_around<'w>(
     world: &'w World,
     edge: EdgeRef<'w>,
@@ -980,20 +984,22 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
     if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp }
 }
 
-/// The other lane of the edge of `lane` in the faces of the skin: the lane of the face beyond the edge.
+/// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
+/// ([`lanes_of_new_edge`]): the lane of the face beyond the edge, which lies on the edge of `lane` or, where a face of
+/// two edges vanished between them, on the other edge of that face.
 ///
 /// # Preconditions
-/// The edge has two lanes in the faces of the skin.
-fn lane_beyond<'w>(lane: LaneRef<'w>, index: &BTreeMap<FaceId, usize>) -> LaneRef<'w> {
-    lanes_in(lane.edge(), index)
+/// The new edge has two lanes in the faces of the skin.
+fn lane_beyond<'w>(lane: LaneRef<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> LaneRef<'w> {
+    lanes_of_new_edge(lane.edge(), index, gaps)
         .into_iter()
         .find(|other| other.id() != lane.id())
         .expect("an edge between two faces of the skin has a lane in each")
 }
 
-/// The ends at `node` of the edges between the two faces `faces` of the skin: per end the lane of the edge in the
-/// first of the two and the end of the edge there (0 its start, 1 its end). Empty where they share no edge there;
-/// the edges of `gaps` are none.
+/// The ends at `node` of the new edges between the two faces `faces` of the skin around `gaps`: per end the lane of
+/// the new edge in the first of the two and the end of the edge of that lane there (0 its start, 1 its end). Empty
+/// where they share no edge there; the edges of `gaps` are none, and an edge drawn into another is that one.
 fn ends_between<'w>(
     node: &Node<'w>,
     faces: [FaceId; 2],
@@ -1004,17 +1010,19 @@ fn ends_between<'w>(
     let mut seen = BTreeSet::new();
     for vertex in node.vertices() {
         for edge in vertex.edges() {
-            if gaps.holds_edge(edge.id()) || !seen.insert(edge.id()) {
+            let kept = gaps.kept_of(edge.id());
+            if gaps.holds_edge(edge.id()) || !seen.insert(kept) {
                 continue;
             }
-            let lanes = lanes_in(edge, index);
+            let lanes = lanes_of_new_edge(edge, index, gaps);
             let Some(lane) = lanes.iter().find(|lane| lane.face().id() == faces[0]) else {
                 continue;
             };
             if !lanes.iter().any(|lane| lane.face().id() == faces[1]) {
                 continue;
             }
-            for (end, at) in [edge.start(), edge.end()].into_iter().enumerate() {
+            let own = lane.edge();
+            for (end, at) in [own.start(), own.end()].into_iter().enumerate() {
                 if at.is_some_and(|at| node.holds(at.id())) {
                     found.push((*lane, end));
                 }
@@ -1090,20 +1098,21 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
     (points, room)
 }
 
-/// The points of the new edge between the faces across the two rings of a band that vanishes ([`Gaps`]), whose lanes
-/// on the rings are `lanes` and whose images are `moving`: per ring, beside each of its places ([`EDGE_PLACES`] parts
-/// with both ends), the point at the distances of the two faces in the plane across the ring there, each with (u, v) of
-/// its feet on the base surfaces of the two faces in the order of `lanes`. The foot on the face across the other ring
-/// is sought from that ring at its point nearest to the place. A point counts only within the reach of both faces
-/// around the band ([`reach_around`]): the box of each with the feet of the places of the ring across from it, widened
-/// by the room. With the points the room: the longest distance by which the image of a face moves a place of either
-/// ring. None for a place whose point is not found or out of reach; none of the points is a touch.
+/// The points of the new edge between the faces across the two edges of a face of two edges that vanishes (a band
+/// between two rings, a lens: [`Gaps`]), whose lanes on the two edges are `lanes` and whose images are `moving`: per
+/// edge, beside each of its places ([`EDGE_PLACES`] parts with both ends), the point at the distances of the two faces
+/// in the plane across the edge there, each with (u, v) of its feet on the base surfaces of the two faces in the order
+/// of `lanes`. The foot on the face across the other edge is sought from that edge at its point nearest to the place. A
+/// point counts only within the reach of both faces around the vanished face ([`reach_around`]): the box of each with
+/// the feet of the places of the edge across from it, widened by the room. With the points the room: the longest
+/// distance by which the image of a face moves a place of either edge. None for a place whose point is not found or
+/// out of reach; none of the points is a touch.
 ///
 /// # Cost
-/// Per place of each ring a projection onto the other ring and one point at three distances; per face the feet of the
-/// places of the ring across from it.
-fn ring_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
-    // Per ring and place the place, its point and (u, v) of it on both faces: on its own ring, and on the other ring
+/// Per place of each edge a projection onto the other edge and one point at three distances; per face the feet of the
+/// places of the edge across from it.
+fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
+    // Per edge and place the place, its point and (u, v) of it on both faces: on its own edge, and on the other edge
     // where it lies nearest to the point.
     let places: [Vec<(f64, Vec3, [Vec2; 2])>; 2] = [0, 1].map(|k| {
         let (own, other) = (lanes[k].edge(), lanes[1 - k].edge());
@@ -1123,7 +1132,7 @@ fn ring_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Be
     let room = places.iter().flatten().fold(0.0, |most, (_, _, uv)| {
         lever(most, lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])))
     });
-    // Each face reaches over itself and the band, to the places of the ring across from it.
+    // Each face reaches over itself and the vanished face, to the places of the edge across from it.
     let reach = [0, 1].map(|k| {
         let across = places[1 - k]
             .iter()
@@ -1241,16 +1250,27 @@ fn corner_point(
     let vertex = corner.into.end_vertex()?;
     let across_gap = corner.out.start_vertex().is_none_or(|start| start.id() != vertex.id());
     let lanes = [corner.into, corner.out];
-    let ends = [
-        lane_end(corner.into, true, &none).1,
-        lane_end(corner.out, false, &none).1,
+    let ends = [own_end(corner.into, true), own_end(corner.out, false)];
+    // The new edges of the two lanes, with their ends at the vertex: where the points beside them are known.
+    let keys = [
+        lane_end(corner.into, true, &none, gaps),
+        lane_end(corner.out, false, &none, gaps),
     ];
     let at_vertex = |k: usize| {
         let edge = lanes[k].edge();
         [edge.t0(), edge.t1()][ends[k]]
     };
+    // The lane beyond the new edge of lane k, with the parameter of the vertex on its own edge.
     let beyond = |k: usize| {
-        (kinds[&lanes[k].edge().id()] == EdgeKind::Sharp).then(|| (lane_beyond(lanes[k], index), at_vertex(k)))
+        (kinds[&keys[k].0.edge()] == EdgeKind::Sharp).then(|| {
+            let other = lane_beyond(lanes[k], index, gaps);
+            let at = if other.edge().id() == lanes[k].edge().id() {
+                at_vertex(k)
+            } else {
+                at_vertex_of(other, vertex.id(), ends[k])
+            };
+            (other, at)
+        })
     };
     let own = &moving[index[&corner.face]];
     let here = lanes[0].pcurve().eval(at_vertex(0));
@@ -1269,13 +1289,20 @@ fn corner_point(
         (None, None) if across_gap => {
             // Each image runs on along its curve until it reaches the offset of the face beyond the other edge.
             let across = |k: usize| {
-                let lanes_of = lanes_in(lanes[k].edge(), index);
-                (lanes_of.len() == FACES_OF_A_JOIN).then(|| lane_beyond(lanes[k], index))
+                let lanes_of = lanes_of_new_edge(lanes[k].edge(), index, gaps);
+                (lanes_of.len() == FACES_OF_A_JOIN).then(|| lane_beyond(lanes[k], index, gaps))
             };
             let reach = |k: usize| {
                 let other = across(1 - k)?;
+                let at_other = match corner.out.start_vertex() {
+                    Some(start) if other.edge().id() != lanes[1 - k].edge().id() => {
+                        let meets = if k == 0 { start.id() } else { vertex.id() };
+                        at_vertex_of(other, meets, ends[1 - k])
+                    }
+                    _ => at_vertex(1 - k),
+                };
                 let found = image_of(lanes[k])
-                    .reaching(of(other).side_at(other.pcurve().eval(at_vertex(1 - k))), at_vertex(k))
+                    .reaching(of(other).side_at(other.pcurve().eval(at_other)), at_vertex(k))
                     .ok()?;
                 Some((found, other.face().id()))
             };
@@ -1341,7 +1368,7 @@ fn corner_point(
             let beyond_joined = ends_between(node, [faces[1], faces[2]], index, gaps);
             if beyond_joined
                 .iter()
-                .any(|(lane, _)| kinds[&lane.edge().id()] == EdgeKind::Step)
+                .any(|(lane, _)| kinds[&gaps.kept_of(lane.edge().id())] == EdgeKind::Step)
             {
                 return None;
             }
@@ -1353,9 +1380,11 @@ fn corner_point(
             for (lane, end, [i, j, k]) in joining {
                 let edge = lane.edge();
                 let t = [edge.t0(), edge.t1()][end];
-                match kinds[&edge.id()] {
+                // The new edge of the lane and its end there, along which the points beside it are known.
+                let (image, at_end) = image_key(lane, end, &none, gaps);
+                match kinds[&image.edge()] {
                     EdgeKind::Sharp => {
-                        let place = places.get(&edge.id()).and_then(|found| found[end * EDGE_PLACES]);
+                        let place = places.get(&image.edge()).and_then(|found| found[at_end * EDGE_PLACES]);
                         let Some(touch) = place.filter(|place| place.tangent) else {
                             continue;
                         };
@@ -1392,9 +1421,9 @@ fn corner_point(
             // No curve is known through the image of the vertex: the point at the three distances, sought from the
             // points of the two new edges of the corner beside the vertex.
             [0, 1].into_iter().find_map(|own_edge| {
-                let edge = lanes[own_edge].edge();
-                let start = places.get(&edge.id())?[ends[own_edge] * EDGE_PLACES]?;
-                let on = lanes_in(edge, index);
+                let (image, at_end) = keys[own_edge];
+                let start = places.get(&image.edge())?[at_end * EDGE_PLACES]?;
+                let on = lanes_of_new_edge(lanes[own_edge].edge(), index, gaps);
                 let near = |k: usize| {
                     (0..on.len())
                         .find(|&lane| on[lane].face().id() == faces[k])
@@ -1554,10 +1583,11 @@ fn lever(da: f64, db: f64) -> f64 {
 /// The new geometry of `edge` ([`EdgePlan`]) by what it is (`kind`): its image for an edge of one face of the skin or
 /// between two faces whose images of it agree; for a step its image on the offset of each of its faces; for a sharp
 /// one the branch of the intersection of the offsets of its two faces through the points of it that are known,
-/// `places` ([`beside`], [`ring_beside`]): it is followed from the place nearest to the middle of the edge
+/// `places` ([`beside`], [`drawn_beside`]): it is followed from the place nearest to the middle of the edge
 /// ([`GeometricAlgorithmsSurface::branch_near`]) and runs straight through a place at an end where the offsets are
-/// tangent. `lanes` are its lanes in the faces of the skin ([`lanes_around`]): for the ring of a band that vanishes,
-/// the lane of the face across it and then that of the face across the ring drawn into it.
+/// tangent. `lanes` are its lanes in the faces of the skin ([`lanes_around`]): for the edge a face of two edges that
+/// vanishes draws its edges into, the lane of the face across it and then that of the face across the edge drawn into
+/// it.
 ///
 /// # Preconditions
 /// `lanes` are those of the edge in the faces `faces` (`index` by their IDs), two for a sharp edge.
@@ -1794,14 +1824,53 @@ fn place(points: &mut Vec<(Vec3, f64)>, point: Vec3, tol: f64) -> usize {
     }
 }
 
-/// The end at `vertex` of the image of the edge of `lane` on the face of the lane: the image and the end of the edge
-/// there (0 its start, 1 its end), for a lane that ends at the vertex (`entering`) or starts there.
-fn lane_end(lane: LaneRef<'_>, entering: bool, steps: &BTreeSet<EdgeId>) -> (Image, usize) {
-    let end = match (lane.direction(), entering) {
+/// The end of the edge of `lane` at the vertex the lane ends at (`entering`) or starts at: 0 its start, 1 its end. The
+/// end of the old edge, where its old geometry is read.
+fn own_end(lane: LaneRef<'_>, entering: bool) -> usize {
+    match (lane.direction(), entering) {
         (Direction::Along, true) | (Direction::Against, false) => 1,
         (Direction::Along, false) | (Direction::Against, true) => 0,
+    }
+}
+
+/// The end of the new edge of `lane` on the face of the lane at the vertex the lane ends at (`entering`) or starts at:
+/// the image of the edge, and the end of the edge of that image there (0 its start, 1 its end). Around `gaps` the new
+/// edge of a lane whose edge is drawn into another ([`Gaps::kept_of`]) is that of the other, which runs between the
+/// same vertices; its end is the one at the vertex of the lane.
+fn lane_end(lane: LaneRef<'_>, entering: bool, steps: &BTreeSet<EdgeId>, gaps: &Gaps) -> (Image, usize) {
+    image_key(lane, own_end(lane, entering), steps, gaps)
+}
+
+/// The image of the new edge of `lane` around `gaps` and the end of its edge at the end `end` of the edge of the lane
+/// (0 its start, 1 its end), as [`lane_end`] gives it for the end a lane meets a vertex at.
+fn image_key(lane: LaneRef<'_>, end: usize, steps: &BTreeSet<EdgeId>, gaps: &Gaps) -> (Image, usize) {
+    let own = lane.edge();
+    let kept = gaps.kept_of(own.id());
+    if kept == own.id() {
+        return (Image::of_lane(lane, steps), end);
+    }
+    let vertex = [own.start(), own.end()][end].map(|v| v.id());
+    let kept_end = usize::from(lane.edge().world().edge(kept).start().map(|v| v.id()) != vertex);
+    (Image::Of(kept), kept_end)
+}
+
+/// The lanes in the faces of the skin (`index` by their IDs) of the new edge that `edge` becomes around `gaps`: those
+/// of the edge it is drawn into, or of itself, with those of the edge drawn into that one ([`lanes_around`]).
+fn lanes_of_new_edge<'w>(edge: EdgeRef<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Vec<LaneRef<'w>> {
+    let world = edge.world();
+    lanes_around(world, world.edge(gaps.kept_of(edge.id())), index, gaps)
+}
+
+/// The parameter of the end of the edge of `lane` at `vertex`, one of its ends; for an edge that starts and ends there,
+/// the end `own` the lane is known to meet it at.
+fn at_vertex_of(lane: LaneRef<'_>, vertex: VertexId, own: usize) -> f64 {
+    let edge = lane.edge();
+    let end = match (edge.start().map(|v| v.id()), edge.end().map(|v| v.id())) {
+        (Some(start), Some(end)) if start == end => own,
+        (Some(start), _) if start == vertex => 0,
+        _ => 1,
     };
-    (Image::of_lane(lane, steps), end)
+    [edge.t0(), edge.t1()][end]
 }
 
 /// The parameter of the new curve `plan` of an edge at `point`, a point the end `end` of the edge (0 its start, 1 its
@@ -1872,14 +1941,13 @@ fn vertex_points<'w>(
     kinds: &BTreeMap<EdgeId, EdgeKind>,
     places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
 ) -> VertexPoints<'w> {
-    let none = BTreeSet::new();
     let corners = corners_at(node, index, gaps);
     // Per corner the image of the vertex of its lane that arrives under its face, and how far that moves the vertex.
     let images: Vec<(Vec3, f64)> = corners
         .iter()
         .map(|corner| {
             let edge = corner.into.edge();
-            let t = [edge.t0(), edge.t1()][lane_end(corner.into, true, &none).1];
+            let t = [edge.t0(), edge.t1()][own_end(corner.into, true)];
             let at = corner
                 .into
                 .end_vertex()
@@ -1918,8 +1986,7 @@ fn vertex_points<'w>(
                 // leaves starts, at the two sides of the gap.
                 let end = |lane: LaneRef<'_>, entering: bool| {
                     let edge = lane.edge();
-                    lane.pcurve()
-                        .eval([edge.t0(), edge.t1()][lane_end(lane, entering, &none).1])
+                    lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)])
                 };
                 let ends = [end(corner.into, true), end(corner.out, false)].map(|uv| face.carry.point(uv));
                 // The foot of a vertex of the gap is sought from the end of the corner nearer to it.
@@ -1959,7 +2026,7 @@ fn vertex_points<'w>(
     let at_step = corners.iter().any(|corner| {
         [corner.into, corner.out]
             .iter()
-            .any(|lane| kinds[&lane.edge().id()] == EdgeKind::Step)
+            .any(|lane| kinds[&gaps.kept_of(lane.edge().id())] == EdgeKind::Step)
     });
     let mut ends = Vec::new();
     for found in points.iter().flatten() {
@@ -2012,6 +2079,7 @@ fn step_vertex_plan(
     faces: &[(FaceId, FacePlan)],
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
+    gaps: &Gaps,
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
     // A gap at a step is not covered.
@@ -2029,7 +2097,10 @@ fn step_vertex_plan(
     // Per end of a new edge at the vertex, the points the corners of its faces end at, in the order of the corners.
     let mut reached: BTreeMap<(Image, usize), Vec<Reach>> = BTreeMap::new();
     for (corner, found) in corners.iter().zip(&at.points) {
-        let keys = [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)];
+        let keys = [
+            lane_end(corner.into, true, steps, gaps),
+            lane_end(corner.out, false, steps, gaps),
+        ];
         let at_step = steps.contains(&corner.into.edge().id()) || steps.contains(&corner.out.edge().id());
         let Some(found) = found else {
             if at_step {
@@ -2074,7 +2145,10 @@ fn step_vertex_plan(
     // Every end of a new edge has its point: an edge none of whose corners has one would have to meet its neighbours
     // somewhere else.
     for corner in corners {
-        for key in [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)] {
+        for key in [
+            lane_end(corner.into, true, steps, gaps),
+            lane_end(corner.out, false, steps, gaps),
+        ] {
             if !ends.contains_key(&key) {
                 return Err(splits);
             }
@@ -2113,7 +2187,10 @@ fn step_vertex_plan(
         lines[at].steps.extend(step);
     };
     for corner in corners {
-        let (a, b) = (lane_end(corner.into, true, steps), lane_end(corner.out, false, steps));
+        let (a, b) = (
+            lane_end(corner.into, true, steps, gaps),
+            lane_end(corner.out, false, steps, gaps),
+        );
         let (pa, pb) = (point_of(a), point_of(b));
         if pa != pb {
             add([pa, pb], Some((corner.face, corner.into.id())), None);
@@ -2124,7 +2201,7 @@ fn step_vertex_plan(
     for corner in corners {
         for (lane, entering) in [(corner.into, true), (corner.out, false)] {
             if steps.contains(&lane.edge().id()) {
-                let key = lane_end(lane, entering, steps);
+                let key = lane_end(lane, entering, steps, gaps);
                 let list = images.entry(lane.edge().id()).or_default();
                 if !list.contains(&key) {
                     list.push(key);
@@ -2204,13 +2281,18 @@ fn vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
 ) -> Result<VertexPlan, SkinError> {
-    let ends_of = |corner: &Corner<'_>| [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)];
+    let ends_of = |corner: &Corner<'_>| {
+        [
+            lane_end(corner.into, true, steps, gaps),
+            lane_end(corner.out, false, steps, gaps),
+        ]
+    };
     if at.corners.iter().any(|corner| {
         [corner.into, corner.out]
             .iter()
             .any(|lane| steps.contains(&lane.edge().id()))
     }) {
-        return step_vertex_plan(vertex, at, index, faces, edges, steps);
+        return step_vertex_plan(vertex, at, index, faces, edges, steps, gaps);
     }
     if let Some(image) = at.image {
         // Every curve at the vertex is an image, with the parameter of the old one, or a branch through the image.
@@ -2232,7 +2314,7 @@ fn vertex_plan(
     }
     // Every corner that has a point ends at one: every new edge runs through it.
     if let &[(point, tol)] = points.as_slice()
-        && let Some(plan) = one_point(at, edges, steps, point, tol)
+        && let Some(plan) = one_point(at, edges, steps, gaps, point, tol)
     {
         return Ok(plan);
     }
@@ -2249,10 +2331,16 @@ fn one_point(
     at: &VertexPoints<'_>,
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
+    gaps: &Gaps,
     point: Vec3,
     tol: f64,
 ) -> Option<VertexPlan> {
-    let ends_of = |corner: &Corner<'_>| [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)];
+    let ends_of = |corner: &Corner<'_>| {
+        [
+            lane_end(corner.into, true, steps, gaps),
+            lane_end(corner.out, false, steps, gaps),
+        ]
+    };
     // The parameter of the point on every image, from the corner that found it there.
     let mut known: BTreeMap<(Image, usize), f64> = BTreeMap::new();
     for (corner, found) in at.corners.iter().zip(&at.points) {
@@ -2468,10 +2556,10 @@ fn step_plan(
 /// rule and the failures). Each edge is decided by the images of its places ([`edge_kind`]), each vertex by its images
 /// ([`vertex_points`]). In the order of the dimension, each step from what the one before it found:
 ///
-/// 1. **Points.** Per sharp edge the points of its new curve beside its places ([`beside`]; for the edge a band that
-///    vanishes draws its two rings into, beside the places of each ring, [`ring_beside`]), per vertex the points its
-///    corners end at ([`vertex_points`]): each a point at given distances from the base surfaces of the faces, found
-///    from the old point, with no offset as a surface.
+/// 1. **Points.** Per sharp edge the points of its new curve beside its places ([`beside`]; for the edge a face of two
+///    edges that vanishes draws its edges into, beside the places of each edge, [`drawn_beside`]), per vertex the
+///    points its corners end at ([`vertex_points`]): each a point at given distances from the base surfaces of the
+///    faces, found from the old point, with no offset as a surface.
 /// 2. **Faces.** The offset of the base surface of every face over the image of the box of the face and those points
 ///    ([`Needed`], [`face_plan`]).
 /// 3. **Edges.** Images, and per sharp edge the branch of the two offsets through its points ([`edge_plan`]).
@@ -2482,8 +2570,8 @@ fn step_plan(
 /// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
 /// as gaps ([`gap`]); where an edge collapses in step 4, the faces of it that keep no region are, and once the plan is
 /// made, the faces whose loops have passed each other ([`loop_sides`]). The plan is then made again around the gaps,
-/// until it holds or fails. A plan that fails at the node of a gap, or at the edge a band draws its rings into, fails
-/// with what showed the gap.
+/// until it holds or fails. A plan that fails at the node of a gap, or at the edge a face of two edges draws its edges
+/// into, fails with what showed the gap.
 ///
 /// # Preconditions
 /// At least one face, each named once; as many images as faces, not all the identity.
@@ -2549,7 +2637,8 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unpatched {
     /// The deleted face cannot be a gap ([`Gaps`]): it is neither a disk, of one loop whose edges have two vertices
-    /// and a second face in the body each, nor a band between two rings.
+    /// and a second face in the body each, nor a face of two edges with a different face across each (a band between
+    /// two rings, a lens).
     NoGap(FaceId),
     /// The plan fails: at the node of a gap with [`SkinError::Unclosed`] of a face of it, elsewhere with the failure.
     Fails(SkinError),
@@ -2602,17 +2691,18 @@ enum Stop {
 
 /// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
 /// `faces`; the edges of a disk are left out of the loops of the faces around it, and the vertices it draws together
-/// are one node each; the two rings of a band are one sharp edge between the faces across them, the ring of the lower
-/// ID.
+/// are one node each; the two edges of a face of two edges are one sharp edge between the faces across them, the edge
+/// of the lower ID.
 ///
 /// # Preconditions
 /// At least one face, none of them one of the gaps, and the gaps are those of faces beside them.
 ///
 /// # Errors
-/// [`Stop::Fails`] with the failure of the plan: at the node of a gap, at the edge of a band, and where a gap is no
-/// disk, the failure that showed the gap; where the loops of a face cross, [`SkinError::LoopsPass`]. [`Stop::Gone`]
-/// where an edge collapses and a face of it keeps no region, or the loops of a face have passed each other: those
-/// faces are gaps of the next plan, before a face whose loops cross fails, since every face is judged again on it.
+/// [`Stop::Fails`] with the failure of the plan: at the node of a gap, at the edge of a face of two edges, and where a
+/// gap is no disk, the failure that showed the gap; where the loops of a face cross, [`SkinError::LoopsPass`].
+/// [`Stop::Gone`] where an edge collapses and a face of it keeps no region, or the loops of a face have passed each
+/// other: those faces are gaps of the next plan, before a face whose loops cross fails, since every face is judged
+/// again on it.
 fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -2629,8 +2719,8 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 if gaps.holds_edge(lane.edge().id()) {
                     continue;
                 }
-                // The other ring of a band that vanishes is drawn into the one of the lower ID.
-                let edge = world.edge(gaps.ring_of(lane.edge().id()));
+                // The other edge of a face of two edges that vanishes is drawn into the one of the lower ID.
+                let edge = world.edge(gaps.kept_of(lane.edge().id()));
                 kept = true;
                 if !edge_ids.contains(&edge.id()) {
                     edge_ids.push(edge.id());
@@ -2665,8 +2755,8 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             .zip(images)
             .map(|(&face, image)| Moving::of(world.face(face), image))
             .collect();
-        // The faces across a band that vanishes meet along the branch of the intersection of their images: a sharp
-        // edge.
+        // The faces across a face of two edges that vanishes meet along the branch of the intersection of their
+        // images: a sharp edge.
         let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
             .iter()
             .map(|&id| match gaps.drawn_into(id) {
@@ -2691,10 +2781,11 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 let lanes = lanes_around(world, edge, &index, gaps);
                 let (first, second) = (lanes[0], lanes[1]);
                 let (a, b) = (index[&first.face().id()], index[&second.face().id()]);
-                // Beside the places of the edge; for the ring of a band, beside the places of each of its rings.
+                // Beside the places of the edge; for the edge of a face of two edges, beside the places of each of
+                // its edges.
                 let (found, across, room) = match gaps.drawn_into(id) {
                     Some(_) => {
-                        let ([found, across], room) = ring_beside([first, second], [&moving[a], &moving[b]]);
+                        let ([found, across], room) = drawn_beside([first, second], [&moving[a], &moving[b]]);
                         (found, Some(across), room)
                     }
                     None => {
@@ -2740,9 +2831,10 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 let edge = world.edge(id);
                 let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
                 let lanes = lanes_around(world, edge, &index, gaps);
-                // The edge of a band that vanishes fails as the band: its faces across do not close the gap.
+                // The edge of a face of two edges that vanishes fails as that face: its faces across do not close the
+                // gap.
                 let planned = edge_plan(edge, &lanes, kinds[&id], &index, &face_plans, beside)
-                    .map_err(|error| gaps.ring_cause(id).unwrap_or(error))?;
+                    .map_err(|error| gaps.drawn_cause(id).unwrap_or(error))?;
                 edge_plans.extend(planned);
             }
             Ok(edge_plans)
@@ -2973,7 +3065,7 @@ enum LoopSides {
 /// How the loops of `face` lie to each other in `plan` ([`LoopSides`]): every point at [`LOOP_PLACES`] of each lane of
 /// one loop against every other loop ([`side_of`]), on the offset and on the face, each against the tolerance of its
 /// own edge and that of the nearest lane of the other loop. The edges of a gap are no lanes; a lane of a ring drawn
-/// into another ([`Gaps::ring_of`]) lies on the new curve of that one. A face of one loop keeps its sides; a loop that
+/// into another ([`Gaps::kept_of`]) lies on the new curve of that one. A face of one loop keeps its sides; a loop that
 /// crosses another between those points is not seen.
 ///
 /// # Cost
@@ -3073,7 +3165,7 @@ fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -
 }
 
 /// The direction of `lane` on the new edge `edge`, the image `image`: its direction on its old edge, turned where the
-/// new curve runs against the old one. A lane of a ring drawn into the edge of `image` ([`Gaps::ring_of`]) runs against
+/// new curve runs against the old one. A lane of a ring drawn into the edge of `image` ([`Gaps::kept_of`]) runs against
 /// the lane of that edge, as the two lanes of an edge between two faces do.
 ///
 /// # Preconditions
@@ -3281,8 +3373,9 @@ fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
 
 /// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
 /// its geometry. A face that vanishes in the plan ([`gap`]) has no image, nor have the edges of a disk; the vertices it
-/// draws together have the points of their node, and the two rings of a band are one edge, on which the lane of the
-/// face across the ring of the higher ID runs against that of the face across the other. A face whose image is the
+/// draws together have the points of their node, and the two edges of a face of two edges (a band, a lens) are one
+/// edge, on which the lane of the face across the edge of the higher ID runs against that of the face across the
+/// other; a vertex of a lens that carries no shape then goes ([`merged_at`]). A face whose image is the
 /// identity keeps what it records of being a blend ([`pm_topology::BlendKind`]): it lies on its surface with its cross
 /// section, whatever its neighbours do; the image of any other face is no blend the solid records.
 ///
@@ -3323,8 +3416,8 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             let old = world.edge(image.edge());
             // The image of a smooth edge joins the offsets of its two faces as they joined. An image of a step
             // borders the step face across a sharp edge, and the image of an edge with one face in the skin joins
-            // nothing yet. The edge a band draws its rings into joins two faces that were no neighbours, where they
-            // cut each other: it is sharp, and no side of a blend across it holds.
+            // nothing yet. The edge a face of two edges draws them into joins two faces that were no neighbours, where
+            // they cut each other: it is sharp, and no side of a blend across it holds.
             let band = plan.gaps.drawn_into(image.edge()).is_some();
             let joined = matches!(image, Image::Of(_)) && edge.lanes.len() == FACES_OF_A_JOIN && !band;
             if joined {
@@ -3367,10 +3460,8 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             for lane in into {
                 // From the end of the lane, each edge from where the one before it ended.
                 let (_, _, image) = lane_plans[&lane];
-                let end = match world.lane(lane).direction() {
-                    Direction::Along => 1,
-                    Direction::Against => 0,
-                };
+                // The end of the new edge of the lane where the lane ends: the image is that of the plan.
+                let (_, end) = lane_end(world.lane(lane), true, &BTreeSet::new(), &plan.gaps);
                 let mut at = vertex.on[&(image, end)].0;
                 let mut rest: Vec<(usize, &PCurve)> = vertex
                     .corners
@@ -3490,7 +3581,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             world.vertex_mut(new).raise_tol(deviation);
         }
         world.regroup_shells(body);
-        Skin {
+        let mut skin = Skin {
             body,
             faces: made,
             steps,
@@ -3498,8 +3589,56 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             vertices,
             points: vertex_of.into_iter().collect(),
             corners: corner_of.into_iter().collect(),
-        }
+        };
+        let lenses: BTreeSet<VertexId> = plan
+            .edges
+            .iter()
+            .filter(|(image, _)| plan.gaps.drawn_into(image.edge()).is_some())
+            .flat_map(|(image, _)| {
+                world
+                    .edge(edge_of[image])
+                    .vertices()
+                    .map(|v| v.id())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        merged_at(world, &mut skin, &lenses);
+        skin
     })
+}
+
+/// Merges the two edges at each vertex of `vertices` of the new body of `skin` where the vertex carries no shape: it
+/// has no other edge, and both run on one curve between the same two faces ([`crate::merge::merge_edges_at`]). The
+/// vertices of a lens drawn together to one edge ([`gap`]) are such where no other edge met them: the new edge and
+/// the edge between the same two faces beyond the lens are one. The maps of `skin` name the edge that is left for
+/// both, and lose the vertices that are gone.
+///
+/// # Cost
+/// Per vertex that of the merge: closed forms and a projection, and the loops of the lanes of the edges.
+fn merged_at(world: &mut World, skin: &mut Skin, vertices: &BTreeSet<VertexId>) {
+    for &vertex in vertices {
+        if world.vertices().try_get(vertex).is_none() {
+            continue;
+        }
+        let at: Vec<EdgeId> = world.vertex(vertex).edges().map(|e| e.id()).collect();
+        crate::merge::merge_edges_at(world, vertex);
+        let left = at.iter().copied().find(|&e| world.edges().try_get(e).is_some());
+        for edge in skin
+            .edges
+            .iter_mut()
+            .map(|(_, new)| new)
+            .chain(skin.corners.iter_mut().map(|(_, new)| new))
+        {
+            if world.edges().try_get(*edge).is_none()
+                && let Some(left) = left
+            {
+                *edge = left;
+            }
+        }
+    }
+    skin.vertices
+        .retain(|&(_, new)| world.vertices().try_get(new).is_some());
+    skin.points.retain(|&(_, new)| world.vertices().try_get(new).is_some());
 }
 
 #[cfg(test)]

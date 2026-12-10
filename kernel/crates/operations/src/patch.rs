@@ -8,11 +8,12 @@
 //!
 //! | The region | The faces around it | How it closes |
 //! |---|---|---|
-//! | faces beyond inner loops of the faces around it (a hole, a pocket, a slot, a boss): every loop it borders lies on one face | each covers the disc of its loop on its own surface | the loops go ([`solid_offset::close_feet`]) |
+//! | faces standing on feet of the faces around it (a hole, a pocket, a slot, a boss, a column standing in a ball): every loop it borders lies on one face and bounds a disc of its surface away from it ([`solid_offset::feet_of`]) | each covers the disc of its loop on its own surface | the loops go ([`solid_offset::close_feet`]) |
 //! | a disk whose boundary has vertices and runs over several faces (a fillet, a chamfer, a face with corners) | they are drawn together at one node and meet there in one point, or in the points every three of them meet in with new edges between them | the skin of the body at distance 0 with the region as its gap ([`skin::patched`]) |
 //! | a band between two rings, each one edge without vertices with a different face across (the round at the foot of a boss, a fillet on the rim of a cylinder) | the two faces across are drawn together along one ring edge, the branch of the intersection of their surfaces near the band | likewise |
+//! | a lens: a face of one loop of two edges that share their two vertices, with a different face across each (the cap of a column where a ball cut it beside its start) | the two faces across are drawn together along one edge between the two vertices, the branch of the intersection of their surfaces near the lens; a vertex that then carries no shape goes, its two edges merged into one | likewise |
 //! | a region with an edge of the boundary of a sheet | the hole is open on one side | [`PatchError::OpenWound`] |
-//! | any other shape: a band whose rings have vertices, a region of several loops that are not inner loops | | not built: [`PatchError::NotCovered`] |
+//! | any other shape: a band whose rings have vertices, a region of several loops that are no feet | | not built: [`PatchError::NotCovered`] |
 //!
 //! The two ways to close follow from one rule, each face grows on its surface until it meets another: a loop on one
 //! face meets no other face, so the face covers it alone; a loop over several faces is closed where they meet.
@@ -42,8 +43,8 @@ pub enum PatchError {
     DoesNotClose(FaceId),
     /// The deleted face has an edge of the boundary of its sheet: the hole is open on one side.
     OpenWound(FaceId),
-    /// The deleted faces that hang together with this one have a shape whose patch is not built: neither faces beyond
-    /// inner loops, nor a disk whose boundary has vertices, nor a band between two rings of one edge each (a band whose
+    /// The deleted faces that hang together with this one have a shape whose patch is not built: neither faces standing
+    /// on feet, nor a disk whose boundary has vertices, nor a band between two rings of one edge each (a band whose
     /// rings have vertices, a face of three loops).
     NotCovered(FaceId),
     /// Two faces of the patched body that share no edge and no vertex cut each other: a face that grew runs through
@@ -55,10 +56,11 @@ pub enum PatchError {
     Skin(SkinError),
 }
 
-/// A region of deleted faces beyond inner loops of the faces around it ([`solid_offset::feet_of`]).
+/// A region of deleted faces standing on feet of the faces around it: loops that bound discs of their surfaces away
+/// from their faces ([`solid_offset::feet_of`]).
 struct OnFeet {
     faces: Vec<FaceId>,
-    /// The inner loops it borders, each as its face and the place of the loop among the loops of the face.
+    /// The feet it borders, each as its face and the place of the loop among the loops of the face.
     feet: Vec<(FaceId, usize)>,
 }
 
@@ -73,6 +75,21 @@ struct BodyPatch {
     deleted: BTreeSet<FaceId>,
 }
 
+/// A patched body built beside the body it patches, with where its faces and edges come from.
+///
+/// Invariant: every face of `body` is a key of `faces`, and every edge of it a key of `edges`: the patch creates no
+/// face, and every edge of the patched body is the image of an edge of the body given, the one of the lower ID where it
+/// is that of two (a face of two edges drawn together, two edges merged at a vertex that carries no shape). Established
+/// by [`build`].
+pub(crate) struct Patched {
+    /// The patched body.
+    pub(crate) body: BodyId,
+    /// Per face of the patched body the face of the body given it comes from.
+    pub(crate) faces: BTreeMap<FaceId, FaceId>,
+    /// Per edge of the patched body the edge of the body given it is the image of.
+    pub(crate) edges: BTreeMap<EdgeId, EdgeId>,
+}
+
 /// See [`crate::OperationsWorld::delete_and_patch_faces`].
 pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Result<Vec<BodyId>, PatchError> {
     let mut by_body: BTreeMap<BodyId, BTreeSet<FaceId>> = BTreeMap::new();
@@ -83,22 +100,14 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
         .into_iter()
         .map(|(body, deleted)| planned(world, body, deleted))
         .collect::<Result<_, _>>()?;
-    let mut built: Vec<(BodyId, BTreeMap<FaceId, FaceId>)> = Vec::with_capacity(patches.len());
+    let mut built: Vec<Patched> = Vec::with_capacity(patches.len());
     for patch in &patches {
         built.push(build(world, patch));
     }
-    // A face that grew may run through another face of its body, which no plan sees.
-    for (made, _) in &built {
-        if let Some((a, b)) = world.body(*made).crossing_faces() {
-            let source = |new: FaceId| {
-                built
-                    .iter()
-                    .find_map(|(_, sources)| sources.get(&new).copied())
-                    .expect("every face of a patched body comes from a face of the body given")
-            };
-            let error = PatchError::Crosses(source(a), source(b));
-            for (made, _) in &built {
-                world.remove_body(*made);
+    for k in 0..built.len() {
+        if let Err(error) = checked(world, &built[k]) {
+            for made in &built {
+                world.remove_body(made.body);
             }
             return Err(error);
         }
@@ -106,7 +115,56 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
     for patch in &patches {
         world.remove_body(patch.body);
     }
-    Ok(built.into_iter().map(|(made, _)| made).collect())
+    Ok(built.into_iter().map(|made| made.body).collect())
+}
+
+/// The patch of the faces `faces` of one body, built beside it ([`Patched`]): the body given stays as it is, whether
+/// the patch succeeds or not.
+///
+/// # Preconditions
+/// `faces` are faces of one body, at least one.
+///
+/// # Errors
+/// Those of [`crate::OperationsWorld::delete_and_patch_faces`] for the body; the world is unchanged then.
+///
+/// # Cost
+/// That of the patch of one body; the body given is not removed.
+pub(crate) fn patched_beside(world: &mut World, faces: &[FaceId]) -> Result<Patched, PatchError> {
+    let body = world.face(faces[0]).body().id();
+    assert!(
+        faces.iter().all(|&face| world.face(face).body().id() == body),
+        "the faces patched beside their body are faces of one body"
+    );
+    let patch = planned(world, body, faces.iter().copied().collect())?;
+    let made = build(world, &patch);
+    if let Err(error) = checked(world, &made) {
+        world.remove_body(made.body);
+        return Err(error);
+    }
+    Ok(made)
+}
+
+/// Whether the patched body `made` holds no two faces that cut each other: a face that grew may run through another
+/// face of its body, which no plan sees.
+///
+/// # Errors
+/// [`PatchError::Crosses`] with the two faces of the body given that the faces that cut each other come from.
+///
+/// # Cost
+/// That of [`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`] over the patched body.
+fn checked(world: &World, made: &Patched) -> Result<(), PatchError> {
+    match world.body(made.body).crossing_faces() {
+        Some((a, b)) => {
+            let source = |new: FaceId| {
+                *made
+                    .faces
+                    .get(&new)
+                    .expect("every face of a patched body comes from a face of the body given")
+            };
+            Err(PatchError::Crosses(source(a), source(b)))
+        }
+        None => Ok(()),
+    }
 }
 
 /// The patch of `body` without its faces `deleted` ([`BodyPatch`]), planned without changing the world.
@@ -144,7 +202,7 @@ fn planned(world: &World, body: BodyId, deleted: BTreeSet<FaceId>) -> Result<Bod
     if kept.is_empty() {
         return Err(PatchError::DoesNotClose(first));
     }
-    // The faces beyond inner loops stay faces of the skin for now: they go once the body is built.
+    // The faces standing on feet stay faces of the skin for now: they go once the body is built.
     let skin = if gone.is_empty() {
         None
     } else {
@@ -185,15 +243,15 @@ fn regions(world: &World, deleted: &BTreeSet<FaceId>) -> Vec<Vec<FaceId>> {
 }
 
 /// Builds the patched body of `patch` beside the old one: the skin of its plan, or a copy where every region closes by
-/// its feet, with the feet then closed over their faces. Returns the new body and per face of it the face of the old
-/// body it comes from. The faces, the body and every edge and vertex that is the image of one keep their names; the
+/// its feet, with the feet then closed over their faces. Returns the new body with where its faces and edges come
+/// from ([`Patched`]). The faces, the body and every edge and vertex that is the image of one keep their names; the
 /// edges and vertices where faces meet anew have none.
 ///
 /// # Cost
 /// O(objects of the body); per foot its face rebuilt.
-fn build(world: &mut World, patch: &BodyPatch) -> (BodyId, BTreeMap<FaceId, FaceId>) {
+fn build(world: &mut World, patch: &BodyPatch) -> Patched {
     let kind = world.body(patch.body).kind();
-    let (made, image) = match &patch.skin {
+    let (made, image, edges) = match &patch.skin {
         Some(plan) => {
             let body_name = world.body(patch.body).name().clone();
             let made = skin::built(world, plan, kind, |cell| match cell {
@@ -231,13 +289,23 @@ fn build(world: &mut World, patch: &BodyPatch) -> (BodyId, BTreeMap<FaceId, Face
                     world.vertex_mut(vertex).set_name(name);
                 }
             }
-            (made.body, made.faces.into_iter().collect::<BTreeMap<_, _>>())
+            (
+                made.body,
+                made.faces.into_iter().collect::<BTreeMap<_, _>>(),
+                made.edges,
+            )
         }
         None => {
             let copy = world.copy_body_mapped(patch.body);
-            (copy.body, copy.faces.into_iter().collect())
+            (copy.body, copy.faces.into_iter().collect(), copy.edges)
         }
     };
+    // Per new edge the old one of the lower ID it is the image of.
+    let mut edge_sources: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    for (old, new) in edges {
+        let source = edge_sources.entry(new).or_insert(old);
+        *source = (*source).min(old);
+    }
     let mut sources: BTreeMap<FaceId, FaceId> = image.iter().map(|(&old, &new)| (new, old)).collect();
     // All feet at once: a face may be the foot of several regions.
     let feet: Vec<(FaceId, usize)> = patch
@@ -258,5 +326,11 @@ fn build(world: &mut World, patch: &BodyPatch) -> (BodyId, BTreeMap<FaceId, Face
         sources.insert(rebuilt, face);
     }
     world.regroup_shells(made);
-    (made, sources)
+    // The edges only the faces on feet used went with them.
+    edge_sources.retain(|&new, _| world.edges().try_get(new).is_some());
+    Patched {
+        body: made,
+        faces: sources,
+        edges: edge_sources,
+    }
 }

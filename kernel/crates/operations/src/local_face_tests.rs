@@ -12,7 +12,7 @@ use pm_numerics::{Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
-use crate::blend_tests::chamfered_hole;
+use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
@@ -426,4 +426,440 @@ fn a_side_moved_into_a_hole_near_it_is_the_moved_block_without_the_hole() {
     let segment = 25.0 * acos(0.8) - 4.0 * sqrt(9.0);
     let expected = 40.0 * 37.0 * 20.0 - (25.0 * PI - segment) * 20.0;
     assert!(near(volume, expected), "{volume} against {expected}");
+}
+
+/// A face of the ball or of the column of [`ball_and_column`], by what it is.
+#[derive(Clone, Copy, Debug)]
+enum OfBallAndColumn {
+    /// The sphere.
+    Sphere,
+    /// The side of the column.
+    Side,
+    /// The start of the column, at y = 0, which the ball cuts.
+    Start,
+    /// The end of the column, at y = −60.
+    End,
+}
+
+impl OfBallAndColumn {
+    /// The face of `body` this is.
+    fn of(self, world: &World, body: BodyId) -> FaceId {
+        let on = |sphere: bool| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| match sphere {
+                    true => matches!(f.surface(), pm_geometry::Surface::Sphere(_)),
+                    false => matches!(f.surface(), pm_geometry::Surface::Cylinder(_)),
+                })
+                .expect("a face on that surface")
+                .id()
+        };
+        match self {
+            OfBallAndColumn::Sphere => on(true),
+            OfBallAndColumn::Side => on(false),
+            OfBallAndColumn::Start => facing(world, body, Vec3::Y),
+            OfBallAndColumn::End => facing(world, body, -Vec3::Y),
+        }
+    }
+}
+
+/// The faces, edges and vertices of a solid with its volume.
+type Census = (usize, usize, usize, f64);
+
+/// The faces, edges and vertices and the volume of each of `bodies`, ordered by the volume.
+fn census(world: &World, bodies: &[BodyId]) -> Vec<Census> {
+    let mut all: Vec<Census> = bodies
+        .iter()
+        .map(|&b| {
+            let body = world.body(b);
+            // To a billionth of the volume, of which a first rough one tells the size.
+            let rough = body.mass_properties(1.0).expect("converges").volume;
+            let volume = body.mass_properties(1e-9 * rough).expect("converges").volume;
+            (
+                body.faces().count(),
+                body.edges().count(),
+                body.vertices().count(),
+                volume,
+            )
+        })
+        .collect();
+    all.sort_by(|a, b| a.3.total_cmp(&b.3));
+    all
+}
+
+/// The face `which` of the ball standing in the column moved by `distance`, against the general case: the ball and the
+/// column built apart, the face moved on its own primitive, the two united. Returns the census of the result.
+fn moved_against_the_two_apart(which: OfBallAndColumn, distance: f64) -> Vec<Census> {
+    let mut world = World::new();
+    let (body, _) = ball_and_column(&mut world);
+    let face = which.of(&world, body);
+    let result = moved(&mut world, body, &[face], distance).expect("taken by its features");
+    let got = census(&world, &result);
+
+    let mut world = World::new();
+    let (ball, column) = ball_and_column_apart(&mut world);
+    let (ball, column) = match which {
+        OfBallAndColumn::Sphere => {
+            let sphere = which.of(&world, ball);
+            (moved(&mut world, ball, &[sphere], distance).expect("a ball")[0], column)
+        }
+        OfBallAndColumn::Side | OfBallAndColumn::Start | OfBallAndColumn::End => {
+            let face = which.of(&world, column);
+            (ball, moved(&mut world, column, &[face], distance).expect("a column")[0])
+        }
+    };
+    let united = world.boolean(ball, &[column], BoolOp::Unite).expect("united").bodies;
+    let general = census(&world, &united);
+    assert_eq!(
+        got.len(),
+        general.len(),
+        "{which:?} by {distance}: {got:?} against {general:?}"
+    );
+    for (a, b) in got.iter().zip(&general) {
+        assert_eq!(
+            (a.0, a.1, a.2),
+            (b.0, b.1, b.2),
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+        assert!(
+            (a.3 - b.3).abs() <= 1e-6 * b.3,
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+    }
+    got
+}
+
+#[test]
+fn a_column_standing_in_a_ball_with_a_face_moved_is_the_ball_and_the_column_each_moved_and_united() {
+    // The ball is B₀ and the whole column, closed by its side and its start over the cap where it entered the ball,
+    // is the feature: each piece moves its own face, and the union finds every edge between them anew.
+    use OfBallAndColumn::{End, Side, Sphere, Start};
+    let (ball, column) = (30.0, 18.0);
+    let disc = |r: f64| PI * r * r;
+    let sphere = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    // The end moved into the material past the lowest point where the side enters the ball (y = −26): the shorter
+    // column, whose end the ball cuts. The start moved out of the material: the longer column.
+    let end = moved_against_the_two_apart(End, -42.0);
+    assert_eq!(end.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(), vec![(4, 6, 4)]);
+    let start = moved_against_the_two_apart(Start, 10.0);
+    assert_eq!(
+        start.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(4, 4, 2)]
+    );
+    // The ball moved out of the material over the whole start: the larger ball and the column, the start gone.
+    let grown = moved_against_the_two_apart(Sphere, 23.0);
+    assert_eq!(
+        grown.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(3, 2, 0)]
+    );
+    // The ball moved into the material off the column: the smaller ball and the whole column, two solids.
+    let apart = moved_against_the_two_apart(Sphere, -19.0);
+    assert_eq!(
+        apart.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(1, 0, 0), (3, 2, 0)]
+    );
+    assert!((apart[0].3 - sphere(ball - 19.0)).abs() < 1e-6 * apart[0].3);
+    assert!((apart[1].3 - disc(column) * 60.0).abs() < 1e-6 * apart[1].3);
+    // The side moved out of the material over the ball: the wider column, out of whose start the half of the ball
+    // beyond y = 0 rises. The circle where the start cuts the ball runs through both poles of the sphere (its axis is
+    // z), which split it into two edges.
+    let wide = moved_against_the_two_apart(Side, 46.0);
+    assert_eq!(
+        wide.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(4, 4, 2)]
+    );
+    let half = sphere(ball) / 2.0;
+    assert!((wide[0].3 - (disc(column + 46.0) * 60.0 + half)).abs() < 1e-6 * wide[0].3);
+    // The side moved into the material off the ball: the ball and the thinner column, two solids.
+    let thin = moved_against_the_two_apart(Side, -17.0);
+    assert_eq!(
+        thin.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(3, 2, 0), (1, 0, 0)]
+    );
+    assert!((thin[0].3 - disc(column - 17.0) * 60.0).abs() < 1e-6 * thin[0].3);
+    assert!((thin[1].3 - sphere(ball)).abs() < 1e-6 * thin[1].3);
+}
+
+#[test]
+fn two_balls_united_with_one_moved_off_the_other_are_two_balls() {
+    // The ball of radius 8 about (12, 0, 0) on the ball of radius 10 about the origin, moved into the material by 7:
+    // the ball of radius 1 lies apart. Each sphere is a feature of the other: one decomposition, two balls.
+    let mut world = World::new();
+    let a = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+    let b = crate::boolean_tests::ball(&mut world, 2, Vec3::new(12.0, 0.0, 0.0), 8.0);
+    let united = world.boolean(a, &[b], BoolOp::Unite).expect("two balls").bodies[0];
+    let smaller = world
+        .body(united)
+        .faces()
+        .find(|f| f.point(f.inner_point()).x > 10.0)
+        .expect("the sphere of the smaller ball")
+        .id();
+    let result = moved(&mut world, united, &[smaller], -7.0).expect("two balls");
+    let got = census(&world, &result);
+    let sphere = |r: f64| 4.0 / 3.0 * PI * r * r * r;
+    assert_eq!(
+        got.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+        vec![(1, 0, 0), (1, 0, 0)]
+    );
+    assert!((got[0].3 - sphere(1.0)).abs() < 1e-6 * got[0].3);
+    assert!((got[1].3 - sphere(10.0)).abs() < 1e-6 * got[1].3);
+}
+
+/// The radius of the ball of the domes, the dimples and the half ball below.
+const DOME_RADIUS: f64 = 10.0;
+
+/// The upper half of the ball of radius `radius` about `centre`: the ball less the block below the plane z = `centre.z`.
+pub(crate) fn half_ball(world: &mut World, centre: Vec3, radius: f64) -> BodyId {
+    let whole = crate::boolean_tests::ball(world, 2, centre, radius);
+    let reach = 2.0 * radius;
+    let below = block(
+        world,
+        3,
+        centre - Vec3::new(reach, reach, reach),
+        centre + Vec3::new(reach, reach, 0.0),
+    );
+    world
+        .boolean(whole, &[below], BoolOp::Subtract)
+        .expect("a half ball")
+        .bodies[0]
+}
+
+/// The plate 40 × 40 × `thickness` with the dome of radius [`DOME_RADIUS`] about the middle of its top on it.
+/// `ball_first`: the dome is built before the plate, so that its sphere is the first face of the solid; `dome_target`:
+/// the dome is the target of the union, else the plate.
+pub(crate) fn dome_on_plate(world: &mut World, thickness: f64, ball_first: bool, dome_target: bool) -> BodyId {
+    let centre = Vec3::new(20.0, 20.0, thickness);
+    let (plate, dome) = if ball_first {
+        let dome = half_ball(world, centre, DOME_RADIUS);
+        (block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, thickness)), dome)
+    } else {
+        let plate = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, thickness));
+        (plate, half_ball(world, centre, DOME_RADIUS))
+    };
+    let (target, tool) = if dome_target { (dome, plate) } else { (plate, dome) };
+    world
+        .boolean(target, &[tool], BoolOp::Unite)
+        .expect("the dome on the plate")
+        .bodies[0]
+}
+
+/// The block 40 × 40 × 20 less the ball of radius [`DOME_RADIUS`] about the middle of its top: a spherical dimple.
+/// `ball_first`: the ball is built before the block, so that the sphere is the first face of the solid.
+pub(crate) fn dimpled_block(world: &mut World, ball_first: bool) -> BodyId {
+    let centre = Vec3::new(20.0, 20.0, 20.0);
+    let (b, ball) = if ball_first {
+        let ball = crate::boolean_tests::ball(world, 2, centre, DOME_RADIUS);
+        (block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0)), ball)
+    } else {
+        let b = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        (b, crate::boolean_tests::ball(world, 2, centre, DOME_RADIUS))
+    };
+    world.boolean(b, &[ball], BoolOp::Subtract).expect("the dimple").bodies[0]
+}
+
+/// Whether the first face of `body` lies on a sphere.
+fn sphere_first(world: &World, body: BodyId) -> bool {
+    let first = world.body(body).faces().next().expect("a solid has faces");
+    matches!(first.surface(), pm_geometry::Surface::Sphere(_))
+}
+
+/// The volume of the part of a ball of radius `r` between the planes at heights `from` and `to` above its centre,
+/// −r ≤ `from` ≤ `to` ≤ r: π (r² h − (to³ − from³) / 3) with h = to − from.
+fn ball_slab(r: f64, from: f64, to: f64) -> f64 {
+    PI * (r * r * (to - from) - (to * to * to - from * from * from) / 3.0)
+}
+
+/// The counts of the one solid of `got` and whether its volume is `volume`.
+fn one_solid_of(got: &[Census], counts: (usize, usize, usize), volume: f64, what: &str) {
+    let [solid] = got else {
+        panic!("{what}: one solid, got {got:?}");
+    };
+    assert_eq!((solid.0, solid.1, solid.2), counts, "{what}: {got:?}");
+    assert!(
+        (solid.3 - volume).abs() <= 1e-6 * volume,
+        "{what}: {got:?} against {volume}"
+    );
+}
+
+#[test]
+fn a_dome_on_a_plate_with_the_top_moved_is_the_same_solid_however_it_was_built() {
+    // The top moved by 3 cuts the dome at 3 above its foot. Moved by 11 it passes the top of the dome, which it
+    // swallows: the plate of 12 is the dome, held in the ball the sphere closes into, and the plate 23 thick; in the
+    // plate of 4 the ball pokes out below, the dome is closed by a cap on the top, and that half ball with its flat face
+    // moved past its top has no image: the skin of the solid fails. Whichever face comes first, and whichever body was
+    // the target of the union, the same.
+    for thickness in [4.0, 12.0] {
+        for (ball_first, dome_target) in [(false, false), (false, true), (true, false), (true, true)] {
+            let what = format!("plate of {thickness}, ball first {ball_first}, dome the target {dome_target}");
+            let mut world = World::new();
+            let body = dome_on_plate(&mut world, thickness, ball_first, dome_target);
+            assert_eq!(sphere_first(&world, body), ball_first, "{what}");
+            let top = facing_where(&world, body, Vec3::Z, |p| p.z > thickness - 1e-6);
+            let cut = moved(&mut world, body, &[top], 3.0).expect("the dome cut");
+            let dome = ball_slab(DOME_RADIUS, 3.0, DOME_RADIUS);
+            one_solid_of(
+                &census(&world, &cut),
+                (7, 13, 8),
+                1600.0 * (thickness + 3.0) + dome,
+                &what,
+            );
+            let mut world = World::new();
+            let body = dome_on_plate(&mut world, thickness, ball_first, dome_target);
+            let top = facing_where(&world, body, Vec3::Z, |p| p.z > thickness - 1e-6);
+            let swallowed = moved(&mut world, body, &[top], 11.0);
+            if thickness > DOME_RADIUS {
+                let plate = swallowed.expect("the thicker plate");
+                one_solid_of(&census(&world, &plate), (6, 12, 8), 1600.0 * (thickness + 11.0), &what);
+            } else {
+                assert!(
+                    matches!(swallowed, Err(SolidOffsetError::Skin(_))),
+                    "{what}: {swallowed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_half_ball_with_its_flat_face_moved_past_its_top_fails_and_short_of_it_is_cut() {
+    // The flat face moved up by 3 cuts the half ball 3 above its centre. Moved up by 11, past the top: the half ball has
+    // no piece that has fewer faces than it, and the skin of the solid fails.
+    let mut world = World::new();
+    let half = half_ball(&mut world, Vec3::ZERO, DOME_RADIUS);
+    let flat = facing(&world, half, -Vec3::Z);
+    let cut = moved(&mut world, half, &[flat], -3.0).expect("the half ball cut");
+    one_solid_of(
+        &census(&world, &cut),
+        (2, 1, 0),
+        ball_slab(DOME_RADIUS, 3.0, DOME_RADIUS),
+        "by 3",
+    );
+    let mut world = World::new();
+    let half = half_ball(&mut world, Vec3::ZERO, DOME_RADIUS);
+    let flat = facing(&world, half, -Vec3::Z);
+    let failed = moved(&mut world, half, &[flat], -11.0);
+    assert!(matches!(failed, Err(SolidOffsetError::Skin(_))), "{failed:?}");
+}
+
+#[test]
+fn a_block_with_a_spherical_dimple_with_its_top_moved_is_the_same_solid_however_it_was_built() {
+    // The dimple is the half ball below the top. Raised by 3 the top leaves the slab of the ball up to 3 above its
+    // centre in the dimple, lowered by 3 the cap below; raised by 11 past the top of the ball, the ball is a cavity
+    // (a second shell); lowered by 11 past its bottom, the dimple is gone.
+    let r = DOME_RADIUS;
+    let cases = [
+        (3.0, (7, 13, 8), 1600.0 * 23.0 - ball_slab(r, -r, 3.0)),
+        (-3.0, (7, 13, 8), 1600.0 * 17.0 - ball_slab(r, -r, -3.0)),
+        (11.0, (7, 12, 8), 1600.0 * 31.0 - ball_slab(r, -r, r)),
+        (-11.0, (6, 12, 8), 1600.0 * 9.0),
+    ];
+    for ball_first in [false, true] {
+        for (distance, counts, volume) in cases {
+            let what = format!("ball first {ball_first}, by {distance}");
+            let mut world = World::new();
+            let body = dimpled_block(&mut world, ball_first);
+            assert_eq!(sphere_first(&world, body), ball_first, "{what}");
+            let top = facing_where(&world, body, Vec3::Z, |p| p.z > 20.0 - 1e-6);
+            let result = moved(&mut world, body, &[top], distance).expect("the block moved");
+            one_solid_of(&census(&world, &result), counts, volume, &what);
+        }
+    }
+}
+
+/// The block 40 × 40 × 10 with the dome of radius [`DOME_RADIUS`] about the middle of its top, and the plate
+/// [5, 35] × [19, 21] × [10, `height`] standing on both: the plate stands on the top and runs through the sphere.
+/// `top`: the top of the block at this height instead of 10, the dome and the plate as before; `wall`: the side of the
+/// plate towards −y at this y instead of 19.
+fn plate_on_a_dome(world: &mut World, top: f64, wall: f64, height: f64) -> BodyId {
+    let b = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, top));
+    let dome = half_ball(world, Vec3::new(20.0, 20.0, 10.0), DOME_RADIUS);
+    let plate = block(world, 4, Vec3::new(5.0, wall, 10.0), Vec3::new(35.0, 21.0, height));
+    world.boolean(b, &[dome, plate], BoolOp::Unite).expect("united").bodies[0]
+}
+
+#[test]
+fn a_thin_plate_standing_on_a_block_and_through_its_dome_moves_as_the_solid_built_moved() {
+    // Against the solid built with the face where it is moved to: the top of the block, the top of the plate and its
+    // side, each moved out by 3.
+    let general = |top: f64, wall: f64, height: f64| {
+        let mut world = World::new();
+        let body = plate_on_a_dome(&mut world, top, wall, height);
+        census(&world, &[body])
+    };
+    let cases: [(&str, Vec3, f64, Vec<Census>); 3] = [
+        ("top", Vec3::Z, 3.0, general(13.0, 19.0, 25.0)),
+        ("plate", Vec3::Z, 3.0, general(10.0, 19.0, 28.0)),
+        ("side", -Vec3::Y, 3.0, general(10.0, 16.0, 25.0)),
+    ];
+    for (which, normal, distance, expected) in cases {
+        let mut world = World::new();
+        let body = plate_on_a_dome(&mut world, 10.0, 19.0, 25.0);
+        let face = match which {
+            "top" => facing_where(&world, body, normal, |p| p.z < 10.0 + 1e-6),
+            "plate" => facing_where(&world, body, normal, |p| p.z > 20.0),
+            _ => facing_where(&world, body, normal, |p| p.z > 10.0 + 1e-6),
+        };
+        let result = moved(&mut world, body, &[face], distance).expect("moved");
+        let [(f, e, v, volume)] = expected.as_slice() else {
+            panic!("{which}: one solid built, got {expected:?}");
+        };
+        one_solid_of(&census(&world, &result), (*f, *e, *v), *volume, which);
+    }
+    // The top moved past the top of the dome: the skin of the solid fails. The plate, which stands on the top and on
+    // the sphere, is no feature; the dome and the plate together are one, standing on the top, closed by a cap there,
+    // whose piece with the cap moved past the dome has no image either.
+    let mut world = World::new();
+    let body = plate_on_a_dome(&mut world, 10.0, 19.0, 25.0);
+    let top = facing_where(&world, body, Vec3::Z, |p| p.z < 10.0 + 1e-6);
+    let failed = moved(&mut world, body, &[top], 11.0);
+    assert!(matches!(failed, Err(SolidOffsetError::Skin(_))), "{failed:?}");
+}
+
+/// The block 40 × 40 × 20 with the pocket [10, 30]² from z = 10 up, and in the middle of its floor the dimple of the
+/// ball of radius 5 about (20, 20, 10).
+pub(crate) fn pocket_with_a_dimple(world: &mut World) -> BodyId {
+    let b = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+    let pocket = block(world, 2, Vec3::new(10.0, 10.0, 10.0), Vec3::new(30.0, 30.0, 30.0));
+    let ball = crate::boolean_tests::ball(world, 3, Vec3::new(20.0, 20.0, 10.0), 5.0);
+    world
+        .boolean(b, &[pocket, ball], BoolOp::Subtract)
+        .expect("pocketed")
+        .bodies[0]
+}
+
+#[test]
+fn a_pocket_with_a_dimple_in_its_floor_moves_its_top_and_its_floor() {
+    // The top moved by ±3: the block and the pocket 3 higher or lower, the dimple as it is. The floor raised by 3: the
+    // dimple is the ball below 3 above its centre. The top moved down past the floor: nothing of the pocket is left,
+    // which the skin does not build.
+    let dimple = ball_slab(5.0, -5.0, 0.0);
+    let cases = [
+        ("top", 3.0, 1600.0 * 23.0 - 400.0 * 13.0 - dimple),
+        ("top", -3.0, 1600.0 * 17.0 - 400.0 * 7.0 - dimple),
+        ("floor", 3.0, 1600.0 * 20.0 - 400.0 * 7.0 - ball_slab(5.0, -5.0, 3.0)),
+    ];
+    for (which, distance, volume) in cases {
+        let mut world = World::new();
+        let body = pocket_with_a_dimple(&mut world);
+        let face = match which {
+            "top" => facing_where(&world, body, Vec3::Z, |p| p.z > 20.0 - 1e-6),
+            _ => facing_where(&world, body, Vec3::Z, |p| p.z < 10.0 + 1e-6),
+        };
+        let result = moved(&mut world, body, &[face], distance).expect("moved");
+        one_solid_of(
+            &census(&world, &result),
+            (12, 25, 16),
+            volume,
+            &format!("{which} by {distance}"),
+        );
+    }
+    let mut world = World::new();
+    let body = pocket_with_a_dimple(&mut world);
+    let top = facing_where(&world, body, Vec3::Z, |p| p.z > 20.0 - 1e-6);
+    let failed = moved(&mut world, body, &[top], -11.0);
+    assert!(
+        matches!(failed, Err(SolidOffsetError::Skin(SkinError::Collapses(_)))),
+        "{failed:?}"
+    );
 }

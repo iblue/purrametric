@@ -1,0 +1,105 @@
+{
+  "test": "bugs/report-180453-side-of-a-column-standing-in-a-ball-moved-out-over-the-ball",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 837036.098891584,
+      "area": 53168.93586278023,
+      "centroid": [
+        1.093819232364344,
+        -27.45043868388556,
+        1.5994592820580486e-16
+      ],
+      "min": [
+        -61.425140945651314,
+        -60.0,
+        -64.5300481787455
+      ],
+      "max": [
+        67.63495541183968,
+        29.194826693148226,
+        64.5300481787455
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1696,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 505,
+        "LeafCopies": 3,
+        "MarchingSteps": 64,
+        "NewtonSolves": 136,
+        "NewtonSteps": 160,
+        "Projections": 230,
+        "RootSteps": 46,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1726,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "MoveFace 7",
+      "counters": {
+        "BandParts": 38,
+        "CandidatePairs": 73,
+        "Classifications": 815,
+        "CurveEvaluations": 34135,
+        "CurveSurfaceIntersections": 35,
+        "FaceIntersections": 11,
+        "IsolationParts": 11648,
+        "LeafCopies": 18,
+        "MarchingSteps": 8,
+        "NewtonSolves": 2846,
+        "NewtonSteps": 2465,
+        "NotConverged": 13,
+        "Projections": 7070,
+        "QuadratureIntervals": 10,
+        "RootSteps": 3324,
+        "SubdivisionPairs": 117,
+        "SurfaceEvaluations": 10372,
+        "SurfaceIntersections": 14
+      }
+    }
+  ]
+}

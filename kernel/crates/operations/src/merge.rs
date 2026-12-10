@@ -329,6 +329,7 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     let Some((t, shared, joined)) = continuation(world, vertex, keep, other) else {
         return;
     };
+    let t = closing_end(world, vertex, keep, other, t);
     // The data of an intersection continued by those of another trace of the same branch: the edge takes the curve
     // joined over both, and its lanes the curves joined in their parameter planes.
     if let Some(joined) = joined {
@@ -382,6 +383,38 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         }
     }
     ring(world, keep);
+}
+
+/// The end `t` on the curve of `keep` of the edge that `keep` and `other` merged at `vertex` make, where it closes: the
+/// far vertex of `other` is the other end of `keep`, and the curve of `keep` has a period. Then both are parameters of
+/// that one vertex on one curve, and where `t` lies within the reach of twice its tolerance of that end one period on
+/// (as [`continuation`] takes the two ends at `vertex` for one place), the edge ends there exactly: it runs over one
+/// period of its curve. Otherwise, and for an edge that does not close, `t` as found.
+///
+/// # Cost
+/// O(1).
+fn closing_end(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId, t: f64) -> f64 {
+    let (k, o) = (world.edge(keep), world.edge(other));
+    let id = |v: Option<VertexRef<'_>>| v.map(|x| x.id());
+    let at_end = id(k.end()) == Some(vertex);
+    let far = if id(o.start()) == Some(vertex) {
+        o.end()
+    } else {
+        o.start()
+    };
+    let (own_far, from) = if at_end { (k.start(), k.t0()) } else { (k.end(), k.t1()) };
+    let (Some(far), Some(own_far), Some(period)) = (far, own_far, k.curve().period()) else {
+        return t;
+    };
+    if far.id() != own_far.id() {
+        return t;
+    }
+    let closed = if at_end { from + period } else { from - period };
+    let reach = k.curve().parameter_reach(closed, far.tolerance() + far.tolerance());
+    match compare_with_tolerance(t, closed, reach) {
+        Comparison::Within => closed,
+        Comparison::Less | Comparison::Greater => t,
+    }
 }
 
 /// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, runs over one period
@@ -669,6 +702,39 @@ mod tests {
             merge_edges_at(&mut world, vertex);
             assert!(world.vertices().try_get(vertex).is_none(), "from {from}");
             assert_eq!((world.edge(first).t0(), world.edge(first).t1()), general, "from {from}");
+        }
+    }
+
+    #[test]
+    fn two_arcs_that_close_an_ellipse_merge_into_a_ring_where_they_end_at_its_vertex_within_its_tolerance() {
+        // The ellipse of the semi-axes 5 and 3.5 split at the parameters 0 and 1: the first arc over [0, 1], the second
+        // from 1 on round to the vertex at 0, ending one period on with a deviation `off`. Merged at the vertex at 1,
+        // the edge closes at the vertex at 0; where it ends there within the reach of the tolerance of that vertex, it
+        // runs over one period exactly and becomes a ring, as the general case with the exact end does. Ended a
+        // thousandth beyond, it is no period of the ellipse: a closed edge that keeps its vertex.
+        let tau = std::f64::consts::TAU;
+        for (off, ring) in [(0.0, true), (1e-7, true), (-1e-7, true), (1e-3, false)] {
+            let ellipse = pm_geometry::Ellipse::new(
+                pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                5.0,
+                3.5,
+            );
+            let curve = Curve::Ellipse(ellipse);
+            let mut world = World::new();
+            let (start, middle) = (
+                world.add_vertex(curve.eval(0.0), None, None),
+                world.add_vertex(curve.eval(1.0), None, None),
+            );
+            let first = world.add_edge(curve.clone(), 0.0, 1.0, Some(start), Some(middle), None, None);
+            world.add_edge(curve, 1.0, tau + off, Some(middle), Some(start), None, None);
+            merge_edges_at(&mut world, middle);
+            assert!(world.vertices().try_get(middle).is_none(), "{off}");
+            let edge = world.edge(first);
+            assert_eq!(edge.is_ring(), ring, "{off}");
+            assert_eq!(world.vertices().try_get(start).is_none(), ring, "{off}");
+            if ring {
+                assert_eq!((edge.t0(), edge.t1()), (0.0, tau), "{off}");
+            }
         }
     }
 

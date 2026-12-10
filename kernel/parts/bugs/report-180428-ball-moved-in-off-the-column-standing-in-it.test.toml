@@ -1,0 +1,27 @@
+description = "Bug report 2026-12-10-180428: the ball moved 19 into the material, off the column standing in it. The solid is taken by its features: the smaller ball and the whole column, two solids."
+
+# Checked by hand against the general case of the rule (the plan of the Move Face reports): the ball and the column
+# built apart, the sphere moved on the ball built apart: the ball of radius 10.194826693148226 lies apart from the
+# column, two solids, the column π r² · 60 = 64722.341 with its two rings and no vertex, the ball 4438.417.
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹MoveFace 6: Piece, Around(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 64722.341418269396
+area = 9143.074968090397
+centroid = [3.1049072330941883, -29.999999999999996, -0.0000000000000002361824438284938]
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹MoveFace 6: Piece, Around(Revolve 1 · Side(Sketch 1 / Circle 1))›"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 0
+volume = 4438.417497202256
+area = 1306.0793373325046
+centroid = [-29.194826693148226, 0.0000000000000008359622845819215, -0.00000000000000017099228548266578]

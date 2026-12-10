@@ -457,6 +457,56 @@ fn a_band_between_two_rings_gives_the_sharp_ring_edge_back() {
 }
 
 #[test]
+fn a_lens_between_two_faces_gives_their_edge_back_and_its_vertices_go() {
+    // The column of radius 18 about the axis through (3, 0, 0) along −y, from y = 0 to −60, less the ball of radius 30
+    // about (−30, 0, 0): the ball cuts a cap out of the column beside its start, a disk on the sphere between the side
+    // and the start bounded by two edges that share their two vertices. Patched, the side and the start meet again
+    // across it along the circle of the start: the whole column, three faces, two ring edges, no vertex, π · 18² · 60.
+    let (radius, offset, length, ball) = (18.0, 3.0, 60.0, 30.0);
+    let mut world = World::new();
+    let frame = pm_geometry::Frame::new(Vec3::new(offset, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let solid = crate::boolean_tests::column_on(&mut world, 1, frame, radius, length);
+    let tool = crate::boolean_tests::ball(&mut world, 2, Vec3::new(-ball, 0.0, 0.0), ball);
+    let cut = world
+        .boolean(solid, &[tool], BoolOp::Subtract)
+        .expect("the column less the ball")
+        .bodies[0];
+    let caps = faces_on(&world, cut, |s| matches!(s, Surface::Sphere(_)));
+    let [cap] = caps[..] else {
+        panic!("one cap on the sphere, got {caps:?}");
+    };
+    let lens: Vec<_> = world.face(cap).loops().map(|l| l.lanes().count()).collect();
+    assert_eq!(lens, vec![2], "one loop of two edges");
+    assert_eq!(counts(&world, cut), (4, 4, 2));
+    let patched = world
+        .delete_and_patch_faces(&[cap])
+        .expect("the side and the start meet");
+    assert_eq!(counts(&world, patched[0]), (3, 2, 0));
+    assert!(world.body(patched[0]).edges().all(|e| e.is_ring() && !e.is_smooth()));
+    assert_valid(
+        &mut world,
+        patched[0],
+        BodyKind::Solid,
+        Some(PI * radius * radius * length),
+    );
+}
+
+#[test]
+fn a_column_standing_in_a_ball_deleted_leaves_the_whole_ball() {
+    // The side, the start and the end of the column stand on the one loop of the sphere, which reaches beyond it: the
+    // loop bounds a disc of the sphere away from it, and the sphere covers it. One face without edges, 4/3 · π · 30³.
+    let mut world = World::new();
+    let (body, _) = crate::blend_tests::ball_and_column(&mut world);
+    let column = faces_on(&world, body, |s| !matches!(s, Surface::Sphere(_)));
+    assert_eq!(column.len(), 3);
+    let patched = world
+        .delete_and_patch_faces(&column)
+        .expect("the sphere covers the disc of its loop");
+    assert_eq!(counts(&world, patched[0]), (1, 0, 0));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(4.0 / 3.0 * PI * 27000.0));
+}
+
+#[test]
 fn the_top_of_a_box_does_not_close() {
     // The four sides are parallel in pairs: no three of them meet in a point.
     let mut world = World::new();

@@ -1,0 +1,133 @@
+{
+  "test": "bugs/report-180511-side-of-a-column-standing-in-a-ball-moved-in-off-the-ball",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body() ‹MoveFace 8: Piece, Around(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 441.2770443323392,
+      "area": 591.523808969317,
+      "centroid": [
+        3.1049072330941883,
+        -30.0,
+        3.7704414367703463e-17
+      ],
+      "min": [
+        1.574859054348682,
+        -60.0,
+        -1.5300481787455062
+      ],
+      "max": [
+        4.6349554118396945,
+        0.0,
+        1.5300481787455062
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    },
+    {
+      "name": "Revolve 1 · Body() ‹MoveFace 8: Piece, Around(Revolve 1 · Side(Sketch 1 / Circle 1))›",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 0,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 104233.25829881942,
+      "area": 10710.794010976133,
+      "centroid": [
+        -29.194826693148226,
+        1.5234145288918603e-15,
+        -3.8085363222296507e-16
+      ],
+      "min": [
+        -58.38965338629645,
+        -29.194826693148226,
+        -29.194826693148226
+      ],
+      "max": [
+        0.0,
+        29.194826693148226,
+        29.194826693148226
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1696,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 505,
+        "LeafCopies": 3,
+        "MarchingSteps": 64,
+        "NewtonSolves": 136,
+        "NewtonSteps": 160,
+        "Projections": 230,
+        "RootSteps": 46,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1726,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "MoveFace 8",
+      "counters": {
+        "BandParts": 38,
+        "CandidatePairs": 70,
+        "Classifications": 815,
+        "CurveEvaluations": 34040,
+        "CurveSurfaceIntersections": 34,
+        "FaceIntersections": 9,
+        "IsolationParts": 11622,
+        "LeafCopies": 17,
+        "MarchingSteps": 8,
+        "NewtonSolves": 2846,
+        "NewtonSteps": 2409,
+        "NotConverged": 13,
+        "Projections": 7017,
+        "QuadratureIntervals": 10,
+        "RootSteps": 3310,
+        "SubdivisionPairs": 74,
+        "SurfaceEvaluations": 7863,
+        "SurfaceIntersections": 12
+      }
+    }
+  ]
+}

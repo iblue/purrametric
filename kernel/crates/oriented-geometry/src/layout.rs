@@ -12,7 +12,7 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
+use pm_geometry::{DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, Integrand, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, SolveError, TARGET_DIVISOR, Vec2,
     classify, compare_exact, larger_exact, same_parameter,
@@ -325,6 +325,71 @@ pub(crate) fn outer_loop(face: FaceRef<'_>) -> Option<usize> {
         };
         inside.then_some(last)
     })
+}
+
+/// See [`OrientedFaceRef::disc_loops`]: per loop of `face` whether the side of it away from the face is a disc of the
+/// surface ([`bounds_disc_away`]).
+pub(crate) fn disc_loops(face: FaceRef<'_>) -> Vec<usize> {
+    let surface = face.surface();
+    face.loops()
+        .enumerate()
+        .filter(|&(_, l)| bounds_disc_away(surface, l))
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// Whether the side of the loop `l` away from its face is a disc of `surface`, the surface of the face, by the topology
+/// of the surface in its parameter plane: its periods, and per side of a direction that is not periodic whether its
+/// domain ends there at a pole (the surface contracts to a point, [`DomainLimit::Pole`]).
+///
+/// | The loop | The side away from the face | A disc |
+/// |---|---|---|
+/// | does not wind, the face lies outside it ([`surrounds_face`] false) | the region it encloses in the parameter plane | always |
+/// | does not wind, the face lies inside it | the rest of the surface | where the surface is closed: periodic in one direction and closed at a pole at both ends of the other (a sphere) |
+/// | winds along one periodic direction | the band beyond it across that direction, up to the end of the domain | where the domain ends at a pole on that side (the apex of a cone, a pole of a sphere) |
+/// | winds along both directions, or the surface is periodic across it (a torus) | – | never |
+///
+/// A loop whose area leaves its side undecided ([`surrounds_face`] empty) bounds no disc that is known. Where the
+/// domain ends is asked over the box of the loop run on to infinity on that side only: the domain is canonical, so an
+/// end there is the end of the whole domain, and a blend surface fits its chunks only on that side.
+///
+/// # Cost
+/// The winding of the loop; for a loop that does not wind the sign of its area; the domain of the surface beyond the
+/// loop on a side that matters.
+fn bounds_disc_away(surface: &Surface, l: LoopRef<'_>) -> bool {
+    let own = l.uv_box();
+    let ends_at_pole = |side: SurfaceSide| {
+        let beyond = match side {
+            SurfaceSide::UMin => Box2::new(own.min.with_component(0, f64::NEG_INFINITY), own.max),
+            SurfaceSide::UMax => Box2::new(own.min, own.max.with_component(0, f64::INFINITY)),
+            SurfaceSide::VMin => Box2::new(own.min.with_component(1, f64::NEG_INFINITY), own.max),
+            SurfaceSide::VMax => Box2::new(own.min, own.max.with_component(1, f64::INFINITY)),
+        };
+        surface.domain(beyond).limit(side) == Some(DomainLimit::Pole)
+    };
+    let (periods_u, periods_v) = surface.periods();
+    match uv_winding(l) {
+        (0, 0) => match surrounds_face(l) {
+            Some(false) => true,
+            Some(true) => match (periods_u, periods_v) {
+                (Some(_), None) => ends_at_pole(SurfaceSide::VMin) && ends_at_pole(SurfaceSide::VMax),
+                (None, Some(_)) => ends_at_pole(SurfaceSide::UMin) && ends_at_pole(SurfaceSide::UMax),
+                (None, None) | (Some(_), Some(_)) => false,
+            },
+            None => false,
+        },
+        (winding, 0) if periods_v.is_none() => ends_at_pole(if bounds_from_below(0, winding) {
+            SurfaceSide::VMin
+        } else {
+            SurfaceSide::VMax
+        }),
+        (0, winding) if periods_u.is_none() => ends_at_pole(if bounds_from_below(1, winding) {
+            SurfaceSide::UMin
+        } else {
+            SurfaceSide::UMax
+        }),
+        _ => false,
+    }
 }
 
 /// True if the chain of the curves of `l` in the parameter plane runs along a pole somewhere: at a junction (the last

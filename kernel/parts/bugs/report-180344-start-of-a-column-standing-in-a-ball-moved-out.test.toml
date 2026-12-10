@@ -1,0 +1,16 @@
+description = "Bug report 2026-12-10-180344: the column standing in the ball, its start, which the ball cuts, moved 10 out of the material. The solid is taken by its features: the ball united with the longer column."
+
+# Checked by hand against the general case of the rule (the plan of the Move Face reports): the ball and the column
+# built apart, the start moved on the column built apart and the column united with the ball: one solid of 4 faces,
+# volume 170466.187.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 2
+genus = 0
+volume = 170466.1873531069
+area = 18286.76702948102
+centroid = [-16.027304266959092, -10.851949198226222, -0.000000000005042793689183796]

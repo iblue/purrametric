@@ -702,6 +702,120 @@ fn a_cap_of_a_sphere_reaches_from_its_circle_to_the_pole() {
     }
 }
 
+/// The unit sphere about the origin, and per (u, v) its latitude circle at v (with u as its parameter) and its meridian
+/// at u (with v as its parameter).
+fn sphere_lines() -> (Surface, impl Fn(f64) -> Curve, impl Fn(f64) -> Curve) {
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let at_v = |v: f64| Curve::Circle(Circle::new(frame(sin(v)), cos(v)));
+    let at_u = |u: f64| {
+        let out = Vec3::new(cos(u), sin(u), 0.0);
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel"),
+            1.0,
+        ))
+    };
+    (sphere, at_v, at_u)
+}
+
+#[test]
+fn a_loop_bounds_a_disc_away_from_its_face_on_a_plane_only_where_the_face_lies_outside_it() {
+    // A disc lies inside its circle, which bounds the rest of the plane; the plate around a hole lies outside it, and
+    // the circle bounds the disc of radius 3 that the plate covers once the hole is gone.
+    let mut world = World::new();
+    let inside = disc(&mut world, Facing::Outward, Direction::Along);
+    let outside = disc(&mut world, Facing::Outward, Direction::Against);
+    assert_eq!(world.face(inside).disc_loops(), Vec::<usize>::new());
+    assert_eq!(world.face(outside).disc_loops(), vec![0]);
+    // Seen from the other side the same: the face of an inward disc lies inside its loop as well.
+    let turned = disc(&mut world, Facing::Inward, Direction::Against);
+    assert_eq!(world.face(turned).disc_loops(), Vec::<usize>::new());
+}
+
+#[test]
+fn on_a_cylinder_and_a_torus_a_loop_bounds_a_disc_only_around_a_hole() {
+    // The mantle between two rims: either rim bounds half of the infinite cylinder, no disc. A patch of the mantle lies
+    // inside its loop, which bounds the rest of the cylinder; around a hole in the wall the loop bounds the hole.
+    let mut world = World::new();
+    let (band, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    assert_eq!(world.face(band).disc_loops(), Vec::<usize>::new());
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), 2.0));
+    let at_v = |v: f64| Curve::Circle(Circle::new(frame(v), 2.0));
+    let at_u = |u: f64| Curve::Line(Line::new(Vec3::new(2.0 * cos(u), 2.0 * sin(u), 0.0), Vec3::Z));
+    for (inside, discs) in [(true, vec![]), (false, vec![0])] {
+        let lp = rectangle(&mut world, &cylinder, (FRAC_PI_2, PI), (0.0, 1.0), at_v, at_u, inside);
+        let face = sheet_face(&mut world, cylinder.clone(), vec![lp]);
+        assert_eq!(world.face(face).disc_loops(), discs, "inside {inside}");
+    }
+    // The torus is closed in both directions: the rest of it beside a patch is no disc, the hole is.
+    for (inside, discs) in [(true, vec![]), (false, vec![0])] {
+        let (torus, lp) = torus_rectangle(&mut world, inside);
+        let face = sheet_face(&mut world, torus, vec![lp]);
+        assert_eq!(world.face(face).disc_loops(), discs, "inside {inside}");
+    }
+}
+
+#[test]
+fn on_a_sphere_every_loop_bounds_a_disc_away_from_its_face() {
+    // A sphere less a disc is a disc: a cap bounded by a latitude circle that winds, with the face on either side of
+    // it, a patch inside a loop that does not wind, and the sphere around a hole all have their loop bound a disc.
+    let v = 0.5;
+    for direction in [Direction::Along, Direction::Against] {
+        let mut world = World::new();
+        let edge = world.add_edge(
+            Curve::Circle(Circle::new(frame(sin(v)), cos(v))),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        );
+        let lanes = vec![LaneSpec {
+            edge,
+            direction,
+            pcurve: rim(v),
+        }];
+        let (sphere, ..) = sphere_lines();
+        let face = sheet_face(&mut world, sphere, vec![LoopSpec { lanes }]);
+        assert_ne!(world.face(face).loops().next().expect("a loop").winding(), (0, 0));
+        assert_eq!(world.face(face).disc_loops(), vec![0], "{direction:?}");
+    }
+    for inside in [true, false] {
+        let mut world = World::new();
+        let (sphere, at_v, at_u) = sphere_lines();
+        let lp = rectangle(&mut world, &sphere, (0.5, 1.5), (-0.5, 0.5), at_v, at_u, inside);
+        let face = sheet_face(&mut world, sphere, vec![lp]);
+        let l = world.face(face).loops().next().expect("a loop");
+        assert_eq!((l.winding(), l.surrounds_face()), ((0, 0), Some(inside)));
+        assert_eq!(world.face(face).disc_loops(), vec![0], "inside {inside}");
+    }
+}
+
+#[test]
+fn on_a_cone_the_rim_nearer_the_apex_bounds_the_disc_up_to_it() {
+    // The mantle of the cone of half angle π/6 and radius 1 at v = 0 between its rims at v = 0 and v = 1, its apex at
+    // v = −2: the face lies above the lower rim, which bounds the cone from there to the apex, a disc; the upper rim
+    // bounds the cone beyond it to infinity.
+    let mut world = World::new();
+    let half = PI / 6.0;
+    let cone = Surface::Cone(pm_geometry::Cone::new(frame(0.0), 1.0, half));
+    let ring = |w: &mut World, v: f64| {
+        let circle = Circle::new(frame(v * cos(half)), 1.0 + v * sin(half));
+        w.add_edge(Curve::Circle(circle), 0.0, TAU, None, None, None, None)
+    };
+    let (low, high) = (ring(&mut world, 0.0), ring(&mut world, 1.0));
+    let lane = |edge, direction, v| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve: rim(v),
+        }],
+    };
+    let loops = vec![lane(low, Direction::Along, 0.0), lane(high, Direction::Against, 1.0)];
+    let face = sheet_face(&mut world, cone, loops);
+    assert_eq!(world.face(face).disc_loops(), vec![0]);
+}
+
 #[test]
 fn a_ring_on_a_whole_torus_surrounds_the_disc_it_cuts_out_and_the_shell_keeps_genus_one() {
     // A circle of radius 0.5 in the parameter plane about (1, 1): the face left of it is the disc, the rest the torus
