@@ -81,12 +81,18 @@
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CurveEvaluations": 42,
+        "CandidatePairs": 12,
+        "Classifications": 493,
+        "CurveEvaluations": 4114,
+        "CurveSurfaceIntersections": 6,
+        "FaceIntersections": 4,
+        "IsolationParts": 1204,
         "NewtonSolves": 20,
         "NewtonSteps": 20,
-        "Projections": 20,
+        "Projections": 1520,
         "QuadratureIntervals": 16,
-        "SurfaceEvaluations": 140
+        "SurfaceEvaluations": 832,
+        "SurfaceIntersections": 4
       }
     }
   ]

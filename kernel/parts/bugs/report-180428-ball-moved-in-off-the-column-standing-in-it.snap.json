@@ -109,24 +109,24 @@
     {
       "feature": "MoveFace 6",
       "counters": {
-        "BandParts": 19,
-        "CandidatePairs": 32,
-        "Classifications": 74,
-        "CurveEvaluations": 9106,
-        "CurveSurfaceIntersections": 25,
-        "FaceIntersections": 6,
-        "IsolationParts": 7483,
+        "BandParts": 38,
+        "CandidatePairs": 70,
+        "Classifications": 815,
+        "CurveEvaluations": 33990,
+        "CurveSurfaceIntersections": 37,
+        "FaceIntersections": 9,
+        "IsolationParts": 11586,
         "LeafCopies": 17,
         "MarchingSteps": 8,
-        "NewtonSolves": 129,
-        "NewtonSteps": 209,
+        "NewtonSolves": 2829,
+        "NewtonSteps": 2403,
         "NotConverged": 13,
-        "Projections": 1077,
+        "Projections": 7007,
         "QuadratureIntervals": 10,
-        "RootSteps": 68,
-        "SubdivisionPairs": 55,
-        "SurfaceEvaluations": 7254,
-        "SurfaceIntersections": 7
+        "RootSteps": 3312,
+        "SubdivisionPairs": 74,
+        "SurfaceEvaluations": 8606,
+        "SurfaceIntersections": 10
       }
     }
   ]

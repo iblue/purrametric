@@ -1904,8 +1904,10 @@ pub trait OperationsWorld {
     /// where the images of it under all its faces agree, and otherwise where its edges meet. For an offset this is the
     /// rule of [`OperationsWorld::offset_faces`] with a distance per face. Where the raw image keeps the topology of the
     /// solid it is the skin of the solid; wherever the skin fails, the solid is taken by what it is made of: decomposed
-    /// at its shells and at its features standing on loops that bound discs of their faces (holes, pockets, bosses, a
-    /// column standing in a ball), each feature closed by its own faces where they close it within the solid, each
+    /// at its shells and at its features, the parts of the solid or of the space outside it that discs cut off (holes,
+    /// pockets, bosses, a column standing in a ball): each disc on the surface of a face, bounded by a loop of it, and
+    /// otherwise inside the solid for a protrusion, outside it for a depression; each piece with fewer faces than the
+    /// solid. Each feature is closed by its own faces where they close it within the solid, each
     /// piece taken by the same rule (a piece every face of which stays is its own result), and the results united or
     /// subtracted, as the winding numbers add, by the boolean, which finds every edge between them anew (see the module
     /// `solid_offset`). Faces of the result that the operation brings side by side on one surface (a step in the
@@ -1936,8 +1938,10 @@ pub trait OperationsWorld {
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
     /// and a vertex among such faces cost no evaluation, and the check of the faces that changed for faces that cut
     /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and per edge of the result at a face
-    /// that moved whether its faces share their surface. Decomposed, only where the skin fails: per feature a copy of
-    /// the solid for B₀ and one for the feature, the patch of the caps of the feature and, where it closes, one boolean
+    /// that moved whether its faces share their surface. Decomposed, only where the skin fails: per loop that bounds a
+    /// disc away from its face with edges of one kind two copies of the solid and a boolean of the disc with the solid;
+    /// per pair of discs of one decomposition whose boxes meet two booleans of the two; per feature a copy of the solid
+    /// for B₀ and one for the feature, the patch of the caps of the feature and, where it closes, one boolean
     /// that tells whether what grew lies in the solid, the result of each piece and a boolean that combines it.
     ///
     /// # Examples
