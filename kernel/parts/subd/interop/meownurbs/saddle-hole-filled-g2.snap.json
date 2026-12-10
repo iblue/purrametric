@@ -113,32 +113,26 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 18139,
-        "NewtonSolves": 1252,
-        "NewtonSteps": 2090,
-        "Projections": 2916,
+        "CurveEvaluations": 3160,
         "SurfaceEvaluations": 2720
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 1425,
+        "CurveEvaluations": 92,
         "LeafCopies": 10,
-        "NewtonSolves": 127,
-        "NewtonSteps": 217,
-        "Projections": 250,
         "SurfaceEvaluations": 60
       }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 3552,
+        "CurveEvaluations": 2868,
         "Fits": 4,
-        "NewtonSolves": 229,
-        "NewtonSteps": 325,
-        "Projections": 148,
+        "NewtonSolves": 165,
+        "NewtonSteps": 205,
+        "Projections": 20,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 2196
       }

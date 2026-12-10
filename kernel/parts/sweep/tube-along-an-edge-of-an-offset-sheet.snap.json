@@ -107,8 +107,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 394,
-        "Projections": 48,
+        "CurveEvaluations": 206,
         "QuadratureIntervals": 4,
         "SurfaceEvaluations": 92
       }
@@ -116,7 +115,7 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 1828,
+        "CurveEvaluations": 1832,
         "Projections": 48,
         "QuadratureIntervals": 112,
         "SurfaceEvaluations": 3098

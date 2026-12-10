@@ -3,6 +3,8 @@
 //! resolution) and only with what lies in the interior of both: a hit at the end of an edge or on the boundary of a
 //! face belongs to the question of lower dimension.
 
+use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
@@ -11,13 +13,13 @@ use pm_geometric_algorithms::{
     IntersectionContinuation, IntersectionError, Zone,
 };
 use pm_geometry::{
-    Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface,
-    SurfaceEval,
+    Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, NormalCone, PCurve,
+    PCurveEval, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify as classify_value,
-    compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, larger_tolerance, same_parameter,
-    second_order_reach,
+    compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, larger_exact, larger_tolerance,
+    same_parameter, second_order_reach, sin, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -191,12 +193,10 @@ pub(crate) fn touch_at_end_on_face(edge: EdgeRef<'_>, face: FaceRef<'_>, point: 
 }
 
 /// True if an end vertex of `edge` lies within the zone of a meeting at `position` and on the other object. The zone
-/// is the distance `reach` gives for the width of the meeting at the vertex: how far from the meeting the two objects
-/// stay within that width of each other by the order of their contact (infinite where they do not part by it). The
-/// width is `tol`, the tolerance of the meeting, and twice the tolerance of the vertex: the end of `edge` lies within
-/// the tolerance of the vertex, and so does the place of the other object that the vertex lies on, so the two may lie
-/// that far apart at the vertex. On the other object the vertex lies within the sum of its tolerance and `other_tol`,
-/// by the distance `distance_to_other` gives.
+/// is the distance `reach` gives for the width of the meeting at the vertex ([`meeting_width`]): how far from the
+/// meeting the two objects stay within that width of each other by the order of their contact (infinite where they do
+/// not part by it). On the other object the vertex lies within the sum of its tolerance and `other_tol`, by the
+/// distance `distance_to_other` gives.
 ///
 /// # Preconditions
 /// `reach` gives a distance that is not negative and not NaN.
@@ -212,7 +212,7 @@ fn end_in_zone(
     other_tol: f64,
 ) -> bool {
     edge.vertices().any(|v| {
-        let zone = reach(tol + 2.0 * v.tolerance());
+        let zone = reach(meeting_width(tol, v));
         let in_zone = zone.is_infinite()
             || match classify_value(v.point().dist(position), zone) {
                 Comparison::Less | Comparison::Within => true,
@@ -224,6 +224,90 @@ fn end_in_zone(
                 Comparison::Greater => false,
             }
     })
+}
+
+/// The width of a meeting with the tolerance `tol` at the vertex `v`: `tol` and twice the tolerance of the vertex. The
+/// end of an edge lies within the tolerance of the vertex, and so does the place of the other object that the vertex
+/// lies on, so the two may lie that far apart at the vertex.
+fn meeting_width(tol: f64, v: VertexRef<'_>) -> f64 {
+    tol + 2.0 * v.tolerance()
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::crosses_only_at_shared_vertex`].
+pub(crate) fn crosses_only_at_shared_vertex(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> bool {
+    let mut shared = edge.vertices().filter(|v| other.vertices().any(|w| w.id() == v.id()));
+    let (Some(vertex), None) = (shared.next(), shared.next()) else {
+        return false;
+    };
+    let (Some((cone_a, a_end)), Some((cone_b, b_end))) = (leaving(edge, vertex), leaving(other, vertex)) else {
+        return false;
+    };
+    let (least, largest) = cone_a.angles_to(&cone_b);
+    if compare_exact(
+        least,
+        0.0,
+        "an angle between cones grown by the angular resolution: the growth is the tolerance, and a tie separates \
+         nothing",
+    ) != Ordering::Greater
+    {
+        return false;
+    }
+    let tol = edge.tolerance() + other.tolerance();
+    let v = vertex.point();
+    let parting = sin(smaller_exact(
+        least,
+        FRAC_PI_2,
+        "an angle cut to the right angle, beyond which two vectors part by the longer one; a tie changes nothing",
+    ));
+    let ends = larger_exact(
+        a_end.dist(v),
+        b_end.dist(v),
+        "distances of the two ends from one vertex, the larger of which bounds both; a tie changes nothing",
+    );
+    let reach = ends + (tol + a_end.dist(b_end)) / parting;
+    let steepest = sin(clamp_exact(
+        FRAC_PI_2,
+        least,
+        largest,
+        "the right angle cut to the angles between two cones, the angle among them of the largest sine; a tie \
+         changes nothing",
+    ));
+    let zone = first_order_reach(steepest, meeting_width(tol, vertex));
+    let within = |distance: f64, tolerance: f64| match classify_value(distance, tolerance) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    within(reach, zone)
+        && (within(b_end.dist(v), vertex.tolerance() + other.tolerance())
+            || within(a_end.dist(v), vertex.tolerance() + edge.tolerance()))
+}
+
+/// The cone of the tangents of `edge` over its range from the hull the curve stores
+/// ([`pm_geometry::CurveEval::hull_tangent_cone`]), turned to point away from its end vertex `vertex`, and the point
+/// of the curve at that end. Empty where the vertex is at both ends of the edge and where the cone is not narrower
+/// than π/2, which then no longer holds every sum of its directions.
+///
+/// # Preconditions
+/// `vertex` is a vertex of `edge`.
+fn leaving(edge: EdgeRef<'_>, vertex: VertexRef<'_>) -> Option<(NormalCone, Vec3)> {
+    let at = |end: Option<VertexRef<'_>>| end.is_some_and(|end| end.id() == vertex.id());
+    let (t, turned) = match (at(edge.start()), at(edge.end())) {
+        (true, false) => (edge.t0(), false),
+        (false, true) => (edge.t1(), true),
+        (true, true) | (false, false) => return None,
+    };
+    let cone = edge.curve().hull_tangent_cone(edge.t0(), edge.t1());
+    let narrow = compare_exact(
+        cone.half_angle(),
+        FRAC_PI_2,
+        "a half angle grown by the angular resolution against the right angle: the growth is the tolerance",
+    ) == Ordering::Less;
+    let cone = if turned {
+        NormalCone::new(-cone.axis(), cone.half_angle())
+    } else {
+        cone
+    };
+    narrow.then(|| (cone, edge.curve().eval(t)))
 }
 
 /// True if the zone of the transversal crossing `p` of `edge` with `face` reaches the boundary of the face: along the

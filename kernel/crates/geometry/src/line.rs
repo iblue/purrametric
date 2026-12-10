@@ -72,6 +72,11 @@ impl CurveEval for Line {
         NormalCone::rounded(self.direction, 0.0)
     }
 
+    /// The tangent cone, a closed form.
+    fn hull_tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        self.tangent_cone(t0, t1)
+    }
+
     /// |direction|, constant; 1 within the rounding of a unit vector.
     fn derivative_bound(&self, _t0: f64, _t1: f64) -> Option<f64> {
         Some(self.direction.length())

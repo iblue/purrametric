@@ -1114,6 +1114,12 @@ impl CurveEval for SurfaceCurve {
         }
     }
 
+    /// No statement: C′ = S_u · u′ + S_v · v′ mixes the derivatives of the surface over the range with those of the
+    /// curve in its parameter plane, and the curve stores no hull of their sums.
+    fn hull_tangent_cone(&self, _t0: f64, _t1: f64) -> NormalCone {
+        NormalCone::all()
+    }
+
     /// The box of the default ([`derivative_box_from`] of no direction and the bound of the speed), narrowed per
     /// coordinate to that by the mean value theorem ([`SurfaceCurve::mean_value_derivative_box`]) where it exists:
     /// both hold every C′ over the range, so their meet does; where rounding leaves them apart, the mean value box.
