@@ -365,16 +365,24 @@ impl Builder {
         f: &OldFeature<'_>,
         edge: &super::document::OldEdge,
     ) -> Result<Reference, TranslationError> {
-        let found = self.edge_id(f, edge)?;
+        self.edge_reference(self.edge_id(f, edge)?)
+    }
+
+    /// The reference to the edge `edge` of the current state by its name.
+    pub(super) fn edge_reference(&self, edge: EdgeId) -> Result<Reference, TranslationError> {
         let state = self.state();
-        reference(state, state.name_of(Located::Edge(found)))
+        reference(state, state.name_of(Located::Edge(edge)))
     }
 
     /// The edge of the old edge `edge` in the current state, as [`Builder::edge`] refers to it.
     ///
     /// # Errors
     /// Those of [`locate::edge_at`].
-    fn edge_id(&self, f: &OldFeature<'_>, edge: &super::document::OldEdge) -> Result<EdgeId, TranslationError> {
+    pub(super) fn edge_id(
+        &self,
+        f: &OldFeature<'_>,
+        edge: &super::document::OldEdge,
+    ) -> Result<EdgeId, TranslationError> {
         let state = self.state();
         let mut named = Vec::new();
         for face in &edge.faces {
@@ -391,11 +399,21 @@ impl Builder {
 
     /// The references to the faces of this kernel at the points of the old face `name` of `f`.
     pub(super) fn faces(&self, f: &OldFeature<'_>, name: &str) -> Result<Vec<Reference>, TranslationError> {
-        let state = self.state();
-        locate::faces_at(state, &f.face_points(name)?)?
+        self.face_ids(f, name)?
             .into_iter()
-            .map(|face| reference(state, state.world().face(face).name().clone()))
+            .map(|face| self.face_reference(face))
             .collect()
+    }
+
+    /// The faces of this kernel at the points of the old face `name` of `f`, each once ([`locate::faces_at`]).
+    pub(super) fn face_ids(&self, f: &OldFeature<'_>, name: &str) -> Result<Vec<FaceId>, TranslationError> {
+        locate::faces_at(self.state(), &f.face_points(name)?)
+    }
+
+    /// The reference to the face `face` of the current state by its name.
+    pub(super) fn face_reference(&self, face: FaceId) -> Result<Reference, TranslationError> {
+        let state = self.state();
+        reference(state, state.world().face(face).name().clone())
     }
 
     /// The plane choice of an old plane reference: a standard plane, a plane feature or a face, and whether its

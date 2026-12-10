@@ -21,6 +21,7 @@
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
+//! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is the one of meowNURBS, and its tension has no
@@ -75,6 +76,7 @@
 pub mod assembly;
 mod curves;
 mod document;
+mod freeform;
 mod locate;
 mod sketch;
 mod solids;
@@ -308,6 +310,7 @@ impl Builder {
             "projectCurve" => self.project_curve(f),
             "editCurve" => self.edit_curve(f),
             "rib" => self.rib(f),
+            "freeform" => self.freeform(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }
