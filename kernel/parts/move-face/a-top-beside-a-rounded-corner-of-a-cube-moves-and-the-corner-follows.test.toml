@@ -1,0 +1,21 @@
+description = "The cube of 10 with the three edges at its corner (0, 0, 10) rounded by 2, its top moved 3 out of the material: the three rounds and the corner face are taken out, the top moves on the sharp cube, and the rounds and the corner are built again at (0, 0, 13)."
+
+# Checked by hand, with A = (1 − π/4)·r² = 4 − π and r = 2, on the cube of 10 · 10 · 13: the two top edges lose their
+# spandrel over 10 − r, the vertical edge over 13 − r, and the box of side r at the corner keeps only the eighth of
+# the ball: volume 1300 − 27·A − r³·(1 − π/6) = 1273.011792. Area: the top loses an L of width r (36), the two sides
+# at the corner one each (2·10 + 2·13 − 4 = 42), the three faces at the far ends a spandrel each; the quarter
+# cylinders of lengths 8, 8 and 11 and the eighth of the sphere: 720 − 120 − 3·A + 27·π + 2·π = 688.530965. Centroid
+# from the moments of the prisms (the spandrel's centroid r / (6·(1 − π/4)) from the lines through the centre of its
+# arc), of the box and of the eighth: (5.065740, 5.065740, 6.424820). The faces, edges and vertices of the part before
+# the move: the three rounds and the corner built again.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 21
+vertices = 13
+genus = 0
+volume = 1273.0117918832293
+area = 688.5309649327778
+centroid = [5.065739634603064, 5.065739634513906, 6.424819995136226]

@@ -375,13 +375,13 @@ fn a_face_lies_on_a_support_where_it_is_one_or_shares_the_surface_of_one() {
 }
 
 /// The area (1 − π/4)·r² a blend of radius `r` takes from or adds to the cross section of a right-angled edge.
-fn spandrel(r: f64) -> f64 {
+pub(crate) fn spandrel(r: f64) -> f64 {
     (1.0 - PI / 4.0) * r * r
 }
 
 /// The distance of the centroid of the spandrel of radius `r` from the lines through the centre of its arc:
 /// (r³/2 − (πr²/4)·4r/(3π)) / ((1 − π/4)·r²) = r / (6·(1 − π/4)).
-fn spandrel_centroid(r: f64) -> f64 {
+pub(crate) fn spandrel_centroid(r: f64) -> f64 {
     r / (6.0 * (1.0 - PI / 4.0))
 }
 
@@ -1951,10 +1951,10 @@ fn a_contact_curve_off_its_support_after_a_change_asks_nothing_of_that_support()
 }
 
 /// The half angle of the arc of the D-shaped prism: the arc of radius 5 about the origin from −60° to 60°.
-const D_HALF_ANGLE: f64 = PI / 3.0;
+pub(crate) const D_HALF_ANGLE: f64 = PI / 3.0;
 
 /// The radius of the arc of the D-shaped prism.
-const D_RADIUS: f64 = 5.0;
+pub(crate) const D_RADIUS: f64 = 5.0;
 
 /// The profile of the D in the plane z = 0: the arc of radius 5 about the origin from −60° to 60°, closed by the lines
 /// from its ends to x = −5. The lines meet the arc at 30°, not tangentially.
@@ -1982,7 +1982,7 @@ fn d_profile() -> [ProfileLoop; 1] {
 }
 
 /// A D-shaped prism ([`d_profile`]), 10 high from z = 0.
-fn d_prism(world: &mut World) -> BodyId {
+pub(crate) fn d_prism(world: &mut World) -> BodyId {
     let body = extruded(world, 1, 0.0, &d_profile(), 10.0);
     name_all(world);
     body

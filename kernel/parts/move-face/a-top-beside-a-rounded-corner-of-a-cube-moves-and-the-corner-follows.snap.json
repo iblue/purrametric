@@ -1,0 +1,95 @@
+{
+  "test": "move-face/a-top-beside-a-rounded-corner-of-a-cube-moves-and-the-corner-follows",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 21,
+      "vertices": 13,
+      "genus": 0,
+      "volume": 1273.0117918832293,
+      "area": 688.5309649327778,
+      "centroid": [
+        5.065739634603064,
+        5.065739634513906,
+        6.424819995136226
+      ],
+      "min": [
+        -4.440892098500626e-16,
+        -8.881784197001252e-16,
+        0.0
+      ],
+      "max": [
+        10.0,
+        10.0,
+        13.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 39,
+        "CurveEvaluations": 2412,
+        "CurveSurfaceIntersections": 39,
+        "Fits": 3,
+        "IsolationParts": 3085,
+        "LeafCopies": 18,
+        "NewtonSolves": 1,
+        "NewtonSteps": 1,
+        "Projections": 177,
+        "RootSteps": 198,
+        "SurfaceEvaluations": 2567,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 39,
+        "CurveEvaluations": 2869,
+        "CurveSurfaceIntersections": 51,
+        "Fits": 3,
+        "IsolationParts": 3083,
+        "LeafCopies": 64,
+        "NewtonSolves": 38,
+        "NewtonSteps": 34,
+        "Projections": 217,
+        "RootSteps": 198,
+        "SurfaceEvaluations": 3242,
+        "SurfaceIntersections": 13
+      }
+    }
+  ]
+}
