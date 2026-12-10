@@ -996,9 +996,20 @@ impl<'w> EdgeRef<'w> {
             "{v:?} is a vertex of the edge {:?}",
             self.id
         );
-        let t = if at_start { self.t0() } else { self.t1() };
+        self.leaving_end(!at_start)
+    }
+
+    /// The parameter of the edge at its end (t1) if `at_end`, at its start (t0) otherwise, and the tangent of its curve
+    /// there pointing away from that end along the edge (the derivative, not normalized; reversed at the end): what
+    /// [`EdgeRef::leaving`] gives at the vertex there, also for the end of an edge whose both ends lie at one vertex,
+    /// and for a ring.
+    ///
+    /// # Cost
+    /// One derivative of the curve.
+    pub fn leaving_end(self, at_end: bool) -> (f64, Vec3) {
+        let t = if at_end { self.t1() } else { self.t0() };
         let d = self.curve().derivative(t);
-        (t, if at_start { d } else { -d })
+        (t, if at_end { -d } else { d })
     }
 
     /// The point of the curve in the middle of the range of the edge, by parameter: a point that lies on the edge

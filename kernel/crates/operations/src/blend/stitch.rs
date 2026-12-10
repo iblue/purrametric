@@ -379,8 +379,10 @@ pub(super) struct Sewn {
 /// body), runs before C5, and C6 chooses among the regions after it. C5 changes the world: a strip beside a path goes
 /// at once, and the replaced lanes are removed, each edge left without lanes with them. After C5 the topology is read
 /// once: a region whose edge has lost its counterpart in C5 borders nothing, like a free curve, and goes in C6. Which
-/// cuts bound the lost faces (`spread_lost`) is whether a cut lies on a path of C5. In C7 the shells are regrouped, and
-/// a result with more shells than the body had fails ([`BlendError::SplitsBody`]).
+/// cuts bound the lost faces (`spread_lost`) is whether a cut lies on a path of C5. Before C7 every created edge that
+/// is a slit goes (the cross curve of a closed chain of one edge, which joins its piece to itself), with the edges at
+/// its vertices merged. In C7 the shells are regrouped, and a result with more shells than the body had fails
+/// ([`BlendError::SplitsBody`]).
 ///
 /// # Preconditions
 /// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
@@ -1640,6 +1642,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             merge_extension(world, x, &split_pieces, extension, (c.t0, c.t1), c.beyond_data.as_ref())
                 .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(x), why))?;
         }
+    }
+    // An edge the sewing created with one face on both sides in one loop is a slit, which separates nothing and which
+    // no result keeps, as after a boolean: the cross curve of a piece joined to itself, where a closed chain of one
+    // edge goes on into itself at its vertex. It goes, and the edges left alone or two at its vertices are merged:
+    // the contact edges it joined, closed there, are rings where they close over one period of their curve.
+    let created: Vec<EdgeId> = created.iter().flat_map(|&e| pieces_of(&split_pieces, e)).collect();
+    for v in crate::arrangement::join::remove_slits_among(world, created) {
+        crate::merge::merge_edges_at(world, v);
     }
     flush_rims.retain(|&e| world.edges().try_get(e).is_some());
     world.merge_faces_along(&flush_rims);

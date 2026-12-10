@@ -1,0 +1,18 @@
+# Checked by hand: every cross section lies in the plane through the axis, so a radian removes k·R·r² + (1/6 − k)·r³
+# (k = 1 − π/4, R = 10; see the straight course around the same rim). In the order around the rim the places are
+# 0.05, 0.31, 0.47, 0.62, 0.86 with 1, 1.5, 3, 2.5, 2, and the last stretch goes from 0.86 over the place where the
+# run closes to 0.05 again. Each stretch is r = a + (b − a)·s with s = 3t² − 2t³, whose means of s, s², s³ are 1/2,
+# 13/35, 43/140: 52.1961178 removed, volume 1000π − that = 3089.3965358. 8 faces, 16 edges, 10 vertices: five faces
+# split at the control places. Area and centroid are those of this kernel.
+description = "The top rim of a cylinder of radius 10 and height 10, a ring, with five control places given out of their order around it, smooth: the course takes them in the order of their places and goes on from the last to the first over the place where the run closes, five faces."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 3089.3965357832453
+area = 1203.0464977550612
+centroid = [0.05327922664646978, 0.029285705986831754, 4.924341399092365]

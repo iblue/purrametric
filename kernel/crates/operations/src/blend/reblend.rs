@@ -543,12 +543,19 @@ fn same_end(a: [VertexId; 2], b: [VertexId; 2]) -> bool {
     a == b || a == [b[1], b[0]]
 }
 
-/// Whether two shares of a run of the course `course` are one place: equal, recorded from one arc length, or the start
-/// and the end of a closed run.
+/// Whether two shares of a run of the course `course` are one place: equal, recorded from one arc length, or on a
+/// closed run one run apart, as the end of a part over the place where the run closes lies a run further along the run
+/// or a run before against it ([`RunCourse::part`]) and the start and the end of the run are one place. The share a
+/// run away is the other share with one run added or taken, as the part records it.
 fn same_share(course: &RunCourse, a: f64, b: f64) -> bool {
-    let at = |x: f64, end: f64| equal_exact(&x, &end, "a share recorded at an end of its run is that end exactly");
-    equal_exact(&a, &b, "shares of one run, recorded from one arc length")
-        || (course.is_closed() && ((at(a, 0.0) && at(b, 1.0)) || (at(a, 1.0) && at(b, 0.0))))
+    let one = |x: f64, y: f64| {
+        equal_exact(
+            &x,
+            &y,
+            "shares of one run recorded from one arc length, the one a run away with one run added or taken",
+        )
+    };
+    one(a, b) || (course.is_closed() && (one(a, b + 1.0) || one(a, b - 1.0) || one(a + 1.0, b) || one(a - 1.0, b)))
 }
 
 /// Whether the blends `a` and `b` are faces of one run that follow each other on it: they record parts of one course
@@ -1654,6 +1661,27 @@ mod tests {
 
     /// The relative target of the volumes.
     const VOLUME_TARGET: f64 = 1e-9;
+
+    #[test]
+    fn shares_one_run_apart_are_one_place_on_a_closed_run_only() {
+        let samples = || {
+            vec![
+                pm_geometry::Sample { at: 0.25, value: 1.0 },
+                pm_geometry::Sample { at: 0.75, value: 2.0 },
+            ]
+        };
+        let closed = RunCourse::new(samples(), pm_geometry::Transition::Straight, true);
+        let open = RunCourse::new(samples(), pm_geometry::Transition::Straight, false);
+        // The place at the arc length 6 of a run of 20, as a part ending there over the place where the run closes
+        // records it along the run (a run further) and against it (a run before); the start and the end of the run.
+        let place = 6.0 / 20.0;
+        for (a, b) in [(place, place + 1.0), (place - 1.0, place), (0.0, 1.0), (1.0, 0.0)] {
+            assert!(same_share(&closed, a, b) && same_share(&closed, b, a), "{a} and {b}");
+            assert!(!same_share(&open, a, b), "{a} and {b} on an open run");
+        }
+        assert!(same_share(&open, place, place) && same_share(&closed, place, place));
+        assert!(!same_share(&closed, place, place + 0.5));
+    }
 
     /// The block from the origin to (40, 20, 10).
     fn plate(world: &mut World) -> BodyId {

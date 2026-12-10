@@ -3524,6 +3524,32 @@ fn an_edge_leaves_each_of_its_vertices_along_its_curve_away_from_it() {
     let (t, d) = edge.leaving(end);
     assert_eq!(t, edge.t1());
     assert_eq!(d, -edge.curve().derivative(edge.t1()));
+    // By its ends, the same.
+    assert_eq!(edge.leaving_end(false), edge.leaving(start));
+    assert_eq!(edge.leaving_end(true), edge.leaving(end));
+}
+
+#[test]
+fn a_closed_edge_with_one_vertex_leaves_it_along_its_curve_at_both_ends() {
+    // A ring split at one place: a closed edge whose start and end are one vertex. By the vertex the start counts; by
+    // its ends, each leaves the vertex away from itself, the end against the tangent at t1.
+    let mut world = World::new();
+    let rim = ring_on_top(&mut world);
+    let edge = world.edge(rim);
+    let t = (edge.t0() + edge.t1()) / 2.0;
+    let v = world.add_vertex(edge.curve().eval(t), None, None);
+    world.split_edge(rim, t, v);
+    let edge = world.edge(rim);
+    assert_eq!(
+        (edge.start().map(|x| x.id()), edge.end().map(|x| x.id())),
+        (Some(v), Some(v))
+    );
+    assert_eq!(edge.leaving(v), edge.leaving_end(false));
+    let (t1, d) = edge.leaving_end(true);
+    assert_eq!(t1, edge.t1());
+    assert_eq!(d, -edge.curve().derivative(edge.t1()));
+    // The curve goes on through the vertex: the start leaves it against the end.
+    assert!(edge.leaving_end(false).1.coincides(-d, 1e-12));
 }
 
 /// A cone (radius 1 at v = 0, half angle π/4) as a face with one loop: the arc of the circle at v = 0 from u = 0 to

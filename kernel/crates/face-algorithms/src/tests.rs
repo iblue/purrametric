@@ -902,6 +902,39 @@ fn the_direction_of_an_edge_at_its_vertex_is_where_its_faces_cross_with_the_sens
 }
 
 #[test]
+fn the_direction_of_an_edge_at_an_end_is_that_at_the_vertex_there_and_tells_the_ends_of_a_closed_edge_apart() {
+    // The edges of a box: at each end the direction at its vertex.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    for edge in world.body(body).edges() {
+        let (start, end) = (edge.start().expect("a start").id(), edge.end().expect("an end").id());
+        assert_eq!(edge.direction_at_end(false), edge.direction_at(start));
+        assert_eq!(edge.direction_at_end(true), edge.direction_at(end));
+    }
+    // The top rim of a cylinder split at one place into a closed edge with one vertex: by the vertex the start counts,
+    // and the end leaves it the other way, where the faces cross there.
+    let body = cylinder(&mut world);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| e.is_ring() && e.middle().z > 1.0)
+        .expect("the top rim")
+        .id();
+    let point = world.edge(rim).curve().eval(1.0);
+    let v = world.add_vertex(point, None, None);
+    world.split_edge(rim, 1.0, v);
+    let edge = world.edge(rim);
+    assert_eq!(edge.direction_at_end(false), edge.direction_at(v));
+    let (t, end) = edge.direction_at_end(true);
+    assert_eq!(t, edge.t1());
+    let start = edge.direction_at(v).1.expect("a direction");
+    assert!(
+        end.expect("a direction").dist(-start) < 1e-15,
+        "{end:?} against {start:?}"
+    );
+}
+
+#[test]
 fn the_direction_of_an_edge_is_the_tangent_of_its_curve_where_its_faces_give_none() {
     let mut world = World::new();
     // An edge of one lane, on the rim of a sheet.

@@ -329,27 +329,45 @@ fn pair_anew(world: &mut World, stamped: &Stamped, pair: &EdgePair, moved: &mut 
     second
 }
 
-/// Removes every cut edge that has become a slit (see [`pm_topology::EdgeRef::is_slit`]) with
-/// [`World::remove_slit`], in the order of the pairs and then of the lonely edges. Only cut edges can be slits: every
-/// edge imprinting inserts is one, and a participant, the result of an operation, has no slits (so the pieces of its
-/// own edges among the lonely edges are none). Removing a slit leaves every other slit a slit, so the order does not
-/// change the result, except on a surface periodic in both directions, where two slits can cross in their loop (a
-/// meridian and a longitude of a torus, both with the face on either side): removing one leaves the other with its
-/// lanes in two loops, a winding ring that is no slit and stays. The fixed order keeps that deterministic.
+/// Removes every cut edge that has become a slit ([`remove_slits_among`]), in the order of the pairs and then of the
+/// lonely edges. Only cut edges can be slits: every edge imprinting inserts is one, and a participant, the result of an
+/// operation, has no slits (so the pieces of its own edges among the lonely edges are none).
 ///
 /// # Cost
-/// O(cut edges · length of their loops); a loop per bridge.
+/// That of [`remove_slits_among`] over the cut edges.
 pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
     let cut = stamped
         .pairs
         .iter()
         .flat_map(|p| p.edges)
         .chain(stamped.lonely.keys().copied());
-    for edge in cut {
+    remove_slits_among(world, cut);
+}
+
+/// Removes every edge of `edges` that is a slit (see [`pm_topology::EdgeRef::is_slit`]) with [`World::remove_slit`],
+/// in their order, and returns the vertices of the removed slits that are left, each once: a slit separates nothing,
+/// and left in place the same shape would have another topology depending on how it was built. Removing a slit leaves
+/// every other slit a slit, so the order does not change the result, except on a surface periodic in both directions,
+/// where two slits can cross in their loop (a meridian and a longitude of a torus, both with the face on either side):
+/// removing one leaves the other with its lanes in two loops, a winding ring that is no slit and stays. The fixed
+/// order keeps that deterministic. An edge of `edges` that is gone is passed over.
+///
+/// # Cost
+/// O(edges · length of their loops); a loop per bridge.
+pub(crate) fn remove_slits_among(world: &mut World, edges: impl IntoIterator<Item = EdgeId>) -> Vec<VertexId> {
+    let mut left: Vec<VertexId> = Vec::new();
+    for edge in edges {
         if world.edges().try_get(edge).is_some() && world.edge(edge).is_slit() {
+            let ends: Vec<VertexId> = world.edge(edge).vertices().map(|v| v.id()).collect();
             world.remove_slit(edge);
+            for v in ends {
+                if world.vertices().try_get(v).is_some() && !left.contains(&v) {
+                    left.push(v);
+                }
+            }
         }
     }
+    left
 }
 
 /// Grows the tolerances of the edges `edges` an operation touched (what stamping and joining created or changed,
@@ -929,6 +947,23 @@ mod tests {
         assert!(world.edges().try_get(bridge).is_none());
         assert_eq!(world.face(face).loops().count(), 2, "the circles bound the face again");
         assert_eq!(world.edge(wall).data().lane_count(), 2);
+    }
+
+    #[test]
+    fn remove_slits_among_returns_the_vertices_its_slits_leave_and_passes_over_other_and_gone_edges() {
+        // The bridge of the bore ends on the two circles, whose vertices stay with them; the wall is no slit, and an
+        // edge given twice is gone the second time.
+        let (mut world, _, stamped) = bore_touching_a_wall();
+        let [wall, bridge] = pairs_of_four(&world, &stamped)[0].edges;
+        join(&mut world, &stamped);
+        let mut ends: Vec<VertexId> = world.edge(bridge).vertices().map(|v| v.id()).collect();
+        ends.dedup();
+        assert_eq!(ends.len(), 2, "a bridge between two circles");
+        let left = remove_slits_among(&mut world, [wall, bridge, bridge]);
+        assert_eq!(left, ends);
+        assert!(world.edges().try_get(bridge).is_none());
+        assert_eq!(world.edge(wall).data().lane_count(), 2);
+        assert_eq!(remove_slits_among(&mut world, [wall]), vec![]);
     }
 
     #[test]
