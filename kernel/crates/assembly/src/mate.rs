@@ -1,4 +1,4 @@
-//! The mates of an assembly: relations between elements of two occurrences that the solve of the assembly keeps, each
+//! The mates of an assembly: relations between elements of occurrences that the solve of the assembly keeps, each
 //! a kind with its references and parameters, the alignment of the directions it relates, the side of a signed
 //! distance or a tangency, limits on its measure, and the checks of its parameters.
 
@@ -173,11 +173,83 @@ pub enum MateKind {
         /// The pose of the first occurrence in the coordinates of the second's definition, P_b⁻¹ ∘ P_a.
         relative: Pose,
     },
+    /// B coincides with the mirror image of A in the plane.
+    Symmetric {
+        /// The first reference.
+        a: MateReference,
+        /// The second reference.
+        b: MateReference,
+        /// The plane of symmetry: a plane or a planar face of any occurrence, or a base plane.
+        plane: MateReference,
+    },
+    /// The tab of A (one cylindrical face, or two planar faces A and A2) is centred in the groove between the planar
+    /// faces B and B2.
+    Width {
+        /// The tab, or its first face.
+        a: MateReference,
+        /// The second face of a tab of two faces, in the occurrence of `a`.
+        a2: Option<MateReference>,
+        /// The first face of the groove.
+        b: MateReference,
+        /// The second face of the groove, in the occurrence of `b`.
+        b2: MateReference,
+    },
+    /// The centre of A's profile lies on the normal through the centre of B's profile at the offset, the planes of
+    /// the profiles parallel.
+    ProfileCentre {
+        /// The first profile: a planar face or a circular edge.
+        a: MateReference,
+        /// The second profile.
+        b: MateReference,
+        /// The offset along B's normal, in mm, of any sign.
+        offset: f64,
+    },
+    /// A point of A lies on the path of B: a chain of edges or curves of one occurrence.
+    Path {
+        /// The point: a vertex, a point of a sketch or the centre of a circle.
+        a: MateReference,
+        /// The first piece of the path.
+        b: MateReference,
+        /// The further pieces of the path, in the occurrence of `b`.
+        further: Vec<MateReference>,
+        /// Where along the path the point is.
+        along: PathAlong,
+    },
+    /// The travels of A and B along their directions, each relative to its reference occurrence, relate by the
+    /// ratio: Δs_B = ratio · Δs_A from the poses a solve starts from.
+    LinearCoupler {
+        /// The first direction: a line, an axis, the normal of a plane.
+        a: MateReference,
+        /// The second direction.
+        b: MateReference,
+        /// The occurrence A's travel is measured in (any reference in it); the assembly where none.
+        a_reference: Option<MateReference>,
+        /// The occurrence B's travel is measured in; the assembly where none.
+        b_reference: Option<MateReference>,
+        /// The ratio, not 0.
+        ratio: f64,
+    },
+}
+
+/// Where along its path the point of a path mate is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathAlong {
+    /// Anywhere: the point slides along the path, between the ends of an open path.
+    Free,
+    /// At this length of the path from its start, in mm, ≥ 0.
+    Distance(f64),
+    /// At this share of the length of the path from its start, in [0, 1].
+    Share(f64),
 }
 
 impl MateKind {
-    /// The references in their order.
-    pub fn references(&self) -> [&MateReference; 2] {
+    /// The references in the order of the roles of the kind: a, b, then the kind's further roles (the plane of a
+    /// symmetric mate; the second faces of a width; the further pieces of a path; the reference occurrences of a
+    /// linear coupler).
+    ///
+    /// # Cost
+    /// One allocation.
+    pub fn references(&self) -> Vec<&MateReference> {
         match self {
             MateKind::Coincident { a, b }
             | MateKind::Concentric { a, b }
@@ -186,12 +258,29 @@ impl MateKind {
             | MateKind::Tangent { a, b }
             | MateKind::Distance { a, b, .. }
             | MateKind::Angle { a, b, .. }
-            | MateKind::Lock { a, b, .. } => [a, b],
+            | MateKind::Lock { a, b, .. }
+            | MateKind::ProfileCentre { a, b, .. } => vec![a, b],
+            MateKind::Symmetric { a, b, plane } => vec![a, b, plane],
+            MateKind::Width { a, a2, b, b2 } => [Some(a), a2.as_ref(), Some(b), Some(b2)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            MateKind::Path { a, b, further, .. } => [a, b].into_iter().chain(further).collect(),
+            MateKind::LinearCoupler {
+                a,
+                b,
+                a_reference,
+                b_reference,
+                ..
+            } => [Some(a), Some(b), a_reference.as_ref(), b_reference.as_ref()]
+                .into_iter()
+                .flatten()
+                .collect(),
         }
     }
 
-    /// The references, to change.
-    pub fn references_mut(&mut self) -> [&mut MateReference; 2] {
+    /// The first two references, which every kind has.
+    pub fn pair(&self) -> [&MateReference; 2] {
         match self {
             MateKind::Coincident { a, b }
             | MateKind::Concentric { a, b }
@@ -200,17 +289,24 @@ impl MateKind {
             | MateKind::Tangent { a, b }
             | MateKind::Distance { a, b, .. }
             | MateKind::Angle { a, b, .. }
-            | MateKind::Lock { a, b, .. } => [a, b],
+            | MateKind::Lock { a, b, .. }
+            | MateKind::Symmetric { a, b, .. }
+            | MateKind::Width { a, b, .. }
+            | MateKind::ProfileCentre { a, b, .. }
+            | MateKind::Path { a, b, .. }
+            | MateKind::LinearCoupler { a, b, .. } => [a, b],
         }
     }
 
     /// The alignment of the kind where the directions at creation favour neither: anti-aligned for two planar faces
-    /// (`faces`) of a coincident, distance or tangent mate, which then touch face to face; aligned otherwise.
+    /// (`faces`) of a coincident, distance or tangent mate, which then touch face to face, and for the profiles of a
+    /// profile centre mate, which face each other; aligned otherwise.
     pub fn default_alignment(&self, faces: bool) -> Alignment {
         match self {
             MateKind::Coincident { .. } | MateKind::Distance { .. } | MateKind::Tangent { .. } if faces => {
                 Alignment::AntiAligned
             }
+            MateKind::ProfileCentre { .. } => Alignment::AntiAligned,
             _ => Alignment::Aligned,
         }
     }
@@ -226,6 +322,11 @@ impl MateKind {
             MateKind::Distance { .. } => MateCode::Distance,
             MateKind::Angle { .. } => MateCode::Angle,
             MateKind::Lock { .. } => MateCode::Lock,
+            MateKind::Symmetric { .. } => MateCode::Symmetric,
+            MateKind::Width { .. } => MateCode::Width,
+            MateKind::ProfileCentre { .. } => MateCode::ProfileCentre,
+            MateKind::Path { .. } => MateCode::Path,
+            MateKind::LinearCoupler { .. } => MateCode::LinearCoupler,
         }
     }
 }
@@ -249,11 +350,21 @@ pub enum MateCode {
     Angle,
     /// [`MateKind::Lock`].
     Lock,
+    /// [`MateKind::Symmetric`].
+    Symmetric,
+    /// [`MateKind::Width`].
+    Width,
+    /// [`MateKind::ProfileCentre`].
+    ProfileCentre,
+    /// [`MateKind::Path`].
+    Path,
+    /// [`MateKind::LinearCoupler`].
+    LinearCoupler,
 }
 
 impl MateCode {
     /// Every kind, in the order of the enum.
-    pub const ALL: [MateCode; 8] = [
+    pub const ALL: [MateCode; 13] = [
         MateCode::Coincident,
         MateCode::Concentric,
         MateCode::Parallel,
@@ -262,17 +373,24 @@ impl MateCode {
         MateCode::Distance,
         MateCode::Angle,
         MateCode::Lock,
+        MateCode::Symmetric,
+        MateCode::Width,
+        MateCode::ProfileCentre,
+        MateCode::Path,
+        MateCode::LinearCoupler,
     ];
 
     /// The kinds a new mate takes first where its pair supports them, in this order: the mates that put the two
     /// elements onto each other as far as their forms allow.
     pub const FIRST_CHOICES: [MateCode; 3] = [MateCode::Coincident, MateCode::Concentric, MateCode::Tangent];
 
-    /// The kind of this code between `a` and `b`: a distance and an angle at 0, a lock's relative pose the identity
-    /// (completed when the mate is added). Whether a pair of elements has equations for a kind does not depend on
-    /// these values.
-    pub fn kind(self, a: MateReference, b: MateReference) -> MateKind {
-        match self {
+    /// The kind of this code between `a` and `b` with its further roles empty: a distance, an angle and an offset at
+    /// 0, a lock's relative pose the identity (completed when the mate is added), a path free, a linear coupler of
+    /// ratio 1 in the assembly. Whether a pair of elements has equations for a kind does not depend on these values.
+    /// None for a kind with a role the pair does not fill (the plane of a symmetric mate, the second face of a
+    /// groove).
+    pub fn kind(self, a: MateReference, b: MateReference) -> Option<MateKind> {
+        Some(match self {
             MateCode::Coincident => MateKind::Coincident { a, b },
             MateCode::Concentric => MateKind::Concentric { a, b },
             MateCode::Parallel => MateKind::Parallel { a, b },
@@ -285,7 +403,22 @@ impl MateCode {
                 b,
                 relative: Pose::IDENTITY,
             },
-        }
+            MateCode::ProfileCentre => MateKind::ProfileCentre { a, b, offset: 0.0 },
+            MateCode::Path => MateKind::Path {
+                a,
+                b,
+                further: Vec::new(),
+                along: PathAlong::Free,
+            },
+            MateCode::LinearCoupler => MateKind::LinearCoupler {
+                a,
+                b,
+                a_reference: None,
+                b_reference: None,
+                ratio: 1.0,
+            },
+            MateCode::Symmetric | MateCode::Width => return None,
+        })
     }
 }
 
@@ -295,7 +428,8 @@ impl MateCode {
 /// [`crate::AssemblyDocument::mate_kinds`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MateKinds {
-    /// The kinds whose case tables have equations for the pair.
+    /// The kinds of two references whose case tables have equations for the pair; the kinds with a further role
+    /// ([`MateCode::kind`] none) are not asked.
     pub kinds: Vec<MateCode>,
     /// The kind a new mate of the pair takes: the first of [`MateCode::FIRST_CHOICES`] among `kinds`, else the first
     /// of `kinds`.
@@ -322,8 +456,18 @@ pub enum MateParameterError {
         /// The maximum.
         max: f64,
     },
-    /// A reference to an occurrence as a whole for a kind that relates objects, or the name of the mate is no name
-    /// of a mate.
+    /// A share of a path's length outside [0, 1] or not a finite number.
+    ShareOutOfRange {
+        /// The share.
+        value: f64,
+    },
+    /// The ratio of a linear coupler is 0 or not a finite number: it would hold B's travel without relating it to A's.
+    CouplerRatioZero {
+        /// The ratio.
+        value: f64,
+    },
+    /// A reference to an occurrence as a whole for a kind that relates objects, an offset that is not a finite
+    /// number, or the name of the mate is no name of a mate.
     Malformed,
 }
 
@@ -352,10 +496,11 @@ pub struct Mate {
 
 impl Mate {
     /// Checks the invariant that does not depend on the elements: the name, the parameters and the limits, and that
-    /// only a lock refers to an occurrence as a whole.
+    /// only the sides of a lock and the reference occurrences of a linear coupler refer to an occurrence as a whole.
     ///
     /// # Errors
-    /// [`MateParameterError::DistanceNegative`], [`MateParameterError::AngleOutOfRange`],
+    /// [`MateParameterError::DistanceNegative`] (also a distance along a path), [`MateParameterError::AngleOutOfRange`],
+    /// [`MateParameterError::ShareOutOfRange`], [`MateParameterError::CouplerRatioZero`],
     /// [`MateParameterError::LimitsReversed`] (limits on a kind that has none: with the values given),
     /// [`MateParameterError::Malformed`].
     ///
@@ -384,7 +529,13 @@ impl Mate {
             return Err(MateParameterError::Malformed);
         }
         let whole = |r: &MateReference| matches!(r, MateReference::On(on) if on.reference.is_none());
-        if !matches!(self.kind, MateKind::Lock { .. }) && self.kind.references().into_iter().any(whole) {
+        // The references that relate objects, which an occurrence as a whole is not.
+        let objects: Vec<&MateReference> = match &self.kind {
+            MateKind::Lock { .. } => Vec::new(),
+            MateKind::LinearCoupler { a, b, .. } => vec![a, b],
+            kind => kind.references(),
+        };
+        if objects.into_iter().any(whole) {
             return Err(MateParameterError::Malformed);
         }
         let range = match self.kind {
@@ -399,6 +550,33 @@ impl Mate {
                     return Err(MateParameterError::AngleOutOfRange { value: angle });
                 }
                 Some((0.0, PI))
+            }
+            MateKind::ProfileCentre { offset, .. } => {
+                if !offset.is_finite() {
+                    return Err(MateParameterError::Malformed);
+                }
+                None
+            }
+            MateKind::Path { along, .. } => {
+                match along {
+                    PathAlong::Free => {}
+                    PathAlong::Distance(value) if !within(value, 0.0, f64::INFINITY) => {
+                        return Err(MateParameterError::DistanceNegative { value });
+                    }
+                    PathAlong::Share(value) if !within(value, 0.0, 1.0) => {
+                        return Err(MateParameterError::ShareOutOfRange { value });
+                    }
+                    PathAlong::Distance(_) | PathAlong::Share(_) => {}
+                }
+                None
+            }
+            MateKind::LinearCoupler { ratio, .. } => {
+                let zero =
+                    compare_exact(ratio, 0.0, "a ratio as the user gave it: only 0 relates nothing") == Ordering::Equal;
+                if zero || !ratio.is_finite() {
+                    return Err(MateParameterError::CouplerRatioZero { value: ratio });
+                }
+                None
             }
             _ => None,
         };

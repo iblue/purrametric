@@ -8,6 +8,8 @@ export {
   composeView,
   EMPTY_VIEW,
   EMPTY_VIEWS,
+  type MeshObjectKind,
+  meshObjectKind,
   type ModelViews,
   sendsMeshOf,
   viewChanges,

@@ -9,7 +9,7 @@ import type { SideView } from "./SideView";
  */
 export type MateSpec = { 
 /**
- * The kind and its parameter.
+ * The kind, its parameters and its further references.
  */
 kind: MateKindView, 
 /**

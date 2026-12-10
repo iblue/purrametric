@@ -1,18 +1,19 @@
 //! Tests of the equations of mates: the gradient of every measure against central differences, the rows of the case
-//! tables, their residuals where the mate holds, and the pairs outside the tables.
+//! tables, their residuals where the mate holds, and the pairs outside the tables; the feet on paths and the gradient
+//! of a mirror image.
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use pm_features::BasePlane;
 use pm_geometric_algorithms::PreparedCurve;
-use pm_geometry::{Circle, Curve, Frame, Sphere, Surface};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line, Sphere, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, Vec3, cos, sin, tan};
 
 use crate::element::{ElementForm, ElementKind, MateElement};
-use crate::mate::{Alignment, BaseGeometry, MateKind, MateReference, Side};
-use crate::motion::Covector;
+use crate::mate::{Alignment, BaseGeometry, MateKind, MateReference, PathAlong, Side};
+use crate::motion::{Covector, TwistMap};
 use crate::pose::Pose;
-use crate::rows::{CompileError, Compiled, Feet, Hold, Measure, Offsets, compile, evaluate};
+use crate::rows::{CompileError, Compiled, Feet, Hold, Measure, Offsets, PathFoot, compile, evaluate};
 
 /// The lever of the angular rows of the tests, in mm.
 const LEVER: f64 = 7.0;
@@ -69,6 +70,7 @@ fn feet() -> Feet {
     Feet {
         surface: vec![Vec2::new(1.0, 0.0)],
         curves: vec![PreparedCurve::new(&curve, range.0, range.1)],
+        paths: Vec::new(),
     }
 }
 
@@ -100,7 +102,18 @@ fn twisted(element: &MateElement, v: Vec3, w: Vec3, h: f64) -> MateElement {
 /// Asserts that the covectors of the rows of `measure` are the derivatives of its residuals by each twist of the
 /// first and of the second element, against central differences.
 fn assert_gradients(measure: Measure, first: &MateElement, second: &MateElement, value: f64) {
-    let mut scratch = feet();
+    assert_gradients_with(measure, first, second, value, &feet);
+}
+
+/// [`assert_gradients`] with the scratch of feet that `scratch` makes.
+fn assert_gradients_with(
+    measure: Measure,
+    first: &MateElement,
+    second: &MateElement,
+    value: f64,
+    scratch: &dyn Fn() -> Feet,
+) {
+    let mut scratch = scratch();
     let analytic = rows(measure, first, second, value, &mut scratch);
     assert_eq!(analytic.len(), measure.rows(), "{measure:?} gives its rows");
     for moving_first in [true, false] {
@@ -260,7 +273,7 @@ fn equations(compiled: &Compiled) -> usize {
         .terms
         .iter()
         .filter(|t| matches!(t.hold, Hold::At(_)))
-        .map(|t| t.measure.rows())
+        .map(|t| t.rows())
         .sum()
 }
 
@@ -270,9 +283,9 @@ fn residuals(compiled: &Compiled, a: &MateElement, b: &MateElement) -> Vec<f64> 
     let mut out = Vec::new();
     for term in &compiled.terms {
         let Hold::At(value) = term.hold else { continue };
-        let (first, second) = if term.a_first { (a, b) } else { (b, a) };
+        let (first, second) = if term.part.first.side == 0 { (a, b) } else { (b, a) };
         evaluate(
-            term.measure,
+            term.part.measure,
             first,
             second,
             compiled.lever,
@@ -682,8 +695,15 @@ fn cases() -> Vec<Case> {
 #[test]
 fn every_case_of_the_tables_has_its_equations_and_they_hold_where_the_mate_holds() {
     for case in cases() {
-        let compiled = compile(&case.kind, case.alignment, case.side, None, &case.a, &case.b, LEVER)
-            .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
+        let compiled = compile(
+            &case.kind,
+            case.alignment,
+            case.side,
+            None,
+            &[case.a.clone(), case.b.clone()],
+            LEVER,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
         assert_eq!(equations(&compiled), case.equations, "{}: {compiled:?}", case.name);
         for r in residuals(&compiled, &case.a, &case.b) {
             assert!(r.abs() < 1e-9, "{}: the residual {r} where the mate holds", case.name);
@@ -694,7 +714,15 @@ fn every_case_of_the_tables_has_its_equations_and_they_hold_where_the_mate_holds
 #[test]
 fn the_equations_of_every_case_grow_where_the_first_element_moves_off() {
     for case in cases() {
-        let compiled = compile(&case.kind, case.alignment, case.side, None, &case.a, &case.b, LEVER).expect("compiles");
+        let compiled = compile(
+            &case.kind,
+            case.alignment,
+            case.side,
+            None,
+            &[case.a.clone(), case.b.clone()],
+            LEVER,
+        )
+        .expect("compiles");
         // A motion of the first element that every mate of the tables feels: a shift along and across, a turn.
         let moved = twisted(&case.a, Vec3::new(0.3, -0.2, 0.5), Vec3::new(0.2, 0.1, -0.3), 1e-3);
         let largest = residuals(&compiled, &moved, &case.b)
@@ -725,7 +753,7 @@ fn pairs_outside_the_tables_are_unsupported() {
     ] {
         assert!(
             matches!(
-                compile(&kind(name, 1.0), None, None, None, a, b, LEVER),
+                compile(&kind(name, 1.0), None, None, None, &[a.clone(), b.clone()], LEVER),
                 Err(CompileError::Unsupported(..))
             ),
             "{name} of {:?} and {:?}",
@@ -741,16 +769,40 @@ fn round_elements_to_coincide_need_equal_radii_and_an_elevation_is_at_most_a_rig
     let a = element(ElementForm::Cylinder { radius: 2.0 }, Vec3::ZERO, Vec3::Z);
     let b = element(ElementForm::Cylinder { radius: 2.5 }, Vec3::X, Vec3::Z);
     assert_eq!(
-        compile(&kind("coincident", 0.0), None, None, None, &a, &b, LEVER),
+        compile(
+            &kind("coincident", 0.0),
+            None,
+            None,
+            None,
+            &[a.clone(), b.clone()],
+            LEVER
+        ),
         Err(CompileError::RadiiDiffer(2.0, 2.5))
     );
     let line = element(ElementForm::Line, Vec3::ZERO, Vec3::X);
     let plane = MateElement::of_base(BaseGeometry::Plane(BasePlane::Top));
     assert_eq!(
-        compile(&kind("angle", 2.0), None, None, None, &line, &plane, LEVER),
+        compile(
+            &kind("angle", 2.0),
+            None,
+            None,
+            None,
+            &[line.clone(), plane.clone()],
+            LEVER
+        ),
         Err(CompileError::AngleOutOfRange(2.0))
     );
-    assert!(compile(&kind("angle", 2.0), None, None, None, &plane, &plane, LEVER).is_ok());
+    assert!(
+        compile(
+            &kind("angle", 2.0),
+            None,
+            None,
+            None,
+            &[plane.clone(), plane.clone()],
+            LEVER
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -758,15 +810,22 @@ fn limits_hold_a_range_on_the_side_of_the_mate_and_never_compile_to_the_norm() {
     let p = point(Vec3::ZERO);
     let plane = element(ElementForm::Plane, Vec3::ZERO, Vec3::Z);
     let held = |side, a: &MateElement, b: &MateElement| {
-        compile(&kind("distance", 0.0), None, side, Some((0.0, 3.0)), a, b, LEVER)
-            .expect("compiles")
-            .terms
+        compile(
+            &kind("distance", 0.0),
+            None,
+            side,
+            Some((0.0, 3.0)),
+            &[a.clone(), b.clone()],
+            LEVER,
+        )
+        .expect("compiles")
+        .terms
     };
     assert_eq!(held(None, &p, &plane)[0].hold, Hold::Within(0.0, 3.0));
     assert_eq!(held(Some(Side::Negative), &p, &plane)[0].hold, Hold::Within(-3.0, 0.0));
     let terms = held(None, &p, &point(Vec3::X));
     assert_eq!(
-        (terms[0].measure, terms[0].hold),
+        (terms[0].part.measure, terms[0].hold),
         (Measure::Distance, Hold::Within(0.0, 3.0))
     );
     let angle = compile(
@@ -774,13 +833,12 @@ fn limits_hold_a_range_on_the_side_of_the_mate_and_never_compile_to_the_norm() {
         None,
         None,
         Some((0.0, FRAC_PI_4)),
-        &plane,
-        &plane,
+        &[plane.clone(), plane.clone()],
         LEVER,
     )
     .expect("compiles");
     assert_eq!(
-        angle.terms[0].measure,
+        angle.terms[0].part.measure,
         Measure::Angle {
             sign: 1.0,
             complement: false
@@ -793,14 +851,308 @@ fn limits_hold_a_range_on_the_side_of_the_mate_and_never_compile_to_the_norm() {
         None,
         None,
         None,
-        &element(ElementForm::Line, Vec3::ZERO, Vec3::Z),
-        &plane,
+        &[element(ElementForm::Line, Vec3::ZERO, Vec3::Z), plane.clone()],
         LEVER,
     )
     .expect("compiles");
     assert_eq!(
-        elevation.terms[0].measure,
+        elevation.terms[0].part.measure,
         Measure::Turn { sign: 1.0 },
         "a line at the elevation of a right angle is along the normal: the turn"
+    );
+}
+
+/// The L-shaped chain of the tests in its own coordinates: 5 mm along X from the origin, then 5 mm along Y; closed into
+/// a square of four sides where `closed`.
+fn l_chain(closed: bool) -> CurveChain {
+    let side = |from: Vec3, along: Vec3| ChainPiece::new(Curve::Line(Line::new(from, along)), 0.0, 5.0, false);
+    let mut pieces = vec![side(Vec3::ZERO, Vec3::X), side(Vec3::X * 5.0, Vec3::Y)];
+    if closed {
+        pieces.push(side(Vec3::new(5.0, 5.0, 0.0), -Vec3::X));
+        pieces.push(side(Vec3::Y * 5.0, -Vec3::Y));
+    }
+    CurveChain::new(pieces, closed)
+}
+
+/// The element of the path `chain`, moved off the frame of the coordinates.
+fn path_element(chain: CurveChain) -> MateElement {
+    MateElement::in_frame(ElementForm::Path { chain }, LINEAR_RESOLUTION).transformed(&placement())
+}
+
+/// The feet of the tests with one foot on `chain` at `start`.
+fn feet_on(chain: &CurveChain, start: (usize, f64)) -> Feet {
+    let mut feet = feet();
+    feet.paths.push(PathFoot::new(chain, start));
+    feet
+}
+
+#[test]
+fn a_foot_on_a_path_follows_its_point_across_joints_and_stops_at_an_open_end() {
+    let open = l_chain(false);
+    let mut foot = PathFoot::new(&open, (0, 2.0));
+    assert_eq!((foot.total(), foot.lost), (10.0, false));
+    let at = |foot: &PathFoot, piece: usize, t: f64| foot.piece == piece && (foot.t - t).abs() < 1e-12;
+    foot.follow(&open, Vec3::new(5.4, 3.0, 0.2));
+    assert!(at(&foot, 1, 3.0), "across the joint onto the second side: {foot:?}");
+    assert!((foot.length(&open).expect("a line has a length") - 8.0).abs() < 1e-12);
+    foot.follow(&open, Vec3::new(5.0, 9.0, 0.0));
+    assert!(at(&foot, 1, 5.0), "the open end holds the foot: {foot:?}");
+    // The foot is followed locally: back across the joint, then to the start, which holds it too.
+    foot.follow(&open, Vec3::new(3.0, -1.0, 0.0));
+    assert!(at(&foot, 0, 3.0), "back across the joint: {foot:?}");
+    foot.follow(&open, Vec3::new(-2.0, 0.5, 0.0));
+    assert!(at(&foot, 0, 0.0), "the start holds the foot: {foot:?}");
+    // A closed path continues from its last piece onto its first.
+    let closed = l_chain(true);
+    let mut foot = PathFoot::new(&closed, (3, 1.0));
+    foot.follow(&closed, Vec3::new(2.0, -0.5, 0.0));
+    assert!(at(&foot, 0, 2.0), "from the last side onto the first: {foot:?}");
+    assert!((foot.length(&closed).expect("a line has a length") - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn a_foot_starts_at_each_place_nearest_its_point_and_nowhere_at_a_centre() {
+    let open = l_chain(false);
+    // One place nearest; the joint, the end of one piece and the start of the next, is one place.
+    assert_eq!(PathFoot::starts(&open, Vec3::new(2.0, -1.0, 0.0)), Some(vec![(0, 2.0)]));
+    assert_eq!(PathFoot::starts(&open, Vec3::new(6.0, -1.0, 0.0)), Some(vec![(0, 5.0)]));
+    // As far from both sides of the square: two starts.
+    let closed = l_chain(true);
+    assert_eq!(
+        PathFoot::starts(&closed, Vec3::new(2.5, 1.0, 0.0)),
+        Some(vec![(0, 2.5)]),
+        "nearer the first side"
+    );
+    assert_eq!(
+        PathFoot::starts(&closed, Vec3::new(1.0, 2.5, 0.0)),
+        Some(vec![(3, 2.5)]),
+        "nearer the last side"
+    );
+    let both = PathFoot::starts(&closed, Vec3::new(2.5, 2.5, 3.0)).expect("isolated starts");
+    assert_eq!(
+        both,
+        vec![(0, 2.5), (1, 2.5), (2, 2.5), (3, 2.5)],
+        "the centre of a square: every side"
+    );
+    assert_eq!(
+        PathFoot::nearest(&closed, Vec3::new(2.5, 2.5, 3.0)),
+        (0, 2.5),
+        "the first of equal"
+    );
+    // At the centre of a circle every place is as near: no start.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = CurveChain::new(
+        vec![ChainPiece::new(Curve::Circle(Circle::new(frame, 3.0)), 0.0, TAU, false)],
+        true,
+    );
+    assert_eq!(PathFoot::starts(&circle, Vec3::new(0.0, 0.0, 2.0)), None);
+    let off = PathFoot::starts(&circle, Vec3::new(1.0, 1.0, 2.0)).expect("an isolated start off the centre");
+    assert!(off.len() == 1 && (off[0].1 - FRAC_PI_4).abs() < 1e-9, "{off:?}");
+}
+
+#[test]
+fn the_rows_of_a_path_have_the_gradient_of_their_residuals() {
+    let path = path_element(l_chain(false));
+    let off = path.from_frame(Vec3::new(2.0, 0.3, -0.2));
+    for measure in [
+        Measure::Path { foot: 0 },
+        Measure::PathLength { foot: 0, share: false },
+        Measure::PathLength { foot: 0, share: true },
+        Measure::PathDepth { foot: 0 },
+    ] {
+        assert_gradients_with(measure, &point(off), &path, 0.1, &|| feet_on(&l_chain(false), (0, 2.0)));
+    }
+    // Past an end the foot holds there, and the place goes on along the tangent: the depth is negative.
+    let depth = |local: Vec3, start: (usize, f64)| {
+        let at = point(path.from_frame(local));
+        assert_gradients_with(Measure::PathDepth { foot: 0 }, &at, &path, 0.0, &|| {
+            feet_on(&l_chain(false), start)
+        });
+        rows(
+            Measure::PathDepth { foot: 0 },
+            &at,
+            &path,
+            0.0,
+            &mut feet_on(&l_chain(false), start),
+        )[0]
+        .0
+    };
+    assert!((depth(Vec3::new(-1.0, 0.2, 0.1), (0, 0.5)) + 1.0).abs() < 1e-12);
+    assert!((depth(Vec3::new(5.1, 6.5, 0.0), (1, 4.5)) + 1.5).abs() < 1e-12);
+    assert!(
+        (depth(Vec3::new(5.2, 4.0, 0.0), (1, 4.5)) - 1.0).abs() < 1e-12,
+        "from the nearer end"
+    );
+    // On a closed path the length is taken on the nearer turn: 1 mm short of the target is −1, not the length less 1.
+    let square = path_element(l_chain(true));
+    let mut scratch = feet_on(&l_chain(true), (0, 1.0));
+    let length = rows(
+        Measure::PathLength { foot: 0, share: false },
+        &point(square.from_frame(Vec3::new(1.0, -0.5, 0.0))),
+        &square,
+        2.0,
+        &mut scratch,
+    );
+    assert!((length[0].0 + 1.0).abs() < 1e-12, "{length:?}");
+    let wrapped = rows(
+        Measure::PathLength { foot: 0, share: false },
+        &point(square.from_frame(Vec3::new(1.0, -0.5, 0.0))),
+        &square,
+        19.0,
+        &mut scratch,
+    );
+    assert!(
+        (wrapped[0].0 - 2.0).abs() < 1e-12,
+        "19 mm is 1 mm before the start: {wrapped:?}"
+    );
+}
+
+#[test]
+fn the_gradient_of_a_mirror_image_is_pulled_back_through_the_reflection() {
+    let plane = element(ElementForm::Plane, Vec3::new(0.3, -0.2, 0.5), unit(0.4, 0.2, 1.0));
+    let reflection = |plane: &MateElement| Transform::from_reflection(plane.origin, plane.axis);
+    let line = element(ElementForm::Line, Vec3::new(1.0, 0.5, -0.4), unit(-0.2, 0.7, 0.3));
+    let other = element(ElementForm::Line, Vec3::new(-0.5, 1.0, 0.7), unit(0.1, 0.9, -0.3));
+    for (measure, side) in [
+        (Measure::Offset(Offsets::Full), point(Vec3::new(1.3, -0.7, 2.1))),
+        (Measure::Turn { sign: 1.0 }, line.clone()),
+        (Measure::Offset(Offsets::Across), line),
+    ] {
+        let at = |side: &MateElement, plane: &MateElement| {
+            rows(measure, &side.mirrored(&reflection(plane)), &other, 0.0, &mut feet())
+        };
+        let analytic = at(&side, &plane);
+        let maps = [
+            TwistMap::adjoint(&reflection(&plane)),
+            TwistMap::conjugation(&reflection(&plane)),
+        ];
+        for (moving_side, map) in [true, false].into_iter().zip(maps) {
+            for k in 0..6 {
+                let mut basis = [0.0; 6];
+                basis[k] = 1.0;
+                let (v, w) = (
+                    Vec3::new(basis[0], basis[1], basis[2]),
+                    Vec3::new(basis[3], basis[4], basis[5]),
+                );
+                let moved = |h: f64| match moving_side {
+                    true => at(&twisted(&side, v, w, h), &plane),
+                    false => at(&side, &twisted(&plane, v, w, h)),
+                };
+                let (plus, minus) = (moved(STEP), moved(-STEP));
+                for (i, (_, cf, _)) in analytic.iter().enumerate() {
+                    let pulled = map.pull_back(*cf);
+                    let expected = pulled.v.dot(v) + pulled.w.dot(w);
+                    let numeric = (plus[i].0 - minus[i].0) / (2.0 * STEP);
+                    assert!(
+                        (numeric - expected).abs() < 1e-6 * (1.0 + expected.abs()),
+                        "{measure:?}, row {i}, moving the {}, twist {k}: {expected} analytic against {numeric}",
+                        if moving_side { "side" } else { "plane" }
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_advanced_kinds_compile_to_the_rows_of_their_tables() {
+    let p = point(Vec3::new(1.0, 2.0, 3.0));
+    let plane = element(ElementForm::Plane, Vec3::ZERO, Vec3::Z);
+    let line = element(ElementForm::Line, Vec3::ZERO, Vec3::X);
+    let compiled = |kind: &MateKind, sides: &[MateElement]| compile(kind, None, None, None, sides, LEVER);
+    let rows_of = |c: &Compiled| c.terms.iter().map(|t| t.rows()).sum::<usize>();
+    let (a, b) = (anywhere(), anywhere());
+    // Symmetric: the coincident table on the first side mirrored in the plane of the third.
+    let symmetric = MateKind::Symmetric {
+        a: a.clone(),
+        b: b.clone(),
+        plane: anywhere(),
+    };
+    let points = compiled(&symmetric, &[p.clone(), p.clone(), plane.clone()]).expect("compiles");
+    assert_eq!(rows_of(&points), 3);
+    assert!(
+        points
+            .terms
+            .iter()
+            .all(|t| t.part.first.mirror == Some(2) && t.part.second.mirror.is_none())
+    );
+    assert_eq!(
+        compiled(&symmetric, &[p.clone(), p.clone(), line.clone()]),
+        Err(CompileError::Unsupported(ElementKind::Line, ElementKind::Plane)),
+        "the plane of symmetry is a plane"
+    );
+    // Width: the coincident table on the mid-planes, or the axis of a round tab in the groove's.
+    let width = MateKind::Width {
+        a: a.clone(),
+        a2: None,
+        b: b.clone(),
+        b2: anywhere(),
+    };
+    assert_eq!(
+        rows_of(&compiled(&width, &[plane.clone(), plane.clone()]).expect("compiles")),
+        3
+    );
+    assert_eq!(
+        rows_of(&compiled(&width, &[line.clone(), plane.clone()]).expect("compiles")),
+        2
+    );
+    // Profile centre: parallel planes and the centre on the normal at the offset, 5 rows; a point has no profile.
+    let profile = MateKind::ProfileCentre {
+        a: a.clone(),
+        b: b.clone(),
+        offset: 2.0,
+    };
+    let centred = compiled(&profile, &[plane.clone(), plane.clone()]).expect("compiles");
+    assert_eq!((rows_of(&centred), centred.terms[2].hold), (5, Hold::At(2.0)));
+    assert!(matches!(
+        compiled(&profile, &[p.clone(), plane.clone()]),
+        Err(CompileError::Unsupported(ElementKind::Point, ElementKind::Plane))
+    ));
+    // Path: 2 rows, 1 more for a place along it, and the end of an open path as a limit.
+    let path = |along: PathAlong| MateKind::Path {
+        a: a.clone(),
+        b: b.clone(),
+        further: Vec::new(),
+        along,
+    };
+    let open = path_element(l_chain(false));
+    let free = compiled(&path(PathAlong::Free), &[p.clone(), open.clone()]).expect("compiles");
+    assert_eq!(
+        (equations(&free), free.terms.last().map(|t| t.hold)),
+        (2, Some(Hold::Within(0.0, f64::INFINITY)))
+    );
+    let half = compiled(&path(PathAlong::Share(0.5)), &[p.clone(), open]).expect("compiles");
+    assert_eq!(
+        (equations(&half), half.terms[1].part.measure, half.terms[1].hold),
+        (3, Measure::PathLength { foot: 0, share: true }, Hold::At(0.5))
+    );
+    let closed = compiled(
+        &path(PathAlong::Distance(4.0)),
+        &[p.clone(), path_element(l_chain(true))],
+    )
+    .expect("compiles");
+    assert_eq!(
+        (equations(&closed), closed.terms.len()),
+        (3, 2),
+        "a closed path has no end"
+    );
+    assert!(compiled(&path(PathAlong::Free), &[plane.clone(), path_element(l_chain(true))]).is_err());
+    // Linear coupler: one row, the travel of B less the ratio times the travel of A, each from its start.
+    let coupler = MateKind::LinearCoupler {
+        a,
+        b,
+        a_reference: None,
+        b_reference: None,
+        ratio: 2.0,
+    };
+    let coupled = compiled(&coupler, &[line.clone(), plane.clone(), line.clone(), plane.clone()]).expect("compiles");
+    assert_eq!(coupled.terms.len(), 1);
+    let term = coupled.terms[0];
+    assert_eq!((term.part.first.side, term.part.second.side), (1, 3));
+    let (factor, part) = term.coupled.expect("a coupling");
+    assert_eq!((factor, part.first.side, part.second.side), (-2.0, 0, 2));
+    assert!(
+        compiled(&coupler, &[p.clone(), plane.clone(), p, plane]).is_err(),
+        "a point has no direction"
     );
 }

@@ -9,11 +9,11 @@ import type {
   BaseAxis,
   ComponentPatternSpec,
   ExplodeMotionView,
-  MateKindView,
   MateReferenceView,
   MateView,
   MirrorPlaneSpec,
   NameId,
+  PathAlongView,
   Revived,
   SideView,
 } from '@purrametric/protocol';
@@ -24,6 +24,7 @@ import {
   documentKind,
   type InsertedSource,
   type MateDraft,
+  type MateKindDraft,
   samePath,
   type StoredPart,
 } from '@purrametric/store';
@@ -49,20 +50,27 @@ import type { ModeConfirmation, ModePageProps } from '../modes/mode';
 import { componentText } from './commands';
 import { definitionText, MATE_KIND_ICONS, mateReferenceText, occurrenceText } from './labels';
 import {
+  MATE_KIND_GROUPS,
+  matePage,
+  matePreviewRequest,
+  mateRoles,
+  newPathAlong,
+  offeredMateGroups,
+  offeredMateKinds,
+  roleReferences,
+  withMateGroup,
+  withMateKind,
+  withMateKinds,
+  withRoleReferences,
+} from './mate-draft';
+import {
   AXIS_FIELD,
   explodeRequest,
   FIRST_FIELD,
-  MATE_A_FIELD,
-  MATE_B_FIELD,
-  matePage,
-  matePreviewRequest,
   moveRequest,
-  offeredMateKinds,
   PLANE_FIELD,
   SECOND_FIELD,
   SEEDS_FIELD,
-  withMateKind,
-  withMateKinds,
   withSecondDirection,
 } from './pages';
 
@@ -342,22 +350,30 @@ function ComponentBox({ field, label, hint, names, remove }: ComponentBoxProps) 
   );
 }
 
-/** Properties of a box that shows one choice, a direction or a plane, and takes a pick in its place. */
+/**
+ * Properties of a box that shows the choices of a field taken from the view: one (a direction, a plane, a reference of
+ * a mate), or several where the field takes several (the pieces of a path).
+ */
 interface ChoiceBoxProps {
   readonly field: string;
   readonly label: MessageKey;
   readonly hint: MessageKey;
-  /** The text of the choice, none while there is none. */
-  readonly text: string | null;
-  /** Takes the choice out of the box; none for a box whose choice only a pick replaces. */
-  readonly remove: (() => void) | null;
+  /** The texts of the choices, in their order; none while there is none. */
+  readonly texts: readonly string[];
+  /** Takes the choice at an index out of the box; none for a box whose choice only a pick replaces. */
+  readonly remove: ((index: number) => void) | null;
+}
+
+/** The texts of a field of one choice: the choice's, or none while there is none. */
+function single(text: string | null): readonly string[] {
+  return text === null ? [] : [text];
 }
 
 /**
- * A choice taken from the view: a click makes it the field the picks of the view go to, and so does taking the choice
- * out, since the empty box is what the next pick fills.
+ * Choices taken from the view: a click makes the box the field the picks of the view go to, and so does taking a
+ * choice out, since the box is what the next pick fills.
  */
-function ChoiceBox({ field, label, hint, text, remove }: ChoiceBoxProps) {
+function ChoiceBox({ field, label, hint, texts, remove }: ChoiceBoxProps) {
   const t = useTranslate();
   const { ui } = useUiContext();
   const active = useUi((current) => current.activeField === field);
@@ -370,10 +386,11 @@ function ChoiceBox({ field, label, hint, text, remove }: ChoiceBoxProps) {
         aria-label={t(label)}
         onClick={() => ui.setState({ activeField: field })}
       >
-        {text === null ? (
-          <div className="pm-selhint">{t(hint)}</div>
-        ) : (
-          <div className="pm-selitem" role="option" aria-selected="true">
+        {texts.length === 0 && <div className="pm-selhint">{t(hint)}</div>}
+        {texts.map((text, index) => (
+          // The choices of a box have no identity of their own beyond their place: a pick replaces or appends.
+          // oxlint-disable-next-line react/no-array-index-key
+          <div key={index} className="pm-selitem" role="option" aria-selected="true">
             <span>{text}</span>
             {remove !== null && (
               <button
@@ -383,14 +400,14 @@ function ChoiceBox({ field, label, hint, text, remove }: ChoiceBoxProps) {
                 onClick={(event) => {
                   event.stopPropagation();
                   ui.setState({ activeField: field });
-                  remove();
+                  remove(index);
                 }}
               >
                 {t('pm.removeSymbol')}
               </button>
             )}
           </div>
-        )}
+        ))}
       </div>
     </div>
   );
@@ -486,7 +503,7 @@ function DirectionFields({ field, title, choice, carrier, flip, setWorldAxis, se
         field={field}
         label={title}
         hint="asm.directionHint"
-        text={axisText(view, choice, carrier, t)}
+        texts={single(axisText(view, choice, carrier, t))}
         remove={null}
       />
       <WorldAxisField axis={choice} setWorldAxis={setWorldAxis} flip={flip} setFlip={setFlip} />
@@ -690,7 +707,7 @@ function MirrorPage({ page }: { readonly page: AssemblyPage & { kind: 'mirror' }
         field={PLANE_FIELD}
         label="mirror.plane"
         hint="asm.mirror.planeHint"
-        text={planeText(view, page.plane, t)}
+        texts={single(planeText(view, page.plane, t))}
         remove={null}
       />
     </Section>
@@ -826,8 +843,15 @@ function completedMate(
   return (page.target === null ? mates.at(-1) : mates.find((mate) => mate.name === page.target)) ?? null;
 }
 
+/** The modes of the place of a path mate's point, the free one first. */
+const PATH_MODE_OPTIONS: readonly ChoiceOption<PathAlongView['type']>[] = [
+  { value: 'free', label: 'mate.mode.free' },
+  { value: 'distance', label: 'mate.mode.distance' },
+  { value: 'share', label: 'mate.mode.share' },
+];
+
 /** The value of a distance or an angle of a kind, none for another kind. */
-function measureOf(kind: Revived<MateKindView>): number | null {
+function measureOf(kind: MateKindDraft): number | null {
   switch (kind.type) {
     case 'distance':
       return kind.distance;
@@ -839,13 +863,92 @@ function measureOf(kind: Revived<MateKindView>): number | null {
     case 'parallel':
     case 'perpendicular':
     case 'tangent':
+    case 'symmetric':
+    case 'width':
+    case 'profileCentre':
+    case 'path':
+    case 'linearCoupler':
       return null;
   }
 }
 
 /**
- * Mate: the kind, the two references, the distance or the angle with its limits, and the alignment and side, chosen by
- * the kernel as the references lie unless the user chooses them. Every change with both references set is previewed.
+ * The fields of the values of a kind other than a distance or an angle: the offset of a profile centre, the mode and
+ * the place of a path, the ratio of a linear coupler; none for another kind.
+ */
+function KindValues({ draft, setDraft }: { readonly draft: MateDraft; readonly setDraft: (next: MateDraft) => void }) {
+  const { kind } = draft;
+  switch (kind.type) {
+    case 'profileCentre':
+      return (
+        <MeasureField
+          label="mate.offset"
+          unit="length"
+          range="any"
+          value={kind.offset}
+          change={(offset) => setDraft({ ...draft, kind: { ...kind, offset } })}
+        />
+      );
+    case 'path': {
+      const { along } = kind;
+      const setAlong = (next: Revived<PathAlongView>) => setDraft({ ...draft, kind: { ...kind, along: next } });
+      return (
+        <>
+          <ChoiceField
+            label="mate.mode"
+            value={along.type}
+            options={PATH_MODE_OPTIONS}
+            change={(mode) => setAlong(along.type === mode ? along : newPathAlong(mode))}
+          />
+          {along.type === 'distance' && (
+            <MeasureField
+              label="mate.distance"
+              unit="length"
+              range="nonNegative"
+              value={along.distance}
+              change={(distance) => setAlong({ type: 'distance', distance })}
+            />
+          )}
+          {along.type === 'share' && (
+            <MeasureField
+              label="mate.share"
+              unit="percent"
+              range="share"
+              value={along.share}
+              change={(share) => setAlong({ type: 'share', share })}
+            />
+          )}
+        </>
+      );
+    }
+    case 'linearCoupler':
+      return (
+        <MeasureField
+          label="mate.ratio"
+          unit="factor"
+          range="any"
+          value={kind.ratio}
+          change={(ratio) => setDraft({ ...draft, kind: { ...kind, ratio } })}
+        />
+      );
+    case 'coincident':
+    case 'concentric':
+    case 'lock':
+    case 'parallel':
+    case 'perpendicular':
+    case 'tangent':
+    case 'distance':
+    case 'angle':
+    case 'symmetric':
+    case 'width':
+      return null;
+  }
+}
+
+/**
+ * Mate: the group and the kind, a box for every role of the kind, the distance or the angle with its limits and the
+ * other values of the kind, and the alignment and side, chosen by the kernel as the references lie unless the user
+ * chooses them. Every change with the required roles filled is previewed.
  */
 function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) {
   const t = useTranslate();
@@ -877,11 +980,13 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
       }
     });
   }, [app, a, b]);
-  const kinds = offeredMateKinds(page).map((kind) => ({ value: kind, label: `mate.kind.${kind}` }) as const);
-  const view = assembly?.view ?? null;
-  const reference = (chosen: Revived<MateReferenceView> | null) =>
-    chosen === null || view === null ? null : mateReferenceText(view, chosen, t);
-  const hint = draft.kind.type === 'lock' ? 'mate.refHintLock' : 'mate.refHint';
+  const group = MATE_KIND_GROUPS[draft.kind.type];
+  const groups = offeredMateGroups(page).map((value) => ({ value, label: `mate.group.${value}` }) as const);
+  const kinds = offeredMateKinds(page)
+    .filter((kind) => MATE_KIND_GROUPS[kind] === group)
+    .map((kind) => ({ value: kind, label: `mate.kind.${kind}` }) as const);
+  const reference = (chosen: Revived<MateReferenceView>) =>
+    assembly === null ? '' : mateReferenceText(assembly, chosen, t);
   const completed = completedMate(page, assembly)?.spec ?? null;
   const measure = measureOf(draft.kind);
   const unit = draft.kind.type === 'angle' ? 'angle' : 'length';
@@ -895,25 +1000,39 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
     <>
       <Section title="mate.references" icon={MATE_KIND_ICONS[draft.kind.type]}>
         <ChoiceField
+          label="mate.group"
+          value={group}
+          options={groups}
+          change={(chosen) => setDraft(withMateGroup(page, chosen))}
+        />
+        <ChoiceField
           label="mate.type"
           value={draft.kind.type}
           options={kinds}
           change={(kind) => setDraft(withMateKind(draft, kind))}
         />
-        <ChoiceBox
-          field={MATE_A_FIELD}
-          label="mate.ref.a"
-          hint={hint}
-          text={reference(draft.a)}
-          remove={() => setDraft({ ...draft, a: null })}
-        />
-        <ChoiceBox
-          field={MATE_B_FIELD}
-          label="mate.ref.b"
-          hint={hint}
-          text={reference(draft.b)}
-          remove={() => setDraft({ ...draft, b: null })}
-        />
+        {mateRoles(draft.kind.type).map((role) => {
+          const held = roleReferences(draft, role.field);
+          return (
+            <ChoiceBox
+              key={role.field}
+              field={role.field}
+              label={role.label}
+              hint={role.hint}
+              texts={held.map(reference)}
+              remove={(index) =>
+                setDraft(
+                  withRoleReferences(
+                    draft,
+                    role.field,
+                    held.filter((_, other) => other !== index),
+                  ),
+                )
+              }
+            />
+          );
+        })}
+        <KindValues draft={draft} setDraft={setDraft} />
       </Section>
       {measure !== null && (
         <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">

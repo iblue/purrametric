@@ -29,13 +29,11 @@ import { type CommandPanel, panel } from '../commands/panel';
 import { firstFreeName } from '../free-name';
 import type { UiState } from '../ui-store';
 import { definitionText, occurrenceText } from './labels';
+import { mateDraft, matePage, newMate } from './mate-draft';
 import {
   closeAssemblyPage,
-  mateDraft,
-  matePage,
   newCircularPattern,
   newLinearPattern,
-  newMate,
   openAssemblyPage,
   pageComplete,
   pageRequest,

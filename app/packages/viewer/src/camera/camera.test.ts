@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { near } from '../testing/matchers';
 import type { StandardView, Vec3 } from '../api';
+import { type Frame, frameToWorld } from '../math/frame';
 import { transformPoint } from '../math/mat4';
 import { rotate } from '../math/quat';
 import { pointOnRay } from '../math/ray';
@@ -129,6 +130,20 @@ describe('projection', () => {
     expect(above.y).toBeCloseTo(300 - 10 / pixelSize(POSE, VIEWPORT), PRECISION);
     const besides = projection.point(addScaled(POSE.target, right, 10));
     expect(besides.x).toBeCloseTo(400 + 10 / pixelSize(POSE, VIEWPORT), PRECISION);
+  });
+
+  it('projects the points of a frame, mirrored or not, as their world points', () => {
+    const turned: Frame = { origin: [4, -2, 9], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] };
+    const mirrored: Frame = { ...turned, z: [0, 0, -1] };
+    const world = new ScreenProjection(POSE, VIEWPORT);
+    for (const frame of [turned, mirrored]) {
+      const local = new ScreenProjection(POSE, VIEWPORT, frame);
+      const q: Vec3 = [3, 7, -2];
+      const p = frameToWorld(frame, q);
+      expect(local.x(...q)).toBeCloseTo(world.x(...p), PRECISION);
+      expect(local.y(...q)).toBeCloseTo(world.y(...p), PRECISION);
+      expect(local.depth(...q)).toBeCloseTo(world.depth(...p), PRECISION);
+    }
   });
 
   it('agrees with the view-projection matrix in clip coordinates', () => {

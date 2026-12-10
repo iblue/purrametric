@@ -1051,6 +1051,38 @@ pub struct CurveFoot {
     pub rate: Vec3,
 }
 
+impl CurveFoot {
+    /// Whether the foot is an isolated minimum of the distance of `point` along the curve: the sign of
+    /// D″ = C′ · C′ − (p − C) · C″ there with the tolerance of [`convexity`]. `Greater` where it is; `Within` where
+    /// `point` lies within the linear resolution of the centre of curvature of the foot, where every nearby place of
+    /// the curve is as near (a point at the centre of an arc); `Less` beyond the centre, where the foot is no minimum.
+    ///
+    /// # Preconditions
+    /// The foot is that of `point`.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::{Comparison, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let outside = Vec3::new(0.0, 4.0, 0.0);
+    /// assert_eq!(circle.foot_near(outside, 0.0, PI, 1.0).convexity(outside), Comparison::Greater);
+    /// assert_eq!(circle.foot_near(Vec3::ZERO, 0.0, PI, 1.0).convexity(Vec3::ZERO), Comparison::Within);
+    /// ```
+    pub fn convexity(&self, point: Vec3) -> Comparison {
+        let second = self.tangent.dot(self.tangent) - (point - self.at).dot(self.acceleration);
+        convexity(second, self.acceleration)
+    }
+}
+
 /// The foot of `point` on `curve` over [t0, t1] by Newton from `start` ([`project_from`]), with the derivatives of
 /// the curve there and the rate of the foot ([`CurveFoot`]).
 ///
