@@ -8,41 +8,50 @@
 //! 1. **The blends taken out** ([`taken_out`]) are the smallest set T of blend faces with: every blend one of whose
 //!    supports is chosen, as its face records them ([`pm_topology::BlendSide`]); every blend that is chosen itself
 //!    (it gets no image, it has no shape to move); every blend that shares an edge with a blend of T.
-//! 2. **Taken out** ([`crate::blend::unblend`]): the sharp edges under them come back, on a working copy of the world.
-//! 3. **The offset of the solid** without them, the faces under their images.
-//! 4. **Built again** ([`crate::blend::blend_again`]): the edge of a blend in the result is the set of edges between
-//!    the faces that carry the names of its two supports, which every face keeps under the operation; each blend is
-//!    built there with its cross section and its name, the larger first, with the corners and ends the blend makes:
-//!    a corner face or an end face in the place of one taken out keeps its name ([`joint_names`]).
+//! 2. **The layers** ([`layers`]): a blend of T may stand on another blend of T, one of its supports. A blend is taken
+//!    out before the blends it stands on and built again after them, so T falls into layers: layer 0 the blends that
+//!    stand on none of T, layer k + 1 those that stand on one of layer k and on none above it. Faces joined at an edge
+//!    that is an end of both (a cross curve of one chain, a mitre, an edge of a corner face or an end face) are taken
+//!    out together and lie in one layer.
+//! 3. **Taken out** ([`crate::blend::unblend`]), layer by layer from the highest down, each on the solid the layers
+//!    above have left: the sharp edges under them come back, on a working copy of the world.
+//! 4. **The offset of the solid** without them, the faces under their images.
+//! 5. **Built again** ([`crate::blend::blend_again`]), layer by layer from layer 0 up, each on the result of the one
+//!    before ([`built_again`]): the edge of a blend in the result is the set of edges between the faces that carry the
+//!    names of its two supports, which every face keeps under the operation and every blend built again keeps; each
+//!    blend is built there with its cross section and its name, the larger first, with the corners and ends the blend
+//!    makes: a corner face or an end face in the place of one taken out keeps its name ([`joint_names`]).
 //!
 //! | Situation | Result |
 //! |---|---|
 //! | no blend touches what the operation changes | the offset of the solid as it is |
 //! | every face chosen is a blend | [`LocalOperationError::OnlyBlends`] |
+//! | a blend of T stands on another blend of T | taken out before it, built again after it |
+//! | blends of T that stand on each other in a ring | [`RebuildError::InTheWay`] |
 //! | a blend of T that this stage cannot take out | [`RebuildError::InTheWay`] |
 //! | the supports of a blend share another edge besides the one under it | [`RebuildError::InTheWay`] |
 //! | the supports of a blend share no edge in the result | [`RebuildError::Lost`] |
 //! | the blend does not fit its edges in the result | [`RebuildError::Fails`] |
 //!
 //! **Stage.** Taken out are bands between two supports (a ball with any curve between its contacts: the arc, a conic,
-//! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres or end
-//! at faces that cap them, or that are rings: of a constant cross section, or with a course along an open run, whose
-//! faces are one band from end to end of the run and are built again by the control places of the course at the same
-//! shares of the length of the run in the result, or around a closed run, whose faces are one ring and whose closed
-//! sharp edge carries the place where the run closes as a vertex, from which the control places are taken at the same
-//! shares in the result. With them go the corner faces where they meet and the end faces that close them: the bands a
-//! corner face joins end at the point of their supports, and those of an end face at the vertex where its chain ended.
-//! Every other blend in T is in the way: a run whose supports change, a band whose sides its face does not record, an
-//! end of bands with fewer than three supports and no edge that arrives, a closed run whose edge in the result is no
-//! closed edge with that vertex. A round of a chord width is built again with its width, its ball solved anew on its
-//! new edge.
+//! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres, the
+//! next band of their chain on other supports, or faces that cap them, or that are rings: of a constant cross section,
+//! or with a course along an open run, whose faces are one band from end to end of the run and are built again by the
+//! control places of the course at the same shares of the length of the run in the result, or around a closed run,
+//! whose faces are one ring and whose closed sharp edge carries the place where the run closes as a vertex, from which
+//! the control places are taken at the same shares in the result. With them go the corner faces where they meet and the
+//! end faces that close them: the bands a corner face joins end at the point of their supports, and those of an end
+//! face at the vertex where its chain ended. Every other blend in T is in the way: a run of a course whose supports
+//! change, a band whose sides its face does not record, an end of bands with fewer than three supports and no edge that
+//! arrives (two faces of one chain on the same two supports), a closed run whose edge in the result is no closed edge
+//! with that vertex. A round of a chord width is built again with its width, its ball solved anew on its new edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_naming::Name;
 use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, VertexId, World};
 
-use crate::blend::{BlendError, Joint, JointNames, Spine, blend_again, unblend};
+use crate::blend::{BlendError, Joint, JointNames, Spine, Unblended, blend_again, unblend};
 use crate::skin::{FaceImage, SkinCell};
 use crate::solid_offset::{self, SolidOffsetError};
 
@@ -112,25 +121,63 @@ pub(crate) fn local_operation(
     if let Some(&blocked) = taken.iter().find(|&&f| !can_be_taken_out(world.face(f))) {
         return Err(in_the_way(blocked));
     }
+    let layers = layers(world, &taken).map_err(in_the_way)?;
     // Everything happens in a working copy of the world, so that the IDs of the solid given stay those of the errors,
-    // and only the solids of the result are taken over.
+    // and only the solids of the result are taken over. The layers are taken out from the highest down, each on the
+    // solid the layers above it have left, with the names of the supports of each blend in the result.
     let mut work = world.clone();
-    let unblended = unblend(&mut work, &taken).map_err(in_the_way)?;
-    let mut supports: Vec<[Name; 2]> = Vec::with_capacity(unblended.spines.len());
-    for spine in &unblended.spines {
-        let pair = spine.supports.map(|s| work.face(s).name().clone());
-        // Where the supports share any other edge, the edges between them in the result are not those of the blend.
-        if edges_between(&work, body, [&pair[0], &pair[1]]) != spine.edges {
-            return Err(in_the_way(spine.round));
+    let mut out: Vec<(Unblended, Vec<[Name; 2]>)> = Vec::with_capacity(layers.len());
+    for layer in layers.iter().rev() {
+        let unblended = unblend(&mut work, layer).map_err(in_the_way)?;
+        let mut supports: Vec<[Name; 2]> = Vec::with_capacity(unblended.spines.len());
+        for spine in &unblended.spines {
+            let pair = spine.supports.map(|s| work.face(s).name().clone());
+            // Where the supports share any other edge, the edges between them in the result are not those of the blend.
+            if edges_between(&work, body, [&pair[0], &pair[1]]) != spine.edges {
+                return Err(in_the_way(spine.round));
+            }
+            supports.push([0, 1].map(|k| name(SkinCell::Face(spine.supports[k], &pair[k]))));
         }
-        supports.push([0, 1].map(|k| name(SkinCell::Face(spine.supports[k], &pair[k]))));
+        out.push((unblended, supports));
     }
     let offset = solid_offset::offset_solid(&mut work, body, image_of, &name).map_err(LocalOperationError::Offset)?;
+    // Built again from the lowest layer up, each on the result of the one before.
+    for (unblended, supports) in out.iter().rev() {
+        built_again(world, &mut work, &offset, unblended, supports, &name)?;
+    }
+    Ok(offset
+        .into_iter()
+        .map(|b| world.copy_body_from(&work, b).body)
+        .collect())
+}
+
+/// Builds the blends of one layer of T again, taken out of the solid given in `world` (`unblended`), on the results
+/// `offset` of the operation in `work`, as the layers below have left them: the edge of each blend is the set of edges
+/// between the faces with the names of its supports (`supports`, as the operation names them), in the one result that
+/// has such edges, and each blend is built there with its cross section, its name and the names of its corner faces
+/// and end faces (`name` gives the name of a face of the result after the face taken out and its name).
+///
+/// # Errors
+/// [`RebuildError::Lost`] where no result has an edge between the supports of a blend, [`RebuildError::InTheWay`]
+/// where the edges of a course are no run, and [`RebuildError::Fails`] with the error of the blend on a result.
+///
+/// # Cost
+/// Per blend the search of the edges of each result for the names of its supports, O(edges); one blend per result
+/// with a blend of the layer.
+fn built_again(
+    world: &World,
+    work: &mut World,
+    offset: &[BodyId],
+    unblended: &Unblended,
+    supports: &[[Name; 2]],
+    name: &impl Fn(SkinCell<'_>) -> Name,
+) -> Result<(), LocalOperationError> {
+    let in_the_way = |f: FaceId| LocalOperationError::Rebuild(RebuildError::InTheWay(f));
     let mut rebuilt: BTreeMap<BodyId, Vec<Spine>> = BTreeMap::new();
-    for (spine, [a, b]) in unblended.spines.iter().zip(&supports) {
+    for (spine, [a, b]) in unblended.spines.iter().zip(supports) {
         let found = offset
             .iter()
-            .map(|&result| (result, edges_between(&work, result, [a, b])))
+            .map(|&result| (result, edges_between(work, result, [a, b])))
             .find(|(_, edges)| !edges.is_empty());
         let Some((result, edges)) = found else {
             return Err(LocalOperationError::Rebuild(RebuildError::Lost(spine.round)));
@@ -158,25 +205,99 @@ pub(crate) fn local_operation(
         };
         // A course is placed by the shares of the length of its run: its edges in the order of the run.
         if spine.has_courses() {
-            spine.edges = spine.in_run_order(&work).ok_or_else(|| in_the_way(spine.round))?;
+            spine.edges = spine.in_run_order(work).ok_or_else(|| in_the_way(spine.round))?;
         }
         rebuilt.entry(result).or_default().push(spine);
     }
     for (&result, spines) in &rebuilt {
-        let joints = joint_names(&work, spines, &unblended.joints, |face, old| {
+        let joints = joint_names(work, spines, &unblended.joints, |face, old| {
             name(SkinCell::Face(face, old))
         });
-        blend_again(&mut work, result, spines, &joints).map_err(|error| {
+        blend_again(work, result, spines, &joints).map_err(|error| {
             LocalOperationError::Rebuild(RebuildError::Fails(
                 spines.iter().map(|s| s.round).collect(),
                 Box::new(error),
             ))
         })?;
     }
-    Ok(offset
-        .into_iter()
-        .map(|b| world.copy_body_from(&work, b).body)
-        .collect())
+    Ok(())
+}
+
+/// The layers of the blends `taken` of `world` that a local operation takes out (T), the lowest first, each ascending.
+/// The faces of T are taken out in units: faces joined by an edge that is an end of both, along which neither records
+/// a side ([`BlendSide`]: a cross curve between two faces of one chain, a mitre, an edge of a corner face or an end
+/// face), are taken out together, since their ends there stand on one sharp vertex. A unit stands on another where a
+/// face of it has a support in that one ([`supports`]). A unit that stands on no other is in layer 0, and one that
+/// stands on others one layer above the highest of them: it is taken out before them and built again after them.
+///
+/// # Errors
+/// A face with a support in its own unit, the first of `taken`; otherwise the lowest face of the units that have no
+/// layer: units that stand on each other in a ring and the units that stand on those.
+///
+/// # Cost
+/// O(lanes of the faces of T) for the units and what they stand on; O(units²) to order them.
+fn layers(world: &World, taken: &[FaceId]) -> Result<Vec<Vec<FaceId>>, FaceId> {
+    let index: BTreeMap<FaceId, usize> = taken.iter().enumerate().map(|(i, &f)| (f, i)).collect();
+    // The units, as the lowest index of the faces joined to each.
+    let mut unit: Vec<usize> = (0..taken.len()).collect();
+    let root = |unit: &[usize], mut i: usize| {
+        while unit[i] != i {
+            i = unit[i];
+        }
+        i
+    };
+    for (i, &f) in taken.iter().enumerate() {
+        for lane in world.face(f).lanes().filter(|l| l.blend_side().is_none()) {
+            let Some(across) = lane.partner().filter(|p| p.blend_side().is_none()) else {
+                continue;
+            };
+            if let Some(&j) = index.get(&across.face().id()) {
+                let (a, b) = (root(&unit, i), root(&unit, j));
+                let (low, high) = if a < b { (a, b) } else { (b, a) };
+                unit[high] = low;
+            }
+        }
+    }
+    let units: Vec<usize> = (0..taken.len()).map(|i| root(&unit, i)).collect();
+    let mut stands_on: BTreeMap<usize, BTreeSet<usize>> = units.iter().map(|&u| (u, BTreeSet::new())).collect();
+    for (i, &f) in taken.iter().enumerate() {
+        for support in supports(world.face(f)) {
+            let Some(&j) = index.get(&support) else { continue };
+            if units[j] == units[i] {
+                return Err(f);
+            }
+            stands_on.entry(units[i]).or_default().insert(units[j]);
+        }
+    }
+    // Each unit one layer above the highest it stands on, in the order the layers below are known.
+    let mut layer: BTreeMap<usize, usize> = BTreeMap::new();
+    while layer.len() < stands_on.len() {
+        let ready: Vec<(usize, usize)> = stands_on
+            .iter()
+            .filter(|(u, _)| !layer.contains_key(u))
+            .filter_map(|(&u, below)| {
+                let known: Option<Vec<usize>> = below.iter().map(|b| layer.get(b).copied()).collect();
+                known.map(|known| (u, known.into_iter().max().map_or(0, |highest| highest + 1)))
+            })
+            .collect();
+        if ready.is_empty() {
+            let lowest = (0..taken.len())
+                .filter(|&i| !layer.contains_key(&units[i]))
+                .map(|i| taken[i])
+                .min()
+                .expect("a unit without a layer");
+            return Err(lowest);
+        }
+        layer.extend(ready);
+    }
+    let mut layers: Vec<Vec<FaceId>> = vec![Vec::new(); layer.values().max().map_or(0, |&highest| highest + 1)];
+    for (i, &f) in taken.iter().enumerate() {
+        layers[layer[&units[i]]].push(f);
+    }
+    for faces in &mut layers {
+        faces.sort_unstable();
+    }
+    Ok(layers)
 }
 
 /// The blend faces of `body` a local operation takes out, ascending (T): every blend one of whose supports is chosen
@@ -1213,5 +1334,95 @@ pub(crate) mod tests {
         );
         let moment = (mass.centroid - expected.centroid).length() * volume;
         assert!(moment < 1e-6, "{:?} against {:?}", mass.centroid, expected.centroid);
+    }
+
+    /// The block 40 × 40 × 20 widened to `width` along x, its vertical edge at (`width`, 40) rounded by 5, and the
+    /// sharp edge where that round meets the top rounded by 2, which goes on along the tangent edges of the top on both
+    /// sides of it: a round that stands on the round of 5 between them and on the top and a side beside them. The
+    /// body, the round of 5 and the faces of the round of 2.
+    pub(crate) fn rounded_twice(world: &mut World, width: f64) -> (BodyId, FaceId, Vec<FaceId>) {
+        let body = block(world, 1, Vec3::ZERO, Vec3::new(width, 40.0, 20.0));
+        let vertical = edge(world, body, Vec3::new(width, 40.0, 0.0), Vec3::new(width, 40.0, 20.0));
+        let lower = blended(world, body, &[vertical], BlendSection::circular(Law::Constant(5.0)))[0];
+        let arc = world
+            .face(lower)
+            .edges()
+            .find(|e| !e.is_smooth() && e.vertices().all(|v| (v.point().z - 20.0).abs() < 1e-9))
+            .expect("the edge of the round on the top")
+            .id();
+        let name = world.face(lower).name().clone();
+        let upper = blended(world, body, &[arc], BlendSection::circular(Law::Constant(2.0)));
+        // The round of 2 cut the round of 5 back: a new face of its name.
+        let lower = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some() && *f.name() == name)
+            .expect("the round of 5, by its name")
+            .id();
+        (body, lower, upper)
+    }
+
+    /// The names and kinds of the blend faces of `body`, ascending.
+    fn blend_names(world: &World, body: BodyId) -> Vec<(Name, BlendKind)> {
+        let mut names: Vec<(Name, BlendKind)> = world
+            .body(body)
+            .faces()
+            .filter_map(|f| Some((f.name().clone(), f.blend()?.clone())))
+            .collect();
+        names.sort_by(|a, b| a.0.cmp(&b.0));
+        names
+    }
+
+    #[test]
+    fn a_round_on_a_round_is_taken_out_before_it_and_built_again_after_it() {
+        // The round of 2 stands on the round of 5 at the corner (40, 40) of the block, and on the top and both sides
+        // beside it; the side x = 40, a support of both, moved out by 1. Both are taken out, the upper one first, and
+        // built again on the moved block, the lower one first: the same body as the sharp block with the side moved and
+        // then rounded twice in that order, with every blend face under its name.
+        let mut world = World::new();
+        let (body, lower, upper) = rounded_twice(&mut world, 40.0);
+        assert_eq!(
+            upper.len(),
+            3,
+            "the top and a side, the round of 5, the top and the other side"
+        );
+        let side = facing(&world, body, Vec3::X);
+        let taken = taken_out(&world, body, &|f| f == side);
+        let mut expected_layers = vec![vec![lower], upper.clone()];
+        expected_layers[1].sort_unstable();
+        assert_eq!(layers(&world, &taken), Ok(expected_layers));
+        let names = blend_names(&world, body);
+        let faces = world.body(body).faces().count();
+        let result = moved(&mut world, body, &[side], 1.0).expect("both rounds are built again");
+        let volume = volume_of_one(&mut world, &result);
+        assert_eq!(world.body(result[0]).faces().count(), faces);
+        assert_eq!(blend_names(&world, result[0]), names, "every blend face under its name");
+
+        let mut general = World::new();
+        let (sharp, ..) = rounded_twice(&mut general, 41.0);
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+    }
+
+    #[test]
+    fn blends_that_stand_on_each_other_in_a_ring_are_in_the_way() {
+        // The round of 5 under the round of 2 with no side recorded on its lanes: what it stands on is not known, and
+        // every face around it stands for its supports, the round of 2 that stands on it among them. The two stand on
+        // each other in a ring and have no layer; the side moved beside them is refused.
+        let mut world = World::new();
+        let (body, lower, upper) = rounded_twice(&mut world, 40.0);
+        let lanes: Vec<_> = world.face(lower).lanes().map(|l| l.id()).collect();
+        for lane in lanes {
+            world.lane_mut(lane).set_blend_side(None);
+        }
+        let side = facing(&world, body, Vec3::X);
+        let taken = taken_out(&world, body, &|f| f == side);
+        let lowest = *upper.iter().min().expect("the round of 2");
+        assert!(lowest < lower, "the faces of the round of 2 come first");
+        assert_eq!(layers(&world, &taken), Err(lowest));
+        assert_eq!(
+            moved(&mut world, body, &[side], 1.0),
+            Err(LocalOperationError::Rebuild(RebuildError::InTheWay(lowest)))
+        );
     }
 }

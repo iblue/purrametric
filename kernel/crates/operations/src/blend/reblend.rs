@@ -1700,7 +1700,8 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
 /// Takes the blends `faces` out of the body and brings back the sharp edges under them: each support grows to its
 /// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a blend goes to the
 /// sharp vertex at the end of that sharp edge ([`sharp_vertex`]). An edge the blend cut back grows there and keeps its
-/// ID, name and flags. An edge the blend made longer (a face that caps a concave blend took the end of the blend into
+/// ID, name and flags, and its lanes the side of a blend they record ([`BlendSide`]): the contact curve of a blend that
+/// stays (one the blends taken out stand on) is one contact curve again. An edge the blend made longer (a face that caps a concave blend took the end of the blend into
 /// it) is cut back there: split at the sharp vertex, the piece up to the end of the blend goes with it, and what stays
 /// is the edge with its ID where the edge ends at the end of the blend, the new edge of the split with its name and
 /// flags where it starts there ([`World::split_edge`]). The rest of the body is not touched. A blend is read from what
@@ -1794,6 +1795,22 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
     for plan in plans {
         let path = plan.lanes.iter().map(PlannedLane::spec).collect();
         world.reroute_loop(plan.face, plan.from, plan.to, path);
+    }
+    // An edge that grows keeps its flags: each lane of its growth records the side of a blend that the lane of the edge
+    // in the same face records, so that a contact curve of a blend that stays, grown back where a blend taken out cut
+    // it, is one contact curve again once the growth is merged into it.
+    for (&(edge, _), growth) in &work.growths {
+        let sides: Vec<(LaneId, Option<BlendSide>)> = world
+            .edge(growth.edge)
+            .lanes()
+            .map(|l| {
+                let kept = world.edge(edge).lane_in(l.face().id()).and_then(|k| k.blend_side());
+                (l.id(), kept)
+            })
+            .collect();
+        for (lane, side) in sides {
+            world.lane_mut(lane).set_blend_side(side);
+        }
     }
     for round in rounds.values() {
         let closed = round
@@ -2315,6 +2332,46 @@ mod tests {
         edge(&world, wall, Vec3::new(10.0, -20.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
         blended_again(&mut world, wall, &unblended);
         assert!((volume(&world, wall) - rounded).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_round_that_stays_keeps_its_contact_curves_where_they_grow_back() {
+        // The round of 2 on the round of 5 at the corner (40, 40) of the block cut the contact curves of the round of 5
+        // on the two sides back below the top. Taken out alone, those edges grow back up to the top, and each lane of
+        // the round of 5 along them records the side of its support over the whole edge again: the round of 5 is still
+        // read as a band between the two sides, and taken out next it leaves the sharp block.
+        let mut world = World::new();
+        let (body, lower, upper) = crate::local::tests::rounded_twice(&mut world, 40.0);
+        let height = |world: &World, e: EdgeId| {
+            let ends: Vec<f64> = world.edge(e).vertices().map(|v| v.point().z).collect();
+            (ends[1] - ends[0]).abs()
+        };
+        let contacts = |world: &World| -> Vec<(EdgeId, Option<BlendSide>)> {
+            world
+                .face(lower)
+                .lanes()
+                .filter(|l| l.edge().is_smooth() && l.partner().is_some_and(|p| p.face().blend().is_none()))
+                .map(|l| (l.edge().id(), l.blend_side()))
+                .collect()
+        };
+        let cut = contacts(&world);
+        assert!(
+            cut.iter()
+                .all(|&(e, side)| side.is_some() && height(&world, e) < 20.0 - 1.0)
+        );
+        unblend(&mut world, &upper).expect("the round of 2");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        let grown = contacts(&world);
+        assert_eq!(grown.len(), 2, "one contact edge on each side");
+        for (e, side) in grown {
+            assert!((height(&world, e) - 20.0).abs() < 1e-9, "grown up to the top");
+            assert!(side.is_some(), "the side of its support recorded over the whole edge");
+        }
+        unblend(&mut world, &[lower]).expect("the round of 5");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert!((volume(&world, body) - 32000.0).abs() < 1e-6);
     }
 
     #[test]
