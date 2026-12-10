@@ -175,8 +175,8 @@ ssi.branch | branch 0: nurbs degree 5 with 30 points over [-7.6386, 0.0000], clo
 ssi.classify | λ₁ = -0.12000, λ₂ = 0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 1.43e-14: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 1 branches, points [Junction, Junction]
-blend.C2 | 9 cuts: piece 0 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(3), piece 0 x Piece(5), piece 1 x Piece(5), piece 2 x Piece(3), piece 2 x Piece(5); 43 points
-blend.C3 | 43 points in 24 groups
+blend.C2 | 9 cuts: piece 0 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(3), piece 0 x Piece(5), piece 1 x Piece(5), piece 2 x Piece(3), piece 2 x Piece(5); 44 points
+blend.C3 | 44 points in 24 groups
 blend.C4 | 10 strips: [FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(22), FaceId(40), FaceId(41), FaceId(42), FaceId(43), FaceId(45)]
 blend.C5 | rerouted {}, lost {FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(22), FaceId(40), FaceId(41), FaceId(42), FaceId(43), FaceId(45)}
 blend.C6 | 14 regions, 6 kept

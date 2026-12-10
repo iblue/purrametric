@@ -56,9 +56,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1126,
+        "CurveEvaluations": 1096,
         "CurveSurfaceIntersections": 7,
-        "Projections": 63,
+        "Projections": 37,
         "SurfaceEvaluations": 660
       }
     },
@@ -66,13 +66,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 80,
-        "CurveEvaluations": 3608,
+        "CurveEvaluations": 4170,
         "CurveSurfaceIntersections": 126,
         "IsolationParts": 1456,
-        "LeafCopies": 32,
-        "Projections": 728,
-        "RootSteps": 38,
-        "SurfaceEvaluations": 2184,
+        "LeafCopies": 45,
+        "Projections": 714,
+        "RootSteps": 104,
+        "SurfaceEvaluations": 2188,
         "SurfaceIntersections": 12
       }
     }

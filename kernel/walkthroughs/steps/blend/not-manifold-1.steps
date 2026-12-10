@@ -56,19 +56,19 @@ ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None),
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 2 branches, points [Junction, Junction, Junction, Junction, Boundary(None)]
+ssi.assemble | 2 branches, points [Junction, Touching, Junction, Touching, Touching, Touching, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 2 branches, points [Junction, Junction, Junction, Junction, Boundary(None)]
+ssi.assemble | 2 branches, points [Junction, Junction, Touching, Touching, Touching, Touching, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 2 branches, points [Junction, Junction, Junction, Junction, Boundary(None)]
+ssi.assemble | 2 branches, points [Junction, Touching, Junction, Touching, Touching, Touching, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 2 branches, points [Junction, Junction, Junction, Junction, Boundary(None)]
-blend.C2 | 36 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(1), piece 0 x Piece(3), piece 0 x Piece(3), piece 1 x Piece(2), piece 1 x Piece(2), piece 2 x Piece(3), piece 2 x Piece(3); 92 points
-blend.C3 | 96 points in 48 groups
+ssi.assemble | 2 branches, points [Junction, Touching, Junction, Touching, Touching, Touching, Junction, Junction, Boundary(None)]
+blend.C2 | 36 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(1), piece 0 x Piece(3), piece 0 x Piece(3), piece 1 x Piece(2), piece 1 x Piece(2), piece 2 x Piece(3), piece 2 x Piece(3); 108 points
+blend.C3 | 112 points in 48 groups
 blend.C4 | 13 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(12), FaceId(13), FaceId(14), FaceId(15), FaceId(24), FaceId(25), FaceId(26), FaceId(27)]
 blend.C5 | rerouted {FaceId(1)}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(12), FaceId(13), FaceId(14), FaceId(15), FaceId(24), FaceId(25), FaceId(26), FaceId(27)}
 blend.failed | NotManifold([Vec3 { x: 10.0, y: 2.4999735614983365e-10, z: 0.0 }, Vec3 { x: 2.4999735614983365e-10, y: 5.0, z: 0.0 }, Vec3 { x: 10.0, y: 9.999999999750003, z: 0.0 }, Vec3 { x: 19.999999999750003, y: 5.0, z: 0.0 }])

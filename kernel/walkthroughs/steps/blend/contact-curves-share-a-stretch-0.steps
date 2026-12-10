@@ -94,6 +94,8 @@ blend.B2 | piece 0 side 0 on FaceId(1): []; piece 0 side 1 on FaceId(3): []; pie
 blend.B6 | 18 pieces, 87 curves, 66 corners, supports [FaceId(1), FaceId(2), FaceId(3), FaceId(5), FaceId(6), FaceId(10), FaceId(11), FaceId(18), FaceId(23)]
 blend.C1 | 66 corners became vertices, 18 edges of the body split at them, 87 curves became edges
 ssi.closed-form | cylinder r=2.5 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
@@ -199,8 +201,8 @@ ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 bran
 ssi.assemble | 0 branches, points [Touching, Touching]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching]
-blend.C2 | 26 cuts: piece 1 x Face(FaceId(23)), piece 3 x Face(FaceId(23)), piece 7 x Face(FaceId(3)), piece 7 x Face(FaceId(5)), piece 8 x Face(FaceId(10)), piece 8 x Face(FaceId(21)), piece 9 x Face(FaceId(10)), piece 9 x Face(FaceId(21)), piece 10 x Face(FaceId(2)), piece 10 x Face(FaceId(10)), piece 10 x Face(FaceId(21)), piece 11 x Face(FaceId(2)), piece 11 x Face(FaceId(10)), piece 11 x Face(FaceId(21)), piece 12 x Face(FaceId(10)), piece 12 x Face(FaceId(21)), piece 13 x Face(FaceId(10)), piece 13 x Face(FaceId(21)), piece 0 x Piece(11), piece 1 x Piece(8), piece 1 x Piece(11), piece 2 x Piece(10), piece 3 x Piece(9), piece 3 x Piece(10), piece 7 x Piece(8), piece 7 x Piece(9); 174 points
-blend.C3 | 174 points in 74 groups
+blend.C2 | 26 cuts: piece 1 x Face(FaceId(23)), piece 3 x Face(FaceId(23)), piece 7 x Face(FaceId(3)), piece 7 x Face(FaceId(5)), piece 8 x Face(FaceId(10)), piece 8 x Face(FaceId(21)), piece 9 x Face(FaceId(10)), piece 9 x Face(FaceId(21)), piece 10 x Face(FaceId(2)), piece 10 x Face(FaceId(10)), piece 10 x Face(FaceId(21)), piece 11 x Face(FaceId(2)), piece 11 x Face(FaceId(10)), piece 11 x Face(FaceId(21)), piece 12 x Face(FaceId(10)), piece 12 x Face(FaceId(21)), piece 13 x Face(FaceId(10)), piece 13 x Face(FaceId(21)), piece 0 x Piece(11), piece 1 x Piece(8), piece 1 x Piece(11), piece 2 x Piece(10), piece 3 x Piece(9), piece 3 x Piece(10), piece 7 x Piece(8), piece 7 x Piece(9); 186 points
+blend.C3 | 186 points in 74 groups
 blend.C4 | 16 strips: [FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(42), FaceId(44), FaceId(46), FaceId(47), FaceId(65), FaceId(66), FaceId(67), FaceId(68), FaceId(70), FaceId(71)]
 blend.C5 | rerouted {FaceId(21), FaceId(64)}, lost {FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(42), FaceId(44), FaceId(46), FaceId(47), FaceId(65), FaceId(66), FaceId(67), FaceId(68), FaceId(70), FaceId(71)}
 blend.C6 | 38 regions, 18 kept

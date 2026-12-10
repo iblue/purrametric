@@ -85,7 +85,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
@@ -93,13 +93,13 @@
       "counters": {
         "CandidatePairs": 2,
         "Classifications": 26,
-        "CurveEvaluations": 578,
+        "CurveEvaluations": 582,
         "CurveSurfaceIntersections": 3,
         "FaceIntersections": 2,
         "IsolationParts": 96,
         "LeafCopies": 4,
-        "Projections": 55,
-        "RootSteps": 60,
+        "Projections": 51,
+        "RootSteps": 98,
         "SurfaceEvaluations": 278,
         "SurfaceIntersections": 2
       }

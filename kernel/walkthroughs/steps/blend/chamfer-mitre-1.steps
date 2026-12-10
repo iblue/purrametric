@@ -63,8 +63,8 @@ ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
-blend.C2 | 0 cuts: ; 11 points
-blend.C3 | 11 points in 8 groups
+blend.C2 | 0 cuts: ; 16 points
+blend.C3 | 16 points in 8 groups
 blend.C4 | 5 strips: [FaceId(2), FaceId(13), FaceId(14), FaceId(15), FaceId(24)]
 blend.C5 | rerouted {}, lost {FaceId(2), FaceId(13), FaceId(14), FaceId(15), FaceId(24)}
 blend.C6 | 4 regions, 4 kept
