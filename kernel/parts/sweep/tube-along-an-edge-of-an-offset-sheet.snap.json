@@ -97,12 +97,7 @@
   "counters": [
     {
       "feature": "Sketch 1",
-      "counters": {
-        "CurveEvaluations": 1154,
-        "NewtonSolves": 222,
-        "NewtonSteps": 13,
-        "Projections": 270
-      }
+      "counters": {}
     },
     {
       "feature": "Extrude 1",
@@ -125,11 +120,10 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 284253,
+        "CurveEvaluations": 30441,
         "Fits": 4,
-        "NewtonSolves": 52888,
-        "NewtonSteps": 3918,
-        "Projections": 64424,
+        "NewtonSolves": 36,
+        "Projections": 100,
         "SurfaceEvaluations": 59604
       }
     },

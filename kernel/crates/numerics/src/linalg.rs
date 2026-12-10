@@ -894,12 +894,12 @@ impl Cholesky {
     /// ```
     /// use pm_numerics::{SymmetricEnvelope, Vec3};
     ///
-    /// // A = diag(2, 4): the points halved and quartered.
+    /// // A = diag(2, 4): the points halved and quartered, up to the rounding of the factor √2.
     /// let mut a = SymmetricEnvelope::zeros(vec![0, 1]);
     /// a.add(0, 0, 2.0);
     /// a.add(1, 1, 4.0);
     /// let x = a.cholesky().expect("positive definite").solve_points(&[Vec3::new(2.0, 4.0, 6.0), Vec3::new(4.0, 8.0, 12.0)]);
-    /// assert_eq!(x, [Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 3.0)]);
+    /// assert!(x.iter().all(|p| p.coincides(Vec3::new(1.0, 2.0, 3.0), 1e-12)));
     /// ```
     pub fn solve_points(&self, b: &[Vec3]) -> Vec<Vec3> {
         let mut solved = vec![Vec3::ZERO; b.len()];

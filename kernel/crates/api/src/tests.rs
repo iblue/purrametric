@@ -12,7 +12,7 @@ use pm_protocol::feature::{
     CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl,
     FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame, HelixSize,
-    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
     LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
@@ -38,6 +38,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
 mod evaluate;
+mod extrude_curves;
 mod shared_stretches;
 mod subd;
 mod subd_codes;
@@ -1936,6 +1937,112 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
             ..
         }
     ));
+}
+
+/// A session with a circle of radius 10 about the origin of the top plane extruded by 10: a cylinder whose rims are
+/// ring edges. Returns the views of the part.
+fn circle_extruded(ui: &mut Ui) -> Vec<ModelView> {
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                radius: 10.0,
+            },
+            construction: false,
+        }],
+    }));
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let region = views[0].sketches[0].regions[0].name;
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    views
+}
+
+#[test]
+fn a_place_at_0_percent_without_a_vertex_is_the_start_of_a_ring_and_refused_on_an_edge_with_a_vertex() {
+    // The page sends a place inside an edge without the vertex it is measured from. On the rim of a cylinder, a ring
+    // edge, 0 % is the start of its range, a place inside it: the fillet from 1 there to 3 at 50 % is built, and the
+    // place stays without a vertex. On an edge of the lid of a block the kernel measures from its start, where 0 % is
+    // that vertex, and refuses the place as one inside the edge.
+    let along = |edge: NameId, fraction: f64, size: f64| FilletControl {
+        place: ControlPlace::Along {
+            edge,
+            from: None,
+            fraction,
+        },
+        size: Some(size),
+        rho: None,
+    };
+    let fillet = |edge: NameId, controls: Vec<FilletControl>| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![edge],
+            size: 1.0,
+            controls,
+        }],
+        size_kind: FilletSizeKind::Radius,
+        propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
+        overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
+    };
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        let (rounded, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        rounded.features[2].clone()
+    };
+
+    let mut ring = Ui::new();
+    let views = circle_extruded(&mut ring);
+    let lid = views[0]
+        .faces
+        .iter()
+        .find(|f| ring.text(f.face).contains("· End("))
+        .expect("the lid");
+    assert!(lid.vertices.is_empty(), "the rim of the lid is a ring");
+    let rim = lid.edges[0].edge;
+    let spec = fillet(rim, vec![along(rim, 0.0, 1.0), along(rim, 0.5, 3.0)]);
+    let rounded = insert(&mut ring, spec.clone());
+    assert_eq!(rounded.status, FeatureStatus::Ok);
+    assert_eq!(rounded.spec, spec);
+
+    let mut block_ui = Ui::new();
+    let (_, _, views) = block(&mut block_ui, 10.0);
+    let (edge, _) = lid_edge_and_its_ends(&block_ui, &views[0]);
+    let refused = insert(&mut block_ui, fillet(edge, vec![along(edge, 0.0, 1.0)]));
+    let FeatureStatus::Failed { error } = &refused.status else {
+        panic!("0 % on an edge with a vertex is that vertex: {:?}", refused.status)
+    };
+    assert_eq!(error.code, "Parameter.ControlFractionOutOfRange");
 }
 
 #[test]
@@ -7494,6 +7601,120 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
 }
 
 #[test]
+fn a_rim_gets_a_lip_or_a_groove_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 hollowed open at its lid with walls of 1: its rim is the ring of 20 × 10 outside and
+    // 18 × 8 inside at z = 10. A lip of width 0.5 and height 1 on the four inner edges of the rim, then a groove.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Hollow {
+                faces: vec![lid],
+                bodies: Vec::new(),
+                thickness: 1.0,
+                side: HollowSide::Inside,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let rim = views[0]
+        .faces
+        .iter()
+        .find(|face| face.planar && face.edges.iter().all(|e| (e.middle[2] - 10.0).abs() < 1e-9))
+        .expect("the rim");
+    let inner: Vec<NameId> = rim
+        .edges
+        .iter()
+        .filter(|e| (0.5..19.5).contains(&e.middle[0]) && (0.5..9.5).contains(&e.middle[1]))
+        .map(|e| e.edge)
+        .collect();
+    assert_eq!(inner.len(), 4);
+    let lip = |kind: LipKind, rim: Vec<NameId>, edges: Vec<NameId>, width: f64| FeatureSpec::Lip {
+        kind,
+        rim,
+        edges,
+        width,
+        height: 1.0,
+        propagate: true,
+    };
+
+    // What it cannot do, it says: no edge, no rim, no width, and a band wider than the rim, with the chain edge.
+    for (spec, code) in [
+        (lip(LipKind::Lip, vec![rim.face], Vec::new(), 0.5), "Parameter.NoEdges"),
+        (
+            lip(LipKind::Lip, Vec::new(), inner.clone(), 0.5),
+            "Parameter.NoRimFaces",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 0.0),
+            "Parameter.LengthNotPositive",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 1.5),
+            "Operation.Band.TooWide",
+        ),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[3].status else {
+            panic!("{code}: {:?}", failed.features[3].status);
+        };
+        assert_eq!(error.code, code);
+        if code == "Operation.Band.TooWide" {
+            assert!(
+                error.objects.iter().any(|edge| inner.contains(edge)),
+                "{:?}",
+                error.objects
+            );
+        }
+    }
+
+    let mut feature: Option<NameId> = None;
+    for kind in [LipKind::Lip, LipKind::Groove] {
+        let spec = lip(kind, vec![rim.face], inner.clone(), 0.5);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[3].status, FeatureStatus::Ok, "{kind:?}");
+        assert_eq!(built.features[3].spec, spec);
+        assert_eq!(ui.text(built.features[3].name), "Lip 1", "one token for both kinds");
+        feature = Some(built.features[3].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"lip""#));
+        let written = match kind {
+            LipKind::Lip => r#""kind":"lip""#,
+            LipKind::Groove => r#""kind":"groove""#,
+        };
+        assert!(content.contains(written), "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 4);
+        assert_eq!(reopened.features[3].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
 fn faces_are_drafted_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     // The block 20 × 10 × 10 with its sides drafted by 3° about the top plane: the solid keeps its name and its faces
     // with theirs. The reversed pull and the propagation are written only where they are on.
@@ -12692,13 +12913,19 @@ fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_
         moves,
         flatten_onto: None,
     };
-    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert {
-            spec: spec(vec![lift]),
-            expressions: Vec::new(),
-        },
-        quality: None,
-    }) else {
+    // The session runs its features without a trace, so a recording around the preview counts the rebuilds beside
+    // the regeneration of the feature: none, as the report comes with the curve the regeneration made.
+    let (reply, record) = Trace::record(TraceLevel::Spans, "Preview".to_string(), monotonic_clock, || {
+        ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec: spec(vec![lift]),
+                expressions: Vec::new(),
+            },
+            quality: None,
+        })
+    });
+    assert_eq!(record.expect("recorded").counters.get(Counter::Rebuilds), 0);
+    let ReplyBody::Previewed { curve, .. } = reply else {
         panic!("a preview reply")
     };
     let report = curve.expect("the report of the curve");

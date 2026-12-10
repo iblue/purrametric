@@ -1,0 +1,265 @@
+//! Whether curves lie in one plane ([`Plane::of_curves`]): the one decision of the planar faces bounded by curves, of
+//! the profile of curves a sweep carries and of the profile of curves an extrusion translates. A part of a curve lies
+//! in a plane where every one of its points does within its tolerance, decided by a bound of its distance from the
+//! plane that holds between its samples ([`Curve::height_against`]).
+//!
+//! | Curves | Result |
+//! |---|---|
+//! | a known plane holds every part | [`CurvesPlane::Known`] with the first such plane, whose normal tells a side |
+//! | the samples span a plane, every part lies in it | [`CurvesPlane::In`], the plane through the samples |
+//! | the samples lie on one line, or at one point | [`CurvesPlane::Straight`]: every plane through them may hold them |
+//! | a part leaves that plane by more than its tolerance | [`CurvesPlane::Off`] with the part |
+//! | a part lies at its tolerance from it, within the precision of its bound | [`CurvesPlane::AtTolerance`] with it |
+
+use pm_numerics::{Comparison, TENTH, Vec3, compare_with_tolerance, larger_exact, largest_tolerance, part_bounds};
+
+use crate::curve::Curve;
+use crate::eval::CurveEval;
+use crate::line::Line;
+use crate::plane::Plane;
+
+/// Into how many parts of equal parameter length every part of a curve is cut for the plane laid through the curves
+/// ([`Plane::of_curves`]): its ends and two points between, which tell an arc, of which a third lies between two of
+/// them, from a line. A plane laid through them is a candidate only; whether the curves lie in it is decided by a bound
+/// between the samples ([`Curve::height_against`]).
+const PLANE_SAMPLES: usize = 3;
+
+/// How often a cell of a part whose bound of the distance from a plane comes from boxes alone (a curve on a surface)
+/// is halved at most before the part counts as undecided: 2⁸ cells per part bound the cost where the box of a cell
+/// does not shrink towards the curve, e.g. on a curved surface, whose box over a cell is wider than the curve by the
+/// width of the cell times its slope against the plane.
+const PLANE_HALVINGS: usize = 8;
+
+/// A part of a curve whose plane is asked: the range [t0, t1] of `curve`, and how far it may leave a plane it lies in.
+///
+/// Invariant: t0 < t1, both finite; `tol` > 0, a length. Established by the caller.
+#[derive(Clone, Copy, Debug)]
+pub struct CurvePart<'a> {
+    /// The curve.
+    pub curve: &'a Curve,
+    /// The start of the range.
+    pub t0: f64,
+    /// The end of the range.
+    pub t1: f64,
+    /// How far the part may lie from a plane it lies in, in mm: the tolerance of the edge it is taken from, the linear
+    /// resolution for an exact curve.
+    pub tol: f64,
+}
+
+/// How curves lie, see [`Plane::of_curves`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CurvesPlane {
+    /// Every part lies in the known plane at this index, the first that holds them all.
+    Known(usize),
+    /// Every part lies in this plane, laid through their samples ([`Plane::through_points`]): its normal tells no side
+    /// of its own.
+    In(Plane),
+    /// The samples of the parts lie on one line ([`Line::through_points`]), or within the tolerance of one point
+    /// (`line` empty): every plane through that line may hold the parts, and the caller picks one and asks again with
+    /// it as a known plane.
+    Straight {
+        /// The first sample.
+        point: Vec3,
+        /// The line through the samples; none where they lie at `point`.
+        line: Option<Line>,
+    },
+    /// The part at this index leaves the plane through the samples by more than its tolerance.
+    Off(usize),
+    /// The part at this index lies at its tolerance from the plane through the samples, within the precision of the
+    /// bound of its distance: whether it lies in it is not decided, and no other part leaves it.
+    AtTolerance(usize),
+}
+
+impl Plane {
+    /// Whether the curves `parts` lie in one plane: in the first plane of `known` that holds every part, which keeps the
+    /// normal it has (e.g. the plane of a sketch the curves are drawn in); otherwise in the plane laid through their
+    /// samples ([`PLANE_SAMPLES`] parts of each), every part within its tolerance of it by [`Curve::height_against`]. A
+    /// known plane holds the parts where every one surely lies in it; one that a part lies at its tolerance from is
+    /// passed over, and the plane through the samples decides. A part that surely leaves the plane through the samples
+    /// decides before one that lies at its tolerance from it: the curves then lie in no plane, whatever that one does.
+    ///
+    /// # Preconditions
+    /// At least one part.
+    ///
+    /// # Cost
+    /// That of [`Curve::height_against`] for every part per known plane until one holds them, and once more for the
+    /// plane through the samples; the samples, four evaluations per part, in one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurvePart, CurvesPlane, Line, Plane};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// let x = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let y = Curve::Line(Line::new(Vec3::X, Vec3::Y));
+    /// let part = |curve| CurvePart { curve, t0: 0.0, t1: 1.0, tol: LINEAR_RESOLUTION };
+    /// // Two lines at a corner lie in the plane z = 0; one line lies on a line.
+    /// let CurvesPlane::In(plane) = Plane::of_curves(&[part(&x), part(&y)], &[]) else { panic!("a plane") };
+    /// assert!(plane.frame().z().cross(Vec3::Z).length() < 1e-12);
+    /// assert!(matches!(Plane::of_curves(&[part(&x)], &[]), CurvesPlane::Straight { line: Some(_), .. }));
+    /// ```
+    pub fn of_curves(parts: &[CurvePart<'_>], known: &[Plane]) -> CurvesPlane {
+        assert!(!parts.is_empty(), "the plane of curves is that of at least one");
+        let holds = |plane: &Plane| {
+            parts.iter().all(|part| match part.height_against(plane) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            })
+        };
+        if let Some(index) = known.iter().position(holds) {
+            return CurvesPlane::Known(index);
+        }
+        let tol = largest_tolerance(parts.iter().map(|part| part.tol));
+        let samples: Vec<Vec3> = parts
+            .iter()
+            .flat_map(|part| part_bounds(part.t0, part.t1, PLANE_SAMPLES).map(|t| part.curve.eval(t)))
+            .collect();
+        let Some(plane) = Plane::through_points(&samples, tol) else {
+            return CurvesPlane::Straight {
+                point: samples[0],
+                line: Line::through_points(&samples, tol),
+            };
+        };
+        let mut undecided = None;
+        for (index, part) in parts.iter().enumerate() {
+            match part.height_against(&plane) {
+                Comparison::Less => {}
+                Comparison::Greater => return CurvesPlane::Off(index),
+                Comparison::Within => {
+                    undecided.get_or_insert(index);
+                }
+            }
+        }
+        match undecided {
+            Some(index) => CurvesPlane::AtTolerance(index),
+            None => CurvesPlane::In(plane),
+        }
+    }
+}
+
+impl CurvePart<'_> {
+    /// [`Curve::height_against`] of the part with its tolerance.
+    fn height_against(&self, plane: &Plane) -> Comparison {
+        self.curve.height_against(plane, (self.t0, self.t1), self.tol)
+    }
+}
+
+impl Curve {
+    /// The largest distance of the points of the part [t0, t1] of the curve from `plane`, against `tol`: `Less` where
+    /// every point lies within `tol` of the plane, `Greater` where one lies farther, `Within` where the largest
+    /// distance lies within the precision of its bound, a tenth of `tol`, of `tol`. The bound holds between samples:
+    ///
+    /// | Curve | Bound of the distance |
+    /// |---|---|
+    /// | line | the larger height of its two ends, exact |
+    /// | circle, ellipse | the extent of the arc along the normal, a closed form ([`CurveEval::extent_along`]) |
+    /// | NURBS | the extent along the normal within the precision ([`crate::Nurbs::extent_along_tightly`]): the hulls of its pieces, halved where they reach beyond the curve |
+    /// | curve on a surface | the boxes of its cells in the frame of the plane ([`CurveEval::part_box`]), halved up to [`PLANE_HALVINGS`] times where a box reaches beyond the precision of `tol`; a point beyond it decides at once |
+    ///
+    /// A curve on a surface whose boxes do not come within the precision of `tol` after the halvings counts as lying
+    /// at its tolerance (`Within`), unless a point of it lies beyond.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `tol` > 0, a length.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic; for a NURBS curve that of [`crate::Nurbs::extent_along_tightly`], usually a hull per
+    /// knot interval; for a curve on a surface its image in the frame of the plane and a box and an evaluation per
+    /// cell, at most 2 · 2^[`PLANE_HALVINGS`] cells.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Plane};
+    /// use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A circle of radius 2 in z = 0 lies in that plane and not in the plane z = 1.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let at = |z: f64| Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame"));
+    /// let turn = (0.0, std::f64::consts::TAU);
+    /// assert_eq!(circle.height_against(&at(0.0), turn, LINEAR_RESOLUTION), Comparison::Less);
+    /// assert_eq!(circle.height_against(&at(1.0), turn, LINEAR_RESOLUTION), Comparison::Greater);
+    /// ```
+    pub fn height_against(&self, plane: &Plane, (t0, t1): (f64, f64), tol: f64) -> Comparison {
+        assert!(
+            t0.is_finite() && t1.is_finite(),
+            "the distance of a part of a curve from a plane is bounded over a finite range, got [{t0}, {t1}]"
+        );
+        let precision = tol / TENTH;
+        let (normal, level) = (plane.frame().z(), plane.frame().origin().dot(plane.frame().z()));
+        let farther = |(lo, hi): (f64, f64)| {
+            larger_exact(
+                (lo - level).abs(),
+                (hi - level).abs(),
+                "the distances of the two extremes of a part, the larger of which is its distance",
+            )
+        };
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
+                compare_with_tolerance(farther(self.extent_along(t0, t1, normal)), tol, precision)
+            }
+            Curve::Nurbs(nurbs) => {
+                let extent = nurbs
+                    .extent_along_tightly(t0, t1, normal, precision)
+                    .expect("a NURBS curve over a finite range is bounded");
+                compare_with_tolerance(farther(extent), tol, precision)
+            }
+            Curve::Surface(_) => {
+                let into = plane.frame().to_world().inverse();
+                height_by_boxes(&self.transformed(&into), (t0, t1), tol, precision)
+            }
+        }
+    }
+}
+
+/// The largest |z| of the part [t0, t1] of `curve`, a curve in the frame of a plane, against `tol` within `precision`,
+/// from the boxes of its cells ([`CurveEval::part_box`]) and its points at their ends and middles: a cell whose box
+/// lies within `tol` short of the precision is done; a point beyond `tol` by more than the precision decides
+/// `Greater`; any other cell is halved, up to [`PLANE_HALVINGS`] times, after which it leaves the part undecided.
+fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64) -> Comparison {
+    let height = |t: f64| curve.eval(t).z.abs();
+    let mut reached = larger_exact(
+        height(t0),
+        height(t1),
+        "heights of points, the larger of which is reached",
+    );
+    let mut undecided = false;
+    let mut cells = vec![(t0, t1, 0)];
+    while let Some((a, b, depth)) = cells.pop() {
+        let bounds = curve.part_box(a, b);
+        let bound = larger_exact(
+            bounds.min.z.abs(),
+            bounds.max.z.abs(),
+            "the heights of the two sides of a box, the larger of which bounds the cell",
+        );
+        match compare_with_tolerance(bound, tol, precision) {
+            Comparison::Less => continue,
+            Comparison::Within | Comparison::Greater => {}
+        }
+        let middle = (a + b) / 2.0;
+        reached = larger_exact(
+            reached,
+            height(middle),
+            "heights of points, the largest of which is reached",
+        );
+        match compare_with_tolerance(reached, tol, precision) {
+            Comparison::Greater => return Comparison::Greater,
+            Comparison::Less | Comparison::Within => {}
+        }
+        if depth == PLANE_HALVINGS {
+            undecided = true;
+            continue;
+        }
+        cells.push((a, middle, depth + 1));
+        cells.push((middle, b, depth + 1));
+    }
+    if undecided {
+        return Comparison::Within;
+    }
+    // Every cell lies within `tol` short of the precision.
+    Comparison::Less
+}
+
+#[cfg(test)]
+#[path = "curves_plane_tests.rs"]
+mod tests;

@@ -1,0 +1,18 @@
+# Checked by hand: the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# Width 2.5: the curve at the distance lies outside the rim, TooWide; the tray stays.
+description = "The tray of 60 by 40 by 20 hollowed with walls of 2, a lip of width 2.5 on the four inner edges: wider than the rim."
+
+[fails]
+feature = "Lip 1"
+error = "Operation.Band.TooWide"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 11712.000000000015
+area = 12112.0
+centroid = [30.0, 20.0, 6.9016393442623]

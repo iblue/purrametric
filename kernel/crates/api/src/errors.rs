@@ -31,7 +31,7 @@ use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError,
     NoChartReason, PatchError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
     Undecided,
 };
@@ -353,6 +353,9 @@ impl Coded for ParameterError {
             ParameterError::ProfileInNoPlane => {
                 data.segment("ProfileInNoPlane");
             }
+            ParameterError::ProfileWithoutSide => {
+                data.segment("ProfileWithoutSide");
+            }
             ParameterError::ProfileAlongPath => {
                 data.segment("ProfileAlongPath");
             }
@@ -538,6 +541,12 @@ impl Coded for ParameterError {
             }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
+            }
+            ParameterError::NoEdges => {
+                data.segment("NoEdges");
+            }
+            ParameterError::NoRimFaces => {
+                data.segment("NoRimFaces");
             }
             ParameterError::NotSolid { body } => {
                 data.segment("NotSolid").objects([body]);
@@ -791,6 +800,15 @@ impl Coded for OperationFailure {
                 data.segment("Image");
                 error.describe(data);
             }
+            OperationError::Band(error) => {
+                data.segment("Band").segment(match error {
+                    BandError::EdgeNotOnFaces(_) => "EdgeNotOnFaces",
+                    BandError::TooWide(..) => "TooWide",
+                    BandError::LeavesSurface(_) => "LeavesSurface",
+                    BandError::EndNotFound(_) => "EndNotFound",
+                    BandError::OffsetFailed(_) => "OffsetFailed",
+                });
+            }
             OperationError::Thicken(error) => {
                 data.segment("Thicken").segment(match error {
                     ThickenError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
@@ -940,8 +958,8 @@ impl Coded for ProfileError {
     }
 }
 
-/// The edge of `Unsupported` and `DraftCollapses` and the edges of `TouchesAxis` and `DraftCrosses` come as objects of
-/// the failure, which the feature translated into their names.
+/// The edge of `Unsupported` and `DraftCollapses` and the edges of `TouchesAxis`, `DraftCrosses` and `CrossesItself`
+/// come as objects of the failure, which the feature translated into their names.
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
@@ -983,6 +1001,9 @@ impl Coded for SweepError {
             }
             SweepError::DraftCrosses(..) => {
                 data.segment("DraftCrosses");
+            }
+            SweepError::CrossesItself(..) => {
+                data.segment("CrossesItself");
             }
         }
     }

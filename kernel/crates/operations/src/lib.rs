@@ -25,6 +25,7 @@
 
 mod align;
 mod arrangement;
+mod band;
 mod blend;
 mod boolean;
 mod chains;
@@ -56,6 +57,7 @@ mod sweep;
 mod thicken;
 
 pub use arrangement::CandidatePair;
+pub use band::{Band, BandEdge, BandError};
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
     BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
@@ -81,7 +83,9 @@ pub use loft::{
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
-pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
+pub use profile::{
+    CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment, enclosed_area,
+};
 pub use projection::{ProjectedEnd, ProjectedPiece, Projection, ProjectionError, ProjectionFace};
 pub use sheet::SheetError;
 pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
@@ -620,8 +624,8 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least one contour; every contour as the invariant of [`ProfileContour`] says; every curve lies in `plane`
-    /// within the linear resolution; t0 < t1 for every segment. Whether contours cross is not checked: each sweeps
-    /// sheets of its own.
+    /// within the linear resolution, unless the caller reads the profile over the plane ([`CurveProfile::read_over`]);
+    /// t0 < t1 for every segment. Whether contours cross is not checked: each sweeps sheets of its own.
     ///
     /// # Errors
     /// [`ProfileError::GapAtCorner`] where the end of a segment lies farther than the linear resolution from its
@@ -730,9 +734,16 @@ pub trait OperationsWorld {
     /// names the cells as for [`OperationsWorld::extrude`] ([`SweepCell`], no caps): a face must get a name; an edge or
     /// a vertex without one is implicit.
     ///
+    /// Curves in their plane ([`ProfilePlane::Given`]) move out of it, or within it across their edges. Curves read
+    /// over a plane ([`ProfilePlane::ReadOver`]) move along its normal, the side of their images there. Before
+    /// anything is created the sweep is checked to give every point of a sheet once, from one point of a contour and
+    /// one length: a contour carried out of its plane meets itself only where its edges follow each other, and no two
+    /// points of a contour read over a plane lie on one line along `vector` within its length.
+    ///
     /// # Parameters
     /// - `profile`: the curves of the profile, which stay unchanged.
-    /// - `vector`: the translation, out of the plane of the profile.
+    /// - `vector`: the translation: out of the plane or within it for curves in their plane, along the normal of the
+    ///   plane for curves read over it.
     /// - `body`: the name of every new sheet.
     /// - `name`: called with the world and the cell an object arises from; returns its name.
     ///
@@ -740,15 +751,23 @@ pub trait OperationsWorld {
     /// The sheets, one per connected piece, in the order of their first faces.
     ///
     /// # Preconditions
-    /// `profile` lives in this world; the callback names every side face, otherwise
+    /// `profile` lives in this world and has its plane given ([`ProfilePlane::Given`], [`ProfilePlane::ReadOver`]);
+    /// for curves read over a plane `vector` runs along its normal; the callback names every side face, otherwise
     /// [`pm_errors::BugKind::Unnamed`], raised before anything is created.
     ///
     /// # Errors
-    /// [`SweepError::TooShort`] if the height of `vector` over the plane lies below the minimum size.
+    /// - [`SweepError::TooShort`] if the height of `vector` over the plane of curves in it lies below the minimum size
+    ///   and the curves do not move across themselves by it within the plane, or where a tangent of curves read over a
+    ///   plane runs along `vector`, with the narrowest width swept.
+    /// - [`SweepError::Folds`] where a motion within the plane carries an edge to both of its sides.
+    /// - [`SweepError::CrossesItself`] with the two edges of a contour that the sweep would carry through each other,
+    ///   the same edge twice for one that meets itself.
     ///
     /// # Cost
     /// O(objects of the profile) plus O(faces of the world) to tell the pieces apart; per edge of the profile two
-    /// edges, a side face of four lanes and a surface.
+    /// edges, a side face of four lanes and a surface. For a motion out of the plane and for curves read over a plane,
+    /// the intersections of the edges of every contour with each other and with themselves, of their images along
+    /// `vector` for the latter.
     ///
     /// # Examples
     /// ```
@@ -1862,7 +1881,7 @@ pub trait OperationsWorld {
     /// let skins = world
     ///     .offset_faces(&[face], 3.0, |cell| match cell {
     ///         SkinCell::Body => name(3),
-    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(4),
+    ///         SkinCell::Face(..) | SkinCell::Step(..) => name(4),
     ///     })
     ///     .expect("a plane has an offset everywhere");
     /// let moved = world.body(skins[0].body).faces().next().expect("a face");
@@ -1887,7 +1906,10 @@ pub trait OperationsWorld {
     /// solid it is the skin of the solid; where it runs into itself at a face with inner loops, the solid is decomposed
     /// at its features at inner loops (holes, pockets, bosses), each piece taken by the same rule (a piece every face
     /// of which stays is its own result), and the results united or subtracted, as the winding numbers add (see the
-    /// module `solid_offset`). The solid given stays as it is.
+    /// module `solid_offset`). Faces of the result that the operation brings side by side on one surface (a step in the
+    /// plane of a wall, a face moved into the plane of its neighbour) are one face, merged as after a boolean
+    /// ([`OperationsWorld::merge_faces_along`]), with `Merged` of their names; faces the solid given already kept side
+    /// by side on one surface (across the edge of a Split Line) stay apart. The solid given stays as it is.
     ///
     /// # Parameters
     /// - `body`: the solid.
@@ -1910,8 +1932,8 @@ pub trait OperationsWorld {
     /// # Cost
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
     /// and a vertex among such faces cost no evaluation, and the check of the faces that changed for faces that cut
-    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]). Decomposed: per feature a copy of the
-    /// solid, the result of the piece and a boolean.
+    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and per edge of the result at a face
+    /// that moved whether its faces share their surface. Decomposed: per feature a copy of the solid, the result of the piece and a boolean.
     ///
     /// # Examples
     /// ```
@@ -1940,7 +1962,7 @@ pub trait OperationsWorld {
     /// let offset = world
     ///     .offset_solid(plate, image, |cell| match cell {
     ///         SkinCell::Body => name(4),
-    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(5),
+    ///         SkinCell::Face(..) | SkinCell::Step(..) => name(5),
     ///     })
     ///     .expect("a box has an offset");
     /// let inner = world.body(offset[0]);
@@ -2085,8 +2107,8 @@ pub trait OperationsWorld {
     /// let up = |_| FaceImage::offset(3.0);
     /// let keep = |cell: SkinCell<'_>| match cell {
     ///     SkinCell::Body => named(Token::Body, 1),
-    ///     SkinCell::Face(source) => source.clone(),
-    ///     SkinCell::Step(_) => named(Token::Side, 1),
+    ///     SkinCell::Face(_, source) => source.clone(),
+    ///     SkinCell::Step(..) => named(Token::Side, 1),
     /// };
     /// let moved = world.local_operation(body, &[top], up, keep).expect("the round is built again");
     /// let result = world.body(moved[0]);
@@ -2493,6 +2515,73 @@ pub trait OperationsWorld {
     /// assert!((world.face(top).surface().eval(0.3, 0.6).z - 2.0).abs() < 1e-12);
     /// ```
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
+
+    /// Splits the band of width `width` along the chains of `edges` off the faces `faces`: the faces are split along
+    /// the curve at that distance from the chain, measured across their surface along the geodesics that leave the
+    /// chain perpendicularly, and the pieces between the chain and that curve are the band (see the module `band`).
+    /// Its ends and corners follow the table by which [`OperationsWorld::extend_edges`] moves an edge, here into the
+    /// face: a mitre where two chain edges meet at an angle, the curve of an edge not chosen where it joins the chain
+    /// at an angle (on the edge itself at a convex corner, on its continuation at a reflex one), a square end where it
+    /// continues the chain smoothly. With `propagate` each chosen edge continues along the boundary of the faces
+    /// through every vertex where the next edge joins it tangentially.
+    ///
+    /// # Returns
+    /// The faces of the band, the edges of its chains, and what every new edge of its boundary comes from
+    /// ([`Band`]).
+    ///
+    /// # Preconditions
+    /// `faces` are faces of one body, each once; `edges` is not empty; `width` is finite and positive.
+    ///
+    /// # Errors
+    /// [`BandError::EdgeNotOnFaces`] for a chosen edge that bounds none of the faces or two; [`BandError::TooWide`]
+    /// where the band reaches the rest of the boundary of its faces otherwise than along whole edges, another band, a
+    /// centre of curvature of a chain edge or an end of the surface; [`BandError::LeavesSurface`] where it reaches an
+    /// edge between two of the faces on different surfaces; [`BandError::EndNotFound`] where the curve of an edge not
+    /// chosen ends before the band does on it; [`BandError::OffsetFailed`] where an offset does not reach the accuracy
+    /// of its fit. The world is unchanged by an error.
+    ///
+    /// # Cost
+    /// Per chosen edge a walk along the boundary while it propagates; per end or corner of a chain one point problem
+    /// of a few geodesics per step of Newton; per chain edge its offset (exact for a line or a circle of the parameter
+    /// plane, else a fit); per new curve an intersection in the parameter plane with every edge of its faces whose
+    /// box it meets and with the other new curves; per face with new edges [`OperationsWorld::imprint_face`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{EdgeId, Facing, World};
+    ///
+    /// // A square of 10 in the plane z = 0, the band of width 2 along its edge y = 0: a strip of 10 × 2.
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(plane, &[corners.to_vec()], Facing::Outward, named(Token::Face, 1), named(Token::Body, 1))
+    ///     .expect("corners apart");
+    /// let face = world.body(sheet).faces().next().expect("one face").id();
+    /// let edge: EdgeId = world
+    ///     .body(sheet)
+    ///     .edges()
+    ///     .find(|e| e.vertices().all(|v| v.point().y.abs() < 1e-9))
+    ///     .map(|e| e.id())
+    ///     .expect("the edge y = 0");
+    /// let band = world.split_band(&[face], &[edge], true, 2.0).expect("the strip");
+    /// let area: f64 = band.faces.iter().map(|&f| world.face(f).area().expect("converges")).sum();
+    /// assert!((area - 20.0).abs() < 1e-9);
+    /// assert_eq!(world.body(sheet).faces().count(), 2);
+    /// ```
+    fn split_band(
+        &mut self,
+        faces: &[FaceId],
+        edges: &[EdgeId],
+        propagate: bool,
+        width: f64,
+    ) -> Result<Band, BandError>;
 
     /// Merges faces side by side on one surface across `edges` into one face each, and then edges that continue each
     /// other on one curve at a vertex between them alone into one edge each: the cleanup a feature calls after its
@@ -2997,6 +3086,16 @@ impl OperationsWorld for World {
         freeform::freeform(self, spec)
     }
 
+    fn split_band(
+        &mut self,
+        faces: &[FaceId],
+        edges: &[EdgeId],
+        propagate: bool,
+        width: f64,
+    ) -> Result<Band, BandError> {
+        band::split_band(self, faces, edges, propagate, width)
+    }
+
     fn loft_rails(
         &self,
         sections: &[LoftProfile],
@@ -3086,6 +3185,8 @@ pub mod prelude {
     pub use crate::OperationsWorld;
 }
 
+#[cfg(test)]
+mod band_tests;
 #[cfg(test)]
 mod blend_tests;
 #[cfg(test)]

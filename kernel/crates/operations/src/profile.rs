@@ -9,7 +9,10 @@
 //! | chains of edges of bodies, closed or open | copies of their vertices and edges in no body ([`edge_profile`]) | sheets |
 //!
 //! Curves that no sketch gives a plane, edges of bodies and curves of a spatial sketch, have their plane read from
-//! them ([`CurveFit`]).
+//! them: the plane they lie in for a sweep and an extrusion ([`pm_geometry::Plane::of_curves`]), the plane that fits
+//! them best for a loft ([`CurveFit`]). An extrusion reads curves that lie in no plane over the plane across its
+//! direction ([`ProfilePlane::ReadOver`]); the side of curves without a plane of a sketch is the sense of their
+//! contours ([`enclosed_area`]).
 //!
 //! Both are made of the same chains: a vertex per corner and an edge per segment between the vertices of its corners
 //! ([`chain`]).
@@ -18,10 +21,12 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Plane, Surface};
+use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
+use pm_geometry::{Curve, CurveEval, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Scatter, Transform, Vec3, classify, compare_exact, part_bounds, same_parameter,
+    Comparison, LINEAR_RESOLUTION, Scatter, SolveError, Transform, Vec3, classify, compare_exact, part_bounds,
+    same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -34,8 +39,8 @@ use crate::product::Step;
 /// parts of 22.5°, whose middles lie within 2 % of the radius off their chords.
 const PLANE_FIT_PARTS: usize = 16;
 
-/// How curves in space that no sketch gives a plane lie: the plane that fits them, and whether they run along one line,
-/// which every plane through it fits.
+/// How curves in space that no sketch gives a plane lie for a loft, which reads its sections over the plane that fits
+/// them best: that plane, and whether they run along one line, which every plane through it fits.
 ///
 /// Invariant: `scatter` is that of points along the curves, each weighted by the length it stands for; `straight`
 /// says that all of them lie within the tolerance of the line through its centre along `scatter.axes[2]`. Established
@@ -97,24 +102,6 @@ impl CurveFit {
             Comparison::Greater => across.normalized(),
             Comparison::Less | Comparison::Within => None,
         }
-    }
-
-    /// The unit normal of the plane of the curves for something that travels along `course`: that of the plane that
-    /// fits them best, turned to the side of `course`, or for straight curves [`CurveFit::across_line`].
-    ///
-    /// # Preconditions
-    /// `course` is a unit vector.
-    pub fn normal_along(&self, course: Vec3, size: f64, tol: f64) -> Option<Vec3> {
-        if self.straight {
-            return CurveFit::across_line(self.scatter.axes[2], course, size, tol);
-        }
-        let normal = self.scatter.axes[0];
-        let behind = compare_exact(
-            normal.dot(course),
-            0.0,
-            "the sense of a normal against the course: either sense is a normal of the plane",
-        ) == Ordering::Less;
-        Some(if behind { -normal } else { normal })
     }
 }
 
@@ -188,6 +175,10 @@ pub enum ProfilePlane {
     /// Given with the curves, e.g. the plane of their sketch, which they lie in: its normal says where the front of
     /// what they sweep lies.
     Given(Plane),
+    /// Given with curves that need not lie in it, which are read over it by their images along its normal: the plane
+    /// across the direction of an extrusion of curves that lie in no plane. Its normal says where the front lies, of
+    /// the images and so of what the curves sweep; an extrusion along the normal is the only motion they take.
+    ReadOver(Plane),
     /// Taken from the curves where they are read: the plane they lie in, or fit best where they lie in none, facing
     /// along the course of a loft, the plane steepest to that course where they are straight (the loft reads its
     /// sections so, see `loft`). A profile of the edges of bodies ([`edge_profile`]).
@@ -206,10 +197,31 @@ pub(crate) struct CurveContour {
 }
 
 impl CurveProfile {
-    /// The same curves with the plane `plane`, e.g. the plane read from copies of edges ([`CurveFit`]) for a sweep,
-    /// which needs one.
+    /// The same curves with the plane `plane`, which they lie in, e.g. the plane read from copies of edges
+    /// ([`pm_geometry::Plane::of_curves`]) for a sweep, which needs one.
     pub fn on_plane(mut self, plane: Plane) -> CurveProfile {
         self.plane = ProfilePlane::Given(plane);
+        self
+    }
+
+    /// The same curves read over the plane `plane` by their images along its normal ([`ProfilePlane::ReadOver`]), for
+    /// an extrusion along that normal of curves that lie in no plane.
+    pub fn read_over(mut self, plane: Plane) -> CurveProfile {
+        self.plane = ProfilePlane::ReadOver(plane);
+        self
+    }
+
+    /// The curves of this profile and those of `other`, its contours after these, with the plane of this one: e.g. the
+    /// copies of edges ([`crate::OperationsWorld::edge_profile`]) and the curves of a construction curve
+    /// ([`crate::OperationsWorld::curve_profile`]) of one profile, contours apart.
+    ///
+    /// # Preconditions
+    /// Both profiles live in the same world.
+    ///
+    /// # Cost
+    /// The contours moved, no copy of the curves.
+    pub fn joined(mut self, other: CurveProfile) -> CurveProfile {
+        self.contours.extend(other.contours);
         self
     }
 
@@ -282,16 +294,89 @@ impl CurveProfile {
         vertex.map(|v| v.id())
     }
 
-    /// The plane given with the curves, which a sweep of them needs.
+    /// The plane given with the curves, which a sweep of them needs: the plane they lie in, or the plane they are read
+    /// over.
     ///
     /// # Preconditions
-    /// The plane is given ([`ProfilePlane::Given`]): the profile comes from [`curve_profile`], e.g. of a sketch.
+    /// The plane is given ([`ProfilePlane::Given`], [`ProfilePlane::ReadOver`]): the profile comes from
+    /// [`curve_profile`], e.g. of a sketch, or was given its plane.
     pub(crate) fn given_plane(&self) -> &Plane {
         match &self.plane {
-            ProfilePlane::Given(plane) => plane,
+            ProfilePlane::Given(plane) | ProfilePlane::ReadOver(plane) => plane,
             ProfilePlane::OfCurves => panic!("a profile of curves swept along a path or an axis has a given plane"),
         }
     }
+}
+
+/// The area the contours `contours` enclose seen against `normal`, summed with sign ([`PlanarLoop::signed_area`]): each
+/// a chain of pieces in the direction of travel, an open one (`false`) closed by the chord from its end back to its
+/// start, so that an arc encloses its segment. Of curves off the plane across `normal` the area of their images along
+/// it, which the integral ½ ∮ (C × C′) · n of [`PlanarLoop::signed_area`] is. Positive where the contours run
+/// counterclockwise about `normal` on the whole, the sense in which a closed contour of a planar sketch runs about its
+/// normal: the side of a profile of curves that no sketch gives one.
+///
+/// # Parameters
+/// - `contours`: per contour its pieces and whether it is closed.
+/// - `normal`: the unit normal the area is seen against.
+/// - `target`: the accuracy of the area in mm², shared among the contours.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] where the integral of a piece without a closed form does not converge.
+///
+/// # Preconditions
+/// Every contour has a piece; the pieces of a contour follow each other.
+///
+/// # Cost
+/// That of [`PlanarLoop::signed_area`] per contour, a line per open contour.
+///
+/// # Examples
+/// ```
+/// use pm_geometric_algorithms::PlanarPiece;
+/// use pm_geometry::{Circle, Curve, Frame};
+/// use pm_numerics::Vec3;
+/// use pm_operations::enclosed_area;
+///
+/// // A half circle of radius 1 about z, open: closed by its diameter it encloses π / 2, counterclockwise about z.
+/// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
+/// let half = [PlanarPiece { curve: &circle, t0: 0.0, t1: std::f64::consts::PI, reversed: false }];
+/// let area = enclosed_area(&[(&half[..], false)], Vec3::Z, 1e-9).expect("a closed form");
+/// assert!((area - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+/// let against = enclosed_area(&[(&half[..], false)], -Vec3::Z, 1e-9).expect("a closed form");
+/// assert!((against + std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+/// ```
+pub fn enclosed_area(contours: &[(&[PlanarPiece<'_>], bool)], normal: Vec3, target: f64) -> Result<f64, SolveError> {
+    let share = target / contours.len() as f64;
+    let mut area = 0.0;
+    for &(pieces, closed) in contours {
+        assert!(!pieces.is_empty(), "a contour has a piece");
+        let end = |piece: &PlanarPiece<'_>, last: bool| {
+            let t = if piece.reversed == last { piece.t0 } else { piece.t1 };
+            piece.curve.eval(t)
+        };
+        let (start, finish) = (end(&pieces[0], false), end(&pieces[pieces.len() - 1], true));
+        let chord = (!closed).then(|| {
+            let length = start.dist(finish);
+            (finish - start)
+                .normalized()
+                .map(|along| (Curve::Line(Line::new(start, along)), length))
+        });
+        let mut all: Vec<PlanarPiece<'_>> = pieces.to_vec();
+        if let Some(Some((line, length))) = &chord {
+            // The chord runs from the end of the contour back to its start: the line from the start, run against it.
+            all.push(PlanarPiece {
+                curve: line,
+                t0: 0.0,
+                t1: *length,
+                reversed: true,
+            });
+        }
+        area += PlanarLoop {
+            pieces: &all,
+            corners: &[],
+        }
+        .signed_area(normal, share)?;
+    }
+    Ok(area)
 }
 
 /// Why a profile cannot be built.
@@ -545,26 +630,24 @@ mod fit_tests {
     }
 
     #[test]
-    fn curves_in_a_plane_have_its_normal_on_the_side_of_the_course() {
+    fn curves_in_a_plane_are_not_straight_and_fit_its_normal() {
         let f = fit(&[line(Vec3::ZERO, Vec3::X), line(Vec3::X, Vec3::new(1.0, 1.0, 0.0))]);
         assert!(!f.straight);
-        for side in [1.0, -1.0] {
-            let normal = f
-                .normal_along(Vec3::new(0.6, 0.0, 0.8 * side), 1.0, LINEAR_RESOLUTION)
-                .expect("a plane");
-            assert!(normal.dist(Vec3::Z * side) < 1e-12, "{normal:?}");
-        }
+        assert!(
+            f.scatter.axes[0].cross(Vec3::Z).length() < 1e-12,
+            "{:?}",
+            f.scatter.axes[0]
+        );
     }
 
     #[test]
     fn straight_curves_have_the_plane_the_course_leaves_most_steeply_and_none_along_it() {
         let f = fit(&[line(Vec3::ZERO, Vec3::X)]);
         assert!(f.straight);
-        let normal = f
-            .normal_along(Vec3::new(0.6, 0.8, 0.0), 1.0, LINEAR_RESOLUTION)
-            .expect("across");
+        let along = f.scatter.axes[2];
+        let normal = CurveFit::across_line(along, Vec3::new(0.6, 0.8, 0.0), 1.0, LINEAR_RESOLUTION).expect("across");
         assert!(normal.dist(Vec3::Y) < 1e-12, "{normal:?}");
-        assert_eq!(f.normal_along(Vec3::X, 1.0, LINEAR_RESOLUTION), None);
+        assert_eq!(CurveFit::across_line(along, Vec3::X, 1.0, LINEAR_RESOLUTION), None);
         assert_eq!(CurveFit::across_line(Vec3::X, -Vec3::X, 1.0, LINEAR_RESOLUTION), None);
     }
 }

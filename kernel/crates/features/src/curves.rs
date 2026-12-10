@@ -40,6 +40,7 @@ use pm_numerics::{
 use pm_operations::{BoundaryChain, BoundaryCurve};
 use pm_sketch::SketchError;
 
+use crate::edit_curve::EditCurveReport;
 use crate::error::FeatureError;
 use crate::reference::Located;
 use crate::state::State;
@@ -97,6 +98,7 @@ pub struct CurveEntry {
     tolerances: Vec<f64>,
     on: Vec<Option<PieceOnFace>>,
     fit: Option<CurveFit>,
+    edit: Option<Arc<EditCurveReport>>,
 }
 
 impl CurveEntry {
@@ -141,6 +143,8 @@ impl CurveEntry {
     /// assert_eq!(entry.point_names()[0], Name::created(name.clone(), Token::Start, vec![]));
     /// assert_eq!(entry.point_names()[1], Name::created(name, Token::End, vec![]));
     /// assert_eq!(entry.joint(0), None);
+    /// // Not rebuilt and not made by an Edit Curve: no fit and no report of an edit.
+    /// assert!(entry.fit().is_none() && entry.edit().is_none());
     /// ```
     pub fn new(
         name: Name,
@@ -216,6 +220,7 @@ impl CurveEntry {
             tolerances,
             on,
             fit: None,
+            edit: None,
         })
     }
 
@@ -227,6 +232,24 @@ impl CurveEntry {
     /// What the rebuild of the curve reports; none for a curve that is not rebuilt.
     pub fn fit(&self) -> Option<CurveFit> {
         self.fit
+    }
+
+    /// The entry with what the Edit Curve that made it reports for its page and its handles, as its regeneration
+    /// computed it.
+    ///
+    /// # Cost
+    /// One allocation, shared by the clones of the entry.
+    pub fn with_edit(self, report: EditCurveReport) -> CurveEntry {
+        CurveEntry {
+            edit: Some(Arc::new(report)),
+            ..self
+        }
+    }
+
+    /// What the Edit Curve that made the curve reports ([`crate::EditCurveFeature::regenerate`]); none for a curve of
+    /// another feature.
+    pub fn edit(&self) -> Option<&EditCurveReport> {
+        self.edit.as_deref()
     }
 
     /// The name of the curve, that of its feature, e.g. Helix 1.

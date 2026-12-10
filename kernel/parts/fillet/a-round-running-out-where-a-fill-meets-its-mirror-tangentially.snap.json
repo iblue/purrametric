@@ -63,11 +63,9 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 443,
+        "CurveEvaluations": 56,
         "LeafCopies": 1,
-        "NewtonSolves": 74,
-        "NewtonSteps": 4,
-        "Projections": 98
+        "Projections": 8
       }
     },
     {
@@ -131,7 +129,7 @@
     {
       "feature": "PlanarSurface 1",
       "counters": {
-        "CurveEvaluations": 388,
+        "CurveEvaluations": 364,
         "Projections": 48,
         "SurfaceEvaluations": 82
       }
@@ -139,7 +137,7 @@
     {
       "feature": "PlanarSurface 2",
       "counters": {
-        "CurveEvaluations": 208,
+        "CurveEvaluations": 184,
         "Projections": 8,
         "SurfaceEvaluations": 66
       }
@@ -192,7 +190,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 65,
+        "CurveEvaluations": 67,
         "SurfaceEvaluations": 44
       }
     },

@@ -52,7 +52,8 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_geometry::{
     Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, Line2,
-    PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
+    NormalCone, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting,
+    representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
@@ -246,12 +247,34 @@ pub(crate) fn intersect_curve_in_plane(
 /// parametrization, not on the size.
 const SIMPLE_PIECE_HALVINGS: usize = 20;
 
+/// Whether a cone of tangents of the half angle `half_angle` lies within less than a right angle of its axis: then
+/// the piece of curve it bounds runs forward along the axis.
+fn within_right_angle(half_angle: f64) -> bool {
+    compare_exact(
+        half_angle,
+        PI / 2.0,
+        "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
+    ) == Ordering::Less
+}
+
+/// Whether two neighbouring pieces of a curve with the tangent cones `a` and `b` run forward together along one
+/// direction: the smallest cone that holds both, of the larger of their half angles and half the largest angle
+/// between a direction of one and one of the other ([`NormalCone::angles_to`]), lies within less than a right angle of
+/// its axis. Every point of the two pieces then lies ahead of every earlier one along that axis, so the two meet only
+/// at their joint.
+fn run_forward_together(a: &NormalCone, b: &NormalCone) -> bool {
+    let (_, largest) = a.angles_to(b);
+    within_right_angle(a.half_angle()) && within_right_angle(b.half_angle()) && within_right_angle(largest / 2.0)
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::self_crossings`]: none for a line, a circle or an ellipse, which never meet
 /// themselves within a period; every other curve is cut at its spans and then halved until the tangents of every piece
 /// lie within less than a right angle of one direction (its tangent cone, [`CurveEval::tangent_cone`]), so that the
 /// piece runs forward along that direction and cannot meet itself, and every two pieces whose boxes meet are
 /// intersected, in the plane with the normal `normal` where one is given. The joint of two neighbouring pieces is where
 /// they meet, no point of the curve meeting itself, and is left out; so is the joint of the ends of a `closed` curve.
+/// Two neighbours that run forward together ([`run_forward_together`]) meet only at their joint and are not
+/// intersected.
 pub(crate) fn self_crossings(
     curve: &Curve,
     (t0, t1): (f64, f64),
@@ -271,26 +294,23 @@ pub(crate) fn self_crossings(
         }
         Curve::Nurbs(_) | Curve::Surface(_) => {}
     }
-    // The pieces, as the parameters between them: the spans, each halved while its tangents may turn by a right angle.
+    // The pieces, as the parameters between them, and their tangent cones: the spans, each halved while its tangents
+    // may turn by a right angle. The stack takes the lower half first, so the pieces of a span come in order.
     let mut pieces: Vec<f64> = Vec::new();
+    let mut cones: Vec<NormalCone> = Vec::new();
     for span in curve.spans(t0, t1).windows(2) {
         let mut stack = vec![(span[0], span[1], 0)];
-        let mut ends = Vec::new();
         while let Some((lo, hi, depth)) = stack.pop() {
-            let turns = compare_exact(
-                curve.tangent_cone(lo, hi).half_angle(),
-                PI / 2.0,
-                "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
-            ) != Ordering::Less;
-            if turns && depth < SIMPLE_PIECE_HALVINGS {
+            let cone = curve.tangent_cone(lo, hi);
+            if !within_right_angle(cone.half_angle()) && depth < SIMPLE_PIECE_HALVINGS {
                 let mid = (lo + hi) / 2.0;
                 stack.push((mid, hi, depth + 1));
                 stack.push((lo, mid, depth + 1));
             } else {
-                ends.push(lo);
+                pieces.push(lo);
+                cones.push(cone);
             }
         }
-        pieces.extend(ends);
     }
     pieces.push(t1);
     let count = pieces.len() - 1;
@@ -303,6 +323,10 @@ pub(crate) fn self_crossings(
     for (k, b) in boxes.iter().enumerate() {
         for l in tree.query(b) {
             if l <= k {
+                continue;
+            }
+            let neighbours = l == k + 1 || (closed && k == 0 && l == count - 1);
+            if neighbours && run_forward_together(&cones[k], &cones[l]) {
                 continue;
             }
             let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
@@ -5295,6 +5319,51 @@ mod tests {
                 .points
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn two_neighbours_run_forward_together_where_their_cones_fit_within_a_right_angle_of_one_axis() {
+        // Cones of 0.4 about axes 1 apart lie within 0.9 of their middle; axes 2.5 apart reach 3.3, beyond π.
+        let x = NormalCone::new(Vec3::X, 0.4);
+        let turned =
+            |angle: f64| NormalCone::new(Vec3::new(pm_numerics::cos(angle), pm_numerics::sin(angle), 0.0), 0.4);
+        assert!(run_forward_together(&x, &turned(1.0)));
+        assert!(!run_forward_together(&x, &turned(2.5)));
+        // A piece that turns by a right angle on its own runs forward with nothing.
+        assert!(!run_forward_together(&NormalCone::new(Vec3::X, PI / 2.0), &x));
+        // Against the general way: wherever two neighbouring pieces of a bow, a loop or a closed curve run forward
+        // together, their intersection is their joint alone; across the turn of the loop they do not.
+        let curves = [
+            cubic_in_plane([(0.0, 0.0), (1.0, 2.0), (2.0, 2.0), (3.0, 0.0)]),
+            cubic_in_plane([(0.0, 0.0), (4.0, 2.0), (-1.0, 2.0), (3.0, 0.0)]),
+            cubic_in_plane([(0.0, 0.0), (4.0, 3.0), (-4.0, 3.0), (0.0, 0.0)]),
+        ];
+        let mut forward = 0;
+        let mut not = 0;
+        for (curve, pieces) in curves.iter().flat_map(|c| [2, 4, 8].map(|n| (c, n))) {
+            for k in 0..pieces - 1 {
+                let at = |i: usize| i as f64 / pieces as f64;
+                let (first, second) = ((at(k), at(k + 1)), (at(k + 1), at(k + 2)));
+                let cones = (
+                    curve.tangent_cone(first.0, first.1),
+                    curve.tangent_cone(second.0, second.1),
+                );
+                if !run_forward_together(&cones.0, &cones.1) {
+                    not += 1;
+                    continue;
+                }
+                forward += 1;
+                let x = super::intersect(curve, curve, first, second, TOL, super::Asked::default()).expect("converges");
+                assert!(x.overlaps.is_empty(), "{x:?}");
+                for point in &x.points {
+                    assert!(
+                        (point.t - first.1).abs() < 1e-9 && (point.s - second.0).abs() < 1e-9,
+                        "{point:?}"
+                    );
+                }
+            }
+        }
+        assert!(forward > 0 && not > 0, "both cases occur: {forward} forward, {not} not");
     }
 
     #[test]

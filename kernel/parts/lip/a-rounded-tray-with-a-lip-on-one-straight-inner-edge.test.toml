@@ -1,0 +1,14 @@
+# Checked by hand: the rounded tray 11341.1681 (see the propagated lip). The straight inner edge y = 2 alone,
+# from x = 6 to 54, with square ends at its tangent neighbours: + 48 · 1 · 1.5 = + 72, 11413.1681.
+description = "The tray of 60 by 40 by 20 with its upright edges rounded by 6 before the hollow, a lip of width 1 and height 1.5 on a straight inner edge alone, with square ends."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 58
+vertices = 38
+genus = 0
+volume = 11413.168026350799
+area = 11867.56625003694
+centroid = [30.0, 19.88329270217308, 6.909992159686993]

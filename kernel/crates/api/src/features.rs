@@ -17,17 +17,17 @@ use pm_features::{
     FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame as KernelFreeformFrame, HelixFeature,
     HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
-    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature,
-    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
-    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition,
-    PointFeature, ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature,
-    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
+    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance as KernelModified, Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State,
+    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
     UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
@@ -49,11 +49,11 @@ use pm_protocol::feature::{
     FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec,
     FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, HelixSize,
     HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
-    LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance,
-    Motion, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
+    LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
+    ModifiedInstance, Motion, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow, ParameterGeometryView,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
+    Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
     ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
     VariedNumber, Vary,
 };
@@ -614,6 +614,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             distance: f.distance(),
             flip: f.flip(),
         },
+        Feature::Lip(f) => FeatureSpec::Lip {
+            kind: match f.kind() {
+                KernelLipKind::Lip => LipKind::Lip,
+                KernelLipKind::Groove => LipKind::Groove,
+            },
+            rim: f.rim().iter().map(|r| names.id(r.name())).collect(),
+            edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
+            width: f.width(),
+            height: f.height(),
+            propagate: f.propagate(),
+        },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), names),
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
@@ -1155,6 +1166,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
         FeatureSpec::MoveFace { .. } => Token::MoveFace,
+        FeatureSpec::Lip { .. } => Token::Lip,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
@@ -1839,6 +1851,31 @@ pub fn build_feature(
             let faces = references(faces, "a move face feature moves at least one face", input, names)?;
             Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
         }
+        FeatureSpec::Lip {
+            kind,
+            rim,
+            edges,
+            width,
+            height,
+            propagate,
+        } => {
+            // Empty lists are taken: the feature fails with its own error when it regenerates.
+            let rim = rim
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let edges = edges
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let kind = match kind {
+                LipKind::Lip => KernelLipKind::Lip,
+                LipKind::Groove => KernelLipKind::Groove,
+            };
+            Ok(Feature::Lip(LipFeature::new(
+                name, kind, rim, edges, *width, *height, *propagate,
+            )))
+        }
         FeatureSpec::Draft {
             neutral,
             faces,
@@ -2311,12 +2348,6 @@ fn placement_refusal(error: FeatureError) -> Refusal {
     }
 }
 
-/// The reference to the object named `id` in `input`.
-///
-/// # Errors
-/// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
-/// [`Input::missing`]); [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a
-/// number the session never gave.
 /// The vertex a place inside the edge `id` is measured from where the user gave none: the start of the edge in the
 /// input, where the name is one edge with a start; none for a ring edge, which has no vertex, and for a name that is
 /// not one edge there, which the feature then reports.
@@ -2338,6 +2369,12 @@ fn first_vertex(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<
         .map_err(Refusal::Reference)
 }
 
+/// The reference to the object named `id` in `input`.
+///
+/// # Errors
+/// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
+/// [`Input::missing`]); [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a
+/// number the session never gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
     match Reference::new(input.state()?, name.clone()) {
@@ -2538,6 +2575,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(faces);
             found.extend(bodies);
         }
+        Some(FeatureSpec::Lip { rim, edges, .. }) => {
+            found.extend(rim);
+            found.extend(edges);
+        }
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -2663,12 +2704,14 @@ pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTabl
 }
 
 /// What the curve feature that `edit` inserts or replaces in `part` (the part with the edit applied) reports for its
-/// page ([`pm_features::CurveReport::of`] of its curve in the state after it), with the direction of a projection in
+/// page ([`pm_features::CurveReport::of`] of its curve in the state after it, and the report of an Edit Curve that its
+/// regeneration handed out with the curve, [`pm_features::CurveEntry::edit`]), with the direction of a projection in
 /// the state before it ([`Feature::projection_direction`]); none for other edits and other features. Where the curve
 /// fails the report counts nothing and only the direction is given, where it resolves.
 ///
 /// # Cost
-/// The length of the curve, and for a projection the resolution of its source and plane.
+/// The length of the curve, a copy of the report of an Edit Curve, and for a projection the resolution of its source
+/// and plane: no rebuild.
 pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<CurvePreviewView> {
     let at = edited_at(part, edit, names)?;
     let features = part.features();
@@ -2680,15 +2723,13 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
             at: at.into(),
             direction: direction.into(),
         });
-    let report = part.state_after(at).and_then(|state| match state.locate(name) {
-        Some(pm_features::Located::Curve(c)) => Some(pm_features::CurveReport::of(state.curve_at(c))),
+    let entry = part.state_after(at).and_then(|state| match state.locate(name) {
+        Some(pm_features::Located::Curve(c)) => Some(state.curve_at(c)),
         _ => None,
     });
+    let report = entry.map(pm_features::CurveReport::of);
     let count = |n: usize| u32::try_from(n).expect("a curve has fewer than 2³² pieces");
-    let edit = report
-        .and_then(|_| part.state_before(at))
-        .and_then(|input| features[at].edit_curve_report(input, &features[..at]).ok().flatten())
-        .map(|report| edit_curve_view(&report));
+    let edit = entry.and_then(pm_features::CurveEntry::edit).map(edit_curve_view);
     match (report, direction) {
         (None, None) => None,
         (report, direction) => Some(CurvePreviewView {
@@ -2706,21 +2747,20 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
     }
 }
 
-/// The nets of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied), from the state
-/// before it ([`Feature::freeform_report`]); none for other edits and other features, and where the state before it
-/// is not computed or the Freeform fails.
+/// The nets of the Freeform that `edit` inserts or replaces in `part` (the part with the edit applied), from the report
+/// its regeneration put into the state after it ([`pm_features::State::freeform`]); none for other edits and other
+/// features, and where the Freeform fails. The Faces and Edges it names keep their IDs and names through the feature.
 ///
 /// # Cost
-/// That of [`Feature::freeform_report`], a second rebuild of the faces; O(control points) for the view.
+/// O(control points) for the view: no rebuild.
 pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FreeformView> {
     let at = edited_at(part, edit, names)?;
-    let features = part.features();
-    let input = part.state_before(at)?;
-    let report = features[at].freeform_report(input, &features[..at]).ok().flatten()?;
-    let world = input.world();
+    let state = part.state_after(at)?;
+    let report = state.freeform()?;
+    let world = state.world();
     let wire = |n: usize| u32::try_from(n).expect("a net has fewer than 2³² control points");
     let id = |name: Option<pm_naming::Name>, names: &mut NameTable| {
-        names.id(&name.expect("the faces and edges of a state before a feature are named"))
+        names.id(&name.expect("the faces and edges of a regenerated state are named"))
     };
     let faces = report
         .report
@@ -2959,6 +2999,7 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::Engagement => FeatureParameter::Engagement,
         KernelParameter::Pitch => FeatureParameter::Pitch,
         KernelParameter::Height => FeatureParameter::Height,
+        KernelParameter::Width => FeatureParameter::Width,
         KernelParameter::Revolutions => FeatureParameter::Revolutions,
         KernelParameter::Taper => FeatureParameter::Taper,
         KernelParameter::StartAngle => FeatureParameter::StartAngle,
@@ -3037,6 +3078,7 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::Engagement => KernelParameter::Engagement,
         FeatureParameter::Pitch => KernelParameter::Pitch,
         FeatureParameter::Height => KernelParameter::Height,
+        FeatureParameter::Width => KernelParameter::Width,
         FeatureParameter::Revolutions => KernelParameter::Revolutions,
         FeatureParameter::Taper => KernelParameter::Taper,
         FeatureParameter::StartAngle => KernelParameter::StartAngle,

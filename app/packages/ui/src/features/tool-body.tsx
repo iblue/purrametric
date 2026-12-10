@@ -291,8 +291,11 @@ function profileTakes(
   };
 }
 
-/** The kinds of curves a profile of sheets may take: the curves of sketches, and for some features edges of bodies. */
-export type CurvePickKind = 'sketchCurve' | 'edge';
+/**
+ * The kinds of curves a profile of sheets may take: the curves of sketches, and for some features edges of bodies and
+ * construction curves.
+ */
+export type CurvePickKind = 'sketchCurve' | 'edge' | 'curve';
 
 /**
  * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: what a profile

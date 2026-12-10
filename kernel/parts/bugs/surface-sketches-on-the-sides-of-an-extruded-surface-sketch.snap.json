@@ -12,12 +12,12 @@
       "edges": 20,
       "vertices": 12,
       "genus": 0,
-      "volume": 209344.27757030784,
-      "area": 47164.13247582381,
+      "volume": 209344.27757030763,
+      "area": 47164.132475823804,
       "centroid": [
-        -0.12665691717479546,
+        -0.1266569171747936,
         -4.999954562250365,
-        -0.19261186247875878
+        -0.19261186247875778
       ],
       "min": [
         -81.52236089799882,
@@ -73,15 +73,15 @@
       "counters": {
         "CandidatePairs": 38,
         "Classifications": 35,
-        "CurveEvaluations": 12669,
+        "CurveEvaluations": 12621,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 7,
         "Fits": 4,
         "IsolationParts": 352,
-        "LeafCopies": 19,
+        "LeafCopies": 20,
         "NewtonSolves": 336,
         "NewtonSteps": 113,
-        "Projections": 798,
+        "Projections": 774,
         "RootSteps": 8,
         "SubdivisionPairs": 4,
         "SurfaceEvaluations": 17050,
@@ -92,12 +92,12 @@
       "feature": "SurfaceSketch 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 12889,
+        "CurveEvaluations": 3977,
         "Fits": 4,
         "LeafCopies": 2,
-        "NewtonSolves": 1797,
-        "NewtonSteps": 125,
-        "Projections": 2238,
+        "NewtonSolves": 45,
+        "NewtonSteps": 29,
+        "Projections": 102,
         "SurfaceEvaluations": 7160
       }
     },
@@ -105,12 +105,12 @@
       "feature": "SurfaceSketch 3",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 12891,
+        "CurveEvaluations": 3979,
         "Fits": 4,
         "LeafCopies": 2,
-        "NewtonSolves": 1801,
-        "NewtonSteps": 125,
-        "Projections": 2238,
+        "NewtonSolves": 49,
+        "NewtonSteps": 29,
+        "Projections": 102,
         "SurfaceEvaluations": 7158
       }
     },
@@ -118,12 +118,12 @@
       "feature": "SurfaceSketch 4",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 12877,
+        "CurveEvaluations": 3965,
         "Fits": 4,
         "LeafCopies": 2,
-        "NewtonSolves": 1796,
-        "NewtonSteps": 124,
-        "Projections": 2238,
+        "NewtonSolves": 44,
+        "NewtonSteps": 28,
+        "Projections": 102,
         "SurfaceEvaluations": 7148
       }
     },
@@ -131,12 +131,12 @@
       "feature": "SurfaceSketch 5",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 12870,
+        "CurveEvaluations": 3958,
         "Fits": 4,
         "LeafCopies": 2,
-        "NewtonSolves": 1789,
-        "NewtonSteps": 124,
-        "Projections": 2238,
+        "NewtonSolves": 37,
+        "NewtonSteps": 28,
+        "Projections": 102,
         "SurfaceEvaluations": 7149
       }
     }

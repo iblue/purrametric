@@ -81,11 +81,10 @@ fn the_top_of_a_block_is_rebuilt_in_its_plane_and_every_name_stays() {
     assert!((middle_of_top(after) - 5.0).abs() < 1e-12);
     assert!((top(after) - 5.0).abs() < 1e-12);
     assert!(part.warnings(at).is_empty());
-    // The report of the feature: its Edges are sharp, G0 by default, and its frames are the plane's.
-    let report = part.features()[at]
-        .freeform_report(before, &part.features()[..at])
-        .expect("rebuilt");
-    let report = report.expect("a Freeform reports");
+    // The report of the feature in the state it made, none in the one before: its Edges are sharp, G0 by default, and
+    // its frames are the plane's.
+    assert!(before.freeform().is_none());
+    let report = after.freeform().expect("a Freeform reports");
     let face = &report.report.faces[0];
     assert_eq!(face.edges.len(), 4);
     assert!(face.edges.iter().all(|e| e.used == Some(Continuity::G0)));
@@ -95,17 +94,18 @@ fn the_top_of_a_block_is_rebuilt_in_its_plane_and_every_name_stays() {
             .iter()
             .all(|[_, _, normal]| normal.coincides(Vec3::Z, 1e-12))
     );
-    // Suppressed, it passes its input on.
+    // Suppressed, it passes its input on, without a report.
     part.suppress(at, true);
     part.regenerate(at).expect("suppressed");
+    let passed = part.state_after(at).expect("computed");
     assert!(
-        part.state_after(at)
-            .expect("computed")
+        passed
             .world()
             .faces()
             .iter()
             .all(|(_, f)| !matches!(f.surface(), Surface::Nurbs(_)))
     );
+    assert!(passed.freeform().is_none());
 }
 
 #[test]

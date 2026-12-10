@@ -107,25 +107,27 @@ pub struct Extended {
 
 /// A lane of a loop as the loop runs through it, with the curve it lies on.
 #[derive(Clone, Copy)]
-struct Run<'w> {
-    lane: LaneRef<'w>,
+pub(crate) struct Run<'w> {
+    pub(crate) lane: LaneRef<'w>,
     /// The parameters at its start and at its end in the direction of travel.
-    entry: f64,
-    exit: f64,
+    pub(crate) entry: f64,
+    pub(crate) exit: f64,
 }
 
 impl<'w> Run<'w> {
-    fn of(lane: LaneRef<'w>) -> Run<'w> {
+    /// The lane `lane` with its range in the direction of travel.
+    pub(crate) fn of(lane: LaneRef<'w>) -> Run<'w> {
         let (entry, exit) = lane.range();
         Run { lane, entry, exit }
     }
 
-    fn surface(&self) -> &'w Surface {
+    /// The surface of the face of the lane.
+    pub(crate) fn surface(&self) -> &'w Surface {
         self.lane.face().surface()
     }
 
     /// The parameter at the end `end` (0 the start, 1 the end) in the direction of travel.
-    fn at(&self, end: usize) -> f64 {
+    pub(crate) fn at(&self, end: usize) -> f64 {
         if end == 0 { self.entry } else { self.exit }
     }
 
@@ -146,20 +148,22 @@ impl<'w> Run<'w> {
 }
 
 /// A chosen lane with the points at a distance from it.
-struct Chosen<'w> {
-    run: Run<'w>,
-    /// The distance signed towards the outside of the face, as [`Offsets::point`] reads it.
-    signed: f64,
-    offsets: Offsets<'w>,
+pub(crate) struct Chosen<'w> {
+    pub(crate) run: Run<'w>,
+    /// The distance signed as [`Offsets::point`] reads it: towards the outside of the face where the distance given
+    /// is positive, into the face where it is negative.
+    pub(crate) signed: f64,
+    pub(crate) offsets: Offsets<'w>,
 }
 
 impl<'w> Chosen<'w> {
-    /// The chosen lane `run`, to move by `distance` to the outside of its face.
+    /// The chosen lane `run`, to move by the signed `distance` across its face: to the outside where it is positive,
+    /// into the face where it is negative.
     ///
     /// # Errors
     /// [`ExtendError::SurfaceEnds`] or [`ExtendError::CrossesItself`] where the lane has no normal of its surface or no
     /// tangent at an end.
-    fn new(run: Run<'w>, distance: f64) -> Result<Chosen<'w>, ExtendError> {
+    pub(crate) fn new(run: Run<'w>, distance: f64) -> Result<Chosen<'w>, ExtendError> {
         let middle = (run.entry + run.exit) / 2.0;
         let pcurve: &'w PCurve = run.lane.pcurve();
         let uv = pcurve.eval(middle);
@@ -182,7 +186,8 @@ impl<'w> Chosen<'w> {
         Ok(Chosen { run, signed, offsets })
     }
 
-    fn face(&self) -> FaceId {
+    /// The face of the lane.
+    pub(crate) fn face(&self) -> FaceId {
         self.run.lane.face().id()
     }
 
@@ -208,7 +213,7 @@ impl<'w> Chosen<'w> {
 }
 
 /// The failure of an extension for the failure `error` of an offset on the face `face`.
-fn failed(face: FaceId, error: OffsetError) -> ExtendError {
+pub(crate) fn failed(face: FaceId, error: OffsetError) -> ExtendError {
     match error {
         OffsetError::SurfaceEnds(limit) => ExtendError::SurfaceEnds(face, limit),
         OffsetError::NotRegular => ExtendError::CrossesItself(face),
@@ -217,7 +222,7 @@ fn failed(face: FaceId, error: OffsetError) -> ExtendError {
 }
 
 /// Two parameters in ascending order.
-fn ordered(a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn ordered(a: f64, b: f64) -> (f64, f64) {
     (
         smaller_exact(a, b, "two ends of a range, the smaller of which is its start"),
         larger_exact(a, b, "two ends of a range, the larger of which is its end"),
@@ -226,10 +231,32 @@ fn ordered(a: f64, b: f64) -> (f64, f64) {
 
 /// The curve in space of a curve in the parameter plane of `surface`: on a plane its image, otherwise the curve on
 /// the surface. With the parameter of the curve in the parameter plane.
-fn lifted(surface: &Surface, pcurve: &PCurve) -> Curve {
+pub(crate) fn lifted(surface: &Surface, pcurve: &PCurve) -> Curve {
     match surface {
         Surface::Plane(plane) => pcurve.on(plane),
         _ => Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone()))),
+    }
+}
+
+/// The curve of an edge along the curve `pcurve` of the parameter plane of `surface` over [lo, hi]: a line of the
+/// parameter plane becomes the parameter line or the line it is ([`Side::between`]), every other curve keeps its
+/// parameter and lies on the surface ([`lifted`]). With the range of the edge on its curve, whether that curve runs
+/// from the point at `lo` to the point at `hi` ([`Direction::Along`]) or back, and the curve of the edge in the
+/// parameter plane in the parameter of its curve.
+///
+/// # Cost
+/// O(1) for a line; a clone of the curve otherwise.
+pub(crate) fn edge_curve(
+    surface: &Surface,
+    pcurve: PCurve,
+    (lo, hi): (f64, f64),
+) -> (Curve, f64, f64, Direction, PCurve) {
+    match &pcurve {
+        PCurve::Line2(_) => {
+            let side = Side::between(surface, pcurve.eval(lo), pcurve.eval(hi));
+            (side.curve, side.t0, side.t1, side.direction, side.pcurve)
+        }
+        _ => (lifted(surface, &pcurve), lo, hi, Direction::Along, pcurve),
     }
 }
 
@@ -351,8 +378,9 @@ fn tracked<const N: usize>(
 
 /// Where the lane `other`, which joins the chosen lane at its end `end` and is not chosen, lies at the distance from
 /// the chosen lane on its own curve: the place of the chosen lane it lies opposite, its parameter there and the
-/// point. On a curve with a period the place is found modulo it; the other lane grows beyond its end by less than a
-/// turn (see the module), so its parameter is taken in the period that begins at its end and leads beyond it.
+/// point. On a curve with a period the place is found modulo it: a point of a closed curve lies on the edge of the other
+/// lane or on the rest of the turn that the edge leaves free, which is where it grows beyond its end (see the module),
+/// so its parameter is that of the edge, or the one beyond its end by less than that rest.
 ///
 /// # Errors
 /// [`ExtendError::EdgeEnds`] where the curve of the other lane ends before it lies at the distance;
@@ -389,7 +417,12 @@ fn meets_neighbour(
             let s = match curve.period() {
                 Some(period) => {
                     let beyond = other.beyond(other_end);
-                    at + beyond * representative_from(beyond * (s - at), 0.0, period)
+                    let past = representative_from(beyond * (s - at), 0.0, period);
+                    let free = period - beyond * (at - other.at(1 - other_end));
+                    match compare_parameters(past, free) {
+                        Comparison::Less => at + beyond * past,
+                        Comparison::Within | Comparison::Greater => at - beyond * (period - past),
+                    }
                 }
                 None => s,
             };
@@ -448,7 +481,7 @@ struct Grown {
 /// Invariant: `along` holds, per edge that grows, its curve extended across every end asked for so far; `to` holds
 /// per edge and end (0 at t0, 1 at t1) the parameter reached on it. Established by [`grown`].
 #[derive(Default)]
-struct Growths {
+pub(crate) struct Growths {
     along: BTreeMap<EdgeId, Rc<Grown>>,
     to: BTreeMap<(EdgeId, usize), f64>,
 }
@@ -604,8 +637,8 @@ fn foot_of(chosen: &Chosen<'_>, end: usize, grown_to: impl Fn(f64) -> Vec3) -> R
     }
 }
 
-/// What becomes of the vertex between two lanes of a loop that follow each other.
-enum Corner {
+/// What becomes of the vertex between two lanes of a loop that follow each other ([`moved_end`]).
+pub(crate) enum Corner {
     /// Nothing changes there.
     Kept,
     /// The vertex moves to `point`: the lane before ends at `exit` of its curve, the lane after begins at `entry` of
@@ -617,8 +650,8 @@ enum Corner {
 }
 
 /// The new edge between a vertex that stays and the moved end of a chosen lane.
-enum Lateral {
-    /// The geodesic the end of the chosen lane takes: its curve in the parameter plane over [0, distance] from the
+pub(crate) enum Lateral {
+    /// The geodesic the end of the chosen lane takes: its curve in the parameter plane over [0, |distance|] from the
     /// vertex, and its deviation.
     Path(PCurve, f64),
     /// The edge between two faces that ends at the vertex, grown to the parameter `to` of the curve it grows along
@@ -814,7 +847,8 @@ fn planned(world: &World, edges: &[EdgeId], distance: f64) -> Result<Plan, Exten
     Ok(plan)
 }
 
-/// The corners of a loop: `corners[i]` is what becomes of the vertex between lane i and the lane after it.
+/// The corners of a loop of a sheet: `corners[i]` is what becomes of the vertex between lane i and the lane after it
+/// ([`moved_end`]). A lane that is not chosen grows along itself where its edge lies between two faces of the sheet.
 fn corners(
     runs: &[Run<'_>],
     picked: &[Option<Chosen<'_>>],
@@ -822,36 +856,73 @@ fn corners(
     growths: &mut Growths,
 ) -> Result<Vec<Corner>, ExtendError> {
     let n = runs.len();
-    let mut corners = Vec::with_capacity(n);
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let (before, after) = (&runs[i], &runs[j]);
-        if before.lane.end_vertex().is_none() {
-            // A ring edge: its offset closes on itself.
-            corners.push(Corner::Kept);
-            continue;
-        }
-        corners.push(match (&picked[i], &picked[j]) {
-            (None, None) => Corner::Kept,
-            (Some(a), Some(b)) => mitre(a, b, distance)?,
-            (Some(a), None) => side(a, 1, after, 0, distance, growths)?,
-            (None, Some(b)) => side(b, 0, before, 1, distance, growths)?,
-        });
+    let between_faces = |edge: EdgeRef<'_>| edge.lanes().count() != 1;
+    (0..n)
+        .map(|i| {
+            let j = (i + 1) % n;
+            moved_end(
+                [&runs[i], &runs[j]],
+                [picked[i].as_ref(), picked[j].as_ref()],
+                distance,
+                &between_faces,
+                growths,
+            )
+        })
+        .collect()
+}
+
+/// What becomes of the vertex between the lanes `runs` of a loop, the one before it and the one after it, where the
+/// chosen lanes among them (`picked`, with their points at a distance) move across their face by the signed
+/// `distance` (to the outside where positive, into the face where negative): the table of new vertices of the module.
+///
+/// | What joins a chosen lane at the vertex | The corner |
+/// |---|---|
+/// | nothing: the lane is a ring | [`Corner::Kept`]: its offset closes |
+/// | a lane that is not chosen either | [`Corner::Kept`] |
+/// | a chosen lane, at an angle | [`Corner::Moved`] to the point at the distance from both: a mitre |
+/// | a chosen lane that continues it smoothly | [`Corner::Moved`] to the end of the geodesic that leaves the vertex perpendicularly, after the distance |
+/// | a lane that is not chosen and continues it smoothly | [`Corner::Joined`] by that geodesic ([`Lateral::Path`]): the vertex stays |
+/// | a lane that is not chosen, at an angle, whose edge grows along itself (`grows`) | [`Corner::Joined`] along its curve grown by the distance ([`Lateral::Along`]) |
+/// | any other lane that is not chosen, at an angle | [`Corner::Moved`] to the point of its curve at the distance from the chosen lane, on the edge or beyond its vertex |
+///
+/// # Errors
+/// [`ExtendError::SidesDoNotMeet`] where a point at the distance does not exist; [`ExtendError::EdgeEnds`] where the
+/// curve of a lane that is not chosen ends before it lies at the distance; the failures of a point at the distance
+/// from a chosen lane ([`failed`]).
+///
+/// # Cost
+/// Nothing for a corner that is kept; otherwise one point problem of a few geodesics per step of Newton, or a
+/// geodesic of the distance, or the growth of an edge ([`grown`]).
+pub(crate) fn moved_end(
+    [before, after]: [&Run<'_>; 2],
+    picked: [Option<&Chosen<'_>>; 2],
+    distance: f64,
+    grows: &dyn Fn(EdgeRef<'_>) -> bool,
+    growths: &mut Growths,
+) -> Result<Corner, ExtendError> {
+    if before.lane.end_vertex().is_none() {
+        // A ring edge: its offset closes on itself.
+        return Ok(Corner::Kept);
     }
-    Ok(corners)
+    match picked {
+        [None, None] => Ok(Corner::Kept),
+        [Some(a), Some(b)] => mitre(a, b, distance),
+        [Some(a), None] => side(a, 1, after, 0, distance, grows, growths),
+        [None, Some(b)] => side(b, 0, before, 1, distance, grows, growths),
+    }
 }
 
 /// Whether two lanes that follow each other continue each other smoothly at their vertex, so that offsets of both by
-/// `distance` end at the same point: the tangents there differ by less than moves a point at the distance by the
-/// linear resolution. An end without a tangent is not smooth.
+/// the signed `distance` end at the same point: the tangents there differ by less than moves a point at the distance
+/// by the linear resolution. An end without a tangent is not smooth.
 fn smooth(before: &Run<'_>, after: &Run<'_>, distance: f64) -> bool {
     match (before.tangent(1), after.tangent(0)) {
-        (Some(a), Some(b)) => a.is_same_direction_within(b, distance, LINEAR_RESOLUTION),
+        (Some(a), Some(b)) => a.is_same_direction_within(b, distance.abs(), LINEAR_RESOLUTION),
         _ => false,
     }
 }
 
-/// The corner between two chosen lanes: the point at the distance from both.
+/// The corner between two chosen lanes: the point at the signed distance from both.
 fn mitre(before: &Chosen<'_>, after: &Chosen<'_>, distance: f64) -> Result<Corner, ExtendError> {
     if smooth(&before.run, &after.run, distance) {
         let (_, point, _) = before.placed(before.run.exit, before.signed)?;
@@ -866,31 +937,40 @@ fn mitre(before: &Chosen<'_>, after: &Chosen<'_>, distance: f64) -> Result<Corne
 }
 
 /// The corner between a chosen lane, at its end `end`, and the lane `other` that is not chosen and joins it there with
-/// its end `other_end`.
+/// its end `other_end`, for the signed `distance`; `grows` tells whether the edge of `other` grows along itself.
 fn side(
     chosen: &Chosen<'_>,
     end: usize,
     other: &Run<'_>,
     other_end: usize,
     distance: f64,
+    grows: &dyn Fn(EdgeRef<'_>) -> bool,
     growths: &mut Growths,
 ) -> Result<Corner, ExtendError> {
     let run = &chosen.run;
     let (before, after) = if end == 1 { (run, other) } else { (other, run) };
     let at = run.at(end);
     if smooth(before, after, distance) {
-        // The end of the chosen lane takes its own path: the geodesic perpendicular to it.
+        // The end of the chosen lane takes its own path: the geodesic perpendicular to it, out of the face for a
+        // positive distance and into it for a negative one.
         let uv = run.lane.pcurve().eval(at);
-        let outward = -run
+        let inward = run
             .lane
             .inward(at)
             .normalized()
             .expect("a regular lane has a direction into its face");
+        let into_face = compare_exact(
+            distance,
+            0.0,
+            "a signed distance as given, not zero: its sign names the side",
+        ) == Ordering::Less;
+        let direction = if into_face { inward } else { -inward };
+        let length = distance.abs();
         let (path, deviation) = run
             .surface()
-            .geodesic_curve(uv, outward, distance)
+            .geodesic_curve(uv, direction, length)
             .map_err(|error| failed(chosen.face(), error))?;
-        let reached = path.eval(distance);
+        let reached = path.eval(length);
         return Ok(Corner::Joined {
             at: Foot {
                 t: at,
@@ -901,8 +981,7 @@ fn side(
         });
     }
     let edge = other.lane.edge();
-    let boundary = edge.lanes().count() == 1;
-    if boundary {
+    if !grows(edge) {
         let (place, parameter, point) = meets_neighbour(chosen, end, other, other_end)?;
         let (exit, entry) = if end == 1 {
             (place, parameter)
@@ -1179,15 +1258,7 @@ fn new_lane(
         .curve(from, to, closed)
         .map_err(|error| failed(chosen.face(), error))?;
     let tol = floored_tolerance(larger_tolerance(edge.tolerance(), deviation));
-    // A line of the parameter plane becomes the parameter line or the line it is; every other curve keeps its
-    // parameter.
-    let (curve, t0, t1, along, pcurve) = match &moved {
-        PCurve::Line2(_) => {
-            let side = Side::between(surface, moved.eval(lo), moved.eval(hi));
-            (side.curve, side.t0, side.t1, side.direction, side.pcurve)
-        }
-        _ => (lifted(surface, &moved), lo, hi, Direction::Along, moved),
-    };
+    let (curve, t0, t1, along, pcurve) = edge_curve(surface, moved, (lo, hi));
     // `along`: whether the new curve runs from the lower parameter of the old one to the higher.
     let direction = match (run.lane.direction(), along) {
         (Direction::Along, Direction::Along) | (Direction::Against, Direction::Against) => Direction::Along,
@@ -1291,13 +1362,7 @@ fn lateral_lanes(
         Lateral::Path(path, deviation) => {
             let kept = plan.vertex(PlannedVertex::Kept(vertex));
             let moved = plan.vertex(PlannedVertex::At(point, None));
-            let (curve, t0, t1, along, pcurve) = match path {
-                PCurve::Line2(_) => {
-                    let side = Side::between(surface, path.eval(0.0), path.eval(distance));
-                    (side.curve, side.t0, side.t1, side.direction, side.pcurve)
-                }
-                _ => (lifted(surface, path), 0.0, distance, Direction::Along, path.clone()),
-            };
+            let (curve, t0, t1, along, pcurve) = edge_curve(surface, path.clone(), (0.0, distance));
             let ends = match along {
                 Direction::Along => [Some(kept), Some(moved)],
                 Direction::Against => [Some(moved), Some(kept)],

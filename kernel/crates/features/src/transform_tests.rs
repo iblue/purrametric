@@ -299,7 +299,7 @@ fn the_references_are_the_bodies_then_those_of_the_motion_and_a_reflection_turns
     assert_eq!(feature.references(), vec![&body, &top]);
     feature.set_reference(1, body.clone());
     assert_eq!(feature.references(), vec![&body, &body]);
-    feature.reflect();
+    feature.reflect(block.part.state_after(0).expect("the block regenerates"));
     let Feature::Transform(reflected) = &feature else {
         panic!("a transform");
     };

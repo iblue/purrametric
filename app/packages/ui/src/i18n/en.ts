@@ -287,6 +287,8 @@ export const en = {
   'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
   'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
   'tip.moveFace': 'Move faces of a solid along their normals by a distance; the faces around them follow.',
+  'tip.lip':
+    'Raise a band of rim faces along a chain of their edges (a lip) or sink it (a groove), so that two halves of a housing mate.',
   'tip.draft':
     'Tilt faces of a solid to a draft angle against a pull direction, about where they cross a neutral plane.',
   'tip.planarSurface':
@@ -672,6 +674,8 @@ export const en = {
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.contoursHint': 'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies.',
+  'extrude.contoursHint':
+    'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies and construction curves.',
   'sweep.path': 'Path',
   'sweep.pathHint':
     'Pick lines, arcs, ellipses and splines of sketches or a construction curve (a helix, a projected curve) that form a chain.',
@@ -1053,6 +1057,18 @@ export const en = {
   'draft.angle': 'Draft angle',
   'draft.reversePull': 'Reverse pull direction',
   'draft.propagate': 'Along tangent',
+  'lip.section': 'Lip/Groove',
+  'lip.edges': 'Edges of the chain',
+  'lip.edgesHint': 'Pick edges of the rim the band runs along, usually its inner edges.',
+  'lip.rim': 'Rim faces',
+  'lip.rimHint': 'Pick the faces of solids the band lies on.',
+  'lip.kind': 'Kind',
+  'lip.kind.lip': 'Lip (raised)',
+  'lip.kind.groove': 'Groove (sunk)',
+  'lip.width': 'Width',
+  'lip.height': 'Height',
+  'lip.depth': 'Depth',
+  'lip.propagate': 'Along tangent edges',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -1242,6 +1258,7 @@ export const en = {
   'parameter.tolerance': 'Tolerance',
   'parameter.moveOffset': 'Offset of a move',
   'parameter.moveWeight': 'Weight of a move',
+  'parameter.width': 'Width',
   'parameter.moveRadius': 'Falloff of an entry',
   'pattern.skipSection': 'Instances to skip',
   'pattern.skip': 'Skipped',
@@ -1516,6 +1533,7 @@ export const en = {
   'token.SplitBody': 'Split body',
   'token.SplitFace': 'Split face',
   'token.Draft': 'Draft',
+  'token.Lip': 'Lip/Groove',
   'token.OffsetFace': 'Offset face',
   'token.MoveFace': 'Move face',
   'token.DeleteFace': 'Delete face',
@@ -1624,9 +1642,11 @@ export const en = {
     'The profile holds curves of a sketch and edges of bodies. Choose one of the two.',
   'error.Parameter.ProfileBranches': 'More than two edges of the profile meet at one point: {objects}.',
   'error.Parameter.ProfileInNoPlane':
-    'The curves of the profile lie in no plane. Choose curves or edges that lie in one plane.',
+    'The curves of the profile lie in no plane. Choose curves or edges that lie in one plane, or for an extrusion a direction.',
   'error.Parameter.ProfileAlongPath':
-    'The straight profile runs along the path. Choose a profile that crosses the path.',
+    'The straight profile runs along the path or the direction. Choose a profile that crosses it.',
+  'error.Parameter.ProfileWithoutSide':
+    'The curves of the profile enclose no area, so they do not tell the side to extrude to. Choose a direction.',
   'error.Parameter.ProfileInSpace':
     'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':
@@ -1754,6 +1774,8 @@ export const en = {
   'error.Parameter.NothingSplit':
     'No curve of {o0} splits a face: each lies on an edge of the faces, beyond them, or ends inside them. Draw curves that close or run from edge to edge.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
+  'error.Parameter.NoEdges': 'Choose the edges the band runs along.',
+  'error.Parameter.NoRimFaces': 'Choose the rim faces the band lies on.',
   'error.Parameter.NoRoomForWalls':
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',
   'error.Parameter.EveryFaceOpen': 'Every face of {o0} is open: no face is left to become a wall.',
@@ -1881,6 +1903,9 @@ export const en = {
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
+  'error.Operation.Sweep.CrossesItself':
+    'The surface would run through itself where {o0} and {o1} meet, or lie above each other along the direction ' +
+    'closer than the depth. Make the depth smaller, pick another direction, or use curves that do not cross.',
   'error.Operation.Sweep.UnsupportedPath':
     'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses and splines ' +
     'without weights whose tangent turns by less than a right angle, and of helices about the direction of their axis.',
@@ -2123,6 +2148,12 @@ export const en = {
   'error.Operation.Extend.SidesDoNotMeet':
     'The edges at the ends of the extended edge do not close its new boundary ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} would run through itself: the distance is too large.',
+  'error.Operation.Band.EdgeNotOnFaces': '{o0} is no edge of exactly one of the rim faces.',
+  'error.Operation.Band.TooWide': 'The band along {o0} is too wide for its rim faces.',
+  'error.Operation.Band.LeavesSurface':
+    'The band would reach {o0}, beyond which the rim lies on another surface: a band stays on the surface of its rim.',
+  'error.Operation.Band.EndNotFound': 'The curve of {o0} cannot be continued as far as the band reaches.',
+  'error.Operation.Band.OffsetFailed': 'The edge of the band along {o0} could not be computed to its accuracy.',
   'error.Operation.Patch.DoesNotClose': 'The faces around {o0} do not close the hole it leaves.',
   'error.Operation.Patch.OpenWound': '{o0} lies at the boundary of its surface body: the hole would stay open there.',
   'error.Operation.Patch.NotCovered': 'The hole that {o0} leaves with the faces beside it cannot be patched yet.',

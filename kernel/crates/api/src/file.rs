@@ -38,8 +38,8 @@ use pm_features::{
     EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
     FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature,
-    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LipFeature,
+    LipKind, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
@@ -832,6 +832,21 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flip: bool,
     },
+    Lip {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow; not written where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        kind: LipKindFile,
+        rim: Vec<ReferenceFile>,
+        edges: Vec<ReferenceFile>,
+        /// In mm.
+        width: f64,
+        /// In mm.
+        height: f64,
+        propagate: bool,
+    },
     Draft {
         name: NameIndex,
         suppressed: bool,
@@ -1258,6 +1273,14 @@ enum ThickenSideFile {
 enum HollowSideFile {
     Inside,
     Outside,
+}
+
+/// Whether the band of a lip feature rises or sinks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum LipKindFile {
+    Lip,
+    Groove,
 }
 
 /// What a boolean feature does with which bodies.
@@ -1927,6 +1950,7 @@ enum ParameterFile {
     Tolerance,
     MoveOffset(usize, CoordinateFile),
     MoveWeight(usize),
+    Width,
     MoveRadius(usize),
 }
 
@@ -2056,6 +2080,7 @@ impl ParameterFile {
             FeatureParameter::Engagement => ParameterFile::Engagement,
             FeatureParameter::Pitch => ParameterFile::Pitch,
             FeatureParameter::Height => ParameterFile::Height,
+            FeatureParameter::Width => ParameterFile::Width,
             FeatureParameter::Revolutions => ParameterFile::Revolutions,
             FeatureParameter::Taper => ParameterFile::Taper,
             FeatureParameter::StartAngle => ParameterFile::StartAngle,
@@ -2115,6 +2140,7 @@ impl ParameterFile {
             ParameterFile::Engagement => FeatureParameter::Engagement,
             ParameterFile::Pitch => FeatureParameter::Pitch,
             ParameterFile::Height => FeatureParameter::Height,
+            ParameterFile::Width => FeatureParameter::Width,
             ParameterFile::Revolutions => FeatureParameter::Revolutions,
             ParameterFile::Taper => FeatureParameter::Taper,
             ParameterFile::StartAngle => FeatureParameter::StartAngle,
@@ -4014,6 +4040,20 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
             flip: f.flip(),
+        },
+        Feature::Lip(f) => FeatureFile::Lip {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            kind: match f.kind() {
+                LipKind::Lip => LipKindFile::Lip,
+                LipKind::Groove => LipKindFile::Groove,
+            },
+            rim: f.rim().iter().map(|r| reference(r, table)).collect(),
+            edges: f.edges().iter().map(|r| reference(r, table)).collect(),
+            width: f.width(),
+            height: f.height(),
+            propagate: f.propagate(),
         },
         Feature::Draft(f) => FeatureFile::Draft {
             name: table.name(f.header().name()),
@@ -6236,6 +6276,32 @@ impl<'f> NameReader<'f> {
                 let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
                 Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip))
             }
+            FeatureFile::Lip {
+                name,
+                kind,
+                rim,
+                edges,
+                width,
+                height,
+                propagate,
+                ..
+            } => {
+                let rim = rim.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let kind = match kind {
+                    LipKindFile::Lip => LipKind::Lip,
+                    LipKindFile::Groove => LipKind::Groove,
+                };
+                Feature::Lip(LipFeature::new(
+                    self.at(*name)?,
+                    kind,
+                    rim,
+                    edges,
+                    *width,
+                    *height,
+                    *propagate,
+                ))
+            }
             FeatureFile::Draft {
                 name,
                 neutral,
@@ -6450,6 +6516,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::MoveFace {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Lip {
             suppressed, drivers, ..
         }
         | FeatureFile::Draft {

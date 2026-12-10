@@ -64,8 +64,8 @@ fn skin_of(world: &mut World, body: BodyId, distance: f64) -> BodyId {
     let skins = world
         .offset_faces(&faces, distance, |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
-            SkinCell::Face(source) => Name::created(name(Token::Extrude, 9), Token::Face, vec![source.clone()]),
-            SkinCell::Step(source) => Name::created(
+            SkinCell::Face(_, source) => Name::created(name(Token::Extrude, 9), Token::Face, vec![source.clone()]),
+            SkinCell::Step(_, source) => Name::created(
                 name(Token::Extrude, 9),
                 Token::Side,
                 source.into_iter().cloned().collect(),
@@ -603,8 +603,8 @@ fn solid_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f6
             |face| FaceImage::offset(distance(face)),
             |cell| match cell {
                 SkinCell::Body => name(Token::Body, 9),
-                SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
-                SkinCell::Step(source) => Name::created(
+                SkinCell::Face(_, source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+                SkinCell::Step(_, source) => Name::created(
                     name(Token::Hollow, 9),
                     Token::Side,
                     source.into_iter().cloned().collect(),
@@ -636,8 +636,8 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
             |face| FaceImage::offset(distance(face)),
             |cell| match cell {
                 SkinCell::Body => name(Token::Body, 9),
-                SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
-                SkinCell::Step(source) => Name::created(
+                SkinCell::Face(_, source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+                SkinCell::Step(_, source) => Name::created(
                     name(Token::Hollow, 9),
                     Token::Side,
                     source.into_iter().cloned().collect(),

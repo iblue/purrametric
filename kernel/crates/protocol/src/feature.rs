@@ -35,9 +35,12 @@ pub enum FeatureSpec {
         /// Where the origin lies on them.
         origin: SurfaceOrigin,
     },
-    /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives.
+    /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives;
+    /// for a surface also curves without a plane of a sketch, extruded from the plane they lie in or read over the
+    /// plane across the direction.
     Extrude {
-        /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+        /// The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
+        /// instead edges of bodies and construction curves, not mixed with those of a sketch.
         profile: Vec<NameId>,
         /// How far.
         extent: ExtrudeExtent,
@@ -415,6 +418,25 @@ pub enum FeatureSpec {
         /// Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
         flip: bool,
     },
+    /// A band of rim faces of solids along a chain of their edges raised (a lip) or sunk (a groove): the band at the
+    /// width from the chain is split off the rim faces and moved along its normal by the height, every other face
+    /// stays; the walls beside it grow or are cut back to meet it, and a step face stands where it joins a face
+    /// smoothly. Every face keeps its name, every solid its name.
+    Lip {
+        /// Whether the band rises or sinks.
+        kind: LipKind,
+        /// The faces the band lies on, of solids; at least one when the feature regenerates.
+        rim: Vec<NameId>,
+        /// The edges of the chain, each an edge of exactly one rim face; at least one when the feature regenerates.
+        edges: Vec<NameId>,
+        /// The width of the band across the rim from the chain, in mm; above 0.
+        width: f64,
+        /// The height of the lip or the depth of the groove, in mm; above 0.
+        height: f64,
+        /// Whether each edge continues along the boundary of its rim through every vertex where the next edge
+        /// continues it smoothly.
+        propagate: bool,
+    },
     /// Faces of solids tilted to a draft angle against a pull direction, about the curve in which they cross a
     /// neutral plane, so that the part narrows along the pull; the faces around them grow or are cut back to meet
     /// them. Every face keeps its name, every solid its name.
@@ -543,6 +565,17 @@ pub enum HollowSide {
     Inside,
     /// Outside the solid, which grows by the thickness.
     Outside,
+}
+
+/// Whether the band of a lip feature rises or sinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LipKind {
+    /// Out of the material by the height: a lip.
+    Lip,
+    /// Into the material by the height: a groove.
+    Groove,
 }
 
 /// On which side of a surface body a thicken feature adds its thickness.
@@ -2646,7 +2679,7 @@ pub enum FeatureParameter {
     Engagement,
     /// The rise of a helix per revolution.
     Pitch,
-    /// The rise of a helix from its start to its end.
+    /// The rise of a helix from its start to its end; the height of a lip or the depth of a groove.
     Height,
     /// The number of revolutions of a helix, not necessarily whole.
     Revolutions,
@@ -2718,6 +2751,8 @@ pub enum FeatureParameter {
         /// The index of the move.
         entry: u32,
     },
+    /// The width of the band of a lip or a groove, across its rim from the chain.
+    Width,
     /// The falloff of an entry of a Freeform, in control points.
     MoveRadius {
         /// The index of the entry.

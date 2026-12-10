@@ -642,14 +642,14 @@ impl Curve {
     /// # Returns
     /// The image and (scale, shift): scale the length of the image of the unit direction of a line and 1 for every
     /// other curve, shift the angle of the major axis of the image of a conic (whose parameter counts from it), 0 for
-    /// every other curve. None for a curve on a surface, whose image has no exact form, and for a NURBS curve whose
-    /// image is not provably regular ([`crate::NurbsError::Singular`]): the map takes its tangent to zero or almost to
-    /// zero where the tangent lies along `direction`, and the image folds there, as the image of a planar curve whose
-    /// plane contains `direction` does.
+    /// every other curve. None for a curve on a surface, whose image has no exact form; for a conic whose plane holds
+    /// `direction` (the images of its axes parallel), whose image is a segment run over back and forth and no conic;
+    /// and for a NURBS curve whose image is not provably regular ([`crate::NurbsError::Singular`]): the map takes its
+    /// tangent to zero or almost to zero where the tangent lies along `direction`, and the image folds there, as the
+    /// image of a planar curve whose plane contains `direction` does.
     ///
     /// # Preconditions
-    /// `direction` is a unit vector that leaves the plane (direction · m ≠ 0) and the plane of a conic, and is not
-    /// parallel to a line.
+    /// `direction` is a unit vector that leaves the plane (direction · m ≠ 0) and is not parallel to a line.
     ///
     /// # Cost
     /// O(1) for a line and a conic, O(control points) and one allocation for a NURBS curve.
@@ -683,6 +683,14 @@ impl Curve {
         );
         let point = |p: Vec3| p + direction * plane.distance_along(p, direction);
         let vector = |v: Vec3| v - direction * (v.dot(m) / across);
+        // The image of the conic about the centre `frame.origin()` with the semi-axes a along x and b along y: the
+        // ellipse of the images of the two, which are conjugate semi-diameters where they are not parallel.
+        let conic = |frame: &Frame, a: f64, b: f64| {
+            let (p, r) = (vector(frame.x() * a), vector(frame.y() * b));
+            p.cross(r).normalized()?;
+            let (image, shift) = Ellipse::from_conjugate_diameters(point(frame.origin()), p, r);
+            Some((Curve::Ellipse(image), 1.0, shift))
+        };
         match self {
             Curve::Line(line) => {
                 let along = vector(line.direction());
@@ -692,25 +700,8 @@ impl Curve {
                     .expect("the direction is not parallel to the line, by the precondition");
                 Some((Curve::Line(Line::new(point(line.origin()), unit)), scale, 0.0))
             }
-            Curve::Circle(circle) => {
-                let (frame, r) = (circle.frame(), circle.radius());
-                let (image, shift) = Ellipse::from_conjugate_diameters(
-                    point(frame.origin()),
-                    vector(frame.x() * r),
-                    vector(frame.y() * r),
-                );
-                Some((Curve::Ellipse(image), 1.0, shift))
-            }
-            Curve::Ellipse(ellipse) => {
-                let frame = ellipse.frame();
-                let (a, b) = (ellipse.major(), ellipse.minor());
-                let (image, shift) = Ellipse::from_conjugate_diameters(
-                    point(frame.origin()),
-                    vector(frame.x() * a),
-                    vector(frame.y() * b),
-                );
-                Some((Curve::Ellipse(image), 1.0, shift))
-            }
+            Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
+            Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
             Curve::Nurbs(nurbs) => Some((Curve::Nurbs(Arc::new(nurbs.projected(point, vector)?)), 1.0, 0.0)),
             Curve::Surface(_) => None,
         }

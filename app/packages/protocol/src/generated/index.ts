@@ -156,6 +156,7 @@ export * from './LaidRegionView';
 export * from './LibrarySource';
 export * from './LinearDirection';
 export * from './LinkView';
+export * from './LipKind';
 export * from './LoftConnectionSpec';
 export * from './LoftConnectorView';
 export * from './LoftConnectorsView';

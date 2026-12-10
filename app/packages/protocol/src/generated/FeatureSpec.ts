@@ -24,6 +24,7 @@ import type { HollowSide } from "./HollowSide";
 import type { InstanceIndex } from "./InstanceIndex";
 import type { KnitResult } from "./KnitResult";
 import type { LinearDirection } from "./LinearDirection";
+import type { LipKind } from "./LipKind";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
 import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
@@ -69,7 +70,8 @@ faces: Array<NameId>,
  */
 origin: SurfaceOrigin, } | { "type": "extrude", 
 /**
- * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+ * The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
+ * instead edges of bodies and construction curves, not mixed with those of a sketch.
  */
 profile: Array<NameId>, 
 /**
@@ -574,7 +576,32 @@ distance: number,
 /**
  * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
  */
-flip: boolean, } | { "type": "draft", 
+flip: boolean, } | { "type": "lip", 
+/**
+ * Whether the band rises or sinks.
+ */
+kind: LipKind, 
+/**
+ * The faces the band lies on, of solids; at least one when the feature regenerates.
+ */
+rim: Array<NameId>, 
+/**
+ * The edges of the chain, each an edge of exactly one rim face; at least one when the feature regenerates.
+ */
+edges: Array<NameId>, 
+/**
+ * The width of the band across the rim from the chain, in mm; above 0.
+ */
+width: number, 
+/**
+ * The height of the lip or the depth of the groove, in mm; above 0.
+ */
+height: number, 
+/**
+ * Whether each edge continues along the boundary of its rim through every vertex where the next edge
+ * continues it smoothly.
+ */
+propagate: boolean, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).

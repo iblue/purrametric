@@ -1,0 +1,88 @@
+{
+  "test": "lip/a-tray-with-a-lip-as-wide-as-its-rim",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 12287.999999999973,
+      "area": 12688.0,
+      "centroid": [
+        30.0,
+        20.0,
+        7.5507812499999964
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        60.0,
+        40.0,
+        21.5
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
+        "Lip 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 384,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 780,
+        "FaceIntersections": 4,
+        "LeafCopies": 8,
+        "NewtonSolves": 96,
+        "NewtonSteps": 80,
+        "Projections": 96,
+        "SurfaceEvaluations": 1226,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "Lip 1",
+      "counters": {
+        "CurveEvaluations": 1244,
+        "LeafCopies": 51,
+        "NewtonSolves": 76,
+        "NewtonSteps": 68,
+        "Projections": 252,
+        "SurfaceEvaluations": 3544,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

@@ -82,11 +82,21 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
  * an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle above 0 and below a half
  * turn (the full angle of a cone, e.g. of a countersink or a drill point, or the angle between two lines of a sketch),
  * `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc), `share` a share from 0 to the
- * whole, 1 on the wire (where a construction point lies along its curve). Whether a value of the range is valid for the
- * model is the kernel's decision.
+ * whole, 1 on the wire (where a construction point lies along its curve), `fraction` a share strictly between 0 and the
+ * whole (the rho of a conic), `shareBelowWhole` a share from 0 up to below the whole (where a control place of a fillet
+ * lies along its edge: 0 is a place inside a ring edge, the start of its range, and the vertex of an edge that has one,
+ * which the kernel refuses there). Whether a value of the range is valid for the model is the kernel's decision.
  */
 export type ValueRange =
-  'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn' | 'share' | 'fraction';
+  | 'positive'
+  | 'nonNegative'
+  | 'any'
+  | 'acute'
+  | 'belowHalfTurn'
+  | 'belowFullTurn'
+  | 'share'
+  | 'fraction'
+  | 'shareBelowWhole';
 
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
@@ -192,6 +202,8 @@ export function withinRange(range: ValueRange, value: number): boolean {
       return value >= 0 && value <= 1;
     case 'fraction':
       return value > 0 && value < 1;
+    case 'shareBelowWhole':
+      return value >= 0 && value < 1;
   }
 }
 

@@ -236,9 +236,12 @@ pub enum Token {
     /// Feature: material grown from a chain of a sketch in its plane up to the bodies, as a slab of a thickness about
     /// the plane, added to the bodies.
     Rib = 107,
+    /// Feature: a band of rim Faces along a chain of their Edges raised (a lip) or sunk (a groove); one token for both
+    /// kinds, so that a feature keeps its name when its kind is edited.
+    Lip = 108,
     /// Feature: Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved, the
     /// held Edges kept with their continuity (also Rebuild Face, without moves).
-    Freeform = 108,
+    Freeform = 109,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
@@ -354,6 +357,7 @@ impl Token {
         Token::ProjectCurve,
         Token::EditCurve,
         Token::Rib,
+        Token::Lip,
         Token::Freeform,
     ];
 
@@ -487,6 +491,7 @@ impl Token {
             Token::ProjectCurve => "ProjectCurve",
             Token::EditCurve => "EditCurve",
             Token::Rib => "Rib",
+            Token::Lip => "Lip",
             Token::Freeform => "Freeform",
         }
     }
@@ -563,7 +568,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 108] = [
+    const STORED: [(Token, u16); 109] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -671,7 +676,8 @@ mod tests {
         (Token::ProjectCurve, 105),
         (Token::EditCurve, 106),
         (Token::Rib, 107),
-        (Token::Freeform, 108),
+        (Token::Lip, 108),
+        (Token::Freeform, 109),
     ];
 
     #[test]

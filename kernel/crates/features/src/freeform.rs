@@ -7,7 +7,9 @@
 //! space, it moves the same control points whatever happens to the Face upstream; in another space it is expressed in
 //! the current one (exactly where that contains it, by least squares otherwise, with a warning).
 //!
-//! **Cost:** the operation dominates: per Face the base fit and the gaps and continuity of its held Edges.
+//! **Cost:** the operation dominates: per Face the base fit and the gaps and continuity of its held Edges. The report
+//! the feature puts into its state adds the first derivatives of the base net at every control point, and the state
+//! holds it (two nets and three directions per control point) as long as the part holds the state.
 
 use std::cmp::Ordering;
 
@@ -107,7 +109,7 @@ pub struct FreeformFeature {
 /// frame of its base net at every control point.
 ///
 /// Invariant: one entry of `frames` per Face of `report`, one frame per control point of its net. Established by
-/// [`FreeformFeature::report`].
+/// [`FreeformFeature::regenerate`], which puts it into the state it makes ([`crate::State::freeform`]).
 #[derive(Clone, Debug)]
 pub struct FreeformFeatureReport {
     /// What the operation did.
@@ -319,6 +321,10 @@ impl FreeformFeature {
     /// 4. **Warning** for a condition on an Edge of no chosen Face ([`FeatureWarning::ConditionUnused`]), an entry
     ///    expressed by least squares ([`FeatureWarning::EditsReplaced`]) and an entry all of whose control points the
     ///    held Edges bind ([`FeatureWarning::EditsBound`]).
+    /// 5. **Reporting** into the state it makes ([`crate::State::freeform`], [`FreeformFeatureReport`]): per Face the
+    ///    base net, the bound control points, the new net, the conditions of its Edges, what each entry moved and the
+    ///    frames of the base net at its control points; per entry its index among those in use and the axes of its
+    ///    frame where they are the same at every control point.
     ///
     /// # Errors
     /// The parameter errors above; [`FeatureError::Reference`] for a reference that does not resolve;
@@ -328,19 +334,6 @@ impl FreeformFeature {
     /// # Cost
     /// See the module.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        self.rebuilt(ctx).map(|_| ())
-    }
-
-    /// What the feature reports in the input of `ctx`, as [`FreeformFeature::regenerate`] builds it: per Face the base
-    /// net, the bound control points, the new net, the conditions of its Edges, what each entry moved and the frames
-    /// of the base net.
-    ///
-    /// # Errors
-    /// Those of [`FreeformFeature::regenerate`].
-    ///
-    /// # Cost
-    /// That of [`FreeformFeature::regenerate`] and an evaluation of the first derivatives per control point.
-    pub fn report(&self, ctx: &mut Regeneration<'_>) -> Result<FreeformFeatureReport, FeatureError> {
         let (report, resolved) = self.rebuilt(ctx)?;
         let frames = report
             .faces
@@ -357,12 +350,13 @@ impl FreeformFeature {
                 EditFrame::Surface => None,
             };
         }
-        Ok(FreeformFeatureReport {
+        ctx.state_mut().set_freeform(FreeformFeatureReport {
             report,
             frames,
             entries,
             axes,
-        })
+        });
+        Ok(())
     }
 
     /// The checks, the resolution and the operation of [`FreeformFeature::regenerate`].

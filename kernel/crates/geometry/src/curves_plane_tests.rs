@@ -1,0 +1,230 @@
+use std::f64::consts::{FRAC_PI_2, TAU};
+use std::sync::Arc;
+
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, TENTH, Vec2, Vec3, sin_cos};
+
+use super::*;
+use crate::{Circle, Cylinder, Frame, KnotVector, Line2, NurbsCurve, PCurve, Surface, SurfaceCurve};
+
+/// The plane through `origin` with the normal `normal`.
+fn plane(origin: Vec3, normal: Vec3) -> Plane {
+    Plane::new(Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"))
+}
+
+/// A part of `curve` over [t0, t1] with the linear resolution as its tolerance.
+fn part(curve: &Curve, t0: f64, t1: f64) -> CurvePart<'_> {
+    CurvePart {
+        curve,
+        t0,
+        t1,
+        tol: LINEAR_RESOLUTION,
+    }
+}
+
+/// The line from `a` to `b`, over [0, |b − a|].
+fn segment(a: Vec3, b: Vec3) -> (Curve, f64) {
+    let length = a.dist(b);
+    let direction = (b - a) * (1.0 / length);
+    (Curve::Line(crate::Line::new(a, direction)), length)
+}
+
+/// The quartic Bézier curve from (0, 0, 0) to (4, 0, 0) that bulges along y and rises along z by h · p(t) with
+/// p(t) = t (3t − 1)(3t − 2)(t − 1), whose Bernstein coefficients are 0, −½, ⅚, −½, 0: it passes z = 0 at t = 0, ⅓, ⅔
+/// and 1, the points the plane through curves is laid through, and leaves it between them.
+fn waving(h: f64) -> Curve {
+    let knots = Arc::new(KnotVector::new(4, [[0.0; 5], [1.0; 5]].concat(), false).expect("knots"));
+    let z = [0.0, -0.5, 5.0 / 6.0, -0.5, 0.0];
+    let y = [0.0, 1.0, 1.5, 1.0, 0.0];
+    let points = (0..5).map(|k| Vec3::new(k as f64, y[k], h * z[k])).collect();
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(knots, points, Vec::new()).expect("a regular quartic"),
+    ))
+}
+
+/// The largest |p(t)| of [`waving`] over [0, 1], sampled at a hundred thousand points: accurate to its square, far
+/// below a tenth of the tolerance it is compared to.
+fn largest_wave() -> f64 {
+    let samples = 100_000;
+    (0..=samples)
+        .map(|k| {
+            let t = k as f64 / samples as f64;
+            (t * (3.0 * t - 1.0) * (3.0 * t - 2.0) * (t - 1.0)).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn curves_at_a_corner_lie_in_the_plane_through_their_samples() {
+    let (a, la) = segment(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    let (b, lb) = segment(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0));
+    let CurvesPlane::In(found) = Plane::of_curves(&[part(&a, 0.0, la), part(&b, 0.0, lb)], &[]) else {
+        panic!("two lines at a corner lie in a plane");
+    };
+    assert!(found.frame().z().cross(Vec3::Z).length() < 1e-12);
+    assert!(found.frame().origin().dist(Vec3::ZERO) < 1e-12);
+}
+
+#[test]
+fn curves_on_one_line_or_at_one_point_are_straight() {
+    let (a, la) = segment(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    let (b, lb) = segment(Vec3::new(2.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+    let CurvesPlane::Straight {
+        point,
+        line: Some(line),
+    } = Plane::of_curves(&[part(&a, 0.0, la), part(&b, 0.0, lb)], &[])
+    else {
+        panic!("two lines on one line are straight");
+    };
+    assert_eq!(point, Vec3::ZERO);
+    assert!(line.direction().cross(Vec3::X).length() < 1e-12);
+    // A part shorter than its tolerance lies at one point.
+    let tiny = part(&a, 0.0, LINEAR_RESOLUTION / TENTH);
+    assert!(matches!(
+        Plane::of_curves(&[tiny], &[]),
+        CurvesPlane::Straight { line: None, .. }
+    ));
+}
+
+#[test]
+fn a_known_plane_that_holds_the_curves_keeps_its_normal_and_one_that_does_not_is_passed_over() {
+    let (a, la) = segment(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    let (b, lb) = segment(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0));
+    let parts = [part(&a, 0.0, la), part(&b, 0.0, lb)];
+    let below = plane(Vec3::ZERO, -Vec3::Z);
+    let away = plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+    assert_eq!(Plane::of_curves(&parts, &[away, below]), CurvesPlane::Known(1));
+    // Without a plane that holds them, the plane through the samples decides, as without known planes.
+    assert_eq!(Plane::of_curves(&parts, &[away]), Plane::of_curves(&parts, &[]));
+}
+
+#[test]
+fn a_curve_that_leaves_the_plane_at_a_sample_is_off() {
+    let (a, la) = segment(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    let (b, lb) = segment(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0));
+    // A line that rises by a hundredth towards the inside of the corner: its samples lie near the line through the
+    // farthest points, so the plane through the samples stays z = 0.
+    let (c, lc) = segment(Vec3::new(2.0, 3.0, 0.0), Vec3::new(1.5, 2.0, 0.01));
+    let parts = [part(&a, 0.0, la), part(&b, 0.0, lb), part(&c, 0.0, lc)];
+    assert_eq!(Plane::of_curves(&parts, &[]), CurvesPlane::Off(2));
+}
+
+#[test]
+fn a_nurbs_piece_whose_samples_lie_in_the_plane_and_whose_middle_does_not_is_off() {
+    // The samples of both parts lie in z = 0; the quartic leaves it between them by about a ten-thousandth.
+    let curve = waving(1e-3);
+    let (closing, length) = segment(Vec3::new(4.0, 0.0, 0.0), Vec3::ZERO);
+    let parts = [part(&curve, 0.0, 1.0), part(&closing, 0.0, length)];
+    let ground = plane(Vec3::ZERO, Vec3::Z);
+    assert_eq!(Plane::of_curves(&parts, &[]), CurvesPlane::Off(0));
+    assert_eq!(Plane::of_curves(&parts, &[ground]), CurvesPlane::Off(0));
+    // The same curve with its rise a hundredth of the tolerance lies in z = 0.
+    let flat = waving(LINEAR_RESOLUTION / TENTH / TENTH / largest_wave());
+    let parts = [part(&flat, 0.0, 1.0), part(&closing, 0.0, length)];
+    assert_eq!(Plane::of_curves(&parts, &[ground]), CurvesPlane::Known(0));
+    assert!(matches!(Plane::of_curves(&parts, &[]), CurvesPlane::In(_)));
+}
+
+#[test]
+fn a_circle_and_an_arc_lie_in_their_plane_and_a_tilted_circle_in_no_other() {
+    let frame = Frame::new(
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(1.0, -1.0, 0.0),
+    )
+    .expect("a frame");
+    let circle = Curve::Circle(Circle::new(frame, 4.0));
+    let CurvesPlane::In(found) = Plane::of_curves(&[part(&circle, 0.0, TAU)], &[]) else {
+        panic!("a circle lies in a plane");
+    };
+    assert!(found.frame().z().cross(frame.z()).length() < 1e-12);
+    let CurvesPlane::In(arc) = Plane::of_curves(&[part(&circle, 0.0, FRAC_PI_2)], &[]) else {
+        panic!("an arc lies in a plane");
+    };
+    assert!(arc.frame().z().cross(frame.z()).length() < 1e-12);
+    // Against the plane tilted by a degree about its x axis the circle rises by 4 sin 1° at the far side.
+    let (sine, cosine) = sin_cos(1f64.to_radians());
+    let tilted =
+        Plane::new(Frame::new(frame.origin(), frame.z() * cosine + frame.y() * sine, frame.x()).expect("a frame"));
+    let turn = (0.0, TAU);
+    assert_eq!(
+        circle.height_against(&tilted, turn, LINEAR_RESOLUTION),
+        Comparison::Greater
+    );
+    assert_eq!(
+        circle.height_against(&Plane::new(frame), turn, LINEAR_RESOLUTION),
+        Comparison::Less
+    );
+}
+
+#[test]
+fn a_part_at_its_tolerance_from_the_plane_is_undecided() {
+    // A line from z = 0 to z = tol lies at its tolerance from z = 0 at its end, an exact height.
+    let tol = LINEAR_RESOLUTION;
+    let (rising, length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol));
+    let ground = plane(Vec3::ZERO, Vec3::Z);
+    assert_eq!(rising.height_against(&ground, (0.0, length), tol), Comparison::Within);
+    // Beyond a tenth of the tolerance on either side the height decides.
+    let (low, low_length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol * 0.8));
+    let (high, high_length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol * 1.2));
+    assert_eq!(low.height_against(&ground, (0.0, low_length), tol), Comparison::Less);
+    assert_eq!(
+        high.height_against(&ground, (0.0, high_length), tol),
+        Comparison::Greater
+    );
+    // A quartic whose samples lie in z = 0 and which rises to the tolerance between them leaves the plane through the
+    // samples undecided; a further part off the plane decides that the curves lie in none.
+    let bulging = waving(tol / largest_wave());
+    let (closing, closing_length) = segment(Vec3::new(4.0, 0.0, 0.0), Vec3::ZERO);
+    let parts = [part(&closing, 0.0, closing_length), part(&bulging, 0.0, 1.0)];
+    assert_eq!(Plane::of_curves(&parts, &[]), CurvesPlane::AtTolerance(1));
+    // A short line that rises from the middle of the closing line: its samples lie nearer to that line than those of the
+    // quartic, so the plane through the samples stays z = 0.
+    let (away, away_length) = segment(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.1, 0.05));
+    let parts = [
+        part(&bulging, 0.0, 1.0),
+        part(&closing, 0.0, closing_length),
+        part(&away, 0.0, away_length),
+    ];
+    assert_eq!(Plane::of_curves(&parts, &[]), CurvesPlane::Off(2));
+}
+
+#[test]
+fn a_curve_on_a_surface_is_bounded_by_its_boxes() {
+    // The circle v = 2 on a cylinder of radius 3 about z lies in the plane z = 2 and in no plane z = 2 + 2·tol.
+    let cylinder = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        3.0,
+    ));
+    let rim = PCurve::Line2(Line2::new(Vec2::new(0.0, 2.0), Vec2::X));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder.clone(), rim)));
+    let at = |z: f64| plane(Vec3::new(0.0, 0.0, z), Vec3::Z);
+    let half = (0.0, TAU / 2.0);
+    assert_eq!(
+        curve.height_against(&at(2.0), half, LINEAR_RESOLUTION),
+        Comparison::Less
+    );
+    assert_eq!(
+        curve.height_against(&at(2.0 + 2.0 * LINEAR_RESOLUTION), half, LINEAR_RESOLUTION),
+        Comparison::Greater
+    );
+    // The analytic circle there gives the same answers.
+    let circle = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("a frame"),
+        3.0,
+    ));
+    assert_eq!(
+        circle.height_against(&at(2.0), half, LINEAR_RESOLUTION),
+        Comparison::Less
+    );
+    assert_eq!(
+        circle.height_against(&at(2.0 + 2.0 * LINEAR_RESOLUTION), half, LINEAR_RESOLUTION),
+        Comparison::Greater
+    );
+    // A helix on the cylinder lies in no plane: a point of it lies beyond the tolerance at once.
+    let helix = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.5)));
+    let helix = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, helix)));
+    assert_eq!(
+        helix.height_against(&at(0.0), half, LINEAR_RESOLUTION),
+        Comparison::Greater
+    );
+}

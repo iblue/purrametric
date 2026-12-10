@@ -18,8 +18,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError,
+    PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -83,16 +83,22 @@ pub enum ParameterError {
     ProfileFromDifferentSketches(Vec<Name>),
     /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
     ProfileInSpace(Name),
-    /// Sweep: the profile holds both curves of a sketch and edges of bodies.
+    /// Sweep and Extrude of a surface: the profile holds both curves of a sketch and curves of the model (edges of
+    /// bodies, construction curves).
     ProfileOfSketchAndEdges,
-    /// Sweep: more than two edges of the profile meet at one vertex, so they form no chain: the edges that meet there,
-    /// by the names of their references.
+    /// Sweep and Extrude of a surface: more than two edges of the profile meet at one vertex, so they form no chain:
+    /// the edges that meet there, by the names of their references.
     ProfileBranches(Vec<Name>),
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie on one line that runs along the path, so no plane
-    /// across the path holds them.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie on one line that runs
+    /// along the path or the chosen direction, so no plane across it holds them.
     ProfileAlongPath,
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie in no plane within their tolerance.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie in no plane within their
+    /// tolerance, and no direction is chosen for the Extrude, over whose plane across it they would be read; or one
+    /// lies at its tolerance from their plane, where whether it lies in it is not decided.
     ProfileInNoPlane,
+    /// Extrude of a surface without a chosen direction: the contours of curves without a plane of a sketch enclose no
+    /// area (a line, a symmetric S), so nothing tells the side the extrusion goes to.
+    ProfileWithoutSide,
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {
@@ -343,8 +349,12 @@ pub enum ParameterError {
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
+    /// Lip: no edge of a chain is chosen.
+    NoEdges,
+    /// Lip: no rim face is chosen, so no band has faces to lie on.
+    NoRimFaces,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
-    /// Hollow, Move Face: a face or a body chosen is of a sheet, and they change solids only.
+    /// Hollow, Move Face, Lip: a face, an edge or a body chosen is of a sheet, and they change solids only.
     NotSolid {
         /// The body.
         body: Name,
@@ -487,7 +497,8 @@ pub enum ParameterError {
         feature: Name,
     },
     /// Pattern, mirror: a seed feature has nothing that moves with a copy (no sketch and no object of an earlier seed
-    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane).
+    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane, point or
+    /// curve).
     NotPatternable {
         /// The feature.
         feature: Name,
@@ -833,6 +844,8 @@ pub enum OperationKind {
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,
+    /// Splitting faces along the curve at a distance from a chain of their edges: the band of a lip.
+    SplitBand,
     /// The image of a body under a similarity.
     Transform,
     /// The curves of a Surface Sketch imprinted into its Faces.
@@ -879,6 +892,8 @@ pub enum OperationError {
     Rebuild(RebuildError),
     /// Thickening a sheet.
     Thicken(ThickenError),
+    /// Splitting faces along the curve at a distance from a chain of their edges.
+    Band(BandError),
     /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance
     /// grows beyond the bound.
     Image(ImageError),

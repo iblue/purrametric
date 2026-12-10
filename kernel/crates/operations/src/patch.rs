@@ -198,8 +198,10 @@ fn build(world: &mut World, patch: &BodyPatch) -> (BodyId, BTreeMap<FaceId, Face
             let body_name = world.body(patch.body).name().clone();
             let made = skin::built(world, plan, kind, |cell| match cell {
                 SkinCell::Body => body_name.clone(),
-                SkinCell::Face(source) => source.clone(),
-                SkinCell::Step(_) => panic!("a skin at distance 0 has no steps: every face moves by the same distance"),
+                SkinCell::Face(_, source) => source.clone(),
+                SkinCell::Step(..) => {
+                    panic!("a skin at distance 0 has no steps: every face moves by the same distance")
+                }
             });
             let names: Vec<(EdgeId, Option<Name>)> = made
                 .edges

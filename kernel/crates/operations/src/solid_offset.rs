@@ -30,7 +30,7 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendSide, BodyId, BodyKind, EdgeId, FaceId, LoopSpec, VertexId, World};
+use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LoopSpec, VertexId, World};
 
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
@@ -172,11 +172,46 @@ fn kind_of(world: &World, feet: &[(FaceId, usize)]) -> Option<FeatureKind> {
     kind
 }
 
-/// A piece of a decomposed solid: a temporary body, and per face of it the face of the solid it comes from, with
-/// whether its normal points the other way.
+/// A piece of a decomposed solid: a temporary body, per face of it the face of the solid it comes from, with whether
+/// its normal points the other way, and per edge of it the edge of the solid it is a copy of.
+///
+/// Invariant: every face of the body is a key of `sources`, and every edge of it a key of `edges`: a piece removes
+/// faces of a copy of the solid and rebuilds faces on the edges they had, and makes no edge. Established by the
+/// functions that take pieces.
 struct Piece {
     body: BodyId,
     sources: BTreeMap<FaceId, (FaceId, bool)>,
+    edges: BTreeMap<EdgeId, EdgeId>,
+}
+
+impl Piece {
+    /// The cell of the skin of the solid the piece was taken from that the cell `cell` of the skin of the piece stands
+    /// for: a face and a step edge of the piece as the face and the edge of the solid they come from, so that a caller
+    /// of the offset of the solid names the cells of every piece by its own objects.
+    fn source_of<'a>(&self, cell: SkinCell<'a>) -> SkinCell<'a> {
+        match cell {
+            SkinCell::Body => SkinCell::Body,
+            SkinCell::Face(face, name) => SkinCell::Face(
+                self.sources
+                    .get(&face)
+                    .expect("every face of a piece comes from a face of its solid")
+                    .0,
+                name,
+            ),
+            SkinCell::Step(edge, name) => SkinCell::Step(
+                *self
+                    .edges
+                    .get(&edge)
+                    .expect("every edge of a piece is a copy of an edge of its solid"),
+                name,
+            ),
+        }
+    }
+}
+
+/// The copies of the edges of a copy of a body, each to the edge it copies.
+fn copied_edges(copy: &BodyCopy) -> BTreeMap<EdgeId, EdgeId> {
+    copy.edges.iter().map(|&(old, new)| (new, old)).collect()
 }
 
 /// B₀: a copy of `body` without the faces of `features`, every face with a foot closed over it ([`close_feet`]).
@@ -201,6 +236,7 @@ fn without_features(world: &mut World, body: BodyId, features: &[Feature]) -> Pi
     Piece {
         body: copy.body,
         sources,
+        edges: copied_edges(&copy),
     }
 }
 
@@ -377,6 +413,7 @@ fn feature_solid(world: &mut World, body: BodyId, feature: &Feature) -> Piece {
     Piece {
         body: copy.body,
         sources,
+        edges: copied_edges(&copy),
     }
 }
 
@@ -416,6 +453,7 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Piece, Vec<Piece>) {
         Piece {
             body: copy.body,
             sources,
+            edges: copied_edges(&copy),
         }
     };
     let outer_piece = piece(world, &outer, false);
@@ -446,8 +484,48 @@ pub(crate) fn offset_solid(
     regularized(world, body, &images, &name)
 }
 
-/// The regularized image of `body`, each face under its image in `images`: its skin, or its pieces taken and combined
-/// (see the module). A piece every face of which keeps its place is its own result ([`unchanged`]).
+/// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
+/// have them: a groove that ends flush with a wall, a face moved into the plane of its neighbour. An edge of the skin
+/// counts unless it is the image of an edge of the solid whose two faces already lay side by side on one surface (the
+/// solid keeps them apart on purpose, as across the edge of a Split Line) or both keep their surfaces (the identity as
+/// their image), and so lie side by side on one surface exactly where they did before; it is returned where its two
+/// faces in the skin share their surface ([`merge::merges_faces`]). Only these edges go to the merge, which joins
+/// edges only at their vertices: an edge the solid keeps split at a vertex (at a control place of the course of a
+/// round) stays split beside a face that moves.
+///
+/// # Cost
+/// O(edges of the skin · log); per edge at a face that moves one question whether its faces in the solid share their
+/// surface, and one whether they do in the skin ([`crate::OperationsWorld::merges_faces`]).
+fn brought_together(world: &World, skin: &skin::Skin, images: &BTreeMap<FaceId, FaceImage>) -> Vec<EdgeId> {
+    let two_faces = |edge: EdgeRef<'_>| {
+        let mut faces = edge.faces().map(|f| f.id());
+        match (faces.next(), faces.next()) {
+            (Some(a), Some(b)) if a != b => Some((a, b)),
+            // A seam or an edge of one face: nothing to merge across.
+            _ => None,
+        }
+    };
+    let kept: BTreeSet<EdgeId> = skin
+        .edges
+        .iter()
+        .filter(|&&(old, _)| match two_faces(world.edge(old)) {
+            Some((a, b)) => (images[&a].is_identity() && images[&b].is_identity()) || merge::merges_faces(world, a, b),
+            None => true,
+        })
+        .map(|&(_, new)| new)
+        .collect();
+    world
+        .body(skin.body)
+        .edges()
+        .filter(|e| !kept.contains(&e.id()))
+        .filter(|&e| two_faces(e).is_some_and(|(a, b)| merge::merges_faces(world, a, b)))
+        .map(|e| e.id())
+        .collect()
+}
+
+/// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
+/// side on one surface merged ([`brought_together`]), or its pieces taken and combined (see the module). A piece every
+/// face of which keeps its place is its own result ([`unchanged`]).
 fn regularized(
     world: &mut World,
     body: BodyId,
@@ -458,7 +536,11 @@ fn regularized(
         return Ok(vec![unchanged(world, body, name)]);
     }
     let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
-        Ok(skin) => return Ok(vec![skin.body]),
+        Ok(skin) => {
+            let edges = brought_together(world, &skin, images);
+            merge::merge_faces_along(world, &edges);
+            return Ok(vec![skin.body]);
+        }
         Err(error @ (SkinError::LoopsPass(_) | SkinError::Crosses(..))) => error,
         Err(error) => return Err(SolidOffsetError::Skin(error)),
     };
@@ -475,7 +557,7 @@ fn regularized(
     };
     if world.body(body).shells().count() > 1 {
         let (outer, cavities) = shell_pieces(world, body);
-        let offset = regularized(world, outer.body, &moved(&outer), name);
+        let offset = regularized(world, outer.body, &moved(&outer), &|cell| name(outer.source_of(cell)));
         world.remove_body(outer.body);
         let mut result = match offset {
             Ok(result) => result,
@@ -487,7 +569,7 @@ fn regularized(
             }
         };
         for (k, cavity) in cavities.iter().enumerate() {
-            let offset = regularized(world, cavity.body, &moved(cavity), name);
+            let offset = regularized(world, cavity.body, &moved(cavity), &|cell| name(cavity.source_of(cell)));
             world.remove_body(cavity.body);
             let parts = match offset {
                 Ok(parts) => parts,
@@ -510,7 +592,7 @@ fn regularized(
         return Err(SolidOffsetError::Skin(failure));
     }
     let base = without_features(world, body, &features);
-    let offset = regularized(world, base.body, &moved(&base), name);
+    let offset = regularized(world, base.body, &moved(&base), &|cell| name(base.source_of(cell)));
     world.remove_body(base.body);
     let mut result = offset?;
     // Protrusions first: the offsets of B₀ and of a protrusion meet only at the cap they share.
@@ -518,7 +600,7 @@ fn regularized(
     order.extend(features.iter().filter(|f| f.kind == FeatureKind::Depression));
     for feature in order {
         let piece = feature_solid(world, body, feature);
-        let offset = regularized(world, piece.body, &moved(&piece), name);
+        let offset = regularized(world, piece.body, &moved(&piece), &|cell| name(piece.source_of(cell)));
         world.remove_body(piece.body);
         let parts = match offset {
             Ok(parts) => parts,
@@ -548,8 +630,8 @@ fn regularized(
 fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Name) -> BodyId {
     let copy = world.copy_body_mapped(body);
     world.body_mut(copy.body).set_name(name(SkinCell::Body));
-    for &(_, new) in &copy.faces {
-        let renamed = name(SkinCell::Face(world.face(new).name()));
+    for &(old, new) in &copy.faces {
+        let renamed = name(SkinCell::Face(old, world.face(new).name()));
         world.face_mut(new).set_name(renamed);
     }
     let edges: Vec<EdgeId> = world.body(copy.body).edges().map(|e| e.id()).collect();

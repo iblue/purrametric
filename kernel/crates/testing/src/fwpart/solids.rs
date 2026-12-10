@@ -17,10 +17,10 @@ use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     ControlPlace, DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject,
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature,
-    ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall, ToolOperation,
-    TransformFeature,
+    HollowFeature, HollowSide, LinearDirection, LipFeature, LipKind, LoftFeature, LoftPoints, MirrorFeature, Motion,
+    MoveFaceFeature, ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall,
+    ToolOperation, TransformFeature,
 };
 use pm_features::{FeatureParameter, OfTwo};
 use pm_geometry::Surface;
@@ -39,6 +39,10 @@ use crate::translator::TranslationError;
 
 /// A wall of an old thin feature and the curves it thickens ([`Builder::walls`]).
 type OldWall = (ThinWall, Vec<Reference>);
+
+/// The blind length of the trial extrusion whose first length tells the kernel's direction of an extrude of curves
+/// ([`Builder::extrude_curves`]): any positive length gives the same line.
+const TRIAL_LENGTH: f64 = 1.0;
 
 /// The chain of `contours` that the block `located` names by the point `at` of it, in the coordinates of the sketch:
 /// the chain nearest to `at`, with the foot of `at` on its nearest segment ([`SketchContour::normals_towards`],
@@ -163,13 +167,36 @@ fn spanning<T>(points: &[(Vec3, T)], normal: Vec3) -> Option<[usize; 3]> {
     }
 }
 
-/// Whether the kernel's direction `kernel` runs against the old `old`; both are unit normals of the same plane.
+/// Whether the kernel's direction `kernel` runs against the old `old`; both are unit vectors along one line, e.g. two
+/// normals of one plane or the kernel's direction along an old picked one.
 pub(super) fn against(kernel: Vec3, old: Vec3) -> bool {
     compare_exact(
         kernel.dot(old),
         0.0,
-        "two unit normals of one plane, parallel by the check of the sketch: their product is 1 or -1",
+        "two unit vectors along one line, e.g. normals of one plane: their product is near 1 or -1",
     ) == Ordering::Less
+}
+
+/// The start of an old extrude: its `from` an offset along `axis`, the old direction of the profile without the old
+/// `flip` (reversed with the offset's own `flip`), measured along the kernel's `direction`; otherwise the profile.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] for an offset by an expression and a start at anything but an offset or the
+/// plane of the sketch.
+fn extrude_start(f: &OldFeature<'_>, axis: Vec3, direction: Vec3) -> Result<ExtrudeStart, TranslationError> {
+    let Some(from) = f.get("from") else {
+        return Ok(ExtrudeStart::Sketch);
+    };
+    match from.get("kind").and_then(Value::as_str) {
+        Some("offset") => {
+            let offset = number(from.get("offset"), 0.0).map_err(|()| unsupported("an expression"))?;
+            let reversed = from.get("flip").and_then(Value::as_bool) == Some(true);
+            let along = axis * if reversed { -offset } else { offset };
+            Ok(ExtrudeStart::Offset(along.dot(direction)))
+        }
+        Some("sketchPlane") | None => Ok(ExtrudeStart::Sketch),
+        other => Err(unsupported(format!("an extrude from {other:?}"))),
+    }
 }
 
 /// The distance and the side (true: against the normal) of the offset `along` as the old file gives it, along the
@@ -627,8 +654,13 @@ impl Builder {
     }
 
     /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude, a thin one as an
-    /// Extrude of walls ([`Builder::walls`]).
+    /// Extrude of walls ([`Builder::walls`]); a `surfaceExtrude` of `curves` without a sketch as an Extrude of those
+    /// curves ([`Builder::extrude_curves`]).
     pub(super) fn extrude(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
+        let of_curves = f.get("curves").is_some_and(|c| !c.is_null()) && f.text("sketch").is_none();
+        if surface && of_curves {
+            return self.extrude_curves(f);
+        }
         for key in ["direction", "curves", "face"] {
             if f.get(key).is_some() {
                 return Err(unsupported(format!("an extrude with {key}")));
@@ -640,6 +672,189 @@ impl Builder {
         let old_direction = sketch.old.z() * sign;
         let kernel_flip = against(sketch.kernel.z(), old_direction);
         let kernel_direction = sketch.kernel.z() * if kernel_flip { -1.0 } else { 1.0 };
+        let (extent, drivers) = self.extrude_extent(f)?;
+        let start = extrude_start(f, sketch.old.z(), kernel_direction)?;
+        let first_draft = draft(f.json())?;
+        let second_draft = match (&extent, f.get("dir2")) {
+            (ExtrudeExtent::TwoSides { .. }, Some(second)) if second.is_object() => draft(second)?,
+            _ => None,
+        };
+        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
+            let mut feature = Feature::Extrude(
+                ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
+                    .with_start(start)
+                    .with_drafts(first_draft, second_draft),
+            );
+            feature.set_drivers(drivers.clone());
+            feature
+        };
+        if surface {
+            let curves = self.curves(&sketch, None)?;
+            return self.swept(f, Token::Extrude, surface, curves, &make);
+        }
+        if let Some(walls) = self.walls(f, &sketch, None)? {
+            return self.thin(f, Token::Extrude, walls, &make);
+        }
+        let regions = self.regions(&sketch)?;
+        self.swept(f, Token::Extrude, surface, regions, &make)
+    }
+
+    /// An old `surfaceExtrude` of `curves` without a sketch as a surface Extrude of those curves, each as
+    /// [`Builder::curve`] takes it: the Edge, the entity of a sketch, the construction curve the old curve feature
+    /// became; the kernel joins Edges at their Vertices and every construction curve is a contour of its own. The old
+    /// `direction` is the Extrude's chosen direction ([`Builder::old_direction`]). `flip` is set so that the kernel's
+    /// direction, the line of the first length of the Extrude regenerated at a trial length with `flip` false
+    /// ([`Feature::parameter_locations`]), runs along the old one: the picked direction with its sign, reversed with
+    /// the old `flip`, where the file tells the sign, otherwise `located.direction`, the unit vector the first side of
+    /// the old extrusion went along. Where the trial finds no direction the Extrude is inserted with `flip` false and
+    /// fails as the kernel fails it. An offset of the start is measured along the kernel's direction.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for curves of a sketch mixed with curves of the model, a draft, a start at a
+    /// face, a direction the kernel cannot name, and an end at an object with a picked direction: the old feature
+    /// trimmed the sheet at the plane across the direction where the kernel ends it at the plane parallel to the
+    /// profile, the same plane only for a direction across the profile. [`TranslationError::Query`] for a curve that
+    /// does not resolve and for no old direction (neither a `direction` that tells its sign nor `located.direction`).
+    fn extrude_curves(&mut self, f: &OldFeature<'_>) -> Step {
+        let curves = f
+            .get("curves")
+            .and_then(Value::as_array)
+            .ok_or_else(|| TranslationError::Syntax("the curves of an extrude".into()))?;
+        let of_sketch = curves
+            .iter()
+            .filter(|c| c.get("kind").and_then(Value::as_str) == Some("sketchCurve"))
+            .count();
+        if of_sketch != 0 && of_sketch != curves.len() {
+            return Err(unsupported(
+                "an extrude of curves of a sketch beside edges or curve features",
+            ));
+        }
+        if draft(f.json())?.is_some() {
+            return Err(unsupported("a draft of an extrude of curves"));
+        }
+        let profile = curves.iter().map(|c| self.curve(f, c)).collect::<Result<Vec<_>, _>>()?;
+        let (direction, picked) = match f.get("direction").filter(|d| !d.is_null()) {
+            None => (None, None),
+            Some(value) => {
+                let (choice, vector) = self.old_direction(f, value)?;
+                (Some(choice), vector)
+            }
+        };
+        let (extent, drivers) = self.extrude_extent(f)?;
+        let at_object = |end: &EndCondition| matches!(end, EndCondition::UpTo { .. });
+        let ends_at_object = match &extent {
+            ExtrudeExtent::OneSide(end) => at_object(end),
+            ExtrudeExtent::TwoSides { first, second } => at_object(first) || at_object(second),
+            ExtrudeExtent::Symmetric(_) => false,
+        };
+        if direction.is_some() && ends_at_object {
+            return Err(unsupported(
+                "an end at an object of an extrude of curves along a picked direction",
+            ));
+        }
+        // The old direction of the profile without the old `flip`, and with it.
+        let sign = if f.flag("flip") { -1.0 } else { 1.0 };
+        let axis = match picked {
+            Some(vector) => vector,
+            None => {
+                let located = f
+                    .located()
+                    .and_then(|l| l.get("direction"))
+                    .and_then(vec3)
+                    .ok_or_else(|| {
+                        TranslationError::Query("an extrude of curves without its located direction".into())
+                    })?;
+                located * sign
+            }
+        };
+        let old = axis * sign;
+        let name = self.part.new_feature_name(Token::Extrude);
+        let build = |flip: bool, extent: ExtrudeExtent, start: ExtrudeStart| {
+            ExtrudeFeature::new(name.clone(), profile.clone(), extent, flip, ProfileResult::Surface)
+                .with_start(start)
+                .with_direction(direction.clone())
+        };
+        let trial = Feature::Extrude(build(
+            false,
+            ExtrudeExtent::OneSide(EndCondition::Blind(TRIAL_LENGTH)),
+            ExtrudeStart::Sketch,
+        ));
+        let kernel = trial
+            .parameter_locations(self.state())
+            .ok()
+            .and_then(|locations| locations.first().map(|l| l.geometry.point(1.0) - l.geometry.point(0.0)))
+            .and_then(Vec3::normalized);
+        let old_direction = old.normalized().unwrap_or(old);
+        let (kernel_flip, kernel_direction) = match kernel {
+            Some(kernel) if against(kernel, old_direction) => (true, -kernel),
+            Some(kernel) => (false, kernel),
+            None => (false, old_direction),
+        };
+        let start = extrude_start(f, axis, kernel_direction)?;
+        let mut feature = Feature::Extrude(build(kernel_flip, extent, start));
+        feature.set_drivers(drivers);
+        Ok(self.add_surface(f, feature))
+    }
+
+    /// The chosen direction of an old `direction` and the vector it was picked as, where the file tells its sign: a
+    /// world axis `{"kind": "axis", "axis"}` as the base axis, its sign positive; a line of a sketch
+    /// `{"kind": "sketchLine", "sketch", "entity"}` as the entity, from its first point to its second; an Edge
+    /// `{"kind": "edge", ...}` as the Edge, whose old sign follows the old curve, which the file does not record.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a standard plane, a plane or axis feature and a Face, which the
+    /// translation does not name as a direction yet; [`TranslationError::Query`] for a line or an Edge that does not
+    /// resolve.
+    fn old_direction(&self, f: &OldFeature<'_>, value: &Value) -> Result<(AxisChoice, Option<Vec3>), TranslationError> {
+        match value.get("kind").and_then(Value::as_str) {
+            Some("axis") => {
+                let choice = self.axis(Some(value))?;
+                let vector = match value.get("axis").and_then(Value::as_str) {
+                    Some("x") => Vec3::X,
+                    Some("y") => Vec3::Y,
+                    _ => Vec3::Z,
+                };
+                Ok((choice, Some(vector)))
+            }
+            Some("sketchLine") => {
+                let sketch = value.get("sketch").and_then(Value::as_str).unwrap_or_default();
+                let entity = value.get("entity").and_then(Value::as_str).unwrap_or_default();
+                let old = self.old_sketch(Some(sketch))?;
+                let name = old
+                    .entities
+                    .get(entity)
+                    .cloned()
+                    .ok_or_else(|| TranslationError::Query(format!("no line {entity} of {sketch}")))?;
+                let line = reference(self.state(), name)?;
+                let Some(Located::SketchEntity(at, id)) = self.state().locate(line.name()) else {
+                    return Err(TranslationError::Query(format!("the line {entity} of {sketch}")));
+                };
+                let sketch = &self.state().sketch_at(at).sketch;
+                let vector = match &sketch.entity(id).geometry {
+                    EntityGeometry::Line(l) => {
+                        let (a, b) = (sketch.point(l.start).position, sketch.point(l.end).position);
+                        sketch.frame().to_world().apply_vector(b - a)
+                    }
+                    _ => return Err(unsupported(format!("a direction along {entity}, which is no line"))),
+                };
+                Ok((AxisChoice::On(line), Some(vector)))
+            }
+            Some("edge") => Ok((AxisChoice::On(self.edge(f, &super::document::old_edge(value)?)?), None)),
+            other => Err(unsupported(format!(
+                "an extrude along a direction of the kind {other:?}"
+            ))),
+        }
+    }
+
+    /// The extent of an old extrude and the drivers of its lengths: `mid` symmetric, `throughBoth` through all both
+    /// ways, `dir2` two sides, otherwise one side, each end as [`end_condition`] maps it.
+    ///
+    /// # Errors
+    /// Those of [`end_condition`] and of a driven depth.
+    fn extrude_extent(
+        &mut self,
+        f: &OldFeature<'_>,
+    ) -> Result<(ExtrudeExtent, Vec<(FeatureParameter, Expression)>), TranslationError> {
         let (extent, drivers) = match f.text("end").unwrap_or("blind") {
             "mid" => {
                 let depth = f.driven_number("depth", 0.0, NumberKind::Length, self.part.variable_values())?;
@@ -670,43 +885,7 @@ impl Builder {
                 }
             },
         };
-        let drivers: Vec<(FeatureParameter, Expression)> = drivers.into_iter().flatten().collect();
-        let start = match f.get("from") {
-            None => ExtrudeStart::Sketch,
-            Some(from) => match from.get("kind").and_then(Value::as_str) {
-                Some("offset") => {
-                    let offset = number(from.get("offset"), 0.0).map_err(|()| unsupported("an expression"))?;
-                    let reversed = from.get("flip").and_then(Value::as_bool) == Some(true);
-                    let along = sketch.old.z() * if reversed { -offset } else { offset };
-                    ExtrudeStart::Offset(along.dot(kernel_direction))
-                }
-                Some("sketchPlane") | None => ExtrudeStart::Sketch,
-                other => return Err(unsupported(format!("an extrude from {other:?}"))),
-            },
-        };
-        let first_draft = draft(f.json())?;
-        let second_draft = match (&extent, f.get("dir2")) {
-            (ExtrudeExtent::TwoSides { .. }, Some(second)) if second.is_object() => draft(second)?,
-            _ => None,
-        };
-        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
-            let mut feature = Feature::Extrude(
-                ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
-                    .with_start(start)
-                    .with_drafts(first_draft, second_draft),
-            );
-            feature.set_drivers(drivers.clone());
-            feature
-        };
-        if surface {
-            let curves = self.curves(&sketch, None)?;
-            return self.swept(f, Token::Extrude, surface, curves, &make);
-        }
-        if let Some(walls) = self.walls(f, &sketch, None)? {
-            return self.thin(f, Token::Extrude, walls, &make);
-        }
-        let regions = self.regions(&sketch)?;
-        self.swept(f, Token::Extrude, surface, regions, &make)
+        Ok((extent, drivers.into_iter().flatten().collect()))
     }
 
     /// An old `revolve` or `surfaceRevolve` (`surface`) about a line of its sketch as a Revolve, a thin one as a
@@ -823,17 +1002,22 @@ impl Builder {
     ) -> Step {
         if surface {
             let name = self.part.new_feature_name(token);
-            let before = self.body_names();
-            let result = self.add(make(name, profile, ProfileResult::Surface));
-            let made = self.left(&before, &[]);
-            self.surfaces.insert(f.id().to_string(), made);
-            return Ok(result);
+            return Ok(self.add_surface(f, make(name, profile, ProfileResult::Surface)));
         }
         let operation = self.operation(f.text("op").unwrap_or("add"))?;
         let tool = |name: Name, profile: Vec<Reference>, operation: ToolOperation| {
             make(name, profile, ProfileResult::Solid(operation))
         };
         Ok(self.add_tool(&tool, token, profile, operation))
+    }
+
+    /// Inserts `feature`, a surface feature, for the old feature `f`: the bodies it makes are the old sheet of `f`.
+    fn add_surface(&mut self, f: &OldFeature<'_>, feature: Feature) -> Result<(), pm_features::FeatureFailure> {
+        let before = self.body_names();
+        let result = self.add(feature);
+        let made = self.left(&before, &[]);
+        self.surfaces.insert(f.id().to_string(), made);
+        result
     }
 
     /// Inserts the features `make` builds for the old thin feature `f`, one per wall of `walls`, each a tool of the old
@@ -1196,6 +1380,66 @@ impl Builder {
         let mut moved = Feature::MoveFace(MoveFaceFeature::new(name, faces, distance.real(), flip));
         moved.set_drivers(distance.driver(FeatureParameter::Distance).into_iter().collect());
         Ok(self.add(moved))
+    }
+
+    /// An old `lip`: a band of rim faces along a chain of edges raised or sunk, as a Lip. The kind is `groove` or a
+    /// lip; the rim the faces named, or where none is named the faces the old feature took: per edge the one of its two
+    /// faces that lies on a plane where exactly one does. Each edge by [`Builder::edge`]. The width and the height as
+    /// they were, 0 where absent (which fails as it failed there), each driven by its expression; `propagate` absent
+    /// is on.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a reference that does not resolve; those of an expression without a value.
+    pub(super) fn lip(&mut self, f: &OldFeature<'_>) -> Step {
+        let kind = match f.text("kind") {
+            Some("groove") => LipKind::Groove,
+            _ => LipKind::Lip,
+        };
+        let mut rim: Vec<Reference> = Vec::new();
+        for name in f.strings("faces") {
+            rim.extend(self.faces(f, name)?);
+        }
+        let mut edges: Vec<Reference> = Vec::new();
+        let mut planar: Vec<Name> = Vec::new();
+        for old in f.edges("edges")? {
+            let edge = self.edge_id(f, &old)?;
+            let state = self.state();
+            let faces: Vec<_> = state.world().edge(edge).faces().collect();
+            let mut on_planes = faces.iter().filter(|face| matches!(face.surface(), Surface::Plane(_)));
+            if let (Some(face), None) = (on_planes.next(), on_planes.next())
+                && !planar.contains(face.name())
+            {
+                planar.push(face.name().clone());
+            }
+            edges.push(reference(state, state.name_of(Located::Edge(edge)))?);
+        }
+        if rim.is_empty() {
+            let state = self.state();
+            rim = planar
+                .into_iter()
+                .map(|name| reference(state, name))
+                .collect::<Result<_, _>>()?;
+        }
+        let values = self.part.variable_values();
+        let width = f.driven_number("width", 0.0, NumberKind::Length, values)?;
+        let height = f.driven_number("height", 0.0, NumberKind::Length, values)?;
+        let propagate = f.get("propagate").and_then(Value::as_bool).unwrap_or(true);
+        let name = self.part.new_feature_name(Token::Lip);
+        let mut lip = Feature::Lip(LipFeature::new(
+            name,
+            kind,
+            rim,
+            edges,
+            width.real(),
+            height.real(),
+            propagate,
+        ));
+        let drivers = [
+            height.driver(FeatureParameter::Height),
+            width.driver(FeatureParameter::Width),
+        ];
+        lip.set_drivers(drivers.into_iter().flatten().collect());
+        Ok(self.add(lip))
     }
 
     /// An old `draft`: faces tilted about a neutral plane, as Drafts.

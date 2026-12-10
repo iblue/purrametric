@@ -1,15 +1,13 @@
 //! The extend surface feature: boundary edges of sheets moved outward across the surfaces of their faces by a distance
 //! ([`OperationsWorld::extend_edges`]). No face is created: the faces grow, and every face keeps its name.
 
-use pm_naming::{EntityKind, Name, Reference};
+use pm_naming::{Name, Reference};
 use pm_operations::ExtendError;
 use pm_operations::prelude::*;
-use pm_topology::EdgeId;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot};
-use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
 /// Boundary edges of sheets moved outward by a distance.
@@ -75,7 +73,7 @@ impl ExtendSurfaceFeature {
         vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
-    /// The references to the edges to move, each resolved with [`Need::Many`].
+    /// The references to the edges to move, each resolved with [`crate::Need::Many`].
     pub fn edges(&self) -> &[Reference] {
         &self.edges
     }
@@ -104,7 +102,7 @@ impl ExtendSurfaceFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Checking** the distance: above 0 and finite.
-    /// 2. **Resolving:** every reference with [`Need::Many`] to edges, double hits removed.
+    /// 2. **Resolving:** every reference with [`crate::Need::Many`] to edges, double hits removed.
     /// 3. **Extending** ([`OperationsWorld::extend_edges`]): every edge moves outward across the surface of its face
     ///    by the distance, every edge that ends at it grows along its own curve, and the faces grow. Then the new
     ///    edges that continue another on one curve are merged with it ([`OperationsWorld::merge_faces_along`] along
@@ -123,17 +121,7 @@ impl ExtendSurfaceFeature {
     /// The resolutions, and the operation: per edge its offset and a search per end of it.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         ParameterError::check_length(self.distance).map_err(FeatureError::Parameter)?;
-        let mut edges: Vec<EdgeId> = Vec::new();
-        for index in 0..self.edges.len() {
-            for hit in ctx.resolve(index, EntityKind::Edge, Need::Many)?.hits {
-                let Located::Edge(edge) = hit else {
-                    panic!("a reference to an edge resolves to edges");
-                };
-                if !edges.contains(&edge) {
-                    edges.push(edge);
-                }
-            }
-        }
+        let edges = ctx.resolve_edges(0..self.edges.len())?;
         let distance = self.distance;
         let extended = ctx.operation(OperationKind::ExtendEdges, |world| world.extend_edges(&edges, distance));
         if let Ok(done) = &extended {
