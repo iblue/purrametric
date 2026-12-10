@@ -395,7 +395,7 @@ pub trait OperationsWorld {
     ///   tangentially along the side edge, recorded as `smooth`. Tangential as every comparison of directions in the
     ///   kernel decides it, by the distance their angle opens over the length that matters: the angle between the
     ///   tangents of the two edges at the vertex times the length of the shorter one is at most the tolerance of the
-    ///   vertex. A sketch with a tangency solves to the sketch resolution,
+    ///   vertex. A sketch with a tangency solves to the constraint resolution,
     ///   so the product stays a tenth of the linear resolution however long the pieces are; pieces drawn only nearly
     ///   tangent by hand stay sharp.
     ///

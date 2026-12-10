@@ -3434,7 +3434,7 @@ fn a_new_distance_of_an_offset_keeps_its_names_and_yields_what_a_new_offset_yiel
             a.position
                 .iter()
                 .zip(b.position)
-                .all(|(x, y)| (x - y).abs() <= pm_numerics::SKETCH_TARGET),
+                .all(|(x, y)| (x - y).abs() <= pm_numerics::CONSTRAINT_TARGET),
             "{a:?} {b:?}"
         );
     }

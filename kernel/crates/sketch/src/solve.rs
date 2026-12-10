@@ -8,16 +8,21 @@
 //! it. The dragged unknowns are not put at their targets as the start: from the stored state the solver slides along
 //! the solutions towards the targets (see [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and
 //! a drag that repeats many solves does not accumulate their errors.
+//!
+//! The resolution a sketch is solved to, the target of its solver and the weight of a drag
+//! ([`CONSTRAINT_RESOLUTION`], [`CONSTRAINT_TARGET`], [`DRAG_WEIGHT`]) are those every system of constraints shares,
+//! the mates of an assembly too: one derivation (a solved position lies within the linear resolution, and the solver
+//! aims a margin below what counts as solved) for every solve of constraints.
 
 use std::cmp::Ordering;
 
 use pm_naming::Name;
 use pm_numerics::{
-    GaussNewton, LINEAR_RESOLUTION, Matrix, SKETCH_RESOLUTION, SKETCH_TARGET, Vec3, Vector, compare_exact, equal_exact,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, LINEAR_RESOLUTION, Matrix, Vec3, Vector,
+    compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::DRAG_WEIGHT;
 use crate::analysis::{conflicts, worst};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
@@ -64,7 +69,7 @@ pub enum DragPull {
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`].
 ///
-/// Done as soon as every residual is below the sketch target; a solve that ends above it but within the sketch
+/// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
 ///
 /// # Errors
@@ -153,8 +158,8 @@ pub(crate) fn solve(
             start,
             &anchor,
             &weights,
-            SKETCH_TARGET,
-            SKETCH_RESOLUTION,
+            CONSTRAINT_TARGET,
+            CONSTRAINT_RESOLUTION,
         );
         match result {
             Ok(solution) => Ok(Solved {

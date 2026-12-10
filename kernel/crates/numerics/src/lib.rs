@@ -1,10 +1,11 @@
-//! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the
-//! isolation of zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by
-//! enclosures), boxes, disjoint sets, the bridges of a graph, oriented boxes and their separating axes, the hasher, the
-//! division of ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the exact
-//! predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or
-//! sketches; what it computes it receives through callbacks.
+//! Numerics: general numerical foundations without reference to CAD. Solvers, the analysis of the Jacobian of a solved
+//! system of constraints (degrees of freedom, redundant rows), linear algebra, vectors, transforms, polynomials in
+//! Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the isolation of
+//! zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by enclosures),
+//! boxes, disjoint sets, the bridges of a graph, oriented boxes and their separating axes, the hasher, the division of
+//! ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the exact predicates of
+//! the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
+//! computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -53,6 +54,7 @@ mod constrained;
 mod enclosure_tests;
 mod exact;
 mod extremum;
+mod freedom;
 mod graphs;
 mod hasher;
 mod integrals;
@@ -78,9 +80,9 @@ mod twist2;
 mod vector;
 
 pub use accuracy::{
-    ANGULAR_RESOLUTION, CORRECTOR_TARGET, DISPLACEMENT_FACTOR, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL,
-    MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION,
-    RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH,
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, CORRECTOR_TARGET, DISPLACEMENT_FACTOR, FIT_ACCURACY,
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
+    NORMAL_ROUNDING, PARAMETER_RESOLUTION, RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY, TARGET_DIVISOR, TENTH,
     UMBILIC_RESOLUTION, ball_half_angle, capped_tolerance, compare_parameters, exceeds_local_tolerance,
     first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within, is_same_normal_within,
     is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach, parameter_resolution_at,
@@ -106,6 +108,7 @@ pub use compare::{
 pub use conjugate::{CgSolution, ConjugateGradient};
 pub use constrained::{ConstrainedAccuracy, ConstrainedLeastSquares, ConstrainedSolution, LinearInequality};
 pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
+pub use freedom::{ANALYSIS_RATIO, Freedom};
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};
 pub use integrals::hypotenuse_integral;
@@ -132,8 +135,8 @@ pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use scatter::Scatter;
 pub use sets::DisjointSets;
 pub use solve::{
-    GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GN_SLIDE_RATIO, GaussNewton, GaussNewtonResult, LeastSquares,
-    Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
+    DRAG_WEIGHT, GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GN_SLIDE_RATIO, GaussNewton, GaussNewtonResult,
+    LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;

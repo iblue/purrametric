@@ -40,7 +40,7 @@ use crate::text::{placed_strokes, placed_strokes_of, stroke_index, stroke_name};
 /// entity; the side of a region refers to this direction.
 ///
 /// Invariant: t0 < t1; for a closed entity t1 − t0 is the period, and `start` and `end` are empty; otherwise
-/// `start` is the point of the entity at t0 and `end` the one at t1, within the sketch resolution. Established by
+/// `start` is the point of the entity at t0 and `end` the one at t1, within the constraint resolution. Established by
 /// [`Sketch::entity_curve`]. A curve placed without points of a sketch (see the snap points) and a stroke of a text,
 /// which ends at no point of the sketch, have no `start` and `end`.
 #[derive(Clone, Debug, PartialEq)]
@@ -318,7 +318,7 @@ pub(crate) fn beyond_resolution(length: f64) -> bool {
 ///
 /// The length of the cross product is the area of the parallelogram on two sides of the triangle of the points; by the
 /// rule for areas of the sketch ([`area_sense`]) over the longest side it is its height over that side, the smallest
-/// height of the triangle, against the sketch resolution. A middle that close to the line through the ends (or ends
+/// height of the triangle, against the constraint resolution. A middle that close to the line through the ends (or ends
 /// that close to each other) tells no plane. In the plane z = 0 the cross product is (0, 0, double area), so the
 /// normal is ±z exactly and the rule is that of the sign of the area ([`arc_sense`]).
 ///
@@ -339,7 +339,7 @@ pub(crate) fn arc_normal(start: Vec3, mid: Vec3, end: Vec3) -> Option<Vec3> {
     match area_sense(area, longest) {
         // Each component divided, so that in the plane z = 0 the normal is ±z bit for bit.
         Comparison::Greater => Some(Vec3::new(n.x / area, n.y / area, n.z / area)),
-        // A length is never below 0: within the sketch resolution the points tell no plane.
+        // A length is never below 0: within the constraint resolution the points tell no plane.
         Comparison::Less | Comparison::Within => None,
     }
 }
@@ -495,7 +495,7 @@ impl Sketch {
 mod tests {
     use std::f64::consts::PI;
 
-    use pm_numerics::SKETCH_RESOLUTION;
+    use pm_numerics::CONSTRAINT_RESOLUTION;
 
     use super::*;
     use crate::test_support::{arc, circle, empty, line, point};
@@ -649,19 +649,19 @@ mod tests {
             assert_eq!(arc_sense(s, m, e), sense);
             assert_eq!(arc_counterclockwise(s, m, e), sense == Comparison::Greater);
         }
-        // A middle above the chord by a few sketch resolutions tells the sense, one by half of it does not.
+        // A middle above the chord by a few constraint resolutions tells the sense, one by half of it does not.
         assert_eq!(
-            arc_sense(s, Vec2::new(0.0, -3.0 * SKETCH_RESOLUTION), e),
+            arc_sense(s, Vec2::new(0.0, -3.0 * CONSTRAINT_RESOLUTION), e),
             Comparison::Greater
         );
         assert_eq!(
-            arc_sense(s, Vec2::new(0.0, SKETCH_RESOLUTION / 2.0), e),
+            arc_sense(s, Vec2::new(0.0, CONSTRAINT_RESOLUTION / 2.0), e),
             Comparison::Within
         );
         // Ends that lie on each other within the resolution leave no sense either.
         let far = Vec2::new(0.0, 2.0);
         assert_eq!(
-            arc_sense(s, far, s + Vec2::new(SKETCH_RESOLUTION / 2.0, 0.0)),
+            arc_sense(s, far, s + Vec2::new(CONSTRAINT_RESOLUTION / 2.0, 0.0)),
             Comparison::Within
         );
     }
@@ -679,7 +679,7 @@ mod tests {
         let mut s = empty();
         let c = point(&mut s, 0.0, -1.0);
         let a = point(&mut s, -1.0, 0.0);
-        let m = point(&mut s, 0.0, SKETCH_RESOLUTION / 2.0);
+        let m = point(&mut s, 0.0, CONSTRAINT_RESOLUTION / 2.0);
         let b = point(&mut s, 1.0, 0.0);
         let flat = arc(&mut s, c, a, m, b);
         let name = s.entity(flat).name.clone();

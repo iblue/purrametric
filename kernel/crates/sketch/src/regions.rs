@@ -27,7 +27,7 @@
 //!     bounds are ranked by their box, and all regions share one split group of their keys and boxes.
 //!
 //! Every decision about position falls with the linear resolution, which matches the planar sheet that is built from
-//! a profile and lies an order of magnitude above the sketch resolution a solved sketch satisfies: a point with
+//! a profile and lies an order of magnitude above the constraint resolution a solved sketch satisfies: a point with
 //! `PointOnCurve` lies surely on its curve.
 //!
 //! Regions come from the tracing, not from closed chains of shared points: a line through a circle divides it into
@@ -307,7 +307,7 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
     /// [`SketchError::IntersectionFailed`] if an intersection fails, two curves touch at a node to second order, or a
-    /// cycle bounds no area wider than the sketch resolution (two of its curves lie on each other unrecognised);
+    /// cycle bounds no area wider than the constraint resolution (two of its curves lie on each other unrecognised);
     /// [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
@@ -559,7 +559,7 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
             Some(n) => sets.find(n),
             None => sets.find(arrangement.nodes.len() + first / 2),
         };
-        // A cycle whose area is no wider than the sketch resolution bounds no area: two of its curves lie on each
+        // A cycle whose area is no wider than the constraint resolution bounds no area: two of its curves lie on each
         // other within the resolution without the intersection having found them lying on each other.
         let area = lane.signed_area();
         let positive = match area_sense(area, bounding_box.diagonal()) {

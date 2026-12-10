@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Index, Mul, Neg, Sub};
 
-use crate::accuracy::{ANGULAR_RESOLUTION, SKETCH_TARGET};
+use crate::accuracy::{ANGULAR_RESOLUTION, CONSTRAINT_TARGET};
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
 use crate::math::{atan2, sqrt};
 
@@ -484,8 +484,8 @@ impl Vec3 {
             .normalized()
             .expect("the middle of an arc lies off the chord between its ends, a precondition");
         let radius = (middle - center).length();
-        let on_circle = |p: Vec3| classify((p - center).length() - radius, SKETCH_TARGET) == Comparison::Within;
-        let in_plane = classify((center - start).dot(normal), SKETCH_TARGET) == Comparison::Within;
+        let on_circle = |p: Vec3| classify((p - center).length() - radius, CONSTRAINT_TARGET) == Comparison::Within;
+        let in_plane = classify((center - start).dot(normal), CONSTRAINT_TARGET) == Comparison::Within;
         if in_plane && on_circle(start) && on_circle(end) {
             return None;
         }
@@ -496,7 +496,7 @@ impl Vec3 {
             .expect("the ends of an arc are different points, a precondition");
         let moved = chord + across * (center - chord).dot(across);
         let radius = (start - moved).length();
-        let through = match classify((middle - moved).dot(across), SKETCH_TARGET) {
+        let through = match classify((middle - moved).dot(across), CONSTRAINT_TARGET) {
             Comparison::Less => moved - across * radius,
             // Off the centre by the radius of the arc, the middle is not within the target of it for any arc of a sketch.
             Comparison::Within | Comparison::Greater => moved + across * radius,
