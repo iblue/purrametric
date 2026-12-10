@@ -55,9 +55,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
-    compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance, part_bound,
-    same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Transform, Vec2, Vec3,
+    classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
+    part_bound, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -2905,6 +2905,15 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     .collect();
                 step_plans.push(step_plan(world.edge(step), &index, &images, &by_vertex).map_err(Stop::Fails)?);
             }
+            // An image runs on along its curves beyond the old ends of its edge: there its tolerance covers how far the
+            // curve of each lane lies from its curve, as it covers that over the old range.
+            for ((image, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
+                if plan.span.is_none() {
+                    let surface_of = |lane: LaneId| &face_plans[index[&world.lane(lane).face().id()]].1.surface;
+                    plan.tol = run_on_tolerance(plan, range, surface_of)
+                        .ok_or(Stop::Fails(SkinError::EdgeLost(image.edge())))?;
+                }
+            }
             // The images of a step and the corners of its face lie on it within its deviation.
             for step in &step_plans {
                 for (image, plan) in &mut edge_plans {
@@ -3264,6 +3273,41 @@ fn new_range(
         Comparison::Greater => Ok((lo, hi)),
         Comparison::Less | Comparison::Within => Err(SkinError::Collapses(edge.id())),
     }
+}
+
+/// The tolerance of the new edge `plan`, an image, over its new range `range`: its own, raised to how far the curve of
+/// each lane, on the surface `surface_of` gives for the lane, lies from the new curve where the range reaches beyond
+/// the old ends of the edge (`at`). Over the old range the plan holds its curves within its tolerance already; beyond,
+/// a curve run on (a fitted curve of the parameter plane past its data) may part from the curve in space. None where
+/// that needs more than the largest local tolerance ([`MAX_LOCAL_TOL`]): the curves run on apart.
+///
+/// # Preconditions
+/// `plan` is an image, no branch: `at` is the old range of the edge, in the direction of the new curve.
+///
+/// # Cost
+/// Nothing where the range stays within the old one; else per lane and end it reaches beyond one measure of the
+/// deviation ([`GeometricAlgorithmsCurve::deviation_on_surface`]).
+fn run_on_tolerance<'a>(
+    plan: &EdgePlan,
+    (lo, hi): (f64, f64),
+    surface_of: impl Fn(LaneId) -> &'a Surface,
+) -> Option<f64> {
+    let [t0, t1] = plan.at;
+    let beyond = [(lo, t0), (t1, hi)]
+        .into_iter()
+        .filter(|&(a, b)| compare_parameters(a, b) == Comparison::Less);
+    let mut tol = plan.tol;
+    for (a, b) in beyond {
+        for (lane, pcurve) in &plan.lanes {
+            tol = larger_tolerance(tol, plan.curve.deviation_on_surface(surface_of(*lane), pcurve, a, b));
+        }
+    }
+    (compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a stored tolerance against the bound of every local tolerance, which the world holds exactly",
+    ) != Ordering::Greater)
+        .then_some(tol)
 }
 
 /// See [`crate::OperationsWorld::offset_faces`].

@@ -971,3 +971,12 @@ fn the_circle_of_the_start_of_a_column_through_the_poles_of_a_ball_carries_no_sh
         as_general("wide", "x", part, distance);
     }
 }
+
+#[test]
+fn an_edge_that_runs_on_beyond_its_old_end_holds_its_lanes_there_within_its_tolerance() {
+    // The side of a column standing off the centre of a ball grown by 8: the circle in which the start of the column
+    // cuts the ball, an edge between two faces that keep their places, runs on beyond its old start to the corner of
+    // the grown side. The curve of its lane on the sphere, run on past its data, parts from the circle there by more
+    // than the tolerance the edge had, which the new edge takes over.
+    as_general("off-centre", "oblique", Part::Side, 8.0);
+}
