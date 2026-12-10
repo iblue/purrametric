@@ -46,6 +46,7 @@ mod extend_surface;
 mod extrude;
 mod feature;
 mod fillet;
+mod freeform;
 mod helix_feature;
 mod hole;
 mod hollow;
@@ -109,6 +110,10 @@ pub use fillet::{
     CURVATURE_SHAPE_MAX, CURVATURE_SHAPE_MIN, ControlMarker, ControlPlace, DEFAULT_CONTROL_FRACTION,
     DEFAULT_CURVATURE_SHAPE, FilletControl, FilletCrossSection, FilletFeature, FilletSet, Overflow, SizeKind, Springs,
     Transition,
+};
+pub use freeform::{
+    FREEFORM_DEFAULT_DEGREE, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCondition, FreeformEntry,
+    FreeformFeature, FreeformFeatureReport, FreeformFrame,
 };
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
@@ -190,6 +195,8 @@ mod extrude_tests;
 mod extrude_up_to_tests;
 #[cfg(test)]
 mod fillet_tests;
+#[cfg(test)]
+mod freeform_tests;
 #[cfg(test)]
 mod helix_tests;
 #[cfg(test)]

@@ -17,8 +17,8 @@ use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView,
-    SeedParameterView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LoftConnectorsView,
+    ParameterView, SeedParameterView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
@@ -751,6 +751,10 @@ pub enum ReplyBody {
         /// fails where the direction resolves; none for other changes and other features. Boxed, because it is larger
         /// than the rest of a reply needs to be for the many replies without it.
         curve: Option<Box<CurvePreviewView>>,
+        /// The nets of a changed or inserted Freeform, from the state before it; none for other changes, other
+        /// features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
+        /// rest of a reply needs to be for the many replies without it.
+        freeform: Option<Box<FreeformView>>,
     },
     /// The open sketch changed.
     Sketch {

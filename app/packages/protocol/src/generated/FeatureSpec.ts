@@ -14,6 +14,8 @@ import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
 import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
+import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
+import type { FreeformEntrySpec } from "./FreeformEntrySpec";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -485,7 +487,33 @@ guides: Array<NameId>,
 /**
  * How strongly the guides draw the fill, 0 (not at all) to 1.
  */
-strength: number, } | { "type": "knit", 
+strength: number, } | { "type": "freeform", 
+/**
+ * The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+ */
+faces: Array<NameId>, 
+/**
+ * The degree of the nets along U and along V, 1 to the highest degree of the kernel.
+ */
+degree: [number, number], 
+/**
+ * The number of uniform spans along U and along V, from 1; one at a degree below 3.
+ */
+spans: [number, number], 
+/**
+ * The edge along which U runs; none for the side along which the face's surface changes most in its first
+ * parameter.
+ */
+direction: NameId | null, 
+/**
+ * The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
+ * G0 otherwise).
+ */
+edges: Array<FreeformEdgeSpec>, 
+/**
+ * The entries, in the order they apply.
+ */
+edits: Array<FreeformEntrySpec>, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */

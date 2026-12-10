@@ -31,8 +31,9 @@ use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError,
+    NoChartReason, PatchError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
+    Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -418,6 +419,30 @@ impl Coded for ParameterError {
             }
             ParameterError::StrengthOutOfRange { strength } => {
                 data.segment("StrengthOutOfRange").number(*strength);
+            }
+            ParameterError::DegreeOutOfRange { value } => {
+                data.segment("DegreeOutOfRange").index(*value);
+            }
+            ParameterError::SpansOutOfRange { value } => {
+                data.segment("SpansOutOfRange").index(*value);
+            }
+            ParameterError::SpansBelowCubic { degree, spans } => {
+                data.segment("SpansBelowCubic").index(*degree).index(*spans);
+            }
+            ParameterError::RadiusOutOfRange { entry, value } => {
+                data.segment("RadiusOutOfRange").index(entry + 1).number(*value);
+            }
+            ParameterError::EditsNeedOneFace { count } => {
+                data.segment("EditsNeedOneFace").index(*count);
+            }
+            ParameterError::EntryWithoutPoints { entry } => {
+                data.segment("EntryWithoutPoints").index(entry + 1);
+            }
+            ParameterError::EntryPointOutside { entry, point } => {
+                data.segment("EntryPointOutside")
+                    .index(entry + 1)
+                    .index(point[0])
+                    .index(point[1]);
             }
             ParameterError::LengthUnmeasured { object } => {
                 data.segment("LengthUnmeasured").objects([object]);
@@ -821,6 +846,56 @@ impl Coded for OperationFailure {
                     PlanarError::NotPlanar(Some(_)) => "NotPlanar",
                     PlanarError::NotPlanar(None) => "NoPlane",
                 });
+            }
+            OperationError::Freeform(error) => {
+                data.segment("Freeform");
+                match *error {
+                    FreeformError::NoChart { reason, .. } => {
+                        data.segment("NoChart").segment(match reason {
+                            NoChartReason::Pole => "Pole",
+                            NoChartReason::Wraps => "Wraps",
+                            NoChartReason::OutsideSurface => "OutsideSurface",
+                            NoChartReason::Tube => "Tube",
+                            NoChartReason::BoxMap => "BoxMap",
+                        });
+                    }
+                    FreeformError::DirectionNotOnFace { .. } => {
+                        data.segment("DirectionNotOnFace");
+                    }
+                    FreeformError::DirectionAmbiguous { .. } => {
+                        data.segment("DirectionAmbiguous");
+                    }
+                    FreeformError::FreeOnSharedEdge { .. } => {
+                        data.segment("FreeOnSharedEdge");
+                    }
+                    FreeformError::NoCommonTangentPlane { .. } => {
+                        data.segment("NoCommonTangentPlane");
+                    }
+                    FreeformError::NoTarget { .. } => {
+                        data.segment("NoTarget");
+                    }
+                    FreeformError::EdgeOff { gap, .. } => {
+                        data.segment("EdgeOff").number(gap);
+                    }
+                    FreeformError::ContinuityMissed { order, measured, .. } => {
+                        data.segment("ContinuityMissed").index(order.order()).number(measured);
+                    }
+                    FreeformError::Folds { entry: None, .. } => {
+                        data.segment("BaseFolds");
+                    }
+                    FreeformError::Folds { entry: Some(entry), .. } => {
+                        data.segment("Folds").index(entry + 1);
+                    }
+                    FreeformError::Crosses { .. } => {
+                        data.segment("Crosses");
+                    }
+                    FreeformError::NotSymmetric { entry } => {
+                        data.segment("NotSymmetric").index(entry + 1);
+                    }
+                    FreeformError::NotConverged { .. } => {
+                        data.segment("NotConverged");
+                    }
+                }
             }
             OperationError::Meow(error) => {
                 data.segment("Meow").segment(match error {
@@ -1303,6 +1378,24 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Rib.PartlyOpen".to_string(),
             objects: entities.iter().map(|e| names.id(e)).collect(),
             numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::ConditionUnused { edge } => ErrorView {
+            code: "Freeform.ConditionUnused".to_string(),
+            objects: vec![names.id(edge)],
+            numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::EditsReplaced { entry } => ErrorView {
+            code: "Freeform.EditsReplaced".to_string(),
+            objects: Vec::new(),
+            numbers: vec![index_number(entry + 1)],
+            position: None,
+        },
+        FeatureWarning::EditsBound { entry } => ErrorView {
+            code: "Freeform.EditsBound".to_string(),
+            objects: Vec::new(),
+            numbers: vec![index_number(entry + 1)],
             position: None,
         },
     }
@@ -2647,6 +2740,108 @@ mod tests {
         assert_eq!(view.code, "Rib.PartlyOpen");
         assert_eq!(view.objects, lines.iter().map(|l| names.id(l)).collect::<Vec<_>>());
         assert!(view.numbers.is_empty() && view.position.is_none());
+    }
+
+    #[test]
+    fn a_freeform_codes_its_failures_and_warnings_with_entries_numbered_from_one() {
+        use pm_arena::Id;
+        use pm_geometry::Continuity;
+        use pm_topology::{EdgeId, FaceId};
+
+        let mut names = NameTable::new();
+        let (face_id, edge) = (FaceId::from_index(1), EdgeId::from_index(2));
+        let operation = |error| {
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Freeform,
+                error: OperationError::Freeform(error),
+                objects: vec![face()],
+                position: None,
+            })
+        };
+        for (error, code, numbers) in [
+            (
+                FreeformError::NoChart {
+                    face: face_id,
+                    reason: NoChartReason::Pole,
+                },
+                "Operation.Freeform.NoChart.Pole",
+                vec![],
+            ),
+            (
+                FreeformError::EdgeOff { edge, gap: 0.25 },
+                "Operation.Freeform.EdgeOff",
+                vec![0.25],
+            ),
+            (
+                FreeformError::ContinuityMissed {
+                    edge,
+                    order: Continuity::G1,
+                    measured: 0.5,
+                },
+                "Operation.Freeform.ContinuityMissed",
+                vec![1.0, 0.5],
+            ),
+            (
+                FreeformError::Folds {
+                    face: face_id,
+                    entry: None,
+                },
+                "Operation.Freeform.BaseFolds",
+                vec![],
+            ),
+            (
+                FreeformError::Folds {
+                    face: face_id,
+                    entry: Some(2),
+                },
+                "Operation.Freeform.Folds",
+                vec![3.0],
+            ),
+            (
+                FreeformError::NotSymmetric { entry: 0 },
+                "Operation.Freeform.NotSymmetric",
+                vec![1.0],
+            ),
+        ] {
+            let view = error_view(&operation(error), &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+            assert_eq!(view.objects, vec![names.id(&face())]);
+        }
+        for (error, code, numbers) in [
+            (
+                ParameterError::SpansBelowCubic { degree: 2, spans: 3 },
+                "Parameter.SpansBelowCubic",
+                vec![2.0, 3.0],
+            ),
+            (
+                ParameterError::RadiusOutOfRange { entry: 1, value: -1.0 },
+                "Parameter.RadiusOutOfRange",
+                vec![2.0, -1.0],
+            ),
+            (
+                ParameterError::EntryPointOutside {
+                    entry: 0,
+                    point: [4, 7],
+                },
+                "Parameter.EntryPointOutside",
+                vec![1.0, 4.0, 7.0],
+            ),
+        ] {
+            let view = error_view(&FeatureError::Parameter(error), &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+        }
+        let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Freeform.ConditionUnused", vec![names.id(&face())])
+        );
+        for (warning, code) in [
+            (FeatureWarning::EditsReplaced { entry: 0 }, "Freeform.EditsReplaced"),
+            (FeatureWarning::EditsBound { entry: 0 }, "Freeform.EditsBound"),
+        ] {
+            let view = warning_view(&warning, &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, vec![1.0]));
+        }
     }
 
     #[test]

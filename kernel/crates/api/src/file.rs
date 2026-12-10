@@ -36,19 +36,20 @@ use pm_features::{
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
     ControlMove, ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
     EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
-    FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
-    HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature,
-    KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary,
-    MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
-    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
-    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
-    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature,
+    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
+    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
+    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
+    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
-use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
 use pm_geometry::Continuity;
 use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
@@ -766,6 +767,25 @@ enum FeatureFile {
         guides: Vec<ReferenceFile>,
         strength: f64,
     },
+    /// Added without a new version of the format: an older kernel refuses a file with a Freeform as an unknown
+    /// feature. `direction` absent takes the default direction; `edges` and `edits` absent are empty.
+    Freeform {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow: the offsets and falloffs of its entries. Not written where the feature
+        /// has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        faces: Vec<ReferenceFile>,
+        degree: [usize; 2],
+        spans: [usize; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edges: Vec<FreeformEdgeFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edits: Vec<FreeformEntryFile>,
+    },
     Knit {
         name: NameIndex,
         suppressed: bool,
@@ -1440,6 +1460,81 @@ enum ContinuityFile {
     G3,
 }
 
+impl ContinuityFile {
+    /// The file form of a level of continuity.
+    fn of(continuity: Continuity) -> ContinuityFile {
+        match continuity {
+            Continuity::G0 => ContinuityFile::G0,
+            Continuity::G1 => ContinuityFile::G1,
+            Continuity::G2 => ContinuityFile::G2,
+            Continuity::G3 => ContinuityFile::G3,
+        }
+    }
+
+    /// The level of continuity of the file form.
+    fn continuity(self) -> Continuity {
+        match self {
+            ContinuityFile::G0 => Continuity::G0,
+            ContinuityFile::G1 => Continuity::G1,
+            ContinuityFile::G2 => Continuity::G2,
+            ContinuityFile::G3 => Continuity::G3,
+        }
+    }
+}
+
+/// The condition a Freeform asks for edges; `condition` absent is free.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FreeformEdgeFile {
+    edge: ReferenceFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    condition: Option<ContinuityFile>,
+}
+
+/// An entry of a Freeform; `symmetric` absent mirrors nothing.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FreeformEntryFile {
+    degree: [usize; 2],
+    spans: [usize; 2],
+    points: Vec<[usize; 2]>,
+    frame: FreeformFrameFile,
+    offset: [f64; 3],
+    radius: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symmetric: Option<PlaneChoiceFile>,
+    enabled: bool,
+}
+
+/// The axes of the offset of an entry of a Freeform.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum FreeformFrameFile {
+    World,
+    Surface,
+    Plane(PlaneChoiceFile),
+}
+
+impl FreeformEntryFile {
+    /// The file form of an entry.
+    fn of(entry: &FreeformEntry, table: &mut NameWriter) -> FreeformEntryFile {
+        FreeformEntryFile {
+            degree: entry.space.degree,
+            spans: entry.space.spans,
+            points: entry.points.clone(),
+            frame: match &entry.frame {
+                FreeformFrame::World => FreeformFrameFile::World,
+                FreeformFrame::Surface => FreeformFrameFile::Surface,
+                FreeformFrame::Plane(plane) => FreeformFrameFile::Plane(choice_file(plane, table)),
+            },
+            offset: entry.offset.into(),
+            radius: entry.radius,
+            symmetric: entry.symmetric.as_ref().map(|plane| choice_file(plane, table)),
+            enabled: entry.enabled,
+        }
+    }
+}
+
 /// A connection of a loft: per section its point.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1832,6 +1927,7 @@ enum ParameterFile {
     Tolerance,
     MoveOffset(usize, CoordinateFile),
     MoveWeight(usize),
+    MoveRadius(usize),
 }
 
 /// Which of two sides, ends, directions or arms.
@@ -1981,6 +2077,7 @@ impl ParameterFile {
             FeatureParameter::Tolerance => ParameterFile::Tolerance,
             FeatureParameter::MoveOffset(entry, axis) => ParameterFile::MoveOffset(entry, CoordinateFile::of(axis)),
             FeatureParameter::MoveWeight(entry) => ParameterFile::MoveWeight(entry),
+            FeatureParameter::MoveRadius(entry) => ParameterFile::MoveRadius(entry),
         }
     }
 
@@ -2037,6 +2134,7 @@ impl ParameterFile {
             ParameterFile::Tolerance => FeatureParameter::Tolerance,
             ParameterFile::MoveOffset(entry, axis) => FeatureParameter::MoveOffset(entry, axis.coordinate()),
             ParameterFile::MoveWeight(entry) => FeatureParameter::MoveWeight(entry),
+            ParameterFile::MoveRadius(entry) => FeatureParameter::MoveRadius(entry),
         }
     }
 }
@@ -3851,16 +3949,29 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .iter()
                 .map(|b| MeowPieceFile {
                     piece: reference(&b.piece, table),
-                    continuity: match b.continuity {
-                        Continuity::G0 => ContinuityFile::G0,
-                        Continuity::G1 => ContinuityFile::G1,
-                        Continuity::G2 => ContinuityFile::G2,
-                        Continuity::G3 => ContinuityFile::G3,
-                    },
+                    continuity: ContinuityFile::of(b.continuity),
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
             strength: f.strength(),
+        },
+        Feature::Freeform(f) => FeatureFile::Freeform {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            degree: f.space().degree,
+            spans: f.space().spans,
+            direction: f.direction().map(|r| reference(r, table)),
+            edges: f
+                .edges()
+                .iter()
+                .map(|c| FreeformEdgeFile {
+                    edge: reference(&c.edge, table),
+                    condition: c.condition.map(ContinuityFile::of),
+                })
+                .collect(),
+            edits: f.edits().iter().map(|e| FreeformEntryFile::of(e, table)).collect(),
         },
         Feature::Knit(f) => FeatureFile::Knit {
             name: table.name(f.header().name()),
@@ -5057,6 +5168,37 @@ impl<'f> NameReader<'f> {
         Ok(group)
     }
 
+    /// An entry of a Freeform.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an offset that is not finite; those of the planes of its frame and its mirror.
+    fn freeform_entry(&self, e: &FreeformEntryFile) -> Result<FreeformEntry, Refusal> {
+        let offset = Vec3::from(e.offset);
+        if !offset.is_finite() {
+            return Err(Refusal::BadRequest(format!(
+                "an entry of a Freeform with the offset {:?} in the file",
+                e.offset
+            )));
+        }
+        let frame = match &e.frame {
+            FreeformFrameFile::World => FreeformFrame::World,
+            FreeformFrameFile::Surface => FreeformFrame::Surface,
+            FreeformFrameFile::Plane(plane) => FreeformFrame::Plane(self.choice(plane)?),
+        };
+        Ok(FreeformEntry {
+            space: NetSpace {
+                degree: e.degree,
+                spans: e.spans,
+            },
+            points: e.points.clone(),
+            frame,
+            offset,
+            radius: e.radius,
+            symmetric: e.symmetric.as_ref().map(|plane| self.choice(plane)).transpose()?,
+            enabled: e.enabled,
+        })
+    }
+
     /// A move of a control point of an Edit Curve.
     ///
     /// # Errors
@@ -5967,12 +6109,7 @@ impl<'f> NameReader<'f> {
                     .map(|p| {
                         Ok(MeowBoundary {
                             piece: self.reference(&p.piece)?,
-                            continuity: match p.continuity {
-                                ContinuityFile::G0 => Continuity::G0,
-                                ContinuityFile::G1 => Continuity::G1,
-                                ContinuityFile::G2 => Continuity::G2,
-                                ContinuityFile::G3 => Continuity::G3,
-                            },
+                            continuity: p.continuity.continuity(),
                         })
                     })
                     .collect::<Result<Vec<_>, Refusal>>()?;
@@ -5981,6 +6118,47 @@ impl<'f> NameReader<'f> {
                     .map(|r| self.reference(r))
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::MeowNurbs(MeowNurbsFeature::new(self.at(*name)?, boundary, guides, *strength))
+            }
+            FeatureFile::Freeform {
+                name,
+                faces,
+                degree,
+                spans,
+                direction,
+                edges,
+                edits,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest("a Freeform without a face".to_string()));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let direction = direction.as_ref().map(|r| self.reference(r)).transpose()?;
+                let edges = edges
+                    .iter()
+                    .map(|c| {
+                        Ok(FreeformCondition {
+                            edge: self.reference(&c.edge)?,
+                            condition: c.condition.map(ContinuityFile::continuity),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Refusal>>()?;
+                let edits = edits
+                    .iter()
+                    .map(|e| self.freeform_entry(e))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let space = NetSpace {
+                    degree: *degree,
+                    spans: *spans,
+                };
+                Feature::Freeform(FreeformFeature::new(
+                    self.at(*name)?,
+                    faces,
+                    space,
+                    direction,
+                    edges,
+                    edits,
+                ))
             }
             FeatureFile::Knit {
                 name, bodies, result, ..
@@ -6257,6 +6435,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::MeowNurbs {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Freeform {
             suppressed, drivers, ..
         }
         | FeatureFile::Knit {

@@ -18,6 +18,7 @@ import type { DirectionView } from "./DirectionView";
 import type { EvaluationView } from "./EvaluationView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
+import type { FreeformView } from "./FreeformView";
 import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { InterferenceRegionView } from "./InterferenceRegionView";
@@ -166,7 +167,13 @@ fillet: FilletPreviewView | null,
  * fails where the direction resolves; none for other changes and other features. Boxed, because it is larger
  * than the rest of a reply needs to be for the many replies without it.
  */
-curve: CurvePreviewView | null, } | { "type": "sketch", 
+curve: CurvePreviewView | null, 
+/**
+ * The nets of a changed or inserted Freeform, from the state before it; none for other changes, other
+ * features, and where the state before it is not computed or it fails. Boxed, because it is larger than the
+ * rest of a reply needs to be for the many replies without it.
+ */
+freeform: FreeformView | null, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

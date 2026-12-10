@@ -344,6 +344,25 @@ pub enum FeatureSpec {
         /// How strongly the guides draw the fill, 0 (not at all) to 1.
         strength: f64,
     },
+    /// Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved by entries,
+    /// every held edge kept with its continuity to the face beside it. No object is created; without entries it is
+    /// what Rebuild Face makes.
+    Freeform {
+        /// The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+        faces: Vec<NameId>,
+        /// The degree of the nets along U and along V, 1 to the highest degree of the kernel.
+        degree: [u32; 2],
+        /// The number of uniform spans along U and along V, from 1; one at a degree below 3.
+        spans: [u32; 2],
+        /// The edge along which U runs; none for the side along which the face's surface changes most in its first
+        /// parameter.
+        direction: Option<NameId>,
+        /// The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
+        /// G0 otherwise).
+        edges: Vec<FreeformEdgeSpec>,
+        /// The entries, in the order they apply.
+        edits: Vec<FreeformEntrySpec>,
+    },
     /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
     /// result is closed. No face is lost and none is created.
     Knit {
@@ -1591,6 +1610,120 @@ pub enum BooleanOperation {
     },
 }
 
+/// The condition a Freeform asks for edges.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEdgeSpec {
+    /// The edges, by a reference to an edge.
+    pub edge: NameId,
+    /// The continuity they keep to the face beside them; none for free, which only an open edge may be.
+    pub condition: Option<ContinuityLevel>,
+}
+
+/// An entry of a Freeform: control points of a net moved together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEntrySpec {
+    /// The degree of the net the entry was made on, along U and V.
+    pub degree: [u32; 2],
+    /// The spans of the net the entry was made on, along U and V.
+    pub spans: [u32; 2],
+    /// The picked control points (i, j) of that net, i along U.
+    pub points: Vec<[u32; 2]>,
+    /// The axes of the offset.
+    pub frame: FreeformFrame,
+    /// The offset along the axes of the frame, in millimetres.
+    pub offset: [f64; 3],
+    /// The falloff in control points, not negative: the control points within it move by a share that falls to 0.
+    pub radius: f64,
+    /// The plane the entry is mirrored about; none for no mirror.
+    pub symmetric: Option<PlaneChoice>,
+    /// The entry acts; a disabled one keeps its data.
+    pub enabled: bool,
+}
+
+/// The axes of the offset of an entry of a Freeform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum FreeformFrame {
+    /// The axes of the world.
+    World,
+    /// At each control point: along U on the base net, across it, and its outward normal.
+    Surface,
+    /// The x axis, the y axis and the normal of a plane.
+    Plane {
+        /// The plane.
+        plane: PlaneChoice,
+    },
+}
+
+/// What a changed or inserted Freeform reports for its page and its view, per rebuilt face.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformView {
+    /// The rebuilt faces, in the order of the definition.
+    pub faces: Vec<FreeformFaceView>,
+}
+
+/// The net of a face a Freeform rebuilt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformFaceView {
+    /// The face.
+    pub face: NameId,
+    /// The edge along which U runs.
+    pub direction: NameId,
+    /// The number of control points along U and along V.
+    pub counts: [u32; 2],
+    /// The control points of the net after the entries, in world coordinates, row by row: (i, j) at i · counts[1] + j.
+    pub nodes: Vec<[f64; 3]>,
+    /// The control points of the base net, before the entries, in the same order.
+    pub base: Vec<[f64; 3]>,
+    /// Per control point whether a held edge binds it: it does not move.
+    pub bound: Vec<bool>,
+    /// Per control point the frame of the base net there: along U, across it, the outward normal, unit vectors.
+    pub frames: Vec<[[f64; 3]; 3]>,
+    /// The edges of the face in the order of its sides, with their conditions.
+    pub edges: Vec<FreeformEdgeView>,
+    /// Per entry of the definition what it moved; none for a disabled entry.
+    pub entries: Vec<Option<FreeformEntryView>>,
+}
+
+/// An edge of a face a Freeform rebuilt and its condition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEdgeView {
+    /// The edge.
+    pub edge: NameId,
+    /// The condition it has by default; none for free.
+    pub default: Option<ContinuityLevel>,
+    /// The condition used; none for free.
+    pub used: Option<ContinuityLevel>,
+}
+
+/// What an entry of a Freeform moved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FreeformEntryView {
+    /// The control points of the net its displacement reaches, the bound ones included, as indices of the nodes.
+    pub moved: Vec<u32>,
+    /// The share of its displacement that the bound control points leave, 0 to 1; none where it moves nothing.
+    pub kept: Option<f64>,
+    /// It was made on a net the current one does not contain and is applied as the nearest field.
+    pub replaced: bool,
+    /// The axes of its frame where they are the same at every control point: x, y and z of the world, or the x axis,
+    /// the y axis and the normal of its plane; none for the frame of the surface, which `frames` gives per control
+    /// point.
+    pub axes: Option<[[f64; 3]; 3]>,
+}
+
 /// A piece of the boundary of a meowNURBS fill.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -2572,7 +2705,8 @@ pub enum FeatureParameter {
     /// The tolerance of a rebuilt curve: of an Edit Curve rebuilt within one, of the rebuild of a Project Curve.
     Tolerance,
     /// A coordinate of the offset of a move of a control point of an Edit Curve: x, y and z in the frame of the world;
-    /// along the tangent, the normal and the binormal in the frame of the curve.
+    /// along the tangent, the normal and the binormal in the frame of the curve. Of the offset of an entry of a
+    /// Freeform: along the axes of its frame.
     MoveOffset {
         /// The index of the move.
         entry: u32,
@@ -2582,6 +2716,11 @@ pub enum FeatureParameter {
     /// The weight a move of a control point of an Edit Curve sets.
     MoveWeight {
         /// The index of the move.
+        entry: u32,
+    },
+    /// The falloff of an entry of a Freeform, in control points.
+    MoveRadius {
+        /// The index of the entry.
         entry: u32,
     },
 }

@@ -18,8 +18,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepError, ThickenError,
+    BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError, PlanarError,
+    ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -634,6 +634,48 @@ pub enum ParameterError {
         /// The face met there.
         face: Name,
     },
+    /// Freeform: a degree of a net or of an entry outside 1 to [`pm_geometry::MAX_NURBS_DEGREE`].
+    DegreeOutOfRange {
+        /// The degree.
+        value: usize,
+    },
+    /// Freeform: a number of spans of a net or of an entry outside 1 to [`crate::FREEFORM_MAX_SPANS`].
+    SpansOutOfRange {
+        /// The number of spans.
+        value: usize,
+    },
+    /// Freeform: more than one span at a degree up to [`crate::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
+    /// knots between them.
+    SpansBelowCubic {
+        /// The degree.
+        degree: usize,
+        /// The number of spans.
+        spans: usize,
+    },
+    /// Freeform: the falloff of an entry negative or not a number.
+    RadiusOutOfRange {
+        /// The index of the entry.
+        entry: usize,
+        /// The falloff, in control points.
+        value: f64,
+    },
+    /// Freeform: entries name control points of one net, and the Faces resolve to another number than one.
+    EditsNeedOneFace {
+        /// The Faces resolved.
+        count: usize,
+    },
+    /// Freeform: an entry without control points.
+    EntryWithoutPoints {
+        /// The index of the entry.
+        entry: usize,
+    },
+    /// Freeform: a control point of an entry outside the net of its space.
+    EntryPointOutside {
+        /// The index of the entry.
+        entry: usize,
+        /// The control point (i, j).
+        point: [usize; 2],
+    },
 }
 
 impl ParameterError {
@@ -780,6 +822,8 @@ pub enum OperationKind {
     PlanarFaces,
     /// A meowNURBS fill through a closed boundary.
     MeowFill,
+    /// Faces rebuilt as nets and their control points moved.
+    Freeform,
     /// Knitting sheets.
     Knit,
     /// The skin of faces: their offset by a distance.
@@ -825,6 +869,8 @@ pub enum OperationError {
     Planar(PlanarError),
     /// A meowNURBS fill.
     Meow(MeowError),
+    /// Faces rebuilt as nets.
+    Freeform(FreeformError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
     /// The skin of faces, or the offset of a solid.
@@ -922,6 +968,22 @@ pub enum FeatureWarning {
     RibPartlyOpen {
         /// The entities of the chain, sorted.
         entities: Vec<Name>,
+    },
+    /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
+    ConditionUnused {
+        /// The Edge.
+        edge: Name,
+    },
+    /// Freeform: an entry was made on a net of another space that the current one does not contain; it is applied as
+    /// the nearest field in the current net.
+    EditsReplaced {
+        /// The index of the entry.
+        entry: usize,
+    },
+    /// Freeform: the held Edges bind every control point an entry moves, so it moves nothing; more spans free some.
+    EditsBound {
+        /// The index of the entry.
+        entry: usize,
     },
 }
 
