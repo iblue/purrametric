@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
+use pm_geometric_algorithms::{AtDistance, BranchEnds, Hints, MeetingPoint, PROJECTION_TARGET, SearchRegion};
 use pm_geometry::{BlendSection, Carrier, CurveEval, PCurve, PCurveEval, RunCourse, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
@@ -210,6 +210,72 @@ pub(crate) struct Unblended {
     pub spines: Vec<Spine>,
     /// Per sharp vertex the vertex at the end of the contact curve that it stands for.
     pub vertices: BTreeMap<VertexId, VertexId>,
+    /// The corner faces and end faces taken out with the blends they join.
+    pub joints: Vec<Joint>,
+}
+
+impl Unblended {
+    /// The names of the corner faces and end faces taken out, at their sharp vertices in the body they were taken out
+    /// of ([`JointNames`]), for blends built again on that body.
+    ///
+    /// # Cost
+    /// O(joints · log joints).
+    pub(crate) fn joint_names(&self) -> JointNames {
+        let mut names = JointNames::default();
+        for joint in &self.joints {
+            let Some(name) = &joint.name else { continue };
+            match joint.corner {
+                true => {
+                    names.corners.insert(joint.vertex, name.clone());
+                }
+                false => {
+                    for &(round, _) in &joint.ends {
+                        names.ends.insert((joint.vertex, round), name.clone());
+                    }
+                }
+            }
+        }
+        names
+    }
+}
+
+/// A corner face or an end face taken out with the blends it joins ([`unblend`]): it has no sharp edge of its own, and
+/// the ends of its blends stand on one sharp vertex.
+///
+/// Invariant: `ends` is not empty; each names a blend taken out by its face ([`Spine::round`]) and its end there, 0
+/// at the start of its run and 1 at its end, as the lanes of the support on its left run ([`Spine::in_run_order`]).
+/// Established by [`unblend`].
+#[derive(Clone, Debug)]
+pub(crate) struct Joint {
+    /// A corner face where blends meet ([`BlendKind::Corner`]); an end face that closes one otherwise
+    /// ([`BlendKind::End`]).
+    pub corner: bool,
+    /// Its name.
+    pub name: Option<Name>,
+    /// The sharp vertex its blends end at, in the body they were taken out of.
+    pub vertex: VertexId,
+    /// The blends across its lanes, each with its end there.
+    pub ends: Vec<(FaceId, usize)>,
+}
+
+/// The names of the corner faces and end faces a blend builds again in the places of those taken out ([`Joint`]), by
+/// the vertices of the body it builds on.
+///
+/// # Cost
+/// Per entry a name and two IDs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct JointNames {
+    /// Per vertex where blends meet, the name of the corner face there.
+    pub corners: BTreeMap<VertexId, Name>,
+    /// Per vertex at an end of a blend and the face of that blend taken out ([`Spine::round`]), the name of the end
+    /// face there.
+    pub ends: BTreeMap<(VertexId, FaceId), Name>,
+}
+
+/// Whether the blend face `f` joins blends rather than standing on supports: a corner face where blends meet
+/// ([`BlendKind::Corner`]), or an end face that closes one ([`BlendKind::End`]).
+fn is_joint(world: &World, f: FaceId) -> bool {
+    matches!(world.face(f).blend(), Some(BlendKind::Corner | BlendKind::End))
 }
 
 /// The constant radius of the round `f`, if it is a round of a constant circular section.
@@ -818,30 +884,52 @@ fn sharp_vertex(
     Some(Some(vertex))
 }
 
-/// The sharp vertices at the ends of `rounds`, per round with ends. The ends of rounds that share a vertex of their
-/// contact curves stand on one sharp vertex: a mitre of two rounds on one support pinches there, and a round that ends
-/// on a neighbour of that kind may have no edge of its own that reaches its end, only the one of the round beside it (a
-/// round capped by a face that is the support of the round it mitres with).
+/// The sharp vertices at the start and the end of each round, by its face ([`Round::face`]).
+type EndVertices = BTreeMap<FaceId, [VertexId; 2]>;
+
+/// The sharp vertices at the ends of `rounds`, per round with ends, and the faces `joints` (corner faces and end
+/// faces taken out with them) with the sharp vertex their rounds end at and those ends ([`Joint`]). The ends of rounds
+/// that share a vertex of their contact curves, directly or through a face of `joints`, are one end and stand on one
+/// sharp vertex: a mitre of two rounds on one support pinches there, a round that ends on a neighbour of that kind may
+/// have no edge of its own that reaches its end, only the one of the round beside it (a round capped by a face that is
+/// the support of the round it mitres with), and the rounds of a corner face end at the one vertex of their supports.
+/// That vertex is the point where the surfaces of the faces around the end meet. Where an edge from outside the blends
+/// arrives at a vertex of the end, it is found on that edge ([`sharp_vertex`]); a vertex of a face of `joints` that
+/// keeps an edge outside the blends stays in the body and is that point where it lies there (the vertex at which the
+/// chain of an end face ended); where no edge arrives, it is the point common to the supports of the rounds of the
+/// end ([`meeting_vertex`]).
 ///
 /// # Errors
-/// The round at an end of a group that finds no sharp vertex or two, or whose two ends fall on one.
+/// The round at an end of a group that finds no sharp vertex or two, or whose two ends fall on one; a face of `joints`
+/// at an end that finds two, or that joins no end of a round.
+///
+/// # Cost
+/// Per vertex of an end the work of [`sharp_vertex`]; per end without an edge that arrives one [`meeting_vertex`];
+/// O(ends²) to group them.
 fn sharp_ends(
     world: &mut World,
     work: &mut Work,
     out: &BTreeSet<FaceId>,
     rounds: &BTreeMap<FaceId, Round>,
-) -> Result<BTreeMap<FaceId, [VertexId; 2]>, FaceId> {
-    // The ends as a list, grouped by the vertices they share.
+    joints: &[FaceId],
+) -> Result<(EndVertices, Vec<Joint>), FaceId> {
+    // The ends as a list, then the vertices of each face of `joints`, grouped by the vertices they share.
     let mut ends: Vec<(FaceId, usize, [VertexId; 2])> = Vec::new();
     for round in rounds.values() {
         if let Some(both) = round.ends {
             ends.extend(both.iter().enumerate().map(|(k, &vertices)| (round.face, k, vertices)));
         }
     }
-    let mut group: Vec<usize> = (0..ends.len()).collect();
-    for i in 0..ends.len() {
+    let joint_vertices: Vec<Vec<VertexId>> = joints.iter().map(|&f| face_vertices(world, f)).collect();
+    let items: Vec<&[VertexId]> = ends
+        .iter()
+        .map(|end| &end.2[..])
+        .chain(joint_vertices.iter().map(Vec::as_slice))
+        .collect();
+    let mut group: Vec<usize> = (0..items.len()).collect();
+    for i in 0..items.len() {
         for j in 0..i {
-            if ends[i].2.iter().any(|v| ends[j].2.contains(v)) {
+            if items[i].iter().any(|v| items[j].contains(v)) {
                 let (from, to) = (group[i], group[j]);
                 for g in &mut group {
                     if *g == from {
@@ -851,32 +939,226 @@ fn sharp_ends(
             }
         }
     }
+    // A vertex of a face of `joints` that keeps an edge outside the blends stays in the body: a sharp vertex that lies
+    // at it is that vertex.
+    for &v in joint_vertices.iter().flatten() {
+        let stays = world
+            .vertex(v)
+            .edges()
+            .any(|e| e.faces().all(|g| !out.contains(&g.id())));
+        if stays && !work.sharp.contains(&v) {
+            work.sharp.push(v);
+            work.stands_for.entry(v).or_insert(v);
+        }
+    }
     let mut at: BTreeMap<usize, VertexId> = BTreeMap::new();
+    let mut found = |i: usize, vertex: VertexId, face: FaceId| match at.get(&group[i]) {
+        Some(&known) if known != vertex => Err(face),
+        _ => {
+            at.insert(group[i], vertex);
+            Ok(())
+        }
+    };
     for (i, &(face, _, vertices)) in ends.iter().enumerate() {
         let round = &rounds[&face];
         let [s0, s1] = round.supports;
         for (p, sides) in [(vertices[0], (s0, s1)), (vertices[1], (s1, s0))] {
             if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.size).ok_or(face)? {
-                match at.get(&group[i]) {
-                    Some(&known) if known != vertex => return Err(face),
-                    _ => {
-                        at.insert(group[i], vertex);
+                found(i, vertex, face)?;
+            }
+        }
+    }
+    // A vertex of a face of `joints` that no end has, on a support of a round of its end: the vertex at which the
+    // chain of an end face ended, with the edges of the face beyond that arrive there.
+    let of_ends: BTreeSet<VertexId> = ends.iter().flat_map(|end| end.2).collect();
+    for (j, (&f, vertices)) in joints.iter().zip(&joint_vertices).enumerate() {
+        let i = ends.len() + j;
+        let rounds_here: Vec<&Round> = (0..ends.len())
+            .filter(|&k| group[k] == group[i])
+            .map(|k| &rounds[&ends[k].0])
+            .collect();
+        for &p in vertices.iter().filter(|p| !of_ends.contains(p)) {
+            for round in &rounds_here {
+                let [s0, s1] = round.supports;
+                for (on, beyond) in [(s0, s1), (s1, s0)] {
+                    if !lies_on(world, p, on) {
+                        continue;
+                    }
+                    if let Some(vertex) = sharp_vertex(world, work, out, p, (on, beyond), round.size).ok_or(f)? {
+                        found(i, vertex, f)?;
                     }
                 }
             }
         }
     }
+    // Where no edge arrives, the point common to the supports of the rounds of the end.
+    for i in 0..ends.len() {
+        if at.contains_key(&group[i]) {
+            continue;
+        }
+        let members: Vec<usize> = (0..items.len()).filter(|&k| group[k] == group[i]).collect();
+        let mut supports: Vec<FaceId> = members
+            .iter()
+            .filter(|&&k| k < ends.len())
+            .flat_map(|&k| rounds[&ends[k].0].supports)
+            .collect();
+        supports.sort_unstable();
+        supports.dedup();
+        let mut vertices: Vec<VertexId> = members.iter().flat_map(|&k| items[k].iter().copied()).collect();
+        vertices.sort_unstable();
+        vertices.dedup();
+        let size = largest_exact(
+            members
+                .iter()
+                .filter(|&&k| k < ends.len())
+                .map(|&k| rounds[&ends[k].0].size),
+            0.0,
+            "the largest sizes of the rounds of one end as recorded, the largest of which; a tie is one",
+        );
+        let vertex = meeting_vertex(world, work, &supports, &vertices, size).ok_or(ends[i].0)?;
+        at.insert(group[i], vertex);
+    }
     let mut result: BTreeMap<FaceId, [Option<VertexId>; 2]> = BTreeMap::new();
     for (i, &(face, k, _)) in ends.iter().enumerate() {
         result.entry(face).or_default()[k] = Some(*at.get(&group[i]).ok_or(face)?);
     }
-    result
+    let result = result
         .into_iter()
         .map(|(face, [a, b])| match (a, b) {
             (Some(a), Some(b)) if a != b => Ok((face, [a, b])),
             _ => Err(face),
         })
-        .collect()
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    // Each face of `joints` with the ends of the rounds across its lanes.
+    let mut joined = Vec::with_capacity(joints.len());
+    for (j, &f) in joints.iter().enumerate() {
+        let i = ends.len() + j;
+        let across: BTreeSet<FaceId> = world
+            .face(f)
+            .lanes()
+            .filter_map(|l| l.partner())
+            .map(|p| p.face().id())
+            .collect();
+        let joins: Vec<(FaceId, usize)> = (0..ends.len())
+            .filter(|&k| group[k] == group[i])
+            .filter(|&k| rounds[&ends[k].0].faces.iter().any(|(g, _)| across.contains(g)))
+            .map(|k| (ends[k].0, ends[k].1))
+            .collect();
+        let vertex = *at.get(&group[i]).ok_or(f)?;
+        if joins.is_empty() {
+            return Err(f);
+        }
+        joined.push(Joint {
+            corner: matches!(world.face(f).blend(), Some(BlendKind::Corner)),
+            name: world.face_name(f),
+            vertex,
+            ends: joins,
+        });
+    }
+    Ok((result, joined))
+}
+
+/// The vertices of the loops of the face `f`, each once, ascending.
+///
+/// # Cost
+/// O(lanes of the face), and a sort.
+fn face_vertices(world: &World, f: FaceId) -> Vec<VertexId> {
+    let mut vertices: Vec<VertexId> = world
+        .face(f)
+        .lanes()
+        .filter_map(|l| l.start_vertex())
+        .map(|v| v.id())
+        .collect();
+    vertices.sort_unstable();
+    vertices.dedup();
+    vertices
+}
+
+/// Whether the vertex `p` lies on the face `f`: an edge at it has a lane in that face.
+///
+/// # Cost
+/// O(edges at the vertex · their lanes).
+fn lies_on(world: &World, p: VertexId, f: FaceId) -> bool {
+    world.vertex(p).edges().any(|e| e.faces().any(|g| g.id() == f))
+}
+
+/// The sharp vertex of an end of rounds at which no edge from outside the blends arrives (the end of the rounds of a
+/// corner face): the point common to the surfaces of `supports`, the supports of the rounds of the end, at least
+/// three. Newton finds it on the first three at the distance 0 ([`MeetingPoint::at_distances`]), from the middle of
+/// `at`, the vertices of the end, with the foot on each support sought from a vertex of the end on it. Every further
+/// support holds it within the tolerance, the largest of the edges of the supports, and it lies within the reach of the
+/// largest size `size` of the rounds from that middle. Where a sharp vertex made before lies there, it is that one; a
+/// new one stands for the first vertex of `at`.
+///
+/// # Returns
+/// The sharp vertex; none where there are fewer than three supports, a support has no vertex of the end, the three
+/// meet in no point near the end (two of them tangent there, Newton not converged), it lies out of reach, or a further
+/// support misses it.
+///
+/// # Cost
+/// One Newton of three unknowns ([`MeetingPoint::at_distances`]); a foot per further support; O(lanes of the supports)
+/// to find their vertices of the end.
+fn meeting_vertex(
+    world: &mut World,
+    work: &mut Work,
+    supports: &[FaceId],
+    at: &[VertexId],
+    size: f64,
+) -> Option<VertexId> {
+    let [a, b, c, further @ ..] = supports else {
+        return None;
+    };
+    let middle = Vec3::centroid(at.iter().map(|&v| world.vertex(v).point()));
+    let near = |s: FaceId| {
+        world
+            .face(s)
+            .lanes()
+            .find(|l| l.start_vertex().is_some_and(|v| at.contains(&v.id())))
+            .map(|l| l.start_uv())
+    };
+    let tol = floored_tolerance(largest_exact(
+        supports.iter().map(|&s| world.face(s).largest_edge_tolerance()),
+        0.0,
+        "stored tolerances of the edges of the supports, the largest of which; a tie is one",
+    ));
+    let side = |s: FaceId| -> Option<AtDistance<'_>> {
+        Some(AtDistance {
+            surface: world.face(s).surface(),
+            distance: 0.0,
+            near: near(s)?,
+        })
+    };
+    let point = MeetingPoint::at_distances([side(*a)?, side(*b)?, side(*c)?], middle)
+        .ok()?
+        .position;
+    // The reach bounds the search: a point at it is within it.
+    match compare_with_tolerance(point.dist(middle), SHARP_EDGE_REACH * size, tol) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return None,
+    }
+    for &s in further {
+        let surface = world.face(s).surface();
+        let domain = surface.domain(pm_numerics::Box2::unbounded()).range;
+        let foot = surface.foot(point, near(s)?, domain, PROJECTION_TARGET).ok()?;
+        if !surface.eval(foot.x, foot.y).coincides(point, tol) {
+            return None;
+        }
+    }
+    let vertex = match work
+        .sharp
+        .iter()
+        .copied()
+        .find(|&v| world.vertex(v).point().coincides(point, 2.0 * tol))
+    {
+        Some(v) => v,
+        None => {
+            let v = world.add_vertex(point, Some(tol), None);
+            work.sharp.push(v);
+            v
+        }
+    };
+    work.stands_for.entry(vertex).or_insert(at[0]);
+    Some(vertex)
 }
 
 /// A sharp edge with its curves on its two faces.
@@ -1014,9 +1296,10 @@ fn sense(world: &World, lane: pm_topology::LaneRef<'_>, sharp: EdgeId, size: f64
 
 /// The runs of lanes of `face` on the blends `out` and on the pieces of edges cut off with them ([`Work::cuts`]) as the
 /// path that replaces them: the growth of the edge before the run up to its sharp vertex, the sharp edge of each blend
-/// the face supports, the growth of the edge after the run. A whole loop on blends goes around their sharp edges in the
-/// sense of the old loop ([`sense`] of its first lane on a blend), from the end of the first sharp edge it starts at; a
-/// ring alone, which has no ends, is the new loop. None where the path does not close.
+/// the face supports, the growth of the edge after the run; a lane on a corner face or an end face adds nothing. A
+/// whole loop on blends goes around their sharp edges in the sense of the old loop ([`sense`] of its first lane on a
+/// band), from the end of the first sharp edge it starts at; a ring alone, which has no ends, is the new loop. None
+/// where the path does not close.
 ///
 /// # Cost
 /// O(lanes of `face`), one alignment per run.
@@ -1055,7 +1338,9 @@ fn plan_reroutes(
             let mut at = first.start_vertex().map(|v| v.id());
             let mut path: Vec<PlannedLane> = Vec::new();
             if whole {
-                let on_blend = *lanes.iter().find(|x| !work.is_cut(x.edge().id()))?;
+                let on_a_band =
+                    |x: &&pm_topology::LaneRef<'_>| x.partner().is_some_and(|p| band_of.contains_key(&p.face().id()));
+                let on_blend = *lanes.iter().find(|x| !work.is_cut(x.edge().id()) && on_a_band(x))?;
                 let round = *band_of.get(&on_blend.partner()?.face().id())?;
                 let (r, edge) = (rounds.get(&round)?, sharp.get(&round)?);
                 let direction = sense(world, on_blend, edge.edge, r.size)?;
@@ -1092,9 +1377,10 @@ fn plan_reroutes(
             let mut seen = BTreeSet::new();
             let mut i = begin;
             loop {
+                // A piece cut off adds nothing, nor does a corner face or an end face, which has no sharp edge.
                 let round = match work.is_cut(lanes[i].edge().id()) {
                     true => None,
-                    false => Some(*band_of.get(&lanes[i].partner()?.face().id())?),
+                    false => band_of.get(&lanes[i].partner()?.face().id()).copied(),
                 };
                 if let Some(round) = round.filter(|&round| seen.insert(round)) {
                     let r = rounds.get(&round)?;
@@ -1210,30 +1496,36 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
 /// flags where it starts there ([`World::split_edge`]). The rest of the body is not touched. A blend is read from what
 /// its face records ([`BlendKind::Section`] and the sides of its contact curves, [`pm_topology::BlendSide`]): its
 /// supports, its contact edges and its ends, for every cross section; a band that is a ring (no ends) comes out as a
-/// closed sharp edge; the faces of one run are one band with one sharp edge ([`bands`]).
+/// closed sharp edge; the faces of one run are one band with one sharp edge ([`bands`]). A corner face or an end face
+/// among `faces` ([`Joint`]) has no sharp edge and goes with the bands it joins, which end at one sharp vertex
+/// ([`sharp_ends`]).
 ///
 /// # Parameters
 /// - `world`: the world of the body, changed in place.
-/// - `faces`: the rounds to take out, faces of one body.
+/// - `faces`: the rounds to take out, faces of one body, with the corner faces and end faces among them.
 ///
 /// # Returns
-/// The spines, one sharp edge per blend, and the sharp vertices with the vertices they stand for.
+/// The spines, one sharp edge per blend, the sharp vertices with the vertices they stand for, and the corner faces and
+/// end faces taken out.
 ///
 /// # Preconditions
 /// `faces` are faces of `world`.
 ///
 /// # Errors
-/// The blend that cannot be taken out: it is no band between two supports as its face records it (a corner or an end
-/// face, a band whose sides are not recorded), its sharp edge or a sharp vertex at its ends cannot be found (an end of
-/// a band no edge reaches, such as a corner face), or a support or an edge that grows at its end cannot be rebuilt
-/// around it. The world is a working copy then and its state is meaningless.
+/// The blend that cannot be taken out: it is no band between two supports as its face records it (a band whose sides
+/// are not recorded), its sharp edge or a sharp vertex at its ends cannot be found (an end of bands with fewer than
+/// three supports and no edge that arrives), a corner face or an end face joins no band taken out, or a support or an
+/// edge that grows at its end cannot be rebuilt around it. The world is a working copy then and its state is
+/// meaningless.
 ///
 /// # Cost
 /// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
 pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, FaceId> {
     let out: BTreeSet<FaceId> = faces.iter().copied().collect();
+    // A corner face or an end face joins blends and has no sharp edge of its own: it goes with them.
+    let joints: Vec<FaceId> = faces.iter().copied().filter(|&f| is_joint(world, f)).collect();
     let mut read = Vec::with_capacity(faces.len());
-    for &f in faces {
+    for &f in faces.iter().filter(|f| !joints.contains(f)) {
         read.push(read_round(world, &out, f).ok_or(f)?);
     }
     let rounds: BTreeMap<FaceId, Round> = bands(read)?.into_iter().map(|r| (r.face, r)).collect();
@@ -1247,7 +1539,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
         cuts: BTreeMap::new(),
         stands_for: BTreeMap::new(),
     };
-    let sharp_ends = sharp_ends(world, &mut work, &out, &rounds)?;
+    let (sharp_ends, joints) = sharp_ends(world, &mut work, &out, &rounds, &joints)?;
     let mut sharp = BTreeMap::new();
     for round in rounds.values() {
         let ends = sharp_ends.get(&round.face).copied();
@@ -1341,6 +1633,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
     Ok(Unblended {
         spines,
         vertices: work.stands_for,
+        joints,
     })
 }
 
@@ -1480,6 +1773,162 @@ mod tests {
         assert_eq!(world.body(body).edges().count(), 12);
         assert_eq!(world.body(body).vertices().count(), 8);
         assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn taking_out_the_rounds_of_a_corner_face_brings_back_the_point_of_their_three_supports() {
+        // The three edges at the corner (40, 20, 10) of the plate rounded by 2: three rounds and the corner face of
+        // the ball where they meet. Taken out together, the plate is whole again; the corner face has no sharp edge,
+        // and its rounds end at the point of the top and the two sides, the vertex the corner face stands for.
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let at = Vec3::new(40.0, 20.0, 10.0);
+        let edges = [
+            Vec3::new(0.0, 20.0, 10.0),
+            Vec3::new(40.0, 0.0, 10.0),
+            Vec3::new(40.0, 20.0, 0.0),
+        ]
+        .map(|other| edge(&world, body, at, other));
+        round(&mut world, body, &edges, 2.0);
+        let taken = blends(&world, body);
+        let corner = *taken
+            .iter()
+            .find(|&&f| world.face(f).blend() == Some(&BlendKind::Corner))
+            .expect("the corner face");
+        let name = world.face_name(corner);
+        let unblended = unblend(&mut world, &taken).expect("the rounds and their corner");
+        assert_eq!(unblended.spines.len(), 3);
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert_eq!(
+            (world.body(body).faces().count(), world.body(body).edges().count()),
+            (6, 12)
+        );
+        assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
+        let [joint] = &unblended.joints[..] else {
+            panic!("one joint: {:?}", unblended.joints);
+        };
+        assert!(joint.corner && joint.name == name);
+        assert!(world.vertex(joint.vertex).point().coincides(at, 1e-9));
+        let mut joined: Vec<FaceId> = joint.ends.iter().map(|&(round, _)| round).collect();
+        joined.sort_unstable();
+        let mut rounds: Vec<FaceId> = unblended.spines.iter().map(|s| s.round).collect();
+        rounds.sort_unstable();
+        assert_eq!(joined, rounds, "the corner joins its three rounds");
+        assert!(
+            unblended
+                .spines
+                .iter()
+                .all(|s| world.edge(s.edges[0]).vertices().any(|v| v.id() == joint.vertex))
+        );
+    }
+
+    #[test]
+    fn the_point_of_three_supports_is_the_vertex_an_edge_that_arrives_finds() {
+        // The four rounds of the top of the plate mitre at its corners, where the vertical edges arrive: taken out,
+        // each corner is the end of a vertical edge grown up to the top. The point common to the top and the two sides
+        // at a corner, sought from the vertices of the end without an edge, is that point; with two supports there is
+        // none.
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let rim = top_rim(&world, body);
+        round(&mut world, body, &rim, 2.0);
+        let corner = Vec3::new(40.0, 20.0, 10.0);
+        let near: Vec<VertexId> = world
+            .body(body)
+            .vertices()
+            .filter(|v| v.point().dist(corner) < 4.0)
+            .map(|v| v.id())
+            .collect();
+        let supports = [Vec3::Z, Vec3::X, Vec3::Y].map(|normal| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| {
+                    use pm_face_algorithms::prelude::*;
+                    f.blend().is_none() && f.normal(f.inner_point()).coincides(normal, 1e-9)
+                })
+                .expect("a support")
+                .id()
+        });
+        let mut ordered = supports.to_vec();
+        ordered.sort_unstable();
+        let mut work = Work {
+            sharp: Vec::new(),
+            growths: BTreeMap::new(),
+            cuts: BTreeMap::new(),
+            stands_for: BTreeMap::new(),
+        };
+        let mut copy = world.clone();
+        let found = meeting_vertex(&mut copy, &mut work, &ordered, &near, 2.0).expect("three planes");
+        assert!(
+            copy.vertex(found).point().coincides(corner, 1e-9),
+            "{:?}",
+            copy.vertex(found).point()
+        );
+        assert_eq!(
+            meeting_vertex(&mut copy, &mut work, &ordered, &near, 2.0),
+            Some(found),
+            "a sharp vertex made before is the one there"
+        );
+        assert_eq!(meeting_vertex(&mut copy, &mut work, &ordered[..2], &near, 2.0), None);
+        let taken = blends(&world, body);
+        unblend(&mut world, &taken).expect("bands between two supports");
+        let arrived = world
+            .body(body)
+            .vertices()
+            .find(|v| v.point().coincides(corner, 1e-9))
+            .expect("the corner, where the vertical edge grew to");
+        assert!(arrived.point().coincides(copy.vertex(found).point(), 1e-9));
+    }
+
+    #[test]
+    fn taking_out_a_round_with_its_end_faces_ends_its_sharp_edge_at_the_vertices_where_its_chain_ended() {
+        // The top edge of the arc of the D-shaped prism rounded by 1 ends at its cross sections through the vertical
+        // edges at the corners, closed by end faces. Taken out with them, the prism is whole again: the vertices at
+        // the corners, which keep the edges of the top along the lines, are the ends of the sharp edge, and the
+        // vertical edges grow up to them again.
+        let mut world = World::new();
+        let body = crate::blend_tests::d_prism(&mut world);
+        let corners: Vec<(VertexId, Vec3)> = world
+            .body(body)
+            .vertices()
+            .filter(|v| (v.point().z - 10.0).abs() < 1e-9 && v.point().x > 0.0)
+            .map(|v| (v.id(), v.point()))
+            .collect();
+        assert_eq!(corners.len(), 2);
+        let arc = world
+            .body(body)
+            .edges()
+            .find(|e| matches!(e.curve(), pm_geometry::Curve::Circle(_)) && e.vertices().all(|v| v.point().z > 9.0))
+            .map(|e| e.id())
+            .expect("the top edge of the arc");
+        let before = volume(&world, body);
+        round(&mut world, body, &[arc], 1.0);
+        let taken = blends(&world, body);
+        assert_eq!(taken.len(), 3, "the round and its two end faces");
+        let unblended = unblend(&mut world, &taken).expect("the round and its end faces");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert_eq!(world.body(body).faces().count(), 6);
+        assert!((volume(&world, body) - before).abs() < 1e-6);
+        assert_eq!(unblended.joints.len(), 2);
+        let round = unblended.spines[0].round;
+        let mut ends: Vec<usize> = Vec::new();
+        for joint in &unblended.joints {
+            assert!(!joint.corner);
+            let [(of, end)] = joint.ends[..] else {
+                panic!("an end face closes one round: {:?}", joint.ends);
+            };
+            assert_eq!(of, round);
+            ends.push(end);
+            assert!(
+                corners.iter().any(|&(v, _)| v == joint.vertex),
+                "the vertex at the corner stays"
+            );
+        }
+        ends.sort_unstable();
+        assert_eq!(ends, vec![0, 1], "one at each end of the round");
     }
 
     #[test]

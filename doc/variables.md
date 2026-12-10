@@ -192,6 +192,8 @@ A part holds only valid tables. The value of every variable is part of the table
 | Plane | **Distance**, **Angle** |
 | Hole | **HoleDiameter**, **HoleDepth**, **HeadDiameter**, **HeadDepth**, HeadAngle, TipAngle, ThreadDiameter, ThreadPitch, ThreadDepth, Engagement |
 | Helix | Pitch, Height, Revolutions (plain), Taper, StartAngle |
+| Project Curve | Degree (a count) and Tolerance, while its curve is rebuilt |
+| Edit Curve | Degree (a count); ControlPoints (a count) or Tolerance, by the method of the rebuild; per move MoveOffset(move, axis), the three components of its offset, and MoveWeight(move) (plain) where it sets a weight |
 | Linear and Circular Pattern | Spacing(direction): a length in a linear pattern, an angle in a circular one (between neighbours, or the total angle of equal spacing); Count(direction); Increment(direction), the increment of the spacing; UpToOffset(direction) of a linear pattern; per entry of Instances to Vary ModifiedPlace(entry, direction), a length or an angle by the layout. A second arm of a circular pattern has numbers of its own only if it is not symmetric. |
 | Extend Surface, Offset Surface, Move Face | Distance |
 | Draft | Draft (the angle) |

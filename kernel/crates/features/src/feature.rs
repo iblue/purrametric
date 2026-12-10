@@ -11,6 +11,7 @@ use crate::chamfer::ChamferFeature;
 use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
+use crate::edit_curve::{EditCurveFeature, EditCurveReport};
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
@@ -151,6 +152,8 @@ pub enum Feature {
     Helix(HelixFeature),
     /// A curve of a sketch or a curve feature projected along a direction onto Faces.
     ProjectCurve(ProjectCurveFeature),
+    /// Curves rebuilt as one clean B-spline and shaped by moves of its control points.
+    EditCurve(EditCurveFeature),
     /// Bodies mirrored in a plane.
     Mirror(MirrorFeature),
     /// Bodies copied along one or two directions or about an axis.
@@ -206,6 +209,7 @@ impl Feature {
             Feature::Point(f) => f.header(),
             Feature::Helix(f) => f.header(),
             Feature::ProjectCurve(f) => f.header(),
+            Feature::EditCurve(f) => f.header(),
             Feature::Mirror(f) => f.header(),
             Feature::Pattern(f) => f.header(),
             Feature::DeleteFace(f) => f.header(),
@@ -252,6 +256,7 @@ impl Feature {
             Feature::Point(_) => Token::ConstructionPoint,
             Feature::Helix(_) => Token::Helix,
             Feature::ProjectCurve(_) => Token::ProjectCurve,
+            Feature::EditCurve(_) => Token::EditCurve,
             Feature::Mirror(_) => Token::Mirror,
             Feature::Pattern(f) => f.layout().kind(),
             Feature::DeleteFace(_) => Token::DeleteFace,
@@ -299,6 +304,7 @@ impl Feature {
             Feature::Point(f) => f.header_mut(),
             Feature::Helix(f) => f.header_mut(),
             Feature::ProjectCurve(f) => f.header_mut(),
+            Feature::EditCurve(f) => f.header_mut(),
             Feature::Mirror(f) => f.header_mut(),
             Feature::Pattern(f) => f.header_mut(),
             Feature::DeleteFace(f) => f.header_mut(),
@@ -325,7 +331,12 @@ impl Feature {
     pub fn is_hideable(&self) -> bool {
         matches!(
             self,
-            Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_) | Feature::ProjectCurve(_)
+            Feature::Sketch(_)
+                | Feature::Plane(_)
+                | Feature::Point(_)
+                | Feature::Helix(_)
+                | Feature::ProjectCurve(_)
+                | Feature::EditCurve(_)
         )
     }
 
@@ -338,6 +349,7 @@ impl Feature {
             Feature::Point(f) => f.is_hidden(),
             Feature::Helix(f) => f.is_hidden(),
             Feature::ProjectCurve(f) => f.is_hidden(),
+            Feature::EditCurve(f) => f.is_hidden(),
             Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
@@ -378,6 +390,7 @@ impl Feature {
             Feature::Point(f) => f.set_hidden(hidden),
             Feature::Helix(f) => f.set_hidden(hidden),
             Feature::ProjectCurve(f) => f.set_hidden(hidden),
+            Feature::EditCurve(f) => f.set_hidden(hidden),
             other => panic!(
                 "{} is a sketch, a plane, a point or a helix feature, which can be hidden",
                 other.name().to_text()
@@ -414,6 +427,7 @@ impl Feature {
             Feature::Point(f) => f.references(),
             Feature::Helix(f) => f.references(),
             Feature::ProjectCurve(f) => f.references(),
+            Feature::EditCurve(f) => f.references(),
             Feature::Mirror(f) => f.references(),
             Feature::Pattern(f) => f.references(),
             Feature::DeleteFace(f) => f.references(),
@@ -455,6 +469,7 @@ impl Feature {
             Feature::Point(f) => f.set_reference(index, reference),
             Feature::Helix(f) => f.set_reference(index, reference),
             Feature::ProjectCurve(f) => f.set_reference(index, reference),
+            Feature::EditCurve(f) => f.set_reference(index, reference),
             Feature::Mirror(f) => f.set_reference(index, reference),
             Feature::Pattern(f) => f.set_reference(index, reference),
             Feature::DeleteFace(f) => f.set_reference(index, reference),
@@ -601,6 +616,8 @@ impl Feature {
             Feature::Plane(f) => f.numbers(),
             Feature::Point(f) => f.numbers(),
             Feature::Helix(f) => f.numbers(),
+            Feature::ProjectCurve(f) => f.numbers(),
+            Feature::EditCurve(f) => f.numbers(),
             Feature::Hole(f) => f.numbers(),
             Feature::Pattern(f) => f.numbers(),
             Feature::ExtendSurface(f) => f.numbers(),
@@ -622,7 +639,6 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
             | Feature::SplitLine(_)
-            | Feature::ProjectCurve(_)
             | Feature::Subd(_) => Vec::new(),
         }
     }
@@ -649,6 +665,7 @@ impl Feature {
             | Feature::Point(_)
             | Feature::Helix(_)
             | Feature::ProjectCurve(_)
+            | Feature::EditCurve(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -687,6 +704,7 @@ impl Feature {
             | Feature::Point(_)
             | Feature::Helix(_)
             | Feature::ProjectCurve(_)
+            | Feature::EditCurve(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -727,6 +745,7 @@ impl Feature {
             | Feature::Point(_)
             | Feature::Helix(_)
             | Feature::ProjectCurve(_)
+            | Feature::EditCurve(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
@@ -825,6 +844,7 @@ impl Feature {
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::ProjectCurve(f) => f.source().iter().collect(),
+            Feature::EditCurve(f) => f.inputs().iter().collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
             Feature::Rib(f) => f.profile().iter().collect(),
@@ -890,6 +910,7 @@ impl Feature {
             Feature::Point(f) => f.regenerate(ctx),
             Feature::Helix(f) => f.regenerate(ctx),
             Feature::ProjectCurve(f) => f.regenerate(ctx),
+            Feature::EditCurve(f) => f.regenerate(ctx),
             Feature::Mirror(f) => f.regenerate(ctx),
             Feature::Pattern(f) => f.regenerate(ctx),
             Feature::DeleteFace(f) => f.regenerate(ctx),
@@ -943,6 +964,7 @@ impl Feature {
             | Feature::Point(_)
             | Feature::Helix(_)
             | Feature::ProjectCurve(_)
+            | Feature::EditCurve(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)
@@ -1049,6 +1071,28 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.direction(&mut ctx)
+    }
+
+    /// What an Edit Curve reports in `input`, the state before the feature, after the features `earlier`, for its page
+    /// and its handles ([`EditCurveFeature::report`]); none for the other kinds. The references resolve as in
+    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`EditCurveFeature::report`].
+    ///
+    /// # Cost
+    /// That of [`EditCurveFeature::report`]; the context clones `input` in O(1).
+    pub fn edit_curve_report(
+        &self,
+        input: &State,
+        earlier: &[Feature],
+    ) -> Result<Option<EditCurveReport>, FeatureError> {
+        let Feature::EditCurve(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        f.report(&mut ctx).map(Some)
     }
 
     /// Where the springs of a curvature-continuous fillet lie in `input`, the state before the feature, after the

@@ -79,4 +79,16 @@ direction: OfTwo, } | { "type": "thickness" } | { "type": "secondThickness" } | 
 /**
  * The coordinate.
  */
-axis: Coordinate, } | { "type": "factor" } | { "type": "share" };
+axis: Coordinate, } | { "type": "factor" } | { "type": "share" } | { "type": "degree" } | { "type": "controlPoints" } | { "type": "tolerance" } | { "type": "moveOffset", 
+/**
+ * The index of the move.
+ */
+entry: number, 
+/**
+ * The coordinate.
+ */
+axis: Coordinate, } | { "type": "moveWeight", 
+/**
+ * The index of the move.
+ */
+entry: number, };

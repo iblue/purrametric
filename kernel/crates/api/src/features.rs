@@ -9,28 +9,30 @@ use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
-    CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
-    DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft,
-    DraftFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, ExtrudeStart as KernelStart, FaceScope, Feature, FeatureError, FeatureFailure,
-    FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
-    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    CircularSecond as KernelSecond, ControlMove as KernelControlMove, ControlPlace as KernelControlPlace,
+    Coordinate as KernelCoordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature,
+    ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceScope, Feature, FeatureError,
+    FeatureFailure, FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
     LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, MoveFaceFeature, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
-    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
-    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
-    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
+    Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature,
+    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
+    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition,
+    PointFeature, ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
+    SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature,
+    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
+    Vary as KernelVary, resolve_faces, seed_numbers,
 };
+use pm_geometric_algorithms::{Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
@@ -39,17 +41,18 @@ use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
-    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView,
-    ControlPlace as WireControlPlace, Coordinate, CurvePreviewView, DeleteFaceOption, DirectionMarkerView, Draft,
-    EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl as WireFilletControl,
-    FilletCrossSection as WireCrossSection, FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind,
-    FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
-    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
-    MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SpringView,
-    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView, ControlMove,
+    ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView, CurveRebuild, DeleteFaceOption,
+    DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart,
+    FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
+    FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead,
+    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
+    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, MoveFrame,
+    MoveTargetView, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
+    ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView,
+    SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
@@ -462,6 +465,15 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelSense::Along => ProjectionSense::Along,
                 KernelSense::Against => ProjectionSense::Against,
             },
+            rebuild: f
+                .rebuild_degree_and_tolerance()
+                .map(|(degree, tolerance)| ProjectionRebuild { degree, tolerance }),
+        },
+        Feature::EditCurve(f) => FeatureSpec::EditCurve {
+            inputs: f.inputs().iter().map(|r| names.id(r.name())).collect(),
+            rebuild: rebuild_view(f.rebuild()),
+            moves: f.moves().iter().map(|m| move_view(m, names)).collect(),
+            flatten_onto: f.flatten_onto().map(|choice| choice_view(choice, names)),
         },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
@@ -958,6 +970,37 @@ fn motion_view(motion: &KernelMotion, names: &mut NameTable) -> Motion {
 }
 
 /// The wire form of a choice of a plane.
+/// The wire form of the rebuild of an Edit Curve.
+fn rebuild_view(rebuild: &KernelRebuild) -> CurveRebuild {
+    CurveRebuild {
+        degree: rebuild.degree,
+        method: match rebuild.method {
+            KernelRebuildMethod::Count(count) => RebuildMethod::Count { count },
+            KernelRebuildMethod::Tolerance(tolerance) => RebuildMethod::Tolerance { tolerance },
+        },
+        hold_ends: rebuild.hold_ends,
+        hold_tangents: rebuild.hold_tangents,
+        keep_corners: rebuild.keep_corners,
+    }
+}
+
+/// The wire form of a move of a control point of an Edit Curve.
+fn move_view(m: &KernelControlMove, names: &mut NameTable) -> ControlMove {
+    ControlMove {
+        index: m.index(),
+        of: m.of(),
+        share: m.share(),
+        frame: match m.frame() {
+            KernelMoveFrame::World => MoveFrame::World,
+            KernelMoveFrame::Curve => MoveFrame::Curve,
+        },
+        offset: m.offset().into(),
+        to: m.to().map(|r| names.id(r.name())),
+        weight: m.weight(),
+        active: m.is_active(),
+    }
+}
+
 fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
     match choice {
         KernelChoice::Base(plane) => PlaneChoice::Base {
@@ -1057,6 +1100,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Point { .. } => Token::ConstructionPoint,
         FeatureSpec::Helix { .. } => Token::Helix,
         FeatureSpec::ProjectCurve { .. } => Token::ProjectCurve,
+        FeatureSpec::EditCurve { .. } => Token::EditCurve,
         FeatureSpec::Hole { .. } => Token::Hole,
         FeatureSpec::Rib { .. } => Token::Rib,
         FeatureSpec::Mirror { .. } => Token::Mirror,
@@ -1424,6 +1468,7 @@ pub fn build_feature(
             along,
             faces,
             sense,
+            rebuild,
         } => {
             let source = references(source, "a projection needs the curves to project", input, names)?;
             let along = along.map(|plane| kernel_choice(&plane, input, names)).transpose()?;
@@ -1436,8 +1481,40 @@ pub fn build_feature(
                 ProjectionSense::Along => KernelSense::Along,
                 ProjectionSense::Against => KernelSense::Against,
             };
-            Ok(Feature::ProjectCurve(ProjectCurveFeature::new(
-                name, source, along, faces, sense,
+            let rebuild = rebuild
+                .map(|r| {
+                    finite_tolerance(r.tolerance)?;
+                    Ok::<_, Refusal>(ProjectCurveFeature::rebuild_within(r.degree, r.tolerance))
+                })
+                .transpose()?;
+            Ok(Feature::ProjectCurve(
+                ProjectCurveFeature::new(name, source, along, faces, sense).with_rebuild(rebuild),
+            ))
+        }
+        FeatureSpec::EditCurve {
+            inputs,
+            rebuild,
+            moves,
+            flatten_onto,
+        } => {
+            let inputs = inputs
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<_, _>>()?;
+            let rebuild = kernel_rebuild(rebuild)?;
+            let moves = moves
+                .iter()
+                .map(|m| kernel_move(m, input, names))
+                .collect::<Result<_, _>>()?;
+            let flatten_onto = flatten_onto
+                .map(|plane| kernel_choice(&plane, input, names))
+                .transpose()?;
+            Ok(Feature::EditCurve(EditCurveFeature::new(
+                name,
+                inputs,
+                rebuild,
+                moves,
+                flatten_onto,
             )))
         }
         FeatureSpec::Mirror { plane, seed, propagate } => {
@@ -1844,6 +1921,64 @@ fn kernel_point(choice: &PointChoice, input: &mut Input<'_>, names: &NameTable) 
 ///
 /// # Errors
 /// Those of [`reference`].
+/// A tolerance of a rebuild as the kernel takes it: finite. Whether it lies above the linear resolution the feature
+/// decides when it regenerates.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a tolerance that is not finite.
+fn finite_tolerance(tolerance: f64) -> Result<(), Refusal> {
+    match tolerance.is_finite() {
+        true => Ok(()),
+        false => Err(Refusal::BadRequest(format!("the tolerance {tolerance} of a rebuild"))),
+    }
+}
+
+/// The kernel's form of the rebuild of an Edit Curve. The degree and the count are checked when the feature
+/// regenerates.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a tolerance that is not finite.
+fn kernel_rebuild(rebuild: &CurveRebuild) -> Result<KernelRebuild, Refusal> {
+    let method = match rebuild.method {
+        RebuildMethod::Count { count } => KernelRebuildMethod::Count(count),
+        RebuildMethod::Tolerance { tolerance } => {
+            finite_tolerance(tolerance)?;
+            KernelRebuildMethod::Tolerance(tolerance)
+        }
+    };
+    Ok(KernelRebuild {
+        degree: rebuild.degree,
+        method,
+        hold_ends: rebuild.hold_ends,
+        hold_tangents: rebuild.hold_tangents,
+        keep_corners: rebuild.keep_corners,
+    })
+}
+
+/// The kernel's form of a move of a control point of an Edit Curve. Whether its weight is positive the feature decides
+/// when it regenerates.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an index not below the count, a share outside [0, 1], an offset or a weight that is not
+/// finite; the errors of the reference to its point.
+fn kernel_move(m: &ControlMove, input: &mut Input<'_>, names: &NameTable) -> Result<KernelControlMove, Refusal> {
+    let offset = Vec3::from(m.offset);
+    if !KernelControlMove::holds(m.index, m.of, m.share) || !offset.is_finite() || !m.weight.is_none_or(f64::is_finite)
+    {
+        return Err(Refusal::BadRequest(format!("the move {m:?} of a control point")));
+    }
+    let to = m.to.map(|id| reference(id, input, names)).transpose()?;
+    let frame = match m.frame {
+        MoveFrame::World => KernelMoveFrame::World,
+        MoveFrame::Curve => KernelMoveFrame::Curve,
+    };
+    Ok(KernelControlMove::new(m.index, m.of, m.share)
+        .with_offset(frame, offset)
+        .with_to(to)
+        .with_weight(m.weight)
+        .with_active(m.active))
+}
+
 fn kernel_choice(choice: &PlaneChoice, input: &mut Input<'_>, names: &NameTable) -> Result<KernelChoice, Refusal> {
     Ok(match choice {
         PlaneChoice::Base { plane } => KernelChoice::Base(kernel_plane(*plane)),
@@ -2148,6 +2283,16 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(along.and_then(|plane| plane.reference()));
             found.extend(faces.iter().flatten());
         }
+        Some(FeatureSpec::EditCurve {
+            inputs,
+            moves,
+            flatten_onto,
+            ..
+        }) => {
+            found.extend(inputs);
+            found.extend(moves.iter().filter_map(|m| m.to));
+            found.extend(flatten_onto.and_then(|plane| plane.reference()));
+        }
         Some(FeatureSpec::Extrude {
             profile,
             extent,
@@ -2416,6 +2561,10 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
         _ => None,
     });
     let count = |n: usize| u32::try_from(n).expect("a curve has fewer than 2³² pieces");
+    let edit = report
+        .and_then(|_| part.state_before(at))
+        .and_then(|input| features[at].edit_curve_report(input, &features[..at]).ok().flatten())
+        .map(|report| edit_curve_view(&report));
     match (report, direction) {
         (None, None) => None,
         (report, direction) => Some(CurvePreviewView {
@@ -2424,7 +2573,46 @@ pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) ->
             length: report.and_then(|r| r.length),
             closed: report.is_some_and(|r| r.closed),
             direction,
+            fit: report.and_then(|r| r.fit).map(|fit| CurveFitView {
+                count: count(fit.count),
+                deviation: fit.deviation,
+            }),
+            edit,
         }),
+    }
+}
+
+/// The wire form of the report of an Edit Curve.
+fn edit_curve_view(report: &pm_features::EditCurveReport) -> EditCurveView {
+    let index = |i: usize| u32::try_from(i).expect("a curve has fewer than 2³² control points");
+    let points = |points: &[Vec3]| points.iter().map(|&p| p.into()).collect();
+    EditCurveView {
+        degree: index(report.degree),
+        base: points(&report.base),
+        points: points(&report.points),
+        weights: report.weights.clone(),
+        shares: report.shares.clone(),
+        frames: report.frames.iter().map(|axes| axes.map(Into::into)).collect(),
+        moves: report
+            .moves
+            .iter()
+            .map(|target| MoveTargetView {
+                point: index(target.point),
+                by_place: target.by_place,
+            })
+            .collect(),
+        corners: report.corners.iter().map(|&c| index(c)).collect(),
+        base_deviation: report.base_deviation,
+        edited_deviation: report.edited_deviation,
+        deviations: report
+            .deviations
+            .iter()
+            .map(|&(at, deviation)| DeviationView {
+                at: at.into(),
+                deviation,
+            })
+            .collect(),
+        reached: report.reached,
     }
 }
 
@@ -2519,6 +2707,24 @@ fn wire_set(set: usize) -> u32 {
     u32::try_from(set).expect("the sets of a feature are numbered on the wire")
 }
 
+/// The wire form of a coordinate of a number of a feature.
+fn wire_coordinate(axis: KernelCoordinate) -> Coordinate {
+    match axis {
+        KernelCoordinate::X => Coordinate::X,
+        KernelCoordinate::Y => Coordinate::Y,
+        KernelCoordinate::Z => Coordinate::Z,
+    }
+}
+
+/// The kernel's form of a coordinate of a number of a feature.
+fn kernel_coordinate(axis: Coordinate) -> KernelCoordinate {
+    match axis {
+        Coordinate::X => KernelCoordinate::X,
+        Coordinate::Y => KernelCoordinate::Y,
+        Coordinate::Z => KernelCoordinate::Z,
+    }
+}
+
 /// The wire form of a number of a feature's parameters.
 pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
     let of_two = |which: KernelOfTwo| match which {
@@ -2589,14 +2795,18 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::SecondThickness => FeatureParameter::SecondThickness,
         KernelParameter::Strength => FeatureParameter::Strength,
         KernelParameter::Vector(axis) => FeatureParameter::Vector {
-            axis: match axis {
-                KernelCoordinate::X => Coordinate::X,
-                KernelCoordinate::Y => Coordinate::Y,
-                KernelCoordinate::Z => Coordinate::Z,
-            },
+            axis: wire_coordinate(axis),
         },
         KernelParameter::Factor => FeatureParameter::Factor,
         KernelParameter::Share => FeatureParameter::Share,
+        KernelParameter::Degree => FeatureParameter::Degree,
+        KernelParameter::ControlPoints => FeatureParameter::ControlPoints,
+        KernelParameter::Tolerance => FeatureParameter::Tolerance,
+        KernelParameter::MoveOffset(entry, axis) => FeatureParameter::MoveOffset {
+            entry: wire_set(entry),
+            axis: wire_coordinate(axis),
+        },
+        KernelParameter::MoveWeight(entry) => FeatureParameter::MoveWeight { entry: wire_set(entry) },
     }
 }
 
@@ -2652,13 +2862,16 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::Thickness => KernelParameter::Thickness,
         FeatureParameter::SecondThickness => KernelParameter::SecondThickness,
         FeatureParameter::Strength => KernelParameter::Strength,
-        FeatureParameter::Vector { axis } => KernelParameter::Vector(match axis {
-            Coordinate::X => KernelCoordinate::X,
-            Coordinate::Y => KernelCoordinate::Y,
-            Coordinate::Z => KernelCoordinate::Z,
-        }),
+        FeatureParameter::Vector { axis } => KernelParameter::Vector(kernel_coordinate(axis)),
         FeatureParameter::Factor => KernelParameter::Factor,
         FeatureParameter::Share => KernelParameter::Share,
+        FeatureParameter::Degree => KernelParameter::Degree,
+        FeatureParameter::ControlPoints => KernelParameter::ControlPoints,
+        FeatureParameter::Tolerance => KernelParameter::Tolerance,
+        FeatureParameter::MoveOffset { entry, axis } => {
+            KernelParameter::MoveOffset(set(entry), kernel_coordinate(axis))
+        }
+        FeatureParameter::MoveWeight { entry } => KernelParameter::MoveWeight(set(entry)),
     }
 }
 

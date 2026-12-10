@@ -142,6 +142,16 @@ const BODIES = {
     ` stroke-dasharray="1.2 1.2"/>` +
     `<path d="M7.32 4.5C15.46 3.2 8.54 8.8 16.68 7.5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
     `<path d="M7.32 9.5C15.46 8.2 8.54 13.8 16.68 12.5" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // The input curve, and the edited curve over its control polygon, pulled up by the control point that was moved.
+  editCurve:
+    `<path d="M3 18.5Q12 14 21 18.5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3 18.5L12 3.5L21 18.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M3 18.5Q12 3.5 21 18.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M12 9.7V8" stroke="${A}" stroke-width="1.3"/>` +
+    `<path d="M12 6L13.6 8.4L10.4 8.4Z" fill="${A}" stroke="none"/>` +
+    `<circle cx="3" cy="18.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="21" cy="18.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="12" cy="3.5" r="2.2" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
   // A curved sheet, bent like a cylinder, and a curve drawn on it, which follows its bend.
   surfaceSketch:
     `<path d="M3 9C3 5 9 3.5 12 6.5C15 9.5 21 8 21 4L21 15C21 19 15 20.5 12 17.5C9 14.5 3 16 3 20Z"` +

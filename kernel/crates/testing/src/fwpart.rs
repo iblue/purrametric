@@ -19,7 +19,8 @@
 //! | `deleteBody` | Delete Body |
 //! | `rib` | Rib: the curves of the open chains of its sketch, one Rib per side they grow to |
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
-//! | `projectCurve` | Project Curve: the exact pieces on the Faces, not rebuilt as one NURBS |
+//! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
+//! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is the one of meowNURBS, and its tension has no
@@ -305,6 +306,7 @@ impl Builder {
             "surfaceOffset" => self.offset_surface(f),
             "extend" => self.extend(f),
             "projectCurve" => self.project_curve(f),
+            "editCurve" => self.edit_curve(f),
             "rib" => self.rib(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }

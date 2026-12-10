@@ -62,6 +62,7 @@ mod overlay;
 mod patch_tree;
 mod planar_loop;
 mod plane_crossing;
+mod rebuild;
 mod result;
 mod sample;
 mod spine;
@@ -108,6 +109,7 @@ pub use meownurbs::{FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFail
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use overlay::{Overlay, OverlayCorner, overlay};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
+pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};
 pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
     CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
@@ -2304,7 +2306,8 @@ pub trait GeometricAlgorithmsPCurve {
 }
 
 /// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it
-/// ([`Self::spines`]), and the chain moved sideways in its plane ([`Self::offset_in`]).
+/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), and the chain rebuilt as one
+/// B-spline ([`Self::rebuilt`]).
 pub trait GeometricAlgorithmsChain {
     /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
     /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
@@ -2389,6 +2392,65 @@ pub trait GeometricAlgorithmsChain {
     /// assert_eq!(moved[0].end, moved[1].start);
     /// ```
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>;
+
+    /// The chain rebuilt as one B-spline of the degree of `rebuild`, by least squares (see the module of the rebuild):
+    /// knots over [0, 1] in the share of the arc length, a knot of multiplicity p with its control point held on every
+    /// kept joint, the simple knots spread over the stretches between them by their lengths; ends and tangents held as
+    /// `rebuild` says on an open chain; periodic on a closed one, begun at the first kept joint where there is one. The
+    /// parameters are corrected to the feet on the fit until a round no longer lowers the deviation by more than
+    /// [`pm_numerics::FIT_ACCURACY`]. With a count, that many control points; with a tolerance, the fewest whose fit lies
+    /// within it, or the closest fit found where even the most miss it.
+    ///
+    /// # Parameters
+    /// - `kept`: the joints kept as corners, ascending, each the start of a piece (1 to pieces − 1 on an open chain, 0
+    ///   to pieces − 1 on a closed one of several pieces): the caller's choice by `keep_corners` and the joints of the
+    ///   chain.
+    /// - `rebuild`: the degree, the method and what is held; `keep_corners` is not read.
+    ///
+    /// # Returns
+    /// The data, the control points on the kept corners, the deviation both ways, whether a tolerance was reached and
+    /// the places measured.
+    ///
+    /// # Errors
+    /// [`RebuildError::Singular`] for least squares without a unique solution; [`RebuildError::TangentNotHeld`] where a
+    /// held tangent comes out with a length that is not above the linear resolution; [`RebuildError::NotConverged`]
+    /// where a length, a parameter by arc length or a foot point cannot be found (a fit that is not regular).
+    ///
+    /// # Preconditions
+    /// A degree from [`REBUILD_MIN_DEGREE`] to the highest degree of a NURBS; a count from [`Rebuild::fewest`] to
+    /// [`Rebuild::most`]; a tolerance above the linear resolution beyond [`pm_numerics::FIT_ACCURACY`]; `kept`
+    /// ascending joints of the chain.
+    ///
+    /// # Cost
+    /// Per fit a least squares within its band, O(m · (p + 1)²) for m places and degree p, and a foot per place per
+    /// round of the correction; a search for a parameter by arc length per place. The tolerance method about 2 log₂ n
+    /// fits for n control points.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{Rebuild, RebuildMethod};
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines in an L, the corner kept: a quadratic knot of multiplicity 2 at the corner, whose control point lies
+    /// // on it; each leg a straight span, so the fit lies on the chain.
+    /// let leg = |from: Vec3, along: Vec3| ChainPiece::new(Curve::Line(Line::new(from, along)), 0.0, 4.0, false);
+    /// let chain = CurveChain::new(vec![leg(Vec3::ZERO, Vec3::X), leg(Vec3::new(4.0, 0.0, 0.0), Vec3::Y)], false);
+    /// let rebuild = Rebuild {
+    ///     degree: 2,
+    ///     method: RebuildMethod::Count(5),
+    ///     hold_ends: true,
+    ///     hold_tangents: false,
+    ///     keep_corners: true,
+    /// };
+    /// let rebuilt = chain.rebuilt(&[1], &rebuild).expect("a fit");
+    /// assert_eq!(rebuilt.count(), 5);
+    /// assert_eq!(rebuilt.corners()[0].point, 2);
+    /// assert!(rebuilt.data().points()[2].dist(Vec3::new(4.0, 0.0, 0.0)) < 1e-12);
+    /// assert!(rebuilt.deviation() < 1e-9);
+    /// ```
+    fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError>;
 }
 
 impl GeometricAlgorithmsCurve for Curve {
@@ -2899,6 +2961,10 @@ impl GeometricAlgorithmsChain for CurveChain {
 
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError> {
         chain_offset::offset_in(self, plane, distance, join)
+    }
+
+    fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
+        rebuild::rebuilt(self, kept, rebuild)
     }
 }
 

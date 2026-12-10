@@ -137,6 +137,17 @@ pub enum FeatureParameter {
     Factor,
     /// The share of the length of a curve at which a construction point lies.
     Share,
+    /// The degree of a rebuilt curve: of an Edit Curve, of the rebuild of a Project Curve.
+    Degree,
+    /// The number of control points of an Edit Curve rebuilt by a count.
+    ControlPoints,
+    /// The tolerance of a rebuilt curve: of an Edit Curve rebuilt within one, of the rebuild of a Project Curve.
+    Tolerance,
+    /// A coordinate of the offset of the move of a control point of an Edit Curve with this index: x, y and z in the
+    /// frame of the world; along the tangent, the normal and the binormal in the frame of the curve.
+    MoveOffset(usize, Coordinate),
+    /// The weight of the move of a control point of an Edit Curve with this index, where it sets one.
+    MoveWeight(usize),
 }
 
 /// A number of a feature to read or to write, with its kind: where a feature keeps it.

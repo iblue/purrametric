@@ -16,7 +16,8 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
     GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
     NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, SectionMap, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, periods_between, representative_from,
+    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, greville_abscissae, periods_between,
+    representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
@@ -181,13 +182,11 @@ impl Extruded {
                 }
                 let (rate, sv) = (start.direction().x, side.y);
                 let knots = nurbs.knots();
-                let p = knots.degree();
                 let points = nurbs
                     .points()
                     .iter()
-                    .enumerate()
-                    .map(|(i, &point)| {
-                        let greville = knots.knots()[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+                    .zip(greville_abscissae(knots.degree(), knots.knots(), false))
+                    .map(|(&point, greville)| {
                         Vec2::new(start.origin().x + rate * greville, start.origin().y + sv * reach(point))
                     })
                     .collect();

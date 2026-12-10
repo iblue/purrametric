@@ -1,6 +1,6 @@
 // Hiding what a feature shows of its own in the 3D view: the sketch of a sketch feature, the construction plane of a
 // plane feature, the construction point of a point feature, the construction curve of a curve feature (a helix, a
-// projection of curves). The modules of those kinds take their commands to hide and show the selected feature from
+// projection of curves, an Edit Curve). The modules of those kinds take their commands to hide and show the selected feature from
 // here, so that they act alike; hiding regenerates nothing.
 import { type AppState, selectedFeature } from '@purrametric/store';
 
@@ -11,7 +11,7 @@ import type { FeatureKind } from './feature-module';
 /** The kinds of features whose own object can be hidden; the kernel refuses to hide any other. */
 export type HideableKind = Extract<
   FeatureKind,
-  'sketch' | 'spatialSketch' | 'surfaceSketch' | 'plane' | 'point' | 'helix' | 'projectCurve'
+  'sketch' | 'spatialSketch' | 'surfaceSketch' | 'plane' | 'point' | 'helix' | 'projectCurve' | 'editCurve'
 >;
 
 /** The id and the texts of a command to hide or to show. */
@@ -28,10 +28,10 @@ export interface HideTexts {
 export const SKETCH_KINDS: readonly HideableKind[] = ['sketch', 'spatialSketch', 'surfaceSketch'];
 
 /**
- * The kinds of curve features, a helix and a projection of curves, which one pair of commands hides and shows alike:
- * each puts one construction curve into the model.
+ * The kinds of curve features, a helix, a projection of curves and an Edit Curve, which one pair of commands hides and
+ * shows alike: each puts one construction curve into the model.
  */
-export const CURVE_KINDS: readonly HideableKind[] = ['helix', 'projectCurve'];
+export const CURVE_KINDS: readonly HideableKind[] = ['helix', 'projectCurve', 'editCurve'];
 
 /** The selected feature if it is of one of the kinds. */
 export function selectedOfKinds(state: AppState, kinds: readonly HideableKind[]) {

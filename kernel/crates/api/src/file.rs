@@ -34,20 +34,21 @@ use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
-    ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
-    EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceScope, Feature,
-    FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd,
-    HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance, Motion, MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
-    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
-    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    ControlMove, ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
+    EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
+    FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
+    HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature,
+    KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary,
+    MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
+    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
+    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
+use pm_geometric_algorithms::{Rebuild, RebuildMethod};
 use pm_geometry::Continuity;
 use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
@@ -593,12 +594,13 @@ enum FeatureFile {
         reverse: bool,
     },
     /// Added without a new version of the format: an older kernel refuses a file with a projection as an unknown
-    /// feature. `faces` absent is every Face of the part.
+    /// feature. `faces` absent is every Face of the part; `rebuild` absent is the exact curve, as in files written
+    /// before the rebuild.
     ProjectCurve {
         name: NameIndex,
         suppressed: bool,
-        /// The expressions its numbers follow; a projection has no numbers, so it is never written. Read as every
-        /// feature reads it.
+        /// The expressions its numbers follow: the degree and the tolerance of its rebuild. Not written where the
+        /// feature has none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         drivers: Vec<DriverFile>,
         hidden: bool,
@@ -608,6 +610,23 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         faces: Option<Vec<ReferenceFile>>,
         sense: ProjectionSenseFile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rebuild: Option<ProjectionRebuildFile>,
+    },
+    /// Added without a new version of the format: an older kernel refuses a file with an Edit Curve as an unknown
+    /// feature. `flatten_onto` absent leaves the control points in space.
+    EditCurve {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Not written where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        hidden: bool,
+        inputs: Vec<ReferenceFile>,
+        rebuild: RebuildFile,
+        moves: Vec<ControlMoveFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flatten_onto: Option<PlaneChoiceFile>,
     },
     /// The seed is `bodies` with the operation of their copies, or the features of `features` or the planes of
     /// `planes` if one of them holds any ([`NameReader::seed`]); files before features and planes as seeds have
@@ -1533,6 +1552,127 @@ enum ProjectionSenseFile {
     Against,
 }
 
+/// The rebuild of a projection: its degree and its tolerance ([`ProjectCurveFeature::rebuild_within`]).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProjectionRebuildFile {
+    degree: u32,
+    tolerance: f64,
+}
+
+/// The rebuild of the base of an Edit Curve.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RebuildFile {
+    degree: u32,
+    method: RebuildMethodFile,
+    hold_ends: bool,
+    hold_tangents: bool,
+    keep_corners: bool,
+}
+
+/// How many control points a rebuild has.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum RebuildMethodFile {
+    Count { count: u32 },
+    Tolerance { tolerance: f64 },
+}
+
+impl RebuildFile {
+    /// The file form of a rebuild.
+    fn of(rebuild: &Rebuild) -> RebuildFile {
+        RebuildFile {
+            degree: rebuild.degree,
+            method: match rebuild.method {
+                RebuildMethod::Count(count) => RebuildMethodFile::Count { count },
+                RebuildMethod::Tolerance(tolerance) => RebuildMethodFile::Tolerance { tolerance },
+            },
+            hold_ends: rebuild.hold_ends,
+            hold_tangents: rebuild.hold_tangents,
+            keep_corners: rebuild.keep_corners,
+        }
+    }
+
+    /// The kernel's form. The degree and the count are checked when the feature regenerates.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a tolerance that is not finite.
+    fn rebuild(self) -> Result<Rebuild, Refusal> {
+        let method = match self.method {
+            RebuildMethodFile::Count { count } => RebuildMethod::Count(count),
+            RebuildMethodFile::Tolerance { tolerance } => RebuildMethod::Tolerance(finite_tolerance(tolerance)?),
+        };
+        Ok(Rebuild {
+            degree: self.degree,
+            method,
+            hold_ends: self.hold_ends,
+            hold_tangents: self.hold_tangents,
+            keep_corners: self.keep_corners,
+        })
+    }
+}
+
+/// A tolerance of a rebuild of the file, which must be finite; whether it lies above the linear resolution the feature
+/// decides when it regenerates.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a tolerance that is not finite.
+fn finite_tolerance(tolerance: f64) -> Result<f64, Refusal> {
+    match tolerance.is_finite() {
+        true => Ok(tolerance),
+        false => Err(Refusal::BadRequest(format!("a rebuild of the file within {tolerance}"))),
+    }
+}
+
+/// A move of a control point of an Edit Curve.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ControlMoveFile {
+    index: u32,
+    of: u32,
+    share: f64,
+    frame: MoveFrameFile,
+    offset: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<ReferenceFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weight: Option<f64>,
+    active: bool,
+}
+
+/// The axes of the offset of a move.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum MoveFrameFile {
+    World,
+    Curve,
+}
+
+impl ControlMoveFile {
+    /// The file form of a move.
+    fn of(m: &ControlMove, table: &mut NameWriter) -> ControlMoveFile {
+        ControlMoveFile {
+            index: m.index(),
+            of: m.of(),
+            share: m.share(),
+            frame: match m.frame() {
+                MoveFrame::World => MoveFrameFile::World,
+                MoveFrame::Curve => MoveFrameFile::Curve,
+            },
+            offset: m.offset().into(),
+            to: m.to().map(|r| reference_file(r, table)),
+            weight: m.weight(),
+            active: m.is_active(),
+        }
+    }
+}
+
 /// The plane a sketch lies on or a construction plane is offset from.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -1687,6 +1827,11 @@ enum ParameterFile {
     Vector(CoordinateFile),
     Factor,
     Share,
+    Degree,
+    ControlPoints,
+    Tolerance,
+    MoveOffset(usize, CoordinateFile),
+    MoveWeight(usize),
 }
 
 /// Which of two sides, ends, directions or arms.
@@ -1722,6 +1867,26 @@ enum CoordinateFile {
     X,
     Y,
     Z,
+}
+
+impl CoordinateFile {
+    /// The file form of a coordinate.
+    fn of(axis: Coordinate) -> CoordinateFile {
+        match axis {
+            Coordinate::X => CoordinateFile::X,
+            Coordinate::Y => CoordinateFile::Y,
+            Coordinate::Z => CoordinateFile::Z,
+        }
+    }
+
+    /// The kernel's form.
+    fn coordinate(self) -> Coordinate {
+        match self {
+            CoordinateFile::X => Coordinate::X,
+            CoordinateFile::Y => Coordinate::Y,
+            CoordinateFile::Z => Coordinate::Z,
+        }
+    }
 }
 
 /// The expression a number of a feature follows.
@@ -1808,13 +1973,14 @@ impl ParameterFile {
             FeatureParameter::Thickness => ParameterFile::Thickness,
             FeatureParameter::SecondThickness => ParameterFile::SecondThickness,
             FeatureParameter::Strength => ParameterFile::Strength,
-            FeatureParameter::Vector(axis) => ParameterFile::Vector(match axis {
-                Coordinate::X => CoordinateFile::X,
-                Coordinate::Y => CoordinateFile::Y,
-                Coordinate::Z => CoordinateFile::Z,
-            }),
+            FeatureParameter::Vector(axis) => ParameterFile::Vector(CoordinateFile::of(axis)),
             FeatureParameter::Factor => ParameterFile::Factor,
             FeatureParameter::Share => ParameterFile::Share,
+            FeatureParameter::Degree => ParameterFile::Degree,
+            FeatureParameter::ControlPoints => ParameterFile::ControlPoints,
+            FeatureParameter::Tolerance => ParameterFile::Tolerance,
+            FeatureParameter::MoveOffset(entry, axis) => ParameterFile::MoveOffset(entry, CoordinateFile::of(axis)),
+            FeatureParameter::MoveWeight(entry) => ParameterFile::MoveWeight(entry),
         }
     }
 
@@ -1863,13 +2029,14 @@ impl ParameterFile {
             ParameterFile::Thickness => FeatureParameter::Thickness,
             ParameterFile::SecondThickness => FeatureParameter::SecondThickness,
             ParameterFile::Strength => FeatureParameter::Strength,
-            ParameterFile::Vector(axis) => FeatureParameter::Vector(match axis {
-                CoordinateFile::X => Coordinate::X,
-                CoordinateFile::Y => Coordinate::Y,
-                CoordinateFile::Z => Coordinate::Z,
-            }),
+            ParameterFile::Vector(axis) => FeatureParameter::Vector(axis.coordinate()),
             ParameterFile::Factor => FeatureParameter::Factor,
             ParameterFile::Share => FeatureParameter::Share,
+            ParameterFile::Degree => FeatureParameter::Degree,
+            ParameterFile::ControlPoints => FeatureParameter::ControlPoints,
+            ParameterFile::Tolerance => FeatureParameter::Tolerance,
+            ParameterFile::MoveOffset(entry, axis) => FeatureParameter::MoveOffset(entry, axis.coordinate()),
+            ParameterFile::MoveWeight(entry) => FeatureParameter::MoveWeight(entry),
         }
     }
 }
@@ -3475,11 +3642,24 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 FaceScope::Every => None,
                 FaceScope::Chosen(faces) => Some(faces.iter().map(|r| reference_file(r, table)).collect()),
             },
+            rebuild: f
+                .rebuild_degree_and_tolerance()
+                .map(|(degree, tolerance)| ProjectionRebuildFile { degree, tolerance }),
             sense: match f.sense() {
                 ProjectionSense::Both => ProjectionSenseFile::Both,
                 ProjectionSense::Along => ProjectionSenseFile::Along,
                 ProjectionSense::Against => ProjectionSenseFile::Against,
             },
+        },
+        Feature::EditCurve(f) => FeatureFile::EditCurve {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            hidden: f.is_hidden(),
+            inputs: f.inputs().iter().map(|r| reference_file(r, table)).collect(),
+            rebuild: RebuildFile::of(f.rebuild()),
+            moves: f.moves().iter().map(|m| ControlMoveFile::of(m, table)).collect(),
+            flatten_onto: f.flatten_onto().map(|choice| choice_file(choice, table)),
         },
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
@@ -4845,6 +5025,31 @@ impl<'f> NameReader<'f> {
         Ok(group)
     }
 
+    /// A move of a control point of an Edit Curve.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an index not below the count, a share outside [0, 1], an offset or a weight that is
+    /// not finite (the invariant of [`ControlMove`]); the errors of the reference to its point.
+    fn control_move(&self, m: &ControlMoveFile) -> Result<ControlMove, Refusal> {
+        let offset = Vec3::from(m.offset);
+        if !ControlMove::holds(m.index, m.of, m.share) || !offset.is_finite() || !m.weight.is_none_or(f64::is_finite) {
+            return Err(Refusal::BadRequest(format!(
+                "a move of control point {} of {} at the share {} in the file",
+                m.index, m.of, m.share
+            )));
+        }
+        let to = m.to.as_ref().map(|r| self.reference(r)).transpose()?;
+        let frame = match m.frame {
+            MoveFrameFile::World => MoveFrame::World,
+            MoveFrameFile::Curve => MoveFrame::Curve,
+        };
+        Ok(ControlMove::new(m.index, m.of, m.share)
+            .with_offset(frame, offset)
+            .with_to(to)
+            .with_weight(m.weight)
+            .with_active(m.active))
+    }
+
     /// A reference.
     fn reference(&self, r: &ReferenceFile) -> Result<Reference, Refusal> {
         let kind = match r.kind {
@@ -5472,6 +5677,7 @@ impl<'f> NameReader<'f> {
                 along,
                 faces,
                 sense,
+                rebuild,
                 ..
             } => {
                 if source.is_empty() {
@@ -5495,9 +5701,38 @@ impl<'f> NameReader<'f> {
                     ProjectionSenseFile::Along => ProjectionSense::Along,
                     ProjectionSenseFile::Against => ProjectionSense::Against,
                 };
-                let mut feature = ProjectCurveFeature::new(self.at(*name)?, source, along, faces, sense);
+                let rebuild = rebuild
+                    .map(|r| {
+                        Ok::<_, Refusal>(ProjectCurveFeature::rebuild_within(
+                            r.degree,
+                            finite_tolerance(r.tolerance)?,
+                        ))
+                    })
+                    .transpose()?;
+                let mut feature =
+                    ProjectCurveFeature::new(self.at(*name)?, source, along, faces, sense).with_rebuild(rebuild);
                 feature.set_hidden(*hidden);
                 Feature::ProjectCurve(feature)
+            }
+            FeatureFile::EditCurve {
+                name,
+                hidden,
+                inputs,
+                rebuild,
+                moves,
+                flatten_onto,
+                ..
+            } => {
+                let inputs = inputs
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let moves = moves.iter().map(|m| self.control_move(m)).collect::<Result<_, _>>()?;
+                let flatten_onto = flatten_onto.as_ref().map(|choice| self.choice(choice)).transpose()?;
+                let mut feature =
+                    EditCurveFeature::new(self.at(*name)?, inputs, rebuild.rebuild()?, moves, flatten_onto);
+                feature.set_hidden(*hidden);
+                Feature::EditCurve(feature)
             }
             FeatureFile::Mirror {
                 name,
@@ -5965,6 +6200,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::ProjectCurve {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::EditCurve {
             suppressed, drivers, ..
         }
         | FeatureFile::Mirror {

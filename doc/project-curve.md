@@ -1,6 +1,6 @@
 # Project Curve: a curve projected onto Faces
 
-Status: signed off, built without the rebuild (principle 4, "Rebuilt"), which comes with Edit Curve ([edit-curve.md](edit-curve.md), row 16 of [fwpart-compatibility.md](fwpart-compatibility.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
+Status: signed off, built, with the rebuild that Edit Curve shares ([edit-curve.md](edit-curve.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
 
 This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction, and as the way a source that does not lie on the Faces gets into a Surface Sketch (its section 10).
 
@@ -100,7 +100,7 @@ A translated old file always asks for the rebuild, because the earlier applicati
 | `along` | `Option<PlaneChoice>` (a base plane, a construction plane, a planar Face) | P and its normal d. None: the plane of the source (Algorithm 2) | None |
 | `faces` | `FaceScope`: `Every` or `Chosen(Vec<Reference>)` of kind Face | the Faces projected onto, of solids and sheets; `Every` is every Face of every Body of the state | `Chosen`, picked |
 | `sense` | `Both`, `Along`, `Against` | which heights over P count | `Both` |
-| `rebuild` | `Option<Rebuild>` | the rebuild of [edit-curve.md](edit-curve.md) applied to the result, with ends held and corners kept; its degree and tolerance. Not built yet (see As built) | None (exact) |
+| `rebuild` | `Option<Rebuild>` | the rebuild of [edit-curve.md](edit-curve.md) applied to the result, with ends held and corners kept; its degree and tolerance | None (exact) |
 
 `Rebuild` is the type Edit Curve uses (degree, method, held ends, held tangents, kept corners). Project Curve sets the method to `Tolerance`, keeps the ends and corners, and holds no tangents. The page shows only the degree and the tolerance. One type, so that the rebuild of both features is one function with one definition. The rebuild stays inside Project Curve instead of a second feature on top of it (an Edit Curve without moves): one old feature stays one new feature with the same name in the tree, and what refers to it keeps its target.
 
@@ -220,7 +220,7 @@ Section titles: `projectCurve.sourceSection`, `projectCurve.directionSection`, `
 
 What the code does where it differs from the text above, and why:
 
-- **No rebuild yet.** The rebuild is one function with Edit Curve ([edit-curve.md](edit-curve.md), principle 2), and Edit Curve comes after Project Curve (row 16 of [fwpart-compatibility.md](fwpart-compatibility.md)). The feature has no `rebuild` field, the page no Rebuild section, the report no control points or deviation, and the warning `Curve.ToleranceNotReached` does not exist yet. The field, the keys and the translation of `degree` and `tolerance` come with it. Until then the curve is always exact, also when it is translated from an old file (see Translation).
+- **The rebuild** is that of Edit Curve, `GeometricAlgorithmsChain::rebuilt` ([edit-curve.md](edit-curve.md), As built), on every run between two `Corner` joints of the exact curve: a run that is one line, circle or ellipse (`one_curve`, by `Curve::coincidence`) stays that curve, every other run is rebuilt alone with its ends held, no tangents held and no corner inside it (a closed curve without corners is one periodic run). The type is `Rebuild` with the method `Tolerance` (`ProjectCurveFeature::rebuild_within`), which `ProjectCurveFeature::with_rebuild` asserts. The count of control points of the rebuilt runs and their largest deviation are the curve's `CurveFit`, reported as `CurvePreviewView::fit` and shown on the page; `Curve.ToleranceNotReached` warns where a run misses the tolerance. A new rebuild on the page starts with degree 3 and 0.001 mm, the defaults of the earlier application. The degree and the tolerance are driven numbers while the curve is rebuilt ([variables.md](variables.md)). What the measurements found about the rounds and the deviation of the rebuild is in [edit-curve.md](edit-curve.md), open points.
 - **`OperationsWorld::projection(plane, contour, (h0, h1), faces)`** takes one contour: the source is one chain, and its image is one contour of the profile. The heights are a pair.
 - **s of a point** is found by projecting the point onto the image of its segment, not read from the parameters of the sheet Face: the parameters of a Face of an extrusion are not those of the profile in general (the Face may be reparametrized), and the image of the segment is the curve s is measured along.
 - **The direction of a piece** is the sign of the rate of s, else of h, along it at its start (the outgoing tangent), each against its tolerance. At the first point of a closed piece without a joint the rate of s vanishes by construction, so h alone decides there.
@@ -241,7 +241,7 @@ An old `projectCurve`:
 | `plane` | the curve's own plane | the plane whose normal it is projected along | `along`: the translated plane (`plane_choice`) |
 | `faces` | none: every Face of the solid and the sheets | Face names | absent or empty: `Every`. Otherwise `Chosen`: each name located by `located.faces` (its points and normals), as the translator locates Faces for other features |
 | `direction` | `both` | `both`, `forward`, `reverse` | `Both`, `Along`, `Against`; `Along` and `Against` exchanged where the translated plane has the normal of the old one reversed (`plane_choice` says so) |
-| `degree` | 3 | the degree of the rebuild | `rebuild: Some { degree, Tolerance(tolerance), ends held, corners kept, no tangents }`; not translated until the rebuild is built (As built) |
+| `degree` | 3 | the degree of the rebuild | `rebuild: Some { degree, Tolerance(tolerance), ends held, corners kept, no tangents }` |
 | `tolerance` | 0.001 | the tolerance of the rebuild | as above |
 | `visible`, `userHidden`, `name`, `num` | | display | hidden where invisible; not geometry |
 
@@ -291,7 +291,6 @@ Part tests (translated from the earlier application's corpus):
 - `tests/real-parts/classa-project-curve.fwpart`: the groove (sweep cut along the projected spline), its volume (114780.7437 mm³ in the old `expected.json`), area and Face count against the old `located` values; the curve against `located.curve`.
 - `tests/fixtures/sweep-over-a-corner-of-its-path.fwpart` and its two copies under `tests/probe-parts/findings`: the sheet swept along a projection over a ridge; the mitre at the corner (the old values: volume 85980.762 mm³, the swept sheet's area 652.968 mm² and rim 31.416 mm).
 - `tests/probe-parts/p16-groove-over-ridge.fwpart`: the groove cut over the ridge.
-
 
 ## Open points
 

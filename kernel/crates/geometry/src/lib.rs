@@ -115,6 +115,7 @@ mod run_course;
 mod singularity;
 mod sinusoid2;
 mod sphere;
+mod spline_data;
 mod spline_map;
 mod straight_surface;
 mod surface;
@@ -187,8 +188,8 @@ pub use eval::{
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS,
-    FIT_TRUE_ACCURACY, FitPoint, Place, Progress,
+    ControlLaying, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN,
+    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
@@ -231,6 +232,10 @@ pub use run_course::{RunCourse, Transition};
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
+pub use spline_data::{
+    HomogeneousNet, SplineCut, SplineData, SplinePiece, allowed_multiplicity, greville_abscissae, inner_kinks,
+    over_range, same_knot, same_weight,
+};
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
 pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
