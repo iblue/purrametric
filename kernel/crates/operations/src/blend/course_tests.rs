@@ -602,8 +602,7 @@ fn a_closed_edge_whose_vertex_a_rod_comes_out_at_gives_the_band_of_the_same_rim_
             let vertex = world.add_vertex(far, None, None);
             edges.push(world.split_edge(rim, t, vertex).expect("two pieces"));
         } else {
-            let e = world.edge(rim);
-            assert!(e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id()));
+            assert!(world.edge(rim).is_closed());
         }
         let section = BlendSection::circular(Law::Constant(2.0));
         blended_with(&mut world, body, &edges, section, &SectionCourses::default());

@@ -1660,6 +1660,24 @@ fn splitting_a_ring_edge_closes_it_at_the_vertex() {
 }
 
 #[test]
+fn an_edge_is_closed_where_it_starts_and_ends_at_one_vertex_and_a_ring_is_not() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let ring = world.body(body).edges().next().expect("edges").id();
+    assert!(!world.edge(ring).is_closed(), "a ring has no vertex");
+    let curve = world.edge(ring).curve().clone();
+    let (a, b) = (
+        world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None),
+        world.add_vertex(Vec3::new(-1.0, 0.0, 0.0), None, None),
+    );
+    let half = world.add_edge(curve, 0.0, TAU / 2.0, Some(a), Some(b), None, None);
+    assert!(!world.edge(half).is_closed(), "two vertices");
+    let v = world.add_vertex(Vec3::new(0.0, 1.0, 0.0), None, None);
+    world.split_edge(ring, 1.0, v);
+    assert!(world.edge(ring).is_closed(), "the ring split at a vertex");
+}
+
+#[test]
 fn a_ring_on_a_circle_repeats_over_its_range_one_on_a_line_does_not() {
     let mut world = World::new();
     let body = cylinder(&mut world);

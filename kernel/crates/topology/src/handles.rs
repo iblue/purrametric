@@ -1085,6 +1085,12 @@ impl<'w> EdgeRef<'w> {
         self.data().is_ring()
     }
 
+    /// True for a closed edge: it starts and ends at one vertex. A ring edge, which has no vertex, is not closed.
+    pub fn is_closed(self) -> bool {
+        let e = self.data();
+        e.start.is_some() && e.start == e.end
+    }
+
     /// True if `other` is the same edge as this one, as a copy of it is: the same curve over the same range (within the
     /// resolution of the parameter), the curves equal by value or, for NURBS curves, as maps within the sum of the
     /// tolerances of the two edges ([`Curve::equals_within`]), and both ring edges or both with ends that coincide

@@ -1,0 +1,18 @@
+# Checked by hand: the body is the rounded cylinder of the fillet part test with the linear course from the start of
+# the circle (volume 3086.1745745, area 1200.8130300, centroid (0.0614376, 0, 4.9196659)) lifted by 5 onto the slab
+# of radius 10 and height 5 under it: volume + 500π = 4656.9709013, area + 100π = 1514.9722954, centroid x · V0 / V
+# = 0.0407147 and z (V0 · (z0 + 5) + 500π · 2.5) / V = 7.4170125, y 0 by the mirror across the plane of the axis and
+# the start of the circle. 5 faces, 7 edges, 4 vertices, as before the move. The volume of this kernel lies 8·10⁻⁶
+# below, the fit of the band built again from the image of the place where its run closes.
+description = "The top rim of a cylinder of radius 10 and height 10, a ring, rounded with the radius 1 at the start of the range of its circle and 3 half a turn further, straight, back to 1 over the place where its run closes; the top moved out by 5. The round is taken out as one ring with a vertex where its run closes, the top moved, and the round built again from the image of that vertex at the same shares: the same as moving the top before rounding, two faces split at the control places with their names."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 7
+vertices = 4
+genus = 0
+volume = 4656.970893288642
+area = 1514.9722953850012
+centroid = [0.040714682169973045, 0.0, 7.417012527960547]

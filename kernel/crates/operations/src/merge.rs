@@ -323,7 +323,7 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         f.sort_unstable();
         f
     };
-    if faces(keep) != faces(other) || closed(world, keep) || closed(world, other) {
+    if faces(keep) != faces(other) || world.edge(keep).is_closed() || world.edge(other).is_closed() {
         return;
     }
     let Some((t, shared, joined)) = continuation(world, vertex, keep, other) else {
@@ -384,18 +384,12 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     ring(world, keep);
 }
 
-/// True for a closed edge: it starts and ends at the same vertex.
-fn closed(world: &World, edge: EdgeId) -> bool {
-    let e = world.edge(edge);
-    e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id())
-}
-
 /// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, runs over one period
 /// of its curve, within the parameter resolution, and it and the curves of its lanes repeat over its range
 /// ([`pm_topology::EdgeRef::repeats_over_range`]): then the vertex marks no place of the curve, and a split of the
 /// ring anywhere keeps every curve over its range.
 fn ring(world: &mut World, edge: EdgeId) {
-    if !closed(world, edge) {
+    if !world.edge(edge).is_closed() {
         return;
     }
     let e = world.edge(edge);

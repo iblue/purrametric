@@ -1,0 +1,88 @@
+{
+  "test": "move-face/the-top-of-a-cylinder-moves-out-and-its-round-of-a-course-around-the-rim-follows-at-the-same-shares",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 7,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 4656.970893288642,
+      "area": 1514.9722953850012,
+      "centroid": [
+        0.040714682169973045,
+        2.4459888918549473e-16,
+        7.417012527960547
+      ],
+      "min": [
+        -10.000000000009054,
+        -10.000000000006072,
+        0.0
+      ],
+      "max": [
+        10.000000000003038,
+        10.000000000003451,
+        15.000000000009052
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))) ‹Fillet 1: Twin, Rank 1›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))) ‹Fillet 1: Twin, Rank 2›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 498,
+        "Classifications": 10,
+        "CurveEvaluations": 5616,
+        "CurveSurfaceIntersections": 8,
+        "Fits": 6,
+        "LeafCopies": 15,
+        "NewtonSolves": 1098,
+        "NewtonSteps": 526,
+        "Projections": 685,
+        "SurfaceEvaluations": 8694
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "BlendSections": 498,
+        "Classifications": 10,
+        "CurveEvaluations": 5720,
+        "CurveSurfaceIntersections": 8,
+        "Fits": 6,
+        "IsolationParts": 36,
+        "LeafCopies": 52,
+        "NewtonSolves": 1089,
+        "NewtonSteps": 533,
+        "Projections": 700,
+        "SurfaceEvaluations": 8836,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

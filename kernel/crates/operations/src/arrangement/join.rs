@@ -872,11 +872,7 @@ mod tests {
         subtract(&mut world, [big, small]);
         assert_eq!(stamped.pairs.len(), 2, "the loops of the eight");
         for pair in &stamped.pairs {
-            let e = world.edge(pair.edges[0]);
-            assert!(
-                e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id()),
-                "a closed edge"
-            );
+            assert!(world.edge(pair.edges[0]).is_closed(), "a closed edge");
         }
         let joined = join(&mut world, &stamped);
         assert!(joined.apart.is_empty());

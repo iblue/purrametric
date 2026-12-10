@@ -1,6 +1,6 @@
 # Move Face
 
-Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built with all four of its stages: rounds of a constant circle or conic and chamfers, also rings around a closed Edge, rounds with a course along an open run, and the corner Faces and end Faces they make are taken out and built again; a course on a closed run in the way is refused (`Operation.Offset.BlendInTheWay`), as the table of the rule lists. The drag handle of the distance is built.
+Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built with all four of its stages: rounds of a constant circle or conic and chamfers, also rings around a closed Edge, rounds with a course along an open run or around a closed one, and the corner Faces and end Faces they make are taken out and built again; what stays in the way is refused (`Operation.Offset.BlendInTheWay`), as the table of the rule lists. The drag handle of the distance is built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -28,7 +28,8 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | a chamfer beside a moved Face | the same as a round: taken out and built again on the Edge between its supports, each offset at the support it was at; a Face that only caps it is no support, and the chamfer stays and grows up to it | rule 1, what the Body records |
 | a ring round (around the rim or the foot of a boss) beside a moved Face | taken out as a closed sharp Edge and built again around the new one | rule 1 |
 | rounds that meet in a corner Face (a corner of a part rounded all around), or a round that ends in an end Face | taken out with the corner or end Face and built again: the corner and the end Face keep their names | rule 3, step 4 |
-| a round with a course on a closed run, a round whose supports share another Edge, or an end of rounds with fewer than three supports and no Edge that arrives | `Operation.Offset.BlendInTheWay` with the blend | the table of the rule |
+| a round with a course around a closed run (the rim of a boss) beside a moved Face | taken out as a ring with a Vertex on its sharp Edge where the run closes, and built again from the image of that Vertex by its control places at the same shares; each Face keeps its name | A course on a closed run ([local-face-operations.md](local-face-operations.md#rounds-and-chamfers)) |
+| a round whose supports share another Edge, or an end of rounds with fewer than three supports and no Edge that arrives | `Operation.Offset.BlendInTheWay` with the blend | the table of the rule |
 | the supports of a round no longer meet once moved | `Operation.Offset.BlendLost` with the round | |
 | the round does not fit its new Edge | `Operation.Offset.Blend` with the round | |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
