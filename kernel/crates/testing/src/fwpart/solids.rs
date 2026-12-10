@@ -766,14 +766,13 @@ impl Builder {
             .ok()
             .and_then(|locations| locations.first().map(|l| l.geometry.point(1.0) - l.geometry.point(0.0)))
             .and_then(Vec3::normalized);
-        let (kernel_flip, start) = match kernel {
-            Some(kernel) => {
-                let kernel_flip = against(kernel, old.normalized().unwrap_or(old));
-                let kernel_direction = if kernel_flip { -kernel } else { kernel };
-                (kernel_flip, extrude_start(f, axis, kernel_direction)?)
-            }
-            None => (false, ExtrudeStart::Sketch),
+        let old_direction = old.normalized().unwrap_or(old);
+        let (kernel_flip, kernel_direction) = match kernel {
+            Some(kernel) if against(kernel, old_direction) => (true, -kernel),
+            Some(kernel) => (false, kernel),
+            None => (false, old_direction),
         };
+        let start = extrude_start(f, axis, kernel_direction)?;
         let mut feature = Feature::Extrude(build(kernel_flip, extent, start));
         feature.set_drivers(drivers);
         Ok(self.add_surface(f, feature))
