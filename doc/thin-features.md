@@ -237,11 +237,14 @@ State: the arrangement and the areas follow the rule. An edge records the curve 
 Carrying the rule to the planar loops is a change of its own, not built yet:
 
 1. A segment of a loop carries every name of its edge, set where the cycles are traced; joining consecutive pieces of one curve joins their names.
-2. The naming of the swept cells names a face `Side` of all of them, as for the regions on Faces, and the start and end edges likewise.
+2. The naming of the swept cells names a face after all of them, as for the regions on Faces, and the start and end edges likewise.
 3. Whoever looks up a curve or a key by the name of a segment reads each name: the Loft, the projection of a derived sketch, the sources of the walls and the translator.
-4. The Rib asks whether a source of a `Side` face is an entity of its chain.
+4. The Rib finds an entity of its chain among the names of a face.
 
-The change renames the faces of every feature with a profile where two of its curves coincide over a stretch: `Side(a)` becomes `Side(a, b)`. References to `Side(a)` still find the face, because it contains the named object (`Name::relate`), but the snapshots of parts with such sketches change.
+The change renames the faces of every feature with a profile where two of its curves coincide over a stretch. Two questions are open before it is built:
+
+- **The form of the name.** `Name::relate` compares the sources of two created names as sets in which every source needs a partner. A stored reference to `Side(a)` is therefore `Disjoint` from a face `Side(a, b)` and is lost, and a reference to `Side(a, b)` is lost again when b is deleted later. The merged form `Merged(Side(a), Side(b))` relates as `Contains` in the first case and as `Inside` in the second, and the Rib's test through `Name::parts` stays as it is. But the side faces of the regions on Faces are `Side(a, b)` today, and their stored references would be lost if they changed to the merged form.
+- **Readers that place by a parameter.** A segment carries one curve and its range, those of the curve with the smallest name. The connections of a Loft name a point by an entity and a fraction of that entity's range (`Contour::place`, `connector`, `outline`). The keys of a derived sketch rank the pieces of an entity by their start along it, and the nodes by the parameter along the first entity ending there (`RegionKeys`). For a name other than that of the segment's curve, these readers need the parameter along that entity. Either the segment carries its range on every curve it lies on (the intersection knows both ranges of an overlap, `CurveOverlap`; the edge keeps only the direction, `ArrangementEdge::others`), or these readers name a place only by the curve the segment carries.
 
 ### Tolerances
 
