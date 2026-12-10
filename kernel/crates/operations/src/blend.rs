@@ -1085,7 +1085,8 @@ fn re_blend(
 /// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
 /// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
 /// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges),
-/// with its section as that chain takes it ([`reblend::Spine::section_along_edges`]).
+/// with its section as that chain takes it ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run
+/// becomes a ring again first where it can ([`reblend::Spine::close_into_ring`]).
 /// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
 /// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
 ///
@@ -1107,6 +1108,9 @@ fn spine_rounds(
     splits: &mut Vec<EdgePieces>,
     order: &mut Vec<Vec<Chain>>,
 ) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
+    for spine in spines {
+        spine.close_into_ring(world);
+    }
     let along: Vec<Arc<BlendSection>> = spines.iter().map(|s| s.section_along_edges(world)).collect();
     let mut sections: Vec<Arc<BlendSection>> = Vec::new();
     for section in &along {

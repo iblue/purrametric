@@ -23,11 +23,11 @@ use std::sync::Arc;
 use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{AtDistance, BranchEnds, Hints, MeetingPoint, PROJECTION_TARGET, SearchRegion};
-use pm_geometry::{BlendSection, Carrier, CurveEval, PCurve, PCurveEval, RunCourse, SurfaceEval};
+use pm_geometry::{BlendSection, Carrier, CurveEval, PCurve, PCurveEval, RunCourse, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, floored_tolerance, larger_exact, larger_tolerance, largest_exact, smaller_exact,
+    equal_exact, floored_tolerance, larger_exact, larger_tolerance, largest_exact, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
@@ -52,9 +52,11 @@ const CROSS_SAMPLES: usize = 3;
 /// name and the courses of its run.
 ///
 /// Invariant: `edges` is not empty; the edges are sharp edges of one body between `supports[0]` and `supports[1]`; with
-/// courses the edges are one open path in the order of the run, along which the lane of `supports[0]` runs on each
-/// ([`Spine::in_run_order`]). Established by [`unblend`], which makes one edge per blend, and by the local operation,
-/// which finds the edges between the supports in its result and puts them in that order.
+/// courses of an open run the edges are one open path in the order of the run, along which the lane of `supports[0]`
+/// runs on each, with courses of a closed run one closed edge whose vertex is the place where the run closes
+/// ([`Spine::in_run_order`]). Established by [`unblend`], which makes one edge per blend and puts that vertex on the
+/// edge of a closed run, and by the local operation, which finds the edges between the supports in its result and puts
+/// them in that order.
 #[derive(Clone, Debug)]
 pub(crate) struct Spine {
     /// The face of the blend in the body it was taken out of.
@@ -107,12 +109,19 @@ impl Spine {
     }
 
     /// The edges of the spine in the order of its run: the path the lanes of `supports[0]` take along them, which run
-    /// in the direction of the run, as that support lies on its left. None where they are no one open path: a closed
-    /// edge, a gap or a branch.
+    /// in the direction of the run, as that support lies on its left. A closed edge alone, from its vertex round to it
+    /// again, is its own order: the run of a closed course goes around it from its vertex ([`unblend`]). None where
+    /// they are no one open path and no such edge: a ring, which has no place where its run closes, a closed path of
+    /// several edges, a gap or a branch.
     ///
     /// # Cost
     /// O(edges²), no geometry.
     pub(crate) fn in_run_order(&self, world: &World) -> Option<Vec<EdgeId>> {
+        if let [e] = self.edges[..]
+            && world.edge(e).is_closed()
+        {
+            return world.edge(e).lane_in(self.supports[0]).map(|_| vec![e]);
+        }
         let lanes: Vec<(EdgeId, VertexId, VertexId)> = self
             .edges
             .iter()
@@ -137,12 +146,35 @@ impl Spine {
         Some(order)
     }
 
+    /// Makes the closed edge of the spine of a closed run a ring again where the merge allows it
+    /// ([`crate::merge::merge_edges_at`]: the edge alone at its vertex, over one period of its curve): its vertex marks
+    /// where the run closes and carries no shape, and the blend of a ring is one band without a cross curve there. The
+    /// ring keeps the range of the edge, which starts at that vertex, and the course is read from the start of the range
+    /// ([`Spine::section_courses`]). Nothing for any other spine.
+    ///
+    /// # Cost
+    /// A merge at one vertex: O(1) and the loops of the lanes of the edge.
+    pub(crate) fn close_into_ring(&self, world: &mut World) {
+        let closed = self.courses.iter().flatten().any(|c| c.is_closed());
+        if let ([e], true) = (&self.edges[..], closed)
+            && world.edge(*e).is_closed()
+        {
+            let vertex = world.edge(*e).start().expect("a closed edge has its vertex").id();
+            crate::merge::merge_edges_at(world, vertex);
+        }
+    }
+
     /// The courses of the blend as a chain along its edges takes them: every control place of the courses of its run
     /// at the same share of the length of the edges, from the start of the run, with its value; the shares 0 and 1 at
-    /// the vertices where the run starts and ends. Empty courses for a blend without a course.
+    /// the vertices where the run starts and ends. A closed run starts and ends at the vertex of its closed edge, or at
+    /// the start of the range of the ring that edge became ([`Spine::close_into_ring`]), and goes around in the
+    /// direction of the lane of `supports[0]`: where that lane runs against the edge, the place at the share s of the
+    /// run lies at the share 1 − s of the edge from its start, and the share 0 at its start either way. Empty courses
+    /// for a blend without a course.
     ///
     /// # Preconditions
-    /// With courses the edges are in the order of the run ([`Spine::in_run_order`]).
+    /// With courses the edges are in the order of the run ([`Spine::in_run_order`]), or the ring the closed edge of a
+    /// closed run became.
     ///
     /// # Cost
     /// O(control places · edges): the path is cloned per control place inside it.
@@ -156,14 +188,21 @@ impl Spine {
                 .lane_in(self.supports[0])
                 .expect("the edges of a spine lie between its supports")
         };
-        let start = lane(self.edges[0])
-            .start_vertex()
-            .expect("the run of a course is open and starts at a vertex")
-            .id();
-        let end = lane(self.edges[self.edges.len() - 1])
-            .end_vertex()
-            .expect("the run of a course is open and ends at a vertex")
-            .id();
+        let first = lane(self.edges[0]);
+        // None on a ring, which is measured from the start of its range.
+        let start = first.start_vertex().map(|v| v.id());
+        let end = lane(self.edges[self.edges.len() - 1]).end_vertex().map(|v| v.id());
+        // A path is measured from `start` on, whichever way it runs; a closed edge and a ring from their start along
+        // them.
+        let along = start != end || first.direction() == Direction::Along;
+        let at_end = |vertex: Option<VertexId>, fraction: f64| match vertex {
+            Some(vertex) => ControlPlace::Vertex(vertex),
+            None => ControlPlace::Along {
+                path: self.edges.clone(),
+                from: None,
+                fraction,
+            },
+        };
         let place = |share: f64| {
             let at = |end: f64| {
                 compare_exact(
@@ -173,14 +212,14 @@ impl Spine {
                 ) == Ordering::Equal
             };
             if at(0.0) {
-                ControlPlace::Vertex(start)
+                at_end(start, 0.0)
             } else if at(1.0) {
-                ControlPlace::Vertex(end)
+                at_end(end, 1.0)
             } else {
                 ControlPlace::Along {
                     path: self.edges.clone(),
-                    from: Some(start),
-                    fraction: share,
+                    from: start,
+                    fraction: if along { share } else { 1.0 - share },
                 }
             }
         };
@@ -392,7 +431,8 @@ pub(super) fn older_rounds(world: &World, chains: &[Chain]) -> Vec<FaceId> {
 /// run it covers, its lower share and its higher one; one face for a blend of no run, with the whole of it. `supports`
 /// are two different faces outside the blends taken out, on the left and on the right of the blend ([`BlendSide`]),
 /// for a band of a run of its run. `ends` holds the start of the band and its end, each with its contact curve's vertex
-/// on each support, in the order of `supports`; empty for a ring between two closed contact curves. `size` is the
+/// on each support, in the order of `supports`; empty for a ring between two closed contact curves, which a band of a
+/// closed run is as well, its lower shares then in [0, 1) and its higher ones up to a run further. `size` is the
 /// largest size of the sections of its faces. `run` is what the faces record of the course of their run; for a band
 /// of a run its shares are 0 and 1.
 #[derive(Clone, Debug)]
@@ -543,12 +583,19 @@ fn same_end(a: [VertexId; 2], b: [VertexId; 2]) -> bool {
     a == b || a == [b[1], b[0]]
 }
 
-/// Whether two shares of a run of the course `course` are one place: equal, recorded from one arc length, or the start
-/// and the end of a closed run.
+/// Whether two shares of a run of the course `course` are one place: equal, recorded from one arc length, or on a
+/// closed run one run apart, as the end of a part over the place where the run closes lies a run further along the run
+/// or a run before against it ([`RunCourse::part`]) and the start and the end of the run are one place. The share a
+/// run away is the other share with one run added or taken, as the part records it.
 fn same_share(course: &RunCourse, a: f64, b: f64) -> bool {
-    let at = |x: f64, end: f64| equal_exact(&x, &end, "a share recorded at an end of its run is that end exactly");
-    equal_exact(&a, &b, "shares of one run, recorded from one arc length")
-        || (course.is_closed() && ((at(a, 0.0) && at(b, 1.0)) || (at(a, 1.0) && at(b, 0.0))))
+    let one = |x: f64, y: f64| {
+        equal_exact(
+            &x,
+            &y,
+            "shares of one run recorded from one arc length, the one a run away with one run added or taken",
+        )
+    };
+    one(a, b) || (course.is_closed() && (one(a, b + 1.0) || one(a, b - 1.0) || one(a + 1.0, b) || one(a - 1.0, b)))
 }
 
 /// Whether the blends `a` and `b` are faces of one run that follow each other on it: they record parts of one course
@@ -577,14 +624,16 @@ fn follow_on_one_run(a: &Round, b: &Round) -> bool {
 }
 
 /// The bands of the blends `rounds`: every blend of no run as it is, and the faces of one run that follow each other
-/// on it ([`follow_on_one_run`]) as one band from the share 0 of the run to the share 1, read in the direction of the
-/// run: its supports those of each face in that direction, its ends the start of the first face and the end of the
-/// last. The round split the edges of its run at the control places, and those splits belong to it, not to the solid.
+/// on it ([`follow_on_one_run`]) as one band, read in the direction of the run: its supports those of each face in
+/// that direction. On an open run the band goes from the share 0 of the run to the share 1, its ends the start of the
+/// first face and the end of the last; on a closed run its faces follow each other all around it, the last on into the
+/// first, and the band has no ends: a ring between its supports, like a ring of no run. The round split the edges of
+/// its run at the control places, and those splits belong to it, not to the solid.
 ///
 /// # Errors
-/// The first face of a run whose faces are no such band: a closed run (its share 0 has no place on the closed edge
-/// that comes back), faces that do not follow each other from end to end of the run, a face without ends, or supports
-/// that change along the run.
+/// The first face of a run whose faces are no such band: faces that do not follow each other from end to end of an
+/// open run or all around a closed one, a face without ends on an open run or among several, or supports that change
+/// along the run.
 ///
 /// # Cost
 /// O(rounds²) comparisons of their ends.
@@ -619,37 +668,87 @@ fn band(mut members: Vec<Round>) -> Result<Round, FaceId> {
     let Some(run) = members[0].run.clone() else {
         return members.pop().ok_or(first);
     };
-    if run.courses.iter().flatten().any(|c| c.is_closed()) {
-        return Err(first);
-    }
-    // Every face read in the direction of the run: its lower share first.
+    let course = run
+        .courses
+        .iter()
+        .flatten()
+        .next()
+        .expect("a part of a run records at least one course")
+        .clone();
+    let closed = course.is_closed();
+    let several = members.len() > 1;
+    // Every face read in the direction of the run: its lower share first, as recorded.
     let mut pieces: Vec<(f64, f64, Round)> = Vec::with_capacity(members.len());
     for mut round in members {
         let [f0, f1] = round.run.as_ref().ok_or(first)?.shares;
-        let ends = round.ends.ok_or(first)?;
+        // A face of a band has its two ends; only the one face around a closed run, a ring, has none.
+        if round.ends.is_none() && (several || !closed) {
+            return Err(first);
+        }
         let along = compare_exact(f0, f1, "the shares of one edge on its run, recorded apart") == Ordering::Less;
         if !along {
             let [s0, s1] = round.supports;
             round.supports = [s1, s0];
-            round.ends = Some([[ends[1][1], ends[1][0]], [ends[0][1], ends[0][0]]]);
+            round.ends = round
+                .ends
+                .map(|ends| [[ends[1][1], ends[1][0]], [ends[0][1], ends[0][0]]]);
         }
         let (lo, hi) = if along { (f0, f1) } else { (f1, f0) };
         pieces.push((lo, hi, round));
     }
-    pieces.sort_by(|a, b| compare_exact(a.0, b.0, "shares of one run recorded from arc lengths apart"));
+    // A part of a closed run over the place where it closes is recorded a run before or a run further
+    // ([`RunCourse::part`]): taken by whole runs to a lower share in [0, 1), it is the same arc of the run. An open run
+    // is in [0, 1] already.
+    let in_first_run = |(lo, hi): (f64, f64)| -> (f64, f64) {
+        let below = compare_exact(
+            lo,
+            0.0,
+            "a share of a run as recorded, a run before where its part crosses the place where the run closes",
+        );
+        let beyond = compare_exact(
+            lo,
+            1.0,
+            "a share of a run as recorded, a run further where its part crosses the place where the run closes",
+        );
+        match (closed, below, beyond) {
+            (true, Ordering::Less, _) => (lo + 1.0, hi + 1.0),
+            (true, _, Ordering::Equal | Ordering::Greater) => (lo - 1.0, hi - 1.0),
+            _ => (lo, hi),
+        }
+    };
+    pieces.sort_by(|a, b| {
+        compare_exact(
+            in_first_run((a.0, a.1)).0,
+            in_first_run((b.0, b.1)).0,
+            "shares of one run recorded from arc lengths apart",
+        )
+    });
     let at = |x: f64, end: f64| equal_exact(&x, &end, "a share recorded at an end of its run is that end exactly");
-    let starts = at(pieces[0].0, 0.0) && at(pieces[pieces.len() - 1].1, 1.0);
+    let (head, tail) = (&pieces[0], &pieces[pieces.len() - 1]);
+    // An open run from its start to its end; a closed one around, its last face on into its first.
+    let whole = match closed {
+        true => {
+            same_share(&course, tail.1, head.0)
+                && match (tail.2.ends, head.2.ends) {
+                    (Some(t), Some(h)) => t[1] == h[0],
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        false => at(head.0, 0.0) && at(tail.1, 1.0),
+    };
     let supports = pieces[0].2.supports;
     let follow = pieces.windows(2).all(|w| {
         let (before, after) = (&w[0].2, &w[1].2);
-        equal_exact(&w[0].1, &w[1].0, "shares of one run, recorded from one arc length")
-            && before.ends.zip(after.ends).is_some_and(|(b, a)| b[1] == a[0])
+        same_share(&course, w[0].1, w[1].0) && before.ends.zip(after.ends).is_some_and(|(b, a)| b[1] == a[0])
     });
-    if !starts || !follow || pieces.iter().any(|(_, _, r)| r.supports != supports) {
+    if !whole || !follow || pieces.iter().any(|(_, _, r)| r.supports != supports) {
         return Err(first);
     }
-    let start = pieces[0].2.ends.ok_or(first)?[0];
-    let end = pieces[pieces.len() - 1].2.ends.ok_or(first)?[1];
+    let ends = match closed {
+        true => None,
+        false => Some([head.2.ends.ok_or(first)?[0], tail.2.ends.ok_or(first)?[1]]),
+    };
     let size = largest_exact(
         pieces.iter().map(|(_, _, r)| r.size),
         0.0,
@@ -658,11 +757,17 @@ fn band(mut members: Vec<Round>) -> Result<Round, FaceId> {
     let section = pieces[0].2.section.clone();
     Ok(Round {
         face: pieces[0].2.face,
-        faces: pieces.iter().map(|&(lo, hi, ref r)| (r.face, [lo, hi])).collect(),
+        faces: pieces
+            .iter()
+            .map(|&(lo, hi, ref r)| {
+                let (lo, hi) = in_first_run((lo, hi));
+                (r.face, [lo, hi])
+            })
+            .collect(),
         section,
         size,
         supports,
-        ends: Some([start, end]),
+        ends,
         run: Some(RunPart {
             courses: run.courses,
             shares: [0.0, 1.0],
@@ -1239,6 +1344,91 @@ fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> 
     })
 }
 
+/// Puts a vertex on the ring `sharp`, the sharp edge under the band `round` of a closed run with a course, at the place
+/// of the share 0 of its run, where the run closes: the ring has no place of its own there, and the vertex carries it
+/// through an operation that maps the solid, so that the course is built again at the same shares from it
+/// ([`Spine::section_courses`]). The run was the sharp edge, so the place is a point of it: from a place of the run of
+/// known share ([`run_anchor`]) the share 0 lies that share back along the run, by the arc length of the sharp edge,
+/// and the run goes along the sharp edge where the lane of `supports[0]` on it does. A course of one value is the same
+/// from every place: without a place of known share its vertex lies at the start of the range of the sharp edge.
+///
+/// # Preconditions
+/// `sharp` is a ring edge with a lane on `supports[0]` of `round`, a band of a closed run of a course.
+///
+/// # Errors
+/// None where no face of the band gives a place of known share while the course varies, or where an arc length of the
+/// sharp edge does not converge.
+///
+/// # Cost
+/// The courses of the faces read up to the first on the procedural blend, a projection onto the sharp edge, the share
+/// of an arc length and the inverse of one.
+fn mark_share_zero(world: &mut World, round: &Round, sharp: EdgeId) -> Option<()> {
+    let course = round
+        .run
+        .as_ref()
+        .and_then(|run| run.courses.iter().flatten().next())
+        .expect("a band of a closed run records its course");
+    let e = world.edge(sharp);
+    assert!(e.is_ring(), "the sharp edge of a band of a closed run is a ring");
+    let (t0, t1) = (e.t0(), e.t1());
+    let curve = e.curve().clone();
+    let along = e
+        .lane_in(round.supports[0])
+        .expect("the loop of a support of a band is rerouted onto its sharp edge")
+        .direction()
+        == Direction::Along;
+    let share = match run_anchor(world, round) {
+        Some((point, known)) => {
+            let (t, _) = curve.project(point, t0, t1);
+            let from_start = curve.length_share(t0, t1, t).ok()?;
+            let back = if along { from_start - known } else { from_start + known };
+            back.rem_euclid(1.0)
+        }
+        None => {
+            let values = course.samples();
+            let one = values.iter().all(|s| {
+                equal_exact(
+                    &s.value,
+                    &values[0].value,
+                    "the values of the control places as given: the same value everywhere is a course of one value",
+                )
+            });
+            if !one {
+                return None;
+            }
+            0.0
+        }
+    };
+    let t = curve.at_length_share(t0, t1, share).ok()?;
+    // The range of a ring is half open: a place at its end is its start.
+    let t = if same_parameter(t, t1) { t0 } else { t };
+    let vertex = world.add_vertex(curve.eval(t), None, None);
+    world.split_edge(sharp, t, vertex);
+    Some(())
+}
+
+/// A place of known share on the run of the band `round`: the point of the blended edge of the first face of the band
+/// that lies on the procedural surface of a blend ([`pm_geometry::Surface::Blend`]), the surface of a part whose value
+/// varies, at the start of the range of that surface, and the share of the run the face records there, at the start
+/// of its part ([`pm_geometry::Law::Stretch`]). None where no face of the band lies on such a surface.
+///
+/// # Cost
+/// Per face up to the one found a look at its surface and its section; an evaluation of the blended edge.
+fn run_anchor(world: &World, round: &Round) -> Option<(Vec3, f64)> {
+    round.faces.iter().find_map(|&(f, _)| {
+        let face = world.face(f);
+        let Surface::Blend(surface) = face.surface() else {
+            return None;
+        };
+        let Some(BlendKind::Section(section)) = face.blend() else {
+            return None;
+        };
+        let (_, start, _) = section.laws().into_iter().flatten().find_map(|law| law.of_run())?;
+        let point = surface.placement().apply_point(surface.edge().eval(surface.range().0));
+        Some((point, start))
+    })
+}
+
 /// A planned rerouting of a run of lanes.
 struct Reroute {
     face: FaceId,
@@ -1298,8 +1488,9 @@ fn sense(world: &World, lane: pm_topology::LaneRef<'_>, sharp: EdgeId, size: f64
 /// path that replaces them: the growth of the edge before the run up to its sharp vertex, the sharp edge of each blend
 /// the face supports, the growth of the edge after the run; a lane on a corner face or an end face adds nothing. A
 /// whole loop on blends goes around their sharp edges in the sense of the old loop ([`sense`] of its first lane on a
-/// band), from the end of the first sharp edge it starts at; a ring alone, which has no ends, is the new loop. None
-/// where the path does not close.
+/// band), from the end of the first sharp edge it starts at; a ring, which has no ends, is the new loop where every
+/// lane of the loop lies on its band, one or, on the band of a closed run, one per face. None where the path does not
+/// close.
 ///
 /// # Cost
 /// O(lanes of `face`), one alignment per run.
@@ -1347,15 +1538,19 @@ fn plan_reroutes(
                 let e = world.edge(edge.edge);
                 if e.is_ring() {
                     let side = r.supports.iter().position(|&s| s == face)?;
+                    let on_it = |x: &pm_topology::LaneRef<'_>| {
+                        !work.is_cut(x.edge().id())
+                            && x.partner().and_then(|p| band_of.get(&p.face().id())) == Some(&round)
+                    };
+                    if !lanes.iter().all(on_it) {
+                        return None;
+                    }
                     path.push(PlannedLane {
                         edge: edge.edge,
                         direction,
                         pcurve: edge.on[side].clone(),
                     });
-                    if n != 1 {
-                        return None;
-                    }
-                    plans.push(rerouted(world, face, (first, first), &path));
+                    plans.push(rerouted(world, face, (first, lanes[n - 1]), &path));
                     continue;
                 }
                 let (from, _) = direction.ordered(e.start()?, e.end()?);
@@ -1455,9 +1650,14 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
         let Some(round) = read_round(world, &new, f) else {
             continue;
         };
-        let Some(RunPart { shares: [f0, f1], .. }) = round.run else {
+        let Some(RunPart {
+            courses,
+            shares: [f0, f1],
+        }) = round.run
+        else {
             continue;
         };
+        let closed = courses.iter().flatten().any(|c| c.is_closed());
         let along = compare_exact(f0, f1, "the shares of one edge on its run, recorded apart") == Ordering::Less;
         let left_of_run = world.face_name(if along { round.supports[0] } else { round.supports[1] });
         let middle = (f0 + f1) / 2.0;
@@ -1468,19 +1668,26 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
         } else {
             continue;
         };
+        // On a closed run a share and the same share a run further are one place: the middle is taken into the first
+        // run, where every part starts, and a part over the place where the run closes holds it a run further too.
+        let middle = if closed { middle.rem_euclid(1.0) } else { middle };
         // The middle of a part between two control places lies half a part away from the share of every control place.
-        let holding = spine.parts.iter().find(|([lo, hi], _)| {
+        let holds = |[lo, hi]: [f64; 2], middle: f64| {
             compare_exact(
-                *lo,
+                lo,
                 middle,
                 "the share of a control place and the middle of a part, half a part apart",
             ) == Ordering::Less
                 && compare_exact(
                     middle,
-                    *hi,
+                    hi,
                     "the middle of a part and the share of a control place, half a part apart",
                 ) == Ordering::Less
-        });
+        };
+        let holding = spine
+            .parts
+            .iter()
+            .find(|(part, _)| holds(*part, middle) || (closed && holds(*part, middle + 1.0)));
         if let Some((_, Some(name))) = holding {
             world.face_mut(f).set_name(name.clone());
         }
@@ -1585,6 +1792,16 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
         let path = plan.lanes.iter().map(PlannedLane::spec).collect();
         world.reroute_loop(plan.face, plan.from, plan.to, path);
     }
+    for round in rounds.values() {
+        let closed = round
+            .run
+            .iter()
+            .flat_map(|run| run.courses.iter().flatten())
+            .any(|c| c.is_closed());
+        if closed {
+            mark_share_zero(world, round, sharp[&round.face].edge).ok_or(round.face)?;
+        }
+    }
     let mut spines: Vec<Spine> = rounds
         .values()
         .map(|r| Spine {
@@ -1655,6 +1872,27 @@ mod tests {
     /// The relative target of the volumes.
     const VOLUME_TARGET: f64 = 1e-9;
 
+    #[test]
+    fn shares_one_run_apart_are_one_place_on_a_closed_run_only() {
+        let samples = || {
+            vec![
+                pm_geometry::Sample { at: 0.25, value: 1.0 },
+                pm_geometry::Sample { at: 0.75, value: 2.0 },
+            ]
+        };
+        let closed = RunCourse::new(samples(), pm_geometry::Transition::Straight, true);
+        let open = RunCourse::new(samples(), pm_geometry::Transition::Straight, false);
+        // The place at the arc length 6 of a run of 20, as a part ending there over the place where the run closes
+        // records it along the run (a run further) and against it (a run before); the start and the end of the run.
+        let place = 6.0 / 20.0;
+        for (a, b) in [(place, place + 1.0), (place - 1.0, place), (0.0, 1.0), (1.0, 0.0)] {
+            assert!(same_share(&closed, a, b) && same_share(&closed, b, a), "{a} and {b}");
+            assert!(!same_share(&open, a, b), "{a} and {b} on an open run");
+        }
+        assert!(same_share(&open, place, place) && same_share(&closed, place, place));
+        assert!(!same_share(&closed, place, place + 0.5));
+    }
+
     /// The block from the origin to (40, 20, 10).
     fn plate(world: &mut World) -> BodyId {
         let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 20.0, 10.0));
@@ -1716,8 +1954,12 @@ mod tests {
             .collect()
     }
 
-    /// Builds the blends of `unblended` again on `body`, each with its section along its edges and its courses.
+    /// Builds the blends of `unblended` again on `body`, each with its section along its edges and its courses, the
+    /// closed edge of a closed run a ring again first, as the blend builds them again.
     fn blended_again(world: &mut World, body: BodyId, unblended: &Unblended) {
+        for spine in &unblended.spines {
+            spine.close_into_ring(world);
+        }
         let specs: Vec<BlendChainSpec> = unblended
             .spines
             .iter()
@@ -2206,5 +2448,250 @@ mod tests {
             older_rounds(&world, &chains).is_empty(),
             "a smaller ball rolls onto the rim"
         );
+    }
+
+    /// The fit of a band of a size up to 3 around the rim of radius 10: its area, 2π · 10 around by a quarter circle
+    /// of 3 across, times the linear resolution.
+    const RING_BAND_VOLUME: f64 = 2.0 * PI * 10.0 * PI / 2.0 * 3.0 * LINEAR_RESOLUTION;
+
+    /// The top rim of the column of radius 10 and height 20, a ring, with the start of its range.
+    fn top_ring(world: &World, body: BodyId) -> (EdgeId, Vec3) {
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(e.t0()).z > 10.0)
+            .expect("the top rim");
+        (rim.id(), rim.curve().eval(rim.t0()))
+    }
+
+    /// The courses of the sizes `controls` around the ring `rim` (per control the share of the ring from the start of
+    /// its range and the size there), straight.
+    fn around_the_ring(rim: EdgeId, controls: &[(f64, f64)]) -> SectionCourses {
+        SectionCourses {
+            size: controls
+                .iter()
+                .map(|&(fraction, value)| Control {
+                    place: ControlPlace::Along {
+                        path: vec![rim],
+                        from: None,
+                        fraction,
+                    },
+                    value,
+                })
+                .collect(),
+            rho: Vec::new(),
+            transition: pm_geometry::Transition::Straight,
+        }
+    }
+
+    #[test]
+    fn taking_out_the_band_of_a_course_around_a_ring_brings_back_the_closed_edge_with_a_vertex_where_its_run_closes() {
+        // The top rim of the column, rounded from 1 at a quarter of its range to 3 at three quarters and back,
+        // straight: two faces, the second over the start of the range of the ring, where its run closes. Taken out,
+        // they are one band: the column is whole again with one closed edge between the top and the mantle, whose
+        // vertex lies where the run closed, and the loop of each support is one lane along it. The parts of the band
+        // are taken into the first run. Built again from the vertex at the same shares, the band is what it was.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let (rim, start) = top_ring(&world, body);
+        let courses = around_the_ring(rim, &[(0.25, 1.0), (0.75, 3.0)]);
+        let section = BlendSection::circular(Law::Constant(3.0));
+        crate::local::tests::blended_with(&mut world, body, &[rim], section, &courses);
+        let rounded = volume(&world, body);
+        let band = blends(&world, body);
+        assert_eq!(band.len(), 2, "split at the two control places");
+        let unblended = unblend(&mut world, &band).expect("one band around the rim");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(None), vec![]);
+        assert!((volume(&world, body) - PI * 100.0 * 20.0).abs() < 1e-6);
+        let [spine] = &unblended.spines[..] else {
+            panic!("one spine");
+        };
+        let [edge] = spine.edges[..] else {
+            panic!("one closed edge");
+        };
+        let e = world.edge(edge);
+        assert!(e.is_closed());
+        let vertex = e.start().expect("closed at a vertex").point();
+        assert!(vertex.coincides(start, 1e-9), "{vertex:?} against {start:?}");
+        assert!(spine.courses[0].as_ref().is_some_and(|c| c.is_closed()));
+        assert_eq!(spine.in_run_order(&world), Some(vec![edge]));
+        let mut parts: Vec<[f64; 2]> = spine.parts.iter().map(|(part, _)| *part).collect();
+        parts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(parts.len(), 2);
+        for (part, expected) in parts.iter().zip([[0.25, 0.75], [0.75, 1.25]]) {
+            assert!(
+                (part[0] - expected[0]).abs() < 1e-12 && (part[1] - expected[1]).abs() < 1e-12,
+                "{part:?}"
+            );
+        }
+        for support in spine.supports {
+            let along: Vec<usize> = world
+                .face(support)
+                .loops()
+                .filter(|l| l.lanes().any(|x| x.edge().id() == edge))
+                .map(|l| l.lanes().count())
+                .collect();
+            assert_eq!(along, vec![1], "one lane of {support:?} along the closed edge");
+        }
+        blended_again(&mut world, body, &unblended);
+        assert_eq!(
+            blends(&world, body).len(),
+            2,
+            "split at the two control places only, as on the ring again"
+        );
+        let again = volume(&world, body);
+        assert!((again - rounded).abs() < RING_BAND_VOLUME, "{again} against {rounded}");
+    }
+
+    #[test]
+    fn taking_out_a_course_of_one_value_around_a_ring_gives_it_back_from_the_vertex_on_the_closed_edge() {
+        // One control place on the ring: the size 2 all around, one face around the rim. Taken out, its sharp edge is
+        // a closed edge with a vertex, and the band built again from it is the round it was.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let (rim, _) = top_ring(&world, body);
+        let courses = around_the_ring(rim, &[(0.4, 2.0)]);
+        let section = BlendSection::circular(Law::Constant(2.0));
+        crate::local::tests::blended_with(&mut world, body, &[rim], section, &courses);
+        let rounded = volume(&world, body);
+        let band = blends(&world, body);
+        assert_eq!(band.len(), 1, "one face around");
+        let unblended = unblend(&mut world, &band).expect("one band around the rim");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(None), vec![]);
+        let [spine] = &unblended.spines[..] else {
+            panic!("one spine");
+        };
+        assert!(world.edge(spine.edges[0]).is_closed());
+        blended_again(&mut world, body, &unblended);
+        assert_eq!(blends(&world, body).len(), 1, "one face around");
+        let again = volume(&world, body);
+        assert!((again - rounded).abs() < RING_BAND_VOLUME, "{again} against {rounded}");
+    }
+
+    /// The column with its top rim rounded by `courses`, the rim split at the start of its range into a closed edge
+    /// first where `closed`; its volume. The rim and the vertex have the IDs of the same steps in any world.
+    fn rim_rounded(courses: &SectionCourses, closed: bool) -> f64 {
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let (rim, start) = top_ring(&world, body);
+        if closed {
+            let vertex = world.add_vertex(start, None, None);
+            world.split_edge(rim, world.edge(rim).t0(), vertex);
+        }
+        let section = BlendSection::circular(Law::Constant(3.0));
+        crate::local::tests::blended_with(&mut world, body, &[rim], section, courses);
+        volume(&world, body)
+    }
+
+    #[test]
+    fn the_places_of_a_course_around_a_closed_edge_are_mirrored_where_the_left_support_runs_against_it() {
+        // The top rim of the column split at the start of its range into a closed edge. A course of 2 at the share 0,
+        // 1 at 0.25 and 3 at 0.5, straight, read with the face whose lane runs along the edge on its left, has its
+        // places at those shares of the edge from its vertex, the first at the vertex; the same course read with the
+        // other face on its left runs the other way, its places at 0, 0.5 and 0.75 of that run, and they are the same
+        // places on the edge. The edge made a ring again from its vertex has them at the same shares of its range, the
+        // first at its start. Each rounds the rim as the course given by those places on the ring does. A ring has no
+        // place where its run closes and no order of a run.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let (rim, start) = top_ring(&world, body);
+        let lane_face = |world: &World, way: Direction| {
+            world
+                .edge(rim)
+                .lanes()
+                .find(|l| l.direction() == way)
+                .expect("a lane each way")
+                .face()
+                .id()
+        };
+        let (left, right) = (
+            lane_face(&world, Direction::Along),
+            lane_face(&world, Direction::Against),
+        );
+        let spine = |supports: [FaceId; 2], samples: &[(f64, f64)]| Spine {
+            round: left,
+            edges: vec![rim],
+            section: Arc::new(BlendSection::circular(Law::Constant(3.0))),
+            supports,
+            name: None,
+            courses: [
+                Some(Arc::new(RunCourse::new(
+                    samples
+                        .iter()
+                        .map(|&(at, value)| pm_geometry::Sample { at, value })
+                        .collect(),
+                    pm_geometry::Transition::Straight,
+                    true,
+                ))),
+                None,
+            ],
+            parts: Vec::new(),
+        };
+        let given = [(0.0, 2.0), (0.25, 1.0), (0.5, 3.0)];
+        let along = spine([left, right], &given);
+        let against = spine([right, left], &[(0.0, 2.0), (0.5, 3.0), (0.75, 1.0)]);
+        assert_eq!(along.in_run_order(&world), None, "a ring");
+        let vertex = world.add_vertex(start, None, None);
+        world.split_edge(rim, world.edge(rim).t0(), vertex);
+        assert_eq!(along.in_run_order(&world), Some(vec![rim]));
+        let places = |courses: &SectionCourses| -> Vec<(ControlPlace, f64)> {
+            courses.size.iter().map(|c| (c.place.clone(), c.value)).collect()
+        };
+        let on_edge = |from: Option<VertexId>, fraction: f64| ControlPlace::Along {
+            path: vec![rim],
+            from,
+            fraction,
+        };
+        let closed = [along.section_courses(&world), against.section_courses(&world)];
+        let at_vertex = ControlPlace::Vertex(vertex);
+        let expected = [
+            vec![
+                (at_vertex.clone(), 2.0),
+                (on_edge(Some(vertex), 0.25), 1.0),
+                (on_edge(Some(vertex), 0.5), 3.0),
+            ],
+            vec![
+                (at_vertex, 2.0),
+                (on_edge(Some(vertex), 0.5), 3.0),
+                (on_edge(Some(vertex), 0.25), 1.0),
+            ],
+        ];
+        for (courses, expected) in closed.iter().zip(&expected) {
+            assert_eq!(&places(courses), expected);
+        }
+        along.close_into_ring(&mut world);
+        assert!(world.edge(rim).is_ring(), "alone at its vertex over one turn");
+        assert_eq!(world.edge(rim).curve().eval(world.edge(rim).t0()), start);
+        let ring = [along.section_courses(&world), against.section_courses(&world)];
+        let expected = [
+            vec![
+                (on_edge(None, 0.0), 2.0),
+                (on_edge(None, 0.25), 1.0),
+                (on_edge(None, 0.5), 3.0),
+            ],
+            vec![
+                (on_edge(None, 0.0), 2.0),
+                (on_edge(None, 0.5), 3.0),
+                (on_edge(None, 0.25), 1.0),
+            ],
+        ];
+        for (courses, expected) in ring.iter().zip(&expected) {
+            assert_eq!(&places(courses), expected);
+        }
+        let general = rim_rounded(&around_the_ring(rim, &given), false);
+        let built = closed.iter().map(|c| (c, true)).chain(ring.iter().map(|c| (c, false)));
+        for (courses, on_closed_edge) in built {
+            let mirrored = rim_rounded(courses, on_closed_edge);
+            assert!(
+                (mirrored - general).abs() < RING_BAND_VOLUME,
+                "{mirrored} against {general}"
+            );
+        }
     }
 }

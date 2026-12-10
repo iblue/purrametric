@@ -1804,7 +1804,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Keine Kante zum Verrunden oder Fasen: Die gewählten Flächen haben nur glatte oder offene Kanten.',
   'error.Parameter.ControlWithoutValue': 'Ein Steuerpunkt der Verrundung hat weder einen Radius noch ein Rho.',
   'error.Parameter.ControlFractionOutOfRange':
-    'Ein Punkt auf einer Kante muss echt in ihr liegen, zwischen 0 % und 100 %.',
+    'Ein Punkt auf einer Kante muss echt in ihr liegen, zwischen 0 % und 100 %; auf einer geschlossenen Kante ohne Eckpunkt ab 0 % bis unter 100 %.',
   'error.Parameter.ControlsCoincide': 'Zwei Steuerpunkte eines Satzes der Verrundung liegen an derselben Stelle.',
   'error.Parameter.LengthNegative': 'Der Radius an einem Steuerpunkt darf nicht unter 0 liegen (er ist {n0} mm).',
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',

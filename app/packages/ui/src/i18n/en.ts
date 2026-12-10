@@ -1727,7 +1727,8 @@ export const en = {
   'error.Parameter.EdgeInTwoSets': '{o0} is in two sets with different measures.',
   'error.Parameter.NothingToBlend': 'No edge to round or chamfer: the chosen faces have only smooth or open edges.',
   'error.Parameter.ControlWithoutValue': 'A control point of the fillet has neither a radius nor a rho.',
-  'error.Parameter.ControlFractionOutOfRange': 'A point on an edge must lie strictly inside it, between 0 % and 100 %.',
+  'error.Parameter.ControlFractionOutOfRange':
+    'A point on an edge must lie strictly inside it, between 0 % and 100 %; on a closed edge without a vertex, from 0 % up to below 100 %.',
   'error.Parameter.ControlsCoincide': 'Two control points of a set of the fillet lie at the same place.',
   'error.Parameter.LengthNegative': 'The radius at a control point must not be below 0 (it is {n0} mm).',
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',

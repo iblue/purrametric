@@ -1,0 +1,17 @@
+# Checked by hand: every cross section lies in the plane through the axis, the spandrel of radius r with the area
+# k·r² (k = 1 − π/4) turned about the axis at R − r + r/(6k) (Pappus), so a radian removes k·R·r² + (1/6 − k)·r³
+# with R = 10. Straight from 1 to 3 over the half turn from the start of the circle and back over the other half:
+# 2·(k·R·13π/3 + (1/6 − k)·10π) = 55.4180791 removed, volume 1000π − that = 3086.1745745. 5 faces, 7 edges,
+# 4 vertices: two faces split at the control places. Area and centroid are those of this kernel.
+description = "The top rim of a cylinder of radius 10 and height 10, a ring, with the radius 1 at the start of the range of its circle (the fraction 0) and 3 half a turn further, straight: the course goes on around from 3 back to 1 over the place where the run closes, two faces split at the control places."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 7
+vertices = 4
+genus = 0
+volume = 3086.17457452333
+area = 1200.8130300260223
+centroid = [0.0614375776863001, 0.0, 4.919665914783465]

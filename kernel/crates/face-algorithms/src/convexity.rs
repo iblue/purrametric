@@ -98,7 +98,17 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
 
 /// See [`crate::FaceAlgorithmsEdgeRef::direction_at`].
 pub(crate) fn direction_at(edge: EdgeRef<'_>, v: VertexId) -> (f64, Option<Vec3>) {
-    let (t, derivative) = edge.leaving(v);
+    direction_leaving(edge, edge.leaving(v))
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::direction_at_end`].
+pub(crate) fn direction_at_end(edge: EdgeRef<'_>, at_end: bool) -> (f64, Option<Vec3>) {
+    direction_leaving(edge, edge.leaving_end(at_end))
+}
+
+/// The direction of `edge` at the parameter `t` of an end, from the tangent `derivative` of its curve there pointing
+/// away from that end ([`EdgeRef::leaving`]): that of [`crate::FaceAlgorithmsEdgeRef::direction_at`].
+fn direction_leaving(edge: EdgeRef<'_>, (t, derivative): (f64, Vec3)) -> (f64, Option<Vec3>) {
     let Some(along) = derivative.normalized() else {
         return (t, None);
     };

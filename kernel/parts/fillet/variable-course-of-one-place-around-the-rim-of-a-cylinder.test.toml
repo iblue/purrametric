@@ -1,0 +1,16 @@
+# Checked by hand: one control place makes the course its value all around, the constant round of radius 2 on the
+# rim, whose values are those of rim-of-a-cylinder (Pappus): volume 3090.06681, area 1200.92243, centroid on the axis
+# at z = 4.9242202. 4 faces, 3 ring edges, no vertex: the edge split at the place goes on into itself there, and the
+# cross section that joins the face to itself separates nothing.
+description = "The top rim of a cylinder of radius 10 and height 10, a ring, with one control place of radius 2 inside it: the course has that value all around, the ring is split at the place into a closed edge that goes on into itself there, and the round is that of radius 2 on the ring, one face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3090.066813767905
+area = 1200.922431409241
+centroid = [0.0, 0.0, 4.924220236173121]
