@@ -74,12 +74,12 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 80,
-        "CurveEvaluations": 2328,
+        "CurveEvaluations": 2500,
         "CurveSurfaceIntersections": 56,
         "IsolationParts": 1456,
         "LeafCopies": 37,
         "Projections": 356,
-        "RootSteps": 32,
+        "RootSteps": 44,
         "SurfaceEvaluations": 1764,
         "SurfaceIntersections": 8
       }
@@ -104,12 +104,13 @@
       "feature": "Lip 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 2796,
+        "CurveEvaluations": 2803,
         "FaceIntersections": 8,
         "LeafCopies": 96,
         "NewtonSolves": 10,
         "NewtonSteps": 7,
         "Projections": 847,
+        "QuadratureIntervals": 64,
         "SurfaceEvaluations": 2516,
         "SurfaceIntersections": 9
       }

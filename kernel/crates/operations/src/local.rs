@@ -59,7 +59,7 @@ use crate::blend::{
     BandChain, BlendError, Joint, JointNames, LeftLane, Spine, Unblended, blend_again, left_lanes, path_of, unblend,
 };
 use crate::skin::{FaceImage, SkinCell};
-use crate::solid_offset::{self, SolidOffsetError};
+use crate::solid_offset::{self, Reading, SolidOffsetError};
 
 /// Why a local operation on a solid has no result.
 #[derive(Clone, Debug, PartialEq)]
@@ -121,7 +121,8 @@ pub(crate) fn local_operation(
     let image_of = |f: FaceId| images.get(&f).cloned().unwrap_or_else(FaceImage::identity);
     let taken = taken_out(world, body, &|f| chosen.contains(&f));
     if taken.is_empty() {
-        return solid_offset::offset_solid(world, body, image_of, name).map_err(LocalOperationError::Offset);
+        return solid_offset::image_of_solid(world, body, image_of, name, Reading::Pieces)
+            .map_err(LocalOperationError::Offset);
     }
     let in_the_way = |f: FaceId| LocalOperationError::Rebuild(RebuildError::InTheWay(f));
     if let Some(&blocked) = taken.iter().find(|&&f| !can_be_taken_out(world.face(f))) {
@@ -155,7 +156,8 @@ pub(crate) fn local_operation(
         }
         out.push((unblended, supports));
     }
-    let offset = solid_offset::offset_solid(&mut work, body, image_of, &name).map_err(LocalOperationError::Offset)?;
+    let offset = solid_offset::image_of_solid(&mut work, body, image_of, &name, Reading::Pieces)
+        .map_err(LocalOperationError::Offset)?;
     // Built again from the lowest layer up, each on the result of the one before.
     for (unblended, supports) in out.iter().rev() {
         built_again(world, &mut work, &offset, unblended, supports, &name)?;
