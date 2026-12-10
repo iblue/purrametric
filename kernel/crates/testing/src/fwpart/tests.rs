@@ -884,7 +884,7 @@ fn a_profile_of_an_old_3d_sketch_is_unsupported() {
 #[test]
 fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "lip", "kind": "lip", "faces": ["F2.C1"], "width": 1, "height": 1}));
+    features.push(json!({"id": "F3", "type": "pipeCut", "radius": 1, "edges": [], "faces": ["F2.C1"]}));
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     let mut features = block();
     features.push(json!({"id": "F3", "type": "trimSurface", "surface": "F2", "toolSurface": "F1", "mutual": true}));
