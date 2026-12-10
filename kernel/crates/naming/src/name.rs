@@ -14,10 +14,11 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_numerics::StableHasher;
 
+use crate::NO_RANK;
+use crate::keys::{self, NameKey};
 use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
-use crate::{NAME_ROOT_LIMIT, NO_RANK};
 
 /// The identity of an object, a pointer to an immutable [`NameNode`].
 ///
@@ -41,8 +42,8 @@ pub struct NameNode {
     hash: u64,
     /// The root if it is another node; empty if the name is its own root (storing itself would be a cycle).
     root: Cache<Option<Name>>,
-    /// The roots other than the root itself, sorted, at most [`NAME_ROOT_LIMIT`] − 1.
-    variants: Cache<Vec<Name>>,
+    /// The keys of the name if it is its own root ([`Name::keys`]), sorted; empty until first asked.
+    keys: Cache<Vec<NameKey>>,
     body: NameBody,
 }
 
@@ -165,7 +166,7 @@ impl Name {
         Name(Arc::new(NameNode {
             hash,
             root: Cache::new(),
-            variants: Cache::new(),
+            keys: Cache::new(),
             body,
         }))
     }
@@ -430,33 +431,12 @@ impl Name {
         }
     }
 
-    /// The root and its variants for the index: merging changes the root, and the variants let a reference to A find
-    /// Merged(A, B) and vice versa. Sorted by name order. At most [`NAME_ROOT_LIMIT`]; if more arise, only the root.
+    /// The keys of a name that is its own root, cached in its node.
     ///
-    /// - `Merged(A, B)`: the roots of A and of B.
-    /// - `Vertex(…)` with a `Merged` among its objects: the set with every `Merged` replaced by its parts.
-    /// - `Edge(…)`, `Created(…)` with a `Merged` inside: every `Merged` replaced by one of its parts, every
-    ///   combination.
-    ///
-    /// # Cost
-    /// O(roots) to assemble; the variants are cached in the node.
-    pub fn roots(&self) -> Vec<Name> {
-        let root = self.root();
-        let variants = if root.same_node(self) {
-            self.variants().clone()
-        } else {
-            root.variants().clone()
-        };
-        let mut roots = Vec::with_capacity(variants.len() + 1);
-        roots.push(root);
-        roots.extend(variants);
-        roots.sort();
-        roots
-    }
-
-    /// The cached variants of a name that is its own root.
-    fn variants(&self) -> &Vec<Name> {
-        self.0.variants.get_or_build(|| compute_variants(self))
+    /// # Preconditions
+    /// The name is its own root ([`Name::root`]).
+    pub(crate) fn own_keys(&self) -> &[NameKey] {
+        self.0.keys.get_or_build(|| keys::compute(self))
     }
 
     /// The name with sub-names replaced: from the outside in, every sub-name for which `replace` gives a name is replaced
@@ -783,28 +763,6 @@ fn compute_root(name: &Name) -> Option<Name> {
     }
 }
 
-/// The roots of `name` other than itself, for a name that is its own root; sorted, empty if there would be more than
-/// [`NAME_ROOT_LIMIT`] roots.
-fn compute_variants(name: &Name) -> Vec<Name> {
-    let mut variants = match &name.0.body {
-        NameBody::Merged { parts } => parts.iter().flat_map(Name::roots).collect(),
-        NameBody::Vertex { around } if around.iter().any(is_merged) => vec![Name::vertex(flatten_merged(around))],
-        NameBody::Edge { faces } => combinations(faces).into_iter().map(Name::edge).collect(),
-        NameBody::Created { creator, role, sources } => combinations(sources)
-            .into_iter()
-            .map(|s| Name::created(creator.clone(), *role, s))
-            .collect(),
-        _ => Vec::new(),
-    };
-    variants.sort();
-    variants.dedup();
-    variants.retain(|v| v != name);
-    if variants.len() + 1 > NAME_ROOT_LIMIT {
-        variants.clear();
-    }
-    variants
-}
-
 /// The names with every `Merged` replaced by its parts, in their order: the objects a merged object consists of.
 pub(crate) fn flatten_merged(names: &[Name]) -> Vec<Name> {
     let mut flat = Vec::with_capacity(names.len());
@@ -824,37 +782,6 @@ fn distinct_parts(parts: &[Name]) -> Vec<Name> {
     flat.sort();
     flat.dedup();
     flat
-}
-
-fn is_merged(name: &Name) -> bool {
-    matches!(name.0.body, NameBody::Merged { .. })
-}
-
-/// Every combination that takes one root of each element (its root or a variant). Empty if there would be more than
-/// [`NAME_ROOT_LIMIT`] combinations or if no element has a variant.
-fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
-    let options: Vec<Vec<Name>> = elements.iter().map(Name::roots).collect();
-    if options.iter().all(|o| o.len() == 1) {
-        return Vec::new();
-    }
-    let mut count: usize = 1;
-    for o in &options {
-        count = count.saturating_mul(o.len());
-        if count > NAME_ROOT_LIMIT {
-            return Vec::new();
-        }
-    }
-    let mut result: Vec<Vec<Name>> = vec![Vec::with_capacity(elements.len())];
-    for o in &options {
-        result = result
-            .iter()
-            .flat_map(|prefix| {
-                o.iter()
-                    .map(move |n| [prefix.as_slice(), std::slice::from_ref(n)].concat())
-            })
-            .collect();
-    }
-    result
 }
 
 /// The hash of a node with this body ([`StableHasher`]): the variant, then the attributes in the order of their
@@ -1319,41 +1246,6 @@ mod tests {
         let by = feature(Token::Extrude, 2);
         let merged = Name::merged(vec![piece(&a, by.clone(), 1, false), piece(&a, by, 2, false)]);
         assert_eq!(merged.root(), a);
-    }
-
-    #[test]
-    fn roots_of_merged_names() {
-        let a = side(entity(1, Token::Line, 1));
-        let b = side(entity(1, Token::Line, 2));
-        let c = side(entity(1, Token::Arc, 1));
-        let ab = Name::merged(vec![a.clone(), b.clone()]);
-        let sorted = |mut v: Vec<Name>| {
-            v.sort();
-            v
-        };
-        assert_eq!(ab.roots(), sorted(vec![ab.clone(), a.clone(), b.clone()]));
-        let edge = Name::edge(vec![ab.clone(), c.clone()]);
-        let edges = vec![
-            edge.clone(),
-            Name::edge(vec![a.clone(), c.clone()]),
-            Name::edge(vec![b.clone(), c.clone()]),
-        ];
-        assert_eq!(edge.roots(), sorted(edges));
-        let vertex = Name::vertex(vec![ab, c.clone()]);
-        assert_eq!(
-            vertex.roots(),
-            sorted(vec![vertex.clone(), Name::vertex(vec![a, b, c.clone()])])
-        );
-        assert_eq!(c.roots(), vec![c]);
-    }
-
-    #[test]
-    fn too_many_roots_leave_only_the_root() {
-        let parts: Vec<Name> = (1..=NAME_ROOT_LIMIT as u32)
-            .map(|k| side(entity(1, Token::Line, k)))
-            .collect();
-        let merged = Name::merged(parts);
-        assert_eq!(merged.roots(), vec![merged.clone()]);
     }
 
     #[test]

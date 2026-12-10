@@ -847,9 +847,9 @@ fn middle_in(edge: &ArrangementEdge, curve: &EntityCurve, lo: f64, hi: f64) -> f
 }
 
 /// Step 4, the edges lying on each other: joined into one edge on the curve of the smallest name, which keeps the
-/// others with their ranges and their direction. An edge lies in an overlap if its middle does, on both curves; on a closed second
-/// curve the overlap is taken in its direction across the seam of the range ([`CurveOverlap::second_range`]), e.g.
-/// an arc of a circle that runs over the start of the circle drawn on top of it.
+/// others with their ranges and their direction. An edge lies in an overlap if its middle does, on both curves; on a
+/// closed second curve the overlap is taken in its direction across the seam of the range
+/// ([`CurveOverlap::second_range`]), e.g. an arc of a circle that runs over the start of the circle drawn on top of it.
 fn merge_overlapping(
     curves: &[NamedCurve],
     edges: Vec<ArrangementEdge>,

@@ -2238,9 +2238,9 @@ impl Builder<'_> {
     /// What tells the faces of a loft through the sections `sections` in the sketches `sketches` (indices in the state)
     /// and the points `points` apart: the sketches of its caps, those of its first and its last section where no point
     /// lies beyond (CADFS calls its only cap the start either way, so the sketch tells the cap), and
-    /// the entities of the loops of every section, in
-    /// order around each loop, each entity once where its pieces follow each other. A section whose profile cannot be
-    /// read adds no loops; its faces are then named by the entities alone.
+    /// the places of the loops of every section in order around each loop, a place per segment with every entity the
+    /// segment lies on ([`SketchSegment::entities`]), once where the pieces of the same entities follow each other. A
+    /// section whose profile cannot be read adds no loops; its faces are then named by the entities alone.
     ///
     /// # Cost
     /// The profile of each section.
@@ -2258,16 +2258,18 @@ impl Builder<'_> {
                 continue;
             };
             for lp in profiles.iter().flat_map(|p| &p.loops) {
-                let mut entities: Vec<Name> = Vec::new();
+                let mut places: Vec<Vec<Name>> = Vec::new();
                 for segment in &lp.segments {
-                    if entities.last() != Some(&segment.entity) {
-                        entities.push(segment.entity.clone());
+                    let mut entities: Vec<Name> = segment.entities().cloned().collect();
+                    entities.sort();
+                    if places.last() != Some(&entities) {
+                        places.push(entities);
                     }
                 }
-                if entities.len() > 1 && entities.first() == entities.last() {
-                    entities.pop();
+                if places.len() > 1 && places.first() == places.last() {
+                    places.pop();
                 }
-                loops.push(entities);
+                loops.push(places);
             }
         }
         LoftNaming {
@@ -4546,7 +4548,7 @@ impl Builder<'_> {
                 .lofts
                 .get(id)
                 .ok_or_else(|| query_error("a loft the program has made", query))?;
-            let entities: Vec<Name> = naming.loops.iter().flatten().cloned().collect();
+            let entities: Vec<Name> = naming.loops.iter().flatten().flatten().cloned().collect();
             return Ok(vec![FaceCriterion {
                 creators: self.creators(id)?,
                 roles: &[Token::Side, Token::Start, Token::End],
@@ -5264,47 +5266,61 @@ enum FaceRule {
 
 /// What tells the faces of a loft apart in the queries of the program ([`Builder::loft_naming`]).
 ///
-/// Invariant: every loop lists each entity once, in order around the loop, the first not repeated at the end.
-/// Established by [`Builder::loft_naming`].
+/// Invariant: every loop lists its places in order around the loop, a place per side face of the section: the entities
+/// its segment lies on, sorted and not empty; consecutive places differ, the first not repeated at the end. Established
+/// by [`Builder::loft_naming`].
 struct LoftNaming {
     /// The sketches of the caps at the start and the end: of the first and the last section of regions; none at an end
     /// where the loft begins or ends in a point, which has no cap.
     ends: [Option<Name>; 2],
     /// The number of the sections of the program, its points among them.
     sections: usize,
-    /// The entities of every loop of every section.
-    loops: Vec<Vec<Name>>,
+    /// The places of every loop of every section, each with the entities its segment lies on.
+    loops: Vec<Vec<Vec<Name>>>,
 }
 
 impl LoftNaming {
+    /// True if one of the entities `named` lies on the place `place`.
+    fn is_named(place: &[Name], named: &[Name]) -> bool {
+        place.iter().any(|e| named.contains(e))
+    }
+
     /// The loops that hold one of the entities `named`.
-    fn named_loops<'a>(&'a self, named: &'a [Name]) -> impl Iterator<Item = &'a Vec<Name>> {
-        self.loops.iter().filter(|l| l.iter().any(|e| named.contains(e)))
+    fn named_loops<'a>(&'a self, named: &'a [Name]) -> impl Iterator<Item = &'a Vec<Vec<Name>>> {
+        self.loops
+            .iter()
+            .filter(|l| l.iter().any(|place| LoftNaming::is_named(place, named)))
     }
 
     /// The entities of the loops that hold one of the entities `named`: the scope of a query of a side face.
     fn scope(&self, named: &[Name]) -> Vec<Name> {
-        self.named_loops(named).flatten().cloned().collect()
+        self.named_loops(named).flatten().flatten().cloned().collect()
     }
 
-    /// The entities among `named` that are a side face's own, loop by loop: those whose neighbours on both sides around
-    /// their loop are named too, as CADFS names a side face by its entity, or its chain, and the two
-    /// around it; all those named in a loop where none is surrounded so (one entity, or one named without its
-    /// neighbours); and those of no loop.
+    /// The entities among `named` that are a side face's own, loop by loop: those of the places whose neighbours on
+    /// both sides around their loop are named too, as CADFS names a side face by its entity, or its
+    /// chain, and the two around it; those of all places named in a loop where none is surrounded so (one entity, or
+    /// one named without its neighbours); and those of no loop. A place is named by any of its entities: a segment
+    /// that lies on several entities is one side face, which the program may name by any of them.
     fn own(&self, named: &[Name]) -> Vec<Name> {
         let mut own = Vec::new();
+        let named_on = |place: &[Name]| {
+            place
+                .iter()
+                .filter(|e| named.contains(e))
+                .cloned()
+                .collect::<Vec<Name>>()
+        };
         for l in self.named_loops(named) {
             let n = l.len();
-            let surrounded: Vec<&Name> = (0..n)
-                .filter(|&i| {
-                    named.contains(&l[i]) && named.contains(&l[(i + n - 1) % n]) && named.contains(&l[(i + 1) % n])
-                })
-                .map(|i| &l[i])
+            let is_named = |i: usize| LoftNaming::is_named(&l[i], named);
+            let surrounded: Vec<usize> = (0..n)
+                .filter(|&i| is_named(i) && is_named((i + n - 1) % n) && is_named((i + 1) % n))
                 .collect();
             if surrounded.is_empty() {
-                own.extend(l.iter().filter(|e| named.contains(e)).cloned());
+                own.extend(l.iter().flat_map(|place| named_on(place)));
             } else {
-                own.extend(surrounded.into_iter().cloned());
+                own.extend(surrounded.into_iter().flat_map(|i| named_on(&l[i])));
             }
         }
         let scope = self.scope(named);
@@ -8910,9 +8926,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_side_face_of_a_loft_is_named_by_its_entity_and_the_two_around_it_in_the_sections_named() {
-        // Three rectangles, entities 10 to 13, 20 to 23 and 30 to 33 around their loops, and a ring 40.
+        // Three rectangles, entities 10 to 13, 20 to 23 and 30 to 33 around their loops, and a ring 40; a place per
+        // entity.
         let e = |n: u32| Name::numbered(None, Token::Line, n);
-        let rectangle = |first: u32| (first..first + 4).map(e).collect::<Vec<Name>>();
+        let places = |entities: std::ops::Range<u32>| entities.map(|n| vec![e(n)]).collect::<Vec<Vec<Name>>>();
+        let rectangle = |first: u32| places(first..first + 4);
         let naming = LoftNaming {
             ends: [Some(e(1)), Some(e(3))],
             sections: 3,
@@ -8920,8 +8938,8 @@ pub(crate) mod tests {
                 rectangle(10),
                 rectangle(20),
                 rectangle(30),
-                vec![e(40)],
-                (50..56).map(e).collect(),
+                vec![vec![e(40)]],
+                places(50..56),
             ],
         };
         // The second side and the two around it in the first two sections, as library part 00478865 names a face.
@@ -8956,6 +8974,46 @@ pub(crate) mod tests {
             !criterion.matches(&side(31, 32, 33)),
             "a face of no section named is not named"
         );
+    }
+
+    #[test]
+    fn a_place_of_a_loop_of_a_loft_on_several_entities_is_named_by_any_of_them() {
+        // A rectangle 60 to 63 whose second side also lies on the line 69, drawn onto it: one place of both.
+        let e = |n: u32| Name::numbered(None, Token::Line, n);
+        let naming = LoftNaming {
+            ends: [Some(e(1)), Some(e(3))],
+            sections: 2,
+            loops: vec![vec![vec![e(60)], vec![e(61), e(69)], vec![e(62)], vec![e(63)]]],
+        };
+        // The side and the two around it, the side named by either entity: the named one is the face's own.
+        assert_eq!(naming.own(&[e(60), e(61), e(62)]), vec![e(61)]);
+        assert_eq!(naming.own(&[e(60), e(69), e(62)]), vec![e(69)]);
+        // The neighbour named by the later entity surrounds the first side as well as by the earlier one.
+        assert_eq!(naming.own(&[e(63), e(60), e(69)]), vec![e(60)]);
+        assert_eq!(naming.own(&[e(63), e(60), e(61)]), vec![e(60)]);
+        // The scope is every entity of the loop, the later one of the shared side among them.
+        let mut scope = naming.scope(&[e(69)]);
+        scope.sort();
+        assert_eq!(scope, vec![e(60), e(61), e(62), e(63), e(69)]);
+        // The merged side face is taken by the criterion whichever entity names it.
+        let loft = Name::numbered(None, Token::Loft, 1);
+        let side = |a: u32| Name::created(loft.clone(), Token::Side, vec![e(a)]);
+        let merged = Name::merged_or_single(vec![side(61), side(69)]);
+        for named in [[e(60), e(61), e(62)], [e(60), e(69), e(62)]] {
+            let criterion = FaceCriterion {
+                creators: vec![loft.clone()],
+                roles: &[Token::Side],
+                entities: naming.own(&named),
+                rule: FaceRule::Among,
+                scope: naming.scope(&named),
+                through: Vec::new(),
+            };
+            assert!(criterion.matches(&merged), "named by {named:?}");
+            assert!(
+                !criterion.matches(&side(62)),
+                "not the face beside it, named by {named:?}"
+            );
+        }
     }
 
     #[test]

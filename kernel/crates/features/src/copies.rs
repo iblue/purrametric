@@ -7,7 +7,7 @@ use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{Transform, Vec3};
 use pm_topology::{BodyId, FaceId, ImageError};
 
-use crate::index::IndexEntry;
+use crate::index::{IndexChange, IndexEntry};
 use crate::regeneration::Regeneration;
 use crate::state::State;
 use crate::thread::ThreadEntry;
@@ -163,10 +163,15 @@ impl State {
                 world.vertex_mut(vertex).set_name(name.clone());
                 entries.push((name, IndexEntry::Vertex(vertex)));
             }
-            let index = image.index_mut();
-            for (name, entry) in entries {
-                index.insert(&name, entry);
-            }
+            let changes: Vec<IndexChange> = entries
+                .into_iter()
+                .map(|(name, entry)| IndexChange {
+                    entry,
+                    before: None,
+                    after: Some(name),
+                })
+                .collect();
+            image.index_mut().update(&changes);
             bodies.push(copied.body);
         }
         image.set_bodies(bodies);

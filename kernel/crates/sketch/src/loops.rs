@@ -121,6 +121,19 @@ impl SketchSegment {
         Name::merged_or_single(self.entities().cloned().collect())
     }
 
+    /// The same segment travelled the other way: its own piece and every piece of another entity on it reversed, their
+    /// curves and ranges kept.
+    ///
+    /// # Cost
+    /// O(1) per piece; no allocation.
+    pub fn backwards(mut self) -> SketchSegment {
+        self.reversed = !self.reversed;
+        for other in &mut self.others {
+            other.reversed = !other.reversed;
+        }
+        self
+    }
+
     /// The parameter at the start of the segment in the direction of travel.
     pub fn start_parameter(&self) -> f64 {
         if self.reversed { self.t1 } else { self.t0 }
@@ -260,6 +273,33 @@ mod tests {
         let d = b - a;
         let length = d.length();
         segment(Curve::Line(Line::new(a, d * (1.0 / length))), 0.0, length, false)
+    }
+
+    #[test]
+    fn a_segment_backwards_reverses_every_piece_on_it_and_keeps_their_ranges() {
+        let a = Vec3::new(0.0, 0.0, 0.0);
+        let b = Vec3::new(2.0, 0.0, 0.0);
+        // One entity: only its own direction turns, twice back to the start.
+        let lone = line(a, b);
+        let back = lone.clone().backwards();
+        assert!(back.reversed);
+        assert_eq!(
+            (back.start_parameter(), back.end_parameter()),
+            (lone.end_parameter(), lone.start_parameter())
+        );
+        assert_eq!(back.clone().backwards(), lone);
+        // Two entities, the other one running against the curve: both turn, the ranges stay.
+        let mut shared = line(a, b);
+        shared.others.push(EntityPiece {
+            entity: Name::numbered(None, pm_naming::Token::Line, 2),
+            t0: 1.0,
+            t1: 3.0,
+            reversed: true,
+        });
+        let back = shared.clone().backwards();
+        let pieces: Vec<(f64, f64, bool)> = back.pieces().map(|p| (p.t0, p.t1, p.reversed)).collect();
+        assert_eq!(pieces, vec![(0.0, 2.0, true), (1.0, 3.0, false)]);
+        assert_eq!(back.backwards(), shared);
     }
 
     #[test]

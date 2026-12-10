@@ -102,6 +102,8 @@ pub struct TestRunner {
     bugs: PathBuf,
     timing: Timing,
     jobs: usize,
+    /// Whether every part regenerates with the check of the index of names ([`TestRunner::with_index_check`]).
+    checks_index: bool,
 }
 
 /// The records of the trace of one regeneration.
@@ -165,6 +167,7 @@ impl TestRunner {
             bugs: std::env::temp_dir().join(BUG_DIRECTORY),
             timing,
             jobs: 1,
+            checks_index: false,
         }
     }
 
@@ -195,6 +198,17 @@ impl TestRunner {
     /// How many tests the runner runs at a time.
     pub fn jobs(&self) -> usize {
         self.jobs
+    }
+
+    /// The same runner, regenerating every part with the check of the index of names ([`Part::set_index_check`]):
+    /// every lookup of a face, an edge or a vertex is compared with relating the reference to every object of that
+    /// kind, and an object the index left out fails the feature as a bug (`Internal.Inconsistent`). The models and the
+    /// counters are those of the plain run; it costs a relation per object and lookup.
+    pub fn with_index_check(self) -> TestRunner {
+        TestRunner {
+            checks_index: true,
+            ..self
+        }
     }
 
     /// How the runner judges the times of its tests.
@@ -515,14 +529,18 @@ impl TestRunner {
     /// A text for the developer if the variables of the file do not apply ([`Part::restore`]).
     fn restored(&self, test: &PartTest, opened: OpenedPart) -> Result<Part, String> {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
-        Part::restore(
+        let mut part = Part::restore(
             sink,
             opened.features,
             opened.rollback,
             opened.counters,
             opened.variables,
         )
-        .map_err(|refusal| format!("the variables of the part file do not apply: {refusal:?}"))
+        .map_err(|refusal| format!("the variables of the part file do not apply: {refusal:?}"))?;
+        if self.checks_index {
+            part.set_index_check(true);
+        }
+        Ok(part)
     }
 
     /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the monotonic clock, and

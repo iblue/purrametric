@@ -1254,17 +1254,17 @@ fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
 
 /// `Add`: one union of the first body of the scope with the other bodies and the tools. A body of the result with no
 /// face of a body of the scope holds only tools: they stay apart, each recognised by its marker. A face of the result
-/// comes from a face of the scope if one of its roots ([`Name::roots`]) is the root of the name that face had before
-/// the union: a piece of a face keeps its name, and a face the union merges with a face of a tool is named after both.
-/// Whichever operand's name a body of the result carries does not decide.
+/// comes from a face of the scope if a part of its root ([`Name::root`], [`Name::parts`]) is a part of the root of the
+/// name that face had before the union: a piece of a face keeps its name, and a face the union merges with a face of a
+/// tool is named after both. Whichever operand's name a body of the result carries does not decide.
 ///
 /// # Errors
 /// [`ParameterError::NoContact`] with the regions of the profiles, or the names of the copies, whose tools stay
 /// separate; the errors of the boolean.
 ///
 /// # Cost
-/// The boolean, the sorted roots of the names of the faces of the scope, and a binary search per root of a face of the
-/// bodies of the result.
+/// The boolean, the sorted parts of the roots of the names of the faces of the scope, and a binary search per part of
+/// the root of a face of the bodies of the result.
 pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     if ctx.state().world().body(targets[0]).kind() == BodyKind::Sheet {
         return add_sheets(ctx, targets, tools);
@@ -1277,7 +1277,7 @@ pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]
     let world = ctx.state().world();
     let mut scope_faces: Vec<Name> = targets
         .iter()
-        .flat_map(|&b| world.body(b).faces().map(|f| f.name().root()))
+        .flat_map(|&b| world.body(b).faces().flat_map(|f| f.name().root().parts().to_vec()))
         .collect();
     scope_faces.sort();
     scope_faces.dedup();
@@ -1286,7 +1286,13 @@ pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]
     let mut regions: Vec<Name> = Vec::new();
     for &b in &result.bodies {
         let body = world.body(b);
-        let of_scope = |f: FaceRef<'_>| f.name().roots().iter().any(|r| scope_faces.binary_search(r).is_ok());
+        let of_scope = |f: FaceRef<'_>| {
+            f.name()
+                .root()
+                .parts()
+                .iter()
+                .any(|p| scope_faces.binary_search(p).is_ok())
+        };
         if body.faces().any(of_scope) {
             continue;
         }

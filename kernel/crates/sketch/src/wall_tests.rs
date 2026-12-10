@@ -546,6 +546,48 @@ fn two_neighbouring_regions_give_the_wall_of_their_joined_outline() {
 }
 
 #[test]
+fn a_moved_stretch_of_several_entities_is_named_after_each_whichever_sorts_first() {
+    // A square of 10 and a line along its bottom from x = 2 to 6, drawn before the square (sorting first) or after it.
+    for short_first in [true, false] {
+        let mut s = empty();
+        let short_points = [(2.0, 0.0), (6.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+        let early = short_first.then(|| line(&mut s, short_points[0], short_points[1]));
+        let p = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+        let sides: Vec<EntityId> = (0..4).map(|i| line(&mut s, p[i], p[(i + 1) % 4])).collect();
+        let short = early.unwrap_or_else(|| line(&mut s, short_points[0], short_points[1]));
+        let square: Vec<Name> = s.regions().expect("regions").iter().map(|r| r.name.clone()).collect();
+        assert_eq!(square.len(), 1, "the line on the bottom divides nothing");
+        let profiles = s.walls(&square, &[], 1.0, 0.0).expect("walls");
+        profiles.iter().for_each(check);
+        assert!(
+            (total(&profiles) - (144.0 - 100.0)).abs() < 1e-9,
+            "the line changes no area"
+        );
+        // The wall's segments on the moved bottom (y = −1) and on the bottom itself (y = 0), each with all its names.
+        let on = |y: f64| -> Vec<Vec<Name>> {
+            profiles
+                .iter()
+                .flat_map(|p| p.loops.iter().flat_map(|l| &l.segments))
+                .filter(|seg| {
+                    let middle = seg.curve.eval(0.5 * (seg.t0 + seg.t1));
+                    (middle.y - y).abs() < 1e-9 && (middle.x - 4.0).abs() < 2.0
+                })
+                .map(|seg| {
+                    let mut all: Vec<Name> = seg.entities().cloned().collect();
+                    all.sort();
+                    all
+                })
+                .collect()
+        };
+        for (y, role) in [(-1.0, Token::Front), (0.0, Token::Back)] {
+            let mut both = vec![moved(&s, role, sides[0]), moved(&s, role, short)];
+            both.sort();
+            assert_eq!(on(y), vec![both], "short line first: {short_first}, side {role:?}");
+        }
+    }
+}
+
+#[test]
 fn walls_that_cannot_be_built_fail_with_the_entities() {
     // The bottom of a U narrower than its walls.
     let mut s = empty();

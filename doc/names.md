@@ -1,0 +1,118 @@
+# Names: the index of a state
+
+## Goal
+
+A reference names an object of an earlier state; resolving it relates its name to the names of the objects of the state now (`Name::relate`) and takes those that are not `Disjoint`. Relating to every object of a state costs a relation per object; the index of a state (`NameIndex`) offers the few that can relate, so that a reference is resolved in the time of a lookup. The index is an optimization of that general case and nothing more: it may offer objects that `relate` then finds `Disjoint`, it never leaves out one that `relate` would not. Merged names, whose parts the index has to find, come from stretches several entities share ([thin-features.md](thin-features.md#shared-with-the-regions-one-arrangement-for-entities-and-for-any-named-curves), [surface-features.md](surface-features.md#4-names)) and from Faces that a Boolean joins.
+
+## Principle
+
+**The index offers every object that `Name::relate` does not find `Disjoint`, and `relate` decides.** An object is found through the elements of its name, not through the product of their variants. Every name has a set of **keys**, defined by the structure of the name, so that two names that `relate` does not find `Disjoint` share a key; a **query** of a reference asks, for each element of the reference that `relate` requires a partner for, the objects under any key of that element, and intersects over the elements. Its answer is a superset of the related objects. Nothing is left out above a limit: where a bound is needed, it bounds the cost (a coarser key that every related name also has), never what is found.
+
+`Name::relate` is not changed by the index. The keys and the query are taken of the root of a name (every link stripped, also the links of embedded names), as the old roots were: `relate` compares the stems first and the links only where the stems are not `Disjoint`, so a link never makes two names related that their roots are not. One place compares the names themselves differently from their roots: a vertex takes the merged objects around it apart, but a merged object that carries a link (a piece of a merged face) stays one object there, while its root is merged again. The query of a vertex therefore asks for a merged object around it through any of its parts, which holds in both cases (see the cases below).
+
+## The keys of a name
+
+A key is a path from the name down to one of its leaves, written as the steps it passes and the leaf it ends at, and stored as its hash (`NameKey`, 64 bits). The steps and leaves:
+
+| Case of the root | Keys |
+|---|---|
+| `Numbered` (a feature, an object of a sketch) | one leaf: the name itself |
+| `Created(c, r, [])` | one leaf: creator `c` and role `r` without a source |
+| `Created(c, r, S)` | per source `s` of `S` and per key `k` of `s`: the step "created by `c` in the role `r`" above `k` |
+| `Edge(F)` | per face `f` of `F` and per key `k` of `f`: the step "edge" above `k` |
+| `Vertex(A)` | per object `a` of `A` and per key `k` of `a`: the step "vertex" above `k` |
+| `Merged(P)` | the keys of every part `p` of `P`, without a step |
+
+The keys of a name are the union of these, each once. Their number is the **sum** over the leaves of the name, not the product over its elements: an Edge between a Face merged from 3 parts and one merged from 7 has 10 keys, where the old roots needed the 21 combinations (and gave up above 16, see below).
+
+Two names `a` (of the reference) and `b` (of the object) that `relate` does not find `Disjoint` share a key, by induction over the cases of `relate`:
+
+| Case of `relate` | Not `Disjoint` when | Shared key |
+|---|---|---|
+| `Numbered` / `Numbered` | equal | the name |
+| `Created` / `Created` | same creator and role, and every source of `a` has a partner in `b` that is not `Disjoint` (none at all: both have no source) | the step of `c, r` above a key the source and its partner share (by induction); the leaf of `c, r` without a source |
+| `Edge` / `Edge` | every face of `a` has a partner in `b` that is not `Disjoint` | the step "edge" above a key a face and its partner share |
+| `Vertex` / `Vertex` | every object around `a`, merged ones without a link taken apart, has such a partner around `b`, merged ones taken apart | the step "vertex" above a key they share; a part of a merged object has the keys it adds to the object |
+| `Merged` / `Merged` | some part of `a` has a partner among the parts of `b` | a key that part and its partner share |
+| `Merged` / other | some part of `a` relates to `b` | a key of that part |
+| other / `Merged` | `a` relates to some part of `b` | a key of that part |
+| every other pair | never | |
+
+The keys of a node are computed from the keys of its embedded names, which are cached in their nodes, and are cached in the node of the root: a name occurs in many others (a side face in every edge at it) and its keys are computed once.
+
+## The query of a reference
+
+The query follows the same cases, so that it holds what `relate` requires and no more:
+
+| Case of the root | Query |
+|---|---|
+| `Numbered` | the objects under its leaf |
+| `Created(c, r, [])` | the objects under the leaf of `c, r` without a source |
+| `Created(c, r, S)` | the intersection over the sources `s` of `S` of the query of `s` with the step of `c, r` above each of its keys |
+| `Edge(F)` | the intersection over the faces of the query of the face with the step "edge" above each key |
+| `Vertex(A)` | the intersection over the objects of `A` of their queries with the step "vertex" above each key; a merged object asks through the union of its parts |
+| `Merged(P)` | the union over the parts of their queries |
+
+An object related to the reference is in the answer: for each element of the reference it has a partner element that relates, and by induction it stands under a key of that element with the same steps above it. A query also admits the keys of its own name (by the same induction), which covers the shortcut of `relate` for the same node. The same query also decides for a single name whether it can relate (`KeyQuery::admits`), which the readers that walk a few objects (bodies, sketches, planes, regions) use instead of the index; the index answers what `admits` answers for every object it holds.
+
+An object with exactly the name of the reference (the fast path of a resolution, the check that names are unique, the objects the naming compares with) is found through the same query, its answer compared by equality: the exact name relates as `Same`, so it is in the answer.
+
+## Other readers of the old roots
+
+The roots with their variants were read in three more places, each of which takes the rule it means:
+
+- **The look of a face by the feature that created it** takes the first part of the root (by name order) that a feature with a look created: the parts of a merged root, else the root itself.
+- **The faces of a thread** are those whose root, or a part of it, the feature created in the role of the thread.
+- **The faces of one hole of a thread** are those whose name relates to the name the feature gives the faces of that hole (`relate` not `Disjoint`), the query of that name admitting them first.
+
+## Costs
+
+The index maps a key to the sorted list of the objects under it (`PersistentMap<NameKey, Vec<IndexEntry>>`, an entry 8 bytes). Per object, one entry per key:
+
+| Object | Entries, usual case | With merged Faces of k and l parts | The old roots |
+|---|---|---|---|
+| Face `Side(a)`, `End(R)` | 1 | k | 1, or k + 1 up to 16 |
+| Face of several sources, `Side(a, q)` of a Sweep | 2 | one per source and part | 1, or the product up to 16 |
+| Edge between two Faces | the sum of the keys of both, 2 for Faces of one source | k + l | 1, or (k + 1)(l + 1) up to 16, else 1 |
+| Vertex of three Faces | the sum of the keys of the three, 3 for Faces of one source | the sum over the parts | 1, or the product up to 16 |
+| Face created from an Edge (a blend) | the keys of the Edge | k + l | as the Edge |
+
+A lookup costs one list per key of the query and the merge of the lists:
+
+- a Face of one key: one list (the Face, its pieces, the merged Faces it is a part of);
+- an Edge between Faces of m and n Edges: the two lists of the Edges of each Face, m and n long, intersected in O(min(m, n) · log max(m, n)) by searching the shorter in the longer; one allocation for the answer;
+- a reference of a merged name: the union over its parts.
+
+Changing the index takes the changes of a feature at once (`NameIndex::update`): per key that changes, one copy of its list and one merge with what is added and removed, O(list + changes). A Face of m Edges created by one feature costs O(m) entries in the list of the Face, not O(m²) copies. A Face merged from p parts puts each of its m Edges under p keys: m · p entries; a coarser key that bounds this is not built (see the measurements below).
+
+The keys of the Edges and Vertices of a Face are shared: every Edge at a Face stands under the step "edge" above each key of the Face, in one list. The index therefore holds fewer keys than the old roots (one per object), with longer lists, and a feature that changes one Edge of a Face rewrites the lists of the keys of both its Faces, where the old index rewrote the root of the Edge alone.
+
+### Measurements
+
+Over the final states of the 906 part tests, in the optimized test profile, before (the roots) and after (the keys). The times are sums over all part tests, measured one test at a time on a machine shared with other work (load average 30 to 70 on 16 processors), in two runs each; they compare within a run, not between runs.
+
+| | Roots | Keys |
+|---|---|---|
+| objects | 103 828 | 103 932 |
+| entries | 125 033 | 410 039 |
+| entries per Face, Edge, Vertex | 1.17, 1.28, 1.09 | 2.16, 3.73, 5.87 |
+| distinct keys (leaves of the map) | 114 372 | 73 638 |
+| most entries of one object | 16 (the limit) | 68 (a Vertex of the twice mirrored round of a Sweep, `bugs/mirror-united-across-a-round-touching-a-side-of-a-sweep-tilted-by-its-sketch`) |
+| insert, per object | 217 ns, 436 ns | 554 ns, 848 ns |
+| lookup, per lookup | 319 ns, 689 ns | 1 579 ns, 2 557 ns |
+| objects offered per lookup | 1.30 | 1.48 |
+| regeneration of all part tests | 33.5 s, 55.8 s | 30.7 s, 44.2 s |
+
+A Face has more than one key where its name has several sources: the sides of a Sweep (profile and path), blends (the keys of both Faces of their Edge), copies of merged Faces. An Edge and a Vertex add the keys of their Faces. With an entry of 8 bytes and a leaf of about 100 bytes (the key, its hash, the list and its allocation), the index of all final states together takes about the same memory as before (about 10 MB against 12 MB): fewer leaves, longer lists.
+
+A lookup builds the query of the reference, which hashes every step above every leaf of the root and is not cached; it is the larger part of the time of a lookup. The slowest lookups, about 150 µs, are Vertices of the twice mirrored round of a Sweep above, whose names nest copies of blends of merged Faces; no lookup through a large Face shows up. Neither insert nor lookup shows in the regeneration, which is not slower.
+
+The memory a feature newly occupies (`LeafCopies`, the leaves of the persistent maps the feature copies, the World's included) grows where a feature changes Edges and Vertices of Faces that already have many: their shared lists are copied, see the counts of the part tests below.
+
+## `NAME_ROOT_LIMIT` is gone
+
+The old index entered an object under its root and its variants: every combination of one root per element of the name. Above `NAME_ROOT_LIMIT` (16) combinations it entered the root only, and a reference that related to the object through a variant was lost without a word: the Edges of a Face merged from enough parts lost their references. The keys replace the product by the sum, so the limit has nothing left to bound, and it goes rather than up: any limit on what is found loses references, a limit on the cost need not.
+
+## The check
+
+The invariant is the special case of relating to every object, tested against it: with the check on (`Part::set_index_check`, `TestRunner::with_index_check`, the option `--check-index` of the part-test runner), every lookup of a Face, an Edge, a Vertex or a piece of an Edge relates the reference to every object of that kind of the living Bodies of the state and raises `Inconsistent` for an object the index did not offer that `relate` does not find `Disjoint`. It costs a relation per object per reference and is off in the normal run; it is on in the unit tests of the kernel and in the comparison run of the special cases (the feature `verify-special-cases`), and a test of the workspace runs it over the part tests that hold merged names, pieces, patterns, mirrors, transforms or Booleans.
