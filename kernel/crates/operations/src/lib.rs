@@ -1887,9 +1887,10 @@ pub trait OperationsWorld {
     /// solid it is the skin of the solid; where it runs into itself at a face with inner loops, the solid is decomposed
     /// at its features at inner loops (holes, pockets, bosses), each piece taken by the same rule (a piece every face
     /// of which stays is its own result), and the results united or subtracted, as the winding numbers add (see the
-    /// module `solid_offset`). Faces of the result that lie side by side on one surface (a step in the plane of a wall,
-    /// a face moved into the plane of its neighbour) are one face, merged as after a boolean
-    /// ([`OperationsWorld::merge_faces_along`]), with `Merged` of their names. The solid given stays as it is.
+    /// module `solid_offset`). Faces of the result that the operation brings side by side on one surface (a step in the
+    /// plane of a wall, a face moved into the plane of its neighbour) are one face, merged as after a boolean
+    /// ([`OperationsWorld::merge_faces_along`]), with `Merged` of their names; faces the solid given already kept side
+    /// by side on one surface (across the edge of a Split Line) stay apart. The solid given stays as it is.
     ///
     /// # Parameters
     /// - `body`: the solid.
@@ -1912,8 +1913,8 @@ pub trait OperationsWorld {
     /// # Cost
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
     /// and a vertex among such faces cost no evaluation, and the check of the faces that changed for faces that cut
-    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and per edge of the result whether its
-    /// faces share their surface. Decomposed: per feature a copy of the solid, the result of the piece and a boolean.
+    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and per edge of the result at a face
+    /// that moved whether its faces share their surface. Decomposed: per feature a copy of the solid, the result of the piece and a boolean.
     ///
     /// # Examples
     /// ```

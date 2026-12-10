@@ -513,7 +513,7 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
                                 let from = keep(&mut points, vertex);
                                 curves.push(PlannedCurve {
                                     ends: Some(if from_vertex { [from, index] } else { [index, from] }),
-                                    ..curve
+                                    ..*curve
                                 });
                                 Some(index)
                             }
@@ -632,6 +632,9 @@ fn offset_failure(chain: EdgeId, error: OffsetError) -> BandError {
 }
 
 /// Where the end of a band lies on the curve of an edge not chosen that joins the chain at an angle ([`end_on`]).
+///
+/// # Cost
+/// The planned curve of an end beyond the vertex is boxed: one allocation per such end, the other ends a few words.
 enum EndOn {
     /// At the vertex at the other end of the edge: the band reaches it.
     Vertex(VertexId),
@@ -639,7 +642,7 @@ enum EndOn {
     Edge(EdgeId, f64),
     /// On the continuation of its curve beyond the vertex of the chain, a reflex corner: the planned curve from the
     /// vertex of the chain to the end (its ends not yet set), and whether it runs from that vertex.
-    Beyond(PlannedCurve, bool),
+    Beyond(Box<PlannedCurve>, bool),
 }
 
 /// Where the end of the band of `chain_edge` in `region` lies on the curve of the edge of `other`, a boundary lane of
@@ -694,7 +697,7 @@ fn end_on(
                 .map_err(|_| BandError::EndNotFound(edge.id()))?;
             let from_vertex = compare_exact(here, s, "the vertex of the chain and the end, apart") == Ordering::Less;
             Ok(EndOn::Beyond(
-                PlannedCurve {
+                Box::new(PlannedCurve {
                     chain: chain_edge,
                     source: BandEdge::End(edge.id()),
                     region,
@@ -705,7 +708,7 @@ fn end_on(
                     ends: None,
                     on_edges: Vec::new(),
                     cuts: Vec::new(),
-                },
+                }),
                 from_vertex,
             ))
         }

@@ -1,13 +1,13 @@
 # Checked by hand: the tray on the right plane, turned by 30° in it and moved by (7, −11): the volume of the
-# tray with the groove on one inner long edge, 11628.
+# tray with the groove on one inner long edge, 11628, with its 13 faces, 30 edges and 20 vertices.
 description = "The tray of 60 by 40 by 20 on the right plane, turned by 30 degrees in it and moved, a groove of width 1 and depth 1.5 on one inner long edge."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 15
-edges = 34
-vertices = 22
+faces = 13
+edges = 30
+vertices = 20
 genus = 0
 volume = 11627.999999999985
 area = 12115.0

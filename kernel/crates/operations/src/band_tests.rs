@@ -444,7 +444,11 @@ fn assert_moves_as_boolean(
         let body = world.body(body);
         (body.faces().count(), body.edges().count(), body.vertices().count())
     };
-    assert_eq!(counts(&world, lip), counts(&built, boolean), "{distance}: the faces, edges and vertices");
+    assert_eq!(
+        counts(&world, lip),
+        counts(&built, boolean),
+        "{distance}: the faces, edges and vertices"
+    );
     let side_by_side = world.body(lip).edges().any(|e| {
         let mut faces = e.faces();
         match (faces.next(), faces.next()) {

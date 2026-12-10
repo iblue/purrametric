@@ -287,6 +287,8 @@ A tray of 60 × 40 × 20, hollowed with walls of 2 inside and its top opened: th
 | the tray with a draft on its walls before the hollow, lip on the four inner Edges | the inner side of the lip on the drafted inner walls: the volume of the band between the continued walls and the step |
 | every part above moved by a rigid motion | the same volumes |
 
+Built in `kernel/parts/lip/`, 18 parts, each value checked by hand in its `.test.toml`: the four inner Edges (11712 + 282 = 11994, groove 11430), one inner long Edge (11796, groove 11628, the end wall of the groove merged with the short inner wall), w 2 (12288), w 2.5 (`TooWide`), width 0 (`LengthNotPositive`), no Edge (`NoEdges`), no single planar Face (`NoRimFaces`), the rounded tray with and without propagation, the mirrored tray with a lip and with a groove, the drafted tray, two trays as two Bodies (11994 each), the quarter disc (9424.778 + 61.5 = 9486.278), and the rigid motion for the lip on the four inner Edges and the groove on one inner long Edge. The other parts under a rigid motion are not built.
+
 ### Translated old parts
 
 `js-handle-right`, `js-handle-left`, `js-handle-cover`, `hair-dryer-shell-right`, `hair-dryer-shell-left`, the fixture `shell-lofted-handle-widened-133134` and the two bug reports with `faces: []` (`2026-10-19-191226-fillet-on-rim`, `2026-10-19-191040-fillet-on-chamfer-on-cutout-of-shell-of`): translated, regenerated, the check passes, and the volume against the one the old code base reports, equal where the table of differences names no difference for the part.
@@ -314,7 +316,7 @@ Corrections of the signed-off design, made while building it; the text above is 
 8. **Width and height are drivable** (`FeatureParameter::Width`, `FeatureParameter::Height`); the design said the translator refuses expressions.
 9. **The translator's rule for `faces: []`** fails with `NoRimFaces` where no Edge has a single planar Face, not with `EdgeNotOnFaces`.
 10. **The feature has no `parameter_locations`**: no number of it is dragged in the view.
-11. **A groove ending at a reflex corner beside a wall along the normal** has its end step in the plane of that wall, facing as it does. The design kept them as two Faces; a solid has no two Faces side by side on one Surface, so the result of every local face operation merges such Faces as a Boolean does ([local-face-operations.md](local-face-operations.md#regularization)).
+11. **A groove ending at a reflex corner beside a wall along the normal** has its end step in the plane of that wall, facing as it does. The design kept them as two Faces; a solid has no two Faces side by side on one Surface that it does not keep apart on purpose, so the result of every local face operation merges the Faces it brings side by side on one Surface as a Boolean does, and leaves those the solid already kept apart (a Split Line) ([local-face-operations.md](local-face-operations.md#regularization)). The end wall of the groove is the short inner wall continued down to the floor, named `Merged` of the wall and `End(neighbouring Edge)`.
 
 Not built or not verified:
 

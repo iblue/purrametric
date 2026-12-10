@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame};
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{Vec3, acos, sqrt};
@@ -15,7 +16,7 @@ use crate::blend_tests::chamfered_hole;
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
-use crate::{BoolOp, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
+use crate::{BoolOp, EdgeSplit, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -144,6 +145,141 @@ fn the_top_of_a_block_moves_up_or_down_and_a_side_out() {
         assert!(near(volume, expected), "{distance}: {volume}");
         assert_eq!(world.body(result[0]).faces().count(), 6);
     }
+}
+
+/// The union of the blocks `boxes` (each from its first to its second corner) as the boolean leaves it, without merging:
+/// the faces of the blocks that lie side by side on one surface stay apart, as a Split Line leaves them.
+fn united_unmerged(world: &mut World, boxes: [[Vec3; 2]; 2]) -> BodyId {
+    let [a, b] = boxes.map(|[min, max]| block(world, 1, min, max));
+    let done = world
+        .boolean(a, &[b], BoolOp::Unite)
+        .expect("two blocks that share a face unite");
+    let [body] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    body
+}
+
+/// The face of `body` whose normal at its inner point is `normal` and whose inner point satisfies `at`.
+fn facing_where(world: &World, body: BodyId, normal: Vec3, at: impl Fn(Vec3) -> bool) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| {
+            let inner = f.inner_point();
+            f.normal(inner).coincides(normal, 1e-9) && at(f.point(inner))
+        })
+        .expect("a face of that normal there")
+        .id()
+}
+
+#[test]
+fn a_step_in_the_plane_of_the_wall_beside_it_merges_with_the_wall() {
+    // The block (0, 0, 0)–(10, 10, 10) and the block (0, 10, 0)–(5, 20, 10) beside it, their faces side by side on one
+    // surface left apart: an L of 11 faces. The top of the second block moved down by 2 leaves a step on the plane
+    // y = 10 above the old edge between the tops, facing +y as the back wall of the first block beside it, x from 5
+    // to 10, does: the two are one face of 50 + 5 · 2 = 60, named after both. The faces the solid kept apart on one
+    // surface (the halves of the bottom and of the side x = 0) stay apart: 11 faces, 1500 − 5 · 10 · 2 = 1400.
+    let mut world = World::new();
+    let body = united_unmerged(
+        &mut world,
+        [
+            [Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)],
+            [Vec3::new(0.0, 10.0, 0.0), Vec3::new(5.0, 20.0, 10.0)],
+        ],
+    );
+    assert_eq!(world.body(body).faces().count(), 11);
+    let top = facing_where(&world, body, Vec3::Z, |p| p.y > 10.0);
+    let result = moved(&mut world, body, &[top], -2.0).expect("an L has the move");
+    assert!(near(volume_of_one(&world, &result), 1400.0));
+    let made = world.body(result[0]);
+    assert_eq!(made.faces().count(), 11);
+    let backs: Vec<FaceId> = made
+        .faces()
+        .filter(|f| {
+            let inner = f.inner_point();
+            f.normal(inner).coincides(Vec3::Y, 1e-9) && (f.point(inner).y - 10.0).abs() < 1e-9
+        })
+        .map(|f| f.id())
+        .collect();
+    let [back] = backs[..] else {
+        panic!("one face on the plane y = 10 facing +y, got {backs:?}");
+    };
+    assert!(near(world.face(back).area().expect("converges"), 60.0));
+    assert!(matches!(world.face(back).name().body(), NameBody::Merged { .. }));
+    let halves = |normal: Vec3| {
+        made.faces()
+            .filter(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+            .count()
+    };
+    assert_eq!((halves(-Vec3::Z), halves(-Vec3::X)), (2, 2));
+}
+
+#[test]
+fn faces_the_solid_keeps_apart_on_one_surface_stay_apart_whether_they_move_or_not() {
+    // The block (0, 0, 0)–(10, 10, 10) as two halves split at x = 5, their faces side by side on one surface left
+    // apart: 10 faces. Both halves of the top moved up by 1 lie side by side on one surface as before (the edge between
+    // them asked), and so do they where only the side x = 10 moves out by 1 (both keep their place): 10 faces each
+    // time, 1100.
+    let mut world = World::new();
+    let body = united_unmerged(
+        &mut world,
+        [
+            [Vec3::ZERO, Vec3::new(5.0, 10.0, 10.0)],
+            [Vec3::new(5.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0)],
+        ],
+    );
+    assert_eq!(world.body(body).faces().count(), 10);
+    let tops = [
+        facing_where(&world, body, Vec3::Z, |p| p.x < 5.0),
+        facing_where(&world, body, Vec3::Z, |p| p.x > 5.0),
+    ];
+    let side = facing(&world, body, Vec3::X);
+    for chosen in [&tops[..], &[side]] {
+        let result = moved(&mut world, body, chosen, 1.0).expect("a block has the move");
+        assert!(near(volume_of_one(&world, &result), 1100.0), "{chosen:?}");
+        let made = world.body(result[0]);
+        assert_eq!(made.faces().count(), 10, "{chosen:?}");
+        let tops = made
+            .faces()
+            .filter(|f| f.normal(f.inner_point()).coincides(Vec3::Z, 1e-9))
+            .count();
+        assert_eq!(tops, 2, "{chosen:?}");
+    }
+}
+
+#[test]
+fn an_edge_the_solid_keeps_split_beside_a_moved_face_stays_split() {
+    // The block 10 × 10 × 10 with the edge between its top and its front split at x = 5, as at a control place of the
+    // course of a round: its top moved up by 1, the two pieces stay two edges between the same faces, the vertex
+    // between them at (5, 0, 11). 13 edges, 9 vertices, 1100.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let (top, front) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Y));
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let faces: Vec<FaceId> = e.faces().map(|f| f.id()).collect();
+            faces.contains(&top) && faces.contains(&front)
+        })
+        .expect("the edge between top and front");
+    let middle = Vec3::new(5.0, 0.0, 10.0);
+    let (t, _) = edge.curve().project(middle, edge.t0(), edge.t1());
+    let edge = edge.id();
+    let vertex = world.add_vertex(middle, None, None);
+    world.split_edges(&[EdgeSplit { edge, t, vertex }]);
+    let result = moved(&mut world, body, &[top], 1.0).expect("a block has the move");
+    assert!(near(volume_of_one(&world, &result), 1100.0));
+    let made = world.body(result[0]);
+    assert_eq!(
+        (made.faces().count(), made.edges().count(), made.vertices().count()),
+        (6, 13, 9)
+    );
+    assert!(
+        made.vertices()
+            .any(|v| v.point().coincides(Vec3::new(5.0, 0.0, 11.0), 1e-9))
+    );
 }
 
 #[test]

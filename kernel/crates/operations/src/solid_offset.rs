@@ -30,7 +30,7 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, FaceId, LoopSpec, VertexId, World};
+use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LoopSpec, VertexId, World};
 
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
@@ -484,9 +484,48 @@ pub(crate) fn offset_solid(
     regularized(world, body, &images, &name)
 }
 
-/// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it leaves side by
-/// side on one surface merged, or its pieces taken and combined (see the module). A piece every face of which keeps
-/// its place is its own result ([`unchanged`]).
+/// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
+/// have them: a groove that ends flush with a wall, a face moved into the plane of its neighbour. An edge of the skin
+/// counts unless it is the image of an edge of the solid whose two faces already lay side by side on one surface (the
+/// solid keeps them apart on purpose, as across the edge of a Split Line) or both keep their surfaces (the identity as
+/// their image), and so lie side by side on one surface exactly where they did before; it is returned where its two
+/// faces in the skin share their surface ([`merge::merges_faces`]). Only these edges go to the merge, which joins
+/// edges only at their vertices: an edge the solid keeps split at a vertex (at a control place of the course of a
+/// round) stays split beside a face that moves.
+///
+/// # Cost
+/// O(edges of the skin · log); per edge at a face that moves one question whether its faces in the solid share their
+/// surface, and one whether they do in the skin ([`crate::OperationsWorld::merges_faces`]).
+fn brought_together(world: &World, skin: &skin::Skin, images: &BTreeMap<FaceId, FaceImage>) -> Vec<EdgeId> {
+    let two_faces = |edge: EdgeRef<'_>| {
+        let mut faces = edge.faces().map(|f| f.id());
+        match (faces.next(), faces.next()) {
+            (Some(a), Some(b)) if a != b => Some((a, b)),
+            // A seam or an edge of one face: nothing to merge across.
+            _ => None,
+        }
+    };
+    let kept: BTreeSet<EdgeId> = skin
+        .edges
+        .iter()
+        .filter(|&&(old, _)| match two_faces(world.edge(old)) {
+            Some((a, b)) => (images[&a].is_identity() && images[&b].is_identity()) || merge::merges_faces(world, a, b),
+            None => true,
+        })
+        .map(|&(_, new)| new)
+        .collect();
+    world
+        .body(skin.body)
+        .edges()
+        .filter(|e| !kept.contains(&e.id()))
+        .filter(|&e| two_faces(e).is_some_and(|(a, b)| merge::merges_faces(world, a, b)))
+        .map(|e| e.id())
+        .collect()
+}
+
+/// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
+/// side on one surface merged ([`brought_together`]), or its pieces taken and combined (see the module). A piece every
+/// face of which keeps its place is its own result ([`unchanged`]).
 fn regularized(
     world: &mut World,
     body: BodyId,
@@ -498,10 +537,7 @@ fn regularized(
     }
     let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
         Ok(skin) => {
-            // The images of two faces, or a step and the image of a face, may lie side by side on one surface: a
-            // groove that ends flush with a wall, a face moved into the plane of its neighbour. A solid has no two
-            // such faces; they are one face, as after a boolean.
-            let edges: Vec<EdgeId> = world.body(skin.body).edges().map(|e| e.id()).collect();
+            let edges = brought_together(world, &skin, images);
             merge::merge_faces_along(world, &edges);
             return Ok(vec![skin.body]);
         }

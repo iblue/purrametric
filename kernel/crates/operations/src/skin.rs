@@ -2019,9 +2019,15 @@ fn step_vertex_plan(
         return Err(splits);
     }
     let corners = &at.corners;
-    // Per end of a new edge at the vertex, the points the corners of its faces end at: each with its parameter on the
-    // new curve and its tolerance, in the order of the corners.
-    let mut reached: BTreeMap<(Image, usize), Vec<(Vec3, f64, f64)>> = BTreeMap::new();
+    /// A point an end of a new edge reaches: where it lies, its parameter on the new curve and its tolerance.
+    #[derive(Clone, Copy)]
+    struct Reach {
+        point: Vec3,
+        at: f64,
+        tol: f64,
+    }
+    // Per end of a new edge at the vertex, the points the corners of its faces end at, in the order of the corners.
+    let mut reached: BTreeMap<(Image, usize), Vec<Reach>> = BTreeMap::new();
     for (corner, found) in corners.iter().zip(&at.points) {
         let keys = [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)];
         let at_step = steps.contains(&corner.into.edge().id()) || steps.contains(&corner.out.edge().id());
@@ -2038,22 +2044,26 @@ fn step_vertex_plan(
                 return Err(splits);
             }
             let tol = larger_tolerance(vertex.tolerance(), off);
-            reached.entry(key).or_default().push((found.position, t, tol));
+            reached.entry(key).or_default().push(Reach {
+                point: found.position,
+                at: t,
+                tol,
+            });
         }
     }
     // Per end of a new edge: where it ends, its parameter there and the tolerance of that point. Points that coincide
     // within their tolerances are one, the first found; of points apart, the edge ends at the one it reaches first
     // towards the vertex, which its parameter there rises to where the end is its end and the curve runs with the old
     // one, or against it from its start.
-    let mut ends: BTreeMap<(Image, usize), (Vec3, f64, f64)> = BTreeMap::new();
+    let mut ends: BTreeMap<(Image, usize), Reach> = BTreeMap::new();
     for (key, found) in reached {
         let rising = (key.1 == 1) != edges[&key.0].reversed;
         let mut first = found[0];
         for &other in &found[1..] {
-            if other.0.coincides(first.0, first.2 + other.2) {
+            if other.point.coincides(first.point, first.tol + other.tol) {
                 continue;
             }
-            match (compare_parameters(other.1, first.1), rising) {
+            match (compare_parameters(other.at, first.at), rising) {
                 (Comparison::Within, _) => return Err(splits),
                 (Comparison::Less, true) | (Comparison::Greater, false) => first = other,
                 (Comparison::Less, false) | (Comparison::Greater, true) => {}
@@ -2073,9 +2083,9 @@ fn step_vertex_plan(
     // The points: the ends that coincide within their tolerances are one.
     let mut points: Vec<(Vec3, f64)> = Vec::new();
     let mut on = BTreeMap::new();
-    for (&key, &(point, at, tol)) in &ends {
-        let k = place(&mut points, point, tol);
-        on.insert(key, (k, at));
+    for (&key, end) in &ends {
+        let k = place(&mut points, end.point, end.tol);
+        on.insert(key, (k, end.at));
     }
     let point_of = |key: (Image, usize)| on[&key].0;
     // The lines between points: the split corners of faces without a step there, and the ends of the step faces.
