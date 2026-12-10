@@ -1351,9 +1351,9 @@ fn sides_that_leave_a_corner_apart_within_its_tolerance_and_cross_near_it_meet_a
     // The thin triangle (0, 0), (1, 0), (1, -h) whose third side ends half the linear resolution above the corner
     // (0, 0), within the tolerance of the vertex there: it crosses the first side about 5 · 10⁻⁶ / h from the corner,
     // farther than the tolerances of the vertex and the side, 2 · 10⁻⁵, but within the stretch over which the two sides
-    // stay within their tolerances by their angle, 2 · 10⁻⁵ / h: the crossing is the meeting at the vertex, at the
-    // flat corner (h = 10⁻³, the crossing 5 mm from it) as at the steeper one (h = 0.1, 5 · 10⁻⁵ mm). The same
-    // triangle with its third side ending at the corner has no crossing.
+    // stay within the width of the meeting at the vertex by their angle, (2 · 10⁻⁵ + 2 · 10⁻⁵) / h: the crossing is the
+    // meeting at the vertex, at the flat corner (h = 10⁻³, the crossing 5 · 10⁻³ mm from it) as at the steeper one
+    // (h = 0.1, 5 · 10⁻⁵ mm). The same triangle with its third side ending at the corner has no crossing.
     for h in [1e-3, 0.1] {
         for lift in [LINEAR_RESOLUTION / 2.0, 0.0] {
             let mut world = World::new();

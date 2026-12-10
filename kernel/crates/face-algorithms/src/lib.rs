@@ -974,8 +974,10 @@ pub trait FaceAlgorithmsEdgeRef {
 
     /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
     /// fall away (the vertex questions find them): within the sum of the tolerance of the end vertex and that of the
-    /// other edge, and a crossing or a touch whose zone holds an end vertex that lies on the other edge, the zone of a
-    /// crossing over the distance at which the curves leave their tolerance by their angle, that of a touch by their
+    /// other edge, and a crossing or a touch whose zone holds an end vertex that lies on the other edge. The zone is
+    /// the stretch over which the curves stay within the width of the meeting at the vertex, the sum of the
+    /// tolerances of the edges and twice that of the vertex (the end of the edge and the place of the other that the
+    /// vertex lies on may lie that far apart): that of a crossing by the angle of the curves, that of a touch by their
     /// curvatures. Sections stay whole, also where they end at a vertex.
     ///
     /// # Errors

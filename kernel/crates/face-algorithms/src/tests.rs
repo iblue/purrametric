@@ -3311,8 +3311,9 @@ fn a_solid_has_no_sides() {
 #[test]
 fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
     // A circle of radius 5 inside the rim of radius 10, touching it at (10, 0, 0), where the arc ends at a vertex: the
-    // curves stay within the tolerance of each other for √(2 · tol / (1/5 − 1/10)) = 0.02 mm along the rim. A touch
-    // reported 10⁻⁴ mm from the vertex is the vertex's; one 0.1 mm away is not.
+    // curves stay within the width of the meeting at the vertex, tol and twice the tolerance of the vertex, 4 · 10⁻⁵,
+    // for √(2 · 4 · 10⁻⁵ / (1/5 − 1/10)) ≈ 0.028 mm along the rim. A touch reported 10⁻⁴ mm from the vertex is the
+    // vertex's; one 0.1 mm away is not.
     let mut world = World::new();
     let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let rim = world.add_edge(
@@ -3345,7 +3346,7 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
         assert_eq!(touch_at_end(a, r, (-2.0 * s, s), position, tol), at_end, "{s}");
     }
     // A line tangent to the mantle of a cylinder of radius 1 along y, ending where it touches it, at (1, 0, 1): the
-    // zone is √(2 · tol / 1) ≈ 0.0063 mm wide.
+    // zone is √(2 · 4 · 10⁻⁵ / 1) ≈ 0.0089 mm wide.
     let column = cylinder_at(&mut world, 0.0, 1.0);
     let mantle = box_face(&world, column, 0);
     let (from, to) = (
@@ -3381,10 +3382,10 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
 fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() {
     // A line from the vertex at the origin along x, and a line through (0.01, 0, 0) at the angle β to it: they cross
     // 0.01 mm from the vertex, which lies 0.01 · sin β from the second line. At β = 10⁻³ the lines stay within the
-    // sum of their tolerances, 2 · 10⁻⁵, for 0.02 mm about the crossing: it holds the vertex, which lies on the second
-    // line within its tolerance and that of the vertex, so the crossing is the vertex's and the question of the vertex
-    // on that line has it. At β = 10⁻² the zone is 0.002 mm and the crossing stays. A crossing at a right angle is the
-    // vertex's only within the tolerances of the vertex.
+    // width of the meeting at the vertex, the sum of their tolerances and twice that of the vertex, 4 · 10⁻⁵, for
+    // 0.04 mm about the crossing: it holds the vertex, which lies on the second line within its tolerance and that of
+    // the vertex, so the crossing is the vertex's and the question of the vertex on that line has it. At β = 10⁻² the
+    // zone is 0.004 mm and the crossing stays. A crossing at a right angle 0.01 mm away is not the vertex's.
     let mut world = World::new();
     let (origin, far) = (
         world.add_vertex(Vec3::ZERO, None, None),
@@ -3438,6 +3439,59 @@ fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() 
         world.vertex(origin).on_edge(world.edge(flat)).is_some(),
         "the vertex lies on the flat line, which the question of the vertex answers"
     );
+    // Two lines at a right angle that end at a vertex 5 · 10⁻⁴ off each, with a tolerance of 6 · 10⁻⁴: each runs
+    // 5 · 10⁻⁴ past the other and they cross at the corner (0, 0), √2 · 5 · 10⁻⁴ ≈ 7.1 · 10⁻⁴ from the vertex, beyond
+    // its tolerance and that of the other line. The ends of the two lie 7.1 · 10⁻⁴ apart, within twice the tolerance
+    // of the vertex: the width of the meeting there is 2 · 10⁻⁵ + 1.2 · 10⁻³, and so is the zone of a crossing at a
+    // right angle. The crossing is the vertex's.
+    let off = 5e-4;
+    let corner = world.add_vertex(Vec3::new(-off, -off, 0.0), Some(1.2 * off), None);
+    let (x_far, y_far) = (
+        world.add_vertex(Vec3::X, None, None),
+        world.add_vertex(Vec3::Y, None, None),
+    );
+    let past_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(-off, 0.0, 0.0), Vec3::X)),
+        0.0,
+        1.0 + off,
+        Some(corner),
+        Some(x_far),
+        None,
+        None,
+    );
+    let past_y = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(0.0, -off, 0.0), Vec3::Y)),
+        0.0,
+        1.0 + off,
+        Some(corner),
+        Some(y_far),
+        None,
+        None,
+    );
+    let at_its_tolerance = world.add_vertex(Vec3::new(-off, -off, 0.0), Some(off), None);
+    let short_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(-off, 0.0, 0.0), Vec3::X)),
+        0.0,
+        1.0 + off,
+        Some(at_its_tolerance),
+        Some(x_far),
+        None,
+        None,
+    );
+    let (a, b) = (world.edge(past_x), world.edge(past_y));
+    assert!(crossing_at_end(a, b, (off, off), Vec3::ZERO, tol));
+    assert_eq!(a.intersect_edge(b).expect("lines").points, vec![]);
+    // With a tolerance of 5 · 10⁻⁴ the zone, 2 · 10⁻⁵ + 10⁻³, still holds the corner; a crossing 2 · 10⁻³ along the
+    // line from it does not.
+    let s = world.edge(short_x);
+    assert!(crossing_at_end(s, b, (off, off), Vec3::ZERO, tol));
+    assert!(!crossing_at_end(
+        s,
+        b,
+        (off + 2e-3, off),
+        Vec3::new(2e-3, 0.0, 0.0),
+        tol
+    ));
 }
 
 #[test]

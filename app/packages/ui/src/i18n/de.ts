@@ -1833,7 +1833,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
   'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
   'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
-  'error.Check.LoopsCross': 'Die Fläche {o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
+  'error.Check.LoopsCross':
+    'Die Fläche {o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',

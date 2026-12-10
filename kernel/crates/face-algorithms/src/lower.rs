@@ -81,7 +81,7 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
         &zones,
     )?;
     // A meeting whose zone holds an end vertex that lies on the other curve is the meeting at that vertex: the zone of
-    // a crossing by the first order, that of a touch by the second.
+    // a crossing by the first order, that of a touch by the second, both over the width of the meeting at the vertex.
     let in_zone_of_end = |p: &CurvePoint, (e, o): (EdgeRef<'_>, EdgeRef<'_>), (t, s): (f64, f64)| match p.contact {
         Contact::Transversal => crossing_at_end(e, o, (t, s), p.position, tol),
         Contact::Tangential => touch_at_end(e, o, (t, s), p.position, tol),
@@ -97,11 +97,12 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
 
 /// True if the curves of `edge` and `other` cross at `position` (at the parameters `t` on `edge` and `s` on `other`)
 /// within the zone of a crossing at an end vertex of `edge` that lies on `other` ([`end_in_zone`]): within the reach
-/// tol / sin β at which two curves crossing at the angle β leave the tolerance of each other by their first order
-/// ([`first_order_reach`]). Within the tolerance the crossing lies anywhere in that stretch; where the stretch holds
-/// the vertex, the crossing is the meeting at the vertex, which the question of lower dimension (the vertex on
+/// w / sin β at which two curves crossing at the angle β part by the width w of the meeting at the vertex by their
+/// first order ([`first_order_reach`]). Within that width the crossing lies anywhere in the stretch; where the stretch
+/// holds the vertex, the crossing is the meeting at the vertex, which the question of lower dimension (the vertex on
 /// `other`) has. Two edges that leave a vertex they share at a flat angle meet there over that stretch, and their
-/// curves may cross anywhere in it.
+/// curves may cross anywhere in it; two edges whose ends lie apart within the tolerance of the vertex may run past
+/// each other and cross beside it.
 ///
 /// # Cost
 /// The first derivatives of both curves at the crossing; a projection onto `other` per end vertex in the zone.
@@ -118,10 +119,12 @@ pub(crate) fn crossing_at_end(
     ) else {
         return false;
     };
+    let sine = te.cross(to).length();
     end_in_zone(
         edge,
         position,
-        first_order_reach(te.cross(to).length(), tol),
+        tol,
+        |width| first_order_reach(sine, width),
         |q| other.project(q).1,
         other.tolerance(),
     )
@@ -129,9 +132,9 @@ pub(crate) fn crossing_at_end(
 
 /// True if the curves of `edge` and `other` touch at `position` (at the parameters `t` on `edge` and `s` on
 /// `other`) within the zone of a touch at an end vertex of `edge` that lies on `other` ([`end_in_zone`]): within the
-/// distance over which two curves whose curvatures differ as theirs do stay within `tol` of each other by their second
-/// order ([`second_order_reach`]). The touch is the one at the vertex, which the question of lower dimension (the
-/// vertex on `other`) has.
+/// distance over which two curves whose curvatures differ as theirs do stay within the width of the meeting at the
+/// vertex by their second order ([`second_order_reach`]). The touch is the one at the vertex, which the question of
+/// lower dimension (the vertex on `other`) has.
 ///
 /// # Cost
 /// The second derivatives of both curves at the touch; a projection onto `other` per end vertex in the zone.
@@ -148,10 +151,12 @@ pub(crate) fn touch_at_end(
     ) else {
         return false;
     };
+    let difference = (ke - ko).length();
     end_in_zone(
         edge,
         position,
-        second_order_reach((ke - ko).length(), tol),
+        tol,
+        |width| second_order_reach(difference, width),
         |q| other.project(q).1,
         other.tolerance(),
     )
@@ -159,8 +164,7 @@ pub(crate) fn touch_at_end(
 
 /// True if the curve of `edge` touches the surface of `face` at `point` within the zone of a touch at an end vertex
 /// of `edge` that lies on the surface ([`end_in_zone`], over the [`second_order_reach`] of the touch): the touch is the
-/// one at the vertex, which the question
-/// of lower dimension (the vertex on the face) has. The curvatures differ by the normal curvature of the surface along
+/// one at the vertex, which the question of lower dimension (the vertex on the face) has. The curvatures differ by the normal curvature of the surface along
 /// the tangent of the curve against that of the curve, both along the normal of the surface
 /// ([`pm_geometry::SurfaceDerivatives::normal_curvature_gap`]).
 ///
@@ -179,29 +183,38 @@ pub(crate) fn touch_at_end_on_face(edge: EdgeRef<'_>, face: FaceRef<'_>, point: 
     end_in_zone(
         edge,
         point.position,
-        second_order_reach(difference, tol),
+        tol,
+        |width| second_order_reach(difference, width),
         |q| surface.project(q, range).1,
         LINEAR_RESOLUTION,
     )
 }
 
-/// True if an end vertex of `edge` lies within the zone of a meeting at `position`: within `reach` of it, the distance
-/// over which the two objects stay within the tolerance of each other by the order of their contact (infinite where
-/// they do not part by it), and on the other object within the sum of its tolerance and `other_tol`, by the distance
-/// `distance_to_other` gives.
+/// True if an end vertex of `edge` lies within the zone of a meeting at `position` and on the other object. The zone
+/// is the distance `reach` gives for the width of the meeting at the vertex: how far from the meeting the two objects
+/// stay within that width of each other by the order of their contact (infinite where they do not part by it). The
+/// width is `tol`, the tolerance of the meeting, and twice the tolerance of the vertex: the end of `edge` lies within
+/// the tolerance of the vertex, and so does the place of the other object that the vertex lies on, so the two may lie
+/// that far apart at the vertex. On the other object the vertex lies within the sum of its tolerance and `other_tol`,
+/// by the distance `distance_to_other` gives.
 ///
 /// # Preconditions
-/// `reach` is not negative and not NaN.
+/// `reach` gives a distance that is not negative and not NaN.
+///
+/// # Cost
+/// Per end vertex a call of `reach`; a call of `distance_to_other` per end vertex in the zone.
 fn end_in_zone(
     edge: EdgeRef<'_>,
     position: Vec3,
-    reach: f64,
+    tol: f64,
+    reach: impl Fn(f64) -> f64,
     distance_to_other: impl Fn(Vec3) -> f64,
     other_tol: f64,
 ) -> bool {
     edge.vertices().any(|v| {
-        let in_zone = reach.is_infinite()
-            || match classify_value(v.point().dist(position), reach) {
+        let zone = reach(tol + 2.0 * v.tolerance());
+        let in_zone = zone.is_infinite()
+            || match classify_value(v.point().dist(position), zone) {
                 Comparison::Less | Comparison::Within => true,
                 Comparison::Greater => false,
             };

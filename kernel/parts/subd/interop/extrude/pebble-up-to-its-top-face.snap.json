@@ -236,7 +236,10 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 62779,
+        "NewtonSolves": 3745,
+        "NewtonSteps": 6398,
+        "Projections": 10332,
         "SurfaceEvaluations": 8928
       }
     },
@@ -262,7 +265,7 @@
         "Projections": 154,
         "RootSteps": 325,
         "SubdivisionPairs": 33,
-        "SurfaceEvaluations": 9046,
+        "SurfaceEvaluations": 9030,
         "SurfaceIntersections": 1
       }
     }

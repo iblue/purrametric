@@ -57,8 +57,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 1234,
-        "Projections": 38,
+        "CurveEvaluations": 1562,
+        "Projections": 114,
         "SurfaceEvaluations": 944
       }
     },
@@ -66,21 +66,21 @@
       "feature": "Fillet 6",
       "counters": {
         "BandParts": 13,
-        "BlendSections": 7175,
-        "Classifications": 257,
-        "CurveEvaluations": 84557,
-        "CurveSurfaceIntersections": 581,
+        "BlendSections": 6267,
+        "Classifications": 295,
+        "CurveEvaluations": 67281,
+        "CurveSurfaceIntersections": 800,
         "Fits": 178,
         "IsolationParts": 1500,
         "LeafCopies": 56,
         "MarchingSteps": 867,
-        "NewtonSolves": 20583,
-        "NewtonSteps": 22506,
-        "NotConverged": 912,
-        "Projections": 7435,
+        "NewtonSolves": 19165,
+        "NewtonSteps": 19407,
+        "NotConverged": 414,
+        "Projections": 9699,
         "QuadratureIntervals": 448,
-        "RootSteps": 2959,
-        "SurfaceEvaluations": 151685,
+        "RootSteps": 4174,
+        "SurfaceEvaluations": 129136,
         "SurfaceIntersections": 14
       }
     }

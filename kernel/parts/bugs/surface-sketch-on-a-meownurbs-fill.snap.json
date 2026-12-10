@@ -83,39 +83,41 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 160,
+        "CurveEvaluations": 170,
         "LeafCopies": 6,
         "Projections": 44,
-        "SurfaceEvaluations": 16
+        "RootSteps": 6,
+        "SurfaceEvaluations": 22
       }
     },
     {
       "feature": "SplitLine 1",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 292,
+        "CurveEvaluations": 1072,
         "LeafCopies": 6,
-        "Projections": 44,
-        "SurfaceEvaluations": 249
+        "Projections": 236,
+        "SurfaceEvaluations": 825
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 78,
-        "LeafCopies": 6,
-        "SurfaceEvaluations": 118
+        "CurveEvaluations": 466,
+        "LeafCopies": 7,
+        "Projections": 96,
+        "SurfaceEvaluations": 406
       }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 3072,
+        "CurveEvaluations": 3848,
         "Fits": 6,
         "NewtonSolves": 204,
         "NewtonSteps": 264,
-        "Projections": 36,
-        "SurfaceEvaluations": 4228
+        "Projections": 228,
+        "SurfaceEvaluations": 4804
       }
     },
     {

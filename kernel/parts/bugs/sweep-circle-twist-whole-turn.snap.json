@@ -47,7 +47,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 40,
+        "CurveEvaluations": 50,
         "LeafCopies": 2,
         "Projections": 4
       }
@@ -55,12 +55,11 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 1308,
-        "NewtonSolves": 8,
-        "NewtonSteps": 24,
-        "Projections": 12,
-        "QuadratureIntervals": 20,
-        "SurfaceEvaluations": 1192
+        "CurveEvaluations": 2794,
+        "NewtonSolves": 250,
+        "NewtonSteps": 708,
+        "Projections": 254,
+        "SurfaceEvaluations": 2314
       }
     }
   ]

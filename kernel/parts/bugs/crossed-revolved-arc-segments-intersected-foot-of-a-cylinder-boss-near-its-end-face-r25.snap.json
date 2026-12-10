@@ -62,8 +62,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 281,
-        "Projections": 4,
+        "CurveEvaluations": 397,
+        "Projections": 34,
         "SurfaceEvaluations": 228
       }
     },
@@ -72,15 +72,15 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 101,
-        "CurveEvaluations": 4480,
+        "CurveEvaluations": 5375,
         "CurveSurfaceIntersections": 43,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
         "LeafCopies": 11,
         "MarchingSteps": 112,
-        "NewtonSolves": 239,
-        "NewtonSteps": 328,
-        "Projections": 932,
+        "NewtonSolves": 267,
+        "NewtonSteps": 352,
+        "Projections": 1093,
         "RootSteps": 667,
         "SubdivisionPairs": 89,
         "SurfaceEvaluations": 3314,
@@ -98,16 +98,16 @@
       "counters": {
         "CandidatePairs": 7,
         "Classifications": 22,
-        "CurveEvaluations": 3679,
+        "CurveEvaluations": 4829,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 4,
         "IsolationParts": 1773,
         "LeafCopies": 9,
         "MarchingSteps": 64,
-        "NewtonSolves": 153,
-        "NewtonSteps": 188,
-        "Projections": 190,
-        "RootSteps": 342,
+        "NewtonSolves": 194,
+        "NewtonSteps": 232,
+        "Projections": 358,
+        "RootSteps": 347,
         "SubdivisionPairs": 70,
         "SurfaceEvaluations": 2277,
         "SurfaceIntersections": 4
@@ -117,16 +117,16 @@
       "feature": "Fillet 23",
       "counters": {
         "BlendSections": 3885,
-        "Classifications": 23,
-        "CurveEvaluations": 76477,
+        "Classifications": 24,
+        "CurveEvaluations": 76622,
         "Fits": 72,
-        "MarchingSteps": 146,
-        "NewtonSolves": 8286,
-        "NewtonSteps": 6400,
+        "MarchingSteps": 142,
+        "NewtonSolves": 8288,
+        "NewtonSteps": 6413,
         "NotConverged": 12,
-        "Projections": 1294,
-        "RootSteps": 77,
-        "SurfaceEvaluations": 17761
+        "Projections": 1332,
+        "RootSteps": 89,
+        "SurfaceEvaluations": 17979
       }
     }
   ]

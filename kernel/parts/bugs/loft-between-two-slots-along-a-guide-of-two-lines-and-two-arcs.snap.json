@@ -84,12 +84,14 @@
     {
       "feature": "Loft 8",
       "counters": {
-        "CurveEvaluations": 41529,
+        "CurveEvaluations": 59469,
         "Fits": 25,
-        "Projections": 54,
+        "NewtonSolves": 347,
+        "NewtonSteps": 682,
+        "Projections": 1121,
         "QuadratureIntervals": 12,
-        "RootSteps": 37195,
-        "SurfaceEvaluations": 26320
+        "RootSteps": 37207,
+        "SurfaceEvaluations": 30457
       }
     }
   ]

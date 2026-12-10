@@ -38,7 +38,8 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 276,
+        "CurveEvaluations": 516,
+        "Projections": 56,
         "SurfaceEvaluations": 268
       }
     }

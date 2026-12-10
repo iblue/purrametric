@@ -59,8 +59,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 733,
-        "Projections": 36,
+        "CurveEvaluations": 883,
+        "Projections": 78,
         "SurfaceEvaluations": 528
       }
     },
@@ -68,12 +68,12 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 108,
-        "CurveEvaluations": 3166,
+        "CurveEvaluations": 3532,
         "CurveSurfaceIntersections": 84,
         "LeafCopies": 33,
-        "Projections": 504,
+        "Projections": 606,
         "RootSteps": 48,
-        "SurfaceEvaluations": 2550,
+        "SurfaceEvaluations": 2766,
         "SurfaceIntersections": 12
       }
     }
