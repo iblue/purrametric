@@ -34,3 +34,8 @@ export function pointAt(buffer: Float32Array, index: number): Vec3 {
 export function along(a: Vec3, d: Vec3, s: number): Vec3 {
   return [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s];
 }
+
+/** The points of a buffer of points, `x, y, z` each, in their order. */
+export function pointsOf(buffer: Float32Array): Vec3[] {
+  return Array.from({ length: Math.floor(buffer.length / 3) }, (_, index) => pointAt(buffer, index));
+}

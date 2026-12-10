@@ -9,12 +9,12 @@ use pm_geometry::CurveEval;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, cos, sin, sqrt};
 use pm_operations::{LoftError, SweepEnd};
-use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit, SketchRef, SplitPlace};
 use pm_topology::{BodyKind, Closedness};
 
 use crate::prelude::*;
 use crate::surface_tests::polyline;
-use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
+use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference, solved_sketch};
 use crate::{
     BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints,
     OperationError, OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
@@ -880,6 +880,66 @@ fn a_connection_inside_the_lines_where_the_rules_match_keeps_the_shape() {
         ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(at).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 160.0);
+}
+
+#[test]
+fn a_connection_on_a_piece_a_line_of_an_earlier_name_is_drawn_onto_stays_where_it_was() {
+    // The squares of `two_equal_squares`, the lower line below split at x = 2: the names of its pieces sort after
+    // those of new lines. A connection at the middle of the right piece, x = 3, to x = 3 above keeps the shape.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = rectangle(0.0, 0.0, 4.0, 4.0);
+    let split = edits.len();
+    edits.push(SketchEdit::Split {
+        entity: created(4),
+        at: SplitPlace::Nearest(Vec3::new(2.0, 0.0, 0.0)),
+    });
+    let (bottom, below) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let (top, above) = square_at(&mut part, 0.0, 4.0, 10.0);
+    let [left, right] = [0, 1].map(|k| below[split][k].clone());
+    let sketch = solved_sketch(&part, bottom);
+    let starts_at = |piece: &Name, x: f64| {
+        let curve = sketch.named_curve(piece).expect("an entity").expect("a curve");
+        curve.curve.eval(curve.t0).dist(Vec3::new(x, 0.0, 0.0)) < 1e-9
+    };
+    assert!(
+        starts_at(&left, 0.0) && starts_at(&right, 2.0),
+        "the pieces from left to right"
+    );
+    let connection = LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &right, 0.5),
+            profile_point(&part, top, &above[4][0], 0.75),
+        ],
+    };
+    let name = part.new_feature_name(Token::Loft);
+    let at = part.insert(Feature::Loft(LoftFeature::new(
+        name,
+        vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)],
+        None,
+        vec![connection],
+        Vec::new(),
+        LoftPoints::NONE,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 160.0);
+    // A line drawn onto the right piece, from the point of the split to the corner: its name sorts first, so the
+    // stretch is a piece of the line before it is one of the right piece, and the connection is found on it all the
+    // same, at the same place.
+    let line = SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: SketchRef::Name(below[split][2].clone()),
+            end: SketchRef::Name(below[1][0].clone()),
+        }),
+        construction: false,
+    };
+    let (drawn, created) = sketch.edit(&[line]).expect("the sketch solves");
+    assert!(created[0][0] < right, "the line drawn sorts before the piece");
+    let sketch_name = part.features()[bottom].name().clone();
+    let feature = SketchFeature::new(sketch_name, PlaneChoice::Base(BasePlane::Top), false, drawn);
+    part.replace(bottom, Feature::Sketch(feature));
+    part.regenerate(bottom).expect("every feature regenerates");
     assert_close(volumes(&part, at)[0], 160.0);
 }
 

@@ -21,8 +21,9 @@
 //!    after its entity or point.
 //!
 //! **Names.** The moved piece of the entity E is `Front(E)` or `Back(E)`, created by the sketch, also on a side at the
-//! distance 0, so that no name depends on the thickness; the cap at an end of an open contour carries the name of the
-//! point of the sketch there.
+//! distance 0, so that no name depends on the thickness; a piece of a contour that lies on several entities moves to
+//! a piece of each of their moved curves, named after each (one curve, `Front(E)` for every entity E). The cap at an
+//! end of an open contour carries the name of the point of the sketch there.
 //!
 //! **Cost:** per piece and side an offset (closed forms for lines and arcs, a fit otherwise), per corner the crossings
 //! of the moved neighbours; the arrangement of about twice as many curves as the contours have, per area a ray
@@ -60,7 +61,7 @@ use crate::contours::SketchContour;
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::error::SketchError;
 use crate::id::EntityId;
-use crate::loops::{SketchLoop, SketchSegment};
+use crate::loops::{EntityPiece, SketchLoop, SketchSegment};
 use crate::profiles::{JoinedAreas, SketchProfile, below_minimum_size, joined_areas};
 use crate::regions::{areas, winding};
 use crate::sketch::{Sketch, SketchSpace};
@@ -132,14 +133,15 @@ impl ContourSide {
 ///
 /// Invariant: the segments join end to end within the linear resolution and the last returns to the first; the wall
 /// lies on the left of every segment; `corners` holds the start of every segment, empty for a loop of one segment on
-/// a closed curve; `from` has one name per segment. The loop may cross itself, winding around a part of the wall
-/// twice. Established by [`SketchContour::wall_loops`].
+/// a closed curve; `from` has per segment one name per name of the segment ([`SketchSegment::entities`]), in their
+/// order. The loop may cross itself, winding around a part of the wall twice. Established by
+/// [`SketchContour::wall_loops`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WallLoop {
     /// The segments, named `Front(E)`, `Back(E)` or after the point at a cap.
     pub(crate) lane: SketchLoop,
-    /// Per segment the entity E or the point of the cap it comes from.
-    pub(crate) from: Vec<Name>,
+    /// Per segment and name of it the entity E of `Front(E)` or `Back(E)`, or the point of the cap it comes from.
+    pub(crate) from: Vec<Vec<Name>>,
 }
 
 /// The foot of a point on a segment of a contour ([`SketchContour::normals_towards`]), in the coordinates of the
@@ -248,17 +250,10 @@ impl SketchContour {
         let front_side = self.moved(sketch, ContourSide::Front, front)?;
         let back_side = self.moved(sketch, ContourSide::Back, back)?;
         let backwards = |segments: Vec<SketchSegment>| -> Vec<SketchSegment> {
-            segments
-                .into_iter()
-                .rev()
-                .map(|s| SketchSegment {
-                    reversed: !s.reversed,
-                    ..s
-                })
-                .collect()
+            segments.into_iter().rev().map(SketchSegment::backwards).collect()
         };
-        let entities: Vec<Name> = self.segments.iter().map(|s| s.entity.clone()).collect();
-        let reversed: Vec<Name> = entities.iter().rev().cloned().collect();
+        let entities: Vec<Vec<Name>> = self.segments.iter().map(|s| s.entities().cloned().collect()).collect();
+        let reversed: Vec<Vec<Name>> = entities.iter().rev().cloned().collect();
         let Some([first, last]) = &self.ends else {
             return Ok(vec![
                 closed_loop(front_side, entities),
@@ -274,19 +269,38 @@ impl SketchContour {
         segments.extend(backwards(back_side));
         segments.push(cap_start);
         let mut from = entities;
-        from.push(last.clone());
+        from.push(vec![last.clone()]);
         from.extend(reversed);
-        from.push(first.clone());
+        from.push(vec![first.clone()]);
         Ok(vec![closed_loop(segments, from)])
     }
 
     /// The side `side` of the wall at the distance `distance`: the contour moved by it with mitres, or the contour
-    /// itself at the distance 0, each piece named after its entity in the role of the side, created by `sketch`.
+    /// itself at the distance 0, each piece named after its entity in the role of the side, created by `sketch`. A
+    /// segment of the contour that lies on several entities is moved as a whole, so its moved curve is made of each of
+    /// them and named after each: after its first entity, with a piece of every other over the same range of the same
+    /// curve and in the same direction ([`SketchSegment::others`]), the moved curve being the curve of every name of
+    /// it.
     ///
     /// # Errors
     /// As [`SketchContour::wall_loops`], for the offset.
     fn moved(&self, sketch: &Name, side: ContourSide, distance: f64) -> Result<Vec<SketchSegment>, SketchError> {
-        let name = |i: usize| Name::created(sketch.clone(), side.role(), vec![self.segments[i].entity.clone()]);
+        let moved_name = |entity: &Name| Name::created(sketch.clone(), side.role(), vec![entity.clone()]);
+        let name = |i: usize, curve: Curve, t0: f64, t1: f64, reversed: bool| {
+            let of = &self.segments[i];
+            let mut segment = SketchSegment::of(moved_name(&of.entity), curve, t0, t1, reversed);
+            segment.others = of
+                .others
+                .iter()
+                .map(|other| EntityPiece {
+                    entity: moved_name(&other.entity),
+                    t0,
+                    t1,
+                    reversed,
+                })
+                .collect();
+            segment
+        };
         match compare_exact(
             distance,
             0.0,
@@ -297,10 +311,7 @@ impl SketchContour {
                     .segments
                     .iter()
                     .enumerate()
-                    .map(|(i, s)| SketchSegment {
-                        entity: name(i),
-                        ..s.clone()
-                    })
+                    .map(|(i, s)| name(i, s.curve.clone(), s.t0, s.t1, s.reversed))
                     .collect());
             }
             Ordering::Greater => {}
@@ -322,13 +333,7 @@ impl SketchContour {
                 let MovedFrom::Piece(i) = m.from else {
                     panic!("an offset with mitres has no arcs at its corners")
                 };
-                SketchSegment {
-                    curve: m.piece.curve,
-                    t0: m.piece.t0,
-                    t1: m.piece.t1,
-                    reversed: m.piece.reversed,
-                    entity: name(i),
-                }
+                name(i, m.piece.curve, m.piece.t0, m.piece.t1, m.piece.reversed)
             })
             .collect())
     }
@@ -373,18 +378,18 @@ fn cap(point: &Name, from: Vec3, to: Vec3) -> Result<SketchSegment, SketchError>
         .normalized()
         .filter(|_| !from.coincides(to, LINEAR_RESOLUTION))
         .ok_or_else(|| SketchError::BelowMinimumSize(vec![point.clone()]))?;
-    Ok(SketchSegment {
-        curve: Curve::Line(Line::new(from, direction)),
-        t0: 0.0,
-        t1: length,
-        reversed: false,
-        entity: point.clone(),
-    })
+    Ok(SketchSegment::of(
+        point.clone(),
+        Curve::Line(Line::new(from, direction)),
+        0.0,
+        length,
+        false,
+    ))
 }
 
-/// The wall loop of `segments`, joined end to end, which come from the entities and points `from`: the start of every
-/// segment as its corner, none for one segment on a closed curve.
-fn closed_loop(segments: Vec<SketchSegment>, from: Vec<Name>) -> WallLoop {
+/// The wall loop of `segments`, joined end to end, which come per segment and name of it from the entities and points
+/// `from`: the start of every segment as its corner, none for one segment on a closed curve.
+fn closed_loop(segments: Vec<SketchSegment>, from: Vec<Vec<Name>>) -> WallLoop {
     let lone = segments.len() == 1 && segments[0].curve.period().is_some();
     let corners = if lone {
         Vec::new()
@@ -633,7 +638,11 @@ impl Sketch {
         for (c, contour) in contours.iter().enumerate() {
             for wall in contour.wall_loops(self.name(), front, back)? {
                 for (s, from) in wall.lane.segments.iter().zip(&wall.from) {
-                    origin.push((s.entity.clone(), from.clone(), c));
+                    origin.extend(
+                        s.entities()
+                            .zip(from)
+                            .map(|(name, from)| (name.clone(), from.clone(), c)),
+                    );
                 }
                 loops.push(wall.lane);
             }
@@ -649,20 +658,24 @@ impl Sketch {
             );
             &origin[start..end]
         };
+        // A moved piece of several entities is one curve under each of their moved names: the arrangement makes it one
+        // edge that is a piece of each.
         let curves: Vec<NamedCurve> = loops
             .iter()
             .flat_map(|lane| {
                 let closed = lane.corners.is_empty();
-                lane.segments.iter().map(move |s| NamedCurve {
-                    name: s.entity.clone(),
-                    curve: EntityCurve {
-                        curve: s.curve.clone(),
-                        t0: s.t0,
-                        t1: s.t1,
-                        closed,
-                        start: None,
-                        end: None,
-                    },
+                lane.segments.iter().flat_map(move |s| {
+                    s.entities().map(move |name| NamedCurve {
+                        name: name.clone(),
+                        curve: EntityCurve {
+                            curve: s.curve.clone(),
+                            t0: s.t0,
+                            t1: s.t1,
+                            closed,
+                            start: None,
+                            end: None,
+                        },
+                    })
                 })
             })
             .collect();

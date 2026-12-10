@@ -952,6 +952,7 @@ function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): P
       return { section: uiState.section ?? defaultSection(state), sectionShown: true };
     case 'measure':
     case 'massProperties':
+    case 'interference':
     case 'comb':
     case 'continuity':
     case 'appearance':
@@ -989,6 +990,7 @@ function evaluateCommand(tool: EvaluateTool, icon: IconName, label: MessageKey, 
 const EVALUATE_COMMANDS: readonly Command[] = [
   evaluateCommand('measure', 'measure', 'command.measure', 'tip.measure'),
   evaluateCommand('massProperties', 'massProperties', 'command.massProperties', 'tip.massProperties'),
+  evaluateCommand('interference', 'interference', 'command.interference', 'tip.interference'),
   evaluateCommand('section', 'section', 'command.section', 'tip.section'),
   evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra'),
   evaluateCommand('draftAnalysis', 'draftAnalysis', 'command.draftAnalysis', 'tip.draftAnalysis'),
@@ -1130,7 +1132,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
     panel({
       id: 'measure',
       label: 'panel.measure',
-      sections: [['measure', 'massProperties', 'section']],
+      sections: [['measure', 'massProperties', 'interference', 'section']],
       promoted: ['measure', 'massProperties', 'section'],
     }),
     panel({

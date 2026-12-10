@@ -456,10 +456,34 @@ export interface MarkPoint {
   readonly style: MarkStyle;
 }
 
+/**
+ * An area of an analysis in world coordinates (e.g. the region two solids share), as shaded triangles in one colour.
+ *
+ * Invariant: `normals` has a unit normal per point of `positions`; `triangles` holds three indices of points per
+ * triangle. Established by whoever makes it; the viewer throws `ViewerBug` otherwise.
+ */
+export interface MarkArea {
+  /** `x, y, z` per point. */
+  readonly positions: ArrayLike<number>;
+  /** The unit normal at each point, `x, y, z`. */
+  readonly normals: ArrayLike<number>;
+  /** Three indices of points per triangle. */
+  readonly triangles: ArrayLike<number>;
+  /** Its colour; the alpha is its opacity where no face lies in front of it. */
+  readonly color: Rgba;
+  /**
+   * What faces in front of it do: `hidden` hides it there; `faint` shows it there fainter, so that an area inside the
+   * model (the volume two solids share) is still seen. Hidden without.
+   */
+  readonly behind?: 'hidden' | 'faint';
+}
+
 /** The marks of the analyses on the model, drawn with depth, so that the model hides them where it lies in front. */
 export interface AnalysisMarks {
   readonly lines: readonly MarkLine[];
   readonly points: readonly MarkPoint[];
+  /** Translucent areas, drawn after the lines and points; none without. */
+  readonly areas?: readonly MarkArea[];
 }
 
 /**
@@ -846,12 +870,17 @@ export interface Viewer {
    */
   setFaceAnalysis(analysis: FaceAnalysis | null): void;
   /**
-   * Shows the marks of the analyses (combs, the edges and plots of continuity, the line of a measure) as lines and
-   * points with depth, or hides them with none. They are cut by the section; what labels them the UI draws with
-   * `addOverlay`, e.g. hidden where `occluded` says the model lies in front. None until set.
+   * Shows the marks of the analyses (combs, the edges and plots of continuity, the line of a measure, the region two
+   * solids share) as lines, points and translucent areas with depth, or hides them with none. Lines and points are cut
+   * by the section, areas are not; what labels them the UI draws with `addOverlay`, e.g. hidden where `occluded` says
+   * the model lies in front. None until set.
+   *
+   * # Errors
+   * Throws `ViewerBug` for an area whose mesh is inconsistent; the marks shown before stay.
    *
    * # Cost
-   * One draw per distinct style (two where the marks show behind the faces), one upload when they change.
+   * One draw per distinct style of lines and points (two where the marks show behind the faces), two per colour of
+   * areas; one upload when they change, 228 bytes per triangle of an area (three corner records of 19 floats).
    */
   setAnalysisMarks(marks: AnalysisMarks | null): void;
   /**

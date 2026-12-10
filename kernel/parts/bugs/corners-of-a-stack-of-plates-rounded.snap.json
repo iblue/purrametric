@@ -12,12 +12,12 @@
       "edges": 156,
       "vertices": 104,
       "genus": 3,
-      "volume": 8137.096344120557,
-      "area": 7647.209135372929,
+      "volume": 8137.096344120555,
+      "area": 7647.209135372938,
       "centroid": [
-        4.313388536869156,
-        15.41739847342303,
-        1.5229906884885889
+        4.313388536869157,
+        15.417398473423034,
+        1.5229906884885884
       ],
       "min": [
         -25.447750739306198,
@@ -40,8 +40,6 @@
         "Extrude 1 · Side(Sketch 1 / Line 17)",
         "Extrude 1 · Side(Sketch 1 / Line 18)",
         "Extrude 1 · Side(Sketch 1 / Line 19)",
-        "Extrude 1 · Side(Sketch 1 / Line 20)",
-        "Extrude 1 · Side(Sketch 1 / Line 21)",
         "Extrude 1 · Side(Sketch 1 / Line 22)",
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
@@ -61,16 +59,16 @@
         "Extrude 2 · Side(Sketch 1 / Line 35)",
         "Extrude 2 · Side(Sketch 1 / Line 36)",
         "Extrude 2 · Side(Sketch 1 / Line 37)",
-        "Extrude 2 · Side(Sketch 1 / Line 38) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 20), Extrude 2 · Side(Sketch 1 / Line 44))›",
         "Extrude 2 · Side(Sketch 1 / Line 38) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 41), Extrude 2 · Side(Sketch 1 / Line 45))›",
-        "Extrude 2 · Side(Sketch 1 / Line 39) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 20), Extrude 2 · Side(Sketch 1 / Line 44), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 44 Left)›))›",
+        "Extrude 2 · Side(Sketch 1 / Line 38) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 44), Merged(Extrude 1 · Side(Sketch 1 / Line 20), Extrude 1 · Side(Sketch 1 / Line 40)))›",
         "Extrude 2 · Side(Sketch 1 / Line 39) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 41), Extrude 2 · Side(Sketch 1 / Line 45), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 16 Left, Sketch 1 / Line 17 Left, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 22 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Right, Sketch 1 / Line 28 Right, Sketch 1 / Line 29 Left, Sketch 1 / Line 30 Right, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Left, Sketch 1 / Line 33 Right, Sketch 1 / Line 34 Right, Sketch 1 / Line 35 Left, Sketch 1 / Line 36 Left, Sketch 1 / Line 37 Right, Sketch 1 / Line 38 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 41 Left, Sketch 1 / Line 43 Left, Sketch 1 / Line 44 Left, Sketch 1 / Line 45 Right)›))›",
+        "Extrude 2 · Side(Sketch 1 / Line 39) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 44), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 44 Left)›), Merged(Extrude 1 · Side(Sketch 1 / Line 20), Extrude 1 · Side(Sketch 1 / Line 40)))›",
         "Extrude 2 · Side(Sketch 1 / Line 41)",
         "Extrude 2 · Side(Sketch 1 / Line 43)",
-        "Extrude 2 · Side(Sketch 1 / Line 44) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 2 · Side(Sketch 1 / Line 39), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 44 Left)›))›",
         "Extrude 2 · Side(Sketch 1 / Line 44) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 38), Extrude 2 · Side(Sketch 1 / Line 43), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 16 Left, Sketch 1 / Line 17 Left, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 22 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Right, Sketch 1 / Line 28 Right, Sketch 1 / Line 29 Left, Sketch 1 / Line 30 Right, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Left, Sketch 1 / Line 33 Right, Sketch 1 / Line 34 Right, Sketch 1 / Line 35 Left, Sketch 1 / Line 36 Left, Sketch 1 / Line 37 Right, Sketch 1 / Line 38 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 41 Left, Sketch 1 / Line 43 Left, Sketch 1 / Line 44 Left, Sketch 1 / Line 45 Right)›))›",
-        "Extrude 2 · Side(Sketch 1 / Line 45) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 2 · Side(Sketch 1 / Line 39))›",
+        "Extrude 2 · Side(Sketch 1 / Line 44) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 39), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 44 Left)›), Merged(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 1 · Side(Sketch 1 / Line 42)))›",
         "Extrude 2 · Side(Sketch 1 / Line 45) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 38), Extrude 2 · Side(Sketch 1 / Line 43))›",
+        "Extrude 2 · Side(Sketch 1 / Line 45) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 1 / Line 39), Merged(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 1 · Side(Sketch 1 / Line 42)))›",
         "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 26), Extrude 2 · Side(Sketch 1 / Line 28)))",
         "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 26), Extrude 2 · Side(Sketch 1 / Line 29)))",
         "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 27), Extrude 2 · Side(Sketch 1 / Line 28)))",
@@ -84,6 +82,8 @@
         "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 35), Extrude 2 · Side(Sketch 1 / Line 36)))",
         "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 35), Extrude 2 · Side(Sketch 1 / Line 37)))",
         "Merged(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 6))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 20), Extrude 1 · Side(Sketch 1 / Line 40))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 1 · Side(Sketch 1 / Line 42))",
         "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 8 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Right, Sketch 1 / Line 22 Right, Sketch 1 / Line 23 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Right, Sketch 1 / Line 24 Left, Sketch 1 / Line 25 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 14 Right, Sketch 1 / Line 15 Right, Sketch 1 / Line 25 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Right, Sketch 1 / Line 17 Right, Sketch 1 / Line 18 Right, Sketch 1 / Line 19 Right, Sketch 1 / Line 20 Right, Sketch 1 / Line 40 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 21 Right, Sketch 1 / Line 23 Right, Sketch 1 / Line 24 Right, Sketch 1 / Line 42 Right)›), Extrude 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 16 Left, Sketch 1 / Line 17 Left, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 22 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Right, Sketch 1 / Line 28 Right, Sketch 1 / Line 29 Left, Sketch 1 / Line 30 Right, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Left, Sketch 1 / Line 33 Right, Sketch 1 / Line 34 Right, Sketch 1 / Line 35 Left, Sketch 1 / Line 36 Left, Sketch 1 / Line 37 Right, Sketch 1 / Line 38 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 41 Left, Sketch 1 / Line 43 Left, Sketch 1 / Line 44 Left, Sketch 1 / Line 45 Right)›), Extrude 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 20 Left, Sketch 1 / Line 21 Left, Sketch 1 / Line 39 Right, Sketch 1 / Line 44 Left)›))"
       ]
     }
@@ -92,16 +92,16 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 1024,
+        "CurveEvaluations": 1028,
         "Projections": 172
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 2235,
+        "CurveEvaluations": 2471,
         "CurveSurfaceIntersections": 7,
-        "Projections": 192,
+        "Projections": 212,
         "SurfaceEvaluations": 1056
       }
     },
@@ -110,11 +110,11 @@
       "counters": {
         "CandidatePairs": 1428,
         "Classifications": 985,
-        "CurveEvaluations": 13663,
+        "CurveEvaluations": 14511,
         "CurveSurfaceIntersections": 530,
         "FaceIntersections": 198,
-        "LeafCopies": 33,
-        "Projections": 6874,
+        "LeafCopies": 74,
+        "Projections": 6904,
         "SurfaceEvaluations": 3961,
         "SurfaceIntersections": 198
       }
@@ -123,13 +123,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 240,
-        "CurveEvaluations": 7332,
+        "CurveEvaluations": 7860,
         "CurveSurfaceIntersections": 274,
         "IsolationParts": 4368,
-        "LeafCopies": 58,
-        "Projections": 1272,
+        "LeafCopies": 100,
+        "Projections": 1356,
         "RootSteps": 140,
-        "SurfaceEvaluations": 4992,
+        "SurfaceEvaluations": 5296,
         "SurfaceIntersections": 24
       }
     }

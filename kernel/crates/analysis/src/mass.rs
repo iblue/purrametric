@@ -32,12 +32,13 @@ use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform, Vec2, Vec3,
     clamp_exact, compare_exact, larger_exact, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef};
+use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::mesh::MeshQuality;
@@ -295,17 +296,31 @@ pub(crate) fn measure(body: BodyRef<'_>) -> Result<BodyMeasure, MeasureError> {
     }
 }
 
-/// See [`crate::AnalysisBodyRef::mass_properties`].
+/// See [`crate::AnalysisBodyRef::mass_properties`]: the mass properties of the region its faces enclose.
 pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProperties, SolveError> {
     check_mass_target(body, target);
+    enclosed_mass_properties(body.world(), &faces_of(body), target)
+}
+
+/// See [`crate::AnalysisWorld::enclosed_mass_properties`].
+pub(crate) fn enclosed_mass_properties(
+    world: &World,
+    faces: &[FaceId],
+    target: f64,
+) -> Result<MassProperties, SolveError> {
+    assert!(
+        is_positive_target(target),
+        "the target of the mass properties is positive, got {target}"
+    );
+    assert!(!faces.is_empty(), "a region is enclosed by faces, got none");
     Trace::span(Span::MassProperties, Module::Analysis, || {
-        let bounds = extent(body);
+        let bounds = extent_of_faces(world, faces);
         let (centre, size) = (bounds.center(), bounds.diagonal());
         let unit = 1.0 / size;
-        let m = surface_integral(body, size, target * unit * unit * unit, |p, n| {
+        let m = surface_integral(world, faces, size, target * unit * unit * unit, |p, n| {
             moments((p - centre) * unit, n * (unit * unit))
         })?;
-        Ok(from_moments(body, m, centre, size))
+        Ok(from_moments(world, faces, m, centre, size))
     })
 }
 
@@ -326,7 +341,7 @@ pub(crate) fn area_and_mass_properties(
         let target = mass_target * unit * unit * unit;
         let faces = faces_of(body);
         let (area_share, mass_share) = (area_target / faces.len() as f64, target / faces.len() as f64);
-        let parts = per_face(body, &faces, size, |face, region| {
+        let parts = per_face(body.world(), &faces, size, |face, region| {
             face_area_and_moments(face, region, (area_share, mass_share), centre, unit)
         });
         let (mut a, mut m) = (0.0, [0.0; MOMENTS]);
@@ -334,7 +349,7 @@ pub(crate) fn area_and_mass_properties(
             let (pa, pm): (f64, [f64; MOMENTS]) = part?;
             (a, m) = (a.plus(pa), m.plus(pm));
         }
-        Ok((a, from_moments(body, m, centre, size)))
+        Ok((a, from_moments(body.world(), &faces, m, centre, size)))
     })
 }
 
@@ -400,22 +415,32 @@ pub(crate) fn is_positive_target(target: f64) -> bool {
         && compare_exact(target, 0.0, "a target as given, checked as the precondition") == Ordering::Greater
 }
 
-/// The mass properties from the integrals `m` of [`moments`], taken relative to `centre` in units of `size`.
-fn from_moments(body: BodyRef<'_>, m: [f64; MOMENTS], centre: Vec3, size: f64) -> MassProperties {
+/// The mass properties from the integrals `m` of [`moments`] over the faces `faces` of `world`, which enclose a
+/// region with their normals out of it, taken relative to `centre` in units of `size`.
+fn from_moments(world: &World, faces: &[FaceId], m: [f64; MOMENTS], centre: Vec3, size: f64) -> MassProperties {
     let volume = m[0];
     let positive = compare_exact(
         volume,
         0.0,
-        "a volume against the invariant of a valid solid, which is checked: a positive volume",
+        "a volume against the invariant of faces that enclose a region with their normals out of it: a positive \
+         volume",
     ) == Ordering::Greater;
     if !positive {
+        // The body of a face, not the faces, names the material of a solid; faces of several bodies (a region two
+        // solids share) are named one by one.
+        let bodies: Vec<Name> = faces.iter().map(|&f| world.face(f).body().name().clone()).collect();
+        let objects = if bodies.iter().all(|b| *b == bodies[0]) {
+            vec![bodies[0].clone()]
+        } else {
+            faces.iter().map(|&f| world.face(f).name().clone()).collect()
+        };
         Bug::raise(
             BugKind::Inconsistent,
             Module::Analysis,
-            vec![body.name().clone()],
+            objects,
             format!(
-                "a valid solid has a positive volume, {:?} has {volume} (in units of its box)",
-                body.id()
+                "faces that enclose a region with their normals out of it enclose a positive volume, {faces:?} \
+                 enclose {volume} (in units of their box)"
             ),
         );
     }
@@ -457,7 +482,9 @@ pub(crate) fn face_areas(body: BodyRef<'_>, target: f64) -> Result<Vec<(FaceId, 
         let size = extent(body).diagonal();
         let faces = faces_of(body);
         let share = target / faces.len() as f64;
-        let parts = per_face(body, &faces, size, |face, region| face_area(face, region, share));
+        let parts = per_face(body.world(), &faces, size, |face, region| {
+            face_area(face, region, share)
+        });
         faces.iter().zip(parts).map(|(&face, area)| Ok((face, area?))).collect()
     })
 }
@@ -481,18 +508,18 @@ fn moments(p: Vec3, n: Vec3) -> [f64; MOMENTS] {
     ]
 }
 
-/// The integral of `g(point, area vector)` over the faces of `body`, the area vector out of the material; the
-/// boundaries sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], the target shared
-/// equally by the faces.
+/// The integral of `g(point, area vector)` over the faces `faces` of `world`, the area vector out of the material;
+/// the boundaries sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], the target
+/// shared equally by the faces.
 fn surface_integral<T: Integrand + Send>(
-    body: BodyRef<'_>,
+    world: &World,
+    faces: &[FaceId],
     chord: f64,
     target: f64,
     g: impl Fn(Vec3, Vec3) -> T + Sync,
 ) -> Result<T, SolveError> {
-    let faces = faces_of(body);
     let share = target / faces.len() as f64;
-    let parts = per_face(body, &faces, chord, |face, region| {
+    let parts = per_face(world, faces, chord, |face, region| {
         face_integral(face, region, share, &g)
     });
     parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
@@ -508,6 +535,18 @@ fn surface_integral<T: Integrand + Send>(
 /// An evaluation per span bound of every edge; a box per face without an edge.
 pub(crate) fn extent(body: BodyRef<'_>) -> Box3 {
     extent_of(body.edges(), body.faces())
+}
+
+/// The extent of [`extent`] for the faces `faces` of `world` and their edges.
+///
+/// # Cost
+/// That of [`extent`] for these faces, and the edges of the faces found once.
+fn extent_of_faces(world: &World, faces: &[FaceId]) -> Box3 {
+    let (edges, _) = world.edges_and_vertices(faces);
+    extent_of(
+        edges.into_iter().map(|e| world.edge(e)),
+        faces.iter().map(|&f| world.face(f)),
+    )
 }
 
 /// The box of the points of `edges` at the boundaries of their spans, with the boxes of those of `faces` without
@@ -543,16 +582,15 @@ pub(crate) fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
     faces
 }
 
-/// `f` of every face of `faces` (of `body`) with its triangulation for integrals ([`PlaneRegion`], the boundary
+/// `f` of every face of `faces` (of `world`) with its triangulation for integrals ([`PlaneRegion`], the boundary
 /// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], finer up to
 /// [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails on it), in parallel, in the order of `faces`.
 pub(crate) fn per_face<R: Send>(
-    body: BodyRef<'_>,
+    world: &World,
     faces: &[FaceId],
     chord: f64,
     f: impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> Result<R, SolveError> + Sync,
 ) -> Vec<Result<R, SolveError>> {
-    let world = body.world();
     map_slots(Module::Analysis, faces, |&id| with_region(world.face(id), chord, &f))
 }
 

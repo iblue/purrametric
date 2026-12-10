@@ -3021,6 +3021,55 @@ fn bodies_taken_together_have_the_mass_properties_of_the_body_they_form() {
 }
 
 #[test]
+fn the_faces_of_a_solid_enclose_its_mass_properties() {
+    // The special case (a body) against the general one (its faces as a region), for a box, a cylinder and a ball.
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
+    let ball = solid_ball(&mut world, Vec3::new(5.0, 0.0, 0.0), 1.0);
+    for body in [cube, cylinder, ball] {
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let region = world.enclosed_mass_properties(&faces, 1e-10).expect("converges");
+        let solid = world.body(body).mass_properties(1e-10).expect("converges");
+        assert!(same_mass(&region, &solid), "{region:?} against {solid:?}");
+    }
+}
+
+#[test]
+fn the_faces_of_two_solids_enclose_both_taken_together() {
+    // Faces of two bodies as one region: the general case against the properties of both combined.
+    let mut world = World::new();
+    let (left, _) = solid_box(&mut world, Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let ball = solid_ball(&mut world, Vec3::new(9.0, 0.0, 0.0), 1.5);
+    let faces: Vec<FaceId> = [left, ball]
+        .iter()
+        .flat_map(|&b| world.body(b).faces().map(|f| f.id()).collect::<Vec<_>>())
+        .collect();
+    let region = world.enclosed_mass_properties(&faces, 1e-9).expect("converges");
+    let mass = |body: BodyId| world.body(body).mass_properties(1e-10).expect("converges");
+    let together = MassProperties::combined(&[mass(left), mass(ball)]).expect("two solids");
+    assert!((region.volume - together.volume).abs() < 1e-7);
+    assert!(region.centroid.dist(together.centroid) < 1e-8);
+}
+
+#[test]
+fn faces_turned_inside_out_are_a_bug_naming_their_body() {
+    let mut world = World::new();
+    let (body, shell) = solid_box(&mut world, Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0));
+    world.reverse_shell(shell);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let payload = pm_errors::Bug::guard(|| world.enclosed_mass_properties(&faces, 1e-9)).expect_err("a bug");
+    assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+    assert_eq!(payload.objects, vec![world.body(body).name().clone()]);
+}
+
+#[test]
+#[should_panic(expected = "enclosed by faces")]
+fn no_faces_enclose_no_region() {
+    let _ = World::new().enclosed_mass_properties(&[], 1e-9);
+}
+
+#[test]
 fn mass_properties_carried_by_a_motion_are_those_of_the_moved_body() {
     // The properties carried by the motion against those measured on the body moved, for a turn with a shift and for
     // a reflection; the volume stays and the tensor turns.

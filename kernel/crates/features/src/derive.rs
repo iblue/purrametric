@@ -79,9 +79,9 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
-    ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity,
-    EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, Region, SketchError, SketchPointId,
-    SketchSegment, SketchSpace, SnapCurve, SourcePoints,
+    ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedAlias, DerivedKey, EllipseEntity,
+    EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, Region, SketchError,
+    SketchPointId, SketchSegment, SketchSpace, SnapCurve, SourcePoints,
 };
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -212,11 +212,7 @@ impl CurveSource {
     /// The key of an object of the image in role `role` that has no source point: the sources and the rank of the
     /// image's key.
     fn keyed(&self, role: Token) -> DerivedKey {
-        DerivedKey {
-            role,
-            sources: self.key.sources.clone(),
-            rank: self.key.rank,
-        }
+        self.key.in_role(role)
     }
 
     /// Where the curve has its middle and its centre in the coordinates of `frame`, off its plane z = 0 by its height
@@ -473,16 +469,16 @@ impl Yield<'_> {
     /// curve cut off, and the second of two arcs that cover one another. The arcs that stay are the entities of the key
     /// of the source, ranked along the curve where there are several; the folds are points keyed `Corner` by the
     /// curve and ranked along it, the ends of a curve without points at its ends (a ring) `Start` and `End` where an
-    /// arc that stays begins or ends there. The points at the ends of a source that has them are made whether their
-    /// arc stays or not, for the edges that end there.
+    /// arc that stays begins or ends there; both ranked under each name of the key ([`DerivedKey::part`]). The points
+    /// at the ends of a source that has them are made whether their arc stays or not, for the edges that end there.
     ///
     /// # Parameters
     /// - `local`: the curve of the source in the coordinates of the frame.
     /// - `open`: the points at the ends of the source; none for a closed curve.
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a ranked source with several arcs staying, and where an arc
-    /// cannot be fitted.
+    /// [`ParameterError::ProjectionUnsupported`] for a source ranked under any of its names
+    /// ([`DerivedKey::is_ranked`]) with several arcs staying, and where an arc cannot be fitted.
     ///
     /// # Cost
     /// The folds of the pieces of the range, a fit per arc, and per pair of arcs a projection of one onto the other at
@@ -520,7 +516,7 @@ impl Yield<'_> {
             .filter(|&j| !(0..arcs.len()).any(|i| covers[i][j] && (!covers[j][i] || i < j)))
             .collect();
         kept.sort_unstable();
-        if kept.len() > 1 && source.key.rank != NO_RANK {
+        if kept.len() > 1 && source.key.is_ranked() {
             return Err(unsupported());
         }
         let last = cuts.len() - 1;
@@ -538,7 +534,7 @@ impl Yield<'_> {
                         _ => {
                             let rank =
                                 FIRST_NUMBER + u32::try_from(k - 1).expect("a curve has fewer folds than u32 counts");
-                            DerivedKey::ranked(Token::Corner, source.key.sources.clone(), rank)
+                            source.key.part(Token::Corner, rank)
                         }
                     };
                     ids[k] = Some(self.point_at(key, flat(local.eval(cuts[k])).xy()));
@@ -550,7 +546,7 @@ impl Yield<'_> {
                 1 => source.key.clone(),
                 _ => {
                     let rank = FIRST_NUMBER + u32::try_from(n).expect("a curve has fewer arcs than u32 counts");
-                    DerivedKey::ranked(source.key.role, source.key.sources.clone(), rank)
+                    source.key.part(source.key.role, rank)
                 }
             };
             let (t0, t1) = arcs[j].knots().range();
@@ -1359,7 +1355,8 @@ impl State {
     }
 
     /// A region of a sketch as curves: the pieces of its loops, loop by loop in the direction of travel, each carried
-    /// into the world in the direction of its entity ([`RegionKeys`] keys them).
+    /// into the world in the direction of the entity of its curve and named after it ([`RegionKeys`] keys them, by
+    /// every entity a piece lies on).
     fn region_sources(&self, s: u32, r: u32) -> Vec<Source> {
         let entry = self.sketch_at(s);
         let to_world = entry.sketch.frame().to_world();
@@ -1370,12 +1367,7 @@ impl State {
                 let ends = piece
                     .ends
                     .map(|ends| ends.map(|node| (keys.node(node), to_world.apply_point(node))));
-                let in_role = |role: Token| DerivedKey {
-                    role,
-                    sources: key.sources.clone(),
-                    rank: key.rank,
-                };
-                let (center, mid) = (in_role(Token::Center), in_role(Token::Mid));
+                let (center, mid) = (key.in_role(Token::Center), key.in_role(Token::Mid));
                 Source::Curve(Box::new(CurveSource {
                     name: piece.segment.entity.clone(),
                     key,
@@ -1769,19 +1761,21 @@ fn region_pieces(region: &Region) -> impl Iterator<Item = RegionPiece<'_>> {
 
 /// The keys of what a projection yields from the edges of the regions of one sketch, the same for every region, so
 /// that the regions of one projection share the image of an edge they share and the point at a node where their edges
-/// meet:
+/// meet. An edge on a stretch several entities share is a piece of each ([`SketchSegment::pieces`]):
 ///
-/// - a piece: `Projected` from its entity, ranked by its place along the entity among the pieces of that entity that
-///   are edges of regions of the sketch, where there are several;
+/// - a piece: `Projected` from the entity of its curve, ranked by its place along the entity among the pieces of that
+///   entity that are edges of regions of the sketch, where there are several; also `Projected` from each other entity
+///   it lies on, ranked the same way among the pieces of that entity, by which an image stored under that name is
+///   found ([`DerivedKey::also`]);
 /// - a node: `Corner` from the entities whose pieces end there, sorted, ranked by its parameter along the first of
 ///   them among the nodes of the same entities, where there are several.
 ///
 /// The corners of the loops at a node are the same numbers in every region, the node of the regions, and so are the
-/// ranges of a piece in both regions beside it: nodes and pieces are told apart exactly.
+/// ranges of a piece in both regions beside it, along each entity it lies on: nodes and pieces are told apart exactly.
 ///
 /// # Cost
-/// O(p log p) for the p pieces of the edges of all regions of the sketch; a sorted list of the pieces and a map of the
-/// nodes.
+/// O(p log p) for the p pieces of entities on the edges of all regions of the sketch; a sorted list of the pieces and
+/// a map of the nodes.
 struct RegionKeys {
     /// Every piece by its entity and its start along it ([`total_order_key`]), sorted, each once.
     pieces: Vec<(Name, i64)>,
@@ -1797,16 +1791,20 @@ impl RegionKeys {
         let mut at_nodes: BTreeMap<[i64; 3], Vec<(Name, i64)>> = BTreeMap::new();
         for piece in regions.iter().flat_map(region_pieces) {
             let segment = piece.segment;
-            pieces.push((segment.entity.clone(), total_order_key(segment.t0)));
-            for (node, t) in piece
-                .ends
-                .into_iter()
-                .flat_map(|ends| ends.into_iter().zip([segment.t0, segment.t1]))
-            {
-                at_nodes
-                    .entry(node_key(node))
-                    .or_default()
-                    .push((segment.entity.clone(), total_order_key(t)));
+            for on in segment.pieces() {
+                pieces.push((on.entity.clone(), total_order_key(on.t0)));
+                // The ends of the piece along its entity in the order of the ends of the segment along its own.
+                let along = if on.reversed == segment.reversed {
+                    [on.t0, on.t1]
+                } else {
+                    [on.t1, on.t0]
+                };
+                for (node, t) in piece.ends.into_iter().flat_map(|ends| ends.into_iter().zip(along)) {
+                    at_nodes
+                        .entry(node_key(node))
+                        .or_default()
+                        .push((on.entity.clone(), total_order_key(t)));
+                }
             }
         }
         pieces.sort_unstable();
@@ -1838,21 +1836,43 @@ impl RegionKeys {
         RegionKeys { pieces, nodes }
     }
 
-    /// The key of the image of the piece `segment` of an edge of the regions.
+    /// The key of the image of the piece `segment` of an edge of the regions: by the entity of its curve, also by every
+    /// other entity it lies on.
     ///
     /// # Preconditions
     /// `segment` is a piece of an edge of the regions these keys were made of.
     fn piece(&self, segment: &SketchSegment) -> DerivedKey {
-        let first = self.pieces.partition_point(|(entity, _)| *entity < segment.entity);
-        let count = self.pieces[first..].partition_point(|(entity, _)| *entity == segment.entity);
+        let mut on = segment.pieces();
+        let own = on.next().expect("a segment is a piece of the entity of its curve");
+        let key = match self.rank(&own.entity, own.t0) {
+            NO_RANK => projected(&own.entity),
+            rank => DerivedKey::ranked(Token::Projected, vec![own.entity], rank),
+        };
+        let also = on.map(|other| DerivedAlias {
+            rank: self.rank(&other.entity, other.t0),
+            sources: vec![other.entity],
+        });
+        key.with_also(also.collect())
+    }
+
+    /// The rank of the piece of `entity` that starts at `t0` along it among the pieces of that entity on the edges of
+    /// the regions, from [`FIRST_NUMBER`] on; [`NO_RANK`] for the only one.
+    ///
+    /// # Preconditions
+    /// A piece of `entity` on an edge of the regions these keys were made of starts at `t0`.
+    ///
+    /// # Cost
+    /// O(log p) for the p pieces.
+    fn rank(&self, entity: &Name, t0: f64) -> u32 {
+        let first = self.pieces.partition_point(|(on, _)| on < entity);
+        let count = self.pieces[first..].partition_point(|(on, _)| on == entity);
         let at = self.pieces[first..first + count]
-            .binary_search_by_key(&total_order_key(segment.t0), |&(_, start)| start)
+            .binary_search_by_key(&total_order_key(t0), |&(_, start)| start)
             .expect("every piece of the regions starts at one of the starts of its entity");
         if count > 1 {
-            let rank = FIRST_NUMBER + u32::try_from(at).expect("an entity has fewer pieces than u32 counts");
-            DerivedKey::ranked(Token::Projected, vec![segment.entity.clone()], rank)
+            FIRST_NUMBER + u32::try_from(at).expect("an entity has fewer pieces than u32 counts")
         } else {
-            projected(&segment.entity)
+            NO_RANK
         }
     }
 

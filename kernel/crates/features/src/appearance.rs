@@ -333,13 +333,13 @@ impl Appearance {
         }
     }
 
-    /// The look of the feature that created the face named `name`: of the first root of the name created by a
-    /// feature with a look.
+    /// The look of the feature that created the face named `name`: of the first part of its root (by name order; the
+    /// root itself if it is not merged) created by a feature with a look.
     fn creator_look(&self, name: &Name) -> Option<&Look> {
         if self.features.is_empty() {
             return None;
         }
-        name.roots().iter().find_map(|root| match root.body() {
+        name.root().parts().iter().find_map(|part| match part.body() {
             NameBody::Created { creator, .. } => self
                 .features
                 .iter()

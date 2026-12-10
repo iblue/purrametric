@@ -22,7 +22,8 @@
 //!    −1): 1 inside, 0 outside. If the ray meets a node, touches an edge or crosses one within the linear resolution
 //!    of the point, the middle of the next edge is taken; if every middle is degenerate, the quarters of the edges,
 //!    then the eighths, and so on (`CONTAINMENT_PROBE_DEPTH`). Two components never intersect, so the cycles nest.
-//! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge. Its nesting is the number
+//! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge, which carries the piece of
+//!     every curve of the edge: a stretch several curves share is a piece of each. Its nesting is the number
 //!     of components around its own: 0 if the negative cycle of its component is a hole of none, else one more than
 //!     the nesting of the region that has it as a hole.
 //! 11. **Bounds:** every entity of every edge with the side the region lies on, seen in its direction.
@@ -61,7 +62,7 @@ use crate::area_sense;
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::Arrangement;
-use crate::loops::{SketchLoop, SketchSegment};
+use crate::loops::{EntityPiece, SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -238,39 +239,6 @@ impl Region {
              gives a degenerate ray towards it"
         )
     }
-
-    /// The entities that lie on `segment`, a segment of a loop of this region: the entity it comes from, then those
-    /// that step 4 joined into its edge because they lie on it within the linear resolution (e.g. a line drawn twice,
-    /// or the side of a rectangle on the side of another), in the order of the bounds. Every entity of an edge bounds
-    /// the regions on its sides (step 11), so the candidates are the bounds of this region; each is measured by the
-    /// largest distance of the segment from the range of its curve, the measurement of step 4.
-    /// Enumeration is lazy and borrows the names; it allocates no list of coincident sources.
-    ///
-    /// # Preconditions
-    /// `segment` is a segment of a loop of this region, and this region one of the regions of `sketch`.
-    ///
-    /// # Cost
-    /// Per other entity among the bounds whose box meets that of the segment its curve and a measurement of the
-    /// largest distance ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
-    pub fn entities_on<'a>(&'a self, segment: &'a SketchSegment, sketch: &'a Sketch) -> impl Iterator<Item = &'a Name> {
-        // The bounds are sorted by entity: an entity bounding on both sides comes twice in a row.
-        std::iter::once(&segment.entity).chain(self.bounds.chunk_by(|a, b| a.entity == b.entity).filter_map(
-            move |bounds| {
-                let entity = &bounds[0].entity;
-                if *entity == segment.entity {
-                    return None;
-                }
-                let curve = sketch.named_curve(entity).ok().flatten().unwrap_or_else(|| {
-                    panic!(
-                        "the bound {} of a region of the sketch is an entity or a stroke of it with a curve: the \
-                         regions fail for a degenerate one",
-                        entity.to_text()
-                    )
-                });
-                segment.lies_on(&curve).then_some(entity)
-            },
-        ))
-    }
 }
 
 impl SketchSegment {
@@ -440,10 +408,10 @@ pub(crate) fn areas(arrangement: &Arrangement) -> Result<Vec<Area>, SketchError>
                     entity: arrangement.curves[edge.curve].name.clone(),
                     side: side(forward),
                 });
-                for &(other, same) in &edge.others {
+                for other in &edge.others {
                     bounds.push(Bound {
-                        entity: arrangement.curves[other].name.clone(),
-                        side: side(forward == same),
+                        entity: arrangement.curves[other.curve].name.clone(),
+                        side: side(forward == other.same),
                     });
                 }
             }
@@ -620,12 +588,23 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
             .iter()
             .map(|&d| {
                 let e = &edges[d / 2];
+                let forward = d.is_multiple_of(2);
                 SketchSegment {
                     curve: curves[e.curve].curve.curve.clone(),
                     t0: e.t0,
                     t1: e.t1,
-                    reversed: !d.is_multiple_of(2),
+                    reversed: !forward,
                     entity: curves[e.curve].name.clone(),
+                    others: e
+                        .others
+                        .iter()
+                        .map(|o| EntityPiece {
+                            entity: curves[o.curve].name.clone(),
+                            t0: o.t0,
+                            t1: o.t1,
+                            reversed: forward != o.same,
+                        })
+                        .collect(),
                 }
             })
             .collect();

@@ -459,11 +459,15 @@ export class Scene {
   /**
    * Replaces the marks of the analyses; none hides them. Returns whether they changed: marks equal to those shown, or
    * none again, change nothing.
+   *
+   * # Errors
+   * Throws `ViewerBug` for an area whose mesh is inconsistent; the marks shown before stay.
    */
   setAnalysisMarks(marks: AnalysisMarks | null): boolean {
     if (sameValue(marks, this.marksGiven)) return false;
+    const geometry = marks === null ? null : assembleMarks(marks);
     this.marksGiven = marks;
-    this.markGeometry = marks === null ? null : assembleMarks(marks);
+    this.markGeometry = geometry;
     return true;
   }
 

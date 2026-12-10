@@ -45,7 +45,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | built |
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
-| 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
+| 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | built |
 | 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session, protocol and UI built; the translation of mates, component patterns and lumps not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | the standard, advanced and mechanical mates built in kernel, file, session, protocol and UI (page with the kinds the kernel answers for its pair, tree, drag), the standard ones tested end to end; the advanced and mechanical ones end to end and the mates' own icons not yet; the translation of old mates not built: it needs the elements, signs and held values of each old mate from the block `located` (prerequisite 1) (mates.md, State of the implementation) |
 | 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |

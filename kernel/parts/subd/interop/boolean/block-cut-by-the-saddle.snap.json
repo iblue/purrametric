@@ -12,11 +12,11 @@
       "edges": 79,
       "vertices": 46,
       "genus": 0,
-      "volume": 221.55877125985202,
+      "volume": 221.558771259852,
       "area": 241.04263319239504,
       "centroid": [
-        0.015644885152068733,
-        -0.000447408882347424,
+        0.015644885152069077,
+        -0.0004474088823465659,
         1.753012847704476
       ],
       "min": [
@@ -99,7 +99,7 @@
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 22,
         "IsolationParts": 2148,
-        "LeafCopies": 76,
+        "LeafCopies": 130,
         "MarchingSteps": 188,
         "NewtonSolves": 902,
         "NewtonSteps": 1152,

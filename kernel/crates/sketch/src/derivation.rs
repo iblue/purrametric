@@ -164,8 +164,28 @@ impl Derivation {
     /// The name of what the derivation yields under `key`: `created(derivation, role, sources)`, for a ranked key
     /// with a link `Twin` in the sketch whose key stores the rank, as the naming tells same-named objects apart.
     pub fn yielded_name(&self, key: &DerivedKey) -> Name {
-        let stem = Name::created(self.name.clone(), key.role, key.sources.clone());
-        if key.rank == NO_RANK {
+        self.name_of(key.role, &key.sources, key.rank)
+    }
+
+    /// The names under which what the derivation yields under `key` may exist: [`Derivation::yielded_name`] first, then
+    /// the name after every further source of `key` ([`DerivedKey::also`]) in its order. Whoever brings the objects of
+    /// the derivation up to date finds an object under the first of them that exists, so that an object yielded from a
+    /// piece several sources share keeps its name whichever of them comes first.
+    ///
+    /// # Cost
+    /// One name per alternative, built as it is asked for.
+    pub fn yielded_names<'a>(&'a self, key: &'a DerivedKey) -> impl Iterator<Item = Name> + 'a {
+        std::iter::once(self.yielded_name(key)).chain(
+            key.also
+                .iter()
+                .map(|alias| self.name_of(key.role, &alias.sources, alias.rank)),
+        )
+    }
+
+    /// `created(derivation, role, sources)`, for a rank other than [`NO_RANK`] with a link `Twin` that stores it.
+    fn name_of(&self, role: Token, sources: &[Name], rank: u32) -> Name {
+        let stem = Name::created(self.name.clone(), role, sources.to_vec());
+        if rank == NO_RANK {
             return stem;
         }
         let NameBody::Numbered {
@@ -180,8 +200,8 @@ impl Derivation {
                 LinkKind::Twin,
                 sketch.clone(),
                 Key {
-                    evidence: Evidence::Stored(vec![key.rank]),
-                    rank: key.rank,
+                    evidence: Evidence::Stored(vec![rank]),
+                    rank,
                     ambiguous: false,
                 },
                 None,
@@ -193,7 +213,13 @@ impl Derivation {
 /// What tells an object a derivation yields from the others it yields: its role and the names of its sources, e.g.
 /// `Projected` and the edge a line was projected from, `Center` and the edge of an arc; and where one source yields
 /// several objects in one role (the two points where a circle crosses a plane), their rank in the order along the
-/// source.
+/// source. Where the object comes from a piece that several sources share (a stretch two entities of a sketch share),
+/// it is named after the first of them and keeps the others with their ranks in `also`.
+///
+/// Invariant: every rank is [`NO_RANK`] or at least [`FIRST_NUMBER`]. Established by the constructors.
+///
+/// # Cost
+/// 56 bytes and the list of sources; no allocation for `also` where the object has one source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DerivedKey {
     /// The role, e.g. `Projected`, `Center` or `Mid`.
@@ -201,6 +227,21 @@ pub struct DerivedKey {
     /// The names of the sources in the model.
     pub sources: Vec<Name>,
     /// [`NO_RANK`] for the only object of its role and sources, otherwise its rank from [`FIRST_NUMBER`] on.
+    pub rank: u32,
+    /// The further sources of the same object with its rank among their objects, in their order: the object may
+    /// exist under the name after any of them ([`Derivation::yielded_names`]). Empty for an object of one source.
+    pub also: Vec<DerivedAlias>,
+}
+
+/// Further sources of an object a derivation yields, with the rank of the object among theirs
+/// ([`DerivedKey::also`]).
+///
+/// Invariant: `rank` is [`NO_RANK`] or at least [`FIRST_NUMBER`]. Established by whoever builds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DerivedAlias {
+    /// The names of the sources in the model.
+    pub sources: Vec<Name>,
+    /// [`NO_RANK`] for the only object of its role from these sources, otherwise its rank from [`FIRST_NUMBER`] on.
     pub rank: u32,
 }
 
@@ -211,6 +252,7 @@ impl DerivedKey {
             role,
             sources,
             rank: NO_RANK,
+            also: Vec::new(),
         }
     }
 
@@ -220,7 +262,50 @@ impl DerivedKey {
     /// `rank` is at least [`FIRST_NUMBER`].
     pub fn ranked(role: Token, sources: Vec<Name>, rank: u32) -> DerivedKey {
         assert!(rank >= FIRST_NUMBER, "a rank counts from the first number, got {rank}");
-        DerivedKey { role, sources, rank }
+        DerivedKey {
+            role,
+            sources,
+            rank,
+            also: Vec::new(),
+        }
+    }
+
+    /// This key with the further sources `also` of the same object ([`DerivedKey::also`]).
+    ///
+    /// # Preconditions
+    /// Every rank of `also` is [`NO_RANK`] or at least [`FIRST_NUMBER`].
+    pub fn with_also(self, also: Vec<DerivedAlias>) -> DerivedKey {
+        assert!(
+            also.iter().all(|a| a.rank == NO_RANK || a.rank >= FIRST_NUMBER),
+            "a rank counts from the first number"
+        );
+        DerivedKey { also, ..self }
+    }
+
+    /// The key of the object in the role `role` from the same sources with the same ranks: e.g. the centre of the arc
+    /// keyed by this key.
+    pub fn in_role(&self, role: Token) -> DerivedKey {
+        DerivedKey { role, ..self.clone() }
+    }
+
+    /// Whether the object has a rank among the objects of its role under any of its names: from its sources or from
+    /// further ones.
+    pub fn is_ranked(&self) -> bool {
+        self.rank != NO_RANK || self.also.iter().any(|alias| alias.rank != NO_RANK)
+    }
+
+    /// The key of the part of rank `rank` in the role `role` of the object this key names, under each of its names:
+    /// the same sources and further sources, each with the rank `rank` in place of its own; e.g. one of the arcs the
+    /// image of a curve splits into.
+    ///
+    /// # Preconditions
+    /// `rank` is at least [`FIRST_NUMBER`].
+    pub fn part(&self, role: Token, rank: u32) -> DerivedKey {
+        let also = self.also.iter().map(|alias| DerivedAlias {
+            sources: alias.sources.clone(),
+            rank,
+        });
+        DerivedKey::ranked(role, self.sources.clone(), rank).with_also(also.collect())
     }
 }
 
@@ -245,8 +330,9 @@ pub struct DerivedEntity {
 /// Everything a derivation yields in the plane or the space of the sketch, computed by whoever resolves its sources.
 ///
 /// Invariants (preconditions of the methods that take it): the keys of the points are unique, and those of the
-/// entities; every index of an entity is below the number of points; positions and radii are finite; in a planar
-/// yield every point lies in z = 0 ([`Derived::point`] puts it there).
+/// entities, and no name of the key of a point is a name of the key of another point ([`Derivation::yielded_names`]),
+/// and likewise for the entities; every index of an entity is below the number of points; positions and radii are
+/// finite; in a planar yield every point lies in z = 0 ([`Derived::point`] puts it there).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Derived {
     /// The space of the sketch it is yielded for: planar by default.
@@ -502,27 +588,37 @@ impl Sketch {
         let derivation = self.derivation(id).clone();
         let mut points: Vec<SketchPointId> = Vec::with_capacity(derived.points.len());
         for p in &derived.points {
-            let name = derivation.yielded_name(&p.key);
-            let point = match self.object(&name) {
-                Ok(SketchObject::Point(existing)) => {
+            let existing = derivation
+                .yielded_names(&p.key)
+                .find_map(|name| match self.object(&name) {
+                    Ok(SketchObject::Point(existing)) => Some(existing),
+                    _ => None,
+                });
+            let point = match existing {
+                Some(existing) => {
                     self.set_position(existing, p.position);
                     existing
                 }
-                _ => {
+                None => {
                     changed = true;
-                    self.insert_derived_point(name, p.position, id)
+                    self.insert_derived_point(derivation.yielded_name(&p.key), p.position, id)
                 }
             };
             points.push(point);
         }
         let mut entities: Vec<EntityId> = Vec::with_capacity(derived.entities.len());
         for e in &derived.entities {
-            let name = derivation.yielded_name(&e.key);
             let geometry = e.geometry.map(|&i| points[i]);
-            let entity = match self.object(&name) {
-                Ok(SketchObject::Entity(existing)) => {
+            let existing = derivation
+                .yielded_names(&e.key)
+                .find_map(|name| match self.object(&name) {
+                    Ok(SketchObject::Entity(existing)) => Some(existing),
+                    _ => None,
+                });
+            let entity = match existing {
+                Some(existing) => {
                     if geometry.is_degenerate() {
-                        return Err(SketchError::Degenerate(name));
+                        return Err(SketchError::Degenerate(self.entity(existing).name.clone()));
                     }
                     self.set_geometry(existing, geometry);
                     for c in self.constraints_on_entity(existing) {
@@ -530,8 +626,9 @@ impl Sketch {
                     }
                     existing
                 }
-                _ => {
+                None => {
                     changed = true;
+                    let name = derivation.yielded_name(&e.key);
                     let entity = self.insert_checked_entity(name, geometry, derivation.construction)?;
                     self.set_entity_derivation(entity, id);
                     entity
@@ -894,6 +991,127 @@ mod tests {
         assert!(changed.object(&c[0][3]).is_err());
         assert_eq!(changed.points().count(), 3);
         assert_eq!(changed.entity_id(&c[0][1]), Ok(line));
+    }
+
+    #[test]
+    fn a_key_names_its_object_after_its_first_source_and_then_after_each_further_one() {
+        let (s, _) = build(&[convert(diagonal())]);
+        let (_, derivation) = s.derivations().next().expect("a derivation");
+        let key = DerivedKey::ranked(Token::Projected, vec![model(3)], 2).with_also(vec![
+            DerivedAlias {
+                sources: vec![model(4)],
+                rank: NO_RANK,
+            },
+            DerivedAlias {
+                sources: vec![model(5)],
+                rank: 3,
+            },
+        ]);
+        let names: Vec<Name> = derivation.yielded_names(&key).collect();
+        let plain = |sources: Vec<Name>, rank: u32| match rank {
+            NO_RANK => derivation.yielded_name(&DerivedKey::new(Token::Projected, sources)),
+            _ => derivation.yielded_name(&DerivedKey::ranked(Token::Projected, sources, rank)),
+        };
+        assert_eq!(
+            names,
+            vec![
+                plain(vec![model(3)], 2),
+                plain(vec![model(4)], NO_RANK),
+                plain(vec![model(5)], 3)
+            ]
+        );
+        assert_eq!(
+            names[0],
+            derivation.yielded_name(&key),
+            "the first is the name of the key"
+        );
+        // A key in another role keeps the sources, the rank and the further sources.
+        let center = key.in_role(Token::Center);
+        assert_eq!(
+            (center.role, &center.sources, center.rank),
+            (Token::Center, &key.sources, 2)
+        );
+        assert_eq!(center.also, key.also);
+        assert!(DerivedKey::new(Token::Projected, vec![model(3)]).also.is_empty());
+        // The bytes the cost of the key names (64-bit targets), a tripwire for that cost.
+        assert_eq!(size_of::<DerivedKey>(), 56);
+    }
+
+    #[test]
+    fn a_part_of_an_object_is_ranked_under_each_of_its_names() {
+        let alias = |n: u32, rank: u32| DerivedAlias {
+            sources: vec![model(n)],
+            rank,
+        };
+        let plain = DerivedKey::new(Token::Projected, vec![model(3)]);
+        assert!(!plain.is_ranked());
+        assert!(DerivedKey::ranked(Token::Projected, vec![model(3)], 2).is_ranked());
+        let also = plain.clone().with_also(vec![alias(4, NO_RANK)]);
+        assert!(!also.is_ranked(), "no name of it is ranked");
+        assert!(
+            plain
+                .clone()
+                .with_also(vec![alias(4, NO_RANK), alias(5, 3)])
+                .is_ranked()
+        );
+        // The general case: a part of a key of one source is the ranked key in the role.
+        assert_eq!(
+            plain.part(Token::Corner, 2),
+            DerivedKey::ranked(Token::Corner, vec![model(3)], 2)
+        );
+        // A further source of the object names its part with the same rank.
+        let part = also.part(Token::Projected, 2);
+        assert_eq!(
+            part,
+            DerivedKey::ranked(Token::Projected, vec![model(3)], 2).with_also(vec![alias(4, 2)])
+        );
+    }
+
+    #[test]
+    fn an_object_yielded_under_a_further_source_keeps_its_name_and_what_uses_it() {
+        // The line converted from edge 3 carries a dimension. When the same line comes as the image of edge 9, which
+        // edge 3 now only shares, it is found under its old name and keeps it with the dimension; a key without the
+        // further source would lose it.
+        let mut edits = vec![convert(diagonal())];
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(3.0, 2.0, 0.0),
+        });
+        edits.push(SketchEdit::AddConstraint {
+            constraint: Constraint::Value(V::PointLineDistance {
+                point: created(1, 0),
+                line: created(0, 1),
+                value: 4.0,
+            }),
+        });
+        let (s, c) = build(&edits);
+        let line = s.entity_id(&c[0][1]).expect("the line");
+        let mut shared = diagonal();
+        shared.entities[0].key = projected(9).with_also(vec![DerivedAlias {
+            sources: vec![model(3)],
+            rank: NO_RANK,
+        }]);
+        let kept = s
+            .with_derived(&[shared.clone()])
+            .expect("the line is found under edge 3");
+        assert_eq!(kept.entity_id(&c[0][1]), Ok(line));
+        assert_eq!(kept.entities().count(), 1);
+        let mut lone = shared;
+        lone.entities[0].key = projected(9);
+        assert_eq!(
+            s.with_derived(&[lone]).err(),
+            Some(SketchError::Lost(vec![c[0][1].clone()]))
+        );
+        // A new derivation names the object after its first source.
+        let mut first = diagonal();
+        first.entities[0].key = projected(9).with_also(vec![DerivedAlias {
+            sources: vec![model(3)],
+            rank: NO_RANK,
+        }]);
+        let (_, created_names) = build(&[convert(first)]);
+        assert_eq!(
+            created_names[0][crate::FIRST_YIELDED].to_text(),
+            "Sketch 1 / Convert 1 · Projected(Import 9)"
+        );
     }
 
     #[test]

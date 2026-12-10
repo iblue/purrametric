@@ -6,17 +6,19 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_cache::Cache;
+use pm_errors::{Bug, BugKind};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
-use pm_naming::{EntityKind, Locator, Name};
+use pm_naming::{EntityKind, Locator, Name, Relation};
 use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, compare_exact, equal_exact};
 use pm_sketch::{
     CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
 };
 use pm_topology::{BodyId, World};
+use pm_trace::Module;
 
 use crate::curves::CurveEntry;
 use crate::error::{FeatureError, FeatureWarning};
-use crate::index::NameIndex;
+use crate::index::{IndexEntry, NameIndex};
 use crate::reference::Located;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
 use crate::surface_regions::SurfaceRegions;
@@ -544,11 +546,14 @@ pub struct State {
     propagating: Vec<Name>,
     /// What the feature that made this state said about it; nothing of the features before it.
     warnings: Vec<FeatureWarning>,
+    /// Whether every lookup of the index is checked against relating to every object ([`State::set_index_check`]).
+    checks_index: bool,
 }
 
 impl State {
     /// The empty state before the first feature, on a new family of IDs. Fills a gap: a part needs the input of its
-    /// first feature.
+    /// first feature. The check of the index ([`State::set_index_check`]) is on in the tests of this crate and in the
+    /// comparison run of the special cases (the feature `verify-special-cases`), off otherwise.
     pub fn empty() -> State {
         State {
             world: World::new(),
@@ -561,6 +566,7 @@ impl State {
             threads: Vec::new(),
             propagating: Vec::new(),
             warnings: Vec::new(),
+            checks_index: cfg!(any(test, feature = "verify-special-cases")),
         }
     }
 
@@ -867,28 +873,33 @@ impl State {
         self.threads.push(Arc::new(entry));
     }
 
-    /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
-    /// bodies by walking the few bodies, sketches, planes, points and curves by walking them, entities, points,
-    /// regions and pieces by walking the sketches whose names occur in `name`. Sorted by [`Located`], without
-    /// duplicates. The candidates of a piece are the pieces and the entities that are their own only piece: those cut
-    /// into pieces where they have cuts ([`Sketch::is_cut_into_pieces`]) that have none; a sketch whose pieces cannot
-    /// be formed offers none of either ([`State::piece_failure`] tells why). The candidates of a piece of an edge are,
-    /// per edge that shares a root with `name`, its pieces ([`State::edge_pieces`]), or the edge itself where no sketch
-    /// cuts it, its own only piece.
+    /// Every object of the kind `kind` whose name the query of `name` admits ([`Name::query`]), which holds every
+    /// object `name` relates to (not `Disjoint`): faces, edges and vertices through the index, bodies by walking the
+    /// few bodies, sketches, planes, points and curves by walking them, entities, points, regions and pieces by walking
+    /// the sketches whose names occur in `name`. Sorted by [`Located`], without duplicates. The candidates of a piece are
+    /// the pieces and the entities that are their own only piece: those cut into pieces where they have cuts
+    /// ([`Sketch::is_cut_into_pieces`]) that have none; a sketch whose pieces cannot be formed offers none of either
+    /// ([`State::piece_failure`] tells why). The candidates of a piece of an edge are, per edge the index offers for
+    /// `name`, its pieces ([`State::edge_pieces`]), or the edge itself where no sketch cuts it, its own only piece.
+    ///
+    /// With the check of the index on ([`State::set_index_check`]), what the index offers is checked against relating
+    /// `name` to every face, edge or vertex of the living bodies; an object it left out that `name` relates to raises
+    /// [`BugKind::Inconsistent`].
     ///
     /// # Cost
-    /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
-    /// for planes; O(points) for points; O(curves) for curves; O(objects of the named sketches) for the objects of
-    /// sketches; for pieces also the forming of the pieces of the named sketches on first use
-    /// ([`SketchEntry::pieces`]); for pieces of edges the lookup of the edges and their pieces.
+    /// One lookup per key of the query for faces, edges and vertices ([`NameIndex::offered`]); O(bodies) for bodies;
+    /// O(sketches) for sketches; O(planes) for planes; O(points) for points; O(curves) for curves; O(objects of the
+    /// named sketches) for the objects of sketches; for pieces also the forming of the pieces of the named sketches on
+    /// first use ([`SketchEntry::pieces`]); for pieces of edges the lookup of the edges and their pieces. The check
+    /// relates `name` to every object of the kind in the living bodies.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
-        let roots = name.roots();
-        let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
+        let query = name.query();
+        let shares = |other: &Name| query.admits_name(other);
         match kind {
-            EntityKind::Face | EntityKind::Edge | EntityKind::Vertex => self.index.candidates(name, kind),
+            EntityKind::Face | EntityKind::Edge | EntityKind::Vertex => self.indexed(name, kind),
             EntityKind::EdgePiece => {
                 let mut found = Vec::new();
-                for edge in self.index.candidates(name, EntityKind::Edge) {
+                for edge in self.indexed(name, EntityKind::Edge) {
                     let Located::Edge(e) = edge else {
                         unreachable!("the index lists edges under the kind of an edge")
                     };
@@ -1038,20 +1049,84 @@ impl State {
         }
     }
 
+    /// The faces, edges or vertices (`kind`) the index offers for `name`, checked against relating `name` to every
+    /// object of that kind of the living bodies if the check of the index is on.
+    fn indexed(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
+        let found = self.index.candidates(name, kind);
+        if self.checks_index {
+            self.check_offered(name, kind, &found);
+        }
+        found
+    }
+
+    /// Raises [`BugKind::Inconsistent`] for an object of the kind `kind` of the living bodies that `name` relates to
+    /// (not `Disjoint`) and that is not in `offered`, the answer of the index.
+    ///
+    /// # Preconditions
+    /// `kind` is a face, an edge or a vertex; `offered` is sorted.
+    ///
+    /// # Cost
+    /// A relation of `name` per object of the kind in the living bodies.
+    fn check_offered(&self, name: &Name, kind: EntityKind, offered: &[Located]) {
+        let world = &self.world;
+        for &b in &self.bodies {
+            let body = world.body(b);
+            let objects: Vec<(Located, Option<&Name>)> = match kind {
+                EntityKind::Face => body.faces().map(|f| (Located::Face(f.id()), Some(f.name()))).collect(),
+                EntityKind::Edge => body.edges().map(|e| (Located::Edge(e.id()), e.name())).collect(),
+                EntityKind::Vertex => body.vertices().map(|v| (Located::Vertex(v.id()), v.name())).collect(),
+                other => panic!("the index holds faces, edges and vertices, not {other:?}"),
+            };
+            for (object, object_name) in objects {
+                let Some(object_name) = object_name else {
+                    continue;
+                };
+                if offered.binary_search(&object).is_ok() {
+                    continue;
+                }
+                let related = name.relate(object_name, self).relation;
+                if related != Relation::Disjoint {
+                    let detail = format!(
+                        "the index of names does not offer {} for the reference {}, which relates to it as {related:?}",
+                        object_name.to_text(),
+                        name.to_text()
+                    );
+                    Bug::raise(
+                        BugKind::Inconsistent,
+                        Module::Features,
+                        vec![name.clone(), object_name.clone()],
+                        detail,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Turns the check of the index on or off for this state and the states made from it: every lookup of a face,
+    /// an edge or a vertex compares what the index offers, the special case, with relating the name to every object of
+    /// that kind, the general case ([`State::candidates`]). For tests: it costs a relation per object and lookup.
+    pub fn set_index_check(&mut self, on: bool) {
+        self.checks_index = on;
+    }
+
+    /// True if the check of the index is on ([`State::set_index_check`]).
+    pub fn checks_index(&self) -> bool {
+        self.checks_index
+    }
+
     /// The living object with exactly the name `name`, if there is one.
     ///
     /// # Cost
-    /// One lookup in the index, else O(bodies), else O(planes + points + curves), else for a name of the form of a
-    /// piece of an edge the pieces of its edge ([`State::edge_pieces`]), else O(sketches) plus a lookup in the named
-    /// sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the pieces of the named
-    /// sketches on first use and O(pieces).
+    /// One lookup in the index ([`NameIndex::offered`]), else O(bodies), else O(planes + points + curves), else for a
+    /// name of the form of a piece of an edge the pieces of its edge ([`State::edge_pieces`]), else O(sketches) plus a
+    /// lookup in the named sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the
+    /// pieces of the named sketches on first use and O(pieces).
     pub fn locate(&self, name: &Name) -> Option<Located> {
-        let root = name.root();
         let in_index = self
             .index
-            .under(&root)
-            .iter()
-            .map(|e| e.located())
+            .offered(name)
+            .into_iter()
+            .map(IndexEntry::located)
             .find(|&l| self.name_of(l) == *name);
         if in_index.is_some() {
             return in_index;

@@ -37,6 +37,7 @@ use crate::features::{
     marker_views, names_in_edit, parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{open_part, write_part};
+use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
@@ -45,6 +46,7 @@ use crate::sketch::{
 };
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
+use pm_operations::InterferenceCache;
 
 mod assembly;
 mod subd;
@@ -240,6 +242,8 @@ struct SessionState {
     /// The fonts the UI gave the session: the outline of a text is set from them when a request adds or changes it and
     /// when a part file is read.
     fonts: Arc<FontSet>,
+    /// The results of the last check of interference, which the next one reuses for the pairs of unchanged worlds.
+    interference: Arc<InterferenceCache>,
 }
 
 /// The session of one UI: it holds the part, the UI shows what the session reports.
@@ -273,6 +277,7 @@ impl Session {
                 base: ViewCache::new(ViewKind::Base),
                 previewed: None,
                 fonts: Arc::default(),
+                interference: Arc::default(),
             },
             config,
         }
@@ -624,6 +629,20 @@ impl SessionState {
                 let state = step.part.current();
                 let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
                 Ok(ReplyBody::MassProperties { properties })
+            }
+            RequestBody::Interference { bodies, contacts } => {
+                let step = self.step();
+                let state = step.part.current();
+                let cache = Arc::make_mut(&mut self.interference);
+                let interference = body_interference_view(state, bodies, *contacts, cache, &mut self.names)?;
+                Ok(ReplyBody::Interference { interference })
+            }
+            RequestBody::InterferenceRegion { a, b, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let step = self.step();
+                let state = step.part.current();
+                let region = body_region_view(state, (*a, *b), quality, &mut self.names, writer)?;
+                Ok(ReplyBody::InterferenceRegion { region })
             }
             RequestBody::Measure { view, objects } => {
                 let (state, _) = self.shown(*view)?;

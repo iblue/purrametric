@@ -8,10 +8,16 @@ use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
 use crate::order::{Departure, departure};
 
-/// A piece of an entity in a loop.
+/// A piece of an entity in a loop, and of every other entity lying on it: a stretch that several entities share is a
+/// piece of each of them.
 ///
 /// Invariant: t0 < t1, and the range lies in the range of the entity's curve (for a circle up to a multiple of the
-/// period). Established by `regions` and `profiles`.
+/// period); `others` holds the pieces of the other entities lying on the segment ([`EntityPiece`]). Established by
+/// `regions` and `profiles`.
+///
+/// # Cost
+/// The curve and 56 bytes, without an allocation where the segment lies on one entity; where it lies on several, one
+/// allocation of 32 bytes per piece of another entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchSegment {
     /// The curve of the entity in the coordinates of the sketch (z = 0).
@@ -22,8 +28,34 @@ pub struct SketchSegment {
     pub t1: f64,
     /// The loop runs through the curve from t1 to t0.
     pub reversed: bool,
-    /// The name of the entity the piece comes from; it becomes the name of the edge.
+    /// The name of the entity whose curve the segment is, the first of those it lies on: in a loop of regions the one
+    /// of the smallest name. What is made of the segment as a new place is named after it (a point on it, a derived
+    /// curve of it); what is made of the segment as a whole is named after all of them ([`SketchSegment::name`]).
     pub entity: Name,
+    /// The pieces of the other entities lying on the segment, empty for a segment of one entity.
+    pub others: Vec<EntityPiece>,
+}
+
+/// The piece of an entity that lies on a segment besides the entity of the segment's curve
+/// ([`SketchSegment::others`]): the segment is a piece of that entity too, over this range of its curve.
+///
+/// Invariant: t0 < t1 within the range of the entity's curve (on a closed curve up to a multiple of the period), and
+/// every point of the piece lies on the segment within the linear resolution. In a loop of regions, one edge of the
+/// arrangement, the piece covers the whole segment; in a loop of a profile, where consecutive segments of one entity
+/// are joined, it may cover a part of it. Established by `regions` and `profiles`.
+///
+/// # Cost
+/// 32 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityPiece {
+    /// The name of the entity.
+    pub entity: Name,
+    /// Start of the range on the entity's curve.
+    pub t0: f64,
+    /// End of the range on the entity's curve.
+    pub t1: f64,
+    /// The loop runs through the entity's curve from t1 to t0.
+    pub reversed: bool,
 }
 
 /// A closed loop: segments in the direction of travel, the area to their left.
@@ -39,6 +71,69 @@ pub struct SketchLoop {
 }
 
 impl SketchSegment {
+    /// A segment of the curve of one entity.
+    pub fn of(entity: Name, curve: Curve, t0: f64, t1: f64, reversed: bool) -> SketchSegment {
+        SketchSegment {
+            curve,
+            t0,
+            t1,
+            reversed,
+            entity,
+            others: Vec::new(),
+        }
+    }
+
+    /// The names of the entities the segment lies on: that of its curve first, then the others in the order of
+    /// [`SketchSegment::others`] (an entity with several pieces on a joined segment once per piece).
+    ///
+    /// # Cost
+    /// O(1) per name; no allocation.
+    pub fn entities(&self) -> impl Iterator<Item = &Name> {
+        std::iter::once(&self.entity).chain(self.others.iter().map(|o| &o.entity))
+    }
+
+    /// The pieces of the entities the segment lies on, each with its range along the curve of its entity: that of the
+    /// segment's own curve first, then [`SketchSegment::others`]. Whoever looks for the pieces of an entity, e.g. to
+    /// place a point by a parameter along it, takes them from here, whichever entity is the segment's first.
+    ///
+    /// # Cost
+    /// O(1) per piece, a copy of its name (a counted reference).
+    pub fn pieces(&self) -> impl Iterator<Item = EntityPiece> + '_ {
+        let own = EntityPiece {
+            entity: self.entity.clone(),
+            t0: self.t0,
+            t1: self.t1,
+            reversed: self.reversed,
+        };
+        std::iter::once(own).chain(self.others.iter().cloned())
+    }
+
+    /// The name of what is made of the segment as a whole, e.g. the edge of a sheet: the name of its entity, or, where
+    /// it lies on several, their merged name ([`Name::merged_or_single`]), so that what is named after the edge is
+    /// named after each of them.
+    ///
+    /// # Cost
+    /// Nothing for a segment of one entity; otherwise one name and the sorting of the entities.
+    pub fn name(&self) -> Name {
+        if self.others.is_empty() {
+            return self.entity.clone();
+        }
+        Name::merged_or_single(self.entities().cloned().collect())
+    }
+
+    /// The same segment travelled the other way: its own piece and every piece of another entity on it reversed, their
+    /// curves and ranges kept.
+    ///
+    /// # Cost
+    /// O(1) per piece; no allocation.
+    pub fn backwards(mut self) -> SketchSegment {
+        self.reversed = !self.reversed;
+        for other in &mut self.others {
+            other.reversed = !other.reversed;
+        }
+        self
+    }
+
     /// The parameter at the start of the segment in the direction of travel.
     pub fn start_parameter(&self) -> f64 {
         if self.reversed { self.t1 } else { self.t0 }
@@ -171,19 +266,40 @@ mod tests {
     use crate::test_support::sketch_name;
 
     fn segment(curve: Curve, t0: f64, t1: f64, reversed: bool) -> SketchSegment {
-        SketchSegment {
-            curve,
-            t0,
-            t1,
-            reversed,
-            entity: sketch_name(),
-        }
+        SketchSegment::of(sketch_name(), curve, t0, t1, reversed)
     }
 
     fn line(a: Vec3, b: Vec3) -> SketchSegment {
         let d = b - a;
         let length = d.length();
         segment(Curve::Line(Line::new(a, d * (1.0 / length))), 0.0, length, false)
+    }
+
+    #[test]
+    fn a_segment_backwards_reverses_every_piece_on_it_and_keeps_their_ranges() {
+        let a = Vec3::new(0.0, 0.0, 0.0);
+        let b = Vec3::new(2.0, 0.0, 0.0);
+        // One entity: only its own direction turns, twice back to the start.
+        let lone = line(a, b);
+        let back = lone.clone().backwards();
+        assert!(back.reversed);
+        assert_eq!(
+            (back.start_parameter(), back.end_parameter()),
+            (lone.end_parameter(), lone.start_parameter())
+        );
+        assert_eq!(back.clone().backwards(), lone);
+        // Two entities, the other one running against the curve: both turn, the ranges stay.
+        let mut shared = line(a, b);
+        shared.others.push(EntityPiece {
+            entity: Name::numbered(None, pm_naming::Token::Line, 2),
+            t0: 1.0,
+            t1: 3.0,
+            reversed: true,
+        });
+        let back = shared.clone().backwards();
+        let pieces: Vec<(f64, f64, bool)> = back.pieces().map(|p| (p.t0, p.t1, p.reversed)).collect();
+        assert_eq!(pieces, vec![(0.0, 2.0, true), (1.0, 3.0, false)]);
+        assert_eq!(back.backwards(), shared);
     }
 
     #[test]

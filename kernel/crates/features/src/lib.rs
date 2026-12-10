@@ -113,7 +113,7 @@ pub use fillet::{
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
-pub use index::{IndexEntry, NameIndex};
+pub use index::{IndexChange, IndexEntry, NameIndex};
 pub use knit::{KnitFeature, KnitResult};
 pub use loft_feature::{
     LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints, OutlinePoint, ProfilePoint,

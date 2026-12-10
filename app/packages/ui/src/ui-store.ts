@@ -253,6 +253,11 @@ export interface UiState {
   readonly debugColumn: DebugColumn;
   /** The tool the left column shows on the Evaluate tab, or none: one at a time. */
   readonly evaluateTool: EvaluateTool | null;
+  /**
+   * The faces the open tool of the Evaluate tab looks at, which show as they are while the rest of the model fades
+   * (the two bodies of the pair Interference Detection shows); none while it looks at the whole model.
+   */
+  readonly evaluateFocus: readonly NameId[] | null;
   /** The density the mass properties are computed with, in g/mm³, as the user set it. */
   readonly massDensity: number;
   /** The settings of the Evaluate tools, kept across reloads (see `keepEvaluateSettings`). */
@@ -323,6 +328,7 @@ export interface UiState {
 export type EvaluateTool =
   | 'measure'
   | 'massProperties'
+  | 'interference'
   | 'section'
   | 'zebra'
   | 'draftAnalysis'
@@ -336,6 +342,7 @@ export type EvaluateTool =
 export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'measure',
   'massProperties',
+  'interference',
   'section',
   'zebra',
   'draftAnalysis',
@@ -608,6 +615,7 @@ export function createUiStore(
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',
     evaluateTool: recalled?.evaluateTool ?? null,
+    evaluateFocus: null,
     massDensity: DEFAULT_DENSITY,
     evaluateSettings,
     stlSettings,
