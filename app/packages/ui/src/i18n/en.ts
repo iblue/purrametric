@@ -2139,7 +2139,6 @@ export const en = {
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} cannot yet be taken out and built again on the changed faces, so they are not changed.',
-  'error.Operation.Offset.BlendLost': 'The faces {o0} stands on no longer meet once they are changed.',
   'error.Operation.Offset.Blend': '{objects} cannot be built again on the changed faces: they no longer fit there.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',

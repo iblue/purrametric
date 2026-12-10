@@ -69,7 +69,7 @@ pub(crate) fn local_failure(world: &World, error: LocalOperationError, faces: &[
         LocalOperationError::Rebuild(error) => error,
     };
     let objects = match &rebuild {
-        RebuildError::InTheWay(face) | RebuildError::Lost(face) => world.face_name(*face).into_iter().collect(),
+        RebuildError::InTheWay(face) => world.face_name(*face).into_iter().collect(),
         RebuildError::Fails(blends, _) => blends.iter().filter_map(|&face| world.face_name(face)).collect(),
     };
     FeatureError::Operation(OperationFailure {

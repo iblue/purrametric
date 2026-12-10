@@ -164,7 +164,7 @@ fn keep(cell: SkinCell<'_>) -> Name {
 
 /// Rounds every edge of `bodies` between the faces of each pair of `pairs` with the radius `radius`, in one blend per
 /// solid, as a fillet feature names its faces. Whether any edge was rounded.
-fn rounded(
+pub(crate) fn rounded(
     world: &mut World,
     layout: Layout,
     bodies: &[BodyId],
@@ -329,10 +329,25 @@ impl Outcome {
 
 /// The general case of `case`: the solid built with the face moved, rounded alike.
 fn general(case: &Case) -> Result<Vec<Measure>, String> {
+    // A pair of faces is rounded where the solid before the move has an edge between them: a round is the round of
+    // an edge that was there, and an edge the move brings about has none.
+    let rounds: Vec<[Part; 2]> = {
+        let mut before = World::new();
+        let bodies = case.layout.united(&mut before)?;
+        case.rounds
+            .iter()
+            .copied()
+            .filter(|&pair| {
+                bodies
+                    .iter()
+                    .any(|&body| !case.layout.edges_between(&before, body, pair).is_empty())
+            })
+            .collect()
+    };
     let layout = case.layout.moved(case.part, case.distance);
     let mut world = World::new();
     let bodies = layout.united(&mut world)?;
-    rounded(&mut world, layout, &bodies, &case.rounds, case.radius)?;
+    rounded(&mut world, layout, &bodies, &rounds, case.radius)?;
     measures(&mut world, &bodies)
 }
 
@@ -558,7 +573,7 @@ const DETAIL_SHOWN: usize = 600;
 const THREADS: usize = 6;
 
 /// The radius of the rounds of [`explore`] where the environment names none.
-const ROUND_RADIUS: f64 = 3.0;
+pub(crate) const ROUND_RADIUS: f64 = 3.0;
 
 /// Explores the sweep and prints one line per case: not a test of its own. The environment chooses the cases:
 /// `SWEEP_LAYOUT`, `SWEEP_TURN`, `SWEEP_ROUNDS` and `SWEEP_PART` a name each (all where unset), `SWEEP_RADIUS` the

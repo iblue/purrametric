@@ -792,7 +792,6 @@ impl Coded for OperationFailure {
             OperationError::Rebuild(error) => {
                 data.segment("Offset").segment(match error {
                     RebuildError::InTheWay(_) => "BlendInTheWay",
-                    RebuildError::Lost(_) => "BlendLost",
                     RebuildError::Fails(..) => "Blend",
                 });
             }

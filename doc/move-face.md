@@ -33,7 +33,9 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | rounds that stand on each other in a ring | `Operation.Offset.BlendInTheWay` with a round of the ring | Layers |
 | a round that runs over several pairs of supports, also with several Faces on one pair or over two Edges between the same pair (the round of 10 over the mitres of the rounds of 6 at the foot of a column and the rim between them, report 2026-12-10-180655) | taken out as one chain of bands read in one direction, the Faces on one pair one band; built again on the one path of its Edges in the result, every Face under its name | Chains ([local-face-operations.md](local-face-operations.md#rounds-and-chamfers), stage 6, not yet signed off) |
 | a round whose supports share another Edge that the path of its chain does not tell apart, or an end of rounds with fewer than three supports and no Edge that arrives | `Operation.Offset.BlendInTheWay` with the blend | the table of the rule |
-| the supports of a round no longer meet once moved | `Operation.Offset.BlendLost` with the round | |
+| the supports of a round no longer meet once moved (the Edge it rounded is gone) | the round is gone with its Edge | The Edge of a blend in the result |
+| the Edge a round stood on opens, closes, splits or comes to lie in two solids | the round is built on every Edge between its supports | The Edge of a blend in the result |
+| a round no support of which moves (it only ends at a moved Face, or lies away from it) | it stays a Face, and one that ends at the moved Face grows or is cut with it; where the solid with it has no image, such rounds are taken out and built again like a round on a moved Face, first those at the moved Faces, then all | The blends left in the solid |
 | the round does not fit its new Edge | `Operation.Offset.Blend` with the round | |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
 | a moved Face runs into a boss or a hole beside it | the regularization: decomposition, then the Boolean | [local-face-operations.md](local-face-operations.md#regularization) |
@@ -100,7 +102,7 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 | `Parameter.NothingLeft` (new) | the Body | the operation returns no solid |
 | `Parameter.OnlyBlends` (new) | the chosen Faces of the Body | every chosen Face of a Body is a blend |
 | `Operation.Offset.*` | the objects of the skin | the local operation fails ([local-face-operations.md](local-face-operations.md#contracts)) |
-| `Operation.Offset.BlendInTheWay`, `BlendLost`, `Blend` (new) | the blend | a blend is not taken out, its supports part, or it does not fit its new Edge |
+| `Operation.Offset.BlendInTheWay`, `Blend` (new) | the blend | a blend is not taken out, or it does not fit its new Edge |
 | `Operation.Boolean.*` | – | the Boolean of a decomposition fails |
 
 ## Costs
@@ -129,7 +131,6 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 | `error.Parameter.NothingLeft` | Nothing of {o0} is left. |
 | `error.Parameter.OnlyBlends` (shared with Draft) | {objects} are rounds or chamfers, which follow the faces they stand on and are not moved or drafted themselves. Choose the faces beside them, or change the size in the fillet or chamfer. |
 | `error.Operation.Offset.BlendInTheWay` (shared) | {o0} cannot yet be taken out and built again on the changed faces, so they are not changed. |
-| `error.Operation.Offset.BlendLost` (shared) | The faces {o0} stands on no longer meet once they are changed. |
 | `error.Operation.Offset.Blend` (shared) | {objects} cannot be built again on the changed faces: they no longer fit there. |
 
 `token.MoveFace` exists.

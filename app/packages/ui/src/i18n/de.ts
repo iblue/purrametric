@@ -2249,7 +2249,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
   'error.Operation.Offset.BlendInTheWay':
     '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
-  'error.Operation.Offset.BlendLost': 'Die Flächen, auf denen {o0} steht, treffen sich nach der Änderung nicht mehr.',
   'error.Operation.Offset.Blend':
     '{objects} lassen sich auf den geänderten Flächen nicht neu aufbauen: Sie passen dort nicht mehr.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
