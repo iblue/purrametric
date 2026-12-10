@@ -42,10 +42,10 @@ use pm_features::{
     ModifiedInstance, Motion, MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
-    RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch,
-    SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
+    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -852,6 +852,20 @@ enum FeatureFile {
         scope: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadFile>,
+    },
+    Rib {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        profile: Vec<ReferenceFile>,
+        wall: ThinFile,
+        /// To the back of the chains; not written where the ribs grow to their front.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+        scope: Vec<ReferenceFile>,
     },
 }
 
@@ -2149,13 +2163,18 @@ impl ThinFile {
     /// The file form of the wall of a feature: none for a solid or a surface.
     fn of(result: &ProfileResult) -> Option<ThinFile> {
         match result {
-            ProfileResult::Thin { wall, .. } => Some(match *wall {
-                ThinWall::Front(t) => ThinFile::Front(t),
-                ThinWall::Back(t) => ThinFile::Back(t),
-                ThinWall::Symmetric(t) => ThinFile::Symmetric(t),
-                ThinWall::TwoSides { front, back } => ThinFile::TwoSides { front, back },
-            }),
+            ProfileResult::Thin { wall, .. } => Some(ThinFile::of_wall(*wall)),
             ProfileResult::Solid(_) | ProfileResult::Surface => None,
+        }
+    }
+
+    /// The file form of `wall`.
+    fn of_wall(wall: ThinWall) -> ThinFile {
+        match wall {
+            ThinWall::Front(t) => ThinFile::Front(t),
+            ThinWall::Back(t) => ThinFile::Back(t),
+            ThinWall::Symmetric(t) => ThinFile::Symmetric(t),
+            ThinWall::TwoSides { front, back } => ThinFile::TwoSides { front, back },
         }
     }
 
@@ -3726,6 +3745,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             flip: f.flip(),
             scope: f.scope().iter().map(|r| reference(r, table)).collect(),
             thread: f.thread().map(thread_file),
+        },
+        Feature::Rib(f) => FeatureFile::Rib {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            profile: f.profile().iter().map(|r| reference(r, table)).collect(),
+            wall: ThinFile::of_wall(f.wall()),
+            flip: f.flip(),
+            scope: f.scope().iter().map(|r| reference(r, table)).collect(),
         },
     }
 }
@@ -5875,6 +5903,27 @@ impl<'f> NameReader<'f> {
                     thread.as_ref().map(thread_of),
                 ))
             }
+            FeatureFile::Rib {
+                name,
+                profile,
+                wall,
+                flip,
+                scope,
+                ..
+            } => {
+                if profile.is_empty() {
+                    return Err(Refusal::BadRequest("a rib without curves".to_string()));
+                }
+                let references =
+                    |list: &[ReferenceFile]| list.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
+                Feature::Rib(RibFeature::new(
+                    self.at(*name)?,
+                    references(profile)?,
+                    wall.wall(),
+                    *flip,
+                    references(scope)?,
+                ))
+            }
         };
         let (FeatureFile::Sketch {
             suppressed, drivers, ..
@@ -5970,6 +6019,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::Hole {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Rib {
             suppressed, drivers, ..
         }) = feature;
         built.set_suppressed(*suppressed);

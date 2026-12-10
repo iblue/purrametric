@@ -604,3 +604,115 @@ fn a_change_of_the_table_is_one_step_of_the_history_and_waits_for_the_open_sketc
         RequestError::WrongState { .. }
     ));
 }
+
+/// Draws the line from `a` to `b` in a new sketch on Top and closes the sketch: the name of the line.
+fn line_on_top(ui: &mut Ui, a: [f64; 2], b: [f64; 2]) -> NameId {
+    let (sketched, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = sketched.features.last().expect("the sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [a[0], a[1], 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [b[0], b[1], 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (closed, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert!(closed.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    drawn.entities[0].name
+}
+
+#[test]
+fn the_thickness_of_a_rib_follows_the_table_and_survives_the_file() {
+    // A frame around the 20 × 10 rectangle on Top, a wall of 1 outside it, 10 high symmetric about Top, and a line
+    // across it at y = 5 from wall to wall: the rib below the line, 20 × 5, as thick as t.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    part(ui.send(set_variables(vec![row("t", "2")])));
+    let frame = FeatureSpec::Extrude {
+        profile: vec![region],
+        extent: ExtrudeExtent::Symmetric { length: 10.0 },
+        flip: false,
+        start: ExtrudeStart::Sketch,
+        draft: None,
+        second_draft: None,
+        direction: None,
+        result: ProfileResult::Thin {
+            operation: ToolOperation::NewBody,
+            wall: ThinWallSpec::Front { thickness: 1.0 },
+        },
+    };
+    let (framed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: frame,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(framed.features[1].status, FeatureStatus::Ok);
+    let body = views[0].bodies[0].name;
+    let line = line_on_top(&mut ui, [0.0, 5.0], [20.0, 5.0]);
+    let rib = |thickness: f64| FeatureSpec::Rib {
+        profile: vec![line],
+        wall: ThinWallSpec::Symmetric { thickness },
+        flip: false,
+        scope: vec![body],
+    };
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: rib(1.0),
+            expressions: typed(FeatureParameter::Thickness, "=t"),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[3].status, FeatureStatus::Ok);
+    assert_eq!(built.features[3].drivers, typed(FeatureParameter::Thickness, "t"));
+    assert_eq!(built.features[3].spec, rib(2.0));
+    assert_eq!(views[0].bodies.len(), 1, "the rib is added to the frame");
+    assert_size(&views, [22.0, 12.0, 10.0]);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(json["features"][3]["wall"], serde_json::json!({"symmetric": 2.0}));
+    assert!(json["features"][3].get("flip").is_none(), "{content}");
+    assert_eq!(
+        json["features"][3]["drivers"],
+        serde_json::json!([{"number": "thickness", "expression": "t"}])
+    );
+    let mut opened = Ui::new();
+    opened.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (read, _) = part(opened.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(read.features[3].status, FeatureStatus::Ok);
+    assert_eq!(read.features[3].drivers, built.features[3].drivers);
+    assert!(matches!(
+        read.features[3].spec,
+        FeatureSpec::Rib {
+            wall: ThinWallSpec::Symmetric { thickness },
+            flip: false,
+            ..
+        } if thickness == 2.0
+    ));
+}

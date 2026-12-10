@@ -230,6 +230,7 @@ export const en = {
   'tip.chamfer': 'Cut edges along a straight chord: equal offsets, two offsets, or an offset and an angle.',
   'tip.hole':
     'Drill holes at points of sketches: with a counterbore or a countersink, blind or through all, with a cosmetic thread.',
+  'tip.rib': 'Grow a rib from curves of a sketch, in its plane, up to the bodies, with a thickness about the plane.',
   'tip.xray': 'See inside the kernel: name, geometry and mesh of a face, an edge or a vertex.',
   'tip.boolean': 'Unite, subtract or intersect bodies.',
   'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
@@ -783,6 +784,20 @@ export const en = {
   'hole.scopeSection': 'Bodies',
   'hole.scope': 'Bodies',
   'hole.scopeHint': 'Pick faces of the bodies to drill into.',
+  'rib.section': 'Rib',
+  'rib.curves': 'Curves',
+  'rib.curvesHint':
+    'Pick curves of one sketch. The rib grows from each chain of them, extended straight at its ends, up to the bodies.',
+  'rib.bodies': 'Bodies',
+  'rib.bodiesHint': 'Pick a face of each solid the rib grows up to and is added to.',
+  'rib.side': 'Thickness about the plane',
+  'rib.side.symmetric': 'Both sides',
+  'rib.side.front': 'Along the normal',
+  'rib.side.back': 'Against the normal',
+  'rib.side.twoSides': 'Two thicknesses',
+  'rib.thickness': 'Thickness',
+  'rib.secondThickness': 'Thickness against the normal',
+  'rib.flip': 'Material on the other side of the curves',
   'plane.offsetSection': 'Offset',
   'plane.base': 'Parallel to',
   'plane.distance': 'Distance',
@@ -1368,6 +1383,7 @@ export const en = {
   'token.Chamfer': 'Chamfer',
   'token.Hollow': 'Shell',
   'token.Thicken': 'Thicken',
+  'token.Rib': 'Rib',
   'token.Fill': 'Fill',
   'token.Pattern': 'Pattern',
   'token.Mirror': 'Mirror',
@@ -1465,6 +1481,8 @@ export const en = {
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
+  'warning.Rib.PartlyOpen':
+    'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.ProfileFromDifferentSketches':
@@ -1606,6 +1624,9 @@ export const en = {
   'error.Parameter.NotDraftable':
     '{o0} cannot be drafted: only planes and cylinders, cones and extruded faces along the pull direction can be.',
   'error.Parameter.NoContact': 'The body of {objects} does not touch any body to add to.',
+  'error.Parameter.RibOpen':
+    'Beside the curves {objects}, the bodies close nothing off on the side of the material. Put the material on the other side?',
+  'error.Parameter.RibWithin': 'The curves {objects} lie inside the bodies: there is no space beside them to fill.',
   'error.Parameter.NothingRemoved': 'Nothing was removed: no tool meets a body. For a cut, reverse the direction?',
   'error.Parameter.NoOverlap': '{objects} have no volume in common.',
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',

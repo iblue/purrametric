@@ -43,6 +43,8 @@ import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-f
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
 import { newDraft } from './draft-feature';
+import { newRib } from './rib-feature';
+import { PLANAR_CURVE, PLANAR_SKETCH, stateWithSketches } from './testing';
 import { DEFAULT_DRAFT_ANGLE } from './extrude-feature';
 import {
   commonContinuity,
@@ -1278,7 +1280,7 @@ describe('the registry of features', () => {
     expect(featurePanels('features').map((entry) => entry.sections)).toEqual([
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix', 'projectCurve']],
-      [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
+      [['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']],
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
@@ -2188,6 +2190,48 @@ describe('the thicken feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names({ ...thicken, bodies: [11, 9] })).toEqual([11, 9]);
     expect(SPEC_NAMES.renamed(thicken, (name) => name + 100)).toEqual({ ...thicken, bodies: [111] });
+  });
+});
+
+describe('the rib feature', () => {
+  // 7 and 8 are curves of the sketch 20 (with the text 12 that has no curve), 1 a face of the solid 9, 3 the face of
+  // the surface body 11.
+  const rib = {
+    type: 'rib' as const,
+    profile: [7],
+    wall: { type: 'symmetric' as const, thickness: DEFAULT_THICKNESS },
+    flip: false,
+    scope: [9],
+  };
+
+  it('starts from the selected curves on every solid, the default thickness on both sides, to their front', () => {
+    expect(newRib(stateWithFaces([8, 1, 7, 6], true))).toEqual({ ...rib, profile: [8, 7] });
+  });
+
+  it('starts from every curve of a selected sketch in a plane where no curve is selected', () => {
+    expect(newRib(stateWithSketches([PLANAR_SKETCH], false)).profile).toEqual([PLANAR_CURVE]);
+    expect(newRib(stateWithSketches([PLANAR_CURVE], false)).profile).toEqual([PLANAR_CURVE]);
+    expect(newRib(stateWithFaces([1])).profile).toEqual([]);
+  });
+
+  it('is complete with a curve and a solid, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.rib.complete(rib)).toBe(true);
+    expect(FEATURES.rib.previewable(rib)).toBe(true);
+    expect(FEATURES.rib.complete({ ...rib, profile: [] })).toBe(false);
+    expect(FEATURES.rib.complete({ ...rib, scope: [] })).toBe(false);
+    expect(FEATURES.rib.defaultPreview(rib)).toBe('ghost');
+    expect(FEATURES.rib.tabs).toEqual(['features']);
+  });
+
+  it('numbers its thickness, and of two sides the second one', () => {
+    expect(FEATURES.rib.numbers(rib)).toEqual([{ type: 'thickness' }]);
+    const two = { ...rib, wall: { type: 'twoSides' as const, front: 1, back: 2 } };
+    expect(FEATURES.rib.numbers(two)).toEqual([{ type: 'thickness' }, { type: 'secondThickness' }]);
+  });
+
+  it('holds its names in its fields', () => {
+    expect(SPEC_NAMES.names({ ...rib, profile: [7, 8] })).toEqual([7, 8, 9]);
+    expect(SPEC_NAMES.renamed(rib, (name) => name + 100)).toEqual({ ...rib, profile: [107], scope: [109] });
   });
 });
 

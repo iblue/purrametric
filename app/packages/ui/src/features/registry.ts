@@ -43,6 +43,7 @@ import { PLANE_FEATURE } from './plane-feature';
 import { POINT_FEATURE } from './point-feature';
 import { PROJECT_CURVE_FEATURE } from './project-curve-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
+import { RIB_FEATURE } from './rib-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SPLIT_LINE_FEATURE } from './split-line-feature';
 import { SPATIAL_SKETCH_FEATURE } from './spatial-sketch-feature';
@@ -70,6 +71,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sweep: SWEEP_FEATURE,
   loft: LOFT_FEATURE,
   hole: HOLE_FEATURE,
+  rib: RIB_FEATURE,
   planarSurface: PLANAR_SURFACE_FEATURE,
   meowNurbs: MEOW_NURBS_FEATURE,
   fillet: FILLET_FEATURE,
@@ -126,6 +128,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.chamfer, spec);
     case 'hole':
       return apply(FEATURES.hole, spec);
+    case 'rib':
+      return apply(FEATURES.rib, spec);
     case 'hollow':
       return apply(FEATURES.hollow, spec);
     case 'moveFace':

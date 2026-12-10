@@ -12,6 +12,7 @@ import {
   profileComplete,
   resultNumbers,
   selectedProfile,
+  wallNumbers,
   withResultKind,
   withWallSide,
 } from './tool-body';
@@ -101,5 +102,15 @@ describe('the numbers of what a feature builds', () => {
     ).toEqual([{ type: 'thickness' }, { type: 'secondThickness' }]);
     expect(resultNumbers({ type: 'solid', operation: { type: 'newBody' } })).toEqual([]);
     expect(resultNumbers({ type: 'surface' })).toEqual([]);
+  });
+
+  it('are of a wall on its own the same as of what builds it', () => {
+    for (const wall of [
+      DEFAULT_WALL,
+      { type: 'symmetric' as const, thickness: THICKNESS },
+      { type: 'twoSides' as const, front: THICKNESS, back: SECOND_THICKNESS },
+    ]) {
+      expect(wallNumbers(wall)).toEqual(resultNumbers({ ...DEFAULT_RESULT, wall }));
+    }
   });
 });

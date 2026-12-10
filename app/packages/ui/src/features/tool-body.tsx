@@ -54,6 +54,18 @@ export type ResultKind = Result['type'];
 /** On which side of its contours a wall lies: in front, behind, half on each, or a thickness of its own on each. */
 export type WallSide = Wall['type'];
 
+/**
+ * The texts of the rows of a wall (see `WallRows`): the label of its side with the name of each side, in the order the
+ * list offers them, and the labels of its thicknesses. A feature names the sides after what its front is, e.g. the
+ * right of a contour for a thin feature, the normal of the sketch for a rib.
+ */
+export interface WallTexts {
+  readonly side: MessageKey;
+  readonly sides: readonly ChoiceOption<WallSide>[];
+  readonly thickness: MessageKey;
+  readonly secondThickness: MessageKey;
+}
+
 const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
   { value: 'newBody', label: 'toolBody.operation.newBody', icon: 'operationNew' },
   { value: 'add', label: 'toolBody.operation.add', icon: 'operationAdd' },
@@ -70,12 +82,18 @@ const RESULT_OPTIONS: readonly IconSelectOption<ResultKind>[] = [
 /** What a loft can build of its sections: solids or sheets; a loft has no wall. */
 export const LOFT_RESULTS: readonly ResultKind[] = ['solid', 'surface'];
 
-const WALL_SIDES: readonly ChoiceOption<WallSide>[] = [
-  { value: 'front', label: 'thin.side.front' },
-  { value: 'back', label: 'thin.side.back' },
-  { value: 'symmetric', label: 'thin.side.symmetric' },
-  { value: 'twoSides', label: 'thin.side.twoSides' },
-];
+/** The texts of the wall of a thin feature, whose front lies right of its contours. */
+const THIN_TEXTS: WallTexts = {
+  side: 'thin.side',
+  sides: [
+    { value: 'front', label: 'thin.side.front' },
+    { value: 'back', label: 'thin.side.back' },
+    { value: 'symmetric', label: 'thin.side.symmetric' },
+    { value: 'twoSides', label: 'thin.side.twoSides' },
+  ],
+  thickness: 'thin.thickness',
+  secondThickness: 'thin.secondThickness',
+};
 
 /** The wall of a feature that newly builds one: `DEFAULT_THICKNESS` in front of its contours. */
 export const DEFAULT_WALL: Wall = { type: 'front', thickness: DEFAULT_THICKNESS };
@@ -221,12 +239,17 @@ export function withWallSide(wall: Wall, side: WallSide): Wall {
  * None.
  */
 export function resultNumbers(result: Result): readonly Revived<FeatureParameter>[] {
-  if (result.type !== 'thin') {
-    return [];
-  }
-  return result.wall.type === 'twoSides'
-    ? [{ type: 'thickness' }, { type: 'secondThickness' }]
-    : [{ type: 'thickness' }];
+  return result.type === 'thin' ? wallNumbers(result.wall) : [];
+}
+
+/**
+ * The numbers of a wall: its thickness, and of two sides the second one.
+ *
+ * # Preconditions
+ * None.
+ */
+export function wallNumbers(wall: Wall): readonly Revived<FeatureParameter>[] {
+  return wall.type === 'twoSides' ? [{ type: 'thickness' }, { type: 'secondThickness' }] : [{ type: 'thickness' }];
 }
 
 /**
@@ -455,9 +478,7 @@ interface ThinSectionProps<S extends ProfileSpec> extends ToolSectionProps<S> {
 }
 
 /**
- * The section of a wall: its thickness, the side of the contours it lies on, and for two sides the thickness behind.
- * A thickness is marked while the feature fails for a length not above zero and the thickness lies outside the range
- * of lengths (see `withinRange`), as another length of the feature may be the one that failed. Nothing while the
+ * The section of a wall of a thin feature (`WallRows`, with the sides named after the contours). Nothing while the
  * parameters build no wall.
  */
 export function ThinSection<S extends ProfileSpec>({ spec, change, failure }: ThinSectionProps<S>) {
@@ -465,20 +486,47 @@ export function ThinSection<S extends ProfileSpec>({ spec, change, failure }: Th
   if (result.type !== 'thin') {
     return null;
   }
-  const { wall } = result;
-  const setWall = (next: Wall) => change({ ...spec, result: { ...result, wall: next } });
+  return (
+    <Section title="thin.section" icon="thicken">
+      <WallRows
+        wall={result.wall}
+        setWall={(wall) => change({ ...spec, result: { ...result, wall } })}
+        failure={failure}
+        texts={THIN_TEXTS}
+      />
+    </Section>
+  );
+}
+
+/** Properties of the rows of a wall. */
+export interface WallRowsProps {
+  readonly wall: Wall;
+  /** Stores another wall in the parameters. */
+  readonly setWall: (wall: Wall) => void;
+  /** The code of the error the feature failed with, if it did. */
+  readonly failure: string | null;
+  /** The texts of the rows, the feature's own. */
+  readonly texts: WallTexts;
+}
+
+/**
+ * The rows of a wall: the side it lies on, its thickness, and for two sides the thickness behind. A thickness is marked
+ * while the feature fails for a length not above zero and the thickness lies outside the range of lengths (see
+ * `withinRange`), as another length of the feature may be the one that failed.
+ */
+export function WallRows({ wall, setWall, failure, texts }: WallRowsProps) {
   const invalid = (thickness: number) => failure === THICKNESS_FAILURE && !withinRange('positive', thickness);
   const first = wall.type === 'twoSides' ? wall.front : wall.thickness;
   return (
-    <Section title="thin.section" icon="thicken">
+    <>
       <ChoiceField
-        label="thin.side"
+        label={texts.side}
         value={wall.type}
-        options={WALL_SIDES}
+        options={texts.sides}
         change={(side) => setWall(withWallSide(wall, side))}
       />
       <MeasureField
-        label="thin.thickness"
+        label={texts.thickness}
         number={{ type: 'thickness' }}
         unit="length"
         value={first}
@@ -489,7 +537,7 @@ export function ThinSection<S extends ProfileSpec>({ spec, change, failure }: Th
       />
       {wall.type === 'twoSides' && (
         <MeasureField
-          label="thin.secondThickness"
+          label={texts.secondThickness}
           number={{ type: 'secondThickness' }}
           unit="length"
           value={wall.back}
@@ -497,7 +545,7 @@ export function ThinSection<S extends ProfileSpec>({ spec, change, failure }: Th
           invalid={invalid(wall.back)}
         />
       )}
-    </Section>
+    </>
   );
 }
 

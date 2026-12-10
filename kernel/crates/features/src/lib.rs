@@ -68,6 +68,7 @@ mod project_curve;
 mod reference;
 mod regeneration;
 mod revolve;
+mod rib;
 mod seed;
 mod sketch_feature;
 mod split_line;
@@ -135,6 +136,7 @@ pub use project_curve::{CurveReport, FaceScope, ProjectCurveFeature, ProjectionS
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
+pub use rib::RibFeature;
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use split_line::SplitLineFeature;
@@ -218,6 +220,8 @@ mod plane_tests;
 mod point_tests;
 #[cfg(test)]
 mod project_curve_tests;
+#[cfg(test)]
+mod rib_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]
