@@ -77,10 +77,11 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 6398,
-        "Projections": 14,
+        "CurveEvaluations": 13248,
+        "NewtonSolves": 84,
+        "Projections": 438,
         "QuadratureIntervals": 24,
-        "SurfaceEvaluations": 1378
+        "SurfaceEvaluations": 2508
       }
     },
     {
@@ -88,16 +89,16 @@
       "counters": {
         "BlendSections": 1056,
         "Classifications": 36,
-        "CurveEvaluations": 79213,
+        "CurveEvaluations": 87224,
         "CurveSurfaceIntersections": 64,
         "Fits": 12,
         "LeafCopies": 33,
-        "NewtonSolves": 2814,
-        "NewtonSteps": 1589,
+        "NewtonSolves": 2998,
+        "NewtonSteps": 1609,
         "NotConverged": 4,
-        "Projections": 1260,
+        "Projections": 2014,
         "RootSteps": 197,
-        "SurfaceEvaluations": 28247
+        "SurfaceEvaluations": 30998
       }
     }
   ]

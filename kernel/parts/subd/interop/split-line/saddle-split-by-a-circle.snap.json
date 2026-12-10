@@ -85,7 +85,7 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 2776,
+        "CurveEvaluations": 3160,
         "SurfaceEvaluations": 2720
       }
     },
@@ -107,22 +107,26 @@
       "feature": "SplitLine 1",
       "counters": {
         "Classifications": 5,
-        "CurveEvaluations": 14159,
+        "CurveEvaluations": 15203,
         "Fits": 5,
         "LeafCopies": 12,
-        "NewtonSolves": 2498,
-        "NewtonSteps": 371,
-        "Projections": 3162,
-        "RootSteps": 97,
-        "SurfaceEvaluations": 1677
+        "NewtonSolves": 2557,
+        "NewtonSteps": 443,
+        "Projections": 3304,
+        "RootSteps": 112,
+        "SurfaceEvaluations": 2386
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 10,
+        "CurveEvaluations": 365,
         "LeafCopies": 9,
-        "SurfaceEvaluations": 16
+        "NewtonSolves": 28,
+        "NewtonSteps": 33,
+        "Projections": 65,
+        "RootSteps": 9,
+        "SurfaceEvaluations": 194
       }
     }
   ]

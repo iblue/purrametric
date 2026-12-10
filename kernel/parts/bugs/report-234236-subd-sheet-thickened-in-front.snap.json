@@ -171,17 +171,23 @@
     {
       "feature": "Subd 6",
       "counters": {
-        "CurveEvaluations": 3312,
+        "CurveEvaluations": 5066,
+        "NewtonSolves": 153,
+        "NewtonSteps": 329,
+        "Projections": 187,
         "SurfaceEvaluations": 3284
       }
     },
     {
       "feature": "Thicken 1",
       "counters": {
-        "CurveEvaluations": 5652,
+        "CurveEvaluations": 30246,
         "LeafCopies": 68,
+        "NewtonSolves": 1951,
+        "NewtonSteps": 3361,
+        "Projections": 4471,
         "QuadratureIntervals": 195,
-        "SurfaceEvaluations": 55840
+        "SurfaceEvaluations": 79455
       }
     }
   ]

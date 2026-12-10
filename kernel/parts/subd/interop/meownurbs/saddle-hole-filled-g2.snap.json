@@ -113,22 +113,22 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 2776,
+        "CurveEvaluations": 3160,
         "SurfaceEvaluations": 2720
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 60,
-        "LeafCopies": 7,
+        "CurveEvaluations": 92,
+        "LeafCopies": 10,
         "SurfaceEvaluations": 60
       }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 2852,
+        "CurveEvaluations": 2868,
         "Fits": 4,
         "NewtonSolves": 165,
         "NewtonSteps": 205,

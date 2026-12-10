@@ -7,6 +7,8 @@ import type { MateReferenceView, NameId, OccurrenceView, Revived } from '@purram
 import { type AssemblyDocument, rootComponent, samePath, shownOccurrences } from '@purrametric/store';
 import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametric/viewer/api';
 
+import { mateReferences } from './mate-draft';
+
 /**
  * The occurrences the 3D view draws, in the order of its placements: those whose definition has meshes (a part or the
  * mirror image of one; an assembly is drawn by the occurrences inside it), neither suppressed nor hidden, other than the
@@ -30,10 +32,7 @@ export function drawnOccurrences(assembly: AssemblyDocument): readonly Revived<O
 }
 
 /** The component of the root a reference of a mate lies in; none for a base object of the root. */
-function referenceComponent(reference: Revived<MateReferenceView> | null): NameId | null {
-  if (reference === null) {
-    return null;
-  }
+function referenceComponent(reference: Revived<MateReferenceView>): NameId | null {
   switch (reference.type) {
     case 'assembly':
       return null;
@@ -45,18 +44,18 @@ function referenceComponent(reference: Revived<MateReferenceView> | null): NameI
 }
 
 /**
- * The components of the root a mate relates: those its references lie in, each once; a reference not chosen yet
- * relates none.
+ * The components of the root a mate with the references `references` relates: those its references lie in, each once,
+ * in the order of the references.
  *
  * # Preconditions
  * None.
+ *
+ * # Cost
+ * O(references²).
  */
-export function mateComponents(references: {
-  readonly a: Revived<MateReferenceView> | null;
-  readonly b: Revived<MateReferenceView> | null;
-}): readonly NameId[] {
+export function mateComponents(references: readonly Revived<MateReferenceView>[]): readonly NameId[] {
   const components: NameId[] = [];
-  for (const component of [referenceComponent(references.a), referenceComponent(references.b)]) {
+  for (const component of references.map(referenceComponent)) {
     if (component !== null && !components.includes(component)) {
       components.push(component);
     }
@@ -76,7 +75,7 @@ export function mateComponents(references: {
 export function emphasizedMembers(assembly: AssemblyDocument, selection: readonly NameId[]): readonly NameId[] {
   const related = assembly.view.mates
     .filter((mate) => selection.includes(mate.name))
-    .flatMap((mate) => mateComponents(mate.spec));
+    .flatMap((mate) => mateComponents(mateReferences(mate.spec)));
   return [...selection, ...related];
 }
 

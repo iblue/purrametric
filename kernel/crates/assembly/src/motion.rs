@@ -106,6 +106,15 @@ impl TwistMap {
         (self.a * v + self.b * w, self.c * w)
     }
 
+    /// The sum of two maps: the twist mapped by each, added.
+    pub fn plus(&self, other: &TwistMap) -> TwistMap {
+        TwistMap {
+            a: self.a + other.a,
+            b: self.b + other.b,
+            c: self.c + other.c,
+        }
+    }
+
     /// The covector of the mapped twist pulled back: g ∘ map, the transpose applied.
     pub fn pull_back(&self, g: Covector) -> Covector {
         Covector {
@@ -214,16 +223,66 @@ pub(crate) const RIGID: usize = 6;
 /// linear pattern.
 pub(crate) const DEPENDENCES: usize = 3;
 
+/// The number of components the motion of an operand of a mate can depend on: those of the member it lies in and those
+/// of the member of the plane it is mirrored in.
+pub(crate) const OPERAND_DEPENDENCES: usize = 2 * DEPENDENCES;
+
+/// The free components a moving thing depends on, at most `N`, each with the map of its twist into the thing's twist.
+///
+/// Invariant: the first `count` entries are set, each for another component. Established by [`Dependences::add`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Dependences<const N: usize> {
+    entries: [(usize, TwistMap); N],
+    count: usize,
+}
+
+impl<const N: usize> Dependences<N> {
+    /// No dependence: a thing that does not move.
+    pub fn none() -> Dependences<N> {
+        Dependences {
+            entries: [(0, TwistMap::IDENTITY); N],
+            count: 0,
+        }
+    }
+
+    /// The components with the maps of their twists.
+    pub fn entries(&self) -> &[(usize, TwistMap)] {
+        &self.entries[..self.count]
+    }
+
+    /// Adds `map` for the component `k`, to an entry of `k` if there is one.
+    ///
+    /// # Preconditions
+    /// Fewer than `N` other components are held.
+    pub fn add(&mut self, k: usize, map: TwistMap) {
+        match self.entries[..self.count].iter_mut().find(|(c, _)| *c == k) {
+            Some((_, m)) => *m = m.plus(&map),
+            None => {
+                assert!(self.count < N, "a thing depends on at most {N} components");
+                self.entries[self.count] = (k, map);
+                self.count += 1;
+            }
+        }
+    }
+
+    /// The dependences of `self`, each map after `map`: of a thing that moves as `map` makes the twist of this one.
+    pub fn mapped<const M: usize>(&self, map: &TwistMap, into: &mut Dependences<M>) {
+        for &(k, m) in self.entries() {
+            into.add(k, map.after(&m));
+        }
+    }
+}
+
 /// A member at the unknowns: its pose, and per free component it depends on the map of that component's twist to
 /// the member's.
 ///
-/// Invariant: the first `count` entries are set, each for another component. Established by [`Derivation::at`].
+/// Invariant: `dependences` hold each free component the member follows once. Established by [`Derivation::at`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Placed {
     /// The pose Q.
     pub motion: Transform,
-    entries: [(usize, TwistMap); DEPENDENCES],
-    count: usize,
+    /// The components the member's twist depends on, with the maps of their twists into it.
+    pub dependences: Dependences<DEPENDENCES>,
 }
 
 impl Placed {
@@ -231,34 +290,7 @@ impl Placed {
     pub fn known(motion: Transform) -> Placed {
         Placed {
             motion,
-            entries: [(0, TwistMap::IDENTITY); DEPENDENCES],
-            count: 0,
-        }
-    }
-
-    /// The components the member's twist depends on, with the maps of their twists into it.
-    pub fn dependences(&self) -> &[(usize, TwistMap)] {
-        &self.entries[..self.count]
-    }
-
-    /// Adds `map` for the component `k`, to an entry of `k` if there is one.
-    fn add(&mut self, k: usize, map: TwistMap) {
-        match self.entries[..self.count].iter_mut().find(|(c, _)| *c == k) {
-            Some((_, m)) => {
-                *m = TwistMap {
-                    a: m.a + map.a,
-                    b: m.b + map.b,
-                    c: m.c + map.c,
-                }
-            }
-            None => {
-                assert!(
-                    self.count < DEPENDENCES,
-                    "a member depends on at most a seed and two carriers"
-                );
-                self.entries[self.count] = (k, map);
-                self.count += 1;
-            }
+            dependences: Dependences::none(),
         }
     }
 }
@@ -280,13 +312,13 @@ impl Derivation {
             let d = change(carrier);
             let factor = d.inverse().then(&stored).then(&d);
             if let Some(k) = carrier {
-                placed.add(k, outer.after(&TwistMap::conjugation(&factor)));
+                placed.dependences.add(k, outer.after(&TwistMap::conjugation(&factor)));
             }
             product = factor.then(&product);
             outer = TwistMap::adjoint(&product);
         }
         if let Some(k) = self.seed {
-            placed.add(k, outer);
+            placed.dependences.add(k, outer);
         }
         placed.motion = self
             .constant
@@ -409,7 +441,8 @@ mod tests {
         let h = 1e-6;
         for k in 0..3 {
             let (_, map) = *placed
-                .dependences()
+                .dependences
+                .entries()
                 .iter()
                 .find(|(c, _)| *c == k)
                 .expect("depends on each component");

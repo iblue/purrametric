@@ -65,8 +65,8 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 1008,
-        "Projections": 21,
+        "CurveEvaluations": 1166,
+        "Projections": 59,
         "QuadratureIntervals": 12,
         "SurfaceEvaluations": 398
       }
@@ -75,19 +75,19 @@
       "feature": "Fillet 1",
       "counters": {
         "BandParts": 1,
-        "BlendSections": 148,
+        "BlendSections": 150,
         "Classifications": 28,
-        "CurveEvaluations": 39193,
-        "CurveSurfaceIntersections": 11,
+        "CurveEvaluations": 24887,
+        "CurveSurfaceIntersections": 26,
         "Fits": 4,
         "IsolationParts": 156,
         "LeafCopies": 37,
         "MarchingSteps": 80,
-        "NewtonSolves": 3302,
-        "NewtonSteps": 2169,
-        "Projections": 4066,
-        "RootSteps": 1239,
-        "SurfaceEvaluations": 9836,
+        "NewtonSolves": 2473,
+        "NewtonSteps": 1960,
+        "Projections": 2690,
+        "RootSteps": 1091,
+        "SurfaceEvaluations": 10345,
         "SurfaceIntersections": 3
       }
     }

@@ -401,7 +401,10 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 10744,
+        "NewtonSolves": 50,
+        "NewtonSteps": 111,
+        "Projections": 78,
         "SurfaceEvaluations": 8928
       }
     },
@@ -412,7 +415,10 @@
     {
       "feature": "Mirror 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 10744,
+        "NewtonSolves": 50,
+        "NewtonSteps": 111,
+        "Projections": 78,
         "SurfaceEvaluations": 8928
       }
     }

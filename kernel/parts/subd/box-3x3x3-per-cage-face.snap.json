@@ -187,7 +187,7 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 7944,
+        "CurveEvaluations": 9144,
         "SurfaceEvaluations": 7944
       }
     }

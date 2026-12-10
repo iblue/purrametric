@@ -1,13 +1,18 @@
 // An assembly for the tests of the assembly's UI: a root with a part placed twice (components 11 and 12, 12 fixed), a
 // part of the library placed once (13, hidden), a nested assembly (14) with a part inside (15), an instance of a linear
 // pattern of 11 (16), the mirror image of 11 (17), an exploded view (30) with one step (31) and a mate of 11 and 12
-// (40), which leaves 11 three degrees of freedom. The meshes are those of the two parts and of the mirror image; the
-// nested assembly is drawn by the part inside it. A kernel double answers the requests of the assembly with it.
+// (40), which leaves 11 three degrees of freedom. The meshes are those of the two parts and of the mirror image (as the
+// store holds them, the bracket's with the face the mate relates, its edge and its vertex; as the kernel double sends
+// them, without faces); the nested assembly is drawn by the part inside it. A kernel double answers the requests of the
+// assembly with it.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
+import { change, mesh } from '@purrametric/protocol/testing';
 import {
   type AssemblyView,
   type BomRowView,
+  composeView,
   EMPTY_VIEW,
+  type MateKindCode,
   type ModelView,
   type NameId,
   type OccurrenceView,
@@ -50,6 +55,18 @@ export const EXPLODE = 30;
 
 /** Its step. */
 export const STEP = 31;
+
+/** The body of the bracket. */
+export const BRACKET_BODY = 6;
+
+/** The face of the bracket the mate relates. */
+export const BRACKET_FACE = 7;
+
+/** An edge of that face. */
+export const BRACKET_EDGE = 8;
+
+/** A vertex of that face. */
+export const BRACKET_VERTEX = 9;
 
 /** A coincident mate of a face of component 11 and the same face of component 12. */
 export const MATE = 40;
@@ -107,8 +124,8 @@ export const VIEW: AssemblyView = {
       name: MATE,
       spec: {
         kind: { type: 'coincident' },
-        a: { type: 'on', source: { path: [11], reference: 7 } },
-        b: { type: 'on', source: { path: [12], reference: 7 } },
+        a: { type: 'on', source: { path: [11], reference: BRACKET_FACE } },
+        b: { type: 'on', source: { path: [12], reference: BRACKET_FACE } },
         alignment: 'antiAligned',
         side: null,
         limits: null,
@@ -137,12 +154,18 @@ export const VIEW: AssemblyView = {
   canRedo: false,
 };
 
+/** The meshes of the bracket as the store holds them: its face 7 with the edge 8 and the vertex 9, in one body. */
+function bracketMeshes(): Revived<ModelView> {
+  const bodies = [{ name: BRACKET_BODY, solid: true, faces: [BRACKET_FACE] }];
+  return change({ reset: true, bodies, faces: [mesh(BRACKET_FACE, BRACKET_BODY, [BRACKET_EDGE], [BRACKET_VERTEX])] });
+}
+
 /** The assembly as the store holds it: the view and the meshes of the parts and of the mirror image. */
 export function assemblyDocument(view: Revived<AssemblyView> = VIEW): AssemblyDocument {
   return {
     view,
     meshes: new Map([
-      [BRACKET, EMPTY_VIEW],
+      [BRACKET, composeView(EMPTY_VIEW, bracketMeshes())],
       [BOLT, EMPTY_VIEW],
       [PIN, EMPTY_VIEW],
       [BRACKET_IMAGE, EMPTY_VIEW],
@@ -156,7 +179,7 @@ export function editedView(path: NameId[]): AssemblyView {
   return { ...VIEW, editing: { path, definition: BRACKET } };
 }
 
-/** The meshes of a definition as the kernel sends them: no faces, which the store holds as meshes all the same. */
+/** The meshes of a definition as the kernel double sends them: no faces, which the store holds as meshes all the same. */
 function noFaces(): ModelView {
   return {
     kind: 'Main',
@@ -179,6 +202,12 @@ function noFaces(): ModelView {
 /** The meshes the kernel sends with the assembly: those of the parts and of the mirror image. */
 const MESHES = [BRACKET, BOLT, PIN, BRACKET_IMAGE].map((definition) => ({ definition, view: noFaces() }));
 
+/** The kinds of mates the kernel answers for any pair of references: those of two planar faces less the angles. */
+export const MATE_KINDS = {
+  kinds: ['coincident', 'parallel', 'distance', 'lock'],
+  first: 'coincident',
+} as const satisfies { kinds: readonly MateKindCode[]; first: MateKindCode };
+
 /** The rows of the bill of materials the kernel sends, whatever its structure: two brackets and a bolt. */
 export const BOM_ROWS: readonly BomRowView[] = [
   { level: 0, definition: BRACKET, quantity: 2, volume: 1500 },
@@ -196,7 +225,8 @@ export const PLACED: readonly OccurrenceView[] = VIEW.occurrences.map((placed) =
 /**
  * How the kernel answers on the assembly: every request of the assembly with `VIEW` (Edit Part with the part of the
  * test part, `VIEW` around it edited at the path asked for), Save with `SAVED_ASSEMBLY`, the bill of materials with
- * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`; every other request as for the test part.
+ * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`, the kinds of a pair with `MATE_KINDS`; every other
+ * request as for the test part.
  */
 export function assemblyAnswer(request: Request): ScriptedAnswer {
   const { body } = request;
@@ -209,6 +239,9 @@ export function assemblyAnswer(request: Request): ScriptedAnswer {
   }
   if (asked.type === 'bom') {
     return { kind: 'ok', body: { type: 'bom', rows: [...BOM_ROWS] } };
+  }
+  if (asked.type === 'mateKinds') {
+    return { kind: 'ok', body: { type: 'mateKinds', kinds: [...MATE_KINDS.kinds], first: MATE_KINDS.first } };
   }
   if (asked.type === 'drag' || asked.type === 'previewMate') {
     return { kind: 'ok', body: { type: 'placed', occurrences: [...PLACED], mates: VIEW.mates } };

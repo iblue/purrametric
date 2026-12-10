@@ -85,20 +85,22 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 2776,
+        "CurveEvaluations": 3160,
         "SurfaceEvaluations": 2720
       }
     },
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 5968,
+        "CurveEvaluations": 20561,
         "Fits": 28,
         "LeafCopies": 49,
-        "NewtonSolves": 76,
-        "NewtonSteps": 88,
+        "NewtonSolves": 1020,
+        "NewtonSteps": 1269,
+        "Projections": 3038,
         "QuadratureIntervals": 568,
-        "SurfaceEvaluations": 22500
+        "RootSteps": 140,
+        "SurfaceEvaluations": 21880
       }
     }
   ]

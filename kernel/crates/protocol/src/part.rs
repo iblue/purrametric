@@ -9,7 +9,8 @@ use ts_rs::TS;
 
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
 use crate::assembly::{
-    AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes, InContextAround, MateView, OccurrenceView,
+    AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes, InContextAround, MateKindCode, MateView,
+    OccurrenceView,
 };
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
@@ -895,6 +896,13 @@ pub enum ReplyBody {
         occurrences: Vec<OccurrenceView>,
         /// The mates of the root.
         mates: Vec<MateView>,
+    },
+    /// The answer to [`crate::assembly::AssemblyRequest::MateKinds`].
+    MateKinds {
+        /// The kinds whose case tables have equations for the pair, in the order of [`MateKindCode`]; never empty.
+        kinds: Vec<MateKindCode>,
+        /// The kind a new mate of the pair takes: one of `kinds`.
+        first: MateKindCode,
     },
     /// The assembly in the kernel's file format. The UI stores it as it is; only the kernel reads it.
     AssemblyFile {

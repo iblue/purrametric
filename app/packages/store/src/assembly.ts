@@ -5,6 +5,7 @@
 import {
   type AlignmentView,
   type AssemblyView,
+  type BaseGeometryView,
   type ComponentPatternSpec,
   type ComponentSource,
   type ComposedView,
@@ -12,6 +13,7 @@ import {
   type DefinitionMeshes,
   type DefinitionView,
   EMPTY_VIEW,
+  type MateKindCode,
   type MateKindView,
   type MateReferenceView,
   type MateView,
@@ -50,16 +52,42 @@ export interface Placed {
 }
 
 /**
- * What a mate page holds before the kernel is asked: the kind with its value, the two references, none before one is
- * picked, and the alignment, side and limits the user set, none to have the kernel choose them as the references lie.
+ * The kind of a mate as its page holds it: a kind of the kernel's whose further references may still be missing, none
+ * before one is picked (the plane of a symmetric mate, the second face of a groove); every other kind as the kernel
+ * takes it.
+ */
+export type MateKindDraft =
+  | Exclude<Revived<MateKindView>, { readonly type: 'symmetric' | 'width' }>
+  | { readonly type: 'symmetric'; readonly plane: Revived<MateReferenceView> | null }
+  | {
+      readonly type: 'width';
+      readonly a2: Revived<MateReferenceView> | null;
+      readonly b2: Revived<MateReferenceView> | null;
+    };
+
+/**
+ * What a mate page holds before the kernel is asked: the kind with its value and further references, the two
+ * references, none before one is picked, and the alignment, side and limits the user set, none to have the kernel
+ * choose them as the references lie.
  */
 export interface MateDraft {
-  readonly kind: Revived<MateKindView>;
+  readonly kind: MateKindDraft;
   readonly a: Revived<MateReferenceView> | null;
   readonly b: Revived<MateReferenceView> | null;
   readonly alignment: AlignmentView | null;
   readonly side: SideView | null;
   readonly limits: readonly [number, number] | null;
+}
+
+/**
+ * The kinds of mates the kernel answered a pair of references supports, for the page of a mate: the references asked,
+ * the very objects of the draft then, and the kinds. It is the answer for the draft while the draft holds those
+ * objects; a reference picked again is a new object, and the pair is asked again.
+ */
+export interface OfferedMateKinds {
+  readonly a: Revived<MateReferenceView>;
+  readonly b: Revived<MateReferenceView>;
+  readonly kinds: readonly MateKindCode[];
 }
 
 /**
@@ -87,8 +115,16 @@ export type AssemblyPage =
     }
   /** Exploded View: the exploded view whose steps the page adds, and the components a step is to move. */
   | { readonly kind: 'explode'; readonly view: NameId; readonly moved: readonly NameId[] }
-  /** Mate: the mate edited, none for a new one, and what it is to be. */
-  | { readonly kind: 'mate'; readonly target: NameId | null; readonly draft: MateDraft };
+  /**
+   * Mate: the mate edited, none for a new one, what it is to be, and the kinds the kernel answered a pair of its
+   * references supports, none before it answered.
+   */
+  | {
+      readonly kind: 'mate';
+      readonly target: NameId | null;
+      readonly draft: MateDraft;
+      readonly offered: OfferedMateKinds | null;
+    };
 
 /** A definition chosen for a component, with the text the page shows for it. */
 export interface InsertedSource {
@@ -219,6 +255,36 @@ export function occurrenceAt(view: Revived<AssemblyView>, path: readonly NameId[
  */
 export function samePath(a: readonly NameId[], b: readonly NameId[]): boolean {
   return a.length === b.length && a.every((name, i) => name === b[i]);
+}
+
+/** Whether two base objects are the same: the same plane, the same axis, or both the origin. */
+function sameBase(a: BaseGeometryView, b: BaseGeometryView): boolean {
+  switch (a.type) {
+    case 'plane':
+      return b.type === 'plane' && a.plane === b.plane;
+    case 'axis':
+      return b.type === 'axis' && a.axis === b.axis;
+    case 'origin':
+      return b.type === 'origin';
+  }
+}
+
+/**
+ * Whether two references of mates name the same: the same object or the same whole occurrence by the same path, or the
+ * same base object of the same occurrence or of the assembly.
+ *
+ * # Preconditions
+ * None.
+ */
+export function sameMateReference(a: Revived<MateReferenceView>, b: Revived<MateReferenceView>): boolean {
+  switch (a.type) {
+    case 'assembly':
+      return b.type === 'assembly' && sameBase(a.base, b.base);
+    case 'base':
+      return b.type === 'base' && samePath(a.path, b.path) && sameBase(a.base, b.base);
+    case 'on':
+      return b.type === 'on' && samePath(a.source.path, b.source.path) && a.source.reference === b.source.reference;
+  }
 }
 
 /**

@@ -260,7 +260,7 @@ The requests of an assembly are `RequestBody::Assembly { request: AssemblyReques
 | `ReplaceDefinition { component, definition }` | references are resolved again by name in the new definition; the lost ones are reported |
 | `MoveComponent { component, motion }` | the pose followed by the motion; with the mates, solves with the component anchored there ([mates.md](mates.md), Drag) |
 | `Drag { path, grab, origin, direction }`, `EndDrag` | [mates.md](mates.md) |
-| `AddMate`, `EditMate`, `DeleteMates`, `SuppressMate`, `PreviewMate` | [mates.md](mates.md) |
+| `AddMate`, `EditMate`, `DeleteMates`, `SuppressMate`, `PreviewMate`, `MateKinds` | [mates.md](mates.md) |
 | `AddComponentPattern`, `AddComponentMirror` and their edits | |
 | `DeleteAssemblyObject { name }` | a component pattern, a component mirror, an exploded view or a step |
 | `AddExplodedView`, `EditExplodeStep { view, step?, moved, motion }`, `ShowExploded { view or none }` | |

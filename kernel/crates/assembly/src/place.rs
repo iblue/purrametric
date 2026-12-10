@@ -14,7 +14,7 @@ use pm_numerics::Vec3;
 use crate::definition::{Content, DefinitionId};
 use crate::document::AssemblyDocument;
 use crate::error::{AssemblyError, MateError};
-use crate::mate::{Alignment, Mate, MateKind, Side};
+use crate::mate::{Alignment, Mate, MateCode, MateKind, MateKinds, MateReference, Side};
 use crate::occurrence::Origin;
 use crate::pose::Pose;
 use crate::solve::{Anchor, ComponentState, MateSolution, SolveRequest};
@@ -85,6 +85,52 @@ impl AssemblyDocument {
         document.change_mates(&name, |mates| mates.push(mate))?;
         *self = document;
         Ok(name)
+    }
+
+    /// The kinds a mate of the root between the references `a` and `b` can have: those whose case tables have
+    /// equations for the pair of their elements (each kind completed as [`AssemblyDocument::add_mate`] completes it,
+    /// so that round elements to coincide must have equal radii and a profile of a face must be planar), and the kind
+    /// a new mate between them takes first. Only the kinds of two references are asked ([`MateCode::kind`]): a kind
+    /// with a further role is decided once that role is filled. A lock relates any two occurrences. A reference in a
+    /// suppressed occurrence has no element: every kind of two references, as [`AssemblyDocument::add_mate`] takes a
+    /// mate of any kind on it and the solve decides it once the occurrence is unsuppressed.
+    ///
+    /// # Errors
+    /// [`AssemblyError::Mate`]: a reference that does not resolve, both references in one rigid occurrence; the error
+    /// names the mate the pair would be added as.
+    ///
+    /// # Preconditions
+    /// The document is regenerated.
+    ///
+    /// # Cost
+    /// Per kind the completion of a mate: the resolution of both references and four compilations.
+    pub fn mate_kinds(&self, a: &MateReference, b: &MateReference) -> Result<MateKinds, AssemblyError> {
+        let name = self.root_assembly().next_name(Token::Mate);
+        let mut kinds = Vec::new();
+        for code in MateCode::ALL {
+            let Some(kind) = code.kind(a.clone(), b.clone()) else {
+                continue;
+            };
+            let mut mate = Mate {
+                name: name.clone(),
+                kind,
+                alignment: None,
+                side: None,
+                limits: None,
+                suppressed: false,
+            };
+            match self.complete_mate(self.root(), &mut mate) {
+                Ok(()) => kinds.push(code),
+                Err(MateError::Unsupported { .. } | MateError::RadiiDiffer { .. } | MateError::NotPlanar { .. }) => {}
+                Err(error) => return Err(AssemblyError::Mate(Box::new(error))),
+            }
+        }
+        let first = MateCode::FIRST_CHOICES
+            .into_iter()
+            .find(|code| kinds.contains(code))
+            .or_else(|| kinds.first().copied())
+            .expect("a lock relates any two occurrences that resolve");
+        Ok(MateKinds { kinds, first })
     }
 
     /// Changes the kind, references and parameters of the mate `name` of the root assembly, completed as

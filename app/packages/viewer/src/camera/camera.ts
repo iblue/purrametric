@@ -142,8 +142,9 @@ export function viewProjectionMatrix(pose: CameraPose, viewport: Viewport, reach
 }
 
 /**
- * Projects world points to the screen. The pose and viewport are taken apart once, so that loops over many points
- * project without allocation.
+ * Projects points to the screen: world points, or the points of a frame given in its coordinates (e.g. those of a
+ * placed definition). The pose, the viewport and the frame are taken apart once, so that loops over many points project
+ * without allocation.
  */
 export class ScreenProjection {
   private readonly rx: number;
@@ -164,40 +165,45 @@ export class ScreenProjection {
   private readonly halfHeight: number;
 
   /**
-   * Takes the pose and the viewport apart for projecting.
+   * Takes the pose and the viewport apart for projecting the points given in the coordinates of `frame`, world points
+   * where it is none: the camera's axes and target are taken into the frame, which a frame with orthonormal axes keeps
+   * the distances of (mirrored or not).
    *
    * # Preconditions
-   * The pose's orientation is a unit quaternion and its height positive; the viewport has a positive size.
+   * The pose's orientation is a unit quaternion and its height positive; the viewport has a positive size; the axes of
+   * `frame` are orthonormal.
    */
-  constructor(pose: CameraPose, viewport: Viewport) {
-    const { right, up, back } = cameraBasis(pose);
-    [this.rx, this.ry, this.rz] = right;
-    [this.ux, this.uy, this.uz] = up;
-    [this.bx, this.by, this.bz] = back;
-    [this.tx, this.ty, this.tz] = pose.target;
+  constructor(pose: CameraPose, viewport: Viewport, frame: Frame | null = null) {
+    const basis = cameraBasis(pose);
+    const into = (direction: Vec3): Vec3 =>
+      frame === null ? direction : [dot(direction, frame.x), dot(direction, frame.y), dot(direction, frame.z)];
+    [this.rx, this.ry, this.rz] = into(basis.right);
+    [this.ux, this.uy, this.uz] = into(basis.up);
+    [this.bx, this.by, this.bz] = into(basis.back);
+    [this.tx, this.ty, this.tz] = frame === null ? pose.target : into(sub(pose.target, frame.origin));
     this.pixelsPerUnit = viewport.height / pose.height;
     this.halfWidth = viewport.width / 2;
     this.halfHeight = viewport.height / 2;
   }
 
-  /** The horizontal screen position of a world point, CSS pixels from the left. */
+  /** The horizontal screen position of a point, CSS pixels from the left. */
   x(px: number, py: number, pz: number): number {
     const d = (px - this.tx) * this.rx + (py - this.ty) * this.ry + (pz - this.tz) * this.rz;
     return this.halfWidth + d * this.pixelsPerUnit;
   }
 
-  /** The vertical screen position of a world point, CSS pixels from the top. */
+  /** The vertical screen position of a point, CSS pixels from the top. */
   y(px: number, py: number, pz: number): number {
     const d = (px - this.tx) * this.ux + (py - this.ty) * this.uy + (pz - this.tz) * this.uz;
     return this.halfHeight - d * this.pixelsPerUnit;
   }
 
-  /** How far a world point lies in front of the target towards the viewer, in millimetres. */
+  /** How far a point lies in front of the target towards the viewer, in millimetres. */
   depth(px: number, py: number, pz: number): number {
     return (px - this.tx) * this.bx + (py - this.ty) * this.by + (pz - this.tz) * this.bz;
   }
 
-  /** The screen position of a world point. */
+  /** The screen position of a point. */
   point(p: Vec3): ScreenPoint {
     return { x: this.x(p[0], p[1], p[2]), y: this.y(p[0], p[1], p[2]) };
   }

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_assembly::{
     Alignment, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings, ComponentState,
-    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateKind, MateReference, MateSettings, MateStatus,
-    MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown, Side, Source,
+    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference, MateSettings, MateStatus,
+    MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, PathAlong, Pose, Shown, Side, Source,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
 use pm_naming::{Name, Reference};
@@ -21,9 +21,9 @@ use pm_protocol::assembly::{
     AlignmentView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView, ComponentMirrorSpec,
     ComponentMirrorView, ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView,
     ComponentSource, ComponentStateView, DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView,
-    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindView,
-    MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView, OccurrenceReferenceView,
-    OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
+    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindCode,
+    MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView,
+    OccurrenceReferenceView, OccurrenceView, OriginView, PathAlongView, PoseView, ShownBodyView, SideView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
 use pm_protocol::model::ViewKind;
@@ -599,6 +599,16 @@ impl SessionState {
                 .map_err(Refusal::Assembly)?;
                 document.regenerate();
                 Ok(placed(&document, &mut self.names))
+            }
+            AssemblyRequest::MateKinds { a, b } => {
+                let document = self.unedited()?;
+                let a = kernel_mate_reference(a, document, &self.names)?;
+                let b = kernel_mate_reference(b, document, &self.names)?;
+                let kinds = document.mate_kinds(&a, &b).map_err(Refusal::Assembly)?;
+                Ok(ReplyBody::MateKinds {
+                    kinds: kinds.kinds.into_iter().map(mate_code_view).collect(),
+                    first: mate_code_view(kinds.first),
+                })
             }
             AssemblyRequest::Drag {
                 path,
@@ -1176,19 +1186,44 @@ fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
             },
         },
     };
-    let [a, b] = mate.kind.references();
+    let [a, b] = mate.kind.pair();
     let (a, b) = (side(a), side(b));
-    MateSpec {
-        kind: match mate.kind {
-            MateKind::Coincident { .. } => MateKindView::Coincident,
-            MateKind::Concentric { .. } => MateKindView::Concentric,
-            MateKind::Parallel { .. } => MateKindView::Parallel,
-            MateKind::Perpendicular { .. } => MateKindView::Perpendicular,
-            MateKind::Tangent { .. } => MateKindView::Tangent,
-            MateKind::Distance { distance, .. } => MateKindView::Distance { distance },
-            MateKind::Angle { angle, .. } => MateKindView::Angle { angle },
-            MateKind::Lock { .. } => MateKindView::Lock,
+    let kind = match &mate.kind {
+        MateKind::Coincident { .. } => MateKindView::Coincident,
+        MateKind::Concentric { .. } => MateKindView::Concentric,
+        MateKind::Parallel { .. } => MateKindView::Parallel,
+        MateKind::Perpendicular { .. } => MateKindView::Perpendicular,
+        MateKind::Tangent { .. } => MateKindView::Tangent,
+        MateKind::Distance { distance, .. } => MateKindView::Distance { distance: *distance },
+        MateKind::Angle { angle, .. } => MateKindView::Angle { angle: *angle },
+        MateKind::Lock { .. } => MateKindView::Lock,
+        MateKind::Symmetric { plane, .. } => MateKindView::Symmetric { plane: side(plane) },
+        MateKind::Width { a2, b2, .. } => MateKindView::Width {
+            a2: a2.as_ref().map(&mut side),
+            b2: side(b2),
         },
+        MateKind::ProfileCentre { offset, .. } => MateKindView::ProfileCentre { offset: *offset },
+        MateKind::Path { further, along, .. } => MateKindView::Path {
+            further: further.iter().map(&mut side).collect(),
+            along: match *along {
+                PathAlong::Free => PathAlongView::Free,
+                PathAlong::Distance(distance) => PathAlongView::Distance { distance },
+                PathAlong::Share(share) => PathAlongView::Share { share },
+            },
+        },
+        MateKind::LinearCoupler {
+            a_reference,
+            b_reference,
+            ratio,
+            ..
+        } => MateKindView::LinearCoupler {
+            ratio: *ratio,
+            a_reference: a_reference.as_ref().map(&mut side),
+            b_reference: b_reference.as_ref().map(&mut side),
+        },
+    };
+    MateSpec {
+        kind,
         a,
         b,
         alignment: mate.alignment.map(|a| match a {
@@ -1203,40 +1238,107 @@ fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
     }
 }
 
-/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+/// The kernel's reference of a side of a mate.
 ///
 /// # Errors
-/// Those of [`occurrence_path`] and [`reference_in`].
-fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) -> Result<MateSettings, Refusal> {
+/// Those of [`occurrence_path`] and [`occurrence_reference`].
+fn kernel_mate_reference(
+    view: &MateReferenceView,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<MateReference, Refusal> {
     let base = |base: &BaseGeometryView| match base {
         BaseGeometryView::Plane { plane } => BaseGeometry::Plane(kernel_plane(*plane)),
         BaseGeometryView::Axis { axis } => BaseGeometry::Axis(kernel_base_axis(*axis)),
         BaseGeometryView::Origin => BaseGeometry::Origin,
     };
-    let side = |view: &MateReferenceView| -> Result<MateReference, Refusal> {
-        Ok(match view {
-            MateReferenceView::Assembly { base: b } => MateReference::Assembly(base(b)),
-            MateReferenceView::Base { path, base: b } => MateReference::Base {
-                path: occurrence_path(path, names)?,
-                base: base(b),
-            },
-            MateReferenceView::On { source } => MateReference::On(occurrence_reference(source, document, names)?),
-        })
-    };
-    let (a, b) = (side(&spec.a)?, side(&spec.b)?);
+    Ok(match view {
+        MateReferenceView::Assembly { base: b } => MateReference::Assembly(base(b)),
+        MateReferenceView::Base { path, base: b } => MateReference::Base {
+            path: occurrence_path(path, names)?,
+            base: base(b),
+        },
+        MateReferenceView::On { source } => MateReference::On(occurrence_reference(source, document, names)?),
+    })
+}
+
+/// The protocol's code of a kind of mate.
+fn mate_code_view(code: MateCode) -> MateKindCode {
+    match code {
+        MateCode::Coincident => MateKindCode::Coincident,
+        MateCode::Concentric => MateKindCode::Concentric,
+        MateCode::Parallel => MateKindCode::Parallel,
+        MateCode::Perpendicular => MateKindCode::Perpendicular,
+        MateCode::Tangent => MateKindCode::Tangent,
+        MateCode::Distance => MateKindCode::Distance,
+        MateCode::Angle => MateKindCode::Angle,
+        MateCode::Lock => MateKindCode::Lock,
+        MateCode::Symmetric => MateKindCode::Symmetric,
+        MateCode::Width => MateKindCode::Width,
+        MateCode::ProfileCentre => MateKindCode::ProfileCentre,
+        MateCode::Path => MateKindCode::Path,
+        MateCode::LinearCoupler => MateKindCode::LinearCoupler,
+    }
+}
+
+/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+///
+/// # Errors
+/// Those of [`kernel_mate_reference`].
+fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) -> Result<MateSettings, Refusal> {
+    let reference = |view: &MateReferenceView| kernel_mate_reference(view, document, names);
+    let optional = |view: &Option<MateReferenceView>| view.as_ref().map(reference).transpose();
+    let (a, b) = (reference(&spec.a)?, reference(&spec.b)?);
     Ok(MateSettings {
-        kind: match spec.kind {
+        kind: match &spec.kind {
             MateKindView::Coincident => MateKind::Coincident { a, b },
             MateKindView::Concentric => MateKind::Concentric { a, b },
             MateKindView::Parallel => MateKind::Parallel { a, b },
             MateKindView::Perpendicular => MateKind::Perpendicular { a, b },
             MateKindView::Tangent => MateKind::Tangent { a, b },
-            MateKindView::Distance { distance } => MateKind::Distance { a, b, distance },
-            MateKindView::Angle { angle } => MateKind::Angle { a, b, angle },
+            MateKindView::Distance { distance } => MateKind::Distance {
+                a,
+                b,
+                distance: *distance,
+            },
+            MateKindView::Angle { angle } => MateKind::Angle { a, b, angle: *angle },
             MateKindView::Lock => MateKind::Lock {
                 a,
                 b,
                 relative: Pose::IDENTITY,
+            },
+            MateKindView::Symmetric { plane } => MateKind::Symmetric {
+                a,
+                b,
+                plane: reference(plane)?,
+            },
+            MateKindView::Width { a2, b2 } => MateKind::Width {
+                a,
+                a2: optional(a2)?,
+                b,
+                b2: reference(b2)?,
+            },
+            MateKindView::ProfileCentre { offset } => MateKind::ProfileCentre { a, b, offset: *offset },
+            MateKindView::Path { further, along } => MateKind::Path {
+                a,
+                b,
+                further: further.iter().map(reference).collect::<Result<_, _>>()?,
+                along: match *along {
+                    PathAlongView::Free => PathAlong::Free,
+                    PathAlongView::Distance { distance } => PathAlong::Distance(distance),
+                    PathAlongView::Share { share } => PathAlong::Share(share),
+                },
+            },
+            MateKindView::LinearCoupler {
+                ratio,
+                a_reference,
+                b_reference,
+            } => MateKind::LinearCoupler {
+                a,
+                b,
+                a_reference: optional(a_reference)?,
+                b_reference: optional(b_reference)?,
+                ratio: *ratio,
             },
         },
         alignment: spec.alignment.map(|a| match a {

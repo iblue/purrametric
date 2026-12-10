@@ -261,6 +261,14 @@ pub enum AssemblyRequest {
         /// What it relates and how.
         spec: MateSpec,
     },
+    /// The kinds a mate between two references can have, by the case tables of the kinds, and the kind a new mate
+    /// between them takes first. Changes nothing. The reply is [`crate::part::ReplyBody::MateKinds`].
+    MateKinds {
+        /// The first reference.
+        a: MateReferenceView,
+        /// The second reference.
+        b: MateReferenceView,
+    },
     /// Pull a point of an occurrence towards the pointer as far as the mates allow, the other free components moving
     /// least: one frame of a drag. The poses are kept for the next frame but are no step of the history until
     /// [`AssemblyRequest::EndDrag`]. The reply is [`crate::part::ReplyBody::Placed`].
@@ -411,8 +419,8 @@ pub enum MateReferenceView {
     },
 }
 
-/// The kind of a mate with its parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+/// The kind of a mate with its parameters and its references beyond the first two.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum MateKindView {
@@ -438,6 +446,91 @@ pub enum MateKindView {
     },
     /// The relative pose of the two occurrences stays as it is when the mate is added.
     Lock,
+    /// B coincides with the mirror image of A in the plane.
+    Symmetric {
+        /// The plane of symmetry: a plane or a planar face of any occurrence, or a base plane.
+        plane: MateReferenceView,
+    },
+    /// The tab (A, or the faces A and A2) is centred in the groove between the faces B and B2.
+    Width {
+        /// The second face of a tab of two faces, in the occurrence of A.
+        a2: Option<MateReferenceView>,
+        /// The second face of the groove, in the occurrence of B.
+        b2: MateReferenceView,
+    },
+    /// The centre of A's profile lies on the normal through the centre of B's profile at the offset.
+    ProfileCentre {
+        /// In mm, of any sign.
+        offset: f64,
+    },
+    /// The point A lies on the path that begins with B.
+    Path {
+        /// The further pieces of the path, in the occurrence of B.
+        further: Vec<MateReferenceView>,
+        /// Where along the path the point is.
+        along: PathAlongView,
+    },
+    /// The travel of B along its direction is the ratio times the travel of A, each from where the solve starts.
+    LinearCoupler {
+        /// Not 0.
+        ratio: f64,
+        /// The occurrence A's travel is measured in; the assembly where none.
+        a_reference: Option<MateReferenceView>,
+        /// The occurrence B's travel is measured in; the assembly where none.
+        b_reference: Option<MateReferenceView>,
+    },
+}
+
+/// Where along its path the point of a path mate is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PathAlongView {
+    /// Anywhere between the ends.
+    Free,
+    /// At this length of the path from its start.
+    Distance {
+        /// In mm, at least 0.
+        distance: f64,
+    },
+    /// At this share of the length of the path.
+    Share {
+        /// In [0, 1].
+        share: f64,
+    },
+}
+
+/// The kind of a mate without its parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MateKindCode {
+    /// [`MateKindView::Coincident`].
+    Coincident,
+    /// [`MateKindView::Concentric`].
+    Concentric,
+    /// [`MateKindView::Parallel`].
+    Parallel,
+    /// [`MateKindView::Perpendicular`].
+    Perpendicular,
+    /// [`MateKindView::Tangent`].
+    Tangent,
+    /// [`MateKindView::Distance`].
+    Distance,
+    /// [`MateKindView::Angle`].
+    Angle,
+    /// [`MateKindView::Lock`].
+    Lock,
+    /// [`MateKindView::Symmetric`].
+    Symmetric,
+    /// [`MateKindView::Width`].
+    Width,
+    /// [`MateKindView::ProfileCentre`].
+    ProfileCentre,
+    /// [`MateKindView::Path`].
+    Path,
+    /// [`MateKindView::LinearCoupler`].
+    LinearCoupler,
 }
 
 /// Whether two directions a mate relates point the same way or opposite ways.
@@ -467,7 +560,7 @@ pub enum SideView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct MateSpec {
-    /// The kind and its parameter.
+    /// The kind, its parameters and its further references.
     pub kind: MateKindView,
     /// The first side.
     pub a: MateReferenceView,

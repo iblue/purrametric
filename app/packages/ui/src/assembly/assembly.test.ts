@@ -13,10 +13,14 @@ import {
   assemblyDocument,
   BOLT,
   BRACKET,
+  BRACKET_EDGE,
+  BRACKET_FACE,
+  BRACKET_VERTEX,
   BRACKET_IMAGE,
   editedView,
   EXPLODE,
   MATE,
+  MATE_KINDS,
   MIRROR,
   PATTERN,
   PIN,
@@ -37,6 +41,22 @@ import {
 } from './commands';
 import { definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
 import {
+  MATE_A_FIELD,
+  MATE_B_FIELD,
+  mateDraft,
+  matePage,
+  matePreviewRequest,
+  mateReferences,
+  mateSpec,
+  newMate,
+  NEW_MATE_ANGLE,
+  NEW_MATE_DISTANCE,
+  offeredMateKinds,
+  PAGE_MATE_KINDS,
+  withMateKind,
+  withMateKinds,
+} from './mate-draft';
+import {
   AXIS_FIELD,
   basePlaneInto,
   closeAssemblyPage,
@@ -46,18 +66,10 @@ import {
   firstField,
   FIRST_FIELD,
   gizmoFrame,
-  MATE_A_FIELD,
-  MATE_B_FIELD,
-  mateDraft,
-  matePreviewRequest,
-  mateSpec,
   memberInto,
   moveRequest,
   newCircularPattern,
   newLinearPattern,
-  newMate,
-  NEW_MATE_ANGLE,
-  NEW_MATE_DISTANCE,
   openAssemblyPage,
   NEW_SPACING,
   pageComplete,
@@ -69,7 +81,6 @@ import {
   placingDefinition,
   PLANE_FIELD,
   SEEDS_FIELD,
-  withMateKind,
   withSecondDirection,
 } from './pages';
 import {
@@ -169,15 +180,18 @@ describe('the texts of an assembly', () => {
     if (!free || !fixed || !unsolved || !instance || !image) {
       throw new Error('the fixture has these occurrences');
     }
-    expect(stateMarker(free, t)).toEqual({ text: 'tree.state.free', tip: t('component.dof', { count: 3 }) });
-    expect(stateMarker(fixed, t)?.text).toBe('tree.state.fixed');
-    expect(stateMarker({ ...free, state: { type: 'free', freedom: 0 } }, t)).toBeNull();
-    expect(stateMarker({ ...free, state: { type: 'conflict' } }, t)?.text).toBe('tree.state.conflict');
+    expect(stateMarker(free, 'en')).toEqual({ text: 'tree.state.free', tip: t('component.dof.other', { count: '3' }) });
+    expect(stateMarker({ ...free, state: { type: 'free', freedom: 1 } }, 'en')?.tip).toBe(
+      t('component.dof.one', { count: '1' }),
+    );
+    expect(stateMarker(fixed, 'en')?.text).toBe('tree.state.fixed');
+    expect(stateMarker({ ...free, state: { type: 'free', freedom: 0 } }, 'en')).toBeNull();
+    expect(stateMarker({ ...free, state: { type: 'conflict' } }, 'en')?.text).toBe('tree.state.conflict');
     // Before a solve, the flag tells.
-    expect(stateMarker(unsolved, t)).toEqual({ text: 'tree.state.free', tip: t('tree.state.freeTip') });
-    expect(stateMarker({ ...unsolved, fixed: true }, t)?.text).toBe('tree.state.fixed');
-    expect(stateMarker(instance, t)).toBeNull();
-    expect(stateMarker(image, t)).toBeNull();
+    expect(stateMarker(unsolved, 'en')).toEqual({ text: 'tree.state.free', tip: t('tree.state.freeTip') });
+    expect(stateMarker({ ...unsolved, fixed: true }, 'en')?.text).toBe('tree.state.fixed');
+    expect(stateMarker(instance, 'en')).toBeNull();
+    expect(stateMarker(image, 'en')).toBeNull();
   });
 
   it('lists the occurrences one level below a path', () => {
@@ -235,7 +249,14 @@ describe('the pages of an assembly', () => {
     expect(skipped?.kind === 'pattern' && skipped.spec.skip).toEqual([{ first: 2, second: 1 }]);
     expect(skipped && memberInto(skipped, FIRST_FIELD, 16, VIEW)).toMatchObject({ spec: { skip: [] } });
     // A click on its face in the view skips it too: the faces of an instance cannot carry the pattern's own direction.
-    const face = { kind: 'placement', placement: 3, face: 99, point: [0, 0, 0], local: [0, 0, 0] } as const;
+    const face = {
+      kind: 'placement',
+      placement: 3,
+      object: 'face',
+      name: 99,
+      point: [0, 0, 0],
+      local: [0, 0, 0],
+    } as const;
     expect(pickedInto(page, FIRST_FIELD, face, app)).toMatchObject({
       spec: { skip: [{ first: 2, second: 1 }], carriers: [null] },
     });
@@ -246,7 +267,14 @@ describe('the pages of an assembly', () => {
 
   it('take a face as a direction or a plane, and a base plane as a plane', () => {
     const app = appHolding();
-    const face = { kind: 'placement', placement: 2, face: 99, point: [0, 0, 0], local: [0, 0, 0] } as const;
+    const face = {
+      kind: 'placement',
+      placement: 2,
+      object: 'face',
+      name: 99,
+      point: [0, 0, 0],
+      local: [0, 0, 0],
+    } as const;
     const pattern = { kind: 'pattern', target: null, spec: newCircularPattern([11]) } as const;
     const onFace = pickedInto(pattern, AXIS_FIELD, face, app);
     expect(onFace?.kind === 'pattern' && onFace.spec.layout.type === 'circular' && onFace.spec.layout.axis).toEqual({
@@ -267,7 +295,14 @@ describe('the pages of an assembly', () => {
   it('place a chosen definition where a click hits, and at the origin on OK', () => {
     const source = { source: { type: 'existing', definition: BOLT }, label: 'Bolt' } as const;
     const page = { kind: 'insert', source } as const;
-    const hit = { kind: 'placement', placement: 0, face: 3, point: [4, 5, 6], local: [4, 5, 6] } as const;
+    const hit = {
+      kind: 'placement',
+      placement: 0,
+      object: 'face',
+      name: 3,
+      point: [4, 5, 6],
+      local: [4, 5, 6],
+    } as const;
     expect(placeRequest(page, hit)).toMatchObject({ type: 'insertComponent', at: [4, 5, 6] });
     expect(placeRequest(page, null)).toBeNull();
     expect(placeRequest({ kind: 'insert', source: null }, hit)).toBeNull();
@@ -326,12 +361,9 @@ describe('the pages of an assembly', () => {
   });
 });
 
-/** The page of a new mate with `draft`. */
-const matePage = (draft: MateDraft = newMate()) => ({ kind: 'mate', target: null, draft }) as const;
-
 /** A click on the face 7 of the placement `placement`. */
 const face = (placement: number) =>
-  ({ kind: 'placement', placement, face: 7, point: [0, 0, 0], local: [0, 0, 0] }) as const;
+  ({ kind: 'placement', placement, object: 'face', name: 7, point: [0, 0, 0], local: [0, 0, 0] }) as const;
 
 /** The base plane Top of the root, clicked. */
 const top = { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] } as const;
@@ -362,9 +394,9 @@ describe('the page of a mate', () => {
 
   it('takes a face or a base plane as a reference, then the second, and for a lock whole components', () => {
     const app = appHolding();
-    const page = matePage();
+    const page = matePage(null, newMate());
     expect(firstField(page)).toBe(MATE_A_FIELD);
-    expect(pickableOn(page, MATE_A_FIELD)).toEqual(['placement', 'basePlane']);
+    expect(pickableOn(page, MATE_A_FIELD)).toEqual(['placement', 'placementEdge', 'placementVertex', 'basePlane']);
     const first = pickedInto(page, MATE_A_FIELD, face(0), app);
     expect(first?.kind === 'mate' && first.draft.a).toEqual({ type: 'on', source: { path: [11], reference: 7 } });
     expect(first && fieldAfterPick(first, MATE_A_FIELD)).toBe(MATE_B_FIELD);
@@ -380,7 +412,7 @@ describe('the page of a mate', () => {
     expect(nested?.kind === 'mate' && nested.draft.a).toEqual({ type: 'on', source: { path: [14, 15], reference: 7 } });
     expect(nested && fieldAfterPick(nested, MATE_A_FIELD)).toBe(MATE_A_FIELD);
     expect(nested && pageComponents(nested)).toEqual([14]);
-    const lock = matePage(withMateKind(newMate(), 'lock'));
+    const lock = matePage(null, withMateKind(newMate(), 'lock'));
     expect(pickableOn(lock, MATE_A_FIELD)).toEqual(['placement']);
     expect(pickedInto(lock, MATE_A_FIELD, top, app)).toBeNull();
     const locked = pickedInto(lock, MATE_A_FIELD, face(2), app);
@@ -397,30 +429,76 @@ describe('the page of a mate', () => {
     if (!mate) {
       throw new Error('the fixture has a mate');
     }
-    const half = matePage({ ...newMate(), a: mate.spec.a });
+    const half = matePage(null, { ...newMate(), a: mate.spec.a });
     expect([pageRequest(half), matePreviewRequest(half), pageComplete(half)]).toEqual([null, null, false]);
     const draft = mateDraft(mate.spec);
     expect(mateSpec(draft)).toEqual(mate.spec);
-    expect(pageRequest(matePage(draft))).toEqual({ type: 'addMate', spec: mate.spec, quality: null });
-    const edited = { kind: 'mate', target: MATE, draft } as const;
+    expect(pageRequest(matePage(null, draft))).toEqual({ type: 'addMate', spec: mate.spec, quality: null });
+    const edited = matePage(MATE, draft);
     expect(pageRequest(edited)).toEqual({ type: 'editMate', mate: MATE, spec: mate.spec, quality: null });
     expect(matePreviewRequest(edited)).toEqual({ type: 'previewMate', mate: MATE, spec: mate.spec });
     expect(matePreviewRequest({ kind: 'move', component: 11 })).toBeNull();
     expect(pageComponents(edited)).toEqual([11, 12]);
   });
 
+  it('offers the kinds the kernel answers for its pair, keeping a kind the pair supports, else taking the first', () => {
+    const [mate] = VIEW.mates;
+    if (!mate) {
+      throw new Error('the fixture has a mate');
+    }
+    const { a, b } = mate.spec;
+    const page = matePage(null, { ...newMate(), a, b });
+    expect(page.offered).toBeNull();
+    expect(offeredMateKinds(page)).toEqual(PAGE_MATE_KINDS);
+    // Coincident is supported: it stays, and the page offers the pair's kinds in its own order, with the kinds a further
+    // role decides (the plane of a symmetric mate, the groove of a width), which the kernel cannot answer for a pair.
+    const answered = withMateKinds(page, a, b, MATE_KINDS);
+    expect(answered).toEqual({ ...page, offered: { a, b, kinds: MATE_KINDS.kinds } });
+    expect(answered.kind === 'mate' && offeredMateKinds(answered)).toEqual([
+      'coincident',
+      'parallel',
+      'lock',
+      'distance',
+      'symmetric',
+      'width',
+    ]);
+    // Such a kind stays whatever the pair supports.
+    const symmetric = matePage(null, { ...withMateKind(newMate(), 'symmetric'), a, b });
+    expect(withMateKinds(symmetric, a, b, MATE_KINDS)).toMatchObject({ draft: symmetric.draft });
+    // A kind the pair does not support becomes the pair's first, its choices reset as on a change of the kind.
+    const tangent = matePage(null, { ...withMateKind(newMate(), 'tangent'), a, b, side: 'negative' });
+    const switched = withMateKinds(tangent, a, b, { kinds: ['parallel', 'distance', 'lock'], first: 'distance' });
+    expect(switched.kind === 'mate' && switched.draft).toEqual(withMateKind(tangent.draft, 'distance'));
+    // A reference picked again is another object, even with the same value: the answer is not for it.
+    const repicked = matePage(null, { ...page.draft, b: { ...b } });
+    expect(withMateKinds(repicked, a, b, MATE_KINDS)).toBe(repicked);
+    expect(offeredMateKinds({ ...repicked, offered: { a, b, kinds: MATE_KINDS.kinds } })).toEqual(PAGE_MATE_KINDS);
+    const move = { kind: 'move', component: null } as const;
+    expect(withMateKinds(move, a, b, MATE_KINDS)).toBe(move);
+  });
+
   it('names a reference by what it lies on, and shows the components of a selected mate as selected', () => {
-    expect(mateReferenceText(VIEW, on([11], 7), t)).toBe(t('asm.onFace', { component: 'Bracket<1>' }));
-    expect(mateReferenceText(VIEW, on([14, 15], null), t)).toBe('Pin<1>');
-    expect(mateReferenceText(VIEW, { type: 'assembly', base: { type: 'plane', plane: 'Top' } }, t)).toBe(
+    const document = assemblyDocument();
+    const bracket = { component: 'Bracket<1>' };
+    expect(mateReferenceText(document, on([11], BRACKET_FACE), t)).toBe(t('asm.onFace', bracket));
+    expect(mateReferenceText(document, on([11], BRACKET_EDGE), t)).toBe(t('asm.onEdge', bracket));
+    expect(mateReferenceText(document, on([11], BRACKET_VERTEX), t)).toBe(t('asm.onVertex', bracket));
+    // An object the meshes of its definition do not show is an object of its component.
+    expect(mateReferenceText(document, on([11], 99), t)).toBe(t('asm.onObject', bracket));
+    expect(mateReferenceText(document, on([14, 15], null), t)).toBe('Pin<1>');
+    expect(mateReferenceText(document, { type: 'assembly', base: { type: 'plane', plane: 'Top' } }, t)).toBe(
       t('plane.Top'),
     );
-    expect(mateReferenceText(VIEW, { type: 'base', path: [12], base: { type: 'axis', axis: 'X' } }, t)).toBe(
+    expect(mateReferenceText(document, { type: 'base', path: [12], base: { type: 'axis', axis: 'X' } }, t)).toBe(
       t('mate.baseOf', { base: t('pattern.worldAxis.X'), component: 'Bracket<2>' }),
     );
-    expect(mateReferenceText(VIEW, { type: 'assembly', base: { type: 'origin' } }, t)).toBe(t('mate.origin'));
-    expect(mateComponents({ a: on([11], 7), b: on([11], 8) })).toEqual([11]);
-    expect(mateComponents({ a: null, b: null })).toEqual([]);
+    expect(mateReferenceText(document, { type: 'assembly', base: { type: 'origin' } }, t)).toBe(t('mate.origin'));
+    expect(mateComponents([on([11], 7), on([11], 8)])).toEqual([11]);
+    expect(mateComponents([])).toEqual([]);
+    // Every reference of a mate relates its component, the further ones too.
+    const coupler = withMateKind({ ...newMate(), a: on([11], 7), b: on([12], 7) }, 'linearCoupler');
+    const measured = coupler.kind.type === 'linearCoupler' ? { ...coupler.kind, aReference: on([13], null) } : null;
+    expect(measured && mateComponents(mateReferences({ ...coupler, kind: measured }))).toEqual([11, 12, 13]);
     expect(emphasizedMembers(assemblyDocument(), [MATE])).toEqual([MATE, 11, 12]);
     expect(emphasizedMembers(assemblyDocument(), [13])).toEqual([13]);
   });

@@ -71,10 +71,10 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 509,
+        "CurveEvaluations": 623,
         "CurveSurfaceIntersections": 6,
         "FaceIntersections": 2,
-        "Projections": 6,
+        "Projections": 20,
         "SurfaceEvaluations": 400,
         "SurfaceIntersections": 2
       }
@@ -87,14 +87,14 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 33,
-        "CurveEvaluations": 1537,
+        "CurveEvaluations": 1743,
         "CurveSurfaceIntersections": 40,
         "IsolationParts": 728,
         "LeafCopies": 20,
-        "Projections": 325,
+        "Projections": 378,
         "RootSteps": 40,
-        "SurfaceEvaluations": 997,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 1069,
+        "SurfaceIntersections": 6
       }
     },
     {
@@ -114,12 +114,12 @@
       "counters": {
         "CandidatePairs": 11,
         "Classifications": 27,
-        "CurveEvaluations": 588,
+        "CurveEvaluations": 618,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 4,
         "IsolationParts": 36,
         "LeafCopies": 4,
-        "Projections": 168,
+        "Projections": 174,
         "SurfaceEvaluations": 380,
         "SurfaceIntersections": 4
       }
@@ -129,12 +129,12 @@
       "counters": {
         "CandidatePairs": 154,
         "Classifications": 142,
-        "CurveEvaluations": 3348,
+        "CurveEvaluations": 3552,
         "CurveSurfaceIntersections": 72,
         "FaceIntersections": 20,
         "IsolationParts": 2642,
         "LeafCopies": 14,
-        "Projections": 1444,
+        "Projections": 1472,
         "RootSteps": 34,
         "SurfaceEvaluations": 1214,
         "SurfaceIntersections": 20
@@ -144,13 +144,13 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 872,
+        "CurveEvaluations": 980,
         "CurveSurfaceIntersections": 18,
         "IsolationParts": 396,
         "LeafCopies": 20,
-        "Projections": 142,
+        "Projections": 158,
         "RootSteps": 16,
-        "SurfaceEvaluations": 641,
+        "SurfaceEvaluations": 661,
         "SurfaceIntersections": 2
       }
     },
@@ -176,12 +176,12 @@
       "counters": {
         "CandidatePairs": 194,
         "Classifications": 87,
-        "CurveEvaluations": 2339,
+        "CurveEvaluations": 2487,
         "CurveSurfaceIntersections": 73,
         "FaceIntersections": 23,
         "IsolationParts": 2024,
-        "LeafCopies": 28,
-        "Projections": 1217,
+        "LeafCopies": 29,
+        "Projections": 1237,
         "RootSteps": 22,
         "SurfaceEvaluations": 689,
         "SurfaceIntersections": 23

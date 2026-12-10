@@ -20,6 +20,7 @@ import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
+import type { MateKindCode } from "./MateKindCode";
 import type { MateView } from "./MateView";
 import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
@@ -328,7 +329,15 @@ occurrences: Array<OccurrenceView>,
 /**
  * The mates of the root.
  */
-mates: Array<MateView>, } | { "type": "assemblyFile", 
+mates: Array<MateView>, } | { "type": "mateKinds", 
+/**
+ * The kinds whose case tables have equations for the pair, in the order of [`MateKindCode`]; never empty.
+ */
+kinds: Array<MateKindCode>, 
+/**
+ * The kind a new mate of the pair takes: one of `kinds`.
+ */
+first: MateKindCode, } | { "type": "assemblyFile", 
 /**
  * The content of the file.
  */

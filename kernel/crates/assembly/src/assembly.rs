@@ -458,7 +458,14 @@ impl Assembly {
 
     /// Draws the name of a new object of the kind `kind`.
     pub(crate) fn new_name(&mut self, kind: Token) -> Name {
-        Name::numbered(None, kind, self.counters.next(kind))
+        let name = self.next_name(kind);
+        self.counters.next(kind);
+        name
+    }
+
+    /// The name [`Assembly::new_name`] draws next for an object of `kind`, without drawing it.
+    pub(crate) fn next_name(&self, kind: Token) -> Name {
+        Name::numbered(None, kind, self.counters.peek(kind))
     }
 
     /// This assembly with every definition `d` it names replaced by `map(d)`: what it is in another document.

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { barCommand, commandEnabled, renderShell } from '../components/shell.fixture';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
-import { assemblyAnswer, BRACKET, MATE } from './assembly.fixture';
+import { assemblyAnswer, BRACKET, MATE, MATE_KINDS } from './assembly.fixture';
 import { CSV_LINE_END } from './bom';
 
 afterEach(cleanup);
@@ -115,7 +115,19 @@ describe('the frame on an assembly', () => {
     fireEvent.doubleClick(underComponent);
     const kind = await screen.findByRole('combobox', { name: t('mate.type') });
     expect(kind.textContent).toContain(t('mate.kind.coincident'));
-    expect(screen.getByText(t('asm.onFace', { component: 'Bracket<2>' }))).toBeTruthy();
+    // The page asks which kinds the pair supports and offers only those, in its own order.
+    await waitFor(() => expect(sent(rendered, 'mateKinds')).toHaveLength(1));
+    const offered = (['coincident', 'parallel', 'lock', 'distance'] as const).map((code) => t(`mate.kind.${code}`));
+    expect(MATE_KINDS.kinds).toHaveLength(offered.length);
+    await waitFor(() =>
+      expect(
+        within(kind)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(offered),
+    );
+    // The kernel double sends the bracket without faces: the face is an object of its component.
+    expect(screen.getByText(t('asm.onObject', { component: 'Bracket<2>' }))).toBeTruthy();
     // The page previews the mate it holds; the 3D view shows the poses the kernel found.
     await waitFor(() => expect(sent(rendered, 'previewMate')).toMatchObject([{ mate: MATE }]));
     await waitFor(() => expect(rendered.app.store.getState().assembly?.placed).not.toBeNull());
@@ -126,6 +138,47 @@ describe('the frame on an assembly', () => {
     fireEvent.click(ok);
     await waitFor(() => expect(sent(rendered, 'editMate')).toMatchObject([{ mate: MATE }]));
     await waitFor(() => expect(rendered.app.store.getState().assembly?.placed).toBeNull());
+  });
+
+  it('offers the kinds of a group with the boxes of their roles and their values, and sends what the page holds', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.click(barCommand(t('command.mate')));
+    const group = await screen.findByRole('combobox', { name: t('mate.group') });
+    fireEvent.change(group, { target: { value: 'advanced' } });
+    const kind = screen.getByRole('combobox', { name: t('mate.type') });
+    const advanced = (['profileCentre', 'symmetric', 'width', 'path', 'linearCoupler'] as const).map((code) =>
+      t(`mate.kind.${code}`),
+    );
+    expect(
+      within(kind)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(advanced);
+    expect(screen.getByLabelText(t('mate.offset'))).toBeTruthy();
+    // A path: its point and its pieces, and where along it the point is.
+    fireEvent.change(kind, { target: { value: 'path' } });
+    expect(screen.getByRole('listbox', { name: t('mate.ref.point') })).toBeTruthy();
+    expect(screen.getByRole('listbox', { name: t('mate.ref.path') })).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: t('mate.mode') }), { target: { value: 'share' } });
+    expect(screen.getByLabelText(t('mate.share'))).toBeTruthy();
+    // A width: the tab, its optional second face, the groove and its second face.
+    fireEvent.change(kind, { target: { value: 'width' } });
+    const boxes = ['mate.ref.tab', 'mate.ref.a2', 'mate.ref.groove', 'mate.ref.b2'] as const;
+    for (const box of boxes) {
+      expect(screen.getByRole('listbox', { name: t(box) })).toBeTruthy();
+    }
+    const page = rendered.app.store.getState().mode;
+    expect(page.kind === 'assembly' && page.page.kind === 'mate' && page.page.draft.kind).toEqual({
+      type: 'width',
+      a2: null,
+      b2: null,
+    });
+    // A linear coupler: its ratio, and the components its travels are measured in.
+    fireEvent.change(kind, { target: { value: 'linearCoupler' } });
+    expect(screen.getByLabelText(t('mate.ratio'))).toBeTruthy();
+    expect(screen.getByRole('listbox', { name: t('mate.ref.aReference') }).textContent).toContain(
+      t('mate.refHintOccurrence'),
+    );
   });
 
   it('opens a page of the assembly in the left column, and sends what it holds on OK', async () => {

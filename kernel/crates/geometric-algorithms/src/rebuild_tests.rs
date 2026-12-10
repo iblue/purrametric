@@ -1,12 +1,11 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
-use pm_geometry::FIT_TRUE_ACCURACY;
 use pm_geometry::{Circle, Curve, Frame, KnotVector, Line, Nurbs};
 use pm_numerics::{cos, sin};
 
 use super::*;
-use crate::{GeometricAlgorithmsChain, GeometricAlgorithmsCurve};
+use crate::{GeometricAlgorithmsChain, GeometricAlgorithmsCurve, PROJECTION_TARGET};
 
 /// The rebuild of `degree` with `method`, ends held, tangents not.
 fn rebuild(degree: u32, method: RebuildMethod) -> Rebuild {
@@ -32,24 +31,34 @@ fn circle(r: f64) -> Curve {
     ))
 }
 
-/// A wavy cubic in space over [0, 1] whose control points are no fit of a lower degree.
-fn wave() -> CurveChain {
-    let points: Vec<Vec3> = (0..8)
+/// The control points of [`wave`].
+fn wave_points() -> Vec<Vec3> {
+    (0..8)
         .map(|i| {
             let x = i as f64 * 3.0;
             Vec3::new(x, 2.0 * sin(x / 3.0), 0.5 * cos(x / 2.0))
         })
+        .collect()
+}
+
+/// The chain of one B-spline of `degree` over [0, 1] with uniform simple knots through the control points `points`.
+fn spline(degree: usize, points: Vec<Vec3>) -> CurveChain {
+    let spans = points.len() - degree;
+    let inner = (1..spans).map(|i| i as f64 / spans as f64);
+    let knots: Vec<f64> = std::iter::repeat_n(0.0, degree + 1)
+        .chain(inner)
+        .chain(std::iter::repeat_n(1.0, degree + 1))
         .collect();
-    let knots = KnotVector::new(
-        3,
-        [vec![0.0; 4], vec![0.2, 0.4, 0.6, 0.8], vec![1.0; 4]].concat(),
-        false,
-    )
-    .expect("valid knots");
+    let knots = KnotVector::new(degree, knots, false).expect("valid knots");
     let curve = Curve::Nurbs(Arc::new(
         Nurbs::new(Arc::new(knots), points, Vec::new()).expect("regular"),
     ));
     CurveChain::new(vec![ChainPiece::new(curve, 0.0, 1.0, false)], false)
+}
+
+/// A wavy cubic in space over [0, 1] whose control points are no fit of a lower degree.
+fn wave() -> CurveChain {
+    spline(3, wave_points())
 }
 
 /// The largest distance of the data of `rebuilt` from `chain`, at 400 places of the data, each projected onto the
@@ -70,58 +79,142 @@ fn distance_to_chain(rebuilt: &Rebuilt, chain: &CurveChain) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// The fit of `count` control points of `rebuilding` round by round: its places, and the least squares at the shares
+/// and after each of `rounds` rounds of the parameter correction.
+fn rounds_of(rebuilding: &Rebuilding, count: usize, rounds: usize) -> (Vec<Place>, Vec<Fitted>) {
+    let (knots, corner_points) = rebuilding.knots(count);
+    let layings = rebuilding.layings(count, &corner_points);
+    let places = rebuilding.places(&knots).expect("places");
+    let shares = places.iter().map(|p| p.share).collect();
+    let mut fits = vec![rebuilding.fitted(&knots, &layings, &places, shares).expect("a fit")];
+    for _ in 0..rounds {
+        let next = rebuilding
+            .corrected(&knots, &layings, &places, fits.last().expect("a fit"))
+            .expect("a fit");
+        fits.push(next);
+    }
+    (places, fits)
+}
+
+/// The sum of the squared distances between the places and the points of `fitted` that stand for them.
+fn sum_of(places: &[Place], fitted: &Fitted) -> f64 {
+    places
+        .iter()
+        .zip(&fitted.ts)
+        .map(|(p, &t)| {
+            let d = fitted.data.eval(t).dist(p.point);
+            d * d
+        })
+        .sum()
+}
+
+/// The deviation of `fitted`, a fit of the chain of `rebuilding` without kept corners.
+fn deviation_of(rebuilding: &Rebuilding, fitted: &Fitted) -> f64 {
+    largest_distance(rebuilding.chain, &[], &fitted.data.chain().expect("regular"))
+}
+
 #[test]
-fn the_correction_brings_a_curve_of_the_degree_and_count_of_the_rebuild_close_to_itself() {
-    // A cubic Bézier span is data of 4 points of degree 3: the rebuild with them starts at the share of the arc length,
-    // and the correction moves the parameters towards those of the span. The rounds converge linearly and end when one
-    // gains less than the accuracy of a fit: close to the span, not on it.
-    let points = vec![
+fn a_b_spline_whose_parameter_is_its_share_of_the_length_gives_itself_back() {
+    // The base at s stands for the chain at the share s of its length. A B-spline whose parameter is that share, here
+    // a straight one with its control points at their Greville abscissae along a line, is its own first fit: the
+    // rebuild with its degree and count gives back its control points. A curve of the kernel is C2 within, so the
+    // degrees from 3.
+    let start = Vec3::new(1.0, -1.0, 3.0);
+    let along = Vec3::new(2.0, 1.0, -2.0) * (1.0 / 3.0);
+    for degree in [3, 4, 5] {
+        let count = degree + 4;
+        let spans = count - degree;
+        let mut knots = vec![0.0; degree + 1];
+        knots.extend((1..spans).map(|i| i as f64 / spans as f64));
+        knots.extend(vec![1.0; degree + 1]);
+        let points: Vec<Vec3> = pm_geometry::greville_abscissae(degree, &knots, false)
+            .iter()
+            .map(|&g| start + along * (10.0 * g))
+            .collect();
+        let chain = spline(degree, points.clone());
+        let rebuilt = chain
+            .rebuilt(&[], &rebuild(degree as u32, RebuildMethod::Count(count as u32)))
+            .expect("a fit");
+        for (p, q) in rebuilt.data().points().iter().zip(&points) {
+            assert!(p.dist(*q) <= FIT_ACCURACY, "{degree}: {p:?} against {q:?}");
+        }
+    }
+}
+
+#[test]
+fn a_curved_b_spline_rebuilt_with_its_degree_and_count_comes_closer_than_the_first_fit() {
+    // A cubic Bézier span and the wave, B-splines with uniform knots whose parameter is not their share of the
+    // length: the base with their degree and count is not the input. The rounds bring it closer than the first fit
+    // at the shares, and the deviation says how far it stays.
+    let span = vec![
         Vec3::ZERO,
         Vec3::new(1.0, 3.0, 0.0),
         Vec3::new(5.0, -1.0, 2.0),
         Vec3::new(6.0, 2.0, 1.0),
     ];
-    let knots = KnotVector::new(3, [vec![0.0; 4], vec![1.0; 4]].concat(), false).expect("valid knots");
-    let curve = Curve::Nurbs(Arc::new(
-        Nurbs::new(Arc::new(knots), points.clone(), Vec::new()).expect("regular"),
-    ));
-    let chain = CurveChain::new(vec![ChainPiece::new(curve, 0.0, 1.0, false)], false);
-    let rebuilding = Rebuilding::new(&chain, &[], &rebuild(3, RebuildMethod::Count(4))).expect("measured");
-    let rebuilt = chain.rebuilt(&[], &rebuild(3, RebuildMethod::Count(4))).expect("a fit");
-    assert_eq!(rebuilt.count(), 4);
-    assert!(rebuilt.rounds() > 1, "the parameters were corrected");
-    // The first round alone, at the shares of the arc length, against the corrected fit.
-    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-    let places = rebuilding.places(&knots).expect("places");
-    let shares: Vec<f64> = places.iter().map(|p| p.share).collect();
-    let layings = rebuilding.layings(4, &[]);
-    let exact: Vec<Vec3> = places.iter().map(|p| p.point).collect();
-    let (first, _) = SplineData::least_squares(3, knots, false, &layings, &shares, &exact).expect("a fit");
-    let (_, first_deviation) = rebuilding.measured_fit(&first, &places, &shares).expect("measured");
-    assert!(
-        rebuilt.deviation() < first_deviation / 10.0,
-        "{} against {first_deviation}",
-        rebuilt.deviation()
-    );
-    assert!(rebuilt.deviation() < 1e-3, "{}", rebuilt.deviation());
+    for points in [span, wave_points()] {
+        let chain = spline(3, points.clone());
+        let r = rebuild(3, RebuildMethod::Count(points.len() as u32));
+        let rebuilding = Rebuilding::new(&chain, &[], &r).expect("measured");
+        let (_, fits) = rounds_of(&rebuilding, points.len(), REBUILD_CORRECTIONS);
+        let (first, last) = (
+            deviation_of(&rebuilding, &fits[0]),
+            deviation_of(&rebuilding, &fits[REBUILD_CORRECTIONS]),
+        );
+        assert!(last < first, "{last} against {first}");
+        let rebuilt = chain.rebuilt(&[], &r).expect("a fit");
+        assert_eq!(rebuilt.deviation(), last);
+        assert!(distance_to_chain(&rebuilt, &chain) <= last + PROJECTION_TARGET);
+    }
 }
 
 #[test]
-fn the_deviation_measured_both_ways_bounds_the_distance_of_the_fit() {
-    // Measured at the places and halfway between their feet, the deviation lies below the true one between them, by
-    // at most the factor of every fit of the kernel measured at its places.
+fn the_deviation_is_the_largest_distance_both_ways() {
+    // The deviation against the distances of the fit from the chain and of the chain from the fit at 400 places each:
+    // not below them, and above them by no more than the maxima between the places.
     let chain = wave();
     for count in [4, 6, 10] {
         let rebuilt = chain
             .rebuilt(&[], &rebuild(3, RebuildMethod::Count(count)))
             .expect("a fit");
-        let measured = distance_to_chain(&rebuilt, &chain);
-        assert!(
-            measured <= FIT_TRUE_ACCURACY / FIT_ACCURACY * rebuilt.deviation(),
-            "{count}: {measured} against {}",
-            rebuilt.deviation()
+        let base = rebuilt.data().chain().expect("regular");
+        let sampled = distance_to_chain(&rebuilt, &chain).max(
+            (0..=400)
+                .map(|i| {
+                    let point = chain.pieces()[0].curve.eval(i as f64 / 400.0);
+                    let piece = &base.pieces()[0];
+                    piece.curve.project(point, piece.t0, piece.t1).1
+                })
+                .fold(0.0, f64::max),
         );
+        let deviation = rebuilt.deviation();
+        assert!(
+            sampled <= deviation + PROJECTION_TARGET,
+            "{count}: {sampled} against {deviation}"
+        );
+        assert!(deviation <= 1.01 * sampled, "{count}: {deviation} against {sampled}");
+        assert_eq!(rebuilt.deviation_of(&chain, &base), deviation);
     }
+}
+
+#[test]
+fn the_deviation_of_another_curve_of_the_knots_measures_it_as_the_fit() {
+    // The fit of a planar arc with its control points lifted by 0.5 out of the plane: every point of the lifted curve
+    // lies 0.5 above one of the fit, so its deviation lies within that of the fit of 0.5.
+    let arc = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
+    let rebuilt = arc.rebuilt(&[], &rebuild(3, RebuildMethod::Count(6))).expect("a fit");
+    let lifted = rebuilt
+        .data()
+        .with_points(
+            rebuilt.data().points().iter().map(|&p| p + Vec3::Z * 0.5).collect(),
+            Vec::new(),
+        )
+        .expect("no weights");
+    let deviation = rebuilt.deviation_of(&arc, &lifted.chain().expect("regular"));
+    assert!(
+        (deviation - 0.5).abs() <= rebuilt.deviation() + PROJECTION_TARGET,
+        "{deviation}"
+    );
 }
 
 #[test]
@@ -329,13 +422,192 @@ fn the_fewest_and_the_most_points_follow_from_what_is_held() {
 }
 
 #[test]
-fn a_quarter_circle_rebuilt_with_a_tolerance_lies_within_it_and_the_rounds_end() {
+fn a_quarter_circle_rebuilt_with_a_tolerance_takes_a_count_within_it_whose_predecessor_is_not() {
     let arc = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
     let rebuilt = arc
         .rebuilt(&[], &rebuild(3, RebuildMethod::Tolerance(1e-4)))
         .expect("a fit");
     assert!(rebuilt.reached());
+    assert!(rebuilt.deviation() <= 1e-4);
     assert!(distance_to_chain(&rebuilt, &arc) <= 1e-4 + 2.0 * LINEAR_RESOLUTION);
+    let fewer = arc
+        .rebuilt(&[], &rebuild(3, RebuildMethod::Count(rebuilt.count() as u32 - 1)))
+        .expect("a fit");
+    assert!(fewer.deviation() > 1e-4, "{}", fewer.deviation());
+}
+
+#[test]
+fn on_a_quarter_circle_the_deviation_falls_with_the_count() {
+    // The count method with 4, 6 and 10 cubic points. On a chain whose windings the spans do not resolve it need not
+    // fall; on the quarter circle it does.
+    let arc = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
+    let deviations = [4, 6, 10].map(|count| {
+        arc.rebuilt(&[], &rebuild(3, RebuildMethod::Count(count)))
+            .expect("a fit")
+            .deviation()
+    });
+    assert!(
+        deviations[0] > deviations[1] && deviations[1] > deviations[2],
+        "{deviations:?}"
+    );
+}
+
+#[test]
+fn every_round_lowers_the_sum_and_the_ends_of_the_stretches_keep_their_parameters() {
+    // Moving to the foot lengthens no distance, and the least squares at fixed parameters are the least for them. The
+    // places at the ends of the chain and at a kept corner keep their parameters, whether their points are held or not.
+    let arc = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
+    // A line into a quarter circle at a right angle, the corner kept.
+    let ell = CurveChain::new(
+        vec![
+            line(Vec3::new(6.0, 0.0, 0.0), -Vec3::X, 4.0),
+            ChainPiece::new(circle(2.0), 0.0, FRAC_PI_2, false),
+        ],
+        false,
+    );
+    let cases = [
+        (&arc, vec![], true),
+        (&arc, vec![], false),
+        (&wave(), vec![], false),
+        (&ell, vec![1], true),
+    ];
+    for (chain, kept, hold_ends) in cases {
+        for count in [8, 10] {
+            let r = Rebuild {
+                hold_ends,
+                keep_corners: !kept.is_empty(),
+                ..rebuild(3, RebuildMethod::Count(count as u32))
+            };
+            let rebuilding = Rebuilding::new(chain, &kept, &r).expect("measured");
+            let (places, fits) = rounds_of(&rebuilding, count, REBUILD_CORRECTIONS);
+            for w in fits.windows(2) {
+                let (before, after) = (sum_of(&places, &w[0]), sum_of(&places, &w[1]));
+                assert!(after <= before, "{count}: {after} against {before}");
+            }
+            for (place, &t) in places.iter().zip(&fits[REBUILD_CORRECTIONS].ts) {
+                if place.end {
+                    assert_eq!(t, place.share);
+                }
+            }
+            let ends = places.iter().filter(|p| p.end).count();
+            assert_eq!(ends, 2 + kept.len(), "the ends of the chain and the kept corners");
+        }
+    }
+}
+
+#[test]
+fn one_span_of_the_highest_degree_is_fitted_with_its_ends_held_and_with_its_tangents_held() {
+    // A Bézier span of the highest degree in space, rebuilt with its own degree and count: its places determine the
+    // span, ends held and tangents held, and the deviation is the largest distance of the base from it.
+    let degree = MAX_NURBS_DEGREE;
+    let points: Vec<Vec3> = (0..=degree)
+        .map(|i| {
+            let a = i as f64 * 0.35;
+            Vec3::new(4.0 * a, 3.0 * sin(a), 2.0 * cos(1.3 * a))
+        })
+        .collect();
+    let chain = spline(degree, points);
+    for hold_tangents in [false, true] {
+        let r = Rebuild {
+            hold_tangents,
+            ..rebuild(degree as u32, RebuildMethod::Count(degree as u32 + 1))
+        };
+        let rebuilt = chain.rebuilt(&[], &r).expect("a fit");
+        assert_eq!(rebuilt.count(), degree + 1);
+        let deviation = rebuilt.deviation();
+        assert!(
+            distance_to_chain(&rebuilt, &chain) <= deviation + PROJECTION_TARGET,
+            "{hold_tangents}: {deviation}"
+        );
+    }
+}
+
+#[test]
+fn with_its_ends_not_held_the_distances_at_the_ends_lie_within_the_deviation() {
+    // The places at the ends of the chain keep the parameters 0 and 1: the chain stands for the whole base, and a free
+    // end does not run where no place sees it. Measured apart from the rebuild, the ends of the chain lie within the
+    // deviation of the base, and every point of the base, its ends among them, within the deviation of the chain.
+    let arc = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
+    for (chain, degree, count) in [(&arc, 3, 4), (&arc, 3, 6), (&wave(), 3, 6), (&wave(), 5, 9)] {
+        let r = Rebuild {
+            hold_ends: false,
+            ..rebuild(degree, RebuildMethod::Count(count))
+        };
+        let rebuilt = chain.rebuilt(&[], &r).expect("a fit");
+        let deviation = rebuilt.deviation();
+        let base = rebuilt.data().chain().expect("regular");
+        let pieces = chain.pieces();
+        for end in [pieces[0].start(), pieces[pieces.len() - 1].end()] {
+            let distance = base
+                .pieces()
+                .iter()
+                .map(|p| p.curve.project(end, p.t0, p.t1).1)
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                distance <= deviation + PROJECTION_TARGET,
+                "{count}: {distance} against {deviation}"
+            );
+        }
+        assert!(distance_to_chain(&rebuilt, chain) <= deviation + PROJECTION_TARGET);
+    }
+}
+
+#[test]
+fn the_same_curve_cut_into_pieces_gives_the_same_base() {
+    // A quarter circle as one piece and as five, and the wave as one piece and cut at four parameters: the places lie
+    // by the share of the length alone, so the bases agree within the linear resolution.
+    let whole = CurveChain::new(vec![ChainPiece::new(circle(20.0), 0.0, FRAC_PI_2, false)], false);
+    let cuts = [0.0, 0.2, 0.5, 0.9, 1.3, FRAC_PI_2];
+    let cut = CurveChain::new(
+        cuts.windows(2)
+            .map(|w| ChainPiece::new(circle(20.0), w[0], w[1], false))
+            .collect(),
+        false,
+    );
+    let wave = wave();
+    let curve = wave.pieces()[0].curve.clone();
+    let at = [0.0, 0.13, 0.4, 0.55, 0.81, 1.0];
+    let wave_cut = CurveChain::new(
+        at.windows(2)
+            .map(|w| ChainPiece::new(curve.clone(), w[0], w[1], false))
+            .collect(),
+        false,
+    );
+    for (one, many) in [(&whole, &cut), (&wave, &wave_cut)] {
+        for count in [4, 7, 12] {
+            let r = rebuild(3, RebuildMethod::Count(count));
+            let (a, b) = (
+                one.rebuilt(&[], &r).expect("a fit"),
+                many.rebuilt(&[], &r).expect("a fit"),
+            );
+            for (p, q) in a.data().points().iter().zip(b.data().points()) {
+                assert!(p.dist(*q) <= LINEAR_RESOLUTION, "{count}: {p:?} against {q:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_planar_input_gives_a_base_in_its_plane_for_every_degree() {
+    // The wave laid into a tilted plane: every control point of every rebuild lies in it.
+    let normal = Vec3::new(1.0, -2.0, 2.0) * (1.0 / 3.0);
+    let u = normal.any_perpendicular();
+    let v = normal.cross(u);
+    let origin = Vec3::new(3.0, 1.0, -2.0);
+    let points: Vec<Vec3> = wave_points()
+        .iter()
+        .map(|p| origin + u * p.x + v * (p.y + p.z))
+        .collect();
+    let chain = spline(3, points);
+    for degree in REBUILD_MIN_DEGREE..=MAX_NURBS_DEGREE as u32 {
+        let rebuilt = chain
+            .rebuilt(&[], &rebuild(degree, RebuildMethod::Count(degree + 3)))
+            .expect("a fit");
+        for &point in rebuilt.data().points() {
+            let off = (point - origin).dot(normal).abs();
+            assert!(off <= FIT_ACCURACY, "{degree}: {point:?} lies {off} off the plane");
+        }
+    }
 }
 
 #[test]
@@ -378,7 +650,7 @@ fn a_straight_input_gives_a_straight_base_for_every_degree_and_count() {
         vec![line(start, along, 4.0), line(start + along * 4.0, along, 8.0)],
         false,
     );
-    for degree in REBUILD_MIN_DEGREE..=5 {
+    for degree in REBUILD_MIN_DEGREE..=MAX_NURBS_DEGREE as u32 {
         for count in degree + 1..=degree + 6 {
             let rebuilt = chain
                 .rebuilt(&[], &rebuild(degree, RebuildMethod::Count(count)))

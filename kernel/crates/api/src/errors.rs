@@ -1241,6 +1241,7 @@ impl Coded for CheckFailure {
             data.segment(match first {
                 CheckError::EdgeTooShort { .. } => "EdgeTooShort",
                 CheckError::LoopsCoincide { .. } => "LoopsCoincide",
+                CheckError::LoopsCross { .. } => "LoopsCross",
             });
         }
         data.objects([&self.body]);
@@ -1249,7 +1250,7 @@ impl Coded for CheckFailure {
                 CheckError::EdgeTooShort { edge, length } => {
                     data.objects([edge]).number(*length);
                 }
-                CheckError::LoopsCoincide { face, edges } => {
+                CheckError::LoopsCoincide { face, edges } | CheckError::LoopsCross { face, edges } => {
                     data.objects([face, &edges[0], &edges[1]]);
                 }
             }
@@ -1758,6 +1759,24 @@ impl Coded for MateError {
                 data.segment("Mate").segment("Reference").objects([mate]);
                 error.describe(data);
             }
+            MateError::SidesMixed { mate } => {
+                data.segment("Mate").segment("SidesMixed").objects([mate]);
+            }
+            MateError::NotAGroove { mate } => {
+                data.segment("Mate").segment("NotAGroove").objects([mate]);
+            }
+            MateError::NotPlanar { mate } => {
+                data.segment("Mate").segment("NotPlanar").objects([mate]);
+            }
+            MateError::NotAChain { mate } => {
+                data.segment("Mate").segment("NotAChain").objects([mate]);
+            }
+            MateError::FootLost { mate } => {
+                data.segment("Mate").segment("FootLost").objects([mate]);
+            }
+            MateError::FootAmbiguous { mate } => {
+                data.segment("Mate").segment("FootAmbiguous").objects([mate]);
+            }
             MateError::Parameter { mate, error } => {
                 data.segment("Parameter");
                 match *error {
@@ -1769,6 +1788,12 @@ impl Coded for MateError {
                     }
                     MateParameterError::LimitsReversed { min, max } => {
                         data.segment("LimitsReversed").objects([mate]).number(min).number(max);
+                    }
+                    MateParameterError::ShareOutOfRange { value } => {
+                        data.segment("ShareOutOfRange").objects([mate]).number(value);
+                    }
+                    MateParameterError::CouplerRatioZero { value } => {
+                        data.segment("CouplerRatioZero").objects([mate]).number(value);
                     }
                     MateParameterError::Malformed => {
                         data.segment("MateMalformed").objects([mate]);
@@ -2174,9 +2199,47 @@ mod tests {
         let view = error_view(&reversed, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects, view.numbers),
-            ("Parameter.LimitsReversed", names.ids(&[first]), vec![3.0, 1.0]),
+            (
+                "Parameter.LimitsReversed",
+                names.ids(std::slice::from_ref(&first)),
+                vec![3.0, 1.0]
+            ),
             "a parameter of a mate is coded as a parameter of a feature"
         );
+        // The codes of the further roles and of the feet on paths name the mate alone.
+        let mate = || first.clone();
+        for (error, code) in [
+            (MateError::SidesMixed { mate: mate() }, "Mate.SidesMixed"),
+            (MateError::NotAGroove { mate: mate() }, "Mate.NotAGroove"),
+            (MateError::NotPlanar { mate: mate() }, "Mate.NotPlanar"),
+            (MateError::NotAChain { mate: mate() }, "Mate.NotAChain"),
+            (MateError::FootLost { mate: mate() }, "Mate.FootLost"),
+            (MateError::FootAmbiguous { mate: mate() }, "Mate.FootAmbiguous"),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, names.ids(std::slice::from_ref(&first)), vec![])
+            );
+        }
+        for (error, code, value) in [
+            (
+                MateParameterError::ShareOutOfRange { value: 1.2 },
+                "Parameter.ShareOutOfRange",
+                1.2,
+            ),
+            (
+                MateParameterError::CouplerRatioZero { value: 0.0 },
+                "Parameter.CouplerRatioZero",
+                0.0,
+            ),
+        ] {
+            let view = error_view(&MateError::Parameter { mate: mate(), error }, &mut names);
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, names.ids(std::slice::from_ref(&first)), vec![value])
+            );
+        }
     }
 
     #[test]
@@ -2474,6 +2537,28 @@ mod tests {
         let view = error_view(&FeatureError::Check(failure), &mut names);
         assert_eq!(view.code, "Check.LoopsCoincide");
         assert_eq!(view.objects.len(), 4);
+        assert!(view.numbers.is_empty());
+    }
+
+    #[test]
+    fn a_check_failure_names_the_face_and_the_edges_of_loops_that_cross() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![CheckError::LoopsCross {
+                face: face(),
+                edges: [edge(1), edge(2)],
+            }],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.LoopsCross");
+        // The body, then the face and the two edges.
+        assert_eq!(view.objects.len(), 4);
+        assert_eq!(
+            view.objects[1..],
+            [names.id(&face()), names.id(&edge(1)), names.id(&edge(2))]
+        );
         assert!(view.numbers.is_empty());
     }
 

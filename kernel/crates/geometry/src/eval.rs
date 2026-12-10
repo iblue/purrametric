@@ -1312,6 +1312,20 @@ pub trait CurveEval {
     /// normal cones of extrusions, whose normals follow from the tangents of their profile.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone;
 
+    /// A cone that surely contains every direction of C′ over [t0, t1], from what the curve stores without cutting it
+    /// into pieces: the tangent cone where it is a closed form (a line, a circle, an ellipse); for a polynomial NURBS
+    /// curve over a range within its knots the cone of the control points of its hodograph whose basis functions reach
+    /// into the range ([`crate::NurbsCurve`]); no statement otherwise. As wide as [`CurveEval::tangent_cone`] or wider, for
+    /// whoever asks it of many whole curves and decides only where it is narrow.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// O(1) for a closed form; for a NURBS curve O(log knots) and two square roots and a scalar product per control
+    /// point in the range; no allocation.
+    fn hull_tangent_cone(&self, t0: f64, t1: f64) -> NormalCone;
+
     /// A parameter in [t0, t1] where the tangent of the curve runs along the unit direction `d`, either way, within the
     /// angular resolution: the range halved, first half first, wherever its tangent cone ([`CurveEval::tangent_cone`],
     /// grown by the angular resolution) holds d or −d, down to a part of the parameter resolution ([`is_sliver`]), whose

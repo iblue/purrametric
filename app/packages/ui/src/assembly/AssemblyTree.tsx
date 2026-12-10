@@ -16,6 +16,7 @@ import { errorMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
 import { ASSEMBLY_OBJECT_MENU, COMPONENT_MENU, MATE_MENU, openObjectPage } from './commands';
 import { MATE_KIND_ICONS, occurrenceText, stateMarker } from './labels';
+import { mateReferences } from './mate-draft';
 import { basePlaneInto, fieldAfterPick, memberInto } from './pages';
 import { mateComponents } from './shown';
 
@@ -149,9 +150,9 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
     const children = childOccurrences(view, occurrence.path);
     const key = occurrence.path.join('/');
     const top = occurrence.path.length === 1 && occurrence.origin.type === 'component';
-    const mates = top ? view.mates.filter((mate) => mateComponents(mate.spec).includes(member)) : [];
+    const mates = top ? view.mates.filter((mate) => mateComponents(mateReferences(mate.spec)).includes(member)) : [];
     const expanded = children.length > 0 || mates.length > 0 ? open.has(key) : undefined;
-    const marker = stateMarker(occurrence, t);
+    const marker = stateMarker(occurrence, locale);
     const failure = definition?.failure ?? null;
     const outdated =
       definition?.source != null &&

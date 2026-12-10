@@ -7,7 +7,9 @@
 // move's offset along its axes by the travel of the pointer, as the manipulator measures it on the screen; dragging a
 // knob moves its control point in the plane of the two axes the view sees broadest. A drag changes the last active
 // move acting on the point, or a new move in the axes of the world that the press appends. Every component a drag
-// changes lands on the steps of a length; the kernel builds the curve.
+// changes lands on the steps of a length; the kernel builds the curve. The control point under the pointer, by its
+// knob or its manipulator here or by the rows of a move on the page, is the hovered one of the UI: its knob and the
+// rows of the moves acting on it light up together.
 import type { AppState } from '@purrametric/store';
 import {
   nearestOnScreen,
@@ -252,8 +254,9 @@ function sameHandle(a: ControlHandle | null, b: ControlHandle | null): boolean {
 /**
  * Draws what the report shows: the control polygon of the base faint and dashed, the edited curve tinted by its
  * deviation, the control polygon of the edited curve with a knob at every control point, and the arrows and squares
- * of the manipulator at control point `selected`; the knob or the handle `hovered` in the colour of the hover, the
- * handle `dragged` as the manipulator shows a drag.
+ * of the manipulator at control point `selected`; the knob of control point `hot` (the hovered one, see
+ * `UiState.hoverControlPoint`) and the handle of the manipulator `hovered` in the colour of the hover, the handle
+ * `dragged` as the manipulator shows a drag.
  *
  * # Preconditions
  * None.
@@ -262,7 +265,8 @@ export function paintControlPoints(
   overlay: OverlayContext,
   found: PageControlPoints,
   selected: number | null,
-  hovered: ControlHandle | null,
+  hot: number | null,
+  hovered: Handle | null,
   dragged: Handle | null,
 ): void {
   const { context } = overlay;
@@ -291,31 +295,32 @@ export function paintControlPoints(
   report.points.forEach((at, point) => {
     const screen = project(at);
     if (screen !== null) {
-      const hot = hovered?.kind === 'knob' && hovered.point === point;
-      paintKnob(context, screen, hot ? MARK_HOVER_COLOR : MARK_COLOR);
+      paintKnob(context, screen, point === hot ? MARK_HOVER_COLOR : MARK_COLOR);
     }
   });
   context.restore();
   const frame = selected === null ? null : frameAt(found, selected);
   if (frame !== null) {
     const shown = shifting(shownHandles(project, frame, overlay.pixel));
-    paintHandles(overlay, shown, dragged, hovered?.kind === 'manipulator' ? hovered.handle : null);
+    paintHandles(overlay, shown, dragged, hovered);
   }
 }
 
 /**
  * The control points of the open Edit Curve page: drawn on the overlay (see `paintControlPoints`), the handle under the
- * pointer emphasized. A press on a knob selects its control point, which then carries the manipulator, and starts a
- * drag of the point in the plane of `knobPlane`; a press on an arrow or a square of the manipulator a drag along its
- * axes. Both change the last active move acting on the point (see `moveOf`), or a new move of the point in the axes of
- * the world, which the press appends to the draft. Every step changes the draft (see `draggedOffset`) until the button
- * is released or the pointer leaves the view; the drag tells the store while it lasts (`setDragging`), which previews
- * coarse meanwhile. The overlay is drawn again whenever the draft changes; the selection ends with the page.
+ * pointer emphasized, its control point the hovered one of the UI (`UiState.hoverControlPoint`), and the knob of the
+ * one hovered on the page emphasized too. A press on a knob selects its control point, which then carries the
+ * manipulator, and starts a drag of the point in the plane of `knobPlane`; a press on an arrow or a square of the
+ * manipulator a drag along its axes. Both change the last active move acting on the point (see `moveOf`), or a new
+ * move of the point in the axes of the world, which the press appends to the draft. Every step changes the draft (see
+ * `draggedOffset`) until the button is released or the pointer leaves the view; the drag tells the store while it
+ * lasts (`setDragging`), which previews coarse meanwhile. The overlay is drawn again whenever the draft changes; the
+ * selection ends with the page.
  *
  * # Preconditions
  * None; without an Edit Curve's page the control points are none and take no input.
  */
-export function controlPointsController({ app, viewer }: HandlesDependencies): HandlesController {
+export function controlPointsController({ app, ui, viewer }: HandlesDependencies): HandlesController {
   let hovered: ControlHandle | null = null;
   let drag: ControlDrag | null = null;
   let selected: number | null = null;
@@ -328,6 +333,9 @@ export function controlPointsController({ app, viewer }: HandlesDependencies): H
   const current = () => pageControlPoints(app.store.getState());
   const setHovered = (handle: ControlHandle | null) => {
     if (!sameHandle(handle, hovered)) {
+      if (handle?.point !== hovered?.point) {
+        ui.setState({ hoverControlPoint: handle?.point ?? null });
+      }
       hovered = handle;
       viewer.requestPaint();
     }
@@ -362,7 +370,13 @@ export function controlPointsController({ app, viewer }: HandlesDependencies): H
       const { mode } = state;
       if (mode.kind !== 'editFeature' || mode.draft.spec.type !== 'editCurve') {
         selected = null;
+        setHovered(null);
       }
+      viewer.requestPaint();
+    }
+  });
+  const unsubscribeUi = ui.subscribe((state, previous) => {
+    if (state.hoverControlPoint !== previous.hoverControlPoint) {
       viewer.requestPaint();
     }
   });
@@ -419,15 +433,18 @@ export function controlPointsController({ app, viewer }: HandlesDependencies): H
     paint(overlay) {
       const found = current();
       if (found !== null) {
-        paintControlPoints(overlay, found, selected, hovered, drag?.handle ?? null);
+        const handle = hovered?.kind === 'manipulator' ? hovered.handle : null;
+        paintControlPoints(overlay, found, selected, ui.getState().hoverControlPoint, handle, drag?.handle ?? null);
       }
     },
     dragging: () => drag !== null,
     hoveredObject: () => null,
     dispose() {
       endDrag();
+      setHovered(null);
       stopPixel();
       unsubscribe();
+      unsubscribeUi();
     },
   };
 }

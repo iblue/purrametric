@@ -973,11 +973,36 @@ pub trait FaceAlgorithmsEdgeRef {
     fn joins_smoothly_along(self, samples: usize) -> bool;
 
     /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
-    /// fall away (the vertex questions find them); sections stay whole, also where they end at a vertex.
+    /// fall away (the vertex questions find them): within the sum of the tolerance of the end vertex and that of the
+    /// other edge, and a crossing or a touch whose zone holds an end vertex that lies on the other edge. The zone is
+    /// the stretch over which the curves stay within the width of the meeting at the vertex, the sum of the
+    /// tolerances of the edges and twice that of the vertex (the end of the edge and the place of the other that the
+    /// vertex lies on may lie that far apart): that of a crossing by the angle of the curves, that of a touch by their
+    /// curvatures. Sections stay whole, also where they end at a vertex.
     ///
     /// # Errors
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_curve`].
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError>;
+
+    /// True if every crossing of the curves of the edge and `other` lies in the zone of the crossing at the one vertex
+    /// they share, so that [`FaceAlgorithmsEdgeRef::intersect_edge`] keeps no transversal point: decided by the cones
+    /// of the tangents the curves store ([`pm_geometry::CurveEval::hull_tangent_cone`]), without intersecting them.
+    /// False where the cones do not decide, which says nothing about a crossing.
+    ///
+    /// The rule: the edges share exactly one vertex V, each at one of its ends only, and their cones, turned to point
+    /// away from V, are narrower than π/2 and lie at least the angle φ₀ > 0 apart ([`pm_geometry::NormalCone::angles_to`]).
+    /// A cone narrower than π/2 holds every sum of its directions, so a(t) − a_V lies in the cone of the edge, a_V the
+    /// point of its curve at V, and b(s) − b_V in that of `other`. Two vectors at least φ₀ apart differ by at least
+    /// sin(min(φ₀, π/2)) times the longer one, so where the curves come within the sum tol of the tolerances of the
+    /// edges, both points lie within r = max(|a_V − V|, |b_V − V|) + (tol + |a_V − b_V|) / sin(min(φ₀, π/2)) of V.
+    /// The curves cross there at an angle between the least and the largest angle of the cones, whose sine is at most
+    /// s₁, that of the angle among them nearest π/2; the zone of a crossing at V reaches at least w / s₁, w the width
+    /// of the meeting at V (the sum of tol and twice the tolerance of V). Where r lies within it and the end of one
+    /// edge lies on V within the tolerances of V and of that edge, every crossing is the one at V.
+    ///
+    /// # Cost
+    /// Two hull tangent cones, the points of both curves at V, an angle and two sines; no intersection.
+    fn crosses_only_at_shared_vertex(self, other: EdgeRef<'_>) -> bool;
 
     /// The curve of the edge against the surface of `face` over its range, with the tolerance of the edge plus the
     /// linear resolution, trimmed with the face: points kept inside the face and away from the ends of the edge;
@@ -1378,6 +1403,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
         lower::intersect_edge(self, other)
+    }
+
+    fn crosses_only_at_shared_vertex(self, other: EdgeRef<'_>) -> bool {
+        lower::crosses_only_at_shared_vertex(self, other)
     }
 
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {

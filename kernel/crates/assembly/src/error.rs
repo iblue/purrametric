@@ -189,6 +189,39 @@ pub enum MateError {
         /// Which.
         error: MateParameterError,
     },
+    /// A further reference of a side (the second face of a tab or a groove, a further piece of a path) lies in
+    /// another occurrence than the first reference of its side.
+    SidesMixed {
+        /// The mate.
+        mate: Name,
+    },
+    /// The faces of a groove or a tab of a width mate face the same way: they bound no gap between them.
+    NotAGroove {
+        /// The mate.
+        mate: Name,
+    },
+    /// A profile of a profile centre mate is a face that is not planar.
+    NotPlanar {
+        /// The mate.
+        mate: Name,
+    },
+    /// The pieces of a path do not form one chain: a piece is closed beside others, an end meets more than one other
+    /// end, or the pieces fall apart.
+    NotAChain {
+        /// The mate.
+        mate: Name,
+    },
+    /// The foot of a follower was lost during the solve: its local search did not converge.
+    FootLost {
+        /// The mate.
+        mate: Name,
+    },
+    /// The poses a solve starts from give a follower no foot: none is nearest in isolation (the follower at a centre
+    /// of curvature of its path), or two equally near feet lead to solutions of equal motion at different poses.
+    FootAmbiguous {
+        /// The mate.
+        mate: Name,
+    },
 }
 
 impl MateError {
@@ -210,7 +243,13 @@ impl MateError {
             | MateError::SameOccurrence { mate }
             | MateError::RadiiDiffer { mate, .. }
             | MateError::Reference { mate, .. }
-            | MateError::Parameter { mate, .. } => std::slice::from_ref(mate),
+            | MateError::Parameter { mate, .. }
+            | MateError::SidesMixed { mate }
+            | MateError::NotAGroove { mate }
+            | MateError::NotPlanar { mate }
+            | MateError::NotAChain { mate }
+            | MateError::FootLost { mate }
+            | MateError::FootAmbiguous { mate } => std::slice::from_ref(mate),
             MateError::Conflict { mates, .. }
             | MateError::Unsolved { mates }
             | MateError::LimitsUnsettled { mates } => mates,

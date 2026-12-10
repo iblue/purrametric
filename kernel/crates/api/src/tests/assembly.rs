@@ -5,8 +5,8 @@
 use pm_protocol::assembly::{
     AlignmentView, AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMotion,
     ComponentPatternLayout, ComponentPatternSpec, ComponentSource, ComponentStateView, DefinitionKind,
-    DefinitionMeshes, ExplodeMotionView, MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView,
-    MirrorPlaneSpec, MovedView, OccurrenceReferenceView, OccurrenceView, OriginView,
+    DefinitionMeshes, ExplodeMotionView, MateKindCode, MateKindView, MateReferenceView, MateSpec, MateStatusView,
+    MateView, MirrorPlaneSpec, MovedView, OccurrenceReferenceView, OccurrenceView, OriginView,
 };
 
 use super::*;
@@ -311,6 +311,37 @@ fn a_mate_is_suppressed_edited_and_deleted_and_a_refused_one_is_an_error() {
         panic!("a refused mate is an error of the kernel: {refused:?}");
     };
     assert_eq!(error.code, "Parameter.DistanceNegative");
+
+    // The kinds two top faces support, coincident first, the advanced kinds of two planar faces among them;
+    // both on one component: none, and why.
+    let [a, b] = tops.clone();
+    let asked = assembly_request(&mut ui, AssemblyRequest::MateKinds { a: a.clone(), b });
+    let ReplyBody::MateKinds { kinds, first } = asked else {
+        panic!("not the kinds: {asked:?}");
+    };
+    use MateKindCode::{Angle, Coincident, Distance, LinearCoupler, Lock, Parallel, Perpendicular, ProfileCentre};
+    assert_eq!(
+        kinds,
+        [
+            Coincident,
+            Parallel,
+            Perpendicular,
+            Distance,
+            Angle,
+            Lock,
+            ProfileCentre,
+            LinearCoupler
+        ]
+    );
+    assert_eq!(first, Coincident);
+    let same = ui.refused(RequestBody::Assembly {
+        request: AssemblyRequest::MateKinds { a: a.clone(), b: a },
+    });
+    let RequestError::Refused { error } = same else {
+        panic!("a pair on one component is an error of the kernel: {same:?}");
+    };
+    assert_eq!(error.code, "Mate.SameOccurrence");
+
     let (deleted, _) = assembly(assembly_request(
         &mut ui,
         AssemblyRequest::DeleteMates {

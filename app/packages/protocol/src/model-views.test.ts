@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Revived } from './envelope';
 import type { FaceMesh } from './generated';
-import { composeView, EMPTY_VIEW, sendsMeshOf, viewChanges } from './model-views';
+import { composeView, EMPTY_VIEW, meshObjectKind, sendsMeshOf, viewChanges } from './model-views';
 import { change, subdView } from './testing';
 
 /** A face mesh of one triangle with one edge. */
@@ -127,6 +127,19 @@ describe('sendsMeshOf', () => {
     // A face removed, the body and the objects of meshes not sent are not shown anew.
     expect([2, 9, 3, 103].map((name) => sendsMeshOf(sent, name))).toEqual([false, false, false, false]);
     expect(sendsMeshOf(change({}), 1)).toBe(false);
+  });
+});
+
+describe('meshObjectKind', () => {
+  it('names a face by its mesh, an edge on the boundary and a vertex at a corner of a mesh, none for another name', () => {
+    const view = composeView(EMPTY_VIEW, change({ faces: [mesh(1, 9)] }));
+    expect([1, 101, 201, 9, 3].map((name) => meshObjectKind(view, name))).toEqual([
+      'face',
+      'edge',
+      'vertex',
+      null,
+      null,
+    ]);
   });
 });
 

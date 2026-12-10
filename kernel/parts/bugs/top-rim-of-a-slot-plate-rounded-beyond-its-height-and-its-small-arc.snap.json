@@ -46,15 +46,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 44,
+        "CurveEvaluations": 52,
         "Projections": 8
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 420,
-        "Projections": 8,
+        "CurveEvaluations": 556,
+        "Projections": 36,
         "SurfaceEvaluations": 360
       }
     },
@@ -62,14 +62,14 @@
       "feature": "Fillet 1",
       "counters": {
         "BlendSections": 618,
-        "Classifications": 76,
-        "CurveEvaluations": 20144,
-        "Fits": 34,
-        "NewtonSolves": 1552,
-        "NewtonSteps": 538,
-        "Projections": 5040,
+        "Classifications": 82,
+        "CurveEvaluations": 13217,
+        "Fits": 31,
+        "NewtonSolves": 1436,
+        "NewtonSteps": 546,
+        "Projections": 4946,
         "RootSteps": 81,
-        "SurfaceEvaluations": 14085
+        "SurfaceEvaluations": 8707
       }
     }
   ]

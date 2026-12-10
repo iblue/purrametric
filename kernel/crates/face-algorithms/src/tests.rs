@@ -12,8 +12,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
-    Line, Line2, NormalSide, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval,
-    SweepSurface, Torus, Twist,
+    Line, Line2, NormalSide, NurbsCurve, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin};
@@ -24,7 +24,7 @@ use pm_topology::{
 
 use crate::classify::{Way, classify, first_crossing};
 use crate::face_face::{First, RingCurve, Side, beside_branch, coincidence_by, encloses_nothing, lying_on, tolerance};
-use crate::lower::{touch_at_end, touch_at_end_on_face};
+use crate::lower::{crossing_at_end, touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
@@ -3311,8 +3311,9 @@ fn a_solid_has_no_sides() {
 #[test]
 fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
     // A circle of radius 5 inside the rim of radius 10, touching it at (10, 0, 0), where the arc ends at a vertex: the
-    // curves stay within the tolerance of each other for √(2 · tol / (1/5 − 1/10)) = 0.02 mm along the rim. A touch
-    // reported 10⁻⁴ mm from the vertex is the vertex's; one 0.1 mm away is not.
+    // curves stay within the width of the meeting at the vertex, tol and twice the tolerance of the vertex, 4 · 10⁻⁵,
+    // for √(2 · 4 · 10⁻⁵ / (1/5 − 1/10)) ≈ 0.028 mm along the rim. A touch reported 10⁻⁴ mm from the vertex is the
+    // vertex's; one 0.1 mm away is not.
     let mut world = World::new();
     let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let rim = world.add_edge(
@@ -3345,7 +3346,7 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
         assert_eq!(touch_at_end(a, r, (-2.0 * s, s), position, tol), at_end, "{s}");
     }
     // A line tangent to the mantle of a cylinder of radius 1 along y, ending where it touches it, at (1, 0, 1): the
-    // zone is √(2 · tol / 1) ≈ 0.0063 mm wide.
+    // zone is √(2 · 4 · 10⁻⁵ / 1) ≈ 0.0089 mm wide.
     let column = cylinder_at(&mut world, 0.0, 1.0);
     let mantle = box_face(&world, column, 0);
     let (from, to) = (
@@ -3374,6 +3375,185 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
             origin: pm_geometric_algorithms::Origin::Constructed,
         };
         assert_eq!(touch_at_end_on_face(l, face, &point, tol), at_end, "{off}");
+    }
+}
+
+#[test]
+fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() {
+    // A line from the vertex at the origin along x, and a line through (0.01, 0, 0) at the angle β to it: they cross
+    // 0.01 mm from the vertex, which lies 0.01 · sin β from the second line. At β = 10⁻³ the lines stay within the
+    // width of the meeting at the vertex, the sum of their tolerances and twice that of the vertex, 4 · 10⁻⁵, for
+    // 0.04 mm about the crossing: it holds the vertex, which lies on the second line within its tolerance and that of
+    // the vertex, so the crossing is the vertex's and the question of the vertex on that line has it. At β = 10⁻² the
+    // zone is 0.004 mm and the crossing stays. A crossing at a right angle 0.01 mm away is not the vertex's.
+    let mut world = World::new();
+    let (origin, far) = (
+        world.add_vertex(Vec3::ZERO, None, None),
+        world.add_vertex(Vec3::X, None, None),
+    );
+    let along_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+        0.0,
+        1.0,
+        Some(origin),
+        Some(far),
+        None,
+        None,
+    );
+    let crossing = Vec3::new(0.01, 0.0, 0.0);
+    let line_at = |world: &mut World, angle: f64| {
+        let direction = Vec3::new(cos(angle), sin(angle), 0.0);
+        let half = 0.5;
+        let (from, to) = (
+            world.add_vertex(crossing - direction * half, None, None),
+            world.add_vertex(crossing + direction * half, None, None),
+        );
+        world.add_edge(
+            Curve::Line(Line::new(crossing - direction * half, direction)),
+            0.0,
+            2.0 * half,
+            Some(from),
+            Some(to),
+            None,
+            None,
+        )
+    };
+    let (flat, steeper, square) = (
+        line_at(&mut world, 1e-3),
+        line_at(&mut world, 1e-2),
+        line_at(&mut world, FRAC_PI_2),
+    );
+    let tol = 2.0 * LINEAR_RESOLUTION;
+    let x = world.edge(along_x);
+    for (other, at_end) in [(flat, true), (steeper, false), (square, false)] {
+        let o = world.edge(other);
+        assert_eq!(crossing_at_end(x, o, (0.01, 0.5), crossing, tol), at_end, "{other:?}");
+        let points = x.intersect_edge(o).expect("lines").points;
+        assert_eq!(points.len(), usize::from(!at_end), "{other:?}");
+        if let [p] = &points[..] {
+            assert_eq!(p.contact, Contact::Transversal);
+            assert!(p.position.dist(crossing) < 1e-12, "{p:?}");
+        }
+    }
+    assert!(
+        world.vertex(origin).on_edge(world.edge(flat)).is_some(),
+        "the vertex lies on the flat line, which the question of the vertex answers"
+    );
+    // Two lines at a right angle that end at a vertex 5 · 10⁻⁴ off each, with a tolerance of 6 · 10⁻⁴: each runs
+    // 5 · 10⁻⁴ past the other and they cross at the corner (0, 0), √2 · 5 · 10⁻⁴ ≈ 7.1 · 10⁻⁴ from the vertex, beyond
+    // its tolerance and that of the other line. The ends of the two lie 7.1 · 10⁻⁴ apart, within twice the tolerance
+    // of the vertex: the width of the meeting there is 2 · 10⁻⁵ + 1.2 · 10⁻³, and so is the zone of a crossing at a
+    // right angle. The crossing is the vertex's.
+    let off = 5e-4;
+    let corner = world.add_vertex(Vec3::new(-off, -off, 0.0), Some(1.2 * off), None);
+    let (x_far, y_far) = (
+        world.add_vertex(Vec3::X, None, None),
+        world.add_vertex(Vec3::Y, None, None),
+    );
+    let past_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(-off, 0.0, 0.0), Vec3::X)),
+        0.0,
+        1.0 + off,
+        Some(corner),
+        Some(x_far),
+        None,
+        None,
+    );
+    let past_y = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(0.0, -off, 0.0), Vec3::Y)),
+        0.0,
+        1.0 + off,
+        Some(corner),
+        Some(y_far),
+        None,
+        None,
+    );
+    let at_its_tolerance = world.add_vertex(Vec3::new(-off, -off, 0.0), Some(off), None);
+    let short_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::new(-off, 0.0, 0.0), Vec3::X)),
+        0.0,
+        1.0 + off,
+        Some(at_its_tolerance),
+        Some(x_far),
+        None,
+        None,
+    );
+    let (a, b) = (world.edge(past_x), world.edge(past_y));
+    assert!(crossing_at_end(a, b, (off, off), Vec3::ZERO, tol));
+    assert_eq!(a.intersect_edge(b).expect("lines").points, vec![]);
+    // The cones of the two lines bound the meetings to 5 · 10⁻⁴ + (2 · 10⁻⁶ + 7.1 · 10⁻⁴) ≈ 1.21 · 10⁻³ from the
+    // vertex, beyond the zone: they do not decide what the intersection finds.
+    assert!(!a.crosses_only_at_shared_vertex(b));
+    // With a tolerance of 5 · 10⁻⁴ the zone, 2 · 10⁻⁵ + 10⁻³, still holds the corner; a crossing 2 · 10⁻³ along the
+    // line from it does not.
+    let s = world.edge(short_x);
+    assert!(crossing_at_end(s, b, (off, off), Vec3::ZERO, tol));
+    assert!(!crossing_at_end(
+        s,
+        b,
+        (off + 2e-3, off),
+        Vec3::new(2e-3, 0.0, 0.0),
+        tol
+    ));
+}
+
+#[test]
+fn the_cones_at_a_shared_vertex_decide_only_pairs_whose_crossings_the_intersection_leaves_to_the_vertex() {
+    // Edges that leave the vertex at the origin, of the default tolerances: the width of the meeting there is
+    // 4 · 10⁻⁶, twice the tolerance of the meeting of two edges, so the cones decide where the sine of their least angle
+    // is at least half that of the angle between them nearest π/2.
+    let mut world = World::new();
+    let origin = world.add_vertex(Vec3::ZERO, None, None);
+    let edge_to = |world: &mut World, curve: Curve| {
+        let end = world.add_vertex(curve.eval(1.0), None, None);
+        world.add_edge(curve, 0.0, 1.0, Some(origin), Some(end), None, None)
+    };
+    let line = |angle: f64| Curve::Line(Line::new(Vec3::ZERO, Vec3::new(cos(angle), sin(angle), 0.0)));
+    let bezier = |points: [(f64, f64); 4]| {
+        let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")))
+    };
+    let x = edge_to(&mut world, line(0.0));
+    let square = edge_to(&mut world, line(FRAC_PI_2));
+    let slant = edge_to(&mut world, line(FRAC_PI_2 / 3.0));
+    let flat = edge_to(&mut world, line(1e-3));
+    // Leaves at 59° and turns to 37°: a cone of about 12° about 48°.
+    let bow = edge_to(&mut world, bezier([(0.0, 0.0), (0.3, 0.5), (0.6, 0.9), (1.0, 1.2)]));
+    // Leaves along y, turns along x and back down across the x axis: its hull is wider than π/2.
+    let hook = edge_to(&mut world, bezier([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, -1.0)]));
+    // Both ends shared with the line along x.
+    let x_end = world.edge(x).end().expect("open").id();
+    let arc = world.add_edge(
+        bezier([(0.0, 0.0), (0.3, 0.3), (0.7, 0.3), (1.0, 0.0)]),
+        0.0,
+        1.0,
+        Some(origin),
+        Some(x_end),
+        None,
+        None,
+    );
+    let transversal = |a: EdgeId, b: EdgeId| {
+        let points = world.edge(a).intersect_edge(world.edge(b)).expect("decided").points;
+        points.iter().filter(|p| p.contact == Contact::Transversal).count()
+    };
+    // The pairs the cones decide: at a right angle, at 30°, at 10⁻³ rad, a line and a curve; and the pairs they do
+    // not: a curve whose cone comes within 7° of a line at 30°, a curve that turns back across the line along x, two
+    // edges with both vertices in common.
+    for (a, b, decided, crossings) in [
+        (x, square, true, 0),
+        (x, slant, true, 0),
+        (x, flat, true, 0),
+        (x, bow, true, 0),
+        (slant, bow, false, 0),
+        (x, hook, false, 1),
+        (x, arc, false, 0),
+    ] {
+        let (ea, eb) = (world.edge(a), world.edge(b));
+        assert_eq!(ea.crosses_only_at_shared_vertex(eb), decided, "{a:?} {b:?}");
+        assert_eq!(eb.crosses_only_at_shared_vertex(ea), decided, "{b:?} {a:?}");
+        // The general case: where the cones decide, the intersection keeps no crossing either.
+        assert_eq!(transversal(a, b), crossings, "{a:?} {b:?}");
+        assert_eq!(transversal(b, a), crossings, "{b:?} {a:?}");
     }
 }
 

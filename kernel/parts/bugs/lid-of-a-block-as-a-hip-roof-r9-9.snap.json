@@ -48,23 +48,23 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 408,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 273,
-        "CurveEvaluations": 9769,
-        "CurveSurfaceIntersections": 264,
+        "Classifications": 283,
+        "CurveEvaluations": 11737,
+        "CurveSurfaceIntersections": 404,
         "IsolationParts": 6664,
         "LeafCopies": 19,
-        "NewtonSolves": 113,
-        "NewtonSteps": 171,
-        "Projections": 2622,
-        "RootSteps": 2026,
-        "SurfaceEvaluations": 6432,
+        "NewtonSolves": 189,
+        "NewtonSteps": 331,
+        "Projections": 3348,
+        "RootSteps": 2334,
+        "SurfaceEvaluations": 7850,
         "SurfaceIntersections": 25
       }
     }

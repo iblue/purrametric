@@ -34,6 +34,8 @@ import {
   type FrameView,
   composeView,
   EMPTY_VIEWS,
+  type MateKindCode,
+  type MateReferenceView,
   type MeshQualityView,
   type ModelView,
   type ModelViews,
@@ -372,6 +374,15 @@ export interface AppActions {
    * kernel answered it; a refusal is told the user.
    */
   placeRequest(request: Revived<AssemblyRequest>, purpose: 'drag' | 'previewMate'): Promise<boolean>;
+  /**
+   * The kinds a mate of the root between the references `a` and `b` can have, by the kernel's case tables, and the kind
+   * a new mate between them takes first; none if the kernel refused the pair or a later question replaced this one
+   * before it was sent. A refusal is not told the user: the caller decides what it means. Changes nothing.
+   */
+  mateKinds(
+    a: Revived<MateReferenceView>,
+    b: Revived<MateReferenceView>,
+  ): Promise<{ readonly kinds: readonly MateKindCode[]; readonly first: MateKindCode } | null>;
   /**
    * The bill of materials of the assembly in the structure `structure`: its rows, or none if the kernel refused (the
    * user is told why). Changes nothing.
@@ -1612,6 +1623,15 @@ export function createApp(dependencies: AppDependencies): App {
     async placeRequest(request, purpose) {
       const outcome = await send({ type: 'assembly', request }, { replace: purpose });
       return outcome.kind === 'ok';
+    },
+
+    async mateKinds(a, b) {
+      const outcome = await send(
+        { type: 'assembly', request: { type: 'mateKinds', a, b } },
+        { replace: 'mateKinds' },
+        false,
+      );
+      return outcome.kind === 'ok' && outcome.body.type === 'mateKinds' ? outcome.body : null;
     },
 
     async bom(structure) {

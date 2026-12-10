@@ -353,6 +353,10 @@ impl<'a> Regeneration<'a> {
                     face: self.state.name_of(Located::Face(face)),
                     edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
                 }),
+                DeepCheckError::LoopsCross { face, edges } => violations.push(CheckError::LoopsCross {
+                    face: self.state.name_of(Located::Face(face)),
+                    edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
+                }),
                 other => bugs.push(other),
             }
         }

@@ -2,18 +2,19 @@
 // kernel keeps with it (the mirror image of a definition by the label of its original, as the opposite hand), an
 // occurrence of a component as `Label<k>` with the instance number the kernel gave it, and the marker of its state; a
 // reference of a mate by what it lies on, and the icon of a kind of mate.
-import type {
-  AssemblyView,
-  BaseGeometryView,
-  DefinitionView,
-  MateKindView,
-  MateReferenceView,
-  OccurrenceView,
-  Revived,
+import {
+  type AssemblyView,
+  type BaseGeometryView,
+  type DefinitionView,
+  type MateKindCode,
+  type MateReferenceView,
+  meshObjectKind,
+  type OccurrenceView,
+  type Revived,
 } from '@purrametric/protocol';
-import { definitionOf, occurrenceAt } from '@purrametric/store';
+import { type AssemblyDocument, definitionOf, occurrenceAt } from '@purrametric/store';
 
-import type { MessageKey, Translate } from '../i18n/i18n';
+import { type Locale, type MessageKey, pluralKey, translate, type Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
 
 /**
@@ -63,7 +64,8 @@ function baseText(base: Revived<BaseGeometryView>, t: Translate): string {
 
 /**
  * The text of a reference of a mate: a base object of the assembly by its own text, one of a component with the
- * component's, a face as the face of its component, a component as a whole as the component.
+ * component's, a face, an edge or a vertex as that of its component (by the meshes of the component's definition; an
+ * object of a definition without them as an object of the component), a component as a whole as the component.
  *
  * # Preconditions
  * None.
@@ -72,24 +74,43 @@ function baseText(base: Revived<BaseGeometryView>, t: Translate): string {
  * O(occurrences · path length).
  */
 export function mateReferenceText(
-  view: Revived<AssemblyView>,
+  assembly: AssemblyDocument,
   reference: Revived<MateReferenceView>,
   t: Translate,
 ): string {
   if (reference.type === 'assembly') {
     return baseText(reference.base, t);
   }
+  const { view } = assembly;
   const path = reference.type === 'base' ? reference.path : reference.source.path;
   const occurrence = occurrenceAt(view, path);
   const component = occurrence === null ? '' : occurrenceText(view, occurrence, t);
   if (reference.type === 'base') {
     return t('mate.baseOf', { base: baseText(reference.base, t), component });
   }
-  return reference.source.reference === null ? component : t('asm.onFace', { component });
+  const { reference: object } = reference.source;
+  if (object === null) {
+    return component;
+  }
+  const meshes = occurrence === null ? undefined : assembly.meshes.get(occurrence.definition);
+  switch (meshes === undefined ? null : meshObjectKind(meshes, object)) {
+    case 'face':
+      return t('asm.onFace', { component });
+    case 'edge':
+      return t('asm.onEdge', { component });
+    case 'vertex':
+      return t('asm.onVertex', { component });
+    case null:
+      return t('asm.onObject', { component });
+  }
 }
 
-/** The icon of each kind of mate: those of the sketch's relations of the same meaning. */
-export const MATE_KIND_ICONS: Readonly<Record<MateKindView['type'], IconName>> = {
+/**
+ * The icon of each kind of mate: those of the sketch's relations of the same meaning (the symmetric mate the symmetric
+ * relation, the width the midpoint, the profile centre the concentric relation, the path the point on a curve, the
+ * linear coupler equal lengths).
+ */
+export const MATE_KIND_ICONS: Readonly<Record<MateKindCode, IconName>> = {
   coincident: 'coincident',
   parallel: 'parallel',
   perpendicular: 'perpendicular',
@@ -98,6 +119,11 @@ export const MATE_KIND_ICONS: Readonly<Record<MateKindView['type'], IconName>> =
   lock: 'fix',
   distance: 'dimension',
   angle: 'dimension',
+  profileCentre: 'concentric',
+  symmetric: 'symmetric',
+  width: 'midpoint',
+  path: 'pointOnCurve',
+  linearCoupler: 'equalLength',
 };
 
 /** The marker of a state: the key of its short text, and its explanation. */
@@ -115,7 +141,8 @@ export interface StateMarker {
  * # Preconditions
  * None.
  */
-export function stateMarker(occurrence: Revived<OccurrenceView>, t: Translate): StateMarker | null {
+export function stateMarker(occurrence: Revived<OccurrenceView>, locale: Locale): StateMarker | null {
+  const t: Translate = (key, params) => translate(locale, key, params);
   if (occurrence.origin.type !== 'component') {
     return null;
   }
@@ -130,7 +157,10 @@ export function stateMarker(occurrence: Revived<OccurrenceView>, t: Translate): 
     case 'free':
       return state.freedom === 0
         ? null
-        : { text: 'tree.state.free', tip: t('component.dof', { count: state.freedom }) };
+        : {
+            text: 'tree.state.free',
+            tip: t(pluralKey(locale, 'component.dof', state.freedom), { count: String(state.freedom) }),
+          };
     case 'conflict':
       return { text: 'tree.state.conflict', tip: t('tree.state.conflictTip') };
   }

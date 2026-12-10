@@ -597,14 +597,20 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 8928,
+        "CurveEvaluations": 10744,
+        "NewtonSolves": 50,
+        "NewtonSteps": 111,
+        "Projections": 78,
         "SurfaceEvaluations": 8928
       }
     },
     {
       "feature": "LinearPattern 1",
       "counters": {
-        "CurveEvaluations": 17856,
+        "CurveEvaluations": 21482,
+        "NewtonSolves": 94,
+        "NewtonSteps": 222,
+        "Projections": 156,
         "SurfaceEvaluations": 17856
       }
     }
