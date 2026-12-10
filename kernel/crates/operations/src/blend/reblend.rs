@@ -28,6 +28,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
     equal_exact, floored_tolerance, larger_exact, larger_tolerance, largest_exact, same_parameter, smaller_exact,
+    smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
@@ -47,6 +48,10 @@ pub(super) const SHARP_EDGE_REACH: f64 = 64.0;
 
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
 const CROSS_SAMPLES: usize = 3;
+
+/// The part of a band that one of its faces covered ([`Spine::parts`]): its lower share and its higher one, the face
+/// and its name.
+pub(crate) type Part = ([f64; 2], FaceId, Option<Name>);
 
 /// A blend taken out of a body, to be built again: the sharp edges it stands on, its cross section, its supports, its
 /// name and the courses of its run.
@@ -75,10 +80,13 @@ pub(crate) struct Spine {
     /// at the start of the run; `section` holds the largest value of each ([`BlendSection::with_runs_held`]). Empty for
     /// a blend without a course.
     pub courses: [Option<Arc<RunCourse>>; 2],
-    /// The faces of the blend of a run as they were: per face the part of the run it covered, its lower share and its
-    /// higher one, read like `courses`, the face and its name. A new face of the run takes the name of the old face
-    /// whose part holds the middle of its own ([`name_parts`]). Empty for a blend without a course.
-    pub parts: Vec<([f64; 2], FaceId, Option<Name>)>,
+    /// The faces of the band as they were: per face the part of the band it covered, its lower share and its higher
+    /// one, the face and its name. A new face of the band takes the name of the old face whose part holds the middle of
+    /// its own. For a run of a course the parts are the shares of the run its faces record, read like `courses`
+    /// ([`name_parts`]); for a band of several faces without a course they are measured as shares of the length of its
+    /// sharp edge from its start ([`Spine::share_at`], [`Spine::name_of_piece`]). Empty for a band of one face without a
+    /// course, and for a ring without a course, which has no place to measure from.
+    pub parts: Vec<Part>,
 }
 
 impl Spine {
@@ -109,10 +117,11 @@ impl Spine {
     }
 
     /// The edges of the spine in the order of its run: the path the lanes of `supports[0]` take along them, which run
-    /// in the direction of the run, as that support lies on its left. A closed edge alone, from its vertex round to it
-    /// again, is its own order: the run of a closed course goes around it from its vertex ([`unblend`]). None where
-    /// they are no one open path and no such edge: a ring, which has no place where its run closes, a closed path of
-    /// several edges, a gap or a branch.
+    /// in the direction of the run, as that support lies on its left, the path of a chain of this one band
+    /// ([`path_of`]) through all of its edges. A closed edge alone, from its vertex round to it again, is its own order:
+    /// the run of a closed course goes around it from its vertex ([`unblend`]). None where they are no one open path
+    /// and no such edge: a ring, which has no place where its run closes, a closed path of several edges, a gap or a
+    /// branch.
     ///
     /// # Cost
     /// O(edges²), no geometry.
@@ -122,28 +131,107 @@ impl Spine {
         {
             return world.edge(e).lane_in(self.supports[0]).map(|_| vec![e]);
         }
-        let lanes: Vec<(EdgeId, VertexId, VertexId)> = self
+        let lanes = left_lanes(world, &self.edges, |f| f == self.supports[0])?;
+        if lanes.iter().any(|l| l.1.is_none()) {
+            return None;
+        }
+        let [order] = <[Vec<EdgeId>; 1]>::try_from(path_of(&[lanes], false)?).ok()?;
+        (order.len() == self.edges.len()).then_some(order)
+    }
+
+    /// The share of the length of the edges of the spine at their point nearest `point`, measured from the start of
+    /// the path the lanes of `supports[0]` take along them, and that length.
+    ///
+    /// # Preconditions
+    /// The edges are in the order of that path ([`path_of`]), each with a lane on `supports[0]`.
+    ///
+    /// # Errors
+    /// None where a length does not converge.
+    ///
+    /// # Cost
+    /// Per edge a length and a projection; the length up to the nearest point.
+    pub(crate) fn share_at(&self, world: &World, point: Vec3) -> Option<(f64, f64)> {
+        let mut lengths = Vec::with_capacity(self.edges.len());
+        for &e in &self.edges {
+            let edge = world.edge(e);
+            lengths.push(edge.curve().length(edge.t0(), edge.t1()).ok()?);
+        }
+        let total: f64 = lengths.iter().sum();
+        let nearest = self
             .edges
             .iter()
-            .map(|&e| {
-                let lane = world.edge(e).lane_in(self.supports[0])?;
-                Some((e, lane.start_vertex()?.id(), lane.end_vertex()?.id()))
+            .enumerate()
+            .map(|(i, &e)| {
+                let edge = world.edge(e);
+                let (t, distance) = edge.curve().project(point, edge.t0(), edge.t1());
+                (i, t, distance)
             })
+            .min_by(|a, b| {
+                compare_exact(
+                    a.2,
+                    b.2,
+                    "the distances of a point to the edges of a path: the nearest of a list is any exact order",
+                )
+            })?;
+        let (i, t, _) = nearest;
+        let edge = world.edge(self.edges[i]);
+        let from_t0 = edge.curve().length(edge.t0(), t).ok()?;
+        let along = match edge.lane_in(self.supports[0])?.direction() {
+            Direction::Along => from_t0,
+            Direction::Against => lengths[i] - from_t0,
+        };
+        let before: f64 = lengths[..i].iter().sum();
+        Some(((before + along) / total, total))
+    }
+
+    /// The part of the face `face` on the spine, as a face of its band covers it: the smallest and the largest share
+    /// of the length of the edges of the spine at the vertices of the face ([`Spine::share_at`]).
+    ///
+    /// # Cost
+    /// Per vertex of the face that of [`Spine::share_at`].
+    fn part_of(&self, world: &World, face: FaceId) -> Option<[f64; 2]> {
+        let shares: Vec<f64> = face_vertices(world, face)
+            .into_iter()
+            .map(|v| self.share_at(world, world.vertex(v).point()).map(|(share, _)| share))
             .collect::<Option<_>>()?;
-        let mut at = lanes
-            .iter()
-            .find(|&&(_, start, _)| lanes.iter().all(|&(_, _, end)| end != start))?
-            .1;
-        let mut order = Vec::with_capacity(lanes.len());
-        while order.len() < lanes.len() {
-            let &(e, _, end) = lanes.iter().find(|&&(_, start, _)| start == at)?;
-            if order.contains(&e) {
-                return None;
-            }
-            order.push(e);
-            at = end;
+        Some([
+            smallest_exact(
+                shares.iter().copied(),
+                1.0,
+                "shares of one path measured at the vertices of a face, the least of a list in any exact order",
+            ),
+            largest_exact(
+                shares,
+                0.0,
+                "shares of one path measured at the vertices of a face, the largest of a list in any exact order",
+            ),
+        ])
+    }
+
+    /// The name a face of the blend of the spine takes where the blend builds it on the edge `piece` of `built`, a
+    /// piece of the edges of the spine in `input`: the name of the face of the band as it was whose part holds the
+    /// share of the spine at the middle of the piece ([`Spine::parts`] of a band without a course, measured on its sharp
+    /// edge). None for a spine without such parts, or where no part holds the share within the linear resolution.
+    ///
+    /// # Cost
+    /// An evaluation of the piece and [`Spine::share_at`] in `input`.
+    pub(crate) fn name_of_piece(&self, built: &World, input: &World, piece: EdgeId) -> Option<Name> {
+        if self.has_courses() || self.parts.is_empty() {
+            return None;
         }
-        Some(order)
+        let e = built.edges().try_get(piece).map(|_| built.edge(piece))?;
+        let middle = e.curve().eval((e.t0() + e.t1()) / 2.0);
+        let (share, length) = self.share_at(input, middle)?;
+        // The linear resolution as a share of the length of the spine.
+        let tol = LINEAR_RESOLUTION / length;
+        let below = |a: f64, b: f64| match compare_with_tolerance(a, b, tol) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        self.parts
+            .iter()
+            .find(|([lo, hi], _, _)| below(*lo, share) && below(share, *hi))
+            .and_then(|(_, _, name)| name.clone())
     }
 
     /// Makes the closed edge of the spine of a closed run a ring again where the merge allows it
@@ -251,6 +339,8 @@ pub(crate) struct Unblended {
     pub vertices: BTreeMap<VertexId, VertexId>,
     /// The corner faces and end faces taken out with the blends they join.
     pub joints: Vec<Joint>,
+    /// The chains of the blends, each with its bands in its order ([`BandChain`]); every spine is a band of one chain.
+    pub chains: Vec<BandChain>,
 }
 
 impl Unblended {
@@ -775,6 +865,275 @@ fn band(mut members: Vec<Round>) -> Result<Round, FaceId> {
             shares: [0.0, 1.0],
         }),
     })
+}
+
+/// The bands of one chain of a blend taken out ([`unblend`]), in the order of the chain, as their faces ([`Spine::round`])
+/// name them: each band reads in the direction of the chain, its left support ([`Spine::supports`]) on the left of it.
+///
+/// Invariant: `rounds` is not empty; the sharp edge of each band ends where that of the next begins, and that of the
+/// last where that of the first begins where `closed`. Established by [`unblend`].
+#[derive(Clone, Debug)]
+pub(crate) struct BandChain {
+    /// The faces of the spines of the bands, in the order of the chain.
+    pub rounds: Vec<FaceId>,
+    /// Whether the chain closes: its last band goes on into its first, or it is one ring.
+    pub closed: bool,
+}
+
+/// Whether the end `end` of a band is a cross curve, which it can share with the next band of its chain: an edge
+/// between two vertices. An end in one vertex is a point at which the band runs out.
+fn is_cross_curve_end(end: [VertexId; 2]) -> bool {
+    end[0] != end[1]
+}
+
+/// The band `round` read the other way: its supports, its ends and the sides of its section exchanged
+/// ([`BlendSection::swapped`]).
+///
+/// # Preconditions
+/// `round` has no course of a run, which reads in the direction its shares give.
+fn read_backwards(mut round: Round) -> Round {
+    assert!(
+        round.run.is_none(),
+        "a band of a run reads in the direction of its shares"
+    );
+    round.supports = [round.supports[1], round.supports[0]];
+    round.ends = round
+        .ends
+        .map(|ends| [[ends[1][1], ends[1][0]], [ends[0][1], ends[0][0]]]);
+    round.section = BlendSection::swapped(&round.section);
+    round
+}
+
+/// The chains of the bands `rounds` ([`bands`]): bands follow each other on one chain where they share an end that is
+/// a cross curve ([`same_end`], [`is_cross_curve_end`]); a chain is read from one of its ends, and every band of it in
+/// that direction ([`read_backwards`] where its own reads the other way), so that its left support is on the left of
+/// the chain. The direction of a band is recorded per blended edge, not per chain: the bands of one chain may read
+/// either way, and their order along the chain tells which way. A chain is read from the end of the band with the
+/// lowest face, at its start before its end, where it has no course; a band of a run reads in the direction its shares
+/// give, and the chain with it. Bands of one chain that follow each other on the same two supports with one cross
+/// section and no course are one band, as the faces of one run are: the cross curve between them carries no shape, and
+/// its faces keep their names by their parts of its sharp edge ([`Spine::parts`]). A chain of bands that closes on one
+/// pair of supports is a ring.
+///
+/// # Returns
+/// The bands, each read in the direction of its chain, and the chains in the order of their bands.
+///
+/// # Errors
+/// The first face of a band whose end is shared by more than one other band, or of a chain whose bands of a run read
+/// against each other.
+///
+/// # Cost
+/// O(bands²) comparisons of their ends.
+fn chained(rounds: Vec<Round>) -> Result<(Vec<Round>, Vec<BandChain>), FaceId> {
+    let n = rounds.len();
+    // Per band and end, the band and end it shares that end with.
+    let mut link: Vec<[Option<(usize, usize)>; 2]> = vec![[None, None]; n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let (Some(a), Some(b)) = (rounds[i].ends, rounds[j].ends) else {
+                continue;
+            };
+            for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                if is_cross_curve_end(a[x]) && same_end(a[x], b[y]) {
+                    if link[i][x].is_some() || link[j][y].is_some() {
+                        return Err(rounds[i].face);
+                    }
+                    link[i][x] = Some((j, y));
+                    link[j][y] = Some((i, x));
+                }
+            }
+        }
+    }
+    // The order of a chain entered at the band `first` by its end `at`: per band whether it reads along the chain, and
+    // whether the chain closes.
+    let walk = |first: usize, at: usize| -> (Vec<(usize, bool)>, bool) {
+        let mut order = vec![(first, at == 0)];
+        let (mut band, mut end) = (first, 1 - at);
+        while let Some((next, entered)) = link[band][end] {
+            if next == first {
+                return (order, true);
+            }
+            order.push((next, entered == 0));
+            (band, end) = (next, 1 - entered);
+        }
+        (order, false)
+    };
+    let reads_as_its_run = |order: &[(usize, bool)]| order.iter().all(|&(i, along)| along || rounds[i].run.is_none());
+    let mut by_face: Vec<usize> = (0..n).collect();
+    by_face.sort_by_key(|&i| rounds[i].face);
+    let mut seen = vec![false; n];
+    let mut orders: Vec<(Vec<(usize, bool)>, bool)> = Vec::new();
+    for &i in &by_face {
+        if seen[i] {
+            continue;
+        }
+        // The ways in: the free ends of the chain, by the lowest face, at its start before its end; a chain without a
+        // free end at this band, either way.
+        let (order, closed) = walk(i, 0);
+        // An open chain lies on both sides of this band.
+        let mut members: Vec<usize> = order.iter().map(|&(k, _)| k).collect();
+        if !closed {
+            members.extend(walk(i, 1).0.iter().map(|&(k, _)| k));
+        }
+        let mut entries: Vec<(usize, usize)> = match closed {
+            true => vec![(i, 0), (i, 1)],
+            false => {
+                let mut free: Vec<(usize, usize)> = members
+                    .iter()
+                    .flat_map(|&k| [(k, 0), (k, 1)])
+                    .filter(|&(k, e)| link[k][e].is_none())
+                    .collect();
+                free.sort_by_key(|&(k, e)| (rounds[k].face, e));
+                free
+            }
+        };
+        entries.dedup();
+        let chosen = entries
+            .into_iter()
+            .map(|(k, e)| walk(k, e))
+            .find(|(order, _)| reads_as_its_run(order))
+            .ok_or(rounds[i].face)?;
+        for &(k, _) in &chosen.0 {
+            seen[k] = true;
+        }
+        orders.push(chosen);
+    }
+    let mut slots: Vec<Option<Round>> = rounds.into_iter().map(Some).collect();
+    let mut bands = Vec::with_capacity(n);
+    let mut chains = Vec::with_capacity(orders.len());
+    for (order, closed) in orders {
+        let mut chain: Vec<Round> = Vec::with_capacity(order.len());
+        for (k, along) in order {
+            let round = slots[k].take().expect("a band is on one chain");
+            let round = if along { round } else { read_backwards(round) };
+            match chain.last_mut() {
+                Some(last) if one_band(last, &round) => merge_into(last, round),
+                _ => chain.push(round),
+            }
+        }
+        let mut closed = closed;
+        if closed && chain.len() > 1 && one_band(&chain[chain.len() - 1], &chain[0]) {
+            let first = chain.remove(0);
+            let last = chain.last_mut().expect("a chain of more than one band");
+            merge_into(last, first);
+            // The band that took the start of the chain in is its first again.
+            chain.rotate_right(1);
+        }
+        if closed && chain.len() == 1 && chain[0].ends.is_some() {
+            // A chain that closes on one pair of supports is a ring between them.
+            chain[0].ends = None;
+        }
+        closed = closed || chain.iter().all(|r| r.ends.is_none());
+        chains.push(BandChain {
+            rounds: chain.iter().map(|r| r.face).collect(),
+            closed,
+        });
+        bands.extend(chain);
+    }
+    Ok((bands, chains))
+}
+
+/// Whether the band `after` goes on from the band `before` as one band, both read in the direction of their chain: the
+/// same two supports on the same sides, one cross section, and no course (the faces of a run are one band already).
+fn one_band(before: &Round, after: &Round) -> bool {
+    before.run.is_none() && after.run.is_none() && before.supports == after.supports && before.section == after.section
+}
+
+/// Appends the band `after` to the band `before`, which it goes on from ([`one_band`]): its faces after those of
+/// `before`, its end the end of both.
+fn merge_into(before: &mut Round, after: Round) {
+    before.faces.extend(after.faces);
+    before.ends = before.ends.zip(after.ends).map(|(b, a)| [b[0], a[1]]);
+}
+
+/// The lane of a left support along an edge, as a walk through a chain reads it: the edge, and the vertices at which
+/// the lane starts and ends (none on a ring).
+pub(crate) type LeftLane = (EdgeId, Option<VertexId>, Option<VertexId>);
+
+/// The lanes of the left support on `edges` ([`LeftLane`]): on each edge the lane in a face `left` accepts. None where
+/// an edge has no such lane.
+///
+/// # Cost
+/// O(lanes of the edges).
+pub(crate) fn left_lanes(world: &World, edges: &[EdgeId], left: impl Fn(FaceId) -> bool) -> Option<Vec<LeftLane>> {
+    edges
+        .iter()
+        .map(|&e| {
+            let lane = world.edge(e).lanes().find(|l| left(l.face().id()))?;
+            Some((
+                e,
+                lane.start_vertex().map(|v| v.id()),
+                lane.end_vertex().map(|v| v.id()),
+            ))
+        })
+        .collect()
+}
+
+/// The path of a chain through a body, band after band: `pairs` holds per band of the chain, in its order, the lanes of
+/// its left support on the edges between its two supports ([`left_lanes`]). The path of a band is the run of those
+/// lanes that starts where the path of the band before ended, each starting where the one before ended, as the left
+/// support of the chain lies on the left of the chain; the path of the first band starts at the start of one of its
+/// lanes that no lane of its own ends at. The edges between two supports that a band does not take, as the same pair
+/// of supports further along the chain, or another edge they share elsewhere, are not its own. A ring alone, or a
+/// closed edge alone, is the path of a chain of one band. A chain that closes ends where it started; a ring of several
+/// edges of one band starts at its lowest edge. This is how the edges of a run of a course are read in order
+/// ([`Spine::in_run_order`]), and how a local operation finds the edges of a chain in its result.
+///
+/// # Returns
+/// Per band its edges in the order of the chain; none where no path or more than one path goes through every band (a
+/// band without an edge, a branch, an end the chain does not close at, two pieces of a support that share an edge with
+/// the other support each).
+///
+/// # Cost
+/// Per start O(lanes²) of the chain; starts at most the lanes of the first band.
+pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<EdgeId>>> {
+    let first = pairs.first()?;
+    if let ([_], [(e, start, end)]) = (pairs, &first[..])
+        && start == end
+    {
+        return Some(vec![vec![*e]]);
+    }
+    let mut starts: Vec<VertexId> = first
+        .iter()
+        .filter_map(|l| l.1)
+        .filter(|&v| first.iter().all(|l| l.2 != Some(v)))
+        .collect();
+    if starts.is_empty() && closed && pairs.len() == 1 {
+        starts.extend(first.iter().min_by_key(|l| l.0).and_then(|l| l.1));
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    let walk = |start: VertexId| -> Option<Vec<Vec<EdgeId>>> {
+        let mut at = start;
+        let mut path = Vec::with_capacity(pairs.len());
+        for lanes in pairs {
+            let mut own: Vec<EdgeId> = Vec::new();
+            loop {
+                let next: Vec<&LeftLane> = lanes
+                    .iter()
+                    .filter(|l| l.1 == Some(at) && !own.contains(&l.0))
+                    .collect();
+                match next[..] {
+                    [] => break,
+                    [&(e, _, end)] => {
+                        own.push(e);
+                        at = end?;
+                    }
+                    _ => return None,
+                }
+            }
+            if own.is_empty() {
+                return None;
+            }
+            path.push(own);
+        }
+        (!closed || at == start).then_some(path)
+    };
+    let mut found = starts.into_iter().filter_map(walk);
+    match (found.next(), found.next()) {
+        (Some(path), None) => Some(path),
+        _ => None,
+    }
 }
 
 /// An edge that grows from one of its vertices to a sharp vertex.
@@ -1647,7 +2006,7 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
     let new: BTreeSet<FaceId> = faces.iter().copied().collect();
     for &f in faces {
         let name = world.face_name(f);
-        let Some(spine) = spines.iter().find(|s| !s.parts.is_empty() && s.name == name) else {
+        let Some(spine) = spines.iter().find(|s| s.has_courses() && s.name == name) else {
             continue;
         };
         let Some(round) = read_round(world, &new, f) else {
@@ -1700,13 +2059,15 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
 /// Takes the blends `faces` out of the body and brings back the sharp edges under them: each support grows to its
 /// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a blend goes to the
 /// sharp vertex at the end of that sharp edge ([`sharp_vertex`]). An edge the blend cut back grows there and keeps its
-/// ID, name and flags. An edge the blend made longer (a face that caps a concave blend took the end of the blend into
+/// ID, name and flags, and its lanes the side of a blend they record ([`BlendSide`]): the contact curve of a blend that
+/// stays (one the blends taken out stand on) is one contact curve again. An edge the blend made longer (a face that caps a concave blend took the end of the blend into
 /// it) is cut back there: split at the sharp vertex, the piece up to the end of the blend goes with it, and what stays
 /// is the edge with its ID where the edge ends at the end of the blend, the new edge of the split with its name and
 /// flags where it starts there ([`World::split_edge`]). The rest of the body is not touched. A blend is read from what
 /// its face records ([`BlendKind::Section`] and the sides of its contact curves, [`pm_topology::BlendSide`]): its
 /// supports, its contact edges and its ends, for every cross section; a band that is a ring (no ends) comes out as a
-/// closed sharp edge; the faces of one run are one band with one sharp edge ([`bands`]). A corner face or an end face
+/// closed sharp edge; the faces of one run are one band with one sharp edge ([`bands`]); the bands of one chain are read
+/// in its direction, those on one pair of supports one band ([`chained`]). A corner face or an end face
 /// among `faces` ([`Joint`]) has no sharp edge and goes with the bands it joins, which end at one sharp vertex
 /// ([`sharp_ends`]).
 ///
@@ -1716,7 +2077,7 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
 ///
 /// # Returns
 /// The spines, one sharp edge per blend, the sharp vertices with the vertices they stand for, and the corner faces and
-/// end faces taken out.
+/// end faces taken out, and the chains of the bands.
 ///
 /// # Preconditions
 /// `faces` are faces of `world`.
@@ -1738,7 +2099,8 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
     for &f in faces.iter().filter(|f| !joints.contains(f)) {
         read.push(read_round(world, &out, f).ok_or(f)?);
     }
-    let rounds: BTreeMap<FaceId, Round> = bands(read)?.into_iter().map(|r| (r.face, r)).collect();
+    let (bands, chains) = chained(bands(read)?)?;
+    let rounds: BTreeMap<FaceId, Round> = bands.into_iter().map(|r| (r.face, r)).collect();
     let band_of: BTreeMap<FaceId, FaceId> = rounds
         .values()
         .flat_map(|r| r.faces.iter().map(move |&(f, _)| (f, r.face)))
@@ -1795,6 +2157,22 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
         let path = plan.lanes.iter().map(PlannedLane::spec).collect();
         world.reroute_loop(plan.face, plan.from, plan.to, path);
     }
+    // An edge that grows keeps its flags: each lane of its growth records the side of a blend that the lane of the edge
+    // in the same face records, so that a contact curve of a blend that stays, grown back where a blend taken out cut
+    // it, is one contact curve again once the growth is merged into it.
+    for (&(edge, _), growth) in &work.growths {
+        let sides: Vec<(LaneId, Option<BlendSide>)> = world
+            .edge(growth.edge)
+            .lanes()
+            .map(|l| {
+                let kept = world.edge(edge).lane_in(l.face().id()).and_then(|k| k.blend_side());
+                (l.id(), kept)
+            })
+            .collect();
+        for (lane, side) in sides {
+            world.lane_mut(lane).set_blend_side(side);
+        }
+    }
     for round in rounds.values() {
         let closed = round
             .run
@@ -1823,6 +2201,19 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             },
         })
         .collect();
+    // The faces of a band without a course keep their names by their parts of its sharp edge, measured while they and
+    // the lanes of the supports along it are there.
+    for spine in &mut spines {
+        let round = &rounds[&spine.round];
+        if round.run.is_none() && round.faces.len() > 1 && round.ends.is_some() {
+            let parts: Option<Vec<Part>> = round
+                .faces
+                .iter()
+                .map(|&(f, _)| Some((spine.part_of(world, f)?, f, world.face_name(f))))
+                .collect();
+            spine.parts = parts.unwrap_or_default();
+        }
+    }
     spines.sort_by(|a, b| {
         match compare_exact(
             b.section.max_size(),
@@ -1854,6 +2245,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
         spines,
         vertices: work.stands_for,
         joints,
+        chains,
     })
 }
 
@@ -2315,6 +2707,116 @@ mod tests {
         edge(&world, wall, Vec3::new(10.0, -20.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
         blended_again(&mut world, wall, &unblended);
         assert!((volume(&world, wall) - rounded).abs() < 1e-6);
+    }
+
+    /// `vertices` vertices and `edges` edges of a world, for their IDs.
+    fn ids(vertices: usize, edges: usize) -> (Vec<VertexId>, Vec<EdgeId>) {
+        let mut world = World::new();
+        let v = (0..vertices)
+            .map(|i| world.add_vertex(Vec3::new(i as f64, 0.0, 0.0), None, None))
+            .collect();
+        let line = pm_geometry::Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X));
+        let e = (0..edges)
+            .map(|_| world.add_edge(line.clone(), 0.0, 1.0, None, None, None, None))
+            .collect();
+        (v, e)
+    }
+
+    #[test]
+    fn the_path_of_a_chain_that_reads_the_same_from_both_ends_starts_where_it_goes_on() {
+        // Bands on the pairs P, Q, P: P shares two edges, m1 from 0 to 1 and m2 from 3 to 4, and Q one, q from 1 to 3.
+        // From 0 the path goes on over q into m2; from 3, where m2 starts as well, nothing of Q starts at 4. One path.
+        let (v, e) = ids(5, 3);
+        let (m1, q, m2) = (e[0], e[1], e[2]);
+        let p = vec![(m1, Some(v[0]), Some(v[1])), (m2, Some(v[3]), Some(v[4]))];
+        let pairs = [p.clone(), vec![(q, Some(v[1]), Some(v[3]))], p];
+        assert_eq!(path_of(&pairs, false), Some(vec![vec![m1], vec![q], vec![m2]]));
+        // Read the other way, the mirror image: Q runs from 4 to 0 over m2 and m1 backwards; only 4 starts it then.
+        let back = vec![(m2, Some(v[4]), Some(v[3])), (m1, Some(v[1]), Some(v[0]))];
+        let pairs = [back.clone(), vec![(q, Some(v[3]), Some(v[1]))], back];
+        assert_eq!(path_of(&pairs, false), Some(vec![vec![m2], vec![q], vec![m1]]));
+    }
+
+    #[test]
+    fn the_path_of_a_band_takes_its_pieces_in_order_and_a_ring_alone_is_its_own() {
+        let (v, e) = ids(3, 2);
+        // Two pieces of one band, given out of order.
+        let pieces = vec![(e[1], Some(v[1]), Some(v[2])), (e[0], Some(v[0]), Some(v[1]))];
+        assert_eq!(path_of(&[pieces], false), Some(vec![vec![e[0], e[1]]]));
+        // A ring, and a closed edge from its vertex round to it.
+        assert_eq!(path_of(&[vec![(e[0], None, None)]], true), Some(vec![vec![e[0]]]));
+        assert_eq!(
+            path_of(&[vec![(e[0], Some(v[0]), Some(v[0]))]], true),
+            Some(vec![vec![e[0]]])
+        );
+        // A chain of two bands that closes: from 0 to 1 and back.
+        let pairs = [
+            vec![(e[0], Some(v[0]), Some(v[1]))],
+            vec![(e[1], Some(v[1]), Some(v[0]))],
+        ];
+        assert_eq!(path_of(&pairs, true), Some(vec![vec![e[0]], vec![e[1]]]));
+    }
+
+    #[test]
+    fn a_chain_without_one_path_has_none() {
+        let (v, e) = ids(4, 2);
+        // Two edges between the supports of one band, apart: two paths, as two pieces of a support of one name each
+        // share an edge with the other support.
+        let apart = vec![(e[0], Some(v[0]), Some(v[1])), (e[1], Some(v[2]), Some(v[3]))];
+        assert_eq!(path_of(&[apart], false), None);
+        // A band of the chain without an edge that goes on from the one before.
+        let pairs = [
+            vec![(e[0], Some(v[0]), Some(v[1]))],
+            vec![(e[1], Some(v[2]), Some(v[3]))],
+        ];
+        assert_eq!(path_of(&pairs, false), None);
+        // A chain that should close and ends elsewhere.
+        let pairs = [
+            vec![(e[0], Some(v[0]), Some(v[1]))],
+            vec![(e[1], Some(v[1]), Some(v[2]))],
+        ];
+        assert_eq!(path_of(&pairs, true), None);
+        assert!(path_of(&pairs, false).is_some(), "the same chain, open");
+    }
+
+    #[test]
+    fn a_round_that_stays_keeps_its_contact_curves_where_they_grow_back() {
+        // The round of 2 on the round of 5 at the corner (40, 40) of the block cut the contact curves of the round of 5
+        // on the two sides back below the top. Taken out alone, those edges grow back up to the top, and each lane of
+        // the round of 5 along them records the side of its support over the whole edge again: the round of 5 is still
+        // read as a band between the two sides, and taken out next it leaves the sharp block.
+        let mut world = World::new();
+        let (body, lower, upper) = crate::local::tests::rounded_twice(&mut world, 40.0);
+        let height = |world: &World, e: EdgeId| {
+            let ends: Vec<f64> = world.edge(e).vertices().map(|v| v.point().z).collect();
+            (ends[1] - ends[0]).abs()
+        };
+        let contacts = |world: &World| -> Vec<(EdgeId, Option<BlendSide>)> {
+            world
+                .face(lower)
+                .lanes()
+                .filter(|l| l.edge().is_smooth() && l.partner().is_some_and(|p| p.face().blend().is_none()))
+                .map(|l| (l.edge().id(), l.blend_side()))
+                .collect()
+        };
+        let cut = contacts(&world);
+        assert!(
+            cut.iter()
+                .all(|&(e, side)| side.is_some() && height(&world, e) < 20.0 - 1.0)
+        );
+        unblend(&mut world, &upper).expect("the round of 2");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        let grown = contacts(&world);
+        assert_eq!(grown.len(), 2, "one contact edge on each side");
+        for (e, side) in grown {
+            assert!((height(&world, e) - 20.0).abs() < 1e-9, "grown up to the top");
+            assert!(side.is_some(), "the side of its support recorded over the whole edge");
+        }
+        unblend(&mut world, &[lower]).expect("the round of 5");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert!((volume(&world, body) - 32000.0).abs() < 1e-6);
     }
 
     #[test]
