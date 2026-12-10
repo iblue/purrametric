@@ -8,6 +8,7 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { change, mesh } from '@purrametric/protocol/testing';
 import {
+  type AssemblyInterferenceView,
   type AssemblyView,
   type BomRowView,
   composeView,
@@ -22,7 +23,12 @@ import {
 } from '@purrametric/protocol';
 import { type App, type AssemblyDocument, createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 
-import { answer as partAnswer, EnvironmentDouble, ViewerDouble } from '../components/shell.fixture';
+import {
+  answer as partAnswer,
+  EnvironmentDouble,
+  interferenceRegionAnswer,
+  ViewerDouble,
+} from '../components/shell.fixture';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { createUiStore } from '../ui-store';
 
@@ -70,6 +76,9 @@ export const BRACKET_VERTEX = 9;
 
 /** A coincident mate of a face of component 11 and the same face of component 12. */
 export const MATE = 40;
+
+/** The body of the pin. */
+export const PIN_BODY = 19;
 
 /** The pose of a component moved to `origin`, not turned. */
 export function at(origin: [number, number, number]): PoseView {
@@ -217,6 +226,26 @@ export const BOM_ROWS: readonly BomRowView[] = [
 /** The content of the assembly file the kernel saves. */
 export const SAVED_ASSEMBLY = '{"format":"purrametric-assembly"}';
 
+/**
+ * The check of interference of the assembly: the solids of the two brackets, of the pin and of the instance of the
+ * pattern; the brackets share 24 mm³.
+ */
+export const INTERFERENCE: AssemblyInterferenceView = {
+  solids: [
+    { path: [11], body: BRACKET_BODY },
+    { path: [12], body: BRACKET_BODY },
+    { path: [14, 15], body: PIN_BODY },
+    { path: [16], body: BRACKET_BODY },
+  ],
+  pairs: [
+    {
+      a: { path: [11], body: BRACKET_BODY },
+      b: { path: [12], body: BRACKET_BODY },
+      meeting: { type: 'interference', volume: 24, centroid: [1, 1.5, 2], min: [0, 0, 0], max: [2, 3, 4] },
+    },
+  ],
+};
+
 /** The occurrences as a drag or the preview of a mate places them: component 11 moved 5 mm up, the others as placed. */
 export const PLACED: readonly OccurrenceView[] = VIEW.occurrences.map((placed) =>
   placed.path[0] === 11 ? { ...placed, pose: at([11, 0, 5]) } : placed,
@@ -225,8 +254,9 @@ export const PLACED: readonly OccurrenceView[] = VIEW.occurrences.map((placed) =
 /**
  * How the kernel answers on the assembly: every request of the assembly with `VIEW` (Edit Part with the part of the
  * test part, `VIEW` around it edited at the path asked for), Save with `SAVED_ASSEMBLY`, the bill of materials with
- * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`, the kinds of a pair with `MATE_KINDS`; every other
- * request as for the test part.
+ * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`, the kinds of a pair with `MATE_KINDS`, a check of
+ * interference with `INTERFERENCE` and the region of a pair as that of the test part; every other request as for the
+ * test part.
  */
 export function assemblyAnswer(request: Request): ScriptedAnswer {
   const { body } = request;
@@ -239,6 +269,12 @@ export function assemblyAnswer(request: Request): ScriptedAnswer {
   }
   if (asked.type === 'bom') {
     return { kind: 'ok', body: { type: 'bom', rows: [...BOM_ROWS] } };
+  }
+  if (asked.type === 'interference') {
+    return { kind: 'ok', body: { type: 'assemblyInterference', interference: INTERFERENCE } };
+  }
+  if (asked.type === 'interferenceRegion') {
+    return interferenceRegionAnswer();
   }
   if (asked.type === 'mateKinds') {
     return { kind: 'ok', body: { type: 'mateKinds', kinds: [...MATE_KINDS.kinds], first: MATE_KINDS.first } };

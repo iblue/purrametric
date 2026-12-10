@@ -46,7 +46,7 @@ import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { placementMenu } from '../assembly/commands';
 import { InContextBanner } from '../assembly/InContextBanner';
-import { pageComponents } from '../assembly/pages';
+import { pageComponents, pageFocus } from '../assembly/pages';
 import { emphasizedMembers, shownAssembly } from '../assembly/shown';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
@@ -316,7 +316,8 @@ function useViewerState(viewer: Viewer | null) {
 
 /**
  * Keeps the assembly the 3D view draws in step with the state: its occurrences with the emphasis of their components
- * (selected, held by the open page, hovered) and a component on its way into the assembly.
+ * (selected, held by the open page, hovered), faded beside the occurrences a page shows alone, and a component on its
+ * way into the assembly. While a page shows occurrences alone, nothing is shown as selected.
  */
 function useAssemblyDrawing(viewer: Viewer | null) {
   const assembly = useAppState((state) => state.assembly);
@@ -328,8 +329,10 @@ function useAssemblyDrawing(viewer: Viewer | null) {
     if (assembly === null) {
       return null;
     }
-    const selected = mode.kind === 'assembly' ? pageComponents(mode.page) : emphasizedMembers(assembly, selection);
-    return shownAssembly(assembly, { selected, hover }, mode.kind === 'assembly' ? placing : null);
+    const focus = mode.kind === 'assembly' ? pageFocus(mode.page, assembly.view) : null;
+    const held = mode.kind === 'assembly' ? pageComponents(mode.page) : emphasizedMembers(assembly, selection);
+    const selected = focus === null ? held : [];
+    return shownAssembly(assembly, { selected, hover, focus }, mode.kind === 'assembly' ? placing : null);
   }, [assembly, selection, hover, mode, placing]);
   useEffect(() => {
     viewer?.setAssembly(shown);

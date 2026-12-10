@@ -4,7 +4,7 @@ import type { RegionMeshView } from "./RegionMeshView";
 
 /**
  * What two solids share and where they touch, for the view of their pair: the answer to
- * [`crate::RequestBody::InterferenceRegion`] and its counterpart of an assembly.
+ * [`crate::RequestBody::InterferenceRegion`] and to [`crate::assembly::AssemblyRequest::InterferenceRegion`].
  */
 export type InterferenceRegionView = { 
 /**

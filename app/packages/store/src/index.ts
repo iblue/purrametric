@@ -61,6 +61,8 @@ export {
   type AssemblyPage,
   composeAssembly,
   type InsertedSource,
+  type InterferenceCheck,
+  type InterferenceScope,
   contentHash,
   definitionOf,
   type MateDraft,

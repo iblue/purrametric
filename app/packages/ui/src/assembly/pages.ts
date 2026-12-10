@@ -23,6 +23,7 @@ import { toggledSkip } from '../features/pattern';
 import { type ManipulatorFrame, WORLD_FRAME_AXES } from '../modes/manipulator';
 import type { UiState } from '../ui-store';
 import type { RigidMotion } from './gizmo';
+import { CHECKED_FIELD, focusedOccurrences } from './interference';
 import { activeRole, firstMateField, mateFieldAfterPick, mateReferences, mateSpec, withPicked } from './mate-draft';
 import { mateComponents, placedOccurrence } from './shown';
 
@@ -181,6 +182,8 @@ export function firstField(page: AssemblyPage): string | null {
       return page.seeds.length > 0 && page.plane === null ? PLANE_FIELD : SEEDS_FIELD;
     case 'mate':
       return firstMateField(page.draft);
+    case 'interference':
+      return page.scope === 'selected' ? CHECKED_FIELD : null;
     case 'insert':
     case 'replace':
     case 'move':
@@ -236,6 +239,8 @@ export function pickableOn(page: AssemblyPage, activeField: string | null): read
       return activeRole(page.draft, activeField).whole
         ? ['placement']
         : ['placement', 'placementEdge', 'placementVertex', 'basePlane'];
+    case 'interference':
+      return page.scope === 'selected' ? ['placement'] : [];
   }
 }
 
@@ -309,6 +314,8 @@ export function memberInto(
             draft: withPicked(page.draft, activeField, { type: 'on', source: { path: [member], reference: null } }),
           }
         : null;
+    case 'interference':
+      return page.scope === 'selected' ? { ...page, components: toggled(page.components, member) } : null;
     case 'insert':
     case 'replace':
       return null;
@@ -449,19 +456,20 @@ export function pageRequest(page: AssemblyPage): Revived<AssemblyRequest> | null
     }
     case 'move':
     case 'explode':
+    case 'interference':
       return null;
   }
 }
 
 /**
  * Whether OK can close the page: whether it has what its request needs; the pages that sent their changes as they were
- * made always can.
+ * made, and that of a check, which changes nothing, always can.
  *
  * # Preconditions
  * None.
  */
 export function pageComplete(page: AssemblyPage): boolean {
-  return page.kind === 'move' || page.kind === 'explode' || pageRequest(page) !== null;
+  return page.kind === 'move' || page.kind === 'explode' || page.kind === 'interference' || pageRequest(page) !== null;
 }
 
 /**
@@ -553,7 +561,8 @@ export function placingDefinition(view: Revived<AssemblyView>, source: InsertedS
 
 /**
  * The components a page holds, which the 3D view shows as selected: the one moved, the seeds of a pattern or a mirror,
- * the components the next step of an exploded view moves, the components a mate relates.
+ * the components the next step of an exploded view moves, the components a mate relates, the components a check of
+ * interference takes where it takes those it holds.
  *
  * # Preconditions
  * None.
@@ -570,10 +579,26 @@ export function pageComponents(page: AssemblyPage): readonly NameId[] {
       return page.moved;
     case 'mate':
       return mateComponents(mateReferences(page.draft));
+    case 'interference':
+      return page.scope === 'selected' ? page.components : [];
     case 'insert':
     case 'replace':
       return [];
   }
+}
+
+/**
+ * The occurrences a page shows as they are, every other faded, while it shows something of them alone: the two of the
+ * pair whose region the page of a check of interference shows (see `focusedOccurrences`); none on the other pages.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pageFocus(
+  page: AssemblyPage,
+  view: Revived<AssemblyView> | null,
+): readonly (readonly NameId[])[] | null {
+  return page.kind === 'interference' ? focusedOccurrences(page, view) : null;
 }
 
 /**

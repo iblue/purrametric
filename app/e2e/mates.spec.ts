@@ -4,11 +4,10 @@
 // along the hole, and a coincident mate of its top and the plate's top sets its height. For each pair picked, the page
 // offers the kinds the kernel answers the pair supports. The component's marker counts the degrees of freedom it has
 // left; the assembly is stored and opened again with its mates and poses.
-import { readFile } from 'node:fs/promises';
-
 import type { Page } from '@playwright/test';
 
-import { appUrl, choose, expect, openFile, settled, snapshot, test } from './fixtures';
+import { insert, leftColumn, storePart } from './assembly';
+import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
 import { screenOf } from './subd';
 
 /** A point of the model, in mm. */
@@ -119,27 +118,6 @@ async function seenOnComponent(page: Page, point: Point): Promise<{ readonly x: 
     true,
   );
   return at;
-}
-
-/** The left column, where the pages of the feature settings and the trees are. */
-function leftColumn(page: Page) {
-  return page.locator('aside.left');
-}
-
-/** Opens the part file `file` of the kernel's parts as `name` and stores it in the library. */
-async function storePart(page: Page, file: string, name: string): Promise<void> {
-  const content = await readFile(new URL(`../../kernel/parts/${file}`, import.meta.url));
-  await openFile(page, { name: `${name}.purr`, mimeType: 'application/json', buffer: content });
-  await page.keyboard.press('Control+S');
-  await expect.poll(async () => (await snapshot(page)).document).toEqual({ name, stored: true });
-}
-
-/** Inserts the part `name` of the library at the origin. */
-async function insert(page: Page, name: string): Promise<void> {
-  await choose(page, 'insertComponent');
-  await leftColumn(page).getByRole('option', { name, exact: true }).click();
-  await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
-  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 }
 
 /** A mate as the test makes it on the Mate page. */

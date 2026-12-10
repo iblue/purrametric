@@ -1,6 +1,6 @@
 # Interference detection: which bodies share volume
 
-Status: signed off. Built for the bodies of a part (row 19 of [fwpart-compatibility.md](fwpart-compatibility.md)); the occurrences of an assembly (row 22) are not built yet. The corrections the build made to this design are in the text, each marked *Corrected while building*.
+Status: signed off. Built for the bodies of a part (row 19 of [fwpart-compatibility.md](fwpart-compatibility.md)) and for the occurrences of an assembly (row 22). The corrections the build made to this design are in the text, each marked *Corrected while building*.
 
 This document specifies interference detection: which pairs of solids of an assembly or of a multi-body part overlap, by how much volume and where, how touching is told apart from overlapping, what is reused of the Boolean, the broad phase, tolerances, costs, how the results are shown, and where the new behaviour differs from the earlier application's. Assemblies are in [assemblies.md](assemblies.md), mates in [mates.md](mates.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -71,7 +71,9 @@ InterferencePair
          | Undecided { error }
 ```
 
-A pair that shares volume and touches beside it comes twice, once with each kind. For a part the request is `Interference { bodies, contacts }` (no bodies: every solid of the part) and `InterferenceRegion { a, b, quality }` for the region of a pair; the answers are `BodyInterferenceView` and `InterferenceRegionView` (`pm-protocol`).
+A pair that shares volume and touches beside it comes twice, once with each kind. For a part the request is `Interference { bodies, contacts }` (no bodies: every solid of the part) and `InterferenceRegion { a, b, quality }` for the region of a pair; the answers are `BodyInterferenceView` and `InterferenceRegionView` (`pm-protocol`). For an assembly the requests are `AssemblyRequest::Interference { scope: [path], options: { contacts, subAssemblies, multiBody, hidden } }` (no path: every occurrence) and `AssemblyRequest::InterferenceRegion { a, b, quality }` with each solid as `{ path, body }`, its body named as in the meshes of its definition; the answers are `AssemblyInterferenceView` and the same `InterferenceRegionView`, in the coordinates of the root.
+
+*Corrected while building:* the scope of an assembly names occurrences only. A path takes the occurrence and every occurrence under it, so that a sub-assembly picked checks its components; a body of an occurrence is not named in the scope, as the user picks components, and `Interference.NotSolid` remains the refusal of a part. The poses are the solved poses in the root, not those of an exploded view shown.
 
 ## Algorithm
 
@@ -79,7 +81,16 @@ A pair that shares volume and touches beside it comes twice, once with each kind
 
 One function in `pm-operations` (both parts and assemblies use it, and it is the Boolean's machinery):
 
-`interference(solids: &[InterferenceSolid { world: &World, body: BodyId }], items: &[InterferenceItem { solid, motion: Transform, group: Option<usize> }], contacts: bool, cache: &mut InterferenceCache) -> Vec<InterferencePair>` with `motion` rigid. For a part all items share the part's World and the identity; for an assembly each item is a body of an occurrence's definition with the occurrence's pose. Two items of one group are not checked against each other: that is how the pairs to skip are named. The assembly maps occurrences to items and results back to occurrences. `pair_region` gives the region of one pair in the common frame, for display.
+`interference(solids: &[InterferenceSolid { world: &World, body: BodyId }], items: &[InterferenceItem { solid, motion: Transform, group: Option<usize> }], contacts: bool, cache: &mut InterferenceCache) -> Vec<InterferencePair>` with `motion` rigid. For a part all items share the part's World and the identity; for an assembly each item is a body of an occurrence's definition with the occurrence's pose. Two items of one group are not checked against each other: that is how the pairs to skip are named. The assembly maps occurrences to items and results back to occurrences (`AssemblyDocument::interference` in `pm-assembly`, each solid of a definition handed over once however many occurrences place it). `pair_region` gives the region of one pair in the common frame, for display (`AssemblyDocument::interference_region` for two solids of occurrences).
+
+*Corrected while building* (the draft listed the pairs to skip as cases, not the rule that names them): an occurrence whose inside is not checked is a sub-assembly taken as one component ("treat sub-assemblies as components") or, without "include multi-body parts", the occurrence of a part, whose bodies are then one component. The group of a solid is the outermost such occurrence on its path, none where there is none. As every sub-assembly is taken as a component with that option, the outermost one on a path longer than one name is its first component. The table of the cases:
+
+| Sub-assemblies as components | Multi-body | Group of a solid of a component of the root | Group of a solid inside a sub-assembly |
+|---|---|---|---|
+| off | off | its occurrence | its occurrence |
+| off | on | none | none |
+| on | off | its occurrence | the sub-assembly of the root it lies in |
+| on | on | none | the sub-assembly of the root it lies in |
 
 ### Steps
 
@@ -111,7 +122,9 @@ No tolerance is added for interference: what the Boolean calls coincident is con
 
 ## Contracts
 
-Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.Operation.Boolean.<the BooleanError path>`, e.g. `Interference.Undecided.Operation.Boolean.IntersectionFailed.Tangential`: the code the Boolean has in a feature, wrapped, so that the UI words it with the same text), the objects named in the error; `Interference.Undecided.Measure` where a measure of the region does not converge. For the request: `Interference.Unresolved { path }` (an occurrence of the scope that does not resolve), `Interference.NotSolid { body }` (a selected sheet). Preconditions: each item's motion is rigid; each body is a solid of its World. *Corrected while building:* a solid that is not closed (`OpenOperand`) leaves the pair undecided instead of being a bug of the caller: whether a solid is closed is a property of the model, which the caller cannot promise for every body of a part.
+Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.Operation.Boolean.<the BooleanError path>`, e.g. `Interference.Undecided.Operation.Boolean.IntersectionFailed.Tangential`: the code the Boolean has in a feature, wrapped, so that the UI words it with the same text), the objects named in the error; `Interference.Undecided.Measure` where a measure of the region does not converge. For the request: `Reference.Lost` with the path up to its first name that names no occurrence, for a path of the scope that does not resolve; `Interference.NotSolid { body }` (a selected sheet of a part). For the region of a pair of an assembly: the codes of a reference through the path (`Reference.Lost`, `Reference.Suppressed`, `Component.NotAPart`), `Reference.Lost` for a body its definition does not have, `Reference.WrongKind` for a sheet, and the code of the undecided pair (`AssemblyError::InterferenceUndecided`).
+
+*Corrected while building:* the draft had `Interference.Unresolved { path }` for a path of the scope that does not resolve. The assembly has a code for exactly that failure, which a reference through the same path gives (`AssemblyError::ComponentLost`, `Reference.Lost`), so the check takes it instead of a second code for the same thing. The objects of a classification that fails are named in the World of the pair, where the pieces the imprint made live, for the list and for the region alike (`Undecided::Classification`, the error of `pair_region`); the region of a part first named them in the part's World, which does not hold those pieces. Preconditions: each item's motion is rigid; each body is a solid of its World. *Corrected while building:* a solid that is not closed (`OpenOperand`) leaves the pair undecided instead of being a bug of the caller: whether a solid is closed is a property of the model, which the caller cannot promise for every body of a part.
 
 ## Costs
 
@@ -123,7 +136,9 @@ Memory per pair: the clone of A's World (O(1)), the copy of B (its faces and edg
 
 - **Command** Interference Detection on the tabs Assembly and Evaluate (for parts with several solids).
 - **Page:** the scope (all, or the selected components or bodies), the options, a button Calculate; the result list: per pair the two components (as in the tree, `Label<k>`) or bodies, the kind and the volume; contacts in their own group, undecided pairs with their error. Selecting a row shows the two occurrences, the rest faded, and the region in the colour of interference (the kernel sends the region's mesh; the UI only draws it). The earlier application's dialog had the list of pairs and volumes.
+- **The page of an assembly** (built, the page Interference Detection of the feature settings, from the panel Tools of the Assembly tab): the scope (every occurrence, or the components picked in the 3D view or the tree, the selection taken when the page opens), the four options, Calculate. The list is of the assembly as it was when asked and is gone once it changes; a solid is named by its occurrence as in the tree (`Label<k>`), with its body's name where the check took several solids of that occurrence. A chosen row shows the region of its pair as on the page of a part, the two occurrences as they are and every other occurrence faded; while no pair is chosen the components picked show as selected. OK and Cancel close the page: the check changes nothing. *Corrected while building:* the emphasis of the view is per occurrence, so the two bodies of a multi-body part are shown with their whole occurrence.
 - **The page of a part** (built, `InterferencePanel` on the Evaluate tab): the scope (every solid of the applied part, or the bodies owning the selection), the option to list contacts, Calculate. The other options are an assembly's: in a part every pair of bodies is checked, and a part has no sub-assemblies and no hidden occurrences. The list is of the part as it was when asked; once the part changes it is gone until Calculate asks again. A chosen row asks for the region of its pair: the faces of what the two share as translucent red areas, seen faintly through the two solids that enclose them, where they touch in amber (areas, curves, points), and the rest of the model faded. *Corrected while building:* "translucent" became faded, as the 3D view shows what a page works on; the region inside the two solids is seen through them, which is what translucency was for.
+- **i18n keys** of the assembly's page, *added while building*: `interf.scopeComponents`, `interf.scope.assembly`, `interf.scope.components`, `interf.components`, `interf.pickComponents`, `interf.solid`; its command takes the label and the tip of the part's.
 - **i18n keys** (the earlier application's `interf.*` keys are the source): `command.interference`, `tip.interference`; `interf.check`, `interf.scope`, `interf.scope.all`, `interf.scope.selected`, `interf.pickBodies`, `interf.option.contacts`, `interf.calculate`, `interf.pending`, `interf.unavailable`, `interf.none`, `interf.noContacts`, `interf.group.interferences`, `interf.group.contacts`, `interf.group.undecided`, `interf.pair`, `interf.volume`, `interf.contact.point`, `interf.contact.curve`, `interf.contact.area`, `interf.regionPending`; for the assembly `interf.option.subAssemblies`, `interf.option.multiBody`, `interf.option.hidden`; `error.Interference.<code>`, where `error.Interference.Undecided` wraps the Boolean's message. *Corrected while building:* `interf.title`, `interf.length` and `interf.area` were dropped (the title is the command's, the measures stand in the texts of the contacts).
 - **Icon** `interference`: two grey cubes of the isometric family overlapping, the block they share in the accent.
 
@@ -139,7 +154,7 @@ Special cases against the general case: the part path (one World, identity) agai
 
 Invariance: the same pair under a random common rigid motion gives the same volume within `MEASURE_ACCURACY`; the order of the scope does not change the set of pairs; parallel and sequential runs give the same list.
 
-Assembly tests: the translated assemblies of the earlier application ([assemblies.md](assemblies.md)) with their expected list of interferences and contacts.
+Assembly tests: the translated assemblies of the earlier application ([assemblies.md](assemblies.md)) with their expected list of interferences and contacts. *Not built:* the corpus files of the old assemblies have no located block yet, so they are not translated (see [assemblies.md](assemblies.md), Translation of old files); the assembly path is tested on assemblies built in the tests instead: the scope, the options and their groups, suppressed and hidden occurrences, a sub-assembly, a mirror image, the cache after a component moved, the region and its refusals, and the pair of the assembly against the operations' check of the same two solids.
 
 ## Not part of this design
 
@@ -174,4 +189,11 @@ Measured on 2026-12-10 with a release build on a machine of 16 threads, the chec
 
 A pair of blocks alone costs under a millisecond, as the costs section expects, and 0.08 ms of wall time per pair in the largest grid, whose pairs run in parallel; the curved pairs measured stay in the low milliseconds, below the tens of milliseconds the costs section allows for curved faces. A check served from the cache still computes the boxes and the broad phase and compares the versions of the Worlds; it costs about a tenth of the first.
 
-Not yet measured: a translated assembly of the earlier application of some 300 components (row 22).
+The check of an assembly (`AssemblyDocument::interference`, row 22), measured the same way on 2026-12-10: no translated assembly of the earlier application is available (section Tests), so an assembly of the size the costs section names stands in for it. 300 occurrences of one block of 20 × 10 × 5 mm in a grid of 15 rows and 20 columns, each overlapping its neighbours in its row by 2 mm and touching those in its column and on its diagonals, checked with the contacts: 1,097 pairs (285 that share volume, 812 that touch).
+
+| Check | Time |
+|---|---|
+| every occurrence, a new cache | 114 to 144 ms over four runs |
+| again after one occurrence moved, from the cache of the first | 4.0 to 4.4 ms |
+
+A pair of the assembly costs about what a pair of blocks of a part costs (0.1 ms of wall time per pair on 16 threads, against 0.08 ms in the grid of 400 blocks of a part), and the number of pairs is the one the costs section estimates for 300 components. After a move the cache serves every pair but the three of the moved occurrence, and the check costs about a thirtieth of the first: the broad phase, the comparison of versions and those three pairs.

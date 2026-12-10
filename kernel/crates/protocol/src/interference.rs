@@ -86,6 +86,59 @@ pub struct BodyInterferenceView {
     pub pairs: Vec<BodyPairView>,
 }
 
+/// What a check of interference over an assembly lists and which solids it takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InterferenceOptionsView {
+    /// List the pairs that only touch too.
+    pub contacts: bool,
+    /// Take every sub-assembly as one component: the solids inside one sub-assembly are not checked against each
+    /// other.
+    pub sub_assemblies: bool,
+    /// Check the bodies of one occurrence of a multi-body part against each other.
+    pub multi_body: bool,
+    /// Check hidden occurrences too; suppressed ones are never checked.
+    pub hidden: bool,
+}
+
+/// A solid of an occurrence of an assembly: a body of the definition the occurrence places.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OccurrenceSolidView {
+    /// The occurrence: the path of component names from the root down.
+    pub path: Vec<NameId>,
+    /// The body, by its name in the definition.
+    pub body: NameId,
+}
+
+/// Two solids of occurrences and how they meet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OccurrencePairView {
+    /// The first solid, before `b` in the order of the solids checked.
+    pub a: OccurrenceSolidView,
+    /// The second solid.
+    pub b: OccurrenceSolidView,
+    /// How they meet.
+    pub meeting: MeetingView,
+}
+
+/// The answer to [`crate::assembly::AssemblyRequest::Interference`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AssemblyInterferenceView {
+    /// The solids checked: the occurrences in the order of the tree, the solids of each in the order of its
+    /// definition.
+    pub solids: Vec<OccurrenceSolidView>,
+    /// The pairs that share volume, touch (where contacts were asked for) or are undecided, sorted by `a`, then `b`
+    /// in the order of `solids`.
+    pub pairs: Vec<OccurrencePairView>,
+}
+
 /// The triangles of faces of a region, in world coordinates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -100,7 +153,7 @@ pub struct RegionMeshView {
 }
 
 /// What two solids share and where they touch, for the view of their pair: the answer to
-/// [`crate::RequestBody::InterferenceRegion`] and its counterpart of an assembly.
+/// [`crate::RequestBody::InterferenceRegion`] and to [`crate::assembly::AssemblyRequest::InterferenceRegion`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

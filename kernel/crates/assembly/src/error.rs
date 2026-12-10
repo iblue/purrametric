@@ -4,6 +4,7 @@
 use pm_analysis::MeasureError;
 use pm_features::{FeatureError, ReferenceError};
 use pm_naming::Name;
+use pm_operations::Undecided;
 
 use crate::definition::DefinitionId;
 use crate::element::ElementKind;
@@ -125,6 +126,9 @@ pub enum AssemblyError {
         /// Which integral did not converge.
         error: MeasureError,
     },
+    /// Whether two solids of occurrences share volume could not be decided, for the region of their pair: why, as
+    /// their pair is listed by the check of interference.
+    InterferenceUndecided(Box<Undecided>),
 }
 
 /// Why a mate is not solved, or why the mates of a block of components do not hold.

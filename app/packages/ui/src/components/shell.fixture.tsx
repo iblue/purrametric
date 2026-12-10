@@ -258,8 +258,11 @@ function interferenceOf(contacts: boolean): BodyInterferenceView {
   };
 }
 
-/** The region of the pair of the part of three solids: one triangle of what they share, and a curve where they touch. */
-function interferenceRegionAnswer(): ScriptedAnswer {
+/**
+ * The region of a pair of solids: one triangle of what they share, and a curve where they touch; the answer for the
+ * pair of the part of three solids, and of the pair of an assembly.
+ */
+export function interferenceRegionAnswer(): ScriptedAnswer {
   const pack = new BufferPack();
   const shared = {
     positions: pack.f32([0, 0, 0, 2, 0, 0, 0, 3, 0]),
