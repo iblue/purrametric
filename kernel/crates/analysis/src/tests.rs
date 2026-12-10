@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
-use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
 use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
@@ -757,6 +757,12 @@ fn square_with_a_hole(world: &mut World) -> FaceId {
 
 /// The square [0, 4]² in the plane z = 0 as a sheet with a hole of radius 1 about `centre`.
 fn square_with_a_hole_at(world: &mut World, centre: Vec2) -> FaceId {
+    square_with_holes_at(world, &[centre])
+}
+
+/// The square [0, 4]² in the plane z = 0 as a sheet with a hole of radius 1 about each of `centres`, each a ring of
+/// one edge without a vertex; its edges are the four sides from the corner (0, 0) counterclockwise, then the holes.
+fn square_with_holes_at(world: &mut World, centres: &[Vec2]) -> FaceId {
     let shell = sheet(world, 5);
     let corners = [
         Vec3::ZERO,
@@ -784,26 +790,29 @@ fn square_with_a_hole_at(world: &mut World, centre: Vec2) -> FaceId {
             pcurve: PCurve::Line2(Line2::new(Vec2::new(a.x, a.y), Vec2::new(d.x, d.y))),
         });
     }
-    let around = Frame::new(Vec3::new(centre.x, centre.y, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
-    let hole = world.add_edge(
-        Curve::Circle(Circle::new(around, 1.0)),
-        0.0,
-        TAU,
-        None,
-        None,
-        None,
-        None,
-    );
-    let hole = vec![LaneSpec {
-        edge: hole,
-        direction: Direction::Against,
-        pcurve: PCurve::Circle2(pm_geometry::Circle2::new(
-            pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
-            1.0,
-        )),
-    }];
+    let mut loops = vec![LoopSpec { lanes: outer }];
+    for &centre in centres {
+        let around = Frame::new(Vec3::new(centre.x, centre.y, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let hole = world.add_edge(
+            Curve::Circle(Circle::new(around, 1.0)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        );
+        let lanes = vec![LaneSpec {
+            edge: hole,
+            direction: Direction::Against,
+            pcurve: PCurve::Circle2(pm_geometry::Circle2::new(
+                pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+                1.0,
+            )),
+        }];
+        loops.push(LoopSpec { lanes });
+    }
     let plane = Surface::Plane(Plane::new(frame(0.0)));
-    let loops = vec![LoopSpec { lanes: outer }, LoopSpec { lanes: hole }];
     let face = world.add_face(shell, plane, Facing::Outward, name(14), None, loops);
     name_all(world);
     face
@@ -1092,6 +1101,335 @@ fn the_check_of_single_faces_is_the_part_of_the_full_check_that_looks_at_them() 
     assert_eq!(tiny.check_faces(&[faces[0], faces[0]]), short);
 }
 
+/// A sheet in the plane z = 0 of one face with a loop per polygon of `polygons`, each through its corners in their
+/// order and back to the first, a line from corner to corner with a vertex at every corner; every lane along its edge.
+/// The edges in the order of the polygons and their corners: from the corner i to the corner i + 1.
+fn polygons(world: &mut World, polygons: &[&[Vec2]]) -> (FaceId, Vec<EdgeId>) {
+    let shell = sheet(world, 6);
+    let mut loops = Vec::new();
+    let mut edges = Vec::new();
+    for corners in polygons {
+        let n = corners.len();
+        let v: Vec<_> = corners
+            .iter()
+            .map(|p| world.add_vertex(Vec3::new(p.x, p.y, 0.0), None, None))
+            .collect();
+        let mut lanes = Vec::new();
+        for i in 0..n {
+            let (a, b) = (corners[i], corners[(i + 1) % n]);
+            let length = (b - a).length();
+            let d = (b - a) * (1.0 / length);
+            let e = world.add_edge(
+                Curve::Line(Line::new(Vec3::new(a.x, a.y, 0.0), Vec3::new(d.x, d.y, 0.0))),
+                0.0,
+                length,
+                Some(v[i]),
+                Some(v[(i + 1) % n]),
+                None,
+                None,
+            );
+            edges.push(e);
+            lanes.push(LaneSpec {
+                edge: e,
+                direction: Direction::Along,
+                pcurve: PCurve::Line2(Line2::new(a, d)),
+            });
+        }
+        loops.push(LoopSpec { lanes });
+    }
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let face = world.add_face(shell, plane, Facing::Outward, name(15), None, loops);
+    name_all(world);
+    (face, edges)
+}
+
+/// The square [0, `s`]² of [`square`] whose sides run past both of their corners by `past`, to which the vertices
+/// there allow `tol`: the sides cross each other `past` from their ends.
+fn square_past_its_corners(world: &mut World, s: f64, past: f64, tol: f64) -> FaceId {
+    let shell = sheet(world, 7);
+    let corners = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(s, 0.0),
+        Vec2::new(s, s),
+        Vec2::new(0.0, s),
+    ];
+    let v: Vec<_> = corners
+        .iter()
+        .map(|p| world.add_vertex(Vec3::new(p.x, p.y, 0.0), Some(tol), None))
+        .collect();
+    let mut lanes = Vec::new();
+    for i in 0..4 {
+        let d = (corners[(i + 1) % 4] - corners[i]) * (1.0 / s);
+        let start = corners[i] - d * past;
+        let e = world.add_edge(
+            Curve::Line(Line::new(Vec3::new(start.x, start.y, 0.0), Vec3::new(d.x, d.y, 0.0))),
+            0.0,
+            s + 2.0 * past,
+            Some(v[i]),
+            Some(v[(i + 1) % 4]),
+            None,
+            None,
+        );
+        lanes.push(LaneSpec {
+            edge: e,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(start, d)),
+        });
+    }
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let face = world.add_face(shell, plane, Facing::Outward, name(16), None, vec![LoopSpec { lanes }]);
+    name_all(world);
+    face
+}
+
+/// The findings of the full check of `world` that concern the loops of a face: that they lie on each other or cross.
+fn loop_findings(world: &World) -> Vec<DeepCheckError> {
+    world
+        .deep_check(None)
+        .into_iter()
+        .filter(|e| {
+            matches!(
+                e,
+                DeepCheckError::LoopsCoincide { .. }
+                    | DeepCheckError::LoopsCross { .. }
+                    | DeepCheckError::CrossingUndecided { .. }
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_hole_across_a_side_of_its_face_crosses_it() {
+    // The hole of radius 1 about (0.5, 2) crosses the side x = 0 at y = 2 ± √0.75, inside both edges. The square is
+    // found to cross wherever the hole lies across its boundary, and nowhere else.
+    let mut world = World::new();
+    let face = square_with_a_hole_at(&mut world, Vec2::new(0.5, 2.0));
+    let edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+    let (left, hole) = (edges[3], edges[4]);
+    assert_eq!(
+        world.deep_check(None),
+        vec![DeepCheckError::LoopsCross {
+            face,
+            edges: [hole, left]
+        }]
+    );
+    let mut inside = World::new();
+    square_with_a_hole_at(&mut inside, Vec2::new(2.0, 2.0));
+    assert_eq!(inside.deep_check(None), vec![]);
+}
+
+#[test]
+fn a_hole_that_touches_a_side_of_its_face_does_not_cross_it() {
+    // The hole about (1, 2) touches the side x = 0 at (0, 2): a touch, no crossing. Two holes that touch each other at
+    // (2, 2) neither; two that overlap cross where their rings do, which have no vertex.
+    let mut world = World::new();
+    square_with_a_hole_at(&mut world, Vec2::new(1.0, 2.0));
+    assert_eq!(loop_findings(&world), vec![]);
+    let mut touching = World::new();
+    square_with_holes_at(&mut touching, &[Vec2::new(1.0, 2.0), Vec2::new(3.0, 2.0)]);
+    assert_eq!(loop_findings(&touching), vec![]);
+    let mut overlapping = World::new();
+    let face = square_with_holes_at(&mut overlapping, &[Vec2::new(1.5, 2.0), Vec2::new(2.5, 2.0)]);
+    let edges: Vec<EdgeId> = overlapping.edges().iter().map(|(e, _)| e).collect();
+    assert_eq!(
+        overlapping.deep_check(None),
+        vec![DeepCheckError::LoopsCross {
+            face,
+            edges: [edges[4], edges[5]]
+        }]
+    );
+}
+
+#[test]
+fn a_loop_that_crosses_itself_crosses() {
+    // The bow tie (0, 0), (2, 0), (0, 2), (2, 2): its second and fourth edges cross at (1, 1), inside both. Its edges
+    // that follow each other meet at their vertices only.
+    let corners = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(2.0, 0.0),
+        Vec2::new(0.0, 2.0),
+        Vec2::new(2.0, 2.0),
+    ];
+    let mut world = World::new();
+    let (face, edges) = polygons(&mut world, &[&corners]);
+    let findings = loop_findings(&world);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    match findings[0] {
+        DeepCheckError::LoopsCross { face: f, edges: [a, b] } => {
+            assert_eq!(f, face);
+            assert_eq!(
+                std::collections::BTreeSet::from([a, b]),
+                std::collections::BTreeSet::from([edges[1], edges[3]])
+            );
+        }
+        ref other => panic!("a crossing, got {other:?}"),
+    }
+    let square = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(2.0, 0.0),
+        Vec2::new(2.0, 2.0),
+        Vec2::new(0.0, 2.0),
+    ];
+    let mut convex = World::new();
+    polygons(&mut convex, &[&square]);
+    assert_eq!(convex.deep_check(None), vec![]);
+}
+
+#[test]
+fn a_vertex_of_one_loop_on_an_edge_of_another_is_no_crossing() {
+    // The triangle (0, 2), (1, 1.5), (1, 2.5) inside the square [0, 4]² has its first vertex on the side x = 0: the
+    // loops meet at a vertex of one of them, which this check does not decide. The same triangle with its corner at
+    // (-0.5, 2) crosses that side twice, inside both edges.
+    let outer = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(4.0, 0.0),
+        Vec2::new(4.0, 4.0),
+        Vec2::new(0.0, 4.0),
+    ];
+    let at = [Vec2::new(0.0, 2.0), Vec2::new(1.0, 1.5), Vec2::new(1.0, 2.5)];
+    let mut world = World::new();
+    polygons(&mut world, &[&outer, &at]);
+    assert_eq!(loop_findings(&world), vec![]);
+    let across = [Vec2::new(-0.5, 2.0), Vec2::new(1.0, 1.5), Vec2::new(1.0, 2.5)];
+    let mut crossing = World::new();
+    let (face, edges) = polygons(&mut crossing, &[&outer, &across]);
+    match loop_findings(&crossing)[..] {
+        [DeepCheckError::LoopsCross { face: f, edges: [a, b] }] => {
+            assert_eq!(f, face);
+            assert!(
+                a == edges[3] || b == edges[3],
+                "the side x = 0 crosses, got {a:?} and {b:?}"
+            );
+        }
+        ref other => panic!("one crossing, got {other:?}"),
+    }
+}
+
+#[test]
+fn sides_that_cross_at_their_corner_meet_at_its_vertex_and_a_side_that_crosses_beside_it_crosses() {
+    // Every side runs half the largest local tolerance past both of its corners, which allow that tolerance: the
+    // sides cross at the corners, where they meet at the vertex, and the face is valid. Run past by ten times that
+    // tolerance, they still cross at the vertex, which no longer holds the ends of its edges: the vertex fails, not the
+    // loop.
+    let mut world = World::new();
+    square_past_its_corners(&mut world, 1.0, MAX_LOCAL_TOL / 2.0, MAX_LOCAL_TOL);
+    assert_eq!(world.deep_check(None), vec![]);
+    let mut beyond = World::new();
+    square_past_its_corners(&mut beyond, 1.0, 10.0 * MAX_LOCAL_TOL, MAX_LOCAL_TOL);
+    let found = beyond.deep_check(None);
+    assert!(
+        found
+            .iter()
+            .all(|e| matches!(e, DeepCheckError::VertexOffTolerance { .. })),
+        "{found:?}"
+    );
+    assert!(!found.is_empty());
+    // The side x = 0.01 of (0, 0), (1, 0), (0.01, 0.01), (0.01, -0.01) crosses the first side a hundredth beside the
+    // vertex (0, 0), far beyond the tolerances of both.
+    let beside = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(1.0, 0.0),
+        Vec2::new(0.01, 0.01),
+        Vec2::new(0.01, -0.01),
+    ];
+    let mut crossing = World::new();
+    let (face, edges) = polygons(&mut crossing, &[&beside]);
+    match loop_findings(&crossing)[..] {
+        [DeepCheckError::LoopsCross { face: f, edges: [a, b] }] => {
+            assert_eq!(f, face);
+            assert_eq!(
+                std::collections::BTreeSet::from([a, b]),
+                std::collections::BTreeSet::from([edges[0], edges[2]])
+            );
+        }
+        ref other => panic!("one crossing, got {other:?}"),
+    }
+}
+
+#[test]
+fn sides_that_leave_a_corner_apart_within_its_tolerance_and_cross_near_it_meet_at_its_vertex() {
+    // The thin triangle (0, 0), (1, 0), (1, -h) whose third side ends half the linear resolution above the corner
+    // (0, 0), within the tolerance of the vertex there: it crosses the first side about 5 · 10⁻⁶ / h from the corner,
+    // farther than the tolerances of the vertex and the side, 2 · 10⁻⁵, but within the stretch over which the two sides
+    // stay within their tolerances by their angle, 2 · 10⁻⁵ / h: the crossing is the meeting at the vertex, at the
+    // flat corner (h = 10⁻³, the crossing 5 mm from it) as at the steeper one (h = 0.1, 5 · 10⁻⁵ mm). The same
+    // triangle with its third side ending at the corner has no crossing.
+    for h in [1e-3, 0.1] {
+        for lift in [LINEAR_RESOLUTION / 2.0, 0.0] {
+            let mut world = World::new();
+            let corners = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, -h)];
+            let (_, edges) = polygons(&mut world, &[&corners]);
+            let (from, to) = (Vec3::new(1.0, -h, 0.0), Vec3::new(0.0, lift, 0.0));
+            let direction = (to - from).normalized().expect("apart");
+            world
+                .edge_mut(edges[2])
+                .set_curve(Curve::Line(Line::new(from, direction)));
+            assert_eq!(world.deep_check(None), vec![], "h = {h}, lift = {lift}");
+            // The curves of the two sides cross there, away from the tolerances of the corner.
+            let (first, third) = (world.edge(edges[0]), world.edge(edges[2]));
+            let tol = first.tolerance() + third.tolerance();
+            let met = first
+                .curve()
+                .intersect_curve(third.curve(), first.t0(), first.t1(), third.t0(), third.t1(), tol)
+                .expect("lines intersect");
+            let beside = met
+                .points
+                .iter()
+                .any(|p| p.contact == pm_geometric_algorithms::Contact::Transversal && p.position.length() > tol);
+            assert_eq!(beside, lift > 0.0, "h = {h}, lift = {lift}: {met:?}");
+        }
+    }
+}
+
+#[test]
+fn edges_that_meet_in_space_where_their_surface_folds_meet_at_two_places_of_the_face_and_do_not_cross() {
+    // The rectangle on the round of the tight rim folds: its sides at u = -0.2 and u = 0.2 cross in space where the
+    // surface has folded over, at two places of the face, not one.
+    let (world, face) = rectangle_on(tight_rim_round(), (-0.2, 0.2), (-3.0, 3.0));
+    let edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+    let (right, left) = (world.edge(edges[1]), world.edge(edges[3]));
+    let tol = right.tolerance() + left.tolerance();
+    let met = right
+        .curve()
+        .intersect_curve(left.curve(), right.t0(), right.t1(), left.t0(), left.t1(), tol)
+        .expect("lines of a surface intersect");
+    assert!(
+        met.points
+            .iter()
+            .any(|p| p.contact == pm_geometric_algorithms::Contact::Transversal),
+        "the sides cross in space: {met:?}"
+    );
+    assert_eq!(world.face(face).loops().count(), 1);
+    assert_eq!(loop_findings(&world), vec![]);
+}
+
+#[test]
+fn an_edge_of_one_loop_on_an_edge_of_another_is_found_once_as_loops_on_each_other() {
+    // The square (0, 1), (1, 1), (1, 3), (0, 3) inside [0, 4]² has its last edge, from (0, 3) to (0, 1), on the side
+    // x = 0: the loops lie on each other there, which is no crossing. Its vertices on that side meet it at a vertex.
+    let outer = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(4.0, 0.0),
+        Vec2::new(4.0, 4.0),
+        Vec2::new(0.0, 4.0),
+    ];
+    let inner = [
+        Vec2::new(0.0, 1.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(1.0, 3.0),
+        Vec2::new(0.0, 3.0),
+    ];
+    let mut world = World::new();
+    let (face, edges) = polygons(&mut world, &[&outer, &inner]);
+    assert_eq!(
+        loop_findings(&world),
+        vec![DeepCheckError::LoopsCoincide {
+            face,
+            edges: [edges[3], edges[7]]
+        }]
+    );
+}
+
 /// The objects of the square of [`square`] in `world`, in the order of their IDs: its body, edges (from the
 /// corner i to the corner i + 1), vertices (at the corners), loop and face.
 fn square_objects(world: &World) -> (BodyId, Vec<EdgeId>, Vec<VertexId>, LoopId, FaceId) {
@@ -1152,18 +1490,19 @@ fn the_check_after_a_changed_edge_repeats_the_checks_that_read_the_edge_and_find
 }
 
 #[test]
-fn the_check_after_a_changed_vertex_repeats_its_own_its_edges_and_their_loops() {
-    // The face reads no vertex: its check is not repeated. The largest local tolerance makes both edges of the
-    // vertex, 0.005 long, shorter than their minimum size, ten times that tolerance.
+fn the_check_after_a_changed_vertex_repeats_its_own_its_edges_and_their_loops_and_faces() {
+    // The face reads the tolerances of its vertices, which bound where two of its edges cross at one: its check is
+    // repeated. The largest local tolerance makes both edges of the vertex, 0.005 long, shorter than their minimum
+    // size, ten times that tolerance.
     let mut world = World::new();
     square(&mut world, 0.005, Facing::Outward);
     name_all(&mut world);
     let previous = world.clone();
-    let (body, e, v, l, _) = square_objects(&world);
+    let (body, e, v, l, f) = square_objects(&world);
     world.vertex_mut(v[2]).set_tol(MAX_LOCAL_TOL);
     assert_eq!(
         CheckedObjects::changed_since(&world, &previous, &[body]),
-        checked(&[e[1], e[2]], &[v[2]], &[l], &[])
+        checked(&[e[1], e[2]], &[v[2]], &[l], &[f])
     );
     let found = world.deep_check_since(&previous, Some(body));
     assert_eq!(found, world.deep_check(Some(body)));

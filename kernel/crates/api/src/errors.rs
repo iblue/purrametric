@@ -1200,6 +1200,7 @@ impl Coded for CheckFailure {
             data.segment(match first {
                 CheckError::EdgeTooShort { .. } => "EdgeTooShort",
                 CheckError::LoopsCoincide { .. } => "LoopsCoincide",
+                CheckError::LoopsCross { .. } => "LoopsCross",
             });
         }
         data.objects([&self.body]);
@@ -1208,7 +1209,7 @@ impl Coded for CheckFailure {
                 CheckError::EdgeTooShort { edge, length } => {
                     data.objects([edge]).number(*length);
                 }
-                CheckError::LoopsCoincide { face, edges } => {
+                CheckError::LoopsCoincide { face, edges } | CheckError::LoopsCross { face, edges } => {
                     data.objects([face, &edges[0], &edges[1]]);
                 }
             }
@@ -2291,6 +2292,28 @@ mod tests {
         let view = error_view(&FeatureError::Check(failure), &mut names);
         assert_eq!(view.code, "Check.LoopsCoincide");
         assert_eq!(view.objects.len(), 4);
+        assert!(view.numbers.is_empty());
+    }
+
+    #[test]
+    fn a_check_failure_names_the_face_and_the_edges_of_loops_that_cross() {
+        let mut names = NameTable::new();
+        let edge = |n| Name::numbered(None, Token::Line, n);
+        let failure = CheckFailure {
+            body: face(),
+            errors: vec![CheckError::LoopsCross {
+                face: face(),
+                edges: [edge(1), edge(2)],
+            }],
+        };
+        let view = error_view(&FeatureError::Check(failure), &mut names);
+        assert_eq!(view.code, "Check.LoopsCross");
+        // The body, then the face and the two edges.
+        assert_eq!(view.objects.len(), 4);
+        assert_eq!(
+            view.objects[1..],
+            [names.id(&face()), names.id(&edge(1)), names.id(&edge(2))]
+        );
         assert!(view.numbers.is_empty());
     }
 

@@ -24,7 +24,7 @@ use pm_topology::{
 
 use crate::classify::{Way, classify, first_crossing};
 use crate::face_face::{First, RingCurve, Side, beside_branch, coincidence_by, encloses_nothing, lying_on, tolerance};
-use crate::lower::{touch_at_end, touch_at_end_on_face};
+use crate::lower::{crossing_at_end, touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
@@ -3375,6 +3375,69 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
         };
         assert_eq!(touch_at_end_on_face(l, face, &point, tol), at_end, "{off}");
     }
+}
+
+#[test]
+fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() {
+    // A line from the vertex at the origin along x, and a line through (0.01, 0, 0) at the angle β to it: they cross
+    // 0.01 mm from the vertex, which lies 0.01 · sin β from the second line. At β = 10⁻³ the lines stay within the
+    // sum of their tolerances, 2 · 10⁻⁵, for 0.02 mm about the crossing: it holds the vertex, which lies on the second
+    // line within its tolerance and that of the vertex, so the crossing is the vertex's and the question of the vertex
+    // on that line has it. At β = 10⁻² the zone is 0.002 mm and the crossing stays. A crossing at a right angle is the
+    // vertex's only within the tolerances of the vertex.
+    let mut world = World::new();
+    let (origin, far) = (
+        world.add_vertex(Vec3::ZERO, None, None),
+        world.add_vertex(Vec3::X, None, None),
+    );
+    let along_x = world.add_edge(
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+        0.0,
+        1.0,
+        Some(origin),
+        Some(far),
+        None,
+        None,
+    );
+    let crossing = Vec3::new(0.01, 0.0, 0.0);
+    let line_at = |world: &mut World, angle: f64| {
+        let direction = Vec3::new(cos(angle), sin(angle), 0.0);
+        let half = 0.5;
+        let (from, to) = (
+            world.add_vertex(crossing - direction * half, None, None),
+            world.add_vertex(crossing + direction * half, None, None),
+        );
+        world.add_edge(
+            Curve::Line(Line::new(crossing - direction * half, direction)),
+            0.0,
+            2.0 * half,
+            Some(from),
+            Some(to),
+            None,
+            None,
+        )
+    };
+    let (flat, steeper, square) = (
+        line_at(&mut world, 1e-3),
+        line_at(&mut world, 1e-2),
+        line_at(&mut world, FRAC_PI_2),
+    );
+    let tol = 2.0 * LINEAR_RESOLUTION;
+    let x = world.edge(along_x);
+    for (other, at_end) in [(flat, true), (steeper, false), (square, false)] {
+        let o = world.edge(other);
+        assert_eq!(crossing_at_end(x, o, (0.01, 0.5), crossing, tol), at_end, "{other:?}");
+        let points = x.intersect_edge(o).expect("lines").points;
+        assert_eq!(points.len(), usize::from(!at_end), "{other:?}");
+        if let [p] = &points[..] {
+            assert_eq!(p.contact, Contact::Transversal);
+            assert!(p.position.dist(crossing) < 1e-12, "{p:?}");
+        }
+    }
+    assert!(
+        world.vertex(origin).on_edge(world.edge(flat)).is_some(),
+        "the vertex lies on the flat line, which the question of the vertex answers"
+    );
 }
 
 #[test]

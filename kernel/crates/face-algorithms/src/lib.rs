@@ -973,7 +973,10 @@ pub trait FaceAlgorithmsEdgeRef {
     fn joins_smoothly_along(self, samples: usize) -> bool;
 
     /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
-    /// fall away (the vertex questions find them); sections stay whole, also where they end at a vertex.
+    /// fall away (the vertex questions find them): within the sum of the tolerance of the end vertex and that of the
+    /// other edge, and a crossing or a touch whose zone holds an end vertex that lies on the other edge, the zone of a
+    /// crossing over the distance at which the curves leave their tolerance by their angle, that of a touch by their
+    /// curvatures. Sections stay whole, also where they end at a vertex.
     ///
     /// # Errors
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_curve`].

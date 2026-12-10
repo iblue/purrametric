@@ -865,6 +865,14 @@ pub enum CheckError {
         /// The two edges on each other.
         edges: [Name; 2],
     },
+    /// Two loops of a face of the result cross, or one loop crosses itself: these two edges cross inside the face, so
+    /// that the face bounds no region.
+    LoopsCross {
+        /// The face.
+        face: Name,
+        /// The two edges that cross.
+        edges: [Name; 2],
+    },
 }
 
 /// What a feature that built says about its result: not wrong enough to fail, but the user should know. The feature
