@@ -1310,11 +1310,11 @@ impl Pair<'_> {
         // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
         let limit = self.tol + PROJECTION_TARGET;
         let onto_b = PreparedCurve::new(self.b, self.s0, self.s1);
-        let DistanceCheck::Within(there) = max_distance_between(self.a, &onto_b, ta, tb, limit) else {
+        let DistanceCheck::Within(there) = max_distance_between(self.a, &onto_b, ta, tb, Some(limit)) else {
             return None;
         };
         let onto_a = PreparedCurve::new(self.a, self.t0, self.t1);
-        let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, limit) else {
+        let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, Some(limit)) else {
             return None;
         };
         Some(CurveOverlap {
@@ -2193,7 +2193,7 @@ impl Pair<'_> {
         let onto = PreparedCurve::new(self.b, self.s0, self.s1);
         let within = |from: f64, to: f64| {
             matches!(
-                max_distance_between(self.a, &onto, from, to, self.tol),
+                max_distance_between(self.a, &onto, from, to, Some(self.tol)),
                 DistanceCheck::Within(_)
             )
         };
@@ -4841,7 +4841,7 @@ mod tests {
             let b = bent_cubic(frame().y() * (k as f64 * 3.0 * f64::EPSILON));
             let onto = PreparedCurve::new(&b, 0.0, 2.0);
             let (check, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
-                max_distance_between(&a, &onto, 0.0, 2.0, TOL)
+                max_distance_between(&a, &onto, 0.0, 2.0, Some(TOL))
             });
             let DistanceCheck::Within(largest) = check else {
                 panic!("the curves lie on each other at shift {k}: {check:?}")

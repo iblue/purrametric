@@ -119,6 +119,44 @@ impl NormalCone {
         beyond(gamma) && beyond(PI - gamma)
     }
 
+    /// The least and the largest angle between a direction of the cone and one of `other`: the angle between the axes
+    /// less and plus the sum of the half angles, cut to [0, π]. A direction within its half angle of one axis and one
+    /// within its half angle of the other lie no closer and no farther apart (the triangle inequality of angles on the
+    /// sphere). A least angle of 0 says that the cones may share a direction, a largest of π that they may hold
+    /// opposite ones.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Cones of 0.1 about x and of 0.2 about y lie between π/2 − 0.3 and π/2 + 0.3 apart.
+    /// let (least, largest) = NormalCone::new(Vec3::X, 0.1).angles_to(&NormalCone::new(Vec3::Y, 0.2));
+    /// assert!((least - (FRAC_PI_2 - 0.3)).abs() < 1e-15);
+    /// assert!((largest - (FRAC_PI_2 + 0.3)).abs() < 1e-15);
+    /// ```
+    ///
+    /// # Cost
+    /// The angle between the axes.
+    pub fn angles_to(&self, other: &NormalCone) -> (f64, f64) {
+        let gamma = self.axis.angle(other.axis);
+        let sum = self.half_angle + other.half_angle;
+        (
+            larger_exact(
+                gamma - sum,
+                0.0,
+                "an angle cut to the least an angle is; a tie changes nothing",
+            ),
+            smaller_exact(
+                gamma + sum,
+                PI,
+                "an angle cut to the largest an angle is; a tie changes nothing",
+            ),
+        )
+    }
+
     /// A bound of the largest q · e over the unit directions e of the cone and the vectors q of `qs`: with q∥ the part
     /// of q along the axis and q⊥ the part across it, e = cos ψ · axis + sin ψ · w for some ψ up to the half angle γ and
     /// a unit w across the axis, so q · e ≤ max(q∥, q∥ · cos γ) + |q⊥| · sin(min(γ, π/2)). Exact for a cone of one
@@ -358,6 +396,53 @@ mod tests {
         assert!(!a.is_separated(&NormalCone::new(-Vec3::Z, 0.1)));
         assert!(!a.is_separated(&NormalCone::new(unit(1.0, 0.0, 1.0), 0.7)));
         assert!(!NormalCone::all().is_separated(&a));
+    }
+
+    #[test]
+    fn the_angles_between_two_cones_bound_those_of_their_directions_and_are_cut_to_0_and_pi() {
+        // The rim of a cone at 16 places and its axis.
+        let directions = |cone: NormalCone| {
+            let side = cone.axis().any_perpendicular().normalized().expect("not zero");
+            let up = cone.axis().cross(side);
+            let (sh, ch) = sin_cos(cone.half_angle());
+            (0..16)
+                .map(move |k| {
+                    let (s, c) = sin_cos(k as f64 * TAU / 16.0);
+                    cone.axis() * ch + (side * c + up * s) * sh
+                })
+                .chain([cone.axis()])
+        };
+        let a = NormalCone::new(unit(1.0, 0.2, 0.0), 0.3);
+        for b in [
+            NormalCone::new(unit(0.0, 1.0, 0.5), 0.2),
+            NormalCone::new(unit(-1.0, 0.1, 0.1), 0.4),
+            NormalCone::new(unit(1.0, 0.0, 0.1), 0.05),
+        ] {
+            let (least, largest) = a.angles_to(&b);
+            assert!(least <= largest);
+            let mut seen = (PI, 0.0_f64);
+            for d in directions(a) {
+                for e in directions(b) {
+                    let angle = d.angle(e);
+                    assert!(
+                        least - 1e-12 <= angle && angle <= largest + 1e-12,
+                        "{angle} outside [{least}, {largest}]"
+                    );
+                    seen = (seen.0.min(angle), seen.1.max(angle));
+                }
+            }
+            // The rims of two round cones in one plane through both axes reach both bounds where they are not cut.
+            if least > 0.0 {
+                assert!(
+                    (seen.0 - least).abs() < 0.05,
+                    "the least angle {least} is not reached: {seen:?}"
+                );
+            }
+        }
+        // Overlapping cones may share a direction, cones about opposite axes hold opposite ones.
+        assert_eq!(a.angles_to(&NormalCone::new(Vec3::X, 0.2)).0, 0.0);
+        assert_eq!(a.angles_to(&NormalCone::new(-a.axis(), 0.2)).1, PI);
+        assert_eq!(NormalCone::all().angles_to(&a), (0.0, PI));
     }
 
     #[test]

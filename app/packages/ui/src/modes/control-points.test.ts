@@ -21,7 +21,7 @@ import {
   paintControlPoints,
 } from './control-points';
 import { HANDLE_LENGTH_PX, type Handle, type ManipulatorFrame, type Projection, SQUARE_FROM } from './manipulator';
-import { KNOB_HIT_PX } from './parameter-marks';
+import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR } from './parameter-marks';
 
 type EditCurveSpec = SpecOf<'editCurve'>;
 
@@ -192,11 +192,27 @@ describe('handleAt', () => {
 });
 
 /** The colours of the strokes painting the control points with `selected` carrying the manipulator. */
-function strokes(selected: number | null): readonly string[] {
+function strokes(selected: number | null, hot: number | null = null): readonly string[] {
   const drawn: string[] = [];
   const methods = { strokeStyle: '', stroke: () => drawn.push(methods.strokeStyle) };
-  paintControlPoints({ context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL }, FOUND, selected, null, null);
+  const overlay = { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL };
+  paintControlPoints(overlay, FOUND, selected, hot, null, null);
   return drawn;
+}
+
+/** The colours the knobs are filled in, without a selected point, with control point `hot` hovered. */
+function knobs(hot: number | null): readonly string[] {
+  const filled: string[] = [];
+  const methods = { fillStyle: '', fill: () => filled.push(methods.fillStyle) };
+  paintControlPoints(
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL },
+    FOUND,
+    null,
+    hot,
+    null,
+    null,
+  );
+  return filled;
 }
 
 describe('paintControlPoints', () => {
@@ -210,5 +226,10 @@ describe('paintControlPoints', () => {
 
   it('draws the manipulator at the selected point on top', () => {
     expect(strokes(1).length).toBeGreaterThan(strokes(null).length);
+  });
+
+  it('fills the knob of the hovered control point in the colour of the hover, the others in that of the marks', () => {
+    expect(knobs(null)).toEqual([MARK_COLOR, MARK_COLOR, MARK_COLOR]);
+    expect(knobs(1)).toEqual([MARK_COLOR, MARK_HOVER_COLOR, MARK_COLOR]);
   });
 });

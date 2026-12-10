@@ -15,6 +15,7 @@ import type {
   RebuildMethod,
   Revived,
 } from '@purrametric/protocol';
+import { useEffect } from 'react';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
@@ -401,20 +402,29 @@ interface MoveRowsProps {
 
 /**
  * The rows of one move: the control point it acts on with the button that removes it, its frame, the three components
- * of its offset, its reference point, its weight and whether it acts.
+ * of its offset, its reference point, its weight and whether it acts. Hovering them makes the control point the hovered
+ * one (`UiState.hoverControlPoint`), whose knob the 3D view emphasizes; they are emphasized while it is hovered, e.g.
+ * by its knob or its manipulator.
  */
 function MoveRows({ spec, k, move, point, failure, change }: MoveRowsProps) {
   const t = useTranslate();
-  const { app } = useUiContext();
+  const { app, ui } = useUiContext();
+  const hovered = useUi((state) => point !== null && state.hoverControlPoint === point);
   const set = (next: Move) => change(withMove(spec, k, next));
   const labels = COMPONENT_LABELS[move.frame];
   const remove = () => {
+    // The rows leave from under the pointer, which then leaves them without an event.
+    ui.setState({ hoverControlPoint: null });
     // The expressions of the numbers of later moves follow them to their new indices.
     app.actions.removeNumbers('entry', k);
     change(withoutMove(spec, k));
   };
   return (
-    <div className="pm-selwrap">
+    <div
+      className={`pm-selwrap${hovered ? ' hover' : ''}`}
+      onPointerEnter={() => ui.setState({ hoverControlPoint: point })}
+      onPointerLeave={() => ui.setState({ hoverControlPoint: null })}
+    >
       <div className="pm-label">
         {t('editCurve.move.point', { n0: (point ?? move.index) + 1 })}
         <button
@@ -472,7 +482,10 @@ interface MovesRowsProps {
  */
 function MovesRows({ spec, failure, change }: MovesRowsProps) {
   const t = useTranslate();
+  const { ui } = useUiContext();
   const report = useAppState(editReportOf);
+  // The section leaves the page with the rows under the pointer, which then leaves them without an event.
+  useEffect(() => () => ui.setState({ hoverControlPoint: null }), [ui]);
   return (
     <Section title="editCurve.movesSection" icon="editCurve">
       {spec.moves.length === 0 && <div className="pm-selhint">{t('editCurve.movesHint')}</div>}

@@ -55,8 +55,7 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 1004,
-        "Projections": 44,
+        "CurveEvaluations": 800,
         "SurfaceEvaluations": 528
       }
     },
@@ -64,11 +63,11 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 1047,
+        "CurveEvaluations": 923,
         "CurveSurfaceIntersections": 19,
         "IsolationParts": 916,
         "LeafCopies": 15,
-        "Projections": 189,
+        "Projections": 155,
         "RootSteps": 13,
         "SurfaceEvaluations": 571,
         "SurfaceIntersections": 2
@@ -78,11 +77,11 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 1086,
+        "CurveEvaluations": 974,
         "CurveSurfaceIntersections": 19,
         "IsolationParts": 890,
         "LeafCopies": 17,
-        "Projections": 196,
+        "Projections": 164,
         "RootSteps": 24,
         "SurfaceEvaluations": 747,
         "SurfaceIntersections": 2

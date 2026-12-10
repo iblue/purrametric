@@ -60,9 +60,9 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 675,
+        "CurveEvaluations": 577,
         "CurveSurfaceIntersections": 6,
-        "Projections": 28,
+        "Projections": 2,
         "SurfaceEvaluations": 396
       }
     },
@@ -70,14 +70,14 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 27,
-        "CurveEvaluations": 1229,
+        "CurveEvaluations": 1128,
         "CurveSurfaceIntersections": 23,
         "IsolationParts": 190,
         "LeafCopies": 20,
         "NewtonSolves": 11,
         "NewtonSteps": 6,
         "NotConverged": 1,
-        "Projections": 276,
+        "Projections": 248,
         "RootSteps": 71,
         "SurfaceEvaluations": 846,
         "SurfaceIntersections": 2

@@ -304,6 +304,12 @@ export interface UiState {
   readonly panels: PanelSizes;
   /** The base plane under the pointer, in the view or the tree; base planes are values, not named objects. */
   readonly hoverPlane: BasePlane | null;
+  /**
+   * The control point of the open Edit Curve page under the pointer: by its knob or the manipulator at it in the 3D
+   * view, or by the rows of a move acting on it on the page; control points are indices of the report, not named
+   * objects.
+   */
+  readonly hoverControlPoint: number | null;
   /** The shape of a drawn debug value under the pointer, while the Debug tab is open. */
   readonly debugHover: DebugHover | null;
   /**
@@ -621,6 +627,7 @@ export function createUiStore(
     viewerUnavailable: false,
     panels,
     hoverPlane: null,
+    hoverControlPoint: null,
     debugHover: null,
     restoring:
       recalled === null

@@ -102,10 +102,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 4676,
-        "NewtonSolves": 110,
-        "NewtonSteps": 186,
-        "Projections": 432,
+        "CurveEvaluations": 2784,
         "QuadratureIntervals": 22,
         "SurfaceEvaluations": 540
       }
@@ -152,11 +149,11 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 24008,
+        "CurveEvaluations": 23582,
         "Fits": 4,
-        "NewtonSolves": 4546,
-        "NewtonSteps": 6070,
-        "Projections": 129,
+        "NewtonSolves": 4534,
+        "NewtonSteps": 6040,
+        "Projections": 37,
         "QuadratureIntervals": 144,
         "SurfaceEvaluations": 27688
       }

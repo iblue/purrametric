@@ -2263,6 +2263,27 @@ impl CurveEval for NurbsCurve {
         cone.unwrap_or_else(NormalCone::all)
     }
 
+    /// The cone ([`cone_of`]) of the differences P_{i+1} − P_i of the control points whose basis functions reach into
+    /// [t0, t1]: the hodograph of a polynomial B-spline of degree p has the control points p (P_{i+1} − P_i) /
+    /// (k_{i+p+1} − k_{i+1}), each a positive multiple of a difference, and basis functions that are not negative, so
+    /// C′ is a sum of the differences with non-negative weights. A difference at a knot of full multiplicity, whose
+    /// function vanishes, only widens the cone; the rounding of a difference turns it by a few units of the last place,
+    /// far below the growth of the cone by the angular resolution. No statement for a rational curve, whose hodograph
+    /// has no such hull, for a periodic one, and over a range that reaches beyond the knots, where the extension
+    /// carries on.
+    fn hull_tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        let knots = self.knots();
+        let (lo, hi) = knots.range();
+        let inside = |t: f64| Range::new(lo, hi).holds(t) == Placement::Within;
+        if self.is_rational() || knots.is_periodic() || !inside(t0) || !inside(t1) {
+            return NormalCone::all();
+        }
+        // On the knot interval of span k the functions of the points k − p … k do not vanish.
+        let points = self.points();
+        let (first, last) = (knots.span(t0) - knots.degree(), knots.span(t1));
+        cone_of((first..last).map(|i| points[i + 1] - points[i]))
+    }
+
     /// From the hodographs of the pieces ([`Nurbs::hodograph_bounds`]), by the rule of Leibniz on a rational one.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let [_, b1, b2, b3, b4] = self.hodograph_bounds(t0, t1, length_of);
@@ -3609,6 +3630,44 @@ mod tests {
         }
         let arc = quarter().tangent_cone(0.0, 1.0);
         assert!(!arc.is_all() && arc.half_angle() < FRAC_PI_2);
+    }
+
+    #[test]
+    fn the_hull_tangent_cone_holds_every_tangent_of_the_range_from_the_points_that_reach_into_it() {
+        // A cubic that runs along x over its first two knot intervals and turns back over its last.
+        let points = [
+            (0.0, 0.0),
+            (1.0, 0.1),
+            (2.0, 0.0),
+            (3.0, 0.2),
+            (4.0, 0.0),
+            (4.5, 1.0),
+            (3.0, 2.0),
+        ]
+        .map(|(x, y)| Vec3::new(x, y, 0.0));
+        let c = NurbsCurve::new(knots(), points.to_vec(), Vec::new()).expect("a regular curve");
+        for (t0, t1) in [(0.0, 1.0), (0.0, 2.5), (0.4, 0.6), (2.5, 4.0), (0.0, 4.0)] {
+            let hull = c.hull_tangent_cone(t0, t1);
+            for i in 0..=40 {
+                let t = t0 + (t1 - t0) * i as f64 / 40.0;
+                let tangent = c.derivative(t).normalized().expect("regular");
+                assert!(hull.contains(tangent), "at {t} in [{t0}, {t1}]");
+            }
+            // No narrower than the cone of the pieces.
+            let pieces = c.tangent_cone(t0, t1);
+            assert!(hull.half_angle() + 1e-12 >= pieces.half_angle(), "[{t0}, {t1}]");
+        }
+        // The first interval reaches the points 0 … 3: the differences along x, a narrow cone. The whole curve turns
+        // back: no statement.
+        let first = c.hull_tangent_cone(0.0, 1.0);
+        assert!(first.axis().dot(Vec3::X) > 0.99 && first.half_angle() < 0.2);
+        assert!(c.hull_tangent_cone(0.0, 4.0).is_all());
+        // A rational curve, a periodic one and a range beyond the knots: no statement, where the cone of the pieces
+        // has one.
+        assert!(quarter().hull_tangent_cone(0.0, 1.0).is_all());
+        assert!(closed().hull_tangent_cone(3.5, 4.2).is_all());
+        assert!(c.hull_tangent_cone(-0.5, 0.5).is_all());
+        assert!(!c.tangent_cone(-0.5, 0.5).is_all());
     }
 
     #[test]

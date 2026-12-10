@@ -2397,9 +2397,10 @@ pub trait GeometricAlgorithmsChain {
     /// knots over [0, 1] in the share of the arc length, a knot of multiplicity p with its control point held on every
     /// kept joint, the simple knots spread over the stretches between them by their lengths; ends and tangents held as
     /// `rebuild` says on an open chain; periodic on a closed one, begun at the first kept joint where there is one. The
-    /// parameters are corrected to the feet on the fit until a round no longer lowers the deviation by more than
-    /// [`pm_numerics::FIT_ACCURACY`]. With a count, that many control points; with a tolerance, the fewest whose fit lies
-    /// within it, or the closest fit found where even the most miss it.
+    /// fit at the parameter s stands for the chain at the share s of its length, at places evenly in arc length; a
+    /// fixed number of rounds moves the parameters of the places to their feet on the fit, the ends of the stretches
+    /// keeping theirs. With a count, that many control points; with a tolerance, a count whose fit lies within it and
+    /// whose predecessor's does not, or the closest fit found where even the most miss it.
     ///
     /// # Parameters
     /// - `kept`: the joints kept as corners, ascending, each the start of a piece (1 to pieces − 1 on an open chain, 0
@@ -2409,12 +2410,13 @@ pub trait GeometricAlgorithmsChain {
     ///
     /// # Returns
     /// The data, the control points on the kept corners, the deviation both ways, whether a tolerance was reached and
-    /// the places measured.
+    /// the places fitted.
     ///
     /// # Errors
     /// [`RebuildError::Singular`] for least squares without a unique solution; [`RebuildError::TangentNotHeld`] where a
     /// held tangent comes out with a length that is not above the linear resolution; [`RebuildError::NotConverged`]
-    /// where a length, a parameter by arc length or a foot point cannot be found (a fit that is not regular).
+    /// where a length or a parameter by arc length cannot be found, or a fit is not regular, so that the feet of its
+    /// places cannot be found.
     ///
     /// # Preconditions
     /// A degree from [`REBUILD_MIN_DEGREE`] to the highest degree of a NURBS; a count from [`Rebuild::fewest`] to
@@ -2422,9 +2424,9 @@ pub trait GeometricAlgorithmsChain {
     /// ascending joints of the chain.
     ///
     /// # Cost
-    /// Per fit a least squares within its band, O(m · (p + 1)²) for m places and degree p, and a foot per place per
-    /// round of the correction; a search for a parameter by arc length per place. The tolerance method about 2 log₂ n
-    /// fits for n control points.
+    /// Per fit a least squares within its band, O(m · (p + 1)²) for m places and degree p, once and again in each
+    /// round of the correction with a foot per place, and the deviation once; a search for a parameter by arc length
+    /// per place. The tolerance method about 2 log₂ n fits for n control points.
     ///
     /// # Examples
     /// ```
