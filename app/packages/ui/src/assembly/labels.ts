@@ -108,7 +108,7 @@ export function mateReferenceText(
 /**
  * The icon of each kind of mate: those of the sketch's relations of the same meaning (the symmetric mate the symmetric
  * relation, the width the midpoint, the profile centre the concentric relation, the path the point on a curve, the
- * linear coupler equal lengths).
+ * linear coupler equal lengths); the mechanical mates, which no relation has the meaning of, their own.
  */
 export const MATE_KIND_ICONS: Readonly<Record<MateKindCode, IconName>> = {
   coincident: 'coincident',
@@ -124,6 +124,13 @@ export const MATE_KIND_ICONS: Readonly<Record<MateKindCode, IconName>> = {
   width: 'midpoint',
   path: 'pointOnCurve',
   linearCoupler: 'equalLength',
+  cam: 'mateCam',
+  slot: 'mateSlot',
+  hinge: 'mateHinge',
+  gear: 'mateGear',
+  rackPinion: 'mateRackPinion',
+  screw: 'mateScrew',
+  universalJoint: 'mateUniversalJoint',
 };
 
 /** The marker of a state: the key of its short text, and its explanation. */

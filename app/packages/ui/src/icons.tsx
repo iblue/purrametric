@@ -2145,6 +2145,60 @@ const BODIES = {
     `<path d="M20.5 11.5a5 5 0 0 1-8.6 3.5" stroke="${A}"/><path d="M14.5 7.5a5 5 0 0 1 5.9 2.1"` +
     ` stroke="${A}"/>` +
     `<path d="M18.2 9.9l2.4.2.2-2.5M13.9 15.2l-2.2-.4-.2 2.5" stroke="${A}"/>`,
+  // The mechanical mates, flat like the sketch's relations: what the mate holds grey, what it moves in the accent.
+  // A cam with its lobe up and a flat follower on the lobe.
+  mateCam:
+    `<path d="M6 15a5 5 0 0 0 10 0C16 11.5 13.4 7.3 11 6.9C8.6 7.3 6 11.5 6 15z" fill="${GREY_LIGHT}"` +
+    ` stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<circle cx="11" cy="15" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<path d="M5.5 6.9h11M11 6.9V2" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // A slot and its pin, which slides along the slot's middle.
+  mateSlot:
+    `<path d="M7.5 8.5h9a3.5 3.5 0 0 1 0 7h-9a3.5 3.5 0 0 1 0-7z" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M7.5 12h9" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<circle cx="14" cy="12" r="2.4" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  // Two leaves on one pin, the moving leaf turned up from the fixed one.
+  mateHinge:
+    `<path d="M7.5 15.5H20" stroke="${REFERENCE}" stroke-width="2"/>` +
+    `<path d="M7.5 15.5L15 6.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M14.5 15.5A7 7 0 0 0 12 10.1" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.4 1.4"/>` +
+    `<circle cx="7.5" cy="15.5" r="2.3" fill="${INK}" stroke="${PAPER}" stroke-width="1"/>`,
+  // A large wheel and a small one in mesh.
+  mateGear:
+    `<path d="M12.6 10.3L13.9 9.4L14.6 10.1L13.7 11.4L14.2 12.4L15.8 12.5L16 13.4L14.5 14L14.3 15.1L15.5 16.2` +
+    `L15.1 17L13.6 16.6L12.8 17.4L13.2 18.9L12.4 19.3L11.3 18.1L10.2 18.3L9.6 19.8L8.7 19.6L8.6 18L7.6 17.5` +
+    `L6.3 18.4L5.6 17.7L6.5 16.4L6 15.4L4.4 15.3L4.2 14.4L5.7 13.8L5.9 12.7L4.7 11.6L5.1 10.8L6.6 11.2L7.4 10.4` +
+    `L7 8.9L7.8 8.5L8.9 9.7L10 9.5L10.6 8L11.5 8.2L11.6 9.8z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="1.2"/>` +
+    `<path d="M13.9 9.4L12.6 9.6L12.3 8.9L13.5 8.2L13.6 7.3L12.6 6.3L13 5.6L14.3 6.2L15.1 5.7L15.2 4.3L16 4.2` +
+    `L16.4 5.5L17.2 5.8L18.4 5L19 5.6L18.2 6.8L18.5 7.6L19.8 8L19.7 8.8L18.3 8.9L17.8 9.7L18.4 11L17.7 11.4` +
+    `L16.7 10.4L15.8 10.5L15.1 11.7L14.4 11.4L14.6 10.1z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="1.4"/>` +
+    `<circle cx="10.1" cy="13.9" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="16" cy="8" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A pinion in mesh with a rack below it.
+  mateRackPinion:
+    `<path d="M2.5 19.5V16.4H3.1L3.7 13.4H4.5L5.1 16.4H6.1L6.7 13.4H7.5L8.1 16.4H9.1L9.7 13.4H10.5L11.1 16.4` +
+    `H12.1L12.7 13.4H13.5L14.1 16.4H15.1L15.7 13.4H16.5L17.1 16.4H18.1L18.7 13.4H19.5L20.1 16.4H21.5V19.5z"` +
+    ` fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="1.2"/>` +
+    `<path d="M12.4 12.9L12.1 14.6L11.1 14.6L10.8 12.9L9.7 12.5L8.3 13.4L7.6 12.7L8.5 11.3L8.1 10.2L6.4 9.9` +
+    `L6.4 8.9L8.1 8.6L8.5 7.5L7.6 6.1L8.3 5.4L9.7 6.3L10.8 5.9L11.1 4.2L12.1 4.2L12.4 5.9L13.5 6.3L14.9 5.4` +
+    `L15.6 6.1L14.7 7.5L15.1 8.6L16.8 8.9L16.8 9.9L15.1 10.2L14.7 11.3L15.6 12.7L14.9 13.4L13.5 12.5z"` +
+    ` fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="1.4"/>` +
+    `<circle cx="11.6" cy="9.4" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A bolt through a nut, its thread drawn across the shank.
+  mateScrew:
+    `<path d="M7 4.5h10V9H7z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="1.4"/>` +
+    `<path d="M10 9v11.5M14 9v11.5" stroke="${A}" stroke-width="1.6"/>` +
+    `<path d="M10 12l4-1.5M10 15l4-1.5M10 18l4-1.5M10 21l4-1.5" stroke="${A}" stroke-width="1.1"/>` +
+    `<path d="M4.5 13h5.5v4H4.5zM14 13h5.5v4H14z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="1.2"/>`,
+  // Two shafts at an angle, each ending in a fork, the cross between the forks.
+  mateUniversalJoint:
+    `<path d="M2.5 15H9" stroke="${REFERENCE}" stroke-width="2"/>` +
+    `<path d="M11.5 11.5H9v7h2.5" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M15.5 11.5L20.5 6.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M11.3 9.4l1.8-1.8 4.9 4.9-1.8 1.8" stroke="${A}" stroke-width="1.6"/>` +
+    `<path d="M13.4 12.8v4.4M11.2 15h4.4" stroke="${INK}" stroke-width="1.4"/>`,
 } as const;
 
 /** The name of an icon. */

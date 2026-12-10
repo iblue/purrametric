@@ -975,6 +975,51 @@ impl GaussNewton {
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
     }
+
+    /// Takes `x`, a solution of r(x) = 0 at the target of its solve, to `floor`: steps of minimal weighted norm from
+    /// `x`, the restoring phase of [`GaussNewton::solve`], until the largest residual is below `floor` or no step makes
+    /// it smaller. Near a solution at which J has full row rank the steps converge quadratically: one or two steps
+    /// take a residual at a target to the rounding of the residuals. A start below `floor` is returned as it is.
+    ///
+    /// # Preconditions
+    /// `weights` has the length of `x` and only positive entries; `residuals` returns as many residuals as J has rows
+    /// and J has one column per unknown; `floor` > 0.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if J·W⁻¹·Jᵀ is zero (J vanishes while residuals above `floor` remain).
+    ///
+    /// # Cost
+    /// One evaluation of `residuals` and, per step, one per shrinking, O(m²·n + m³) for m equations and n unknowns:
+    /// where rounding keeps the residual above `floor`, the last step tries all [`GN_MAX_SHRINKS`] shrinkings.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{GaussNewton, Matrix, Vector};
+    ///
+    /// // x² = 2 from a solution at the target 10⁻³: refined to the rounding of the residual.
+    /// let square = |x: &Vector| {
+    ///     (Vector::from_values(vec![x[0] * x[0] - 2.0]), Matrix::from_rows(1, 1, vec![2.0 * x[0]]))
+    /// };
+    /// let near = Vector::from_values(vec![1.4143]);
+    /// let refined = GaussNewton::refine(square, near, &Vector::from_values(vec![1.0]), 1e-14).expect("refined");
+    /// assert!((refined.x[0] - 2.0_f64.sqrt()).abs() < 1e-14);
+    /// ```
+    pub fn refine(
+        mut residuals: impl FnMut(&Vector) -> (Vector, Matrix),
+        x: Vector,
+        weights: &Vector,
+        floor: f64,
+    ) -> Result<GaussNewtonResult, SolveError> {
+        assert_eq!(weights.len(), x.len(), "one weight per unknown");
+        assert!(weights.values().iter().all(|&w| w > 0.0), "weights are positive");
+        assert!(floor > 0.0, "the floor is positive, got {floor}");
+        let inverse_weights: Vec<f64> = weights.values().iter().map(|w| 1.0 / w).collect();
+        let refined = restore(&mut residuals, x, &inverse_weights, floor)?;
+        Ok(GaussNewtonResult {
+            x: refined.x,
+            jacobian: refined.jacobian,
+        })
+    }
 }
 
 /// An iterate of Gauss-Newton with its residuals' largest absolute value and its Jacobian.
@@ -1704,6 +1749,26 @@ mod tests {
             "{:?}",
             result.x
         );
+    }
+
+    #[test]
+    fn gauss_newton_refines_a_solution_at_its_target_to_the_floor_and_keeps_one_below() {
+        // The parabola from the solve's start, solved to a coarse target: refined, it holds to the floor, and the
+        // refinement moves it by no more than about the coarse residual it removes.
+        let start = Vector::from_values(vec![1.0, 0.0]);
+        let weights = Vector::from_values(vec![1.0, 1.0]);
+        let coarse = GaussNewton::solve(parabola, start.clone(), &start, &weights, 1e-4, 1e-3).expect("converges");
+        let left = parabola(&coarse.x).0.max_abs();
+        let refined = GaussNewton::refine(parabola, coarse.x.clone(), &weights, 1e-15).expect("refined");
+        let (x, y) = (refined.x[0], refined.x[1]);
+        assert!((y - x * x).abs() <= 1e-15, "{}", y - x * x);
+        assert!((x - coarse.x[0]).abs() <= 2.0 * left && (y - coarse.x[1]).abs() <= 2.0 * left);
+        // Below the floor already: no step, the same point, where the general case would refine it no further.
+        let (kept, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            GaussNewton::refine(parabola, refined.x.clone(), &weights, 1e-12)
+        });
+        assert_eq!(kept.expect("refined").x, refined.x);
+        assert_eq!(record.expect("recorded").counters.get(Counter::GaussNewtonSteps), 0);
     }
 
     #[test]

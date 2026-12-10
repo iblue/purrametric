@@ -6,14 +6,17 @@ import {
   activeRole,
   firstMateField,
   MATE_A2_FIELD,
+  MATE_A3_FIELD,
   MATE_A_FIELD,
   MATE_A_REFERENCE_FIELD,
   MATE_B2_FIELD,
+  MATE_B3_FIELD,
   MATE_B_FIELD,
   MATE_B_REFERENCE_FIELD,
   MATE_GROUPS,
   MATE_KIND_GROUPS,
   MATE_PLANE_FIELD,
+  mateDraft,
   mateFieldAfterPick,
   matePage,
   matePreviewRequest,
@@ -21,8 +24,11 @@ import {
   mateRoles,
   mateSpec,
   NEW_COUPLER_RATIO,
+  NEW_GEAR_RATIO,
+  NEW_PER_REVOLUTION,
+  NEW_PITCH,
+  newAlong,
   newMate,
-  newPathAlong,
   offeredMateGroups,
   offeredMateKinds,
   PAGE_MATE_KINDS,
@@ -51,7 +57,7 @@ const fields = (kind: MateKindCode) => mateRoles(kind).map((role) => role.field)
 describe('the kinds of the page of a mate', () => {
   it('are every kind in the order of their groups, each group once in the order of its first kind', () => {
     expect(PAGE_MATE_KINDS).toEqual(Object.keys(MATE_KIND_GROUPS));
-    expect(MATE_GROUPS).toEqual(['standard', 'advanced']);
+    expect(MATE_GROUPS).toEqual(['standard', 'advanced', 'mechanical']);
     // A group's kinds stand together: the groups of the kinds in their order never go back.
     const places = PAGE_MATE_KINDS.map((kind) => MATE_GROUPS.indexOf(MATE_KIND_GROUPS[kind]));
     expect(places).toEqual(places.toSorted((first, second) => first - second));
@@ -68,8 +74,8 @@ describe('the kinds of the page of a mate', () => {
       aReference: null,
       bReference: null,
     });
-    expect(newPathAlong('distance')).toEqual({ type: 'distance', distance: 0 });
-    expect(newPathAlong('share')).toEqual({ type: 'share', share: 0 });
+    expect(newAlong('distance')).toEqual({ type: 'distance', distance: 0 });
+    expect(newAlong('share')).toEqual({ type: 'share', share: 0 });
     // A further reference goes with its kind; the first two stay.
     const a = on([11], 7);
     const b = on([12], 7);
@@ -77,22 +83,39 @@ describe('the kinds of the page of a mate', () => {
     expect(withMateKind(symmetric, 'width')).toMatchObject({ a, b, kind: { type: 'width', a2: null, b2: null } });
   });
 
+  it('start the mechanical kinds with their values, none reversed, and their further roles empty', () => {
+    expect(kindOf('hinge').kind).toEqual({ type: 'hinge', a2: null, b2: null, a3: null, b3: null, planes: null });
+    expect(kindOf('slot').kind).toEqual({ type: 'slot', b2: null, along: { type: 'free' } });
+    expect(kindOf('cam').kind).toEqual({ type: 'cam', further: [] });
+    expect(kindOf('gear').kind).toEqual({ type: 'gear', ratio: NEW_GEAR_RATIO, reverse: false });
+    expect(kindOf('rackPinion').kind).toEqual({
+      type: 'rackPinion',
+      perRevolution: NEW_PER_REVOLUTION,
+      reverse: false,
+    });
+    expect(kindOf('screw').kind).toEqual({ type: 'screw', pitch: NEW_PITCH, reverse: false });
+    expect(kindOf('universalJoint').kind).toEqual({ type: 'universalJoint' });
+  });
+
   it('are offered by group: a group the pair offers no kind of is not offered, and a group takes its first kind', () => {
     const a = on([11], 7);
     const b = on([12], 7);
     const page = matePage(null, { ...newMate(), a, b });
-    expect(offeredMateGroups(page)).toEqual(['standard', 'advanced']);
+    expect(offeredMateGroups(page)).toEqual(['standard', 'advanced', 'mechanical']);
+    expect(withMateGroup(page, 'mechanical').kind.type).toBe('cam');
     expect(withMateGroup(page, 'advanced').kind.type).toBe('profileCentre');
     expect(withMateGroup(page, 'standard')).toBe(page.draft);
     const answered = withMateKinds(page, a, b, MATE_KINDS);
     if (answered.kind !== 'mate') {
       throw new Error('the answer keeps the mate page');
     }
-    // The pair answers no advanced kind, but symmetric and width are decided by their further roles.
-    expect(offeredMateGroups(answered)).toEqual(['standard', 'advanced']);
+    // The pair answers no advanced or mechanical kind, but symmetric, width, slot and hinge are decided by their
+    // further roles.
+    expect(offeredMateGroups(answered)).toEqual(['standard', 'advanced', 'mechanical']);
     expect(withMateGroup(answered, 'advanced').kind.type).toBe('symmetric');
+    expect(withMateGroup(answered, 'mechanical').kind.type).toBe('slot');
     const lock = withMateKinds(page, a, b, { kinds: ['lock'], first: 'lock' });
-    expect(lock.kind === 'mate' && offeredMateKinds(lock)).toEqual(['lock', 'symmetric', 'width']);
+    expect(lock.kind === 'mate' && offeredMateKinds(lock)).toEqual(['lock', 'symmetric', 'width', 'slot', 'hinge']);
   });
 });
 
@@ -119,6 +142,20 @@ describe('the roles of a mate', () => {
       [false, true],
     ]);
     expect(mateRoles('path').map((role) => role.many)).toEqual([false, true]);
+    expect(fields('hinge')).toEqual([
+      MATE_A_FIELD,
+      MATE_B_FIELD,
+      MATE_A2_FIELD,
+      MATE_B2_FIELD,
+      MATE_A3_FIELD,
+      MATE_B3_FIELD,
+    ]);
+    expect(mateRoles('hinge').map((role) => role.required)).toEqual([true, true, true, true, false, false]);
+    expect(fields('slot')).toEqual([MATE_A_FIELD, MATE_B_FIELD, MATE_B2_FIELD]);
+    expect(mateRoles('cam').map((role) => role.many)).toEqual([false, true]);
+    for (const kind of ['gear', 'rackPinion', 'screw', 'universalJoint'] as const) {
+      expect(fields(kind)).toEqual([MATE_A_FIELD, MATE_B_FIELD]);
+    }
     // A field the kind has no role for is its first role.
     expect(activeRole(kindOf('coincident'), MATE_PLANE_FIELD).field).toBe(MATE_A_FIELD);
     expect(activeRole(kindOf('coincident'), null).field).toBe(MATE_A_FIELD);
@@ -196,6 +233,43 @@ describe('the roles of a mate', () => {
       further: [],
       along: { type: 'free' },
     });
+  });
+
+  it('give a hinge its stops where both are picked, none where neither is, and no spec with one', () => {
+    const a = on([11], 7);
+    const b = on([12], 7);
+    const [planeA, planeB, stopA, stopB] = [on([11], 1), on([12], 2), on([11], 3), on([12], 4)];
+    const hinge = { ...kindOf('hinge'), a, b, limits: [0.1, 1] as const };
+    expect(mateSpec(hinge)).toBeNull();
+    const planes = withPicked(withPicked(hinge, MATE_A2_FIELD, planeA), MATE_B2_FIELD, planeB);
+    // Without stops, the hinge has no angle to limit.
+    expect(mateSpec(planes)).toMatchObject({
+      kind: { type: 'hinge', a2: planeA, b2: planeB, stops: null, planes: null },
+      limits: null,
+    });
+    const one = withPicked(planes, MATE_A3_FIELD, stopA);
+    expect(mateSpec(one)).toBeNull();
+    const both = withPicked(one, MATE_B3_FIELD, stopB);
+    const spec = mateSpec(both);
+    expect(spec).toMatchObject({ kind: { stops: [stopA, stopB] }, limits: [0.1, 1] });
+    expect(mateReferences(both)).toEqual([a, b, planeA, planeB, stopA, stopB]);
+    // An edit opens the hinge with its stops in their roles again.
+    expect(spec !== null && mateDraft(spec)).toEqual(both);
+  });
+
+  it('give a slot its second end, and a cam its faces in the order they were picked', () => {
+    const a = on([11], 7);
+    const b = on([12], 7);
+    const slot = { ...kindOf('slot'), a, b };
+    expect(mateSpec(slot)).toBeNull();
+    expect(mateSpec(withPicked(slot, MATE_B2_FIELD, on([12], 8)))?.kind).toEqual({
+      type: 'slot',
+      b2: on([12], 8),
+      along: { type: 'free' },
+    });
+    const cam = withPicked(withPicked({ ...kindOf('cam'), a }, MATE_B_FIELD, b), MATE_B_FIELD, on([12], 9));
+    expect(mateSpec(cam)?.kind).toEqual({ type: 'cam', further: [on([12], 9)] });
+    expect(withPicked(cam, MATE_B_FIELD, on([12], 7))).toMatchObject({ b: on([12], 9), kind: { further: [] } });
   });
 });
 

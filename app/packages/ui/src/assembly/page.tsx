@@ -4,16 +4,17 @@
 // asked when it applies, or, on the pages that move, when a motion is entered; a mate is previewed as it changes.
 import type {
   AlignmentView,
+  AlongView,
   AssemblyView,
   AxisChoice,
   BaseAxis,
   ComponentPatternSpec,
   ExplodeMotionView,
   MateReferenceView,
+  MateSpec,
   MateView,
   MirrorPlaneSpec,
   NameId,
-  PathAlongView,
   Revived,
   SideView,
 } from '@purrametric/protocol';
@@ -54,7 +55,7 @@ import {
   matePage,
   matePreviewRequest,
   mateRoles,
-  newPathAlong,
+  newAlong,
   offeredMateGroups,
   offeredMateKinds,
   roleReferences,
@@ -844,11 +845,66 @@ function completedMate(
 }
 
 /** The modes of the place of a path mate's point, the free one first. */
-const PATH_MODE_OPTIONS: readonly ChoiceOption<PathAlongView['type']>[] = [
+const PATH_MODE_OPTIONS: readonly ChoiceOption<AlongView['type']>[] = [
   { value: 'free', label: 'mate.mode.free' },
   { value: 'distance', label: 'mate.mode.distance' },
   { value: 'share', label: 'mate.mode.share' },
 ];
+
+/** The modes of the place of a slot's pin, the free one first. */
+const SLOT_MODE_OPTIONS: readonly ChoiceOption<AlongView['type']>[] = [
+  { value: 'free', label: 'mate.mode.free' },
+  { value: 'distance', label: 'mate.mode.slotDistance' },
+  { value: 'share', label: 'mate.mode.share' },
+];
+
+/**
+ * The fields of a place along a path or a slot: its mode with the labels of `modes`, and the distance or the share of
+ * the mode.
+ */
+function AlongFields({
+  along,
+  modes,
+  change,
+}: {
+  readonly along: Revived<AlongView>;
+  readonly modes: readonly ChoiceOption<AlongView['type']>[];
+  readonly change: (next: Revived<AlongView>) => void;
+}) {
+  return (
+    <>
+      <ChoiceField
+        label="mate.mode"
+        value={along.type}
+        options={modes}
+        change={(mode) => change(along.type === mode ? along : newAlong(mode))}
+      />
+      {along.type === 'distance' && (
+        <MeasureField
+          label="mate.distance"
+          unit="length"
+          range="nonNegative"
+          value={along.distance}
+          change={(distance) => change({ type: 'distance', distance })}
+        />
+      )}
+      {along.type === 'share' && (
+        <MeasureField
+          label="mate.share"
+          unit="percent"
+          range="share"
+          value={along.share}
+          change={(share) => change({ type: 'share', share })}
+        />
+      )}
+    </>
+  );
+}
+
+/** The field of whether a coupling of turns or travels goes the other way. */
+function ReverseField({ checked, change }: { readonly checked: boolean; readonly change: (next: boolean) => void }) {
+  return <CheckField label="mate.reverse" checked={checked} change={change} />;
+}
 
 /** The value of a distance or an angle of a kind, none for another kind. */
 function measureOf(kind: MateKindDraft): number | null {
@@ -868,15 +924,33 @@ function measureOf(kind: MateKindDraft): number | null {
     case 'profileCentre':
     case 'path':
     case 'linearCoupler':
+    case 'hinge':
+    case 'slot':
+    case 'cam':
+    case 'gear':
+    case 'rackPinion':
+    case 'screw':
+    case 'universalJoint':
       return null;
   }
 }
 
 /**
  * The fields of the values of a kind other than a distance or an angle: the offset of a profile centre, the mode and
- * the place of a path, the ratio of a linear coupler; none for another kind.
+ * the place of a path or a slot, the ratio of a linear coupler or a gear, the distance per revolution of a rack and
+ * pinion, the pitch of a screw, whether a coupling is reversed, the limits of a hinge's angle between its stops (with
+ * both stops picked) and the alignment of its planes; none for another kind. `completed` is the mate as the kernel
+ * completed it, which names the alignment of a hinge's planes the kernel chose.
  */
-function KindValues({ draft, setDraft }: { readonly draft: MateDraft; readonly setDraft: (next: MateDraft) => void }) {
+function KindValues({
+  draft,
+  setDraft,
+  completed,
+}: {
+  readonly draft: MateDraft;
+  readonly setDraft: (next: MateDraft) => void;
+  readonly completed: Revived<MateSpec> | null;
+}) {
   const { kind } = draft;
   switch (kind.type) {
     case 'profileCentre':
@@ -889,34 +963,108 @@ function KindValues({ draft, setDraft }: { readonly draft: MateDraft; readonly s
           change={(offset) => setDraft({ ...draft, kind: { ...kind, offset } })}
         />
       );
-    case 'path': {
-      const { along } = kind;
-      const setAlong = (next: Revived<PathAlongView>) => setDraft({ ...draft, kind: { ...kind, along: next } });
+    case 'path':
+      return (
+        <AlongFields
+          along={kind.along}
+          modes={PATH_MODE_OPTIONS}
+          change={(along) => setDraft({ ...draft, kind: { ...kind, along } })}
+        />
+      );
+    case 'slot':
+      return (
+        <AlongFields
+          along={kind.along}
+          modes={SLOT_MODE_OPTIONS}
+          change={(along) => setDraft({ ...draft, kind: { ...kind, along } })}
+        />
+      );
+    case 'gear':
       return (
         <>
-          <ChoiceField
-            label="mate.mode"
-            value={along.type}
-            options={PATH_MODE_OPTIONS}
-            change={(mode) => setAlong(along.type === mode ? along : newPathAlong(mode))}
+          <MeasureField
+            label="mate.ratio"
+            unit="factor"
+            range="positive"
+            value={kind.ratio}
+            change={(ratio) => setDraft({ ...draft, kind: { ...kind, ratio } })}
           />
-          {along.type === 'distance' && (
-            <MeasureField
-              label="mate.distance"
-              unit="length"
-              range="nonNegative"
-              value={along.distance}
-              change={(distance) => setAlong({ type: 'distance', distance })}
+          <ReverseField
+            checked={kind.reverse}
+            change={(reverse) => setDraft({ ...draft, kind: { ...kind, reverse } })}
+          />
+        </>
+      );
+    case 'rackPinion':
+      return (
+        <>
+          <MeasureField
+            label="mate.perRev"
+            unit="length"
+            range="positive"
+            value={kind.perRevolution}
+            change={(perRevolution) => setDraft({ ...draft, kind: { ...kind, perRevolution } })}
+          />
+          <ReverseField
+            checked={kind.reverse}
+            change={(reverse) => setDraft({ ...draft, kind: { ...kind, reverse } })}
+          />
+        </>
+      );
+    case 'screw':
+      return (
+        <>
+          <MeasureField
+            label="mate.pitch"
+            unit="length"
+            range="positive"
+            value={kind.pitch}
+            change={(pitch) => setDraft({ ...draft, kind: { ...kind, pitch } })}
+          />
+          <ReverseField
+            checked={kind.reverse}
+            change={(reverse) => setDraft({ ...draft, kind: { ...kind, reverse } })}
+          />
+        </>
+      );
+    case 'hinge': {
+      const chosen = completed?.kind.type === 'hinge' ? completed.kind.planes : null;
+      const stopped = kind.a3 !== null && kind.b3 !== null;
+      const { limits } = draft;
+      return (
+        <>
+          {(kind.planes !== null || chosen !== null) && (
+            <ChoiceField
+              label="mate.planes"
+              value={kind.planes ?? AUTO}
+              options={ALIGNMENT_OPTIONS}
+              change={(value) => setDraft({ ...draft, kind: { ...kind, planes: value === AUTO ? null : value } })}
             />
           )}
-          {along.type === 'share' && (
-            <MeasureField
-              label="mate.share"
-              unit="percent"
-              range="share"
-              value={along.share}
-              change={(share) => setAlong({ type: 'share', share })}
+          {stopped && (
+            <CheckField
+              label="mate.limit"
+              checked={limits !== null}
+              change={(checked) => setDraft({ ...draft, limits: checked ? [0, Math.PI] : null })}
             />
+          )}
+          {stopped && limits !== null && (
+            <>
+              <MeasureField
+                label="mate.min"
+                unit="angle"
+                range="nonNegative"
+                value={limits[0]}
+                change={(min) => setDraft({ ...draft, limits: [min, limits[1]] })}
+              />
+              <MeasureField
+                label="mate.max"
+                unit="angle"
+                range="nonNegative"
+                value={limits[1]}
+                change={(max) => setDraft({ ...draft, limits: [limits[0], max] })}
+              />
+            </>
           )}
         </>
       );
@@ -941,6 +1089,8 @@ function KindValues({ draft, setDraft }: { readonly draft: MateDraft; readonly s
     case 'angle':
     case 'symmetric':
     case 'width':
+    case 'cam':
+    case 'universalJoint':
       return null;
   }
 }
@@ -1032,7 +1182,7 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
             />
           );
         })}
-        <KindValues draft={draft} setDraft={setDraft} />
+        <KindValues draft={draft} setDraft={setDraft} completed={completed} />
       </Section>
       {measure !== null && (
         <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">

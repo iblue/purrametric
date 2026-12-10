@@ -205,6 +205,11 @@ pub enum MateError {
         /// The mate.
         mate: Name,
     },
+    /// The ends of a slot are not cylinders of equal radius with parallel axes apart.
+    NotASlot {
+        /// The mate.
+        mate: Name,
+    },
     /// The pieces of a path do not form one chain: a piece is closed beside others, an end meets more than one other
     /// end, or the pieces fall apart.
     NotAChain {
@@ -248,6 +253,7 @@ impl MateError {
             | MateError::NotAGroove { mate }
             | MateError::NotPlanar { mate }
             | MateError::NotAChain { mate }
+            | MateError::NotASlot { mate }
             | MateError::FootLost { mate }
             | MateError::FootAmbiguous { mate } => std::slice::from_ref(mate),
             MateError::Conflict { mates, .. }

@@ -3,4 +3,4 @@
 /**
  * The kind of a mate without its parameters.
  */
-export type MateKindCode = "coincident" | "concentric" | "parallel" | "perpendicular" | "tangent" | "distance" | "angle" | "lock" | "symmetric" | "width" | "profileCentre" | "path" | "linearCoupler";
+export type MateKindCode = "coincident" | "concentric" | "parallel" | "perpendicular" | "tangent" | "distance" | "angle" | "lock" | "symmetric" | "width" | "profileCentre" | "path" | "linearCoupler" | "hinge" | "slot" | "cam" | "gear" | "rackPinion" | "screw" | "universalJoint";

@@ -7,7 +7,7 @@ import type { MateReferenceView, NameId, OccurrenceView, Revived } from '@purram
 import { type AssemblyDocument, rootComponent, samePath, shownOccurrences } from '@purrametric/store';
 import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametric/viewer/api';
 
-import { mateReferences } from './mate-draft';
+import { mateDraft, mateReferences } from './mate-draft';
 
 /**
  * The occurrences the 3D view draws, in the order of its placements: those whose definition has meshes (a part or the
@@ -75,7 +75,7 @@ export function mateComponents(references: readonly Revived<MateReferenceView>[]
 export function emphasizedMembers(assembly: AssemblyDocument, selection: readonly NameId[]): readonly NameId[] {
   const related = assembly.view.mates
     .filter((mate) => selection.includes(mate.name))
-    .flatMap((mate) => mateComponents(mateReferences(mate.spec)));
+    .flatMap((mate) => mateComponents(mateReferences(mateDraft(mate.spec))));
   return [...selection, ...related];
 }
 

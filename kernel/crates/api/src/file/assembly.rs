@@ -40,9 +40,10 @@
 use std::sync::Arc;
 
 use pm_assembly::{
-    Alignment, Assembly, AssemblyDocument, AssemblyError, AssemblyObjects, BaseGeometry, Component, ComponentMirror,
-    ComponentPattern, Content, Definition, DefinitionId, ExplodeMotion, ExplodeStep, ExplodedView, InContextLink, Mate,
-    MateKind, MateReference, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, PathAlong, Pose, Side, Source,
+    Alignment, Along, Assembly, AssemblyDocument, AssemblyError, AssemblyObjects, BaseGeometry, Component,
+    ComponentMirror, ComponentPattern, Content, Definition, DefinitionId, ExplodeMotion, ExplodeStep, ExplodedView,
+    InContextLink, Mate, MateKind, MateReference, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose, Side,
+    Source,
 };
 use pm_features::BugSink;
 use pm_font::FontSource;
@@ -213,17 +214,31 @@ struct MateFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     b2: Option<MateSideFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    a3: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    b3: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    planes: Option<AlignmentFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     offset: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     further: Vec<MateSideFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    along: Option<PathAlongFile>,
+    along: Option<AlongFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ratio: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     a_reference: Option<MateSideFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     b_reference: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    reverse: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    per_revolution: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pitch: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pins: Option<[[f64; 3]; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     alignment: Option<AlignmentFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,12 +258,19 @@ enum MateField {
     Plane,
     A2,
     B2,
+    A3,
+    B3,
+    Planes,
     Offset,
     Further,
     Along,
     Ratio,
     AReference,
     BReference,
+    Reverse,
+    PerRevolution,
+    Pitch,
+    Pins,
 }
 
 impl MateFile {
@@ -261,12 +283,19 @@ impl MateFile {
             (self.plane.is_some(), MateField::Plane),
             (self.a2.is_some(), MateField::A2),
             (self.b2.is_some(), MateField::B2),
+            (self.a3.is_some(), MateField::A3),
+            (self.b3.is_some(), MateField::B3),
+            (self.planes.is_some(), MateField::Planes),
             (self.offset.is_some(), MateField::Offset),
             (!self.further.is_empty(), MateField::Further),
             (self.along.is_some(), MateField::Along),
             (self.ratio.is_some(), MateField::Ratio),
             (self.a_reference.is_some(), MateField::AReference),
             (self.b_reference.is_some(), MateField::BReference),
+            (self.reverse, MateField::Reverse),
+            (self.per_revolution.is_some(), MateField::PerRevolution),
+            (self.pitch.is_some(), MateField::Pitch),
+            (self.pins.is_some(), MateField::Pins),
         ]
         .into_iter()
         .filter_map(|(present, field)| present.then_some(field))
@@ -292,6 +321,13 @@ enum MateKindFile {
     ProfileCentre,
     Path,
     LinearCoupler,
+    Hinge,
+    Slot,
+    Cam,
+    Gear,
+    RackPinion,
+    Screw,
+    UniversalJoint,
 }
 
 impl MateKindFile {
@@ -312,18 +348,51 @@ impl MateKindFile {
             MateKindFile::ProfileCentre => &[MateField::Offset],
             MateKindFile::Path => &[MateField::Further, MateField::Along],
             MateKindFile::LinearCoupler => &[MateField::Ratio, MateField::AReference, MateField::BReference],
+            MateKindFile::Hinge => &[
+                MateField::A2,
+                MateField::B2,
+                MateField::A3,
+                MateField::B3,
+                MateField::Planes,
+            ],
+            MateKindFile::Slot => &[MateField::B2, MateField::Along],
+            MateKindFile::Cam => &[MateField::Further],
+            MateKindFile::Gear => &[MateField::Ratio, MateField::Reverse],
+            MateKindFile::RackPinion => &[MateField::PerRevolution, MateField::Reverse],
+            MateKindFile::Screw => &[MateField::Pitch, MateField::Reverse],
+            MateKindFile::UniversalJoint => &[MateField::Pins],
         }
     }
 }
 
-/// Where along its path the point of a path mate is; anywhere where a mate has none.
+/// Where along its path the point of a path mate is, or a pin along its slot; anywhere where a mate has none.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-enum PathAlongFile {
-    /// At this length from the start of the path, in mm.
+enum AlongFile {
+    /// At this length from the start of the path or from the first end of the slot, in mm.
     Distance(f64),
-    /// At this share of the length of the path, in [0, 1].
+    /// At this share of the length of the path or the slot, in [0, 1].
     Share(f64),
+}
+
+impl AlongFile {
+    /// The file's form of `along`: none for anywhere.
+    fn of(along: Along) -> Option<AlongFile> {
+        match along {
+            Along::Free => None,
+            Along::Distance(d) => Some(AlongFile::Distance(d)),
+            Along::Share(share) => Some(AlongFile::Share(share)),
+        }
+    }
+
+    /// The place a mate's field `along` gives: anywhere where it is none.
+    fn along(file: Option<AlongFile>) -> Along {
+        match file {
+            None => Along::Free,
+            Some(AlongFile::Distance(d)) => Along::Distance(d),
+            Some(AlongFile::Share(share)) => Along::Share(share),
+        }
+    }
 }
 
 /// A side of a mate: an object of an occurrence (path and reference), an occurrence as a whole (path), a base object
@@ -383,6 +452,24 @@ impl BaseFile {
 enum AlignmentFile {
     Aligned,
     AntiAligned,
+}
+
+impl AlignmentFile {
+    /// The file's form of `alignment`.
+    fn of(alignment: Alignment) -> AlignmentFile {
+        match alignment {
+            Alignment::Aligned => AlignmentFile::Aligned,
+            Alignment::AntiAligned => AlignmentFile::AntiAligned,
+        }
+    }
+
+    /// The alignment the file gives.
+    fn alignment(self) -> Alignment {
+        match self {
+            AlignmentFile::Aligned => Alignment::Aligned,
+            AlignmentFile::AntiAligned => Alignment::AntiAligned,
+        }
+    }
 }
 
 /// The side of a mate.
@@ -769,11 +856,7 @@ fn mate_file(mate: &Mate, table: &mut NameWriter) -> MateFile {
         MateKind::Path { further, along, .. } => MateFile {
             kind: MateKindFile::Path,
             further: further.iter().map(|r| side(r, table)).collect(),
-            along: match *along {
-                PathAlong::Free => None,
-                PathAlong::Distance(d) => Some(PathAlongFile::Distance(d)),
-                PathAlong::Share(share) => Some(PathAlongFile::Share(share)),
-            },
+            along: AlongFile::of(*along),
             ..file
         },
         MateKind::LinearCoupler {
@@ -788,12 +871,58 @@ fn mate_file(mate: &Mate, table: &mut NameWriter) -> MateFile {
             b_reference: b_reference.as_ref().map(|r| side(r, table)),
             ..file
         },
+        MateKind::Hinge {
+            a2, b2, stops, planes, ..
+        } => MateFile {
+            kind: MateKindFile::Hinge,
+            a2: Some(side(a2, table)),
+            b2: Some(side(b2, table)),
+            a3: stops.as_ref().map(|[a3, _]| side(a3, table)),
+            b3: stops.as_ref().map(|[_, b3]| side(b3, table)),
+            planes: planes.map(AlignmentFile::of),
+            ..file
+        },
+        MateKind::Slot { b2, along, .. } => MateFile {
+            kind: MateKindFile::Slot,
+            b2: Some(side(b2, table)),
+            along: AlongFile::of(*along),
+            ..file
+        },
+        MateKind::Cam { further, .. } => MateFile {
+            kind: MateKindFile::Cam,
+            further: further.iter().map(|r| side(r, table)).collect(),
+            ..file
+        },
+        MateKind::Gear { ratio, reverse, .. } => MateFile {
+            kind: MateKindFile::Gear,
+            ratio: Some(*ratio),
+            reverse: *reverse,
+            ..file
+        },
+        MateKind::RackPinion {
+            per_revolution,
+            reverse,
+            ..
+        } => MateFile {
+            kind: MateKindFile::RackPinion,
+            per_revolution: Some(*per_revolution),
+            reverse: *reverse,
+            ..file
+        },
+        MateKind::Screw { pitch, reverse, .. } => MateFile {
+            kind: MateKindFile::Screw,
+            pitch: Some(*pitch),
+            reverse: *reverse,
+            ..file
+        },
+        MateKind::UniversalJoint { pins, .. } => MateFile {
+            kind: MateKindFile::UniversalJoint,
+            pins: Some(pins.map(<[f64; 3]>::from)),
+            ..file
+        },
     };
     MateFile {
-        alignment: mate.alignment.map(|a| match a {
-            Alignment::Aligned => AlignmentFile::Aligned,
-            Alignment::AntiAligned => AlignmentFile::AntiAligned,
-        }),
+        alignment: mate.alignment.map(AlignmentFile::of),
         side: mate.side.map(|s| match s {
             Side::Positive => SideFile::Positive,
             Side::Negative => SideFile::Negative,
@@ -995,11 +1124,7 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
                 a,
                 b,
                 further: m.further.iter().map(side).collect::<Result<_, _>>()?,
-                along: match m.along {
-                    None => PathAlong::Free,
-                    Some(PathAlongFile::Distance(d)) => PathAlong::Distance(d),
-                    Some(PathAlongFile::Share(share)) => PathAlong::Share(share),
-                },
+                along: AlongFile::along(m.along),
             },
             MateKindFile::LinearCoupler => MateKind::LinearCoupler {
                 a,
@@ -1008,14 +1133,57 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
                 b_reference: optional(&m.b_reference)?,
                 ratio: need(m.ratio)?,
             },
+            MateKindFile::Hinge => MateKind::Hinge {
+                a,
+                b,
+                a2: side(m.a2.as_ref().ok_or_else(misfit)?)?,
+                b2: side(m.b2.as_ref().ok_or_else(misfit)?)?,
+                stops: match (&m.a3, &m.b3) {
+                    (Some(a3), Some(b3)) => Some([side(a3)?, side(b3)?]),
+                    (None, None) => None,
+                    _ => return Err(misfit()),
+                },
+                planes: m.planes.map(AlignmentFile::alignment),
+            },
+            MateKindFile::Slot => MateKind::Slot {
+                a,
+                b,
+                b2: side(m.b2.as_ref().ok_or_else(misfit)?)?,
+                along: AlongFile::along(m.along),
+            },
+            MateKindFile::Cam => MateKind::Cam {
+                a,
+                b,
+                further: m.further.iter().map(side).collect::<Result<_, _>>()?,
+            },
+            MateKindFile::Gear => MateKind::Gear {
+                a,
+                b,
+                ratio: need(m.ratio)?,
+                reverse: m.reverse,
+            },
+            MateKindFile::RackPinion => MateKind::RackPinion {
+                a,
+                b,
+                per_revolution: need(m.per_revolution)?,
+                reverse: m.reverse,
+            },
+            MateKindFile::Screw => MateKind::Screw {
+                a,
+                b,
+                pitch: need(m.pitch)?,
+                reverse: m.reverse,
+            },
+            MateKindFile::UniversalJoint => MateKind::UniversalJoint {
+                a,
+                b,
+                pins: m.pins.ok_or_else(misfit)?.map(Vec3::from),
+            },
         };
         mates.push(Mate {
             name: reader.at(m.name)?,
             kind,
-            alignment: m.alignment.map(|a| match a {
-                AlignmentFile::Aligned => Alignment::Aligned,
-                AlignmentFile::AntiAligned => Alignment::AntiAligned,
-            }),
+            alignment: m.alignment.map(AlignmentFile::alignment),
             side: m.side.map(|s| match s {
                 SideFile::Positive => Side::Positive,
                 SideFile::Negative => Side::Negative,

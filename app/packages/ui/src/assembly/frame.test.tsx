@@ -181,6 +181,58 @@ describe('the frame on an assembly', () => {
     );
   });
 
+  it('offers the mechanical kinds with the boxes of their roles and their values', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.click(barCommand(t('command.mate')));
+    const group = await screen.findByRole('combobox', { name: t('mate.group') });
+    fireEvent.change(group, { target: { value: 'mechanical' } });
+    const kind = screen.getByRole('combobox', { name: t('mate.type') });
+    const mechanical = (['cam', 'slot', 'hinge', 'gear', 'rackPinion', 'screw', 'universalJoint'] as const).map(
+      (code) => t(`mate.kind.${code}`),
+    );
+    expect(
+      within(kind)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(mechanical);
+    // A cam: its follower and its faces.
+    expect(screen.getByRole('listbox', { name: t('mate.ref.follower') })).toBeTruthy();
+    expect(screen.getByRole('listbox', { name: t('mate.ref.cam') }).textContent).toContain(t('mate.refHintCam'));
+    // A hinge: its axes, its planes and its optional stops.
+    fireEvent.change(kind, { target: { value: 'hinge' } });
+    const boxes = [
+      'mate.ref.axisA',
+      'mate.ref.axisB',
+      'mate.ref.planeA',
+      'mate.ref.planeB',
+      'mate.ref.stopA',
+      'mate.ref.stopB',
+    ] as const;
+    for (const box of boxes) {
+      expect(screen.getByRole('listbox', { name: t(box) })).toBeTruthy();
+    }
+    // A slot: the pin, its two ends, and where along the slot the pin stands.
+    fireEvent.change(kind, { target: { value: 'slot' } });
+    expect(screen.getByRole('listbox', { name: t('mate.ref.slotEnd') })).toBeTruthy();
+    const mode = screen.getByRole('combobox', { name: t('mate.mode') });
+    expect(within(mode).getByRole('option', { name: t('mate.mode.slotDistance') })).toBeTruthy();
+    // A gear, a rack and pinion and a screw: their values and whether they are reversed.
+    for (const [code, value] of [
+      ['gear', 'mate.ratio'],
+      ['rackPinion', 'mate.perRev'],
+      ['screw', 'mate.pitch'],
+    ] as const) {
+      fireEvent.change(kind, { target: { value: code } });
+      expect(screen.getByLabelText(t(value))).toBeTruthy();
+      fireEvent.click(screen.getByLabelText(t('mate.reverse')));
+      const page = rendered.app.store.getState().mode;
+      expect(page.kind === 'assembly' && page.page.kind === 'mate' && page.page.draft.kind).toMatchObject({
+        type: code,
+        reverse: true,
+      });
+    }
+  });
+
   it('opens a page of the assembly in the left column, and sends what it holds on OK', async () => {
     const rendered = await assemblyShell();
     fireEvent.click(barCommand(t('command.insertComponent')));

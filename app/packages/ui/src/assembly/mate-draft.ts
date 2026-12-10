@@ -8,8 +8,8 @@ import type {
   MateKindView,
   MateReferenceView,
   MateSpec,
+  AlongView,
   NameId,
-  PathAlongView,
   Revived,
 } from '@purrametric/protocol';
 import { type AssemblyPage, type MateDraft, type MateKindDraft, sameMateReference } from '@purrametric/store';
@@ -22,11 +22,17 @@ export const MATE_A_FIELD = 'mateA';
 /** The field of the second reference of a mate; of a path, its pieces. */
 export const MATE_B_FIELD = 'mateB';
 
-/** The field of the second face of the tab of a width mate. */
+/** The field of the second face of the tab of a width mate, the plane of A of a hinge. */
 export const MATE_A2_FIELD = 'mateA2';
 
-/** The field of the second face of the groove of a width mate. */
+/** The field of the second face of the groove of a width mate, the plane of B of a hinge, the second end of a slot. */
 export const MATE_B2_FIELD = 'mateB2';
+
+/** The field of the stop of A of a hinge, whose angle to the stop of B the limits hold. */
+export const MATE_A3_FIELD = 'mateA3';
+
+/** The field of the stop of B of a hinge. */
+export const MATE_B3_FIELD = 'mateB3';
 
 /** The field of the plane of a symmetric mate. */
 export const MATE_PLANE_FIELD = 'matePlane';
@@ -46,12 +52,21 @@ export const NEW_MATE_ANGLE = Math.PI / 2;
 /** The ratio a linear coupler starts with: the second reference travels as far as the first, the same way. */
 export const NEW_COUPLER_RATIO = 1;
 
+/** The ratio a gear starts with: wheels of equal teeth, turning as far as each other. */
+export const NEW_GEAR_RATIO = 1;
+
+/** The distance per revolution a rack and pinion starts with, in mm: a step the user sees at once, as a distance's. */
+export const NEW_PER_REVOLUTION = 10;
+
+/** The pitch a screw starts with, in mm per revolution: the coarse pitch of an M6 thread. */
+export const NEW_PITCH = 1;
+
 /** A group of kinds of mates on the page, as in the earlier application. */
-export type MateGroup = 'standard' | 'advanced';
+export type MateGroup = 'standard' | 'advanced' | 'mechanical';
 
 /**
  * The group of every kind of mate. The page offers the kinds in the order of this table, the groups in the order of
- * their first kinds: within Standard and Advanced the order of the earlier application.
+ * their first kinds: within each group the order of the earlier application.
  */
 export const MATE_KIND_GROUPS: Readonly<Record<MateKindCode, MateGroup>> = {
   coincident: 'standard',
@@ -67,6 +82,13 @@ export const MATE_KIND_GROUPS: Readonly<Record<MateKindCode, MateGroup>> = {
   width: 'advanced',
   path: 'advanced',
   linearCoupler: 'advanced',
+  cam: 'mechanical',
+  slot: 'mechanical',
+  hinge: 'mechanical',
+  gear: 'mechanical',
+  rackPinion: 'mechanical',
+  screw: 'mechanical',
+  universalJoint: 'mechanical',
 };
 
 /** Whether a text is a kind of mate. */
@@ -100,6 +122,11 @@ function objectRole(field: string, label: MessageKey): MateRole {
   return { field, label, hint: 'mate.refHint', required: true, whole: false, many: false };
 }
 
+/** A role that takes one object and that the mate does without. */
+function optionalRole(field: string, label: MessageKey): MateRole {
+  return { ...objectRole(field, label), required: false };
+}
+
 /** A role that takes one component as a whole, required or not. */
 function wholeRole(field: string, label: MessageKey, required: boolean): MateRole {
   const hint = required ? 'mate.refHintLock' : 'mate.refHintOccurrence';
@@ -109,7 +136,8 @@ function wholeRole(field: string, label: MessageKey, required: boolean): MateRol
 /**
  * The roles of a kind in the order of the page: the first and the second reference, and the further roles of the
  * kinds of more sides (the plane of a symmetric mate; the tab and the groove of a width; the pieces of a path; the
- * reference occurrences of a linear coupler). A lock relates whole components.
+ * reference occurrences of a linear coupler; the planes and the stops of a hinge; the ends of a slot; the faces of a
+ * cam). A lock relates whole components.
  *
  * # Preconditions
  * None.
@@ -127,7 +155,7 @@ export function mateRoles(kind: MateKindCode): readonly [MateRole, ...MateRole[]
     case 'width':
       return [
         objectRole(MATE_A_FIELD, 'mate.ref.tab'),
-        { ...objectRole(MATE_A2_FIELD, 'mate.ref.a2'), required: false },
+        optionalRole(MATE_A2_FIELD, 'mate.ref.a2'),
         objectRole(MATE_B_FIELD, 'mate.ref.groove'),
         objectRole(MATE_B2_FIELD, 'mate.ref.b2'),
       ];
@@ -143,6 +171,32 @@ export function mateRoles(kind: MateKindCode): readonly [MateRole, ...MateRole[]
         wholeRole(MATE_A_REFERENCE_FIELD, 'mate.ref.aReference', false),
         wholeRole(MATE_B_REFERENCE_FIELD, 'mate.ref.bReference', false),
       ];
+    case 'hinge':
+      return [
+        objectRole(MATE_A_FIELD, 'mate.ref.axisA'),
+        objectRole(MATE_B_FIELD, 'mate.ref.axisB'),
+        objectRole(MATE_A2_FIELD, 'mate.ref.planeA'),
+        objectRole(MATE_B2_FIELD, 'mate.ref.planeB'),
+        optionalRole(MATE_A3_FIELD, 'mate.ref.stopA'),
+        optionalRole(MATE_B3_FIELD, 'mate.ref.stopB'),
+      ];
+    case 'slot':
+      return [
+        objectRole(MATE_A_FIELD, 'mate.ref.pin'),
+        objectRole(MATE_B_FIELD, 'mate.ref.slot'),
+        objectRole(MATE_B2_FIELD, 'mate.ref.slotEnd'),
+      ];
+    case 'cam':
+      return [
+        objectRole(MATE_A_FIELD, 'mate.ref.follower'),
+        { ...objectRole(MATE_B_FIELD, 'mate.ref.cam'), hint: 'mate.refHintCam', many: true },
+      ];
+    case 'rackPinion':
+      return [objectRole(MATE_A_FIELD, 'mate.ref.pinion'), objectRole(MATE_B_FIELD, 'mate.ref.rack')];
+    case 'universalJoint':
+      return [objectRole(MATE_A_FIELD, 'mate.ref.shaftA'), objectRole(MATE_B_FIELD, 'mate.ref.shaftB')];
+    case 'gear':
+    case 'screw':
     case 'coincident':
     case 'concentric':
     case 'parallel':
@@ -185,11 +239,15 @@ export function roleReferences(draft: MateDraft, field: string): readonly Revive
     case MATE_A_FIELD:
       return present(draft.a);
     case MATE_B_FIELD:
-      return kind.type === 'path' ? [...present(draft.b), ...kind.further] : present(draft.b);
+      return kind.type === 'path' || kind.type === 'cam' ? [...present(draft.b), ...kind.further] : present(draft.b);
     case MATE_A2_FIELD:
-      return kind.type === 'width' ? present(kind.a2) : [];
+      return kind.type === 'width' || kind.type === 'hinge' ? present(kind.a2) : [];
     case MATE_B2_FIELD:
-      return kind.type === 'width' ? present(kind.b2) : [];
+      return kind.type === 'width' || kind.type === 'hinge' || kind.type === 'slot' ? present(kind.b2) : [];
+    case MATE_A3_FIELD:
+      return kind.type === 'hinge' ? present(kind.a3) : [];
+    case MATE_B3_FIELD:
+      return kind.type === 'hinge' ? present(kind.b3) : [];
     case MATE_PLANE_FIELD:
       return kind.type === 'symmetric' ? present(kind.plane) : [];
     case MATE_A_REFERENCE_FIELD:
@@ -203,7 +261,8 @@ export function roleReferences(draft: MateDraft, field: string): readonly Revive
 
 /**
  * The draft with the role `field` holding `references`: the first of them in a role of one (none for an empty list),
- * all of them, in their order, in the pieces of a path. The draft as it is for a field its kind has no role for.
+ * all of them, in their order, in the pieces of a path and the faces of a cam. The draft as it is for a field its kind
+ * has no role for.
  *
  * # Preconditions
  * At most one reference for a role of one.
@@ -219,11 +278,19 @@ export function withRoleReferences(
     case MATE_A_FIELD:
       return { ...draft, a: first };
     case MATE_B_FIELD:
-      return kind.type === 'path' ? { ...draft, b: first, kind: { ...kind, further: rest } } : { ...draft, b: first };
+      return kind.type === 'path' || kind.type === 'cam'
+        ? { ...draft, b: first, kind: { ...kind, further: rest } }
+        : { ...draft, b: first };
     case MATE_A2_FIELD:
-      return kind.type === 'width' ? { ...draft, kind: { ...kind, a2: first } } : draft;
+      return kind.type === 'width' || kind.type === 'hinge' ? { ...draft, kind: { ...kind, a2: first } } : draft;
     case MATE_B2_FIELD:
-      return kind.type === 'width' ? { ...draft, kind: { ...kind, b2: first } } : draft;
+      return kind.type === 'width' || kind.type === 'hinge' || kind.type === 'slot'
+        ? { ...draft, kind: { ...kind, b2: first } }
+        : draft;
+    case MATE_A3_FIELD:
+      return kind.type === 'hinge' ? { ...draft, kind: { ...kind, a3: first } } : draft;
+    case MATE_B3_FIELD:
+      return kind.type === 'hinge' ? { ...draft, kind: { ...kind, b3: first } } : draft;
     case MATE_PLANE_FIELD:
       return kind.type === 'symmetric' ? { ...draft, kind: { ...kind, plane: first } } : draft;
     case MATE_A_REFERENCE_FIELD:
@@ -388,22 +455,29 @@ export function withMateKinds(
 }
 
 /**
- * The draft of an existing mate, to edit: its kind and references, and the alignment and side it was completed with.
+ * The draft of an existing mate, to edit: its kind and references, and the alignment and side it was completed with;
+ * a hinge with its stops in their two roles.
  *
  * # Preconditions
  * None.
  */
 export function mateDraft(spec: Revived<MateSpec>): MateDraft {
-  return { ...spec };
+  const { kind } = spec;
+  if (kind.type !== 'hinge') {
+    return { ...spec, kind };
+  }
+  const [a3, b3] = kind.stops ?? [null, null];
+  return { ...spec, kind: { type: 'hinge', a2: kind.a2, b2: kind.b2, a3, b3, planes: kind.planes } };
 }
 
 /**
- * Where a path mate holds its point in the mode `mode`, as the mode starts: anywhere, or at the start of the path.
+ * Where a path mate holds its point, or a slot its pin, in the mode `mode`, as the mode starts: anywhere, or at the
+ * start of the path or the first end of the slot.
  *
  * # Preconditions
  * None.
  */
-export function newPathAlong(mode: PathAlongView['type']): Revived<PathAlongView> {
+export function newAlong(mode: AlongView['type']): Revived<AlongView> {
   switch (mode) {
     case 'free':
       return { type: 'free' };
@@ -416,8 +490,9 @@ export function newPathAlong(mode: PathAlongView['type']): Revived<PathAlongView
 
 /**
  * The kind `kind` as a new mate's page starts it: a distance or an angle with `NEW_MATE_DISTANCE` or `NEW_MATE_ANGLE`,
- * a linear coupler with `NEW_COUPLER_RATIO` in the assembly, a profile centre without offset, a path of one piece where
- * the point is free; further references empty.
+ * a linear coupler with `NEW_COUPLER_RATIO` in the assembly, a profile centre without offset, a path of one piece and
+ * a slot where the point or pin is free, a gear with `NEW_GEAR_RATIO`, a rack and pinion with `NEW_PER_REVOLUTION`, a
+ * screw with `NEW_PITCH`, none of them reversed, a hinge with its planes as they lie; further references empty.
  */
 function newKind(kind: MateKindCode): MateKindDraft {
   switch (kind) {
@@ -432,9 +507,23 @@ function newKind(kind: MateKindCode): MateKindDraft {
     case 'profileCentre':
       return { type: 'profileCentre', offset: 0 };
     case 'path':
-      return { type: 'path', further: [], along: newPathAlong('free') };
+      return { type: 'path', further: [], along: newAlong('free') };
     case 'linearCoupler':
       return { type: 'linearCoupler', ratio: NEW_COUPLER_RATIO, aReference: null, bReference: null };
+    case 'hinge':
+      return { type: 'hinge', a2: null, b2: null, a3: null, b3: null, planes: null };
+    case 'slot':
+      return { type: 'slot', b2: null, along: newAlong('free') };
+    case 'cam':
+      return { type: 'cam', further: [] };
+    case 'gear':
+      return { type: 'gear', ratio: NEW_GEAR_RATIO, reverse: false };
+    case 'rackPinion':
+      return { type: 'rackPinion', perRevolution: NEW_PER_REVOLUTION, reverse: false };
+    case 'screw':
+      return { type: 'screw', pitch: NEW_PITCH, reverse: false };
+    case 'universalJoint':
+      return { type: 'universalJoint' };
     case 'coincident':
     case 'concentric':
     case 'parallel':
@@ -460,12 +549,24 @@ export function withMateKind(draft: MateDraft, kind: MateKindCode): MateDraft {
   return { ...draft, kind: newKind(kind), alignment: null, side: null, limits: null };
 }
 
-/** The kind of the kernel's a draft's kind is once its required further references are set; none before. */
+/**
+ * The kind of the kernel's a draft's kind is once its required further references are set; none before. A hinge takes
+ * its stops where both are set and is without stops where neither is; with one of them it is not complete.
+ */
 function kindView(kind: MateKindDraft): Revived<MateKindView> | null {
   switch (kind.type) {
     case 'symmetric':
       return kind.plane === null ? null : { ...kind, plane: kind.plane };
     case 'width':
+      return kind.b2 === null ? null : { ...kind, b2: kind.b2 };
+    case 'hinge': {
+      const { a2, b2, a3, b3, planes } = kind;
+      if (a2 === null || b2 === null || (a3 === null) !== (b3 === null)) {
+        return null;
+      }
+      return { type: 'hinge', a2, b2, stops: a3 === null || b3 === null ? null : [a3, b3], planes };
+    }
+    case 'slot':
       return kind.b2 === null ? null : { ...kind, b2: kind.b2 };
     case 'coincident':
     case 'concentric':
@@ -478,12 +579,18 @@ function kindView(kind: MateKindDraft): Revived<MateKindView> | null {
     case 'profileCentre':
     case 'path':
     case 'linearCoupler':
+    case 'cam':
+    case 'gear':
+    case 'rackPinion':
+    case 'screw':
+    case 'universalJoint':
       return kind;
   }
 }
 
 /**
- * The spec of a mate the kernel takes from a draft, or none while a required role is empty.
+ * The spec of a mate the kernel takes from a draft, or none while a required role is empty. The limits of a hinge are
+ * those of the angle between its stops: a hinge without stops takes none.
  *
  * # Preconditions
  * None.
@@ -491,9 +598,11 @@ function kindView(kind: MateKindDraft): Revived<MateKindView> | null {
 export function mateSpec(draft: MateDraft): Revived<MateSpec> | null {
   const { a, b, limits } = draft;
   const kind = kindView(draft.kind);
-  return a === null || b === null || kind === null
-    ? null
-    : { ...draft, kind, a, b, limits: limits === null ? null : [limits[0], limits[1]] };
+  if (a === null || b === null || kind === null) {
+    return null;
+  }
+  const limited = limits !== null && (kind.type !== 'hinge' || kind.stops !== null);
+  return { ...draft, kind, a, b, limits: limited ? [limits[0], limits[1]] : null };
 }
 
 /**

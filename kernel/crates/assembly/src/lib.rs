@@ -32,6 +32,7 @@ mod document;
 mod element;
 mod error;
 mod explode;
+mod foot;
 mod in_context;
 mod mate;
 mod motion;
@@ -47,6 +48,10 @@ mod advanced_tests;
 mod cost_tests;
 #[cfg(test)]
 mod element_tests;
+#[cfg(test)]
+mod foot_tests;
+#[cfg(test)]
+mod mechanical_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]
@@ -68,7 +73,7 @@ pub use element::{ElementForm, ElementKind, MateElement};
 pub use error::{AssemblyError, Malformed, MateError};
 pub use explode::{Exploded, Shown};
 pub use mate::{
-    Alignment, BaseGeometry, Mate, MateCode, MateKind, MateKinds, MateParameterError, MateReference, PathAlong, Side,
+    Alignment, Along, BaseGeometry, Mate, MateCode, MateKind, MateKinds, MateParameterError, MateReference, Side,
 };
 pub use occurrence::{Member, Occurrence, OccurrencePath, OccurrenceReference, Occurrences, Origin, Resolved};
 pub use place::MateSettings;
