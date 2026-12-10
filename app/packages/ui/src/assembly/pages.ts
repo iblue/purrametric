@@ -11,21 +11,11 @@ import type {
   ComponentPatternSpec,
   ExplodeMotionView,
   InstanceIndex,
-  MateKindCode,
-  MateKindView,
   MateReferenceView,
-  MateSpec,
   NameId,
   Revived,
 } from '@purrametric/protocol';
-import {
-  type App,
-  type AssemblyPage,
-  type InsertedSource,
-  type MateDraft,
-  occurrenceAt,
-  rootComponent,
-} from '@purrametric/store';
+import { type App, type AssemblyPage, type InsertedSource, occurrenceAt, rootComponent } from '@purrametric/store';
 import type { PickHit, PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -33,6 +23,7 @@ import { toggledSkip } from '../features/pattern';
 import { type ManipulatorFrame, WORLD_FRAME_AXES } from '../modes/manipulator';
 import type { UiState } from '../ui-store';
 import type { RigidMotion } from './gizmo';
+import { activeRole, firstMateField, mateFieldAfterPick, mateReferences, mateSpec, withPicked } from './mate-draft';
 import { mateComponents, placedOccurrence } from './shown';
 
 /** The field of the components a pattern or a mirror copies. */
@@ -68,152 +59,20 @@ export const NEW_CIRCULAR_COUNT = 4;
 /** The factor a spread of an exploded view starts with: each component goes as far again from the centre. */
 export const NEW_SPREAD_FACTOR = 1;
 
-/** The field of the first reference of a mate. */
-export const MATE_A_FIELD = 'mateA';
-
-/** The field of the second reference of a mate. */
-export const MATE_B_FIELD = 'mateB';
-
-/** The distance a mate starts with when its kind becomes Distance, in mm: a step the user sees at once. */
-export const NEW_MATE_DISTANCE = 10;
-
-/** The angle a mate starts with when its kind becomes Angle: a right angle, in radians. */
-export const NEW_MATE_ANGLE = Math.PI / 2;
-
-/** The kinds of mates the page offers, in the order of the earlier application's group Standard. */
-export const STANDARD_MATE_KINDS = [
-  'coincident',
-  'parallel',
-  'perpendicular',
-  'tangent',
-  'concentric',
-  'lock',
-  'distance',
-  'angle',
-] as const satisfies readonly MateKindView['type'][];
-
-/** A kind of mate the page offers. */
-export type StandardMateKind = (typeof STANDARD_MATE_KINDS)[number];
-
 /**
- * A new mate: coincident, without references, its alignment and side left to the kernel.
- *
- * # Preconditions
- * None.
- */
-export function newMate(): MateDraft {
-  return { kind: { type: 'coincident' }, a: null, b: null, alignment: null, side: null, limits: null };
-}
-
-/**
- * The page of a mate with `draft`: the edit of the mate `target`, or a new mate without one. The kernel has not been
- * asked which kinds its references support.
- *
- * # Preconditions
- * None.
- */
-export function matePage(target: NameId | null, draft: MateDraft): AssemblyPage & { kind: 'mate' } {
-  return { kind: 'mate', target, draft, offered: null };
-}
-
-/**
- * The kinds the page of a mate offers: those the kernel answered the draft's pair of references supports, in the
- * page's order; every kind while a reference is missing or the pair is not answered yet.
- *
- * # Preconditions
- * None.
- */
-export function offeredMateKinds(page: AssemblyPage & { kind: 'mate' }): readonly StandardMateKind[] {
-  const { offered, draft } = page;
-  return offered === null || offered.a !== draft.a || offered.b !== draft.b
-    ? STANDARD_MATE_KINDS
-    : STANDARD_MATE_KINDS.filter((kind) => offered.kinds.includes(kind));
-}
-
-/**
- * The page with the kernel's answer for the pair `a`, `b`: the kinds it supports, which the page then offers, and
- * `first`, the kind a mate of the pair takes first. The kind stays where the pair supports it, else it becomes `first`
- * (with the choices `withMateKind` resets). The page as it is if it is no longer a mate page with that pair: the answer
- * is for a pair the user has since replaced.
- *
- * # Preconditions
- * `first` is one of `kinds`.
- */
-export function withMateKinds(
-  page: AssemblyPage,
-  a: Revived<MateReferenceView>,
-  b: Revived<MateReferenceView>,
-  answer: { readonly kinds: readonly MateKindCode[]; readonly first: MateKindCode },
-): AssemblyPage {
-  if (page.kind !== 'mate' || page.draft.a !== a || page.draft.b !== b) {
-    return page;
-  }
-  const { kinds, first } = answer;
-  const draft = kinds.includes(page.draft.kind.type) ? page.draft : withMateKind(page.draft, first);
-  return { ...page, draft, offered: { a, b, kinds } };
-}
-
-/**
- * The draft of an existing mate, to edit: its kind and references, and the alignment and side it was completed with.
- *
- * # Preconditions
- * None.
- */
-export function mateDraft(spec: Revived<MateSpec>): MateDraft {
-  return { ...spec };
-}
-
-/**
- * The draft with the kind `kind`: a distance or an angle keeps the value it had or starts with `NEW_MATE_DISTANCE` or
- * `NEW_MATE_ANGLE`; the alignment and side go back to the kernel's choice, which depends on the kind; limits stay only
- * on the same measure.
- *
- * # Preconditions
- * None.
- */
-export function withMateKind(draft: MateDraft, kind: StandardMateKind): MateDraft {
-  if (kind === draft.kind.type) {
-    return draft;
-  }
-  const value: Revived<MateKindView> =
-    kind === 'distance'
-      ? { type: 'distance', distance: NEW_MATE_DISTANCE }
-      : kind === 'angle'
-        ? { type: 'angle', angle: NEW_MATE_ANGLE }
-        : { type: kind };
-  return { ...draft, kind: value, alignment: null, side: null, limits: null };
-}
-
-/**
- * The spec of a mate the kernel takes from a draft, or none while a reference is missing.
- *
- * # Preconditions
- * None.
- */
-export function mateSpec(draft: MateDraft): Revived<MateSpec> | null {
-  const { a, b, limits } = draft;
-  return a === null || b === null ? null : { ...draft, a, b, limits: limits === null ? null : [limits[0], limits[1]] };
-}
-
-/** The draft with `reference` in the field `field`: the first reference unless the second is active. */
-function withReference(draft: MateDraft, field: string | null, reference: Revived<MateReferenceView>): MateDraft {
-  return field === MATE_B_FIELD ? { ...draft, b: reference } : { ...draft, a: reference };
-}
-
-/**
- * The field that takes the next pick after a pick into `field` filled it: the second reference after the first while
- * the second is empty, else the same field.
+ * The field that takes the next pick after a pick into `field` filled it: on the page of a mate the first required
+ * role still empty (see `mateFieldAfterPick`), else the same field.
  *
  * # Preconditions
  * None.
  */
 export function fieldAfterPick(page: AssemblyPage, field: string | null): string | null {
-  return page.kind === 'mate' && field === MATE_A_FIELD && page.draft.b === null ? MATE_B_FIELD : field;
+  return page.kind === 'mate' ? mateFieldAfterPick(page.draft, field) : field;
 }
 
 /**
- * The page with the base plane `plane` taken into the active field, where it takes one: the plane of a mirror, a
- * reference of a mate; none elsewhere.
+ * The page with the base plane `plane` taken into the active field, where it takes one: the plane of a mirror, a role
+ * of a mate that takes objects; none elsewhere.
  *
  * # Preconditions
  * None.
@@ -222,23 +81,11 @@ export function basePlaneInto(page: AssemblyPage, activeField: string | null, pl
   if (page.kind === 'mirror' && activeField === PLANE_FIELD) {
     return { ...page, plane: { type: 'base', plane } };
   }
-  if (page.kind === 'mate' && page.draft.kind.type !== 'lock') {
+  if (page.kind === 'mate' && !activeRole(page.draft, activeField).whole) {
     const reference: Revived<MateReferenceView> = { type: 'assembly', base: { type: 'plane', plane } };
-    return { ...page, draft: withReference(page.draft, activeField, reference) };
+    return { ...page, draft: withPicked(page.draft, activeField, reference) };
   }
   return null;
-}
-
-/**
- * The request that previews the mate of a page with both references: the poses the kernel finds with it, without a
- * step; none on another page or while a reference is missing.
- *
- * # Preconditions
- * None.
- */
-export function matePreviewRequest(page: AssemblyPage): Revived<AssemblyRequest> | null {
-  const spec = page.kind === 'mate' ? mateSpec(page.draft) : null;
-  return page.kind === 'mate' && spec !== null ? { type: 'previewMate', mate: page.target, spec } : null;
 }
 
 /** A direction along an axis of the world. */
@@ -320,8 +167,8 @@ export function withSecondDirection(
 
 /**
  * The field of a page that takes the picks of the 3D view when it opens: that of the seeds while there are none, else
- * the plane of a mirror that has none; the first reference of a mate unless only the second is missing; none on a
- * page without fields.
+ * the plane of a mirror that has none; the first empty required role of a mate (see `firstMateField`); none on a page
+ * without fields.
  *
  * # Preconditions
  * None.
@@ -333,7 +180,7 @@ export function firstField(page: AssemblyPage): string | null {
     case 'mirror':
       return page.seeds.length > 0 && page.plane === null ? PLANE_FIELD : SEEDS_FIELD;
     case 'mate':
-      return page.draft.a !== null && page.draft.b === null ? MATE_B_FIELD : MATE_A_FIELD;
+      return firstMateField(page.draft);
     case 'insert':
     case 'replace':
     case 'move':
@@ -366,8 +213,9 @@ export function closeAssemblyPage(app: App, ui: StoreApi<UiState>): void {
 
 /**
  * What the 3D view lets the user pick on a page: where a component goes once one is chosen to insert; the components
- * on the pages that take components; on the plane of a mirror and for the references of a mate other than a lock,
- * which relates whole components, also the base planes.
+ * on the pages that take components; on the plane of a mirror also the base planes; in a role of a mate that takes
+ * objects their faces, edges and vertices and the base planes, in one that takes whole components (a lock's, the
+ * reference occurrences of a linear coupler) the components.
  *
  * # Preconditions
  * None.
@@ -385,7 +233,9 @@ export function pickableOn(page: AssemblyPage, activeField: string | null): read
     case 'mirror':
       return activeField === PLANE_FIELD ? ['placement', 'basePlane'] : ['placement'];
     case 'mate':
-      return page.draft.kind.type === 'lock' ? ['placement'] : ['placement', 'basePlane'];
+      return activeRole(page.draft, activeField).whole
+        ? ['placement']
+        : ['placement', 'placementEdge', 'placementVertex', 'basePlane'];
   }
 }
 
@@ -420,8 +270,8 @@ function instanceOfPage(
  * page or with a field active that takes no components, and for a member the field does not take: the component moved
  * and the seeds are components the user placed, not instances of a pattern or mirror images, which follow their seeds;
  * an exploded view moves any member. An instance of the pattern a page edits is what the pattern makes, so whatever
- * field is active it is skipped, or brought back if it was skipped. A lock takes the member as a whole into the active
- * reference; the other mates relate faces and planes, which a member as a whole is not.
+ * field is active it is skipped, or brought back if it was skipped. A role of a mate that takes whole components takes
+ * the member into it (see `withPicked`); the other roles take objects, which a member as a whole is not.
  *
  * # Preconditions
  * None.
@@ -453,10 +303,10 @@ export function memberInto(
     case 'mirror':
       return placed && activeField !== PLANE_FIELD ? { ...page, seeds: toggled(page.seeds, member) } : null;
     case 'mate':
-      return page.draft.kind.type === 'lock'
+      return activeRole(page.draft, activeField).whole
         ? {
             ...page,
-            draft: withReference(page.draft, activeField, { type: 'on', source: { path: [member], reference: null } }),
+            draft: withPicked(page.draft, activeField, { type: 'on', source: { path: [member], reference: null } }),
           }
         : null;
     case 'insert':
@@ -487,10 +337,10 @@ function onFace(
 
 /**
  * The page with what a click on `hit` puts into it, or none if the click means nothing there: a direction, an axis or
- * a plane is taken on the face picked, or on the base plane, while its field is active; a reference of a mate other
- * than a lock on the face of the occurrence picked, or on the base plane; otherwise, and on an instance of the pattern
- * the page edits, whose faces cannot carry its own direction, the member of the root picked goes into the page (see
- * `memberInto`). The page Insert Component places on a click instead (see `placeRequest`).
+ * a plane is taken on the face picked, or on the base plane, while its field is active; a role of a mate that takes
+ * objects takes the face, edge or vertex of the occurrence picked, or the base plane; otherwise, and on an instance of
+ * the pattern the page edits, whose faces cannot carry its own direction, the member of the root picked goes into the
+ * page (see `memberInto`). The page Insert Component places on a click instead (see `placeRequest`).
  *
  * # Preconditions
  * The 3D view shows the assembly as `shownAssembly` lays it out (the placements are its occurrences).
@@ -513,23 +363,23 @@ export function pickedInto(
     hit.kind === 'placement' &&
     instanceOfPage(page, rootComponent(occurrence), assembly.view) === null
   ) {
-    return { ...page, spec: onFace(page.spec, activeField ?? FIRST_FIELD, hit.face, occurrence.path) };
+    return { ...page, spec: onFace(page.spec, activeField ?? FIRST_FIELD, hit.name, occurrence.path) };
   }
   if (hit.kind === 'basePlane') {
     return basePlaneInto(page, activeField, hit.plane);
   }
   if (page.kind === 'mirror' && activeField === PLANE_FIELD) {
     return occurrence !== null && hit.kind === 'placement'
-      ? { ...page, plane: { type: 'on', source: { path: occurrence.path, reference: hit.face } } }
+      ? { ...page, plane: { type: 'on', source: { path: occurrence.path, reference: hit.name } } }
       : null;
   }
-  if (page.kind === 'mate' && page.draft.kind.type !== 'lock') {
+  if (page.kind === 'mate' && !activeRole(page.draft, activeField).whole) {
     return occurrence !== null && hit.kind === 'placement'
       ? {
           ...page,
-          draft: withReference(page.draft, activeField, {
+          draft: withPicked(page.draft, activeField, {
             type: 'on',
-            source: { path: occurrence.path, reference: hit.face },
+            source: { path: occurrence.path, reference: hit.name },
           }),
         }
       : null;
@@ -719,7 +569,7 @@ export function pageComponents(page: AssemblyPage): readonly NameId[] {
     case 'explode':
       return page.moved;
     case 'mate':
-      return mateComponents(page.draft);
+      return mateComponents(mateReferences(page.draft));
     case 'insert':
     case 'replace':
       return [];

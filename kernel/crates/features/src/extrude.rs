@@ -730,7 +730,9 @@ impl ExtrudeFeature {
     /// 3. **The tool:** the pieces of the Faces under the regions as sheets ([`SurfaceRegions::sheets`]), each
     ///    thickened by d the way its Faces face, or into the material with `flip` ([`OperationsWorld::thicken`]), the
     ///    construction of Thicken: `Start(region)` on the Faces, `End(region)` at d along their normals, and a side
-    ///    `Side(entities)` along every Edge that bounds a region, named after the entities lying on it.
+    ///    along every Edge that bounds a region, named after each entity lying on it as the side of a planar profile
+    ///    is ([`crate::Creator::created_for_each`]): `Side(entity)`, `Merged(Side(a), Side(b))` where a and b share
+    ///    it.
     /// 4. **The result** as for every extrude ([`ToolOperation::apply`]): Add raises the regions, Remove sinks them.
     ///
     /// # Errors
@@ -778,7 +780,7 @@ impl ExtrudeFeature {
         let name = |cell: ThickenCell<'_>| match cell {
             ThickenCell::Front(start) | ThickenCell::Behind(start) => end_of(start),
             ThickenCell::Side { edge: Some(edge), .. } => {
-                creator.created(Token::Side, regions.entities_on(edge).to_vec())
+                creator.created_for_each(Token::Side, Name::one_of_each(&[regions.entities_on(edge)]))
             }
             ThickenCell::Side { edge: None, name } => creator.created(Token::Side, name.into_iter().cloned().collect()),
         };

@@ -47,7 +47,7 @@ use pm_numerics::Box3;
 use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::index::IndexEntry;
+use crate::index::{IndexChange, IndexEntry};
 use crate::reference::Located;
 use crate::regeneration::Regeneration;
 use crate::state::State;
@@ -439,32 +439,28 @@ fn update_index(
     let removed = located(&faces.removed, &edges.removed, &vertices.removed);
     let named = |w: &World, o: Located| current_name(w, o).expect("every face, edge and vertex is named now");
     let (input, world) = (ctx.input().world(), ctx.state().world());
-    let mut updates: Vec<(Option<Name>, Option<Name>, IndexEntry)> = Vec::new();
-    updates.extend(
-        removed
-            .into_iter()
-            .map(|o| (Some(named(input, o)), None, IndexEntry::of(o))),
-    );
-    updates.extend(
-        added
-            .into_iter()
-            .map(|o| (None, Some(named(world, o)), IndexEntry::of(o))),
-    );
+    let mut changes: Vec<IndexChange> = Vec::new();
+    changes.extend(removed.into_iter().map(|o| IndexChange {
+        entry: IndexEntry::of(o),
+        before: Some(named(input, o)),
+        after: None,
+    }));
+    changes.extend(added.into_iter().map(|o| IndexChange {
+        entry: IndexEntry::of(o),
+        before: None,
+        after: Some(named(world, o)),
+    }));
     for o in changed {
         let (old, new) = (named(input, o), named(world, o));
         if old != new {
-            updates.push((Some(old), Some(new), IndexEntry::of(o)));
+            changes.push(IndexChange {
+                entry: IndexEntry::of(o),
+                before: Some(old),
+                after: Some(new),
+            });
         }
     }
-    let index = ctx.state_mut().index_mut();
-    for (old, new, entry) in updates {
-        if let Some(old) = old {
-            index.remove(&old, entry);
-        }
-        if let Some(new) = new {
-            index.insert(&new, entry);
-        }
-    }
+    ctx.state_mut().index_mut().update(&changes);
 }
 
 /// Faces, edges and vertices as located objects, in this order.
@@ -483,8 +479,8 @@ fn check_unique_in_index(state: &State, touched: &[Located]) {
         let name = state.name_of(t);
         let same = state
             .index()
-            .under(&name.root())
-            .iter()
+            .offered(&name)
+            .into_iter()
             .filter(|e| state.name_of(e.located()) == name)
             .count();
         if same > 1 {

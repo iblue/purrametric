@@ -748,7 +748,7 @@ fn links(arrangement: &Arrangement, pieces: &[(usize, FlatPiece)]) -> Vec<(usize
 /// the edge where `along`, against it otherwise.
 fn carriers(edge: &ArrangementEdge, along: bool) -> Vec<Carrier> {
     std::iter::once((edge.curve, true))
-        .chain(edge.others.iter().copied())
+        .chain(edge.others.iter().map(|other| (other.curve, other.same)))
         .map(|(curve, same)| Carrier {
             curve,
             along: same == along,

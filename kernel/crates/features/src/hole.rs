@@ -31,7 +31,9 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
-use crate::tool::{SideFaces, THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
+use crate::tool::{
+    EdgeNames, SideFaces, THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body,
+};
 
 /// The full angle of the point of the usual twist drill (DIN 1412), in rad: 118°. The default of
 /// [`HoleShape::tip_angle`]; it depends on nothing in the kernel, only on the tool that drills the hole.
@@ -365,6 +367,7 @@ impl HoleFeature {
                 start,
                 name,
                 SideFaces::Merged,
+                EdgeNames::Edges,
             )?);
         }
         remove(ctx, &targets, &tools)?;

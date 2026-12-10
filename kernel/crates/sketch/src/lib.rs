@@ -132,7 +132,7 @@ pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFa
 pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
-pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
+pub use derivation::{Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
@@ -142,10 +142,10 @@ pub use entity::{
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;
-pub use graph::{Arrangement, ArrangementEdge, EntityIntersection};
+pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
-pub use loops::{SketchLoop, SketchSegment};
+pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use path::SketchPath;
 pub use pieces::SketchPiece;
 pub use place::{FacesLaidFlat, PointPlace, SurfacePlace};

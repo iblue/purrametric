@@ -14,10 +14,11 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_numerics::StableHasher;
 
+use crate::NO_RANK;
+use crate::keys::{self, NameKey};
 use crate::link::{Evidence, Link};
 use crate::order;
 use crate::token::Token;
-use crate::{NAME_ROOT_LIMIT, NO_RANK};
 
 /// The identity of an object, a pointer to an immutable [`NameNode`].
 ///
@@ -41,8 +42,8 @@ pub struct NameNode {
     hash: u64,
     /// The root if it is another node; empty if the name is its own root (storing itself would be a cycle).
     root: Cache<Option<Name>>,
-    /// The roots other than the root itself, sorted, at most [`NAME_ROOT_LIMIT`] − 1.
-    variants: Cache<Vec<Name>>,
+    /// The keys of the name if it is its own root ([`Name::keys`]), sorted; empty until first asked.
+    keys: Cache<Vec<NameKey>>,
     body: NameBody,
 }
 
@@ -165,7 +166,7 @@ impl Name {
         Name(Arc::new(NameNode {
             hash,
             root: Cache::new(),
-            variants: Cache::new(),
+            keys: Cache::new(),
             body,
         }))
     }
@@ -308,6 +309,70 @@ impl Name {
         }
     }
 
+    /// Every choice of one name from each of `places`, the names of a choice in the order of the places, the choices in
+    /// the order of the names of the places with the last place varying fastest. Where a place lies on several
+    /// objects at once (a stretch several entities share is a piece of each), whatever is named after one name per
+    /// place is named after each choice, e.g. the side face of a piece on the entities a and b swept along a segment q
+    /// after (a, q) and (b, q).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [a, b, q] = [1, 2, 3].map(|k| Name::numbered(None, Token::Line, k));
+    /// let choices = Name::one_of_each(&[&[a.clone(), b.clone()], &[q.clone()]]);
+    /// assert_eq!(choices, vec![vec![a, q.clone()], vec![b, q]]);
+    /// ```
+    ///
+    /// # Cost
+    /// One list per choice: the product of the numbers of names of the places, one where every place has one name;
+    /// none where a place has none, and one empty choice for no places.
+    pub fn one_of_each(places: &[&[Name]]) -> Vec<Vec<Name>> {
+        let mut all: Vec<Vec<Name>> = vec![Vec::with_capacity(places.len())];
+        for place in places {
+            all = all
+                .iter()
+                .flat_map(|sofar| {
+                    place.iter().map(move |name| {
+                        let mut next = sofar.clone();
+                        next.push(name.clone());
+                        next
+                    })
+                })
+                .collect();
+        }
+        all
+    }
+
+    /// Every choice of one name from each of `places` as a set, where a name stands for the set it is one of (the
+    /// sources of a face that is named after every curve of its contour): each choice sorted with each name once, and
+    /// each set once, sorted. [`Name::one_of_each`] where the order and repetitions of a choice do not count.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [a, b, c] = [1, 2, 3].map(|k| Name::numbered(None, Token::Line, k));
+    /// let choices = Name::one_of_each_as_sets(&[&[c.clone()], &[a.clone(), b.clone()], &[a.clone()]]);
+    /// assert_eq!(choices, vec![vec![a.clone(), b, c.clone()], vec![a, c]]);
+    /// ```
+    ///
+    /// # Cost
+    /// As [`Name::one_of_each`], and a sort of each choice and of the choices.
+    pub fn one_of_each_as_sets(places: &[&[Name]]) -> Vec<Vec<Name>> {
+        let mut all: Vec<Vec<Name>> = Name::one_of_each(places)
+            .into_iter()
+            .map(|mut choice| {
+                choice.sort();
+                choice.dedup();
+                choice
+            })
+            .collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     /// `base` with one more link.
     pub fn linked(base: Name, link: Link) -> Name {
         Name::from_body(NameBody::Linked { base, link })
@@ -366,33 +431,12 @@ impl Name {
         }
     }
 
-    /// The root and its variants for the index: merging changes the root, and the variants let a reference to A find
-    /// Merged(A, B) and vice versa. Sorted by name order. At most [`NAME_ROOT_LIMIT`]; if more arise, only the root.
+    /// The keys of a name that is its own root, cached in its node.
     ///
-    /// - `Merged(A, B)`: the roots of A and of B.
-    /// - `Vertex(…)` with a `Merged` among its objects: the set with every `Merged` replaced by its parts.
-    /// - `Edge(…)`, `Created(…)` with a `Merged` inside: every `Merged` replaced by one of its parts, every
-    ///   combination.
-    ///
-    /// # Cost
-    /// O(roots) to assemble; the variants are cached in the node.
-    pub fn roots(&self) -> Vec<Name> {
-        let root = self.root();
-        let variants = if root.same_node(self) {
-            self.variants().clone()
-        } else {
-            root.variants().clone()
-        };
-        let mut roots = Vec::with_capacity(variants.len() + 1);
-        roots.push(root);
-        roots.extend(variants);
-        roots.sort();
-        roots
-    }
-
-    /// The cached variants of a name that is its own root.
-    fn variants(&self) -> &Vec<Name> {
-        self.0.variants.get_or_build(|| compute_variants(self))
+    /// # Preconditions
+    /// The name is its own root ([`Name::root`]).
+    pub(crate) fn own_keys(&self) -> &[NameKey] {
+        self.0.keys.get_or_build(|| keys::compute(self))
     }
 
     /// The name with sub-names replaced: from the outside in, every sub-name for which `replace` gives a name is replaced
@@ -719,28 +763,6 @@ fn compute_root(name: &Name) -> Option<Name> {
     }
 }
 
-/// The roots of `name` other than itself, for a name that is its own root; sorted, empty if there would be more than
-/// [`NAME_ROOT_LIMIT`] roots.
-fn compute_variants(name: &Name) -> Vec<Name> {
-    let mut variants = match &name.0.body {
-        NameBody::Merged { parts } => parts.iter().flat_map(Name::roots).collect(),
-        NameBody::Vertex { around } if around.iter().any(is_merged) => vec![Name::vertex(flatten_merged(around))],
-        NameBody::Edge { faces } => combinations(faces).into_iter().map(Name::edge).collect(),
-        NameBody::Created { creator, role, sources } => combinations(sources)
-            .into_iter()
-            .map(|s| Name::created(creator.clone(), *role, s))
-            .collect(),
-        _ => Vec::new(),
-    };
-    variants.sort();
-    variants.dedup();
-    variants.retain(|v| v != name);
-    if variants.len() + 1 > NAME_ROOT_LIMIT {
-        variants.clear();
-    }
-    variants
-}
-
 /// The names with every `Merged` replaced by its parts, in their order: the objects a merged object consists of.
 pub(crate) fn flatten_merged(names: &[Name]) -> Vec<Name> {
     let mut flat = Vec::with_capacity(names.len());
@@ -760,37 +782,6 @@ fn distinct_parts(parts: &[Name]) -> Vec<Name> {
     flat.sort();
     flat.dedup();
     flat
-}
-
-fn is_merged(name: &Name) -> bool {
-    matches!(name.0.body, NameBody::Merged { .. })
-}
-
-/// Every combination that takes one root of each element (its root or a variant). Empty if there would be more than
-/// [`NAME_ROOT_LIMIT`] combinations or if no element has a variant.
-fn combinations(elements: &[Name]) -> Vec<Vec<Name>> {
-    let options: Vec<Vec<Name>> = elements.iter().map(Name::roots).collect();
-    if options.iter().all(|o| o.len() == 1) {
-        return Vec::new();
-    }
-    let mut count: usize = 1;
-    for o in &options {
-        count = count.saturating_mul(o.len());
-        if count > NAME_ROOT_LIMIT {
-            return Vec::new();
-        }
-    }
-    let mut result: Vec<Vec<Name>> = vec![Vec::with_capacity(elements.len())];
-    for o in &options {
-        result = result
-            .iter()
-            .flat_map(|prefix| {
-                o.iter()
-                    .map(move |n| [prefix.as_slice(), std::slice::from_ref(n)].concat())
-            })
-            .collect();
-    }
-    result
 }
 
 /// The hash of a node with this body ([`StableHasher`]): the variant, then the attributes in the order of their
@@ -1049,6 +1040,58 @@ mod tests {
     }
 
     #[test]
+    fn one_of_each_takes_every_choice_in_the_order_of_the_places() {
+        let [a, b, c, d] = [1, 2, 3, 4].map(|k| feature(Token::Extrude, k));
+        // Two places of two names each: four choices, the last place varying fastest.
+        assert_eq!(
+            Name::one_of_each(&[&[a.clone(), b.clone()], &[c.clone(), d.clone()]]),
+            vec![
+                vec![a.clone(), c.clone()],
+                vec![a.clone(), d.clone()],
+                vec![b.clone(), c.clone()],
+                vec![b.clone(), d.clone()]
+            ]
+        );
+        // One name per place, the general case of a place on one object: the one choice in the order of the places.
+        assert_eq!(
+            Name::one_of_each(&[std::slice::from_ref(&d), std::slice::from_ref(&a)]),
+            vec![vec![d.clone(), a.clone()]]
+        );
+        // The same name at two places is kept at both.
+        assert_eq!(
+            Name::one_of_each(&[std::slice::from_ref(&a), std::slice::from_ref(&a)]),
+            vec![vec![a.clone(), a.clone()]]
+        );
+        // No places: one empty choice; a place without names: no choice.
+        assert_eq!(Name::one_of_each(&[]), vec![Vec::<Name>::new()]);
+        assert!(Name::one_of_each(&[&[a], &[]]).is_empty());
+    }
+
+    #[test]
+    fn one_of_each_as_sets_counts_a_name_once_and_a_set_once() {
+        let [a, b, c] = [1, 2, 3].map(|k| feature(Token::Extrude, k));
+        // The general case: distinct names at places in sorted order are the choices of one_of_each.
+        let places: [&[Name]; 2] = [&[a.clone(), b.clone()], std::slice::from_ref(&c)];
+        assert_eq!(Name::one_of_each_as_sets(&places), Name::one_of_each(&places));
+        // A choice is sorted, a name chosen twice counts once.
+        assert_eq!(
+            Name::one_of_each_as_sets(&[
+                std::slice::from_ref(&c),
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&a)
+            ]),
+            vec![vec![a.clone(), c]]
+        );
+        // Two choices that are the same set are one.
+        assert_eq!(
+            Name::one_of_each_as_sets(&[&[a.clone(), b.clone()], &[b.clone(), a.clone()]]).len(),
+            3
+        );
+        assert_eq!(Name::one_of_each_as_sets(&[]), vec![Vec::<Name>::new()]);
+        assert!(Name::one_of_each_as_sets(&[&[a], &[]]).is_empty());
+    }
+
+    #[test]
     fn merged_or_single_is_merged_for_distinct_parts_and_the_part_for_one() {
         let a = side(entity(1, Token::Line, 1));
         let b = side(entity(1, Token::Line, 2));
@@ -1203,41 +1246,6 @@ mod tests {
         let by = feature(Token::Extrude, 2);
         let merged = Name::merged(vec![piece(&a, by.clone(), 1, false), piece(&a, by, 2, false)]);
         assert_eq!(merged.root(), a);
-    }
-
-    #[test]
-    fn roots_of_merged_names() {
-        let a = side(entity(1, Token::Line, 1));
-        let b = side(entity(1, Token::Line, 2));
-        let c = side(entity(1, Token::Arc, 1));
-        let ab = Name::merged(vec![a.clone(), b.clone()]);
-        let sorted = |mut v: Vec<Name>| {
-            v.sort();
-            v
-        };
-        assert_eq!(ab.roots(), sorted(vec![ab.clone(), a.clone(), b.clone()]));
-        let edge = Name::edge(vec![ab.clone(), c.clone()]);
-        let edges = vec![
-            edge.clone(),
-            Name::edge(vec![a.clone(), c.clone()]),
-            Name::edge(vec![b.clone(), c.clone()]),
-        ];
-        assert_eq!(edge.roots(), sorted(edges));
-        let vertex = Name::vertex(vec![ab, c.clone()]);
-        assert_eq!(
-            vertex.roots(),
-            sorted(vec![vertex.clone(), Name::vertex(vec![a, b, c.clone()])])
-        );
-        assert_eq!(c.roots(), vec![c]);
-    }
-
-    #[test]
-    fn too_many_roots_leave_only_the_root() {
-        let parts: Vec<Name> = (1..=NAME_ROOT_LIMIT as u32)
-            .map(|k| side(entity(1, Token::Line, k)))
-            .collect();
-        let merged = Name::merged(parts);
-        assert_eq!(merged.roots(), vec![merged.clone()]);
     }
 
     #[test]

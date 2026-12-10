@@ -343,6 +343,14 @@ impl Part {
         self.clock = clock;
     }
 
+    /// Turns the check of the index of names on or off ([`State::set_index_check`]) and leaves every feature to be
+    /// computed again with it. For tests: every lookup of a face, an edge or a vertex then relates the reference to
+    /// every object of that kind.
+    pub fn set_index_check(&mut self, on: bool) {
+        self.empty.set_index_check(on);
+        self.drop_cache(0);
+    }
+
     /// The features in the order of regeneration.
     pub fn features(&self) -> &[Feature] {
         &self.features
@@ -772,7 +780,9 @@ impl Part {
     /// # Errors
     /// The failure of the first feature that failed.
     pub fn rebuild(&mut self) -> Result<(), FeatureFailure> {
+        let checks_index = self.empty.checks_index();
         self.empty = State::empty();
+        self.empty.set_index_check(checks_index);
         let level = std::mem::replace(&mut self.trace_level, TraceLevel::Off);
         let result = self.regenerate(0);
         self.trace_level = level;

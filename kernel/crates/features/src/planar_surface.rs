@@ -19,7 +19,7 @@ use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
-use crate::tool::profile_loops;
+use crate::tool::{EdgeNames, profile_loops};
 
 /// Planar faces bounded by chosen curves.
 ///
@@ -125,7 +125,9 @@ impl PlanarSurfaceFeature {
     ///    plane. Without an edge the faces face along the normal of the plane through the curves.
     /// 4. **The faces** ([`OperationsWorld::planar_faces`]): the curves are joined into loops, the loops nested, and
     ///    every outer contour becomes a sheet `Body()` of one face `Face(sources of its outer contour)`; every edge is
-    ///    `Copy(source)`.
+    ///    `Copy(source)`. A stretch of the regions several entities share is a source of each
+    ///    ([`pm_sketch::SketchSegment::name`]): its edge is named once per entity, merged, `Merged(Copy(a), Copy(b))`,
+    ///    and the face once per choice of one entity per such stretch ([`crate::Creator::created_for_each`]).
     /// 5. **Naming** at the end of the feature, as for every feature: the vertices, and what tells same-named sheets,
     ///    faces and edges apart.
     ///
@@ -133,9 +135,9 @@ impl PlanarSurfaceFeature {
     /// [`FeatureError::Reference`] for a reference that does not resolve, with [`ReferenceError::WrongKind`] for an
     /// object of a Surface Sketch, which lies on its Faces and in no plane; [`FeatureError::Sketch`] for a chosen point
     /// entity ([`SketchError::WrongEntityKind`]), an entity without a valid curve and the errors of the profiles of
-    /// the regions; [`FeatureError::Operation`] with the error of the operation and the curves it names: a chain
-    /// that stays open, more than two curves at a point, curves that cross, a loop without an area, curves that lie
-    /// in no common plane or on one line.
+    /// the regions; [`FeatureError::Operation`] with the error of the operation and the curves it names (each entity
+    /// of a stretch several share): a chain that stays open, more than two curves at a point, curves that cross, a
+    /// loop without an area, curves that lie in no common plane or on one line.
     ///
     /// # Cost
     /// The resolutions, the profiles of the regions, and the operation: O(n²) for n curves.
@@ -215,23 +217,40 @@ impl PlanarSurfaceFeature {
                 loops.extend(profile_loops(&profile.loops, &place));
             }
         }
+        // The names of the pieces of entities of the regions, merged where a stretch lies on several; the name of every
+        // other source is that of a curve or an edge as it is.
+        let mut pieces: Vec<&Name> = loops.iter().flat_map(|l| l.segments.iter().map(|s| &s.name)).collect();
+        pieces.sort();
+        let kind = |source: &Name| match pieces.binary_search(&source) {
+            Ok(_) => EdgeNames::Entities,
+            Err(_) => EdgeNames::Edges,
+        };
         let creator = ctx.creator().clone();
         let name = |cell: PlanarCell<'_>| match cell {
             PlanarCell::Body => creator.created(Token::Body, Vec::new()),
-            PlanarCell::Face(sources) => creator.created(Token::Face, sources.to_vec()),
-            PlanarCell::Edge(source) => creator.created(Token::Copy, vec![source.clone()]),
+            PlanarCell::Face(of_contour) => {
+                let places: Vec<&[Name]> = of_contour.iter().map(|s| kind(s).sources(s)).collect();
+                creator.created_for_each(Token::Face, Name::one_of_each_as_sets(&places))
+            }
+            PlanarCell::Edge(source) => {
+                creator.created_for_each(Token::Copy, Name::one_of_each(&[kind(source).sources(source)]))
+            }
         };
         ctx.operation(OperationKind::PlanarFaces, |world| {
             world.planar_faces(side, &loops, &curves, name)
         })
         .map(|_| ())
         .map_err(|error| {
-            let objects = match &error {
-                PlanarError::NotClosed(source) | PlanarError::NoArea(source) => vec![source.clone()],
-                PlanarError::NotAChain(sources) => sources.clone(),
-                PlanarError::Crosses(first, second) => vec![first.clone(), second.clone()],
-                PlanarError::NotPlanar(source) => source.iter().cloned().collect(),
+            let named: Vec<&Name> = match &error {
+                PlanarError::NotClosed(source) | PlanarError::NoArea(source) => vec![source],
+                PlanarError::NotAChain(of_chain) => of_chain.iter().collect(),
+                PlanarError::Crosses(first, second) => vec![first, second],
+                PlanarError::NotPlanar(source) => source.iter().collect(),
             };
+            let objects = named
+                .into_iter()
+                .flat_map(|n| kind(n).sources(n).iter().cloned())
+                .collect();
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::PlanarFaces,
                 error: OperationError::Planar(error),

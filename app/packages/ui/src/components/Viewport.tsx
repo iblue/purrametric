@@ -699,7 +699,7 @@ function useContextMenu(viewer: Viewer | null) {
       const at = { x: event.clientX, y: event.clientY };
       const screen = pointerInput(event).screen;
       const hit = state.mode.kind === 'model' ? (viewer?.pick(screen) ?? null) : null;
-      const placed = hit?.kind === 'placement' ? placementMenu(app, hit.placement, hit.face) : null;
+      const placed = hit?.kind === 'placement' ? placementMenu(app, hit.placement, hit.name) : null;
       if (placed !== null) {
         const commands = [...placed.commands, SEPARATOR, ...VIEW_MENU];
         ui.setState({ menu: { at, commands, target: null, occurrence: placed.occurrence } });

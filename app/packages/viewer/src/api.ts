@@ -13,6 +13,7 @@ import type {
   FrameView,
   LookAxis,
   LookView,
+  MeshObjectKind,
   ModelViews,
   NameId,
   PoseView,
@@ -69,23 +70,32 @@ export type ModelPickKind =
 export type CagePickKind = 'cageVertex' | 'cageEdge' | 'cageFace';
 
 /**
- * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, the shapes
- * of debug values, and the elements of a cage. The elements of a cage are found only by `pickCage` and `pickCageBox`,
- * which answer in ids of the caller's (see [`CageHit`]), not in the names of the model; `pick` takes no cage kind.
+ * The kinds of objects of the placed definitions of an assembly the viewer can pick: their faces (`placement`), their
+ * edges and their vertices. Each answers with a [`PlacementHit`].
  */
-export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug' | 'placement' | CagePickKind;
+export type PlacementPickKind = 'placement' | 'placementEdge' | 'placementVertex';
+
+/**
+ * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, the shapes
+ * of debug values, the objects of placed definitions, and the elements of a cage. The elements of a cage are found only
+ * by `pickCage` and `pickCageBox`, which answer in ids of the caller's (see [`CageHit`]), not in the names of the model;
+ * `pick` takes no cage kind.
+ */
+export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug' | PlacementPickKind | CagePickKind;
 
 /** What lies under the pointer. */
 export type PickHit = ModelHit | BasePlaneHit | OriginHit | DebugHit | PlacementHit;
 
 /**
- * A face of a placed definition of the assembly shown (see [`Viewer.setAssembly`]) under the pointer: the placement by
- * its index among the placements given, and the face by its name in the definition.
+ * An object of a placed definition of the assembly shown (see [`Viewer.setAssembly`]) under the pointer: the placement
+ * by its index among the placements given, and the object by its kind and its name in the definition. A face is hit
+ * where `placement` is pickable, an edge where `placementEdge` is, a vertex where `placementVertex` is.
  */
 export interface PlacementHit {
   readonly kind: 'placement';
   readonly placement: number;
-  readonly face: NameId;
+  readonly object: MeshObjectKind;
+  readonly name: NameId;
   /** The point hit, in world coordinates. */
   readonly point: Vec3;
   /** The point hit, in the coordinates of the placed definition. */

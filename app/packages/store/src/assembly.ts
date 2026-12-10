@@ -5,6 +5,7 @@
 import {
   type AlignmentView,
   type AssemblyView,
+  type BaseGeometryView,
   type ComponentPatternSpec,
   type ComponentSource,
   type ComposedView,
@@ -51,11 +52,26 @@ export interface Placed {
 }
 
 /**
- * What a mate page holds before the kernel is asked: the kind with its value, the two references, none before one is
- * picked, and the alignment, side and limits the user set, none to have the kernel choose them as the references lie.
+ * The kind of a mate as its page holds it: a kind of the kernel's whose further references may still be missing, none
+ * before one is picked (the plane of a symmetric mate, the second face of a groove); every other kind as the kernel
+ * takes it.
+ */
+export type MateKindDraft =
+  | Exclude<Revived<MateKindView>, { readonly type: 'symmetric' | 'width' }>
+  | { readonly type: 'symmetric'; readonly plane: Revived<MateReferenceView> | null }
+  | {
+      readonly type: 'width';
+      readonly a2: Revived<MateReferenceView> | null;
+      readonly b2: Revived<MateReferenceView> | null;
+    };
+
+/**
+ * What a mate page holds before the kernel is asked: the kind with its value and further references, the two
+ * references, none before one is picked, and the alignment, side and limits the user set, none to have the kernel
+ * choose them as the references lie.
  */
 export interface MateDraft {
-  readonly kind: Revived<MateKindView>;
+  readonly kind: MateKindDraft;
   readonly a: Revived<MateReferenceView> | null;
   readonly b: Revived<MateReferenceView> | null;
   readonly alignment: AlignmentView | null;
@@ -239,6 +255,36 @@ export function occurrenceAt(view: Revived<AssemblyView>, path: readonly NameId[
  */
 export function samePath(a: readonly NameId[], b: readonly NameId[]): boolean {
   return a.length === b.length && a.every((name, i) => name === b[i]);
+}
+
+/** Whether two base objects are the same: the same plane, the same axis, or both the origin. */
+function sameBase(a: BaseGeometryView, b: BaseGeometryView): boolean {
+  switch (a.type) {
+    case 'plane':
+      return b.type === 'plane' && a.plane === b.plane;
+    case 'axis':
+      return b.type === 'axis' && a.axis === b.axis;
+    case 'origin':
+      return b.type === 'origin';
+  }
+}
+
+/**
+ * Whether two references of mates name the same: the same object or the same whole occurrence by the same path, or the
+ * same base object of the same occurrence or of the assembly.
+ *
+ * # Preconditions
+ * None.
+ */
+export function sameMateReference(a: Revived<MateReferenceView>, b: Revived<MateReferenceView>): boolean {
+  switch (a.type) {
+    case 'assembly':
+      return b.type === 'assembly' && sameBase(a.base, b.base);
+    case 'base':
+      return b.type === 'base' && samePath(a.path, b.path) && sameBase(a.base, b.base);
+    case 'on':
+      return b.type === 'on' && samePath(a.source.path, b.source.path) && a.source.reference === b.source.reference;
+  }
 }
 
 /**

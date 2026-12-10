@@ -15,16 +15,21 @@
 //!              "patterns"?, "mirrors"?, "mates"?, "explodes"?, "links"?,
 //!              "instances": [{definition, next}] }
 //!
-//! mate:      { "name", "kind", "a": side, "b": side, "distance"? | "angle"? | "relative"?: pose,
+//! mate:      { "name", "kind", "a": side, "b": side, <the parameters and references of the kind>,
 //!              "alignment"?: "aligned" | "antiAligned", "side"?: "positive" | "negative",
 //!              "limits"?: [min, max], "suppressed"? }
+//!            distance: "distance"; angle: "angle"; lock: "relative": pose; symmetric: "plane": side;
+//!            width: "a2"?: side, "b2": side; profileCentre: "offset"; path: "further"?: [side, …],
+//!            "along"?: {"distance": mm} | {"share": s} (anywhere where none);
+//!            linearCoupler: "ratio", "aReference"?: side, "bReference"?: side
 //! side:      { "path"?: [name, …], "reference"?, "base"?: {"type": "plane" | "axis" | "origin", …} }
 //! ```
 //!
 //! A side of a mate is an object of an occurrence (path and reference), an occurrence as a whole (path alone), a base
-//! object of an occurrence (path and base) or a base object of the assembly (base alone). A mate has the parameter
-//! of its kind and no other: a distance its distance in mm, an angle its angle in radians, a lock the relative pose
-//! of its occurrences.
+//! object of an occurrence (path and base) or a base object of the assembly (base alone). A mate has the parameters
+//! and references of its kind and no others: a distance its distance in mm, an angle its angle in radians, a lock the
+//! relative pose of its occurrences, a profile centre its offset in mm, a path where along it the point is, a linear
+//! coupler its ratio.
 //!
 //! The definitions are one table for the whole document: a sub-assembly is an entry of it, not a file inside a file,
 //! and a part placed at several levels is stored once. A part definition's content is a complete part file, the same
@@ -37,7 +42,7 @@ use std::sync::Arc;
 use pm_assembly::{
     Alignment, Assembly, AssemblyDocument, AssemblyError, AssemblyObjects, BaseGeometry, Component, ComponentMirror,
     ComponentPattern, Content, Definition, DefinitionId, ExplodeMotion, ExplodeStep, ExplodedView, InContextLink, Mate,
-    MateKind, MateReference, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose, Side, Source,
+    MateKind, MateReference, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, PathAlong, Pose, Side, Source,
 };
 use pm_features::BugSink;
 use pm_font::FontSource;
@@ -186,8 +191,9 @@ impl PoseFile {
     }
 }
 
-/// A mate.
-#[derive(Debug, Serialize, Deserialize)]
+/// A mate: its kind, its first two references, and the parameters and further references of its kind (each kind has
+/// its own and no others, [`MateFile::fields`]).
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MateFile {
     name: NameIndex,
@@ -201,6 +207,24 @@ struct MateFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relative: Option<PoseFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    plane: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    a2: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    b2: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    further: Vec<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    along: Option<PathAlongFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    a_reference: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    b_reference: Option<MateSideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     alignment: Option<AlignmentFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     side: Option<SideFile>,
@@ -210,10 +234,51 @@ struct MateFile {
     suppressed: bool,
 }
 
+/// A field of a mate beyond its name, kind, first two references and the settings every kind has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MateField {
+    Distance,
+    Angle,
+    Relative,
+    Plane,
+    A2,
+    B2,
+    Offset,
+    Further,
+    Along,
+    Ratio,
+    AReference,
+    BReference,
+}
+
+impl MateFile {
+    /// The fields of the kind's own that are present.
+    fn fields(&self) -> Vec<MateField> {
+        [
+            (self.distance.is_some(), MateField::Distance),
+            (self.angle.is_some(), MateField::Angle),
+            (self.relative.is_some(), MateField::Relative),
+            (self.plane.is_some(), MateField::Plane),
+            (self.a2.is_some(), MateField::A2),
+            (self.b2.is_some(), MateField::B2),
+            (self.offset.is_some(), MateField::Offset),
+            (!self.further.is_empty(), MateField::Further),
+            (self.along.is_some(), MateField::Along),
+            (self.ratio.is_some(), MateField::Ratio),
+            (self.a_reference.is_some(), MateField::AReference),
+            (self.b_reference.is_some(), MateField::BReference),
+        ]
+        .into_iter()
+        .filter_map(|(present, field)| present.then_some(field))
+        .collect()
+    }
+}
+
 /// The kind of a mate.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum MateKindFile {
+    #[default]
     Coincident,
     Concentric,
     Parallel,
@@ -222,11 +287,48 @@ enum MateKindFile {
     Distance,
     Angle,
     Lock,
+    Symmetric,
+    Width,
+    ProfileCentre,
+    Path,
+    LinearCoupler,
+}
+
+impl MateKindFile {
+    /// The fields of the kind's own a mate of this kind may have; [`read_assembly_content`] requires those without
+    /// which the kind is not complete.
+    fn fields(self) -> &'static [MateField] {
+        match self {
+            MateKindFile::Coincident
+            | MateKindFile::Concentric
+            | MateKindFile::Parallel
+            | MateKindFile::Perpendicular
+            | MateKindFile::Tangent => &[],
+            MateKindFile::Distance => &[MateField::Distance],
+            MateKindFile::Angle => &[MateField::Angle],
+            MateKindFile::Lock => &[MateField::Relative],
+            MateKindFile::Symmetric => &[MateField::Plane],
+            MateKindFile::Width => &[MateField::A2, MateField::B2],
+            MateKindFile::ProfileCentre => &[MateField::Offset],
+            MateKindFile::Path => &[MateField::Further, MateField::Along],
+            MateKindFile::LinearCoupler => &[MateField::Ratio, MateField::AReference, MateField::BReference],
+        }
+    }
+}
+
+/// Where along its path the point of a path mate is; anywhere where a mate has none.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum PathAlongFile {
+    /// At this length from the start of the path, in mm.
+    Distance(f64),
+    /// At this share of the length of the path, in [0, 1].
+    Share(f64),
 }
 
 /// A side of a mate: an object of an occurrence (path and reference), an occurrence as a whole (path), a base object
 /// of an occurrence (path and base) or of the assembly (base).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MateSideFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -604,26 +706,90 @@ fn mate_file(mate: &Mate, table: &mut NameWriter) -> MateFile {
         }
     };
     let name = table.name(&mate.name);
-    let [a, b] = mate.kind.references();
+    let [a, b] = mate.kind.pair();
     let (a, b) = (side(a, table), side(b, table));
-    let (kind, distance, angle, relative) = match &mate.kind {
-        MateKind::Coincident { .. } => (MateKindFile::Coincident, None, None, None),
-        MateKind::Concentric { .. } => (MateKindFile::Concentric, None, None, None),
-        MateKind::Parallel { .. } => (MateKindFile::Parallel, None, None, None),
-        MateKind::Perpendicular { .. } => (MateKindFile::Perpendicular, None, None, None),
-        MateKind::Tangent { .. } => (MateKindFile::Tangent, None, None, None),
-        MateKind::Distance { distance, .. } => (MateKindFile::Distance, Some(*distance), None, None),
-        MateKind::Angle { angle, .. } => (MateKindFile::Angle, None, Some(*angle), None),
-        MateKind::Lock { relative, .. } => (MateKindFile::Lock, None, None, Some(PoseFile::of(relative))),
-    };
-    MateFile {
+    let file = MateFile {
         name,
-        kind,
         a,
         b,
-        distance,
-        angle,
-        relative,
+        ..MateFile::default()
+    };
+    let file = match &mate.kind {
+        MateKind::Coincident { .. } => MateFile {
+            kind: MateKindFile::Coincident,
+            ..file
+        },
+        MateKind::Concentric { .. } => MateFile {
+            kind: MateKindFile::Concentric,
+            ..file
+        },
+        MateKind::Parallel { .. } => MateFile {
+            kind: MateKindFile::Parallel,
+            ..file
+        },
+        MateKind::Perpendicular { .. } => MateFile {
+            kind: MateKindFile::Perpendicular,
+            ..file
+        },
+        MateKind::Tangent { .. } => MateFile {
+            kind: MateKindFile::Tangent,
+            ..file
+        },
+        MateKind::Distance { distance, .. } => MateFile {
+            kind: MateKindFile::Distance,
+            distance: Some(*distance),
+            ..file
+        },
+        MateKind::Angle { angle, .. } => MateFile {
+            kind: MateKindFile::Angle,
+            angle: Some(*angle),
+            ..file
+        },
+        MateKind::Lock { relative, .. } => MateFile {
+            kind: MateKindFile::Lock,
+            relative: Some(PoseFile::of(relative)),
+            ..file
+        },
+        MateKind::Symmetric { plane, .. } => MateFile {
+            kind: MateKindFile::Symmetric,
+            plane: Some(side(plane, table)),
+            ..file
+        },
+        MateKind::Width { a2, b2, .. } => MateFile {
+            kind: MateKindFile::Width,
+            a2: a2.as_ref().map(|r| side(r, table)),
+            b2: Some(side(b2, table)),
+            ..file
+        },
+        MateKind::ProfileCentre { offset, .. } => MateFile {
+            kind: MateKindFile::ProfileCentre,
+            offset: Some(*offset),
+            ..file
+        },
+        MateKind::Path { further, along, .. } => MateFile {
+            kind: MateKindFile::Path,
+            further: further.iter().map(|r| side(r, table)).collect(),
+            along: match *along {
+                PathAlong::Free => None,
+                PathAlong::Distance(d) => Some(PathAlongFile::Distance(d)),
+                PathAlong::Share(share) => Some(PathAlongFile::Share(share)),
+            },
+            ..file
+        },
+        MateKind::LinearCoupler {
+            a_reference,
+            b_reference,
+            ratio,
+            ..
+        } => MateFile {
+            kind: MateKindFile::LinearCoupler,
+            ratio: Some(*ratio),
+            a_reference: a_reference.as_ref().map(|r| side(r, table)),
+            b_reference: b_reference.as_ref().map(|r| side(r, table)),
+            ..file
+        },
+    };
+    MateFile {
         alignment: mate.alignment.map(|a| match a {
             Alignment::Aligned => AlignmentFile::Aligned,
             Alignment::AntiAligned => AlignmentFile::AntiAligned,
@@ -634,6 +800,7 @@ fn mate_file(mate: &Mate, table: &mut NameWriter) -> MateFile {
         }),
         limits: mate.limits.map(|(min, max)| [min, max]),
         suppressed: mate.suppressed,
+        ..file
     }
 }
 
@@ -775,27 +942,72 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
                 )),
             }
         };
+        let misfit = || Refusal::BadRequest("the parameters of a mate do not fit its kind".to_string());
+        if m.fields().iter().any(|f| !m.kind.fields().contains(f)) {
+            return Err(misfit());
+        }
+        let need = |value: Option<f64>| value.ok_or_else(misfit);
+        let optional = |f: &Option<MateSideFile>| f.as_ref().map(side).transpose();
         let (a, b) = (side(&m.a)?, side(&m.b)?);
-        let kind = match (m.kind, m.distance, m.angle, &m.relative) {
-            (MateKindFile::Coincident, None, None, None) => MateKind::Coincident { a, b },
-            (MateKindFile::Concentric, None, None, None) => MateKind::Concentric { a, b },
-            (MateKindFile::Parallel, None, None, None) => MateKind::Parallel { a, b },
-            (MateKindFile::Perpendicular, None, None, None) => MateKind::Perpendicular { a, b },
-            (MateKindFile::Tangent, None, None, None) => MateKind::Tangent { a, b },
-            (MateKindFile::Distance, Some(distance), None, None) => MateKind::Distance { a, b, distance },
-            (MateKindFile::Angle, None, Some(angle), None) => MateKind::Angle { a, b, angle },
-            (MateKindFile::Lock, None, None, Some(relative)) => MateKind::Lock {
+        let kind = match m.kind {
+            MateKindFile::Coincident => MateKind::Coincident { a, b },
+            MateKindFile::Concentric => MateKind::Concentric { a, b },
+            MateKindFile::Parallel => MateKind::Parallel { a, b },
+            MateKindFile::Perpendicular => MateKind::Perpendicular { a, b },
+            MateKindFile::Tangent => MateKind::Tangent { a, b },
+            MateKindFile::Distance => MateKind::Distance {
                 a,
                 b,
-                relative: relative
+                distance: need(m.distance)?,
+            },
+            MateKindFile::Angle => MateKind::Angle {
+                a,
+                b,
+                angle: need(m.angle)?,
+            },
+            MateKindFile::Lock => MateKind::Lock {
+                a,
+                b,
+                relative: m
+                    .relative
+                    .as_ref()
+                    .ok_or_else(misfit)?
                     .pose()
                     .ok_or_else(|| Refusal::BadRequest("the relative pose of a lock is not rigid".to_string()))?,
             },
-            _ => {
-                return Err(Refusal::BadRequest(
-                    "the parameters of a mate do not fit its kind".to_string(),
-                ));
-            }
+            MateKindFile::Symmetric => MateKind::Symmetric {
+                a,
+                b,
+                plane: side(m.plane.as_ref().ok_or_else(misfit)?)?,
+            },
+            MateKindFile::Width => MateKind::Width {
+                a,
+                a2: optional(&m.a2)?,
+                b,
+                b2: side(m.b2.as_ref().ok_or_else(misfit)?)?,
+            },
+            MateKindFile::ProfileCentre => MateKind::ProfileCentre {
+                a,
+                b,
+                offset: need(m.offset)?,
+            },
+            MateKindFile::Path => MateKind::Path {
+                a,
+                b,
+                further: m.further.iter().map(side).collect::<Result<_, _>>()?,
+                along: match m.along {
+                    None => PathAlong::Free,
+                    Some(PathAlongFile::Distance(d)) => PathAlong::Distance(d),
+                    Some(PathAlongFile::Share(share)) => PathAlong::Share(share),
+                },
+            },
+            MateKindFile::LinearCoupler => MateKind::LinearCoupler {
+                a,
+                b,
+                a_reference: optional(&m.a_reference)?,
+                b_reference: optional(&m.b_reference)?,
+                ratio: need(m.ratio)?,
+            },
         };
         mates.push(Mate {
             name: reader.at(m.name)?,

@@ -20,7 +20,7 @@ use pm_operations::{
     SweepEnd,
 };
 use pm_sketch::SketchSpace;
-use pm_sketch::{EntityId, SketchContour, SketchError, SketchLoop, SketchProfile};
+use pm_sketch::{EntityId, EntityPiece, SketchContour, SketchError, SketchLoop, SketchProfile};
 use pm_topology::{BodyId, EdgeChain, EdgeId, VertexId, World};
 
 use crate::copies::Creator;
@@ -30,7 +30,7 @@ use crate::plane_choice::PointChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
+    EdgeNames, OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
 };
 
 /// The smallest number of sections of a loft: a first and a last, a point among them.
@@ -400,8 +400,10 @@ impl LoftFeature {
         let body = ctx.created(Token::Body, Vec::new());
         let guide_names: Vec<&[Name]> = guides.iter().map(|g| g.names.as_slice()).collect();
         let surface = matches!(self.result, ProfileResult::Surface);
-        let name =
-            |world: &World, cell: LoftCell<'_>| cell_name(&creator, (first, last), &guide_names, surface, world, cell);
+        let edge_names: Vec<EdgeNames> = sections.list.iter().map(|s| s.kind.edge_names()).collect();
+        let name = |world: &World, cell: LoftCell<'_>| {
+            cell_name(&creator, (first, last), &guide_names, surface, &edge_names, world, cell)
+        };
         let lofted = ctx.operation(OperationKind::Loft, |world| match &self.result {
             ProfileResult::Solid(_) => world
                 .loft(&placed.sheets(), ends, start, &connections, &sheet_guides, body, name)
@@ -931,6 +933,14 @@ impl SectionKind {
         }
     }
 
+    /// What the names of the edges of the section are: of the pieces of entities of a sketch, or of edges.
+    fn edge_names(&self) -> EdgeNames {
+        match self {
+            SectionKind::Profile { .. } | SectionKind::Chain { .. } => EdgeNames::Entities,
+            SectionKind::Edges { .. } => EdgeNames::Edges,
+        }
+    }
+
     /// The regions of the section; none for curves and edges.
     fn regions(&self) -> &[Name] {
         match self {
@@ -981,27 +991,42 @@ struct Contour {
 }
 
 impl Contour {
-    /// The piece of the contour on the entity or the edge `on` whose range holds the parameter at the fraction `at` of
-    /// the range of its entity or edge ([`Range::at_fraction`]), within the parameter resolution; on a closed curve
-    /// the parameter moved by whole periods into the range of the piece first. Its index and the parameter in its
-    /// range; the first such piece where the point lies at the end of one and the start of the next.
+    /// The piece of the contour on the entity or the edge `on` whose range along it holds the parameter at the
+    /// fraction `at` of the range of that entity or edge ([`Range::at_fraction`]), within the parameter resolution; on
+    /// a closed curve the parameter moved by whole periods into the range of the piece first. A piece several entities
+    /// share is a piece of each, whichever is its own: on another entity the point at that parameter is taken onto
+    /// the piece's own curve. Its index and the parameter in its range; the first such piece where the point lies at
+    /// the end of one and the start of the next.
     ///
     /// # Cost
-    /// O(pieces).
+    /// O(pieces); a projection onto the piece's curve where `on` is another entity of it.
     fn place(&self, on: &PieceOn, at: f64) -> Option<(usize, f64)> {
         self.pieces.iter().enumerate().find_map(|(i, piece)| {
-            let lies_on = match on {
+            let own = match on {
                 PieceOn::Entity(entity) => piece.edge.is_none() && piece.name == *entity,
                 PieceOn::Edge(edge) => piece.edge == Some(*edge),
             };
-            if !lies_on {
+            if own {
+                let t = piece.within_period(piece.whole.at_fraction(at));
+                return match Range::new(piece.t0, piece.t1).holds(t) {
+                    Placement::Within => Some((i, t)),
+                    Placement::Before | Placement::Beyond => None,
+                };
+            }
+            let PieceOn::Entity(entity) = on else {
                 return None;
-            }
-            let t = piece.within_period(piece.whole.at_fraction(at));
-            match Range::new(piece.t0, piece.t1).holds(t) {
-                Placement::Within => Some((i, t)),
-                Placement::Before | Placement::Beyond => None,
-            }
+            };
+            piece
+                .others
+                .iter()
+                .filter(|other| other.name == *entity)
+                .find_map(|other| {
+                    let t = other.within_period(other.whole.at_fraction(at));
+                    match Range::new(other.t0, other.t1).holds(t) {
+                        Placement::Within => Some((i, piece.curve.project(other.curve.eval(t), piece.t0, piece.t1).0)),
+                        Placement::Before | Placement::Beyond => None,
+                    }
+                })
         })
     }
 }
@@ -1015,15 +1040,19 @@ enum PieceOn {
 }
 
 /// A piece of the contour of a section of a loft ([`Contour`]): part of a curve of an entity of a sketch, or an edge,
-/// in space.
+/// in space; a piece of a stretch several entities share also part of each other one.
 ///
 /// Invariant: t0 < t1 within `whole`, moved by whole periods on a closed curve; `curve` is the curve of the entity
-/// carried into space, which keeps its parameters, or that of the edge. Established by [`sketch_contour`] and
-/// [`edge_contour`].
+/// carried into space, which keeps its parameters, or that of the edge; `others` hold the same of the other entities
+/// lying on the piece, none for an edge. Established by [`sketch_contour`] and [`edge_contour`].
+///
+/// # Cost
+/// Its curve, ranges and name; without an allocation where the piece lies on one entity, otherwise one allocation for
+/// the pieces of the others and per other a copy of its curve.
 struct ContourPiece {
     /// The edge of the state it is; none for a piece of an entity.
     edge: Option<EdgeId>,
-    /// The name of its entity or edge, by which connectors name it.
+    /// The name of its entity or edge, by which connectors name a new place on it.
     name: Name,
     /// The curve in space.
     curve: Curve,
@@ -1037,6 +1066,9 @@ struct ContourPiece {
     whole: Range,
     /// The curve is closed and `whole` its period: a circle, a ring edge.
     closed: bool,
+    /// The pieces of the other entities lying on it, by which a stored place on any of them is found
+    /// ([`Contour::place`]); their own `others` empty.
+    others: Vec<ContourPiece>,
 }
 
 impl ContourPiece {
@@ -1120,21 +1152,33 @@ fn sketch_contour(ctx: &Regeneration<'_>, kind: &SectionKind) -> Result<Contour,
     };
     let entry = &ctx.input().sketch_at(sketch).sketch;
     let to_world = entry.frame().to_world();
+    // The piece of the entity `piece.entity` over its range, carried into space; the curve that of `own` where given,
+    // the segment's own curve, otherwise that of the entity.
+    let piece_of = |piece: EntityPiece, own: Option<&Curve>| -> Result<ContourPiece, FeatureError> {
+        let named = entry.named_curve(&piece.entity).map_err(FeatureError::Sketch)?;
+        let named = named.expect("a segment of a profile lies on curves of its sketch: entities or strokes of a text");
+        Ok(ContourPiece {
+            edge: None,
+            name: piece.entity,
+            curve: own.unwrap_or(&named.curve).transformed(&to_world),
+            t0: piece.t0,
+            t1: piece.t1,
+            reversed: piece.reversed,
+            whole: Range::new(named.t0, named.t1),
+            closed: named.closed,
+            others: Vec::new(),
+        })
+    };
     let pieces = segments
         .iter()
         .map(|s| {
-            let named = entry.named_curve(&s.entity).map_err(FeatureError::Sketch)?;
-            let named =
-                named.expect("a segment of a profile lies on a curve of its sketch: an entity or a stroke of a text");
+            let mut pieces = s.pieces();
+            let own = pieces.next().expect("a segment is a piece of its own entity");
             Ok(ContourPiece {
-                edge: None,
-                name: s.entity.clone(),
-                curve: s.curve.transformed(&to_world),
-                t0: s.t0,
-                t1: s.t1,
-                reversed: s.reversed,
-                whole: Range::new(named.t0, named.t1),
-                closed: named.closed,
+                others: pieces
+                    .map(|other| piece_of(other, None))
+                    .collect::<Result<_, FeatureError>>()?,
+                ..piece_of(own, Some(&s.curve))?
             })
         })
         .collect::<Result<_, FeatureError>>()?;
@@ -1163,6 +1207,7 @@ fn edge_contour(world: &World, chain: &EdgeChain) -> Contour {
                 reversed: piece.reversed,
                 whole: Range::new(e.t0(), e.t1()),
                 closed: e.is_ring(),
+                others: Vec::new(),
             }
         })
         .collect();
@@ -1371,39 +1416,52 @@ fn outline(contour: &Contour, chord: f64, angle: f64) -> Vec<OutlinePoint> {
 ///
 /// | Cell | Name |
 /// |---|---|
-/// | side face | `Side(entities)` after the entities or edges of its edges, one per section (the edges of the sections carry the names of their entities or of the edges they copy, also the pieces of a split edge) and, where the joints of its guides cut it into parts, the pieces of the guides its part follows, as a sweep names a side face after the segment of its path |
+/// | side face | `Side(entities)` after the entities or edges of its edges, one per section (the edges of the sections carry the names of their entities or of the edges they copy, also the pieces of a split edge) and, where the joints of its guides cut it into parts, the pieces of the guides its part follows, as a sweep names a side face after the segment of its path; where the edge of a section of a sketch lies on a stretch several entities share, one such name per choice of one entity per section, merged ([`Creator::created_for_each`]) |
 /// | cap of a solid | `Start(regions)`, `End(regions)` after the regions of its section |
-/// | copy of an edge of the first or the last section of a surface (`surface`) | `StartEdge(entity)`, `EndEdge(entity)`: the boundary of the sheet, where a solid has its caps |
+/// | copy of an edge of the first or the last section of a surface (`surface`) | `StartEdge(entity)`, `EndEdge(entity)`, merged per entity as the side face: the boundary of the sheet, where a solid has its caps |
 /// | side edge through vertices that all carry a name, the ends of open sections | `SideEdge(points)` after the points of the sketches or the vertices there, one per section, and the pieces of the guides as for the side face beside it: the boundary of the sheet beside the contours |
 /// | every other edge and every vertex, the apex of a point among them | implicit |
+///
+/// `edges` says per section what the names of its edges are.
 fn cell_name(
     creator: &Creator,
     (first, last): (&[Name], &[Name]),
     guides: &[&[Name]],
     surface: bool,
+    edges: &[EdgeNames],
     world: &World,
     cell: LoftCell<'_>,
 ) -> Option<Name> {
     let created = |role, sources| Some(creator.created(role, sources));
-    let entity = |edge: EdgeId| {
+    // The sources the edge `edge` of the section `section` gives a cell: each entity it lies on, or the edge.
+    let sources = |section: usize, edge: EdgeId| {
         let name = world.edge(edge).name();
-        name.expect("the edges of a section carry the names of their entities")
-            .clone()
+        edges[section].sources(name.expect("the edges of a section carry the names of their entities"))
     };
     let followed = |pieces: &[(u32, u32)]| -> Vec<Name> {
         let name = |&(guide, piece): &(u32, u32)| guides[guide as usize][piece as usize].clone();
         pieces.iter().map(name).collect()
     };
     match cell {
-        LoftCell::Side(edges, pieces) => {
-            let mut sources: Vec<Name> = edges.iter().map(|&e| entity(e)).collect();
-            sources.extend(followed(pieces));
-            created(Token::Side, sources)
+        LoftCell::Side(of_sections, pieces) => {
+            let guided = followed(pieces);
+            let places: Vec<&[Name]> = of_sections
+                .iter()
+                .enumerate()
+                .map(|(k, &e)| sources(k, e))
+                .chain(guided.iter().map(std::slice::from_ref))
+                .collect();
+            Some(creator.created_for_each(Token::Side, Name::one_of_each(&places)))
         }
         LoftCell::Cap(_, SweepEnd::Start) => created(Token::Start, first.to_vec()),
         LoftCell::Cap(_, SweepEnd::End) => created(Token::End, last.to_vec()),
-        LoftCell::EdgeCopy(edge, SweepEnd::Start) if surface => created(Token::StartEdge, vec![entity(edge)]),
-        LoftCell::EdgeCopy(edge, SweepEnd::End) if surface => created(Token::EndEdge, vec![entity(edge)]),
+        LoftCell::EdgeCopy(edge, SweepEnd::Start) if surface => {
+            Some(creator.created_for_each(Token::StartEdge, Name::one_of_each(&[sources(0, edge)])))
+        }
+        LoftCell::EdgeCopy(edge, SweepEnd::End) if surface => {
+            let last = edges.len() - 1;
+            Some(creator.created_for_each(Token::EndEdge, Name::one_of_each(&[sources(last, edge)])))
+        }
         LoftCell::Rail(vertices, _, pieces) => {
             let points: Option<Vec<Name>> = vertices.iter().map(|&v| world.vertex(v).name().cloned()).collect();
             let mut sources = points?;

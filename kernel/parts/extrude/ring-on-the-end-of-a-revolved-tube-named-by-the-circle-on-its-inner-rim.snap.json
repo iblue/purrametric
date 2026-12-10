@@ -12,12 +12,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 1,
-      "volume": 2450.4422698000403,
-      "area": 1878.6724068466958,
+      "volume": 2450.44226980004,
+      "area": 1878.6724068466954,
       "centroid": [
         10.0,
-        -2.3000405448884796e-16,
-        -5.198091631447963e-16
+        3.795066899065992e-17,
+        -6.440113525687743e-16
       ],
       "min": [
         0.0,
@@ -44,12 +44,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 1,
-      "volume": 122.52211349000201,
-      "area": 326.72563597333857,
+      "volume": 122.52211349000203,
+      "area": 326.7256359733385,
       "centroid": [
         20.5,
-        -4.693969463581977e-16,
-        2.1832416109683614e-17
+        -2.256016331333973e-16,
+        1.746593288774689e-16
       ],
       "min": [
         20.0,
@@ -63,9 +63,9 @@
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 5))) Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 5))) Left)›)",
-        "Extrude 1 · Side(Sketch 2 / Circle 1)",
         "Extrude 1 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 5))))",
-        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 5))) Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 5))) Left)›)"
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 5))) Right, Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 5))) Left)›)",
+        "Merged(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 5)))))"
       ]
     }
   ],
@@ -73,13 +73,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 368,
+        "CurveEvaluations": 376,
         "Projections": 4,
         "SurfaceEvaluations": 264
       }
@@ -87,7 +87,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 190,
+        "CurveEvaluations": 195,
         "LeafCopies": 2,
         "Projections": 75
       }
@@ -95,7 +95,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 484,
+        "CurveEvaluations": 489,
         "Projections": 79,
         "SurfaceEvaluations": 264
       }

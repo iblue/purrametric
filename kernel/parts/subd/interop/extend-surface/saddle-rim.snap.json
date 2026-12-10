@@ -13,7 +13,7 @@
       "vertices": 63,
       "genus": 0,
       "volume": 0.0,
-      "area": 205.88774874838265,
+      "area": 205.88774874838296,
       "centroid": [
         0.0,
         0.0,
@@ -94,7 +94,7 @@
       "counters": {
         "CurveEvaluations": 20561,
         "Fits": 28,
-        "LeafCopies": 49,
+        "LeafCopies": 117,
         "NewtonSolves": 1020,
         "NewtonSteps": 1269,
         "Projections": 3038,

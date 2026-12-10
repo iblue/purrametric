@@ -13,7 +13,7 @@
 use std::cmp::Ordering;
 
 use pm_geometry::Line;
-use pm_naming::{Name, Token};
+use pm_naming::{Name, Relation, Token};
 use pm_numerics::{Transform, Vec3, compare_exact};
 use pm_topology::{BodyId, FaceId};
 
@@ -148,18 +148,18 @@ impl ThreadPlacement {
 }
 
 impl ThreadEntry {
-    /// The faces of `state` that carry the thread: every face whose name, or one of its parts if it was merged, the
+    /// The faces of `state` that carry the thread: every face whose root, or one of its parts if it was merged, the
     /// feature created in the role of the entry, so that the pieces of a face a later feature split and a face merged
     /// with another keep the thread. Ascending by ID; empty if a later feature removed all of them.
     ///
     /// # Cost
-    /// O(faces of the bodies × roots of their names).
+    /// O(faces of the bodies × parts of their roots).
     pub fn faces(&self, state: &State) -> Vec<FaceId> {
         let mut faces: Vec<FaceId> = state
             .bodies()
             .iter()
             .flat_map(|&b| state.world().body(b).faces())
-            .filter(|f| f.name().roots().iter().any(|root| self.made(root)))
+            .filter(|f| f.name().root().parts().iter().any(|part| self.made(part)))
             .map(|f| f.id())
             .collect();
         faces.sort_unstable();
@@ -169,23 +169,28 @@ impl ThreadEntry {
 
     /// The holes of the thread in `state`: per placement the faces of its hole that carry the thread, ascending by ID,
     /// in the order of the placements; a hole whose faces a later feature removed has none. A face belongs to the hole
-    /// if it shares a root ([`Name::roots`]) with the name the feature gives the faces of that hole, its role from the
-    /// sources of the placement: roots compare the sources without their links and with merged parts apart, as the
-    /// roots of the face hold them (e.g. a point projected from an edge between merged faces).
+    /// if the name the feature gives the faces of that hole, its role from the sources of the placement, relates to the
+    /// name of the face ([`Name::relate`] not `Disjoint`): a piece of such a face, a face merged with one, and one
+    /// whose sources were merged since (e.g. a point projected from an edge between merged faces) belong to it.
     ///
     /// # Cost
-    /// O(faces of the bodies × roots of their names × log roots) per placement.
+    /// Per placement and face of the bodies the query of the name of the hole against the keys of the face
+    /// ([`pm_naming::KeyQuery::admits_name`]); a relation for each face it admits.
     pub fn holes<'e>(&'e self, state: &State) -> Vec<(&'e ThreadPlacement, Vec<FaceId>)> {
         let world = state.world();
         self.placements
             .iter()
             .map(|placement| {
-                let bore = self.creator.created(self.role, placement.sources.clone()).roots();
+                let bore = self.creator.created(self.role, placement.sources.clone());
+                let query = bore.query();
                 let mut faces: Vec<FaceId> = state
                     .bodies()
                     .iter()
                     .flat_map(|&b| world.body(b).faces())
-                    .filter(|f| f.name().roots().iter().any(|root| bore.binary_search(root).is_ok()))
+                    .filter(|f| {
+                        let name = f.name();
+                        query.admits_name(name) && bore.relate(name, state).relation != Relation::Disjoint
+                    })
                     .map(|f| f.id())
                     .collect();
                 faces.sort_unstable();
