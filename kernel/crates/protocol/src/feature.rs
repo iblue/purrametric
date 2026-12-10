@@ -160,6 +160,20 @@ pub enum FeatureSpec {
         /// The cosmetic thread of every hole; none for holes without a thread.
         thread: Option<Thread>,
     },
+    /// Material grown from chains of curves of one planar sketch, in its plane, to one side up to the solids that
+    /// close it off, as a slab of a thickness about the plane, added to the solids. The chains are extended straight
+    /// at their ends; a piece that borders a chain and is not closed off is left out with a warning.
+    Rib {
+        /// Curves of one planar sketch; at least one.
+        profile: Vec<NameId>,
+        /// The thickness about the plane of the sketch: its front along the normal of the sketch.
+        wall: ThinWallSpec,
+        /// Whether the material grows to the back of the chains (left of them seen from the normal of the sketch)
+        /// instead of their front.
+        flip: bool,
+        /// The solids the ribs are added to and that close them off; at least one.
+        scope: Vec<NameId>,
+    },
     /// A construction plane: a plane of its own with a name, on which sketches lie.
     Plane {
         /// How the plane is made.

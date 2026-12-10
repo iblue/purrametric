@@ -244,6 +244,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kanten entlang einer geraden Sehne abschrägen: gleiche Abstände, zwei Abstände oder Abstand und Winkel.',
   'tip.hole':
     'Bohrungen an Punkten von Skizzen: mit Flach- oder Kegelsenkung, blind oder durch alles, mit kosmetischem Gewinde.',
+  'tip.rib':
+    'Eine Rippe aus Kurven einer Skizze in ihrer Ebene bis an die Körper wachsen lassen, mit einer Dicke um die Ebene.',
   'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
@@ -813,6 +815,22 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hole.scopeSection': 'Körper',
   'hole.scope': 'Körper',
   'hole.scopeHint': 'Flächen der Körper wählen, in die gebohrt wird.',
+  'rib.section': 'Rippe',
+  'rib.curves': 'Kurven',
+  'rib.curvesHint':
+    'Kurven einer Skizze wählen. Die Rippe wächst aus jeder ihrer Ketten, an den Enden gerade verlängert, bis an die ' +
+    'Körper.',
+  'rib.bodies': 'Körper',
+  'rib.bodiesHint':
+    'Eine Fläche jedes Volumenkörpers wählen, bis an den die Rippe wächst und mit dem sie vereinigt wird.',
+  'rib.side': 'Dicke um die Ebene',
+  'rib.side.symmetric': 'Beide Seiten',
+  'rib.side.front': 'Entlang der Normalen',
+  'rib.side.back': 'Gegen die Normale',
+  'rib.side.twoSides': 'Zwei Dicken',
+  'rib.thickness': 'Dicke',
+  'rib.secondThickness': 'Dicke gegen die Normale',
+  'rib.flip': 'Material auf der anderen Seite der Kurven',
   'plane.offsetSection': 'Versatz',
   'plane.base': 'Parallel zu',
   'plane.distance': 'Abstand',
@@ -1469,6 +1487,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Chamfer': 'Fase',
   'token.Hollow': 'Wandung',
   'token.Thicken': 'Aufdickung',
+  'token.Rib': 'Rippe',
   'token.Fill': 'Füllfläche',
   'token.Pattern': 'Muster',
   'token.Mirror': 'Spiegelung',
@@ -1567,6 +1586,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Pattern.InstanceWithoutEffect':
     'Die Instanz ({n0}, {n1}) wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
   'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Rib.PartlyOpen':
+    'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'warning.Curve.ToleranceNotReached':
@@ -1731,6 +1752,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
+  'error.Parameter.RibOpen':
+    'Neben den Kurven {objects} schließen die Körper auf der Seite des Materials nichts ab. Das Material auf die ' +
+    'andere Seite legen?',
+  'error.Parameter.RibWithin': 'Die Kurven {objects} liegen in den Körpern: Neben ihnen ist kein Raum zu füllen.',
   'error.Parameter.NothingRemoved':
     'Nichts wurde entfernt: Kein Werkzeug trifft einen Körper. Bei einem Schnitt die Richtung umkehren?',
   'error.Parameter.NoOverlap': '{objects} haben kein gemeinsames Volumen.',

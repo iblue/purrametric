@@ -16,8 +16,8 @@ use pm_face_algorithms::{Containment3, FaceIndex, LineCrossing, LineCrossingErro
 use pm_geometry::{Curve, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
-    compare_with_tolerance, tan,
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Transform, Vec2, Vec3, classify,
+    compare_exact, compare_with_tolerance, tan,
 };
 use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 use pm_oriented_geometry::prelude::*;
@@ -31,7 +31,7 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
-use crate::tool::{THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
+use crate::tool::{SideFaces, THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
 
 /// The full angle of the point of the usual twist drill (DIN 1412), in rad: 118°. The default of
 /// [`HoleShape::tip_angle`]; it depends on nothing in the kernel, only on the tool that drills the hole.
@@ -338,7 +338,7 @@ impl HoleFeature {
         let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
         let instances = self.instances(ctx)?;
         let indices = self.indices(ctx, &targets);
-        let reach_box = bodies_box(ctx.input(), &targets);
+        let reach_box = bodies_box(ctx.input(), &targets, &Transform::IDENTITY);
         let mut tools = Vec::with_capacity(instances.len());
         let mut placements = Vec::new();
         for instance in &instances {
@@ -364,6 +364,7 @@ impl HoleFeature {
                 ToolMotion::Revolve(&axis, TAU),
                 start,
                 name,
+                SideFaces::Merged,
             )?);
         }
         remove(ctx, &targets, &tools)?;
@@ -463,7 +464,7 @@ impl HoleFeature {
         let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
         let instances = self.instances(ctx)?;
         let indices = self.indices(ctx, &targets);
-        let reach_box = bodies_box(ctx.input(), &targets);
+        let reach_box = bodies_box(ctx.input(), &targets, &Transform::IDENTITY);
         let mut reached = None;
         for instance in &instances {
             if let Some(reach) = self.reach(ctx, &targets, &reach_box, &indices, instance)? {

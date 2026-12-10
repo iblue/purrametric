@@ -286,6 +286,28 @@ impl Name {
         }
     }
 
+    /// The names of the objects this object was merged from, sorted, each once and none of them merged itself; the name
+    /// itself if it is not merged. Whether a face is a piece of the face named N, or holds one, after faces side by
+    /// side on one surface were merged ([`Name::merged_or_single`]): N is among its parts.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let (a, b) = (Name::numbered(None, Token::Face, 1), Name::numbered(None, Token::Face, 2));
+    /// assert_eq!(a.parts(), &[a.clone()][..]);
+    /// assert_eq!(Name::merged(vec![b.clone(), a.clone()]).parts(), &[a, b][..]);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn parts(&self) -> &[Name] {
+        match &self.0.body {
+            NameBody::Merged { parts } => parts,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
     /// `base` with one more link.
     pub fn linked(base: Name, link: Link) -> Name {
         Name::from_body(NameBody::Linked { base, link })
@@ -1010,6 +1032,20 @@ mod tests {
         let c = side(entity(1, Token::Arc, 1));
         let ab = Name::merged(vec![a.clone(), b.clone()]);
         assert_eq!(Name::merged(vec![ab, c.clone()]), Name::merged(vec![a, b, c]));
+    }
+
+    #[test]
+    fn the_parts_of_a_merged_name_are_flat_and_a_name_not_merged_is_its_own_part() {
+        let a = side(entity(1, Token::Line, 1));
+        let b = side(entity(1, Token::Line, 2));
+        let c = side(entity(1, Token::Arc, 1));
+        let ab = Name::merged(vec![b.clone(), a.clone()]);
+        assert_eq!(ab.parts(), &[a.clone(), b.clone()][..], "the general case");
+        let nested = Name::merged(vec![ab, c.clone()]);
+        let mut flat = [a.clone(), b, c];
+        flat.sort();
+        assert_eq!(nested.parts(), &flat[..], "merged twice");
+        assert_eq!(a.parts(), &[a.clone()][..], "not merged");
     }
 
     #[test]

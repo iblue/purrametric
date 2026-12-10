@@ -27,14 +27,34 @@
 //! **Cost:** per piece and side an offset (closed forms for lines and arcs, a fit otherwise), per corner the crossings
 //! of the moved neighbours; the arrangement of about twice as many curves as the contours have, per area a ray
 //! against every loop; the joining as for regions.
+//!
+//! The same module holds the areas beside a contour in which a rib grows ([`SketchContour::beside`]), within a disc
+//! that contains the contour and the bodies, the reach:
+//!
+//! 7. **Extension.** An open contour is continued straight at both ends, against its tangent at the start and along
+//!    it at the end, each up to the circle of the reach, where a ray from inside crosses it once ([`Vec2::line_meets_circle`]).
+//!    A closed contour is its own extension.
+//! 8. **Arrangement.** The segments, the extensions and the circle are arranged as the entities are for the regions
+//!    ([`Sketch::arranged`]), and the areas traced ([`areas`]), each with the curves on its boundary and the side it
+//!    lies on.
+//! 9. **Areas.** Every area that lies on the side asked for of a segment of the contour on its boundary, seen in the
+//!    direction of travel, is one profile. Areas beside each other are not joined: the curve between them is the
+//!    extended contour. An extended contour that does not meet itself divides the reach into two areas, one on each
+//!    side; a hook whose extension runs through it, or an arc of more than half a turn whose extensions cross, into more.
+//!
+//! **Names.** A segment of the boundary of an area is named after the entity of the contour it lies on, the point at
+//! the end of the extension it lies on, or `Boundary(sources)` created by the sketch on the circle.
+//!
+//! **Cost:** the arrangement of the segments, at most two extensions and the circle, and its areas.
 
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CONTAINMENT_PROBE_DEPTH, ChainOffsetError, Join, MovedFrom};
-use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Line, Plane};
-use pm_naming::{Name, Token};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3, compare_exact};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, Plane};
+use pm_naming::{Bound, Name, RegionSide, Token};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact};
 
 use crate::contours::SketchContour;
 use crate::curve::{EntityCurve, NamedCurve};
@@ -122,11 +142,26 @@ pub(crate) struct WallLoop {
     pub(crate) from: Vec<Name>,
 }
 
+/// The foot of a point on a segment of a contour ([`SketchContour::normals_towards`]), in the coordinates of the
+/// sketch.
+///
+/// Invariant: `foot` lies on the segment, `distance` = |point − `foot`| for the point it was found for, `normal` has
+/// length 1. Established by [`SketchContour::normals_towards`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContourFoot {
+    /// The distance of the point from the segment.
+    pub distance: f64,
+    /// The point of the segment nearest to the point.
+    pub foot: Vec3,
+    /// The unit normal towards the side asked for of the contour at the foot.
+    pub normal: Vec3,
+}
+
 impl SketchContour {
-    /// Per segment, in their order, the foot of `point` on it: the distance of `point` from the segment and the unit
-    /// normal towards `side` of the contour at the foot ([`ContourSide::normal`] of the direction of travel there), in
-    /// the coordinates of the sketch. Whoever asks which side of a contour a point or a direction lies on picks the
-    /// segment.
+    /// Per segment, in their order, the foot of `point` on it: the distance of `point` from the segment, the nearest
+    /// point of the segment and the unit normal towards `side` of the contour there ([`ContourSide::normal`] of the
+    /// direction of travel there), in the coordinates of the sketch. Whoever asks which side of a contour a point or a
+    /// direction lies on picks the segment.
     ///
     /// # Preconditions
     /// `point` is finite.
@@ -154,23 +189,26 @@ impl SketchContour {
     /// # let (sketch, _) = Sketch::new(name, Frame::WORLD).edit(&edits).expect("solves");
     /// let (line, _) = sketch.entities().next().expect("the line");
     /// let contour = &sketch.contours(&[], &[line]).expect("a chain")[0];
-    /// let [(distance, front)] = contour.normals_towards(ContourSide::Front, Vec3::new(4.0, 3.0, 0.0))[..] else {
+    /// let [foot] = contour.normals_towards(ContourSide::Front, Vec3::new(4.0, 3.0, 0.0))[..] else {
     ///     panic!("one segment");
     /// };
-    /// assert!((distance - 3.0).abs() < 1e-12);
-    /// assert_eq!(front, Vec3::new(0.0, -1.0, 0.0));
+    /// assert!((foot.distance - 3.0).abs() < 1e-12);
+    /// assert!(foot.foot.dist(Vec3::new(4.0, 0.0, 0.0)) < 1e-12);
+    /// assert_eq!(foot.normal, Vec3::new(0.0, -1.0, 0.0));
     /// ```
     ///
     /// # Cost
     /// A projection onto every segment.
-    pub fn normals_towards(&self, side: ContourSide, point: Vec3) -> Vec<(f64, Vec3)> {
+    pub fn normals_towards(&self, side: ContourSide, point: Vec3) -> Vec<ContourFoot> {
         self.segments
             .iter()
             .map(|s| {
                 let (t, distance) = s.curve.project(point, s.t0, s.t1);
-                let along = s.curve.derivative(t);
-                let travel = if s.reversed { -along } else { along };
-                (distance, side.normal(travel))
+                ContourFoot {
+                    distance,
+                    foot: s.curve.eval(t),
+                    normal: side.normal(s.travel_at(t)),
+                }
             })
             .collect()
     }
@@ -357,6 +395,198 @@ fn closed_loop(segments: Vec<SketchSegment>, from: Vec<Name>) -> WallLoop {
         lane: SketchLoop { segments, corners },
         from,
     }
+}
+
+impl SketchContour {
+    /// The areas of the disc `reach` on the side `side` of this contour, in which a rib grows from it (steps 7 to 9 of
+    /// the module), each one profile.
+    ///
+    /// # Parameters
+    /// - `sketch`: the planar sketch the contour lies in, whose arrangement divides the reach and which creates the name
+    ///   of its boundary.
+    /// - `side`: the side of the contour the areas lie on.
+    /// - `reach`: the disc, as the circle that bounds it.
+    ///
+    /// # Returns
+    /// The areas, in the order of the cycles of the arrangement: their loops, the outer one counterclockwise first, the
+    /// segments named after the entities of the contour, after the end points of their extensions and
+    /// `Boundary(sources)` created by the sketch on the circle; their sources those of the contour. One area for a
+    /// contour whose extended chain does not meet itself: the part of the reach on `side` of it.
+    ///
+    /// # Preconditions
+    /// The contour is one of `sketch` ([`Sketch::contours`]); `reach` lies in the plane z = 0 and contains the contour,
+    /// apart from its boundary by more than the linear resolution (the caller grows it by a margin).
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] with the name of the sketch where it is no planar sketch of its own (a 3D Sketch, a
+    /// Surface Sketch); [`SketchError::Degenerate`] with the entity at an end of an open contour whose curve has no
+    /// tangent there; those of the arrangement ([`Sketch::arrangement`]); [`SketchError::BelowMinimumSize`] with the
+    /// entities and points of the pieces of the boundary of an area shorter than the minimum size, the sources of the
+    /// contour for a piece of the circle (two extensions that end within the minimum size of each other on it).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Frame};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{ContourSide, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// // A line from (−1, 0) to (1, 0) in a disc of radius 5 about the origin: its front is the half of the disc
+    /// // below the line, extended to the circle, as one profile.
+    /// # let name = Name::numbered(None, Token::Sketch, 1);
+    /// let edits = [
+    ///     SketchEdit::AddPoint { position: Vec3::new(-1.0, 0.0, 0.0) },
+    ///     SketchEdit::AddPoint { position: Vec3::new(1.0, 0.0, 0.0) },
+    ///     SketchEdit::AddEntity {
+    ///         geometry: EntityGeometry::Line(LineEntity {
+    ///             start: SketchRef::Created { edit: 0, index: 0 },
+    ///             end: SketchRef::Created { edit: 1, index: 0 },
+    ///         }),
+    ///         construction: false,
+    ///     },
+    /// ];
+    /// # let (sketch, _) = Sketch::new(name, Frame::WORLD).edit(&edits).expect("solves");
+    /// let (line, _) = sketch.entities().next().expect("the line");
+    /// let contour = &sketch.contours(&[], &[line]).expect("a chain")[0];
+    /// let reach = Circle::new(Frame::WORLD, 5.0);
+    /// let front = contour.beside(&sketch, ContourSide::Front, &reach).expect("divides the disc");
+    /// assert_eq!(front.len(), 1);
+    /// assert!(front[0].loops[0].corners.iter().all(|c| c.y < 1e-9));
+    /// ```
+    ///
+    /// # Cost
+    /// The arrangement of the segments, at most two extensions and the circle; its areas; a length per segment of the
+    /// boundaries of the areas kept.
+    pub fn beside(
+        &self,
+        sketch: &Sketch,
+        side: ContourSide,
+        reach: &Circle,
+    ) -> Result<Vec<SketchProfile>, SketchError> {
+        if sketch.space() == SketchSpace::Spatial || sketch.faces_laid_flat().is_some() {
+            return Err(SketchError::PlanarOnly(Some(sketch.name().clone())));
+        }
+        let lone = self.corners.is_empty();
+        let mut curves: Vec<NamedCurve> = self
+            .segments
+            .iter()
+            .map(|s| NamedCurve {
+                name: s.entity.clone(),
+                curve: EntityCurve {
+                    curve: s.curve.clone(),
+                    t0: s.t0,
+                    t1: s.t1,
+                    closed: lone,
+                    start: None,
+                    end: None,
+                },
+            })
+            .collect();
+        if let Some([first, last]) = &self.ends {
+            let (head, tail) = (&self.segments[0], &self.segments[self.segments.len() - 1]);
+            let back = -head.travel_at(head.start_parameter());
+            let on = tail.travel_at(tail.end_parameter());
+            let corner = |i: usize| self.corners[i];
+            curves.push(extension(first, corner(0), back, reach).ok_or_else(|| degenerate(head))?);
+            curves.push(extension(last, corner(self.corners.len() - 1), on, reach).ok_or_else(|| degenerate(tail))?);
+        }
+        let boundary = self.reach_boundary(sketch);
+        curves.push(NamedCurve {
+            name: boundary.clone(),
+            curve: EntityCurve {
+                curve: Curve::Circle(*reach),
+                t0: 0.0,
+                t1: TAU,
+                closed: true,
+                start: None,
+                end: None,
+            },
+        });
+        let arrangement = sketch.arranged(curves)?.without_bridges();
+        // The side of every entity of the contour, seen in the direction of its curve, on which `side` lies: the
+        // front lies right of the direction of travel.
+        let wanted: Vec<Bound> = self
+            .segments
+            .iter()
+            .map(|s| Bound {
+                entity: s.entity.clone(),
+                side: match (side, s.reversed) {
+                    (ContourSide::Front, false) | (ContourSide::Back, true) => RegionSide::Right,
+                    (ContourSide::Front, true) | (ContourSide::Back, false) => RegionSide::Left,
+                },
+            })
+            .collect();
+        let mut profiles = Vec::new();
+        for area in areas(&arrangement)? {
+            if !area.bounds.iter().any(|bound| wanted.contains(bound)) {
+                continue;
+            }
+            below_minimum_size(area.loops.iter().flat_map(|l| &l.segments)).map_err(|e| match e {
+                SketchError::BelowMinimumSize(names) => {
+                    let mut named: Vec<Name> = names
+                        .into_iter()
+                        .flat_map(|n| if n == boundary { self.sources.clone() } else { vec![n] })
+                        .collect();
+                    named.sort();
+                    named.dedup();
+                    SketchError::BelowMinimumSize(named)
+                }
+                other => other,
+            })?;
+            profiles.push(SketchProfile {
+                loops: area.loops,
+                sources: self.sources.clone(),
+            });
+        }
+        Ok(profiles)
+    }
+
+    /// The name of the segments on the circle of the reach in the areas beside this contour
+    /// ([`SketchContour::beside`]): `Boundary(sources)` created by the sketch `sketch`, whatever the reach.
+    ///
+    /// # Cost
+    /// One name.
+    pub fn reach_boundary(&self, sketch: &Sketch) -> Name {
+        Name::created(sketch.name().clone(), Token::Boundary, self.sources.clone())
+    }
+}
+
+/// The extension named `point` of an open contour from its end `from` along `direction` (the direction of travel at
+/// the end, or against it at the start) to the boundary of `reach`: the line from `from` to where the ray crosses the
+/// circle, in closed form ([`Vec2::line_meets_circle`]). Empty where `direction` has no length, at an end where the
+/// curve has no tangent.
+///
+/// # Preconditions
+/// `from` lies inside `reach`, which lies in the plane z = 0, as `direction` does.
+fn extension(point: &Name, from: Vec3, direction: Vec3, reach: &Circle) -> Option<NamedCurve> {
+    let along = direction.normalized()?;
+    // The normal of the line, the direction turned by +90°: the first of the two crossings lies along the direction
+    // from the foot of the centre, ahead of every point of the line inside the circle.
+    let normal = along.xy().perpendicular();
+    let [ahead, _] = Vec2::line_meets_circle(
+        normal,
+        normal.dot(from.xy()),
+        reach.frame().origin().xy(),
+        reach.radius(),
+    )
+    .expect("a ray from inside a circle meets it");
+    let to = ahead.with_z(0.0);
+    Some(NamedCurve {
+        name: point.clone(),
+        curve: EntityCurve {
+            curve: Curve::Line(Line::new(from, along)),
+            t0: 0.0,
+            t1: from.dist(to),
+            closed: false,
+            start: None,
+            end: None,
+        },
+    })
+}
+
+/// The error of a segment at an end of an open contour whose curve has no tangent there: the entity is degenerate.
+fn degenerate(segment: &SketchSegment) -> SketchError {
+    SketchError::Degenerate(segment.entity.clone())
 }
 
 impl Sketch {

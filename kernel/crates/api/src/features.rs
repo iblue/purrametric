@@ -23,13 +23,14 @@ use pm_features::{
     PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
     PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition,
     PointFeature, ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SizeKind, SketchFeature,
-    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
-    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
-    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
+    SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature,
+    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
+    Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::{Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
@@ -595,6 +596,12 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             scope: f.scope().iter().map(|r| names.id(r.name())).collect(),
             thread: f.thread().map(wire_thread),
         },
+        Feature::Rib(f) => FeatureSpec::Rib {
+            profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
+            wall: wall_view(f.wall()),
+            flip: f.flip(),
+            scope: f.scope().iter().map(|r| names.id(r.name())).collect(),
+        },
     }
 }
 
@@ -1095,6 +1102,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::ProjectCurve { .. } => Token::ProjectCurve,
         FeatureSpec::EditCurve { .. } => Token::EditCurve,
         FeatureSpec::Hole { .. } => Token::Hole,
+        FeatureSpec::Rib { .. } => Token::Rib,
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::LinearPattern { .. } => Token::LinearPattern,
         FeatureSpec::CircularPattern { .. } => Token::CircularPattern,
@@ -1777,6 +1785,25 @@ pub fn build_feature(
                 thread.as_ref().map(kernel_thread),
             )))
         }
+        FeatureSpec::Rib {
+            profile,
+            wall,
+            flip,
+            scope,
+        } => {
+            let profile = references(profile, "a rib grows from at least one curve", input, names)?;
+            let scope = scope
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<_>, Refusal>>()?;
+            Ok(Feature::Rib(RibFeature::new(
+                name,
+                profile,
+                kernel_wall(*wall),
+                *flip,
+                scope,
+            )))
+        }
     }
 }
 
@@ -2328,6 +2355,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::Chamfer { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Hole { locations, scope, .. }) => found.extend(locations.iter().chain(scope)),
+        Some(FeatureSpec::Rib { profile, scope, .. }) => found.extend(profile.iter().chain(scope)),
         Some(FeatureSpec::Mirror { plane, seed, .. }) => {
             found.extend(plane.reference());
             found.extend(seed.names());

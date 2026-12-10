@@ -1,0 +1,20 @@
+description = "A rib 2 thick in a frame whose line runs through both walls: the open pieces outside are left out."
+
+# Checked by hand: the frame 60 · 40 less 56 · 36 from z = −20 to 20, 384 · 40 = 15360, and the rib below the line
+# y = 15 down to the floor y = 2 between the walls x = ±28, 56 · 13 · 2 = 1456: 16816. The pieces of the slab outside
+# the walls border the line too, but are open, and are left out. Area: the frame 8000 + 7360 + 2 · 384 = 16128, the
+# two sides of the rib 1456 and its top 112, less the strip of the floor 112 and the two strips of the walls 2 · 26:
+# 17532. Centroid: (15360 · 20 + 1456 · 8.5) / 16816 = 19.004. Counts: the 10 faces of the frame, the floor split in
+# two, the 3 faces of the rib; the 24 edges of the frame, the two inner corners on the floor each split in two, and
+# the 10 edges of the rib; the 16 vertices of the frame and the 8 of the rib.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 1
+volume = 16816.000000000004
+area = 17531.999999999996
+centroid = [0.000000000000009540153845048473, 19.004281636536632, 0.0]

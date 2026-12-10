@@ -15,13 +15,23 @@ import { type AppState, createApp } from './app-store';
 import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
-import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
+import {
+  activeView,
+  bodyNames,
+  isReady,
+  selectedFeature,
+  shownAnswer,
+  sketchHolds,
+  sketchStatus,
+  solidNames,
+} from './selectors';
 import {
   bodyOfFace,
   facesAndEdgesBesides,
   facesWithEdges,
   isTopologyOf,
   sketchOfCurve,
+  sketchCurves,
   sketchOfRegion,
   sketchProfile,
   viewMiddle,
@@ -110,6 +120,38 @@ describe('sketchProfile', () => {
 
   it('is empty for a sketch the view does not show', () => {
     expect(sketchProfile(view, 40)).toEqual([]);
+  });
+});
+
+/** A curve of a sketch as the view shows it, of the kind `kind`; none for a text or a point entity. */
+function curveView(entity: number, kind: 'line' | null) {
+  return { entity, curve: kind, polylines: [], middle: null };
+}
+
+describe('sketchCurves', () => {
+  const view = composeView(
+    EMPTY_VIEW,
+    change({
+      sketches: [
+        {
+          feature: 20,
+          frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const,
+          // Two lines and between them a text or a point entity, which has no curve.
+          curves: [curveView(21, 'line'), curveView(22, null), curveView(23, 'line')],
+          points: [],
+          regions: [],
+          pieces: [],
+        },
+      ],
+    }),
+  );
+
+  it('is the entities of the sketch with a curve, in the order of the view', () => {
+    expect(sketchCurves(view, 20)).toEqual([21, 23]);
+  });
+
+  it('is empty for a sketch the view does not show', () => {
+    expect(sketchCurves(view, 40)).toEqual([]);
   });
 });
 
@@ -495,6 +537,17 @@ describe('bodyNames and isReady', () => {
     const main = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
     expect(bodyNames({ ...initial(), views: { ...EMPTY_VIEWS, Main: main } })).toEqual([9, 7]);
     expect(bodyNames(initial())).toEqual([]);
+  });
+
+  it('lists of those bodies the solids only', () => {
+    const bodies = [
+      { name: 9, solid: true, faces: [1] },
+      { name: 7, solid: false, faces: [] },
+      { name: 5, solid: true, faces: [] },
+    ];
+    const main = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
+    expect(solidNames({ ...initial(), views: { ...EMPTY_VIEWS, Main: main } })).toEqual([9, 5]);
+    expect(solidNames(initial())).toEqual([]);
   });
 
   it('lists the bodies a feature builds on while its page is open, not those it creates itself', () => {

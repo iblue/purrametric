@@ -67,7 +67,7 @@ Rejected alternatives:
 | 15 | A driven dimension of a sketch changes | The value is set into the dimension of the sketch feature. The sketch solves when it regenerates, from its stored state, as it does when the model before it changed. |
 | 16 | A driven dimension leaves its range | The change is refused with `Sketch.OutOfRange`, naming the sketch and the dimension. |
 | 17 | The sketch does not solve with the new values | The change is accepted, and the sketch feature fails at regeneration with `Sketch.NotConverged` or `Sketch.Overconstrained`. The user undoes the change, or opens the sketch and repairs it. |
-| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken and of the wall of a thin Extrude, Revolve or Sweep, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does; a draft angle outside (0°, 90°) (of a Draft or of the draft of an extrusion) with `DraftAngleOutOfRange` from `ParameterError::check_draft_angle`. |
+| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken, of the wall of a thin Extrude, Revolve or Sweep and of a Rib, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does; a draft angle outside (0°, 90°) (of a Draft or of the draft of an extrusion) with `DraftAngleOutOfRange` from `ParameterError::check_draft_angle`. |
 | 19 | A variable that an expression uses is deleted | Refused with `Variable.InUse`, naming the first such variable by its row in the table before and the features that use it. |
 | 20 | A variable is renamed | Every expression that names it is rewritten, no value changes and nothing regenerates. Renames apply together, so two variables can swap names. |
 | 21 | A feature is deleted | Its drivers go with it. |
@@ -198,6 +198,7 @@ A part holds only valid tables. The value of every variable is part of the table
 | Extend Surface, Offset Surface, Move Face | Distance |
 | Draft | Draft (the angle) |
 | Thicken, Hollow | Thickness |
+| Rib | of its wall Thickness, and SecondThickness for two sides ([rib.md](rib.md)) |
 | meowNURBS | Strength (percent) |
 | Transform | **Distance**, **Angle**, Vector(axis), Factor (plain) |
 | Construction point | Share (percent) |

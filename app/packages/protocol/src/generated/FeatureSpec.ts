@@ -40,6 +40,7 @@ import type { Seed } from "./Seed";
 import type { SubdFaces } from "./SubdFaces";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
+import type { ThinWallSpec } from "./ThinWallSpec";
 import type { Thread } from "./Thread";
 import type { TrimKeep } from "./TrimKeep";
 import type { TrimTool } from "./TrimTool";
@@ -251,7 +252,24 @@ scope: Array<NameId>,
 /**
  * The cosmetic thread of every hole; none for holes without a thread.
  */
-thread: Thread | null, } | { "type": "plane", 
+thread: Thread | null, } | { "type": "rib", 
+/**
+ * Curves of one planar sketch; at least one.
+ */
+profile: Array<NameId>, 
+/**
+ * The thickness about the plane of the sketch: its front along the normal of the sketch.
+ */
+wall: ThinWallSpec, 
+/**
+ * Whether the material grows to the back of the chains (left of them seen from the normal of the sketch)
+ * instead of their front.
+ */
+flip: boolean, 
+/**
+ * The solids the ribs are added to and that close them off; at least one.
+ */
+scope: Array<NameId>, } | { "type": "plane", 
 /**
  * How the plane is made.
  */

@@ -1,0 +1,18 @@
+description = "Two ribs 2 thick across a frame, one growing to the floor, one to the ceiling, from an old part."
+
+# Checked by hand: the frame 15360 (60 · 40 less 56 · 36, 40 deep), the rib below y = 15 down to the floor,
+# 56 · 13 · 2 = 1456, and the one above y = 30 up to the ceiling, 56 · 8 · 2 = 896: 17712. Area: the frame 16128,
+# the lower rib 1456 + 112 − 112 − 2 · 26 = 1404, the upper rib 896 + 112 − 112 − 2 · 16 = 864: 18396. Centroid:
+# (15360 · 20 + 1456 · 8.5 + 896 · 34) / 17712 = 19.763. Counts: per rib 4 faces (floor or ceiling split in two and
+# its 3 faces), 12 edges and 8 vertices beyond the 10 faces, 24 edges and 16 vertices of the frame.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 48
+vertices = 32
+genus = 1
+volume = 17711.99999999997
+area = 18395.999999999996
+centroid = [-0.00000000000000452877221822311, 19.76287262872629, 0.0]

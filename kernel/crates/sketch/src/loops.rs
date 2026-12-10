@@ -54,6 +54,16 @@ impl SketchSegment {
         self.curve.bounding_box(self.t0, self.t1)
     }
 
+    /// The derivative of the curve at the parameter `t` in the direction of travel: turned around where the segment runs
+    /// against its curve.
+    ///
+    /// # Cost
+    /// One derivative of the curve.
+    pub(crate) fn travel_at(&self, t: f64) -> Vec3 {
+        let along = self.curve.derivative(t);
+        if self.reversed { -along } else { along }
+    }
+
     /// How the segment leaves its start.
     pub(crate) fn departure(&self) -> Departure {
         departure(&self.curve, self.start_parameter(), !self.reversed)

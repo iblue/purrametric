@@ -1,6 +1,6 @@
 // Questions about the model views as the store holds them (composed by `composeView` of the protocol): the body of a
-// face, the faces with their edges, the sketch of a region, the profile of a sketch, the objects of a view by name, and
-// where they lie.
+// face, the faces with their edges, the sketch of a region, the profile and the curves of a sketch, the objects of a
+// view by name, and where they lie.
 import type { ComposedView, CurveKind, NameId } from '@purrametric/protocol';
 
 /** A point in world coordinates, as the kernel sends it. */
@@ -112,6 +112,19 @@ export function sketchOfCurve(view: ComposedView, curve: NameId): NameId | null 
 export function sketchProfile(view: ComposedView, sketch: NameId): readonly NameId[] {
   const display = view.sketches.find((candidate) => candidate.feature === sketch);
   return display?.regions.filter((region) => region.inSketchProfile).map((region) => region.name) ?? [];
+}
+
+/**
+ * The curves of a sketch of the view, in the view's order: its entities that are not construction geometry and have a
+ * curve (not a point entity, a text or an entity degenerate where it was solved); none if the view does not show the
+ * sketch.
+ *
+ * # Cost
+ * O(sketches + curves of the sketch).
+ */
+export function sketchCurves(view: ComposedView, sketch: NameId): readonly NameId[] {
+  const display = view.sketches.find((candidate) => candidate.feature === sketch);
+  return display?.curves.filter((curve) => curve.curve !== null).map((curve) => curve.entity) ?? [];
 }
 
 /**
