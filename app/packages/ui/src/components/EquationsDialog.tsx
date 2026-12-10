@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { EVALUATE_DELAY_MS } from '../features/evaluation';
+import { firstFreeName } from '../free-name';
 import { errorMessage, type NameTextOf, requestErrorMessage } from '../i18n/errors';
 import {
   formatNumber,
@@ -70,12 +71,7 @@ export function rowsOf(variables: readonly Revived<VariableView>[]): readonly Eq
  * None.
  */
 export function freeName(rows: readonly EquationRow[]): string {
-  const taken = new Set(rows.map((row) => row.name));
-  let number = 1;
-  while (taken.has(`${NEW_NAME_PREFIX}${number}`)) {
-    number += 1;
-  }
-  return `${NEW_NAME_PREFIX}${number}`;
+  return firstFreeName(new Set(rows.map((row) => row.name)), (number) => `${NEW_NAME_PREFIX}${number}`);
 }
 
 /**

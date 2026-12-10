@@ -18,7 +18,15 @@ import {
   SEGMENT_WIDTH,
 } from './command-bar-layout';
 
-const TABS = ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'debug'] as const satisfies readonly CommandTab[];
+const TABS = [
+  'features',
+  'surfaces',
+  'subd',
+  'sketch',
+  'evaluate',
+  'assembly',
+  'debug',
+] as const satisfies readonly CommandTab[];
 
 describe('panelWidth and barWidth', () => {
   it('count a button per promoted command of a panel, its space on both sides and the line after it', () => {

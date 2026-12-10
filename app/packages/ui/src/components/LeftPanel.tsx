@@ -1,9 +1,11 @@
-// The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a page
+// The left column: the feature tree (or the tree of an assembly) and the feature settings under tabs. The feature settings comes forward when a page
 // or a sketch opens, or a command of the sketch asks for a value, the tree when the user is back in the model. On the
 // Debug tab of the command toolbar it shows the debugger and the part tests under tabs instead, on the Evaluate tab the
 // tool that is open there.
+import { modelAssembly } from '@purrametric/store';
 import { type ComponentType, useState } from 'react';
 
+import { AssemblyTree } from '../assembly/AssemblyTree';
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { DebugPanel } from './DebugPanel';
@@ -78,6 +80,8 @@ function DebugColumn() {
 export function LeftPanel() {
   const t = useTranslate();
   const inModel = useAppState((state) => state.mode.kind === 'model');
+  // The tree of the assembly that is the model; a part, alone or edited in context, has its feature tree.
+  const assembly = useAppState((state) => modelAssembly(state.assembly));
   const asking = useUi((state) => state.dimension?.place.kind === 'page');
   // The tab the user chose, valid while the mode and the page of a value stay what they were when choosing; a new mode
   // or page brings its own tab.
@@ -114,11 +118,11 @@ export function LeftPanel() {
           role="tab"
           aria-selected={tab === 'tree'}
           className={`left-tab${tab === 'tree' ? ' active' : ''}`}
-          title={t('left.tree')}
-          aria-label={t('left.tree')}
+          title={t(assembly === null ? 'left.tree' : 'left.assemblyTree')}
+          aria-label={t(assembly === null ? 'left.tree' : 'left.assemblyTree')}
           onClick={() => setTab('tree')}
         >
-          <Icon name="part" />
+          <Icon name={assembly === null ? 'part' : 'assembly'} />
         </button>
         <button
           role="tab"
@@ -131,7 +135,7 @@ export function LeftPanel() {
           <Icon name="edit" />
         </button>
       </div>
-      {tab === 'tree' ? <FeatureTree /> : <FeatureSettings />}
+      {tab === 'pm' ? <FeatureSettings /> : assembly === null ? <FeatureTree /> : <AssemblyTree view={assembly.view} />}
     </aside>
   );
 }

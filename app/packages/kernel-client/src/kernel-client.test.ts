@@ -1,4 +1,5 @@
 import {
+  type AssemblyView,
   type MeshQualityView,
   PROTOCOL_VERSION,
   type PartView,
@@ -8,7 +9,17 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import type { AutosaveStorage, KeptPart } from './autosave';
-import { AUTOSAVE_TAG, changedPart, type ClientEvent, type FontFile, KernelClient } from './kernel-client';
+import {
+  ASSEMBLY_FORMAT,
+  AUTOSAVE_TAG,
+  changedPart,
+  changesDocument,
+  type ClientEvent,
+  documentKind,
+  type FontFile,
+  KernelClient,
+  replacedDocument,
+} from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
 import type { Transport } from './transport';
 
@@ -20,7 +31,21 @@ const EMPTY_PART: PartView = {
   variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
-const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };
+const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [], around: null };
+/** An assembly without components. */
+const ASSEMBLY: AssemblyView = {
+  root: 0,
+  definitions: [],
+  occurrences: [],
+  patterns: [],
+  mirrors: [],
+  explodes: [],
+  exploded: null,
+  problems: [],
+  editing: null,
+  canUndo: false,
+  canRedo: false,
+};
 const HELLO: ScriptedAnswer = {
   kind: 'ok',
   body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] },
@@ -659,16 +684,107 @@ describe('KernelClient', () => {
     expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart', 'redoSketch']);
   });
 
+  it('autosaves an assembly as an assembly after a change of it, and restores it by its format', async () => {
+    const storage = new MemoryStorage();
+    const kept = JSON.stringify({ format: ASSEMBLY_FORMAT, version: 1 });
+    const { client, transport, events } = setup((request) => {
+      const { body } = request;
+      if (body.type === 'assembly' && body.request.type === 'saveAssembly') {
+        return { kind: 'ok', body: { type: 'assemblyFile', content: kept } };
+      }
+      if (body.type === 'assembly' || body.type === 'undo') {
+        return body.type === 'undo'
+          ? { kind: 'transport', failure: 'sessionLost' }
+          : { kind: 'ok', body: { type: 'assembly', assembly: ASSEMBLY, meshes: [] } };
+      }
+      return answer(request);
+    }, storage);
+    await client.connect();
+    await client.request(
+      { type: 'assembly', request: { type: 'newAssembly', label: 'Frame', quality: null } },
+      { label: 'frame' },
+    );
+    await settle();
+    await client.request({ type: 'assembly', request: { type: 'bom', structure: 'topLevel' } });
+    await settle();
+    expect(transport.requestsOf('assembly').filter((body) => body.request.type === 'saveAssembly')).toHaveLength(1);
+    await client.request({
+      type: 'assembly',
+      request: { type: 'insertComponent', source: { type: 'existing', definition: 1 }, at: [0, 0, 0], quality: null },
+    });
+    await settle();
+    expect(transport.requestsOf('savePart')).toEqual([]);
+    expect(transport.requestsOf('assembly').filter((body) => body.request.type === 'saveAssembly')).toHaveLength(2);
+    expect(storage.content).toBe(kept);
+    expect(storage.label).toBe('frame');
+    // A new session opens the kept assembly as an assembly.
+    await client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(transport.requestsOf('assembly').at(-1)).toEqual({
+      type: 'assembly',
+      request: { type: 'openAssembly', content: kept, quality: null },
+    });
+    expect(events.filter((event) => event.type === 'restored').map((event) => event.request)).toEqual(['assembly']);
+  });
+
+  it('tells the kind of a document by the format of its file', () => {
+    expect(documentKind(JSON.stringify({ format: ASSEMBLY_FORMAT }))).toBe('assembly');
+    expect(documentKind(JSON.stringify({ format: 'purrametric-part' }))).toBe('part');
+    expect(documentKind('no JSON')).toBe('part');
+    expect(replacedDocument({ type: 'newPart', quality: null })).toBe('part');
+    expect(replacedDocument({ type: 'assembly', request: { type: 'openAssembly', content: '', quality: null } })).toBe(
+      'assembly',
+    );
+    expect(replacedDocument({ type: 'assembly', request: { type: 'saveAssembly' } })).toBeNull();
+    expect(replacedDocument({ type: 'undo', quality: null })).toBeNull();
+  });
+
+  it('autosaves after a reply that changed the part or the assembly, not after one that only reads it', () => {
+    const assembly = { type: 'assembly' as const, assembly: ASSEMBLY, meshes: [] };
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null };
+    expect(changesDocument({ type: 'edit', edit: { type: 'setRollback', position: 0 }, quality: null }, part)).toBe(
+      true,
+    );
+    expect(
+      changesDocument(
+        {
+          type: 'assembly',
+          request: {
+            type: 'setComponent',
+            component: 1,
+            fixed: true,
+            suppressed: null,
+            hidden: null,
+            look: null,
+            quality: null,
+          },
+        },
+        assembly,
+      ),
+    ).toBe(true);
+    expect(
+      changesDocument({ type: 'assembly', request: { type: 'showExploded', view: null, quality: null } }, assembly),
+    ).toBe(false);
+    expect(changesDocument({ type: 'undo', quality: null }, assembly)).toBe(true);
+    expect(changesDocument({ type: 'refresh', quality: { chord: 1, angle: 1 } }, assembly)).toBe(false);
+  });
+
   it('names the part of a reply only when its request changed the part', () => {
-    const part = { type: 'part' as const, part: EMPTY_PART, views: [] };
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null };
     expect(changedPart('edit', part)).toBe(EMPTY_PART);
     expect(changedPart('preview', part)).toBeNull();
-    expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [], around: null })).toBeNull();
     expect(changedPart('savePart', { type: 'partFile', content: '' })).toBeNull();
-    expect(changedPart('finishSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSubd', { type: 'subdClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('finishSubd', { type: 'subdClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: null, views: [], around: null })).toBeNull();
     expect(changedPart('editSubd', { type: 'subdSelection', elements: [] })).toBeNull();
   });
 });

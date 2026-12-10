@@ -2,9 +2,10 @@
 // the part it holds, the name an unnamed part is offered, and the flows the commands and dialogs share (storing,
 // renaming, downloading, exporting, opening a file), with the questions they ask on the way.
 import type { NamedBody } from '@purrametric/protocol';
-import { nameLabel, partName, type StoredPart } from '@purrametric/store';
+import { type DocumentKind, nameLabel, openDocumentKind, partName, type StoredPart } from '@purrametric/store';
 
-import type { Translate } from '../i18n/i18n';
+import { firstFreeName } from '../free-name';
+import type { MessageKey, Translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
 import type { NamingPurpose, PartDialog } from '../ui-store';
 import type { CommandContext } from './command';
@@ -95,22 +96,47 @@ export function nameOfFile(fileName: string): string | null {
   return partName(extension ? fileName.slice(0, -PART_FILE_EXTENSION.length) : fileName);
 }
 
+/** The texts that name a document of a kind: in the title bar, and the name an unnamed one is offered. */
+export interface DocumentTexts {
+  /** The title of an unnamed document. */
+  readonly unnamed: MessageKey;
+  /** The name an unnamed document is offered, with its `{number}`. */
+  readonly defaultName: MessageKey;
+  /** The label of the field the document is renamed in. */
+  readonly rename: MessageKey;
+  /** The tooltip of the title, which renames the document. */
+  readonly renameTip: MessageKey;
+}
+
+/** The texts that name a document, by its kind. */
+export const DOCUMENT_TEXTS: Readonly<Record<DocumentKind, DocumentTexts>> = {
+  part: {
+    unnamed: 'document.unnamed',
+    defaultName: 'document.defaultName',
+    rename: 'title.rename',
+    renameTip: 'title.renameTip',
+  },
+  assembly: {
+    unnamed: 'document.unnamedAssembly',
+    defaultName: 'document.defaultAssemblyName',
+    rename: 'title.renameAssembly',
+    renameTip: 'title.renameAssemblyTip',
+  },
+};
+
 /**
- * The name an unnamed part is offered: the default name with the first number from 1 that no stored part has.
+ * The name an unnamed document of `kind` is offered: its default name with the first number from 1 that no stored
+ * document has.
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * O(n) for n stored parts.
+ * O(n) for n stored documents.
  */
-export function suggestedName(stored: readonly StoredPart[], t: Translate): string {
-  const taken = new Set(stored.map((entry) => entry.name));
-  let number = 1;
-  while (taken.has(t('document.defaultName', { number }))) {
-    number += 1;
-  }
-  return t('document.defaultName', { number });
+export function suggestedName(stored: readonly StoredPart[], kind: DocumentKind, t: Translate): string {
+  const { defaultName } = DOCUMENT_TEXTS[kind];
+  return firstFreeName(new Set(stored.map((entry) => entry.name)), (number) => t(defaultName, { number }));
 }
 
 /**
@@ -157,7 +183,7 @@ export async function renameTo(context: CommandContext, name: string): Promise<b
  * `name` is a part name.
  */
 export async function downloadAs({ app, environment }: CommandContext, name: string): Promise<void> {
-  const content = await app.actions.savePart();
+  const content = await app.actions.saveDocument();
   if (content !== null) {
     environment.saveFile(content, partFileName(name));
   }
@@ -247,7 +273,8 @@ export function dialogAfterNaming(purpose: NamingPurpose): PartDialog | null {
  */
 export async function askName({ app, ui, t }: CommandContext, purpose: NamingPurpose): Promise<void> {
   const stored = (await app.actions.listStored()) ?? [];
-  ui.setState({ partDialog: { kind: 'naming', purpose, suggestion: suggestedName(stored, t) } });
+  const suggestion = suggestedName(stored, openDocumentKind(app.store.getState()), t);
+  ui.setState({ partDialog: { kind: 'naming', purpose, suggestion } });
 }
 
 /**

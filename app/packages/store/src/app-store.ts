@@ -1,21 +1,26 @@
-// The state of the application and the flows between the UI and the kernel. The kernel holds the part; the store
-// holds what the kernel last reported (the part, the views, the names, the open sketch) and what the user does with
-// the part: the selection, the hover, the mode with its draft, the part as a document with its name, stored in the
-// browser's library of parts. No component talks to the kernel or the library; every request goes through an action
-// here.
+// The state of the application and the flows between the UI and the kernel. The kernel holds the document, a part or
+// an assembly; the store holds what the kernel last reported (the part, the views, the names, the open sketch, the
+// assembly with the meshes of its definitions) and what the user does with it: the selection, the hover, the mode with
+// its draft, the document with its name, stored in the browser's library of parts. No component talks to the kernel
+// or the library; every request goes through an action here.
 import {
   type AutosaveStorage,
   type BusyState,
   changedPart,
   type ClientEvent,
+  documentKind,
   KernelClient,
+  replacedDocument,
   type RequestLogEntry,
   type RequestOptions,
   type RequestOutcome,
   type Transport,
 } from '@purrametric/kernel-client';
 import {
+  type AssemblyRequest,
   type BasePlaneView,
+  type BomRowView,
+  type BomStructureView,
   type CapturedName,
   type CapturedObject,
   type DebugInspection,
@@ -53,6 +58,8 @@ import {
   viewChanges,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import { assemblyChange, type AssemblyDocument, type AssemblyPage, composeAssembly } from './assembly';
 
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import {
@@ -171,8 +178,13 @@ export interface AppState {
    * session began with an empty part instead; none if it opened. For developers, e.g. in a bug report.
    */
   readonly unopened: string | null;
-  /** The part as the user's document: its name, and whether the library holds it. */
+  /** The user's document, a part or an assembly: its name, and whether the library holds it. */
   readonly document: PartDocument;
+  /**
+   * The assembly the session holds, none while it holds a part. While a part of it is edited in context, `part` and
+   * the views are that part's, in the frame of the occurrence it is edited from, the frame the assembly's poses are in.
+   */
+  readonly assembly: AssemblyDocument | null;
   readonly views: ModelViews;
   readonly names: NameTable;
   /** The selected objects. In the model: faces, edges, vertices, regions, features; in a sketch: its objects. */
@@ -332,10 +344,30 @@ export interface AppActions {
   start(): Promise<void>;
   /** Cancels the running request, if the transport can. */
   cancel(): void;
-  /** Replaces the part by an empty, unnamed one. */
+  /** Replaces the document by an empty, unnamed part. */
   newPart(): Promise<void>;
-  /** The part in the kernel's file format, or none if the kernel could not write it. */
-  savePart(): Promise<string | null>;
+  /** Replaces the document by an empty, unnamed assembly whose root definition the kernel labels `label`. */
+  newAssembly(label: string): Promise<void>;
+  /**
+   * The document in the kernel's file format, the part or the assembly the session holds, or none if the kernel could
+   * not write it.
+   */
+  saveDocument(): Promise<string | null>;
+  /**
+   * Sends a request of the assembly at the quality of the views, whatever quality it names, and applies its reply.
+   * Resolves whether the kernel answered it; a refusal is told the user.
+   */
+  assemblyRequest(request: Revived<AssemblyRequest>): Promise<boolean>;
+  /**
+   * The bill of materials of the assembly in the structure `structure`: its rows, or none if the kernel refused (the
+   * user is told why). Changes nothing.
+   */
+  bom(structure: BomStructureView): Promise<readonly Revived<BomRowView>[] | null>;
+  /**
+   * The definition `definition` of the assembly in the kernel's file format: a part file, or an assembly file with it
+   * as the root; none if the kernel refused (e.g. for a mirror image). Changes nothing.
+   */
+  exportDefinition(definition: number): Promise<string | null>;
   /**
    * Solids of the applied part as a STEP file for other systems, as `request` names them and the file: its text, or
    * none if the kernel refused (the user is told why, e.g. a surface it could not approximate). Changes nothing.
@@ -399,6 +431,17 @@ export interface AppActions {
    * None if the library cannot be read; the user is told.
    */
   listStored(): Promise<readonly StoredPart[] | null>;
+  /**
+   * The content the library holds under `name`, changing nothing: e.g. to insert it into an assembly, or to compare it
+   * with what a definition of the assembly was inserted from.
+   *
+   * # Preconditions
+   * `name` is a part name.
+   *
+   * # Errors
+   * None if no part has the name or the library cannot be read; the user is told.
+   */
+  loadStored(name: string): Promise<string | null>;
   /**
    * Removes the entry `name` from the library; the part, if it was stored under that name, is no longer stored.
    *
@@ -515,6 +558,15 @@ export interface AppActions {
   commitFeature(): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
+  /**
+   * Opens a page of the assembly, or puts another state of the open one in its place.
+   *
+   * # Preconditions
+   * The session holds an assembly that is not edited in context, and the mode is the model or a page of the assembly.
+   */
+  setAssemblyPage(page: AssemblyPage): void;
+  /** Closes the open page of the assembly, if one is open: the mode returns to the model. */
+  closeAssemblyPage(): void;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
   /** Applies a batch of operations to the open sketch, as one step of its history. */
@@ -711,6 +763,7 @@ const INITIAL_STATE: AppState = {
   evaluations: NO_EVALUATIONS,
   unopened: null,
   document: UNNAMED,
+  assembly: null,
   fonts: [],
 };
 
@@ -729,6 +782,39 @@ function assertPartName(name: string): void {
   if (partName(name) !== name) {
     throw new Error(`"${name}" is no part name: it is empty or has white space around it`);
   }
+}
+
+/**
+ * The mode as it is held by name: a draft by its parameters; a page of the assembly as the model, as the kernel holds
+ * nothing of it.
+ */
+function heldMode(mode: Mode): HeldMode {
+  switch (mode.kind) {
+    case 'editFeature':
+      return {
+        kind: 'editFeature',
+        spec: mode.draft.spec,
+        target: mode.draft.target,
+        awaiting: mode.draft.awaiting,
+        preview: mode.draft.previewable,
+        previewMode: mode.draft.previewMode,
+        expressions: mode.draft.expressions,
+      };
+    case 'assembly':
+      return { kind: 'model' };
+    case 'model':
+    case 'sketch':
+    case 'subd':
+      return mode;
+  }
+}
+
+/** `request` asking its meshes at `quality`, if it asks any; the kernel's default for none. */
+function withQuality(
+  request: Revived<AssemblyRequest>,
+  quality: Revived<MeshQualityView> | null,
+): Revived<AssemblyRequest> {
+  return 'quality' in request ? { ...request, quality } : request;
 }
 
 /**
@@ -810,9 +896,39 @@ export function createApp(dependencies: AppDependencies): App {
       subd: null,
       flat: null,
       part: null,
+      assembly: null,
       inspection: null,
       evaluations: NO_EVALUATIONS,
     });
+  };
+
+  /**
+   * Takes the assembly a reply carries, if any (see `assemblyChange`), onto the one held, or onto none where the
+   * request replaced the document. A part that replaces the document drops the assembly. Outside an edit in context
+   * no part is open: an assembly reply drops the part and its views. The mode returns to the model when an edit in
+   * context begins or ends, since the selection and the pages belong to what was shown.
+   */
+  const applyAssembly = (request: Revived<RequestBody> | null, body: Revived<ReplyBody>) => {
+    const replaced = request === null ? 'assembly' : replacedDocument(request);
+    const change = assemblyChange(body);
+    if (change === null) {
+      if (replaced === 'part') {
+        store.setState({ assembly: null });
+      }
+      return;
+    }
+    const held = replaced === null ? store.getState().assembly : null;
+    const assembly = composeAssembly(held, change);
+    const edited = (held?.view.editing ?? null) !== null;
+    store.setState({ assembly });
+    if (body.type === 'assembly' && store.getState().part !== null) {
+      store.setState({ part: null, views: EMPTY_VIEWS });
+    } else if (body.type === 'part') {
+      store.setState({ part: body.part });
+    }
+    if (edited !== (change.view.editing !== null)) {
+      toModel();
+    }
   };
 
   /** Takes the applied part of a reply to a request of the type `request`, if the request changed it. */
@@ -826,18 +942,7 @@ export function createApp(dependencies: AppDependencies): App {
   /** What the application holds by name now. */
   const heldNow = (): Held => {
     const { mode, selection, names } = store.getState();
-    const held: HeldMode =
-      mode.kind === 'editFeature'
-        ? {
-            kind: 'editFeature',
-            spec: mode.draft.spec,
-            target: mode.draft.target,
-            awaiting: mode.draft.awaiting,
-            preview: mode.draft.previewable,
-            previewMode: mode.draft.previewMode,
-            expressions: mode.draft.expressions,
-          }
-        : mode;
+    const held: HeldMode = heldMode(mode);
     return heldNames(held, selection, names, dependencies.specNames);
   };
 
@@ -871,6 +976,11 @@ export function createApp(dependencies: AppDependencies): App {
         shown = event.quality;
         applyViewsOf(event.body);
         applyPartBody(event.request, event.body);
+        if (event.request === 'assembly') {
+          applyAssembly(null, event.body);
+        } else {
+          store.setState({ assembly: null });
+        }
         // The kept part opened again is the part it was; an empty part instead of a kept one that did not open is not.
         if (event.unopened !== null) {
           replacements += 1;
@@ -1000,6 +1110,7 @@ export function createApp(dependencies: AppDependencies): App {
     const outcome = await client.request(body, options);
     if (outcome.kind === 'ok') {
       applyViewsOf(outcome.body);
+      applyAssembly(body, outcome.body);
       followInspection(body.type, outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
       notify('error', { kind: 'requestFailed', error: outcome.error });
@@ -1070,10 +1181,17 @@ export function createApp(dependencies: AppDependencies): App {
     });
   };
 
-  /** Replaces the part by `content`, which becomes `document`, and tells the user it opened. */
+  /**
+   * Replaces the document by `content`, a part or an assembly by its format, which becomes `document`, and tells the
+   * user it opened.
+   */
   const openContent = async (content: string, document: PartDocument) => {
     const quality = viewQuality();
-    if (await sendPartChange({ type: 'openPart', content, quality }, { label: documentLabel(document) })) {
+    const body: Revived<RequestBody> =
+      documentKind(content) === 'assembly'
+        ? { type: 'assembly', request: { type: 'openAssembly', content, quality } }
+        : { type: 'openPart', content, quality };
+    if (await sendPartChange(body, { label: documentLabel(document) })) {
       shown = quality;
       replacements += 1;
       store.setState({ document });
@@ -1438,9 +1556,39 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    async savePart() {
-      const outcome = await send({ type: 'savePart' });
-      return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
+    async newAssembly(label) {
+      const quality = viewQuality();
+      const body: Revived<RequestBody> = { type: 'assembly', request: { type: 'newAssembly', label, quality } };
+      if (await sendPartChange(body, { label: documentLabel(UNNAMED) })) {
+        shown = quality;
+        replacements += 1;
+        store.setState({ document: UNNAMED });
+        toModel();
+      }
+    },
+
+    async saveDocument() {
+      if (store.getState().assembly === null) {
+        const outcome = await send({ type: 'savePart' });
+        return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
+      }
+      const outcome = await send({ type: 'assembly', request: { type: 'saveAssembly' } });
+      return outcome.kind === 'ok' && outcome.body.type === 'assemblyFile' ? outcome.body.content : null;
+    },
+
+    async assemblyRequest(request) {
+      const outcome = await send({ type: 'assembly', request: withQuality(request, shown) });
+      return outcome.kind === 'ok';
+    },
+
+    async bom(structure) {
+      const outcome = await send({ type: 'assembly', request: { type: 'bom', structure } });
+      return outcome.kind === 'ok' && outcome.body.type === 'bom' ? outcome.body.rows : null;
+    },
+
+    async exportDefinition(definition) {
+      const outcome = await send({ type: 'assembly', request: { type: 'exportDefinition', definition } });
+      return outcome.kind === 'ok' && outcome.body.type === 'definitionFile' ? outcome.body.content : null;
     },
 
     async exportStep(request) {
@@ -1478,12 +1626,10 @@ export function createApp(dependencies: AppDependencies): App {
     openStored(name) {
       assertPartName(name);
       return inTurn(async () => {
-        const content = await dependencies.library.load(name);
-        if (content === null) {
-          notify('error', { kind: 'libraryFailed', operation: 'read' });
-          return;
+        const content = await actions.loadStored(name);
+        if (content !== null) {
+          await openContent(content, { name, stored: true });
         }
-        await openContent(content, { name, stored: true });
       });
     },
 
@@ -1493,7 +1639,7 @@ export function createApp(dependencies: AppDependencies): App {
         const { document } = store.getState();
         const own = document.stored && document.name === name;
         const replaced = replacements;
-        const content = await actions.savePart();
+        const content = await actions.saveDocument();
         if (content === null) {
           return 'failed';
         }
@@ -1550,6 +1696,15 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'libraryFailed', operation: 'read' });
       }
       return entries;
+    },
+
+    async loadStored(name) {
+      assertPartName(name);
+      const content = await dependencies.library.load(name);
+      if (content === null) {
+        notify('error', { kind: 'libraryFailed', operation: 'read' });
+      }
+      return content;
     },
 
     removeStored(name) {
@@ -1756,6 +1911,20 @@ export function createApp(dependencies: AppDependencies): App {
         await openSketch(created.name);
       }
       return true;
+    },
+
+    setAssemblyPage(page) {
+      const { assembly, mode } = store.getState();
+      if (assembly === null || assembly.view.editing !== null || (mode.kind !== 'model' && mode.kind !== 'assembly')) {
+        throw new Error('a page of the assembly opens on an assembly that is the model, from the model or a page');
+      }
+      store.setState({ mode: { kind: 'assembly', page } });
+    },
+
+    closeAssemblyPage() {
+      if (store.getState().mode.kind === 'assembly') {
+        store.setState({ mode: MODEL_MODE });
+      }
     },
 
     async cancelFeature() {

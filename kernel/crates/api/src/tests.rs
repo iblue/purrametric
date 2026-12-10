@@ -163,10 +163,11 @@ fn decode(envelope: &[u8]) -> (Reply, serde_json::Value) {
 
 fn part(body: ReplyBody) -> (PartView, Vec<ModelView>) {
     match body {
-        ReplyBody::Part { part, views } => (part, views),
+        ReplyBody::Part { part, views, .. } => (part, views),
         ReplyBody::SketchClosed {
             part: Some(part),
             views,
+            ..
         } => (part, views),
         other => panic!("not a part: {other:?}"),
     }

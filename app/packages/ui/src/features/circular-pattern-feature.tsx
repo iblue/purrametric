@@ -1,7 +1,7 @@
 // The circular pattern: copies of features or bodies turned about an axis, in one arm or two arms that turn opposite
 // ways; a copy of a body is a body of its own, a copy of features the features regenerated again there. The axis is an axis of the world or a picked object that gives a line; the kernel decides
 // which objects do.
-import type { CircularDirection, FeatureParameter, OfTwo, Revived } from '@purrametric/protocol';
+import type { CircularDirection, CircularSecond, FeatureParameter, OfTwo, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -97,17 +97,27 @@ export function newCircularPattern(state: AppState): CircularSpec {
 }
 
 /** Properties of the rows of one arm. */
-interface ArmRowsProps {
+export interface ArmRowsProps {
   readonly arm: Arm;
   /** Which arm: the first, or the second of its own. */
   readonly which: OfTwo;
+  /**
+   * Whether the rows enter the numbers of the feature of the open page, so that an expression typed goes with its
+   * draft; not on the page of a pattern of components, which is no feature.
+   */
+  readonly ofFeature: boolean;
+  /** The code of the error the pattern failed with, which marks the field it is about; none if it did not fail. */
   readonly failure: string | null;
   readonly change: (arm: Arm) => void;
 }
 
-/** The rows of one arm: its spacing, the angle that goes with it, and the number of instances. */
-function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
+/**
+ * The rows of one arm: its spacing, the angle that goes with it, the number of instances, and with instance spacing
+ * the increment of the angle.
+ */
+export function ArmRows({ arm, which, ofFeature, failure, change }: ArmRowsProps) {
   const { spacing } = arm;
+  const numberOf = (type: 'spacing' | 'count' | 'increment') => (ofFeature ? { type, direction: which } : undefined);
   return (
     <>
       <ChoiceField
@@ -118,7 +128,7 @@ function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
       />
       <MeasureField
         label={spacing.type === 'equal' ? 'pattern.totalAngle' : 'pattern.angle'}
-        number={{ type: 'spacing', direction: which }}
+        number={numberOf('spacing')}
         unit="angle"
         value={spacing.type === 'equal' ? spacing.total : spacing.angle}
         change={(angle) =>
@@ -131,7 +141,7 @@ function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
       />
       <WholeNumberField
         label="pattern.count"
-        number={{ type: 'count', direction: which }}
+        number={numberOf('count')}
         value={arm.count}
         min={MIN_INSTANCES}
         change={(count) => change({ ...arm, count })}
@@ -140,7 +150,7 @@ function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
       {spacing.type === 'instance' && (
         <MeasureField
           label="pattern.angleIncrement"
-          number={{ type: 'increment', direction: which }}
+          number={numberOf('increment')}
           unit="angle"
           range="any"
           value={arm.increment}
@@ -151,8 +161,51 @@ function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
   );
 }
 
+/** Properties of the rows of the second arm. */
+export interface SecondArmRowsProps {
+  readonly second: Revived<CircularSecond> | null;
+  /** The first arm, which a second arm of its own starts as. */
+  readonly first: Arm;
+  /** Whether the rows enter the numbers of the feature of the open page (see `ArmRowsProps.ofFeature`). */
+  readonly ofFeature: boolean;
+  /** The code of the error the pattern failed with (see `ArmRowsProps.failure`). */
+  readonly failure: string | null;
+  readonly change: (second: Revived<CircularSecond> | null) => void;
+}
+
+/**
+ * The rows of the second arm: whether there is one, whether it turns the other way as the first does (symmetric), and
+ * else the rows of its own.
+ */
+export function SecondArmRows({ second, first, ofFeature, failure, change }: SecondArmRowsProps) {
+  return (
+    <>
+      <CheckField
+        label="pattern.useSecond"
+        checked={second !== null}
+        change={(on) => change(on ? { type: 'symmetric' } : null)}
+      />
+      {second !== null && (
+        <CheckField
+          label="pattern.symmetric"
+          checked={second.type === 'symmetric'}
+          change={(symmetric) => change(symmetric ? { type: 'symmetric' } : { type: 'own', direction: first })}
+        />
+      )}
+      {second?.type === 'own' && (
+        <ArmRows
+          arm={second.direction}
+          which="second"
+          ofFeature={ofFeature}
+          failure={failure}
+          change={(direction) => change({ type: 'own', direction })}
+        />
+      )}
+    </>
+  );
+}
+
 function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circularPattern'>) {
-  const { second } = spec;
   return (
     <>
       <Section title="pattern.first" icon="circularPattern">
@@ -165,31 +218,22 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           flip={spec.flip}
           setFlip={(flip) => change({ ...spec, flip })}
         />
-        <ArmRows arm={spec.first} which="first" failure={failure} change={(first) => change({ ...spec, first })} />
+        <ArmRows
+          arm={spec.first}
+          which="first"
+          ofFeature
+          failure={failure}
+          change={(first) => change({ ...spec, first })}
+        />
       </Section>
       <Section title="pattern.second" icon="circularPattern">
-        <CheckField
-          label="pattern.useSecond"
-          checked={second !== null}
-          change={(on) => change({ ...spec, second: on ? { type: 'symmetric' } : null })}
+        <SecondArmRows
+          second={spec.second}
+          first={spec.first}
+          ofFeature
+          failure={failure}
+          change={(second) => change({ ...spec, second })}
         />
-        {second !== null && (
-          <CheckField
-            label="pattern.symmetric"
-            checked={second.type === 'symmetric'}
-            change={(symmetric) =>
-              change({ ...spec, second: symmetric ? { type: 'symmetric' } : { type: 'own', direction: spec.first } })
-            }
-          />
-        )}
-        {second?.type === 'own' && (
-          <ArmRows
-            arm={second.direction}
-            which="second"
-            failure={failure}
-            change={(direction) => change({ ...spec, second: { type: 'own', direction } })}
-          />
-        )}
       </Section>
       <Section title="pattern.seedSection" icon="solidBody">
         <SeedRows
@@ -211,7 +255,7 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
         />
       </Section>
       <Section title="pattern.skipSection" icon="circularPattern">
-        <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
+        <SkipList skip={spec.skip} hint="pattern.skipHint" change={(skip) => change({ ...spec, skip })} />
       </Section>
     </>
   );

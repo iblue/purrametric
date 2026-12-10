@@ -55,6 +55,7 @@ function answer(request: Request): ScriptedAnswer {
         appearance: { part: null, features: [], faces: [] },
       },
       views: [],
+      around: null,
     },
   };
 }
@@ -191,14 +192,23 @@ describe('nameOfFile', () => {
 
 describe('suggestedName', () => {
   it('takes the first number no stored part has', () => {
-    expect(suggestedName([], t)).toBe('Part 1');
+    expect(suggestedName([], 'part', t)).toBe('Part 1');
     const stored = [
       { name: 'Part 1', saved: 0 },
       { name: 'Part 3', saved: 0 },
       { name: 'Part 2', saved: 0 },
     ];
-    expect(suggestedName(stored, t)).toBe('Part 4');
-    expect(suggestedName([{ name: 'Part 2', saved: 0 }], t)).toBe('Part 1');
+    expect(suggestedName(stored, 'part', t)).toBe('Part 4');
+    expect(suggestedName([{ name: 'Part 2', saved: 0 }], 'part', t)).toBe('Part 1');
+  });
+
+  it('offers an assembly the default name of an assembly, past the names of stored documents of either kind', () => {
+    expect(suggestedName([], 'assembly', t)).toBe('Assembly 1');
+    const stored = [
+      { name: 'Assembly 1', saved: 0 },
+      { name: 'Part 2', saved: 0 },
+    ];
+    expect(suggestedName(stored, 'assembly', t)).toBe('Assembly 2');
   });
 });
 

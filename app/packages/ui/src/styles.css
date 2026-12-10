@@ -770,6 +770,27 @@ button {
 .dim-editor input.pending {
   border-style: dashed;
 }
+/*
+ * The place of an error in the text of a field: a copy of the text over the input, in its font and padding, invisible
+ * but for the wavy underline of the error's characters.
+ */
+.pm-error-place {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre;
+  color: transparent;
+  background: transparent;
+  border-color: transparent;
+  pointer-events: none;
+}
+.pm-error-place > span {
+  display: inline-block;
+}
+.pm-error-chars {
+  text-decoration: underline wavy var(--err);
+  text-decoration-skip-ink: none;
+}
 /* The mark of a number that follows an expression of variables, inside its field before the unit. */
 .pm-driven {
   position: absolute;
@@ -957,6 +978,17 @@ button {
 }
 .pm-list li:last-child {
   border-bottom: 0;
+}
+.tree-tag {
+  color: var(--text-2);
+  margin-right: 4px;
+}
+.pm-list li.pm-choice {
+  cursor: pointer;
+}
+.pm-list li.pm-choice:hover,
+.pm-list li.pm-choice.active {
+  background: var(--accent-soft);
 }
 .pm-x {
   border: 0;
@@ -1203,6 +1235,67 @@ button {
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
   z-index: 15;
+}
+/* The banner of a part edited in the context of its assembly, with the commands that end the edit. */
+.in-context {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  z-index: 14;
+  font-size: 13px;
+}
+.banner-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.banner-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.banner-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.banner-btn svg {
+  width: 16px;
+  height: 16px;
+}
+/* The bill of materials: its rows as a table, the numbers to the right. */
+.bom-dialog {
+  width: min(640px, 100%);
+}
+.bom-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.bom-table th,
+.bom-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+}
+.bom-table .bom-number {
+  text-align: right;
+}
+.dialog-note {
+  color: var(--text-2);
+  font-size: 13px;
 }
 .connection.error {
   background: #fdecee;

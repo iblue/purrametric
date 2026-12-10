@@ -49,7 +49,7 @@ pub enum AssemblyRequest {
         quality: Option<MeshQualityView>,
     },
     /// Add an empty part as a new definition and a fixed component of it with its origin at a point, and edit it in
-    /// context. The reply is [`crate::part::ReplyBody::InContext`].
+    /// context. The reply is [`crate::part::ReplyBody::Part`] with the assembly around it.
     NewComponent {
         /// The name the user gives the part.
         label: String,
@@ -175,7 +175,7 @@ pub enum AssemblyRequest {
         structure: BomStructureView,
     },
     /// Edit the part at the end of an occurrence in context: the requests of a part act on its definition, and
-    /// every change is a step of the assembly's history. The reply is [`crate::part::ReplyBody::InContext`].
+    /// every change is a step of the assembly's history. The reply is [`crate::part::ReplyBody::Part`] with the assembly around it.
     EditInContext {
         /// The occurrence.
         path: Vec<NameId>,
@@ -188,7 +188,8 @@ pub enum AssemblyRequest {
         quality: Option<MeshQualityView>,
     },
     /// While a part is edited in context: add a construction plane fixed where a planar face or a plane of another
-    /// occurrence lies, in the part's coordinates, and link it to its source. The reply is [`crate::part::ReplyBody::InContext`].
+    /// occurrence lies, in the part's coordinates, and link it to its source. The reply is
+    /// [`crate::part::ReplyBody::Part`] with the assembly around it.
     AddInContextPlane {
         /// The face or plane.
         source: OccurrenceReferenceView,
@@ -532,7 +533,8 @@ pub struct OccurrenceView {
     pub path: Vec<NameId>,
     /// What it places.
     pub definition: u32,
-    /// Its pose in the root, or in the exploded view shown.
+    /// Its pose in the root, or in the exploded view shown; while a part is edited in context, in the frame of the
+    /// occurrence it is edited from (that occurrence's pose inverted, after this one).
     pub pose: PoseView,
     /// Where it comes from.
     pub origin: OriginView,
@@ -610,7 +612,8 @@ pub struct ExplodedViewView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct InContextView {
-    /// The occurrence it is edited from; its pose is the frame of the part.
+    /// The occurrence it is edited from; its pose is the frame of the part, the frame every pose of the view is in.
+    /// The part's own view shows this occurrence.
     pub path: Vec<NameId>,
     /// The part's definition.
     pub definition: u32,
@@ -643,6 +646,19 @@ pub struct AssemblyView {
     pub can_undo: bool,
     /// Whether the session's history has a step to go forward to.
     pub can_redo: bool,
+}
+
+/// The assembly around a part edited in context, as it changed with the part: the occurrences in the frame of the
+/// occurrence the part is edited from, and the meshes of the definitions whose build changed, among them the edited
+/// part's, so that every other occurrence of it and every mirror image of it shows it as it is now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InContextAround {
+    /// The assembly.
+    pub assembly: AssemblyView,
+    /// The changes of the meshes of definitions.
+    pub meshes: Vec<DefinitionMeshes>,
 }
 
 /// The meshes of a definition: a change of the model view of its bodies in its own coordinates, against what the

@@ -16,6 +16,7 @@ import type { DirectionView } from "./DirectionView";
 import type { EvaluationView } from "./EvaluationView";
 import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
+import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
@@ -104,7 +105,11 @@ part: PartView,
 /**
  * The changes of the views.
  */
-views: Array<ModelView>, } | { "type": "previewed", 
+views: Array<ModelView>, 
+/**
+ * While the part is edited in context and the request changed it or began the edit: the assembly around it.
+ */
+around: InContextAround | null, } | { "type": "previewed", 
 /**
  * The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
  * planes, or the faces whose boundary changed if it adds no surface. A face that is only trimmed is absent if
@@ -212,7 +217,11 @@ part: PartView | null,
 /**
  * The changes of the views.
  */
-views: Array<ModelView>, } | { "type": "views", 
+views: Array<ModelView>, 
+/**
+ * While the part is edited in context and it changed: the assembly around it.
+ */
+around: InContextAround | null, } | { "type": "views", 
 /**
  * The changes of the views.
  */
@@ -297,7 +306,11 @@ part: PartView | null,
 /**
  * The changes of the views.
  */
-views: Array<ModelView>, } | { "type": "assembly", 
+views: Array<ModelView>, 
+/**
+ * While the part is edited in context and it changed: the assembly around it.
+ */
+around: InContextAround | null, } | { "type": "assembly", 
 /**
  * The assembly.
  */
@@ -305,23 +318,7 @@ assembly: AssemblyView,
 /**
  * The changes of the meshes of definitions whose geometry or quality changed.
  */
-meshes: Array<DefinitionMeshes>, } | { "type": "inContext", 
-/**
- * The assembly.
- */
-assembly: AssemblyView, 
-/**
- * The changes of the meshes of definitions.
- */
-meshes: Array<DefinitionMeshes>, 
-/**
- * The part edited, as the feature tree shows it.
- */
-part: PartView, 
-/**
- * The changes of the part's views.
- */
-views: Array<ModelView>, } | { "type": "assemblyFile", 
+meshes: Array<DefinitionMeshes>, } | { "type": "assemblyFile", 
 /**
  * The content of the file.
  */

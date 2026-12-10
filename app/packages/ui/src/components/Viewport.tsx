@@ -44,6 +44,10 @@ import { bugReportController } from '../modes/model-controller';
 import { shownBasePlanes } from './base-planes';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
+import { placementMenu } from '../assembly/commands';
+import { InContextBanner } from '../assembly/InContextBanner';
+import { pageComponents } from '../assembly/pages';
+import { shownAssembly } from '../assembly/shown';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
@@ -263,7 +267,8 @@ function useViewerState(viewer: Viewer | null) {
     hoverReference,
     mode,
   ]);
-  const hasBody = views.Main.bodies.length > 0;
+  const assembly = useAppState((state) => state.assembly);
+  const hasBody = views.Main.bodies.length > 0 || (assembly?.view.occurrences.length ?? 0) > 0;
   const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
   // The base planes and the construction planes leave the view while a planar sketch is edited, as a plane in the plane
   // of the sketch would lie over it; a 3D sketch has no plane of its own and puts points and lines on them.
@@ -304,6 +309,28 @@ function useViewerState(viewer: Viewer | null) {
       viewer.lookAt(frame);
     }
   }, [viewer, sketchFeature, app, ui]);
+}
+
+/**
+ * Keeps the assembly the 3D view draws in step with the state: its occurrences with the emphasis of their components
+ * (selected, held by the open page, hovered) and a component on its way into the assembly.
+ */
+function useAssemblyDrawing(viewer: Viewer | null) {
+  const assembly = useAppState((state) => state.assembly);
+  const selection = useAppState((state) => state.selection);
+  const hover = useAppState((state) => state.hover);
+  const mode = useAppState((state) => state.mode);
+  const placing = useUi((state) => state.placing);
+  const shown = useMemo(() => {
+    if (assembly === null) {
+      return null;
+    }
+    const selected = mode.kind === 'assembly' ? pageComponents(mode.page) : selection;
+    return shownAssembly(assembly, { selected, hover }, mode.kind === 'assembly' ? placing : null);
+  }, [assembly, selection, hover, mode, placing]);
+  useEffect(() => {
+    viewer?.setAssembly(shown);
+  }, [viewer, shown]);
 }
 
 /**
@@ -627,12 +654,6 @@ function ShownAnalyses() {
 const SECONDARY_BUTTON = 2;
 
 /**
- * Opens the context menu of the view on a release of the right button that did not move: the viewer's navigation
- * pans with a right drag and suppresses the browser's context menu on the overlay. Opened in the model on a base plane
- * or a planar face, the menu offers a sketch on it first; a face it is opened on becomes the selection, as a feature
- * does in the tree.
- */
-/**
  * What a context menu opened at `at` acts on: in the model and on a page the object the 3D view picks there (of the
  * kinds the mode lets it pick), in a sketch the curve of the sketch under the pointer; none on nothing.
  */
@@ -645,9 +666,16 @@ function menuTarget(state: AppState, viewer: Viewer | null, at: ScreenPoint): Pi
       : null;
   }
   const hit = viewer?.pick(at) ?? null;
-  return hit === null || hit.kind === 'debug' || hit.kind === 'origin' ? null : hit;
+  return hit === null || hit.kind === 'debug' || hit.kind === 'origin' || hit.kind === 'placement' ? null : hit;
 }
 
+/**
+ * Opens the context menu of the view on a release of the right button that did not move: the viewer's navigation
+ * pans with a right drag and suppresses the browser's context menu on the overlay. Opened in the model on a base plane
+ * or a planar face, the menu offers a sketch on it first; a face it is opened on becomes the selection, as a feature
+ * does in the tree. On a component of an assembly it offers the menu of a component, on a face of another component
+ * while a part is edited in context what can be made on it (see `placementMenu`).
+ */
 function useContextMenu(viewer: Viewer | null) {
   const { app, ui } = useUiContext();
   const pressed = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -668,7 +696,16 @@ function useContextMenu(viewer: Viewer | null) {
         return;
       }
       const state = app.store.getState();
-      const on = menuTarget(state, viewer, pointerInput(event).screen);
+      const at = { x: event.clientX, y: event.clientY };
+      const screen = pointerInput(event).screen;
+      const hit = state.mode.kind === 'model' ? (viewer?.pick(screen) ?? null) : null;
+      const placed = hit?.kind === 'placement' ? placementMenu(app, hit.placement, hit.face) : null;
+      if (placed !== null) {
+        const commands = [...placed.commands, SEPARATOR, ...VIEW_MENU];
+        ui.setState({ menu: { at, commands, target: null, occurrence: placed.occurrence } });
+        return;
+      }
+      const on = menuTarget(state, viewer, screen);
       const offered = on === null || state.mode.kind !== 'model' ? [] : placementCommands(state, on);
       const curve = on?.kind === 'edge' || on?.kind === 'sketchCurve';
       const target = offered.length > 0 || curve ? on : null;
@@ -676,13 +713,12 @@ function useContextMenu(viewer: Viewer | null) {
       if (state.mode.kind === 'model' && target !== null && 'name' in target) {
         app.actions.select([target.name]);
       }
-      const at = { x: event.clientX, y: event.clientY };
       const acting = [
         ...(target?.kind === 'basePlane' || target?.kind === 'plane' ? PLANE_MENU : []),
         ...(curve ? CURVE_MENU : []),
       ];
       const commands = target ? [...offered, SEPARATOR, ...acting, SEPARATOR, ...VIEW_MENU] : VIEW_MENU;
-      ui.setState({ menu: { at, commands, target } });
+      ui.setState({ menu: { at, commands, target, occurrence: null } });
     },
   };
 }
@@ -703,6 +739,7 @@ export function Viewport() {
   const selector = useViewSelector(viewer, overlay, controller, pointer);
   const controllers = useMemo(() => ({ mode: controller, selector }), [controller, selector]);
   useViewerState(viewer);
+  useAssemblyDrawing(viewer);
   useEvaluateDisplay(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controllers);
@@ -752,6 +789,7 @@ export function Viewport() {
       <SketchComb />
       <Corner />
       <ConnectionBanner />
+      <InContextBanner />
       <Toasts />
       <BusyBadge />
       <DebugHoverCard />

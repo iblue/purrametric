@@ -287,3 +287,18 @@ export function cube(min: Vec3, max: Vec3): { readonly body: Revived<BodyView>; 
     faces,
   };
 }
+
+/**
+ * A cube from the origin to (10, 10, 10) (see `cube`) and a sheet of one face lying on its bottom. Names of the sheet:
+ * body 5, face 50, edges 51…54, vertices 55…58.
+ */
+export function sheetOnCube(): { readonly bodies: Revived<BodyView>[]; readonly faces: Revived<FaceMesh>[] } {
+  const { body: solid, faces } = cube([0, 0, 0], [10, 10, 10]);
+  const sheet = quadFace({ face: 50, body: 5, edges: [51, 52, 53, 54], vertices: [55, 56, 57, 58] }, [
+    [2, 2, 0],
+    [8, 2, 0],
+    [8, 8, 0],
+    [2, 8, 0],
+  ]);
+  return { bodies: [solid, body(5, [50], false)], faces: [...faces, sheet] };
+}
