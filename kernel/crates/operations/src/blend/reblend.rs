@@ -1635,9 +1635,75 @@ struct SharpEdge {
     on: [PCurve; 2],
 }
 
-/// The sharp edge under the blend `round` between its sharp vertices `ends`, none for a ring: the branch of the
-/// intersection of the surfaces of its supports between those vertices nearest the blend, closed for a ring.
-fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpEdge> {
+/// The sharp edges under one band, in a row.
+///
+/// Invariant: not empty. For a band with ends the edges follow each other from its first sharp vertex to its second,
+/// each with the direction in which it runs that way, and each ends in the vertex the next starts in; for a ring one
+/// ring edge. Established by [`sharp_run`].
+#[derive(Clone, Debug)]
+struct SharpRun {
+    edges: Vec<(SharpEdge, Direction)>,
+}
+
+impl SharpRun {
+    /// The edges of the run, in its order.
+    fn edge_ids(&self) -> Vec<EdgeId> {
+        self.edges.iter().map(|(e, _)| e.edge).collect()
+    }
+
+    /// The vertices the run starts and ends in; none for a ring.
+    fn ends(&self, world: &World) -> Option<[VertexId; 2]> {
+        let at = |(edge, direction): &(SharpEdge, Direction), first: bool| {
+            let e = world.edge(edge.edge);
+            let (from, to) = direction.ordered(e.start()?, e.end()?);
+            Some(if first { from.id() } else { to.id() })
+        };
+        Some([at(self.edges.first()?, true)?, at(self.edges.last()?, false)?])
+    }
+
+    /// The edge of the run nearest `point`, with its direction along the run.
+    ///
+    /// # Cost
+    /// Per edge a projection.
+    fn nearest(&self, world: &World, point: Vec3) -> &(SharpEdge, Direction) {
+        let distance = |(edge, _): &(SharpEdge, Direction)| {
+            let e = world.edge(edge.edge);
+            e.curve().project(point, e.t0(), e.t1()).1
+        };
+        self.edges
+            .iter()
+            .min_by(|p, q| {
+                compare_exact(
+                    distance(p),
+                    distance(q),
+                    "the distances of a point from the edges of a run: the nearest of a list is any exact order",
+                )
+            })
+            .expect("a run has an edge")
+    }
+}
+
+/// The sharp edges under the blend `round` between its sharp vertices `ends`, none for a ring: the path of branches of
+/// the intersection of the surfaces of its supports from the first of those vertices to the second that runs the way
+/// the band does, one closed branch for a ring. The intersection comes in branches that end where a curve on one of the
+/// surfaces cannot go on (a pole or the seam of a support), so the sharp edge of one band may be several, each branch
+/// an edge and each point between two of them a vertex, as the solid had them before the blend.
+///
+/// A path runs the way the band does where it leaves each of the two sharp vertices in the direction in which the
+/// contact curve of the band leaves that end of the band ([`band_direction`]): a ball that rolls along the sharp edge
+/// draws its contact curves beside it, in its direction. Two paths join the two vertices wherever the supports meet in
+/// a closed curve (the two arcs of the circle of a plane and a sphere), and they leave each vertex in opposite
+/// directions. Of the paths that run the way of the band (several where the supports meet in more than one curve
+/// through both vertices), and of the closed branches for a ring, the one nearest the middle of a contact curve of
+/// the face in the middle of the band.
+///
+/// None where the supports do not meet in such a path, the band has no direction at an end, or a region of the
+/// intersection beside the path is not decided.
+///
+/// # Cost
+/// One intersection of the two surfaces within the reach of the blend; the paths between the two vertices through
+/// its branches, per path two derivatives and per branch one projection of a point onto it.
+fn sharp_run(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpRun> {
     let [a, b] = round.supports.map(|s| world.face(s));
     let reach = SHARP_EDGE_REACH * round.size;
     let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
@@ -1654,56 +1720,199 @@ fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> 
         ..Hints::default()
     };
     let x = a.surface().intersect(b.surface(), &search, &hints, tol).ok()?;
-    let middle = world.face(round.face).edges().next()?.middle();
-    let is_between = |branch: &pm_geometric_algorithms::IntersectionBranch| match (branch.ends, ends) {
-        (BranchEnds::Closed, None) => true,
-        (BranchEnds::Open(s, e), Some(_)) => {
-            let hint = |i: usize| x.points[i].hint;
-            matches!((hint(s), hint(e)), (Some(0), Some(1)) | (Some(1), Some(0)))
+    let (within, _) = round.faces[round.faces.len() / 2];
+    let contact = world
+        .face(within)
+        .lanes()
+        .find(|l| l.blend_side().is_some())?
+        .edge()
+        .middle();
+    // The points of the intersection as places: two branches that end in one place (at a pole each with its own
+    // parameters) meet there. Two points are one place within the sum of their tolerances.
+    let place: Vec<usize> = (0..x.points.len())
+        .map(|i| {
+            (0..i)
+                .find(|&j| x.points[j].position.coincides(x.points[i].position, tol + tol))
+                .unwrap_or(i)
+        })
+        .collect();
+    let hinted = |hint: usize| {
+        (0..x.points.len())
+            .find(|&i| x.points[i].hint == Some(hint))
+            .map(|i| place[i])
+    };
+    // The candidates: each a row of branches with the direction in which the path runs over each.
+    let candidates: Vec<Vec<(usize, Direction)>> = match ends {
+        None => (0..x.branches.len())
+            .filter(|&k| x.branches[k].ends == BranchEnds::Closed)
+            .map(|k| vec![(k, Direction::Along)])
+            .collect(),
+        Some(_) => {
+            let (from, to) = (hinted(0)?, hinted(1)?);
+            let mut found = Vec::new();
+            paths_between(&x.branches, &place, from, to, &mut Vec::new(), &mut found);
+            found
         }
-        _ => false,
     };
-    let distance = |branch: &pm_geometric_algorithms::IntersectionBranch| {
-        branch.curve.eval((branch.t0 + branch.t1) / 2.0).dist(middle)
+    let distance = |path: &[(usize, Direction)]| {
+        smallest_exact(
+            path.iter().map(|&(k, _)| {
+                let branch = &x.branches[k];
+                branch.curve.project(contact, branch.t0, branch.t1).1
+            }),
+            f64::INFINITY,
+            "the distances of a point from the branches of a path: the least of a list in any exact order",
+        )
     };
-    let (k, branch) = x
-        .branches
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| is_between(b))
-        .min_by(|(_, p), (_, q)| {
-            compare_exact(
-                distance(p),
-                distance(q),
-                "the distances of the branches to the round: the nearest of a list is any exact order",
-            )
-        })?;
-    // Both supports are searched beyond their faces: a region left undecided beside one of them, at which the sharp
-    // edge does not end, concerns neither.
-    settle_uncertain(&x, [Some(a), Some(b)], tol, |i| i == k).ok()?;
-    let vertices = match (branch.ends, ends) {
-        (BranchEnds::Open(s, _), Some([v0, v1])) => {
-            if x.points[s].hint == Some(0) {
-                (Some(v0), Some(v1))
-            } else {
-                (Some(v1), Some(v0))
+    // The direction of a path at one of its ends, pointing from that end into the path.
+    let into_path = |path: &[(usize, Direction)], end: usize| -> Option<Vec3> {
+        let &(k, direction) = if end == 0 { path.first()? } else { path.last()? };
+        let branch = &x.branches[k];
+        match (end == 0) == (direction == Direction::Along) {
+            true => branch.curve.derivative(branch.t0).normalized(),
+            false => (-branch.curve.derivative(branch.t1)).normalized(),
+        }
+    };
+    let runs_with_the_band = |path: &[(usize, Direction)]| -> Option<bool> {
+        if ends.is_none() {
+            return Some(true);
+        }
+        for end in [0, 1] {
+            let (of_path, of_band) = (into_path(path, end)?, band_direction(world, round, end)?);
+            match of_path.side_within(of_band, round.size, tol) {
+                Comparison::Greater => {}
+                Comparison::Within | Comparison::Less => return Some(false),
             }
         }
-        _ => (None, None),
+        Some(true)
     };
-    let edge = world.add_edge(
-        branch.curve.clone(),
-        branch.t0,
-        branch.t1,
-        vertices.0,
-        vertices.1,
-        Some(branch.tolerance()),
-        None,
-    );
-    Some(SharpEdge {
-        edge,
-        on: [branch.pcurve_a.clone(), branch.pcurve_b.clone()],
+    let mut measured: Vec<(f64, usize)> = Vec::with_capacity(candidates.len());
+    for (i, path) in candidates.iter().enumerate() {
+        if runs_with_the_band(path)? {
+            measured.push((distance(path), i));
+        }
+    }
+    measured.sort_by(|p, q| {
+        compare_exact(
+            p.0,
+            q.0,
+            "the distances of the paths from the contact curve: the nearest first is any exact order",
+        )
+    });
+    let &(_, chosen) = measured.first()?;
+    let path = &candidates[chosen];
+    // Both supports are searched beyond their faces: a region left undecided beside one of them, at which the sharp
+    // edge does not end, concerns neither.
+    settle_uncertain(&x, [Some(a), Some(b)], tol, |i| path.iter().any(|&(k, _)| k == i)).ok()?;
+    // The vertex of each place the path passes: the sharp vertices at its ends, a new one between two branches.
+    let mut vertices: BTreeMap<usize, VertexId> = BTreeMap::new();
+    if let Some([v0, v1]) = ends {
+        vertices.insert(hinted(0)?, v0);
+        vertices.insert(hinted(1)?, v1);
+    }
+    let mut edges = Vec::with_capacity(path.len());
+    for &(k, direction) in path {
+        let branch = &x.branches[k];
+        let mut vertex_at = |world: &mut World, point: usize| {
+            *vertices
+                .entry(place[point])
+                .or_insert_with(|| world.add_vertex(x.points[point].position, Some(branch.tolerance()), None))
+        };
+        let (start, end) = match branch.ends {
+            BranchEnds::Closed => (None, None),
+            BranchEnds::Open(s, e) => (Some(vertex_at(world, s)), Some(vertex_at(world, e))),
+        };
+        let edge = world.add_edge(
+            branch.curve.clone(),
+            branch.t0,
+            branch.t1,
+            start,
+            end,
+            Some(branch.tolerance()),
+            None,
+        );
+        edges.push((
+            SharpEdge {
+                edge,
+                on: [branch.pcurve_a.clone(), branch.pcurve_b.clone()],
+            },
+            direction,
+        ));
+    }
+    Some(SharpRun { edges })
+}
+
+/// The direction in which the band `round` leaves its end `end` (0 its start, 1 its end) into itself: the tangent of
+/// its contact curve on its first support at the vertex of that end ([`Round::ends`]), pointing along the curve away
+/// from the vertex. None for a ring, which has no ends, where no contact curve of the band ends in that vertex, or
+/// where it has no tangent there.
+///
+/// # Cost
+/// O(lanes of the faces of the band), one derivative.
+fn band_direction(world: &World, round: &Round, end: usize) -> Option<Vec3> {
+    let at = round.ends?[end][0];
+    round.faces.iter().find_map(|&(face, _)| {
+        world
+            .face(face)
+            .lanes()
+            .filter(|l| l.blend_side().is_some())
+            .find_map(|l| {
+                let e = l.edge();
+                let (start, finish) = (e.start()?.id(), e.end()?.id());
+                if start == finish {
+                    None
+                } else if start == at {
+                    e.tangent(e.t0()).normalized()
+                } else if finish == at {
+                    (-e.tangent(e.t1())).normalized()
+                } else {
+                    None
+                }
+            })
     })
+}
+
+/// Collects into `found` every path through the open branches `branches` from the place `at` to the place `to` that
+/// passes no place twice, each as its branches in a row with the direction in which it runs over each; `place` gives
+/// the place of each point of the intersection, `path` the branches taken so far.
+///
+/// # Cost
+/// Per path O(branches²); the paths of the intersection of two surfaces between two points are few (two on a closed
+/// curve).
+fn paths_between(
+    branches: &[pm_geometric_algorithms::IntersectionBranch],
+    place: &[usize],
+    at: usize,
+    to: usize,
+    path: &mut Vec<(usize, Direction)>,
+    found: &mut Vec<Vec<(usize, Direction)>>,
+) {
+    if at == to && !path.is_empty() {
+        found.push(path.clone());
+        return;
+    }
+    // The places the path has left: where it started and where each of its branches began.
+    let left = |path: &[(usize, Direction)], candidate: usize| {
+        path.iter().any(|&(k, direction)| match branches[k].ends {
+            BranchEnds::Open(s, e) => place[direction.ordered(s, e).0] == candidate,
+            BranchEnds::Closed => false,
+        })
+    };
+    for (k, branch) in branches.iter().enumerate() {
+        let BranchEnds::Open(s, e) = branch.ends else { continue };
+        if path.iter().any(|&(taken, _)| taken == k) {
+            continue;
+        }
+        for direction in [Direction::Along, Direction::Against] {
+            let (from, next) = direction.ordered(place[s], place[e]);
+            if from != at || left(path, next) {
+                continue;
+            }
+            path.push((k, direction));
+            paths_between(branches, place, next, to, path, found);
+            path.pop();
+        }
+    }
 }
 
 /// Puts a vertex on the ring `sharp`, the sharp edge under the band `round` of a closed run with a course, at the place
@@ -1860,7 +2069,7 @@ fn plan_reroutes(
     world: &World,
     out: &BTreeSet<FaceId>,
     (rounds, band_of): (&BTreeMap<FaceId, Round>, &BTreeMap<FaceId, FaceId>),
-    sharp: &BTreeMap<FaceId, SharpEdge>,
+    sharp: &BTreeMap<FaceId, SharpRun>,
     work: &Work,
     face: FaceId,
 ) -> Option<Vec<Reroute>> {
@@ -1895,7 +2104,10 @@ fn plan_reroutes(
                     |x: &&pm_topology::LaneRef<'_>| x.partner().is_some_and(|p| band_of.contains_key(&p.face().id()));
                 let on_blend = *lanes.iter().find(|x| !work.is_cut(x.edge().id()) && on_a_band(x))?;
                 let round = *band_of.get(&on_blend.partner()?.face().id())?;
-                let (r, edge) = (rounds.get(&round)?, sharp.get(&round)?);
+                let (r, run) = (rounds.get(&round)?, sharp.get(&round)?);
+                // The sense of the loop along the run, read at the edge of the run nearest the lane.
+                let lane_middle = on_blend.edge().middle();
+                let (edge, along_run) = run.nearest(world, lane_middle);
                 let direction = sense(world, on_blend, edge.edge, r.size)?;
                 let e = world.edge(edge.edge);
                 if e.is_ring() {
@@ -1915,8 +2127,12 @@ fn plan_reroutes(
                     plans.push(rerouted(world, face, (first, lanes[n - 1]), &path));
                     continue;
                 }
-                let (from, _) = direction.ordered(e.start()?, e.end()?);
-                at = Some(from.id());
+                let [first_end, second_end] = run.ends(world)?;
+                let (from, _) = match direction == *along_run {
+                    true => (first_end, second_end),
+                    false => (second_end, first_end),
+                };
+                at = Some(from);
             }
             let start = at;
             let mut step = |path: &mut Vec<PlannedLane>, edge: EdgeId, pcurve: PCurve| -> Option<()> {
@@ -1942,8 +2158,24 @@ fn plan_reroutes(
                 if let Some(round) = round.filter(|&round| seen.insert(round)) {
                     let r = rounds.get(&round)?;
                     if let Some(side) = r.supports.iter().position(|&s| s == face) {
-                        let edge = sharp.get(&round)?;
-                        step(&mut path, edge.edge, edge.on[side].clone())?;
+                        // The run from the end the path has reached: in its order, or the other way round.
+                        let run = sharp.get(&round)?;
+                        let [(first, _), ..] = &run.edges[..] else { return None };
+                        let mut forwards = step(&mut path, first.edge, first.on[side].clone()).is_some();
+                        if run.edges.len() == 1 && !forwards {
+                            return None;
+                        }
+                        let rest: Vec<&(SharpEdge, Direction)> = match forwards {
+                            true => run.edges[1..].iter().collect(),
+                            false => run.edges.iter().rev().collect(),
+                        };
+                        forwards = true;
+                        for (edge, _) in rest {
+                            forwards &= step(&mut path, edge.edge, edge.on[side].clone()).is_some();
+                        }
+                        if !forwards {
+                            return None;
+                        }
                     }
                 }
                 if i == last {
@@ -2115,7 +2347,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
     let mut sharp = BTreeMap::new();
     for round in rounds.values() {
         let ends = sharp_ends.get(&round.face).copied();
-        sharp.insert(round.face, sharp_edge(world, round, ends).ok_or(round.face)?);
+        sharp.insert(round.face, sharp_run(world, round, ends).ok_or(round.face)?);
     }
     // The round at a support or a vertex, for a failure there: the first of `faces` it borders.
     let bordering = |world: &World, face: FaceId| -> FaceId {
@@ -2180,14 +2412,18 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             .flat_map(|run| run.courses.iter().flatten())
             .any(|c| c.is_closed());
         if closed {
-            mark_share_zero(world, round, sharp[&round.face].edge).ok_or(round.face)?;
+            // The band of a closed run is a ring: one ring edge under it.
+            let [(ring, _)] = &sharp[&round.face].edges[..] else {
+                return Err(round.face);
+            };
+            mark_share_zero(world, round, ring.edge).ok_or(round.face)?;
         }
     }
     let mut spines: Vec<Spine> = rounds
         .values()
         .map(|r| Spine {
             round: r.face,
-            edges: vec![sharp[&r.face].edge],
+            edges: sharp[&r.face].edge_ids(),
             section: match &r.run {
                 Some(_) => Arc::new(r.section.with_runs_held()),
                 None => r.section.clone(),
@@ -2201,6 +2437,12 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             },
         })
         .collect();
+    // The sharp edges of a band in the order the lanes of its left support take along them, as its run reads.
+    for spine in &mut spines {
+        if spine.edges.len() > 1 {
+            spine.edges = spine.in_run_order(world).ok_or(spine.round)?;
+        }
+    }
     // The faces of a band without a course keep their names by their parts of its sharp edge, measured while they and
     // the lanes of the supports along it are there.
     for spine in &mut spines {

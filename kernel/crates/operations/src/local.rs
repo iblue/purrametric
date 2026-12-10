@@ -1495,7 +1495,8 @@ pub(crate) mod tests {
 mod chain_tests {
     use pm_analysis::prelude::*;
     use pm_face_algorithms::prelude::*;
-    use pm_geometry::{BlendSection, Law, Surface};
+    use pm_geometry::{BlendSection, Frame, Law, Surface};
+    use pm_numerics::Vec3;
     use pm_oriented_geometry::prelude::*;
     use pm_topology::{VertexId, World};
 
@@ -1674,5 +1675,103 @@ mod chain_tests {
         let (sharp, _) = rounded(&mut general, 12.0);
         let (got, expected) = (volume(&world, one), volume(&general, sharp));
         assert!((got - expected).abs() < 1e-4, "{got} against {expected}");
+    }
+
+    /// The ball of radius `radius` about (−30, 0, 0) united with a column of radius 56 about the axis through (3, 0, 0)
+    /// along −`axis`, 60 long, which starts in the plane through the centre of the ball: the column is wider than the
+    /// ball and the ball pokes out of its side, so the edge where the start of the column meets the ball is the larger
+    /// part of a great circle, from one point of the rim of the column round to the other. The poles of the sphere lie
+    /// on the z axis through its centre: with the column along y the great circle passes both poles, with the column
+    /// along z it is the equator and crosses the seam. The body, the sphere, the start and that edge, one of its pieces.
+    fn ball_on_a_wide_column(world: &mut World, radius: f64, axis: Vec3) -> (BodyId, FaceId, FaceId, EdgeId) {
+        let body = crate::boolean_tests::ball(world, 1, Vec3::new(-30.0, 0.0, 0.0), radius);
+        let frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), -axis, Vec3::X).expect("not parallel");
+        let column = crate::boolean_tests::column_on(world, 2, frame, 56.0, 60.0);
+        world
+            .boolean(body, &[column], crate::boolean::BoolOp::Unite)
+            .expect("the column");
+        crate::boolean_tests::name_all(world);
+        let sphere = face_where(world, body, |f| matches!(f.surface(), Surface::Sphere(_)));
+        let start = face_where(world, body, |f| {
+            matches!(f.surface(), Surface::Plane(_)) && f.normal(f.inner_point()).dot(axis) > 0.5
+        });
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| e.faces().any(|f| f.id() == sphere) && e.faces().any(|f| f.id() == start))
+            .expect("the edge where the start meets the ball")
+            .id();
+        (body, sphere, start, edge)
+    }
+
+    /// The faces, edges and vertices of `body`.
+    fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+        let b = world.body(body);
+        (b.faces().count(), b.edges().count(), b.vertices().count())
+    }
+
+    #[test]
+    fn a_round_along_the_larger_part_of_a_circle_comes_back_as_the_sharp_edges_under_it() {
+        // The round of 4 where the start of the wide column meets the ball runs along the larger part of the great
+        // circle in which the plane of the start cuts the sphere, between the two points of the rim of the column;
+        // the smaller part of that circle, outside the column, joins the same two points. The intersection of the
+        // two supports comes in branches that end at the poles of the sphere or at its seam, so the part under the
+        // round is several branches and the part beside it one. Taken out, the round leaves the solid as it was
+        // before it: the same faces, edges and vertices and the same volume, not the ball cut off in the plane of
+        // the start.
+        for axis in [Vec3::Y, Vec3::Z] {
+            let mut world = World::new();
+            let (body, _, _, edge) = ball_on_a_wide_column(&mut world, 30.0, axis);
+            let (before, sharp_volume) = (counts(&world, body), volume(&world, body));
+            let round = blended(&mut world, body, &[edge], BlendSection::circular(Law::Constant(4.0)));
+            assert!(volume(&world, body) > sharp_volume, "the concave round adds material");
+            let unblended = unblend(&mut world, &round).expect("the round is taken out");
+            assert_eq!(unblended.spines.len(), 1, "{axis:?}: one band");
+            crate::boolean_tests::name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "{axis:?}: the full check");
+            assert_eq!(counts(&world, body), before, "{axis:?}");
+            let got = volume(&world, body);
+            assert!(
+                (got - sharp_volume).abs() < 1e-6,
+                "{axis:?}: {got} against {sharp_volume}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ball_moved_with_its_round_along_the_larger_part_of_a_circle_is_the_larger_ball_rounded() {
+        // The sphere of the ball on the wide column moved out by 1, with the round of 4 between it and the start of
+        // the column: the round is taken out, the sphere moves, and the round is built again. The same body as the
+        // ball of radius 31 on the column rounded alike, every blend face under its name.
+        for axis in [Vec3::Y, Vec3::Z] {
+            let rounded = |world: &mut World, radius: f64| {
+                let (body, _, _, edge) = ball_on_a_wide_column(world, radius, axis);
+                blended(world, body, &[edge], BlendSection::circular(Law::Constant(4.0)));
+                body
+            };
+            let mut world = World::new();
+            let body = rounded(&mut world, 30.0);
+            let sphere = face_where(&world, body, |f| matches!(f.surface(), Surface::Sphere(_)));
+            let names = super::tests::blend_names(&world, body);
+            let result = world
+                .local_operation(body, &[sphere], |_| FaceImage::offset(1.0), super::tests::keep)
+                .expect("the round is built again");
+            let [one] = result[..] else {
+                panic!("one solid");
+            };
+            crate::boolean_tests::name_all(&mut world);
+            assert_eq!(world.deep_check(Some(one)), vec![], "{axis:?}: the full check");
+            assert_eq!(
+                super::tests::blend_names(&world, one),
+                names,
+                "{axis:?}: every blend face under its name"
+            );
+
+            let mut general = World::new();
+            let larger = rounded(&mut general, 31.0);
+            assert_eq!(counts(&world, one), counts(&general, larger), "{axis:?}");
+            let (got, expected) = (volume(&world, one), volume(&general, larger));
+            assert!((got - expected).abs() < 1e-4, "{axis:?}: {got} against {expected}");
+        }
     }
 }

@@ -1,0 +1,17 @@
+description = "Bug report 2026-12-10-213407: a ball united with a column whose rim at its end is rounded by 15 and whose side is moved out by 38, so that the column is wider than the ball; the edge where the start of the column meets the ball rounded by 4, and the ball moved out by 1. The report said the move gave a completely wrong result: the half of the ball above the start of the column was gone. The round runs along the larger part of the circle in which the plane of the start cuts the sphere; taken out, its sharp edge is the path of the branches of that circle under it, not the one branch beside it."
+
+# Checked against the general case: the same part with the last two features exchanged, the ball moved out by 1 before
+# the fillet of 4. It gives 6 faces, 8 edges and 4 vertices, the volume 646408.1385832878, the area 41969.401120234 and
+# the centroid (0.021052, −25.554060, 0): the values below. Before the move the solid has the volume 640169.17; the
+# wrong result of the report had 588157.13, the half ball of 52116 above the start gone.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 8
+vertices = 4
+genus = 0
+volume = 646408.1385832881
+area = 41969.401120234004
+centroid = [0.0210524774593992, -25.55405954062717, 0.00000000001349798459852932]
