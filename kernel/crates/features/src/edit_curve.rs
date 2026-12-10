@@ -278,7 +278,7 @@ impl EditCurveFeature {
     /// use pm_naming::{EntityKind, Name, Reference, Token};
     /// use pm_numerics::Vec3;
     ///
-    /// let spline = Name::numbered(Some(Name::numbered(None, Token::Sketch, 1)), Token::Spline, 1);
+    /// let spline = Name::numbered(Some(Name::numbered(None, Token::Sketch, 1)), Token::InterpolatingSpline, 1);
     /// let inputs = vec![Reference::restore(EntityKind::SketchEntity, spline)];
     /// let rebuild = Rebuild {
     ///     degree: 5,
