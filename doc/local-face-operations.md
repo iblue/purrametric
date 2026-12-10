@@ -186,7 +186,7 @@ A corner Face or end Face that is not built again leaves its name behind, as whe
 
 As in [hollow.md](hollow.md) (Computation: the winding number is additive), only valid solids are built:
 
-1. Where R keeps the topology of the solid and runs into nothing, R bounds the result.
+1. Where R keeps the topology of the solid and runs into nothing, R bounds the result. Two of its Faces that lie side by side on one Surface (a step in the plane of a wall, as at the end of a groove flush with a neighbouring wall; a Face moved into the plane of its neighbour) are one Face of the solid: they are merged as after a Boolean (`merge_faces_along` over the Edges of R), the merged Face named `Merged` of both.
 2. Where it runs into itself at a feature at inner Loops or at a cavity (`SkinError::LoopsPass`, `SkinError::Crosses`), the solid B is decomposed into B₀ ∓ M; every piece gets the same images, a cap the image of the Face of its foot, and the results are combined by the Boolean (`solid_offset`). A piece every Face of which has the identity as its image is its own result: a hole that a drafted wall runs into is not offset, only subtracted again.
 3. Everything else fails with the error of the skin.
 

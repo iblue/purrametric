@@ -1287,6 +1287,29 @@ fn a_mapped_copy_pairs_every_face_with_its_copy() {
 }
 
 #[test]
+fn a_mapped_copy_pairs_every_edge_with_its_copy() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    name_all(&mut world);
+    let copy = world.copy_body_mapped(body);
+    let mut originals: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    originals.sort_unstable();
+    let mut paired: Vec<EdgeId> = copy.edges.iter().map(|(old, _)| *old).collect();
+    paired.sort_unstable();
+    assert_eq!(paired, originals, "every edge once");
+    for &(old, new) in &copy.edges {
+        let (old, new) = (world.edge(old), world.edge(new));
+        assert!(
+            new.faces().all(|f| f.body().id() == copy.body),
+            "the copy lies in the new body"
+        );
+        assert_eq!(old.name(), new.name());
+        assert_eq!(old.curve(), new.curve());
+        assert_eq!(old.middle(), new.middle());
+    }
+}
+
+#[test]
 fn a_copy_from_another_world_takes_over_the_body_and_nothing_else() {
     let mut source = World::new();
     let first = cube(&mut source, 1);

@@ -64,8 +64,8 @@ fn drafted(
     let draft = Draft::new(origin, pull, radians(degrees));
     let result = world.draft_faces(body, chosen, &draft, |cell| match cell {
         SkinCell::Body => name(Token::Body, 9),
-        SkinCell::Face(source) => source.clone(),
-        SkinCell::Step(source) => Name::created(
+        SkinCell::Face(_, source) => source.clone(),
+        SkinCell::Step(_, source) => Name::created(
             name(Token::Draft, 9),
             Token::Side,
             source.into_iter().cloned().collect(),

@@ -198,6 +198,7 @@ A part holds only valid tables. The value of every variable is part of the table
 | Extend Surface, Offset Surface, Move Face | Distance |
 | Draft | Draft (the angle) |
 | Thicken, Hollow | Thickness |
+| Lip/Groove | Height (of the lip, the depth of the groove), Width |
 | Rib | of its wall Thickness, and SecondThickness for two sides ([rib.md](rib.md)) |
 | meowNURBS | Strength (percent) |
 | Transform | **Distance**, **Angle**, Vector(axis), Factor (plain) |

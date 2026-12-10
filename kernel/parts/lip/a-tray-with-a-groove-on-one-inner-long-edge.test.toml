@@ -1,0 +1,15 @@
+# Checked by hand: the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# The band 56 × 1 along y = 2 sunk by 1.5: − 84, 11628; the groove ends flush with the short inner walls.
+# Area: the long inner wall − 84, the step + 84, the end steps + 3, 12115.
+description = "The tray of 60 by 40 by 20 hollowed with walls of 2, a groove of width 1 and depth 1.5 on one inner long edge of its rim, ending at reflex corners."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 34
+vertices = 22
+genus = 0
+volume = 11628.000000000016
+area = 12115.0
+centroid = [30.0, 20.133642930856556, 6.812435500516001]

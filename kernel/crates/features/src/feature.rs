@@ -20,6 +20,7 @@ use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
 use crate::knit::KnitFeature;
+use crate::lip::LipFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
@@ -184,6 +185,8 @@ pub enum Feature {
     Rib(RibFeature),
     /// Faces of solids moved along their normals by a distance, the faces around them following.
     MoveFace(MoveFaceFeature),
+    /// A band of rim Faces of solids along a chain of their Edges raised (a lip) or sunk (a groove).
+    Lip(LipFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
     Draft(DraftFeature),
     /// The Faces of a Surface Sketch split along its curves.
@@ -225,6 +228,7 @@ impl Feature {
             Feature::Hollow(f) => f.header(),
             Feature::Rib(f) => f.header(),
             Feature::MoveFace(f) => f.header(),
+            Feature::Lip(f) => f.header(),
             Feature::Draft(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
             Feature::Subd(f) => f.header(),
@@ -272,6 +276,7 @@ impl Feature {
             Feature::Hollow(_) => Token::Hollow,
             Feature::Rib(_) => Token::Rib,
             Feature::MoveFace(_) => Token::MoveFace,
+            Feature::Lip(_) => Token::Lip,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
@@ -320,6 +325,7 @@ impl Feature {
             Feature::Hollow(f) => f.header_mut(),
             Feature::Rib(f) => f.header_mut(),
             Feature::MoveFace(f) => f.header_mut(),
+            Feature::Lip(f) => f.header_mut(),
             Feature::Draft(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
             Feature::Subd(f) => f.header_mut(),
@@ -372,6 +378,7 @@ impl Feature {
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -443,6 +450,7 @@ impl Feature {
             Feature::Hollow(f) => f.references(),
             Feature::Rib(f) => f.references(),
             Feature::MoveFace(f) => f.references(),
+            Feature::Lip(f) => f.references(),
             Feature::Draft(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(f) => f.references(),
@@ -485,6 +493,7 @@ impl Feature {
             Feature::Hollow(f) => f.set_reference(index, reference),
             Feature::Rib(f) => f.set_reference(index, reference),
             Feature::MoveFace(f) => f.set_reference(index, reference),
+            Feature::Lip(f) => f.set_reference(index, reference),
             Feature::Draft(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
             Feature::Subd(f) => f.set_reference(index, reference),
@@ -628,6 +637,7 @@ impl Feature {
             Feature::Hollow(f) => f.numbers(),
             Feature::Rib(f) => f.numbers(),
             Feature::MoveFace(f) => f.numbers(),
+            Feature::Lip(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
             Feature::Sketch(_)
             | Feature::Loft(_)
@@ -679,6 +689,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Hollow(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => {}
@@ -720,6 +731,7 @@ impl Feature {
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
         }
@@ -759,6 +771,7 @@ impl Feature {
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => Vec::new(),
@@ -868,6 +881,7 @@ impl Feature {
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::Knit(_) => Vec::new(),
         };
@@ -926,6 +940,7 @@ impl Feature {
             Feature::Hollow(f) => f.regenerate(ctx),
             Feature::Rib(f) => f.regenerate(ctx),
             Feature::MoveFace(f) => f.regenerate(ctx),
+            Feature::Lip(f) => f.regenerate(ctx),
             Feature::Draft(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
             Feature::Subd(f) => f.regenerate(ctx),
@@ -980,6 +995,7 @@ impl Feature {
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::Rib(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)

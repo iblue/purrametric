@@ -1,0 +1,14 @@
+# Checked by hand: the tray extruded downwards, the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# The groove on the four inner edges, its floor at z = −18.5: − 282, 11430.
+description = "The tray of 60 by 40 by 20 extruded downwards, a groove of width 1 and depth 1.5 on the four inner edges of its rim."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 36
+vertices = 24
+genus = 0
+volume = 11430.000000000022
+area = 12124.0
+centroid = [30.0, 20.0, -6.596981627296595]

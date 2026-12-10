@@ -429,9 +429,9 @@ pub(crate) fn thicken(
             plan.as_ref().map(|plan| {
                 skin::built(world, plan, BodyKind::Sheet, |cell| match cell {
                     SkinCell::Body => body_name.clone(),
-                    SkinCell::Face(source) if k == 0 => name(ThickenCell::Front(source)),
-                    SkinCell::Face(source) => name(ThickenCell::Behind(source)),
-                    SkinCell::Step(source) => name(ThickenCell::Side {
+                    SkinCell::Face(_, source) if k == 0 => name(ThickenCell::Front(source)),
+                    SkinCell::Face(_, source) => name(ThickenCell::Behind(source)),
+                    SkinCell::Step(_, source) => name(ThickenCell::Side {
                         edge: None,
                         name: source,
                     }),

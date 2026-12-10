@@ -1,6 +1,6 @@
 # Tools along the Edges of a Body
 
-**Status: signed off, not built.** This document records what the two features of the earlier code base that carry a cross section along Edges of a Body, Lip/Groove (`lip`) and Pipe Cut (`pipeCut`), have in common, why they do not share one construction, and which pieces of the kernel both build on. The features themselves are specified in [lip.md](lip.md) and [pipe-cut.md](pipe-cut.md); how the code is documented is in [writing-docs.md](writing-docs.md).
+**Status: Lip/Groove built, Pipe Cut not built.** This document records what the two features of the earlier code base that carry a cross section along Edges of a Body, Lip/Groove (`lip`) and Pipe Cut (`pipeCut`), have in common, why they do not share one construction, and which pieces of the kernel both build on. The features themselves are specified in [lip.md](lip.md) and [pipe-cut.md](pipe-cut.md); how the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -40,11 +40,14 @@ Neither rule needs a Boolean of a tool that lies on the Body.
 | The tube of radius r about a Curve: the circle in the normal plane swept along it (`GeometricAlgorithmsCurve::sweep_along`: a Cylinder about a Line, a Torus about a Circle, a sweep Surface otherwise) | Pipe Cut | exists for every spine a `SweepMotion` takes: a Line, a Circle, an Ellipse and a NURBS curve without weights, the last in no plane only over a range whose tangent cone is narrower than a right angle (a longer Edge is carried in pieces). The data of a traced intersection are such a NURBS curve. No spine yet: a Curve on a Surface (the image of an Edge on an offset, a contact curve of a blend) and a rational NURBS curve (a conic of two analytic Surfaces), see [pipe-cut.md](pipe-cut.md#open-points) |
 | The proof that a curve carried along a spine does not fold (`SweepMotion::plane_crossing`) | Pipe Cut (the circle); Draft (the ruling, [draft.md](draft.md)) | exists (used by the sweep) |
 | The joint rule at a Vertex (`FaceAlgorithmsVertexRef::joint`) | both: where a chain continues tangentially | exists |
-| The curve at a distance across a Surface (`Offsets`, `GeometricAlgorithmsPCurve::offset_on`) and the table of the new Vertices at the ends of a moved Edge (`extend_edges`) | Lip | exists; the table has to be lifted out of `extend_edges` into a function both use. The wall of a thin feature is the same rule in the plane of a sketch ([thin-features.md](thin-features.md)) |
+| The curve at a distance across a Surface (`Offsets`, `GeometricAlgorithmsPCurve::offset_on`) and the table of the new Vertices at the ends of a moved Edge (`extend_edges`) | Lip | built: the table is lifted out of `extend_edges` into `moved_end` (crate-private in `pm-operations`), which both call with a signed distance; the band is `OperationsWorld::split_band`. The wall of a thin feature is the same rule in the plane of a sketch ([thin-features.md](thin-features.md)) |
 | The arrangement (participants, imprinting) | Pipe Cut | exists, private to `pm-operations`: the operation lives there |
-| The local face operation (`OperationsWorld::offset_solid` with an image per Face) | Lip, with Move Face and Draft | exists as the offset of a solid with a distance per Face; changed as [local-face-operations.md](local-face-operations.md#new-or-changed) says. The Lip needs three things of it beyond that ([lip.md](lip.md#what-the-lip-needs-of-the-skin)): the rule of steps at a Vertex of four Faces, a failure instead of a panic where a step Face cuts another Face, and the cells of its naming callback by their IDs |
+| The local face operation (`OperationsWorld::local_operation` with an image per Face) | Lip, with Move Face and Draft | built: the three things the Lip needs of it ([lip.md](lip.md#what-the-lip-needs-of-the-skin)), the rule of steps at a Vertex of four Faces, a failure instead of a panic where a step Face cuts another Face, and the cells of its naming callback by their IDs |
+| The resolution of a list of chosen Edges (`Regeneration::resolve_edges`), the failure without one (`ParameterError::NoEdges`), and in the UI the Edges of solids among the selection (`selectedSolidEdges`) | both | built with the Lip |
 
 ## Links to add
+
+Added.
 
 - [surface-features.md](surface-features.md), section Extend Surface: a link to [lip.md](lip.md), which uses the same table for the ends of a band.
 - [hollow.md](hollow.md): a link to [lip.md](lip.md) as a user of the offset of a solid with steps at every Edge of a band.

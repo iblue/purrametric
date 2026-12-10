@@ -17,10 +17,10 @@ use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     ControlPlace, DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject,
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature,
-    ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall, ToolOperation,
-    TransformFeature,
+    HollowFeature, HollowSide, LinearDirection, LipFeature, LipKind, LoftFeature, LoftPoints, MirrorFeature, Motion,
+    MoveFaceFeature, ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall,
+    ToolOperation, TransformFeature,
 };
 use pm_features::{FeatureParameter, OfTwo};
 use pm_geometry::Surface;
@@ -1178,6 +1178,66 @@ impl Builder {
         let mut moved = Feature::MoveFace(MoveFaceFeature::new(name, faces, distance.real(), flip));
         moved.set_drivers(distance.driver(FeatureParameter::Distance).into_iter().collect());
         Ok(self.add(moved))
+    }
+
+    /// An old `lip`: a band of rim faces along a chain of edges raised or sunk, as a Lip. The kind is `groove` or a
+    /// lip; the rim the faces named, or where none is named the faces the old feature took: per edge the one of its two
+    /// faces that lies on a plane where exactly one does. Each edge by [`Builder::edge`]. The width and the height as
+    /// they were, 0 where absent (which fails as it failed there), each driven by its expression; `propagate` absent
+    /// is on.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a reference that does not resolve; those of an expression without a value.
+    pub(super) fn lip(&mut self, f: &OldFeature<'_>) -> Step {
+        let kind = match f.text("kind") {
+            Some("groove") => LipKind::Groove,
+            _ => LipKind::Lip,
+        };
+        let mut rim: Vec<Reference> = Vec::new();
+        for name in f.strings("faces") {
+            rim.extend(self.faces(f, name)?);
+        }
+        let mut edges: Vec<Reference> = Vec::new();
+        let mut planar: Vec<Name> = Vec::new();
+        for old in f.edges("edges")? {
+            let edge = self.edge_id(f, &old)?;
+            let state = self.state();
+            let faces: Vec<_> = state.world().edge(edge).faces().collect();
+            let mut on_planes = faces.iter().filter(|face| matches!(face.surface(), Surface::Plane(_)));
+            if let (Some(face), None) = (on_planes.next(), on_planes.next())
+                && !planar.contains(face.name())
+            {
+                planar.push(face.name().clone());
+            }
+            edges.push(reference(state, state.name_of(Located::Edge(edge)))?);
+        }
+        if rim.is_empty() {
+            let state = self.state();
+            rim = planar
+                .into_iter()
+                .map(|name| reference(state, name))
+                .collect::<Result<_, _>>()?;
+        }
+        let values = self.part.variable_values();
+        let width = f.driven_number("width", 0.0, NumberKind::Length, values)?;
+        let height = f.driven_number("height", 0.0, NumberKind::Length, values)?;
+        let propagate = f.get("propagate").and_then(Value::as_bool).unwrap_or(true);
+        let name = self.part.new_feature_name(Token::Lip);
+        let mut lip = Feature::Lip(LipFeature::new(
+            name,
+            kind,
+            rim,
+            edges,
+            width.real(),
+            height.real(),
+            propagate,
+        ));
+        let drivers = [
+            height.driver(FeatureParameter::Height),
+            width.driver(FeatureParameter::Width),
+        ];
+        lip.set_drivers(drivers.into_iter().flatten().collect());
+        Ok(self.add(lip))
     }
 
     /// An old `draft`: faces tilted about a neutral plane, as Drafts.

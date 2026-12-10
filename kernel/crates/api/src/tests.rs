@@ -12,7 +12,7 @@ use pm_protocol::feature::{
     CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl,
     FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec,
+    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
     ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView,
     ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
     ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
@@ -7489,6 +7489,120 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
         let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(reopened.features.len(), 3);
         assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
+fn a_rim_gets_a_lip_or_a_groove_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 hollowed open at its lid with walls of 1: its rim is the ring of 20 × 10 outside and
+    // 18 × 8 inside at z = 10. A lip of width 0.5 and height 1 on the four inner edges of the rim, then a groove.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Hollow {
+                faces: vec![lid],
+                bodies: Vec::new(),
+                thickness: 1.0,
+                side: HollowSide::Inside,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let rim = views[0]
+        .faces
+        .iter()
+        .find(|face| face.planar && face.edges.iter().all(|e| (e.middle[2] - 10.0).abs() < 1e-9))
+        .expect("the rim");
+    let inner: Vec<NameId> = rim
+        .edges
+        .iter()
+        .filter(|e| (0.5..19.5).contains(&e.middle[0]) && (0.5..9.5).contains(&e.middle[1]))
+        .map(|e| e.edge)
+        .collect();
+    assert_eq!(inner.len(), 4);
+    let lip = |kind: LipKind, rim: Vec<NameId>, edges: Vec<NameId>, width: f64| FeatureSpec::Lip {
+        kind,
+        rim,
+        edges,
+        width,
+        height: 1.0,
+        propagate: true,
+    };
+
+    // What it cannot do, it says: no edge, no rim, no width, and a band wider than the rim, with the chain edge.
+    for (spec, code) in [
+        (lip(LipKind::Lip, vec![rim.face], Vec::new(), 0.5), "Parameter.NoEdges"),
+        (
+            lip(LipKind::Lip, Vec::new(), inner.clone(), 0.5),
+            "Parameter.NoRimFaces",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 0.0),
+            "Parameter.LengthNotPositive",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 1.5),
+            "Operation.Band.TooWide",
+        ),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[3].status else {
+            panic!("{code}: {:?}", failed.features[3].status);
+        };
+        assert_eq!(error.code, code);
+        if code == "Operation.Band.TooWide" {
+            assert!(
+                error.objects.iter().any(|edge| inner.contains(edge)),
+                "{:?}",
+                error.objects
+            );
+        }
+    }
+
+    let mut feature: Option<NameId> = None;
+    for kind in [LipKind::Lip, LipKind::Groove] {
+        let spec = lip(kind, vec![rim.face], inner.clone(), 0.5);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[3].status, FeatureStatus::Ok, "{kind:?}");
+        assert_eq!(built.features[3].spec, spec);
+        assert_eq!(ui.text(built.features[3].name), "Lip 1", "one token for both kinds");
+        feature = Some(built.features[3].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"lip""#));
+        let written = match kind {
+            LipKind::Lip => r#""kind":"lip""#,
+            LipKind::Groove => r#""kind":"groove""#,
+        };
+        assert!(content.contains(written), "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 4);
+        assert_eq!(reopened.features[3].spec, spec, "the same names in the same session");
         assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     }
 }

@@ -18,8 +18,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
+    ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -343,8 +343,12 @@ pub enum ParameterError {
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
+    /// Lip: no edge of a chain is chosen.
+    NoEdges,
+    /// Lip: no rim face is chosen, so no band has faces to lie on.
+    NoRimFaces,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
-    /// Hollow, Move Face: a face or a body chosen is of a sheet, and they change solids only.
+    /// Hollow, Move Face, Lip: a face, an edge or a body chosen is of a sheet, and they change solids only.
     NotSolid {
         /// The body.
         body: Name,
@@ -789,6 +793,8 @@ pub enum OperationKind {
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,
+    /// Splitting faces along the curve at a distance from a chain of their edges: the band of a lip.
+    SplitBand,
     /// The image of a body under a similarity.
     Transform,
     /// The curves of a Surface Sketch imprinted into its Faces.
@@ -833,6 +839,8 @@ pub enum OperationError {
     Rebuild(RebuildError),
     /// Thickening a sheet.
     Thicken(ThickenError),
+    /// Splitting faces along the curve at a distance from a chain of their edges.
+    Band(BandError),
     /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance
     /// grows beyond the bound.
     Image(ImageError),

@@ -1,0 +1,16 @@
+# Checked by hand: A(a, b, r) = a · b − (4 − π) · r², the rectangle a × b with its corners rounded by r. The tray
+# A(60, 40, 6) · 20 − A(56, 36, 4) · 18 = 11341.1681. The lip on a straight inner edge propagates through the
+# tangent joints around the inner boundary: the band between A(56, 36, 4) and A(58, 38, 5), raised by 1.5:
+# + 180.2743 · 1.5 = + 270.4115, 11611.5795.
+description = "The tray of 60 by 40 by 20 with its upright edges rounded by 6 before the hollow, a lip of width 1 and height 1.5 on a straight inner edge, propagated around the inner boundary."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 28
+edges = 72
+vertices = 48
+genus = 0
+volume = 11611.57952717427
+area = 12261.389251683871
+centroid = [30.0, 20.0, 7.1464816674734735]

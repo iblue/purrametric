@@ -16,17 +16,17 @@ use pm_features::{
     FeatureFailure, FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
-    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature,
-    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
-    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition,
-    PointFeature, ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind,
-    SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature,
-    ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
+    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance as KernelModified, Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State,
+    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
     UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
@@ -46,7 +46,7 @@ use pm_protocol::feature::{
     DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart,
     FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
     FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead,
-    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
+    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LipKind,
     LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, MoveFrame,
     MoveTargetView, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
     PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
@@ -573,6 +573,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
             distance: f.distance(),
             flip: f.flip(),
+        },
+        Feature::Lip(f) => FeatureSpec::Lip {
+            kind: match f.kind() {
+                KernelLipKind::Lip => LipKind::Lip,
+                KernelLipKind::Groove => LipKind::Groove,
+            },
+            rim: f.rim().iter().map(|r| names.id(r.name())).collect(),
+            edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
+            width: f.width(),
+            height: f.height(),
+            propagate: f.propagate(),
         },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), names),
@@ -1114,6 +1125,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
         FeatureSpec::MoveFace { .. } => Token::MoveFace,
+        FeatureSpec::Lip { .. } => Token::Lip,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
@@ -1736,6 +1748,31 @@ pub fn build_feature(
         FeatureSpec::MoveFace { faces, distance, flip } => {
             let faces = references(faces, "a move face feature moves at least one face", input, names)?;
             Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
+        }
+        FeatureSpec::Lip {
+            kind,
+            rim,
+            edges,
+            width,
+            height,
+            propagate,
+        } => {
+            // Empty lists are taken: the feature fails with its own error when it regenerates.
+            let rim = rim
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let edges = edges
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let kind = match kind {
+                LipKind::Lip => KernelLipKind::Lip,
+                LipKind::Groove => KernelLipKind::Groove,
+            };
+            Ok(Feature::Lip(LipFeature::new(
+                name, kind, rim, edges, *width, *height, *propagate,
+            )))
         }
         FeatureSpec::Draft {
             neutral,
@@ -2419,6 +2456,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(faces);
             found.extend(bodies);
         }
+        Some(FeatureSpec::Lip { rim, edges, .. }) => {
+            found.extend(rim);
+            found.extend(edges);
+        }
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -2777,6 +2818,7 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::Engagement => FeatureParameter::Engagement,
         KernelParameter::Pitch => FeatureParameter::Pitch,
         KernelParameter::Height => FeatureParameter::Height,
+        KernelParameter::Width => FeatureParameter::Width,
         KernelParameter::Revolutions => FeatureParameter::Revolutions,
         KernelParameter::Taper => FeatureParameter::Taper,
         KernelParameter::StartAngle => FeatureParameter::StartAngle,
@@ -2854,6 +2896,7 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::Engagement => KernelParameter::Engagement,
         FeatureParameter::Pitch => KernelParameter::Pitch,
         FeatureParameter::Height => KernelParameter::Height,
+        FeatureParameter::Width => KernelParameter::Width,
         FeatureParameter::Revolutions => KernelParameter::Revolutions,
         FeatureParameter::Taper => KernelParameter::Taper,
         FeatureParameter::StartAngle => KernelParameter::StartAngle,

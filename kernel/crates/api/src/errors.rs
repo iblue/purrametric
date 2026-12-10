@@ -31,8 +31,8 @@ use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError,
+    PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -514,6 +514,12 @@ impl Coded for ParameterError {
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
+            ParameterError::NoEdges => {
+                data.segment("NoEdges");
+            }
+            ParameterError::NoRimFaces => {
+                data.segment("NoRimFaces");
+            }
             ParameterError::NotSolid { body } => {
                 data.segment("NotSolid").objects([body]);
             }
@@ -765,6 +771,15 @@ impl Coded for OperationFailure {
             OperationError::Image(error) => {
                 data.segment("Image");
                 error.describe(data);
+            }
+            OperationError::Band(error) => {
+                data.segment("Band").segment(match error {
+                    BandError::EdgeNotOnFaces(_) => "EdgeNotOnFaces",
+                    BandError::TooWide(..) => "TooWide",
+                    BandError::LeavesSurface(_) => "LeavesSurface",
+                    BandError::EndNotFound(_) => "EndNotFound",
+                    BandError::OffsetFailed(_) => "OffsetFailed",
+                });
             }
             OperationError::Thicken(error) => {
                 data.segment("Thicken").segment(match error {

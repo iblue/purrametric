@@ -1757,3 +1757,96 @@ fn an_old_rib_the_file_does_not_locate_is_not_translated() {
     features.push(old_rib(6.0, json!([])));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));
 }
+
+/// The old box hollowed open at its top with walls of 1 (`F3`): a tray whose rim is the ring of 20 × 10 outside and
+/// 18 × 8 inside at z = 5, of volume 1000 − 18 · 8 · 4 = 424.
+fn tray() -> Vec<Value> {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "shell", "faces": ["F2.C1"], "thickness": 1, "located": top_located()
+    }));
+    features
+}
+
+/// The old references to the four inner edges of the rim of [`tray`], between the rim `F3.rim` and its inner walls.
+fn inner_edges() -> Value {
+    json!([
+        {"faces": ["F3.rim", "F3.w1"], "at": [10, 1, 5]}, {"faces": ["F3.rim", "F3.w2"], "at": [19, 5, 5]},
+        {"faces": ["F3.rim", "F3.w3"], "at": [10, 9, 5]}, {"faces": ["F3.rim", "F3.w4"], "at": [1, 5, 5]}
+    ])
+}
+
+/// The located block of an old lip that names the rim of [`tray`], `F3.rim`, by a point of it.
+fn rim_located() -> Value {
+    json!({"faces": {"F3.rim": [{"name": "F3.rim", "at": [10, 0.5, 5], "normal": [0, 0, 1]}]}})
+}
+
+#[test]
+fn an_old_lip_or_groove_on_the_inner_edges_of_a_rim_raises_or_sinks_its_band() {
+    // Width 0.5, height 1 on the four inner edges: the band between 18 × 8 and 19 × 9, (171 − 144) · 1 = 27. Without a
+    // kind a lip; the width driven by its expression.
+    for (kind, volume) in [(Value::Null, 424.0 + 27.0), (json!("groove"), 424.0 - 27.0)] {
+        let mut features = tray();
+        features.push(json!({
+            "id": "F4", "type": "lip", "kind": kind, "faces": ["F3.rim"], "edges": inner_edges(),
+            "width": "=w", "height": 1, "located": rim_located()
+        }));
+        let variables = json!([{"name": "w", "expr": "0.5"}]);
+        let translation = translate_with(variables, features).expect("translated");
+        assert!(translation.result.is_ok(), "{kind}: {:?}", translation.result);
+        let Feature::Lip(lip) = &translation.part.features()[3] else {
+            panic!("a lip");
+        };
+        assert_eq!((lip.rim().len(), lip.edges().len(), lip.propagate()), (1, 4, true));
+        assert_eq!(drivers(&translation, 3), [(FeatureParameter::Width, "w".to_string())]);
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn an_old_lip_without_rim_faces_takes_the_one_planar_face_beside_each_edge() {
+    // The disc of radius 5, 5 high: the edge of its top lies between the plane and the cylinder, so the top is the rim.
+    // A lip of width 1 and height 2 along it: the ring between the radii 4 and 5, π · (25 − 16) · 2.
+    let features = vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [{"id": "c", "x": 0, "y": 0}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 5}],
+            "constraints": []
+        }),
+        json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1"}),
+        json!({
+            "id": "F3", "type": "lip", "faces": [], "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [5, 0, 5]}],
+            "width": 1, "height": 2
+        }),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Lip(lip) = &translation.part.features()[2] else {
+        panic!("a lip");
+    };
+    assert_eq!(lip.rim().len(), 1, "the top");
+    let disc = std::f64::consts::PI * 25.0 * 5.0;
+    assert_volumes(&translation, &[disc + std::f64::consts::PI * 9.0 * 2.0]);
+}
+
+#[test]
+fn an_old_lip_without_a_width_or_an_edge_fails_as_it_failed() {
+    // No width: 0, which the kernel refuses as a length that is not positive; no edge: no edge of a chain.
+    for (edges, width, refused) in [
+        (inner_edges(), Value::Null, "LengthNotPositive"),
+        (json!([]), json!(1), "NoEdges"),
+    ] {
+        let mut features = tray();
+        features.push(json!({
+            "id": "F4", "type": "lip", "faces": ["F3.rim"], "edges": edges, "width": width, "height": 1,
+            "located": rim_located()
+        }));
+        let translation = translate(features).expect("translated");
+        let error = translation.result.as_ref().map_err(|failure| &failure.error);
+        let parameter = match error {
+            Err(pm_features::FeatureError::Parameter(parameter)) => format!("{parameter:?}"),
+            other => panic!("{refused}: {other:?}"),
+        };
+        assert!(parameter.starts_with(refused), "{parameter}");
+    }
+}

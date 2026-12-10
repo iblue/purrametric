@@ -957,6 +957,24 @@ const BODIES = {
     `<path d="M5.94 7L12 3.5L18.06 7L18.06 9L12 5.5L5.94 9Z" fill="${GREY_MID}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // The hollowed cube of the part with a lip raised on its rim along the inner edges: the cube and the rim outside the
+  // lip grey, the lip and the inner walls it continues in the accent.
+  lip:
+    `<path d="M12 3.77L20.66 8.77L12 13.77L3.34 8.77ZM12 5.23L18.13 8.77L12 12.31L5.87 8.77Z" fill="${GREY_LIGHT}"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}" fill-rule="evenodd"/>` +
+    `<path d="M12 12.73L8.75 14.6L8.75 8.77L12 6.9Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6.9L8.75 8.77L8.75 6.27L12 4.4Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 12.73L15.25 14.6L15.25 8.77L12 6.9Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12 6.9L15.25 8.77L15.25 6.27L12 4.4Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M5.87 8.77L12 12.31L12 9.81L5.87 6.27Z" fill="${ACCENT_MID}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.13 8.77L12 12.31L12 9.81L18.13 6.27Z" fill="${ACCENT_DARK}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 2.73L18.13 6.27L12 9.81L5.87 6.27ZM12 4.4L15.25 6.27L12 8.15L8.75 6.27Z" fill="${ACCENT_LIGHT}"` +
+    ` stroke="${A}" stroke-width="${OUTLINE}" fill-rule="evenodd"/>` +
+    `<path d="M3.34 16.27L12 21.27L12 13.77L3.34 8.77Z" fill="${GREY_MID}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.66 16.27L12 21.27L12 13.77L20.66 8.77Z" fill="${GREY_DARK}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   // A grey block whose top moved up along its normal: the part the sides grew by in the accent, the arrow of the move.
   moveFace:
     `<path d="M12 6.4L18.93 10.4L12 14.4L5.07 10.4Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +

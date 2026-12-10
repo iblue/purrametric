@@ -91,4 +91,4 @@ axis: Coordinate, } | { "type": "moveWeight",
 /**
  * The index of the move.
  */
-entry: number, };
+entry: number, } | { "type": "width" };

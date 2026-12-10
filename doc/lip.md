@@ -1,6 +1,6 @@
 # Lip and Groove
 
-**Status: signed off, not built.** This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The local face operation it builds on is specified in [local-face-operations.md](local-face-operations.md) and [hollow.md](hollow.md), the rule for the ends of a moved Edge in [surface-features.md](surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](writing-docs.md).
+**Status: built** (the corrections made while building it are listed in [As built](#as-built)). This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The local face operation it builds on is specified in [local-face-operations.md](local-face-operations.md) and [hollow.md](hollow.md), the rule for the ends of a moved Edge in [surface-features.md](surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -13,7 +13,7 @@ A solid with a rim: usually the ring a Hollow leaves at its opening. The user pi
 The feature takes two steps, and each follows a rule the kernel already has:
 
 1. **The band.** The rim Faces are split along the curve at distance w from the chain, the offset of the chain across the Surface of the rim (`Offsets`). Its ends and corners are the new Vertices of the table by which Extend Surface moves an Edge across its Face (`extend_edges`): the same rows, here inward by w instead of outward.
-2. **The move.** The local face operation with the image "offset by ±h" for the Faces of the band and the identity for every other Face ([local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md)). Its rules decide everything else. Every Face lies on its image Surface, so the band becomes the top of the lip or the floor of the groove. An Edge between Faces that join smoothly and move by different distances gets a step Face between its two images: the outer side of the lip or the outer wall of the groove. A sharp Edge lies where the images of its Faces meet, so a wall beside the chain continues on its own Surface up to the top of the lip, or is cut down to the floor of the groove.
+2. **The move.** The local face operation with the image "offset by ±h" for the Faces of the band and the identity for every other Face ([local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md)), as Move Face calls it (`OperationsWorld::local_operation`). Its rules decide everything else, also what becomes of a blend beside the band: it is taken out, and built again on the result. Every Face lies on its image Surface, so the band becomes the top of the lip or the floor of the groove. An Edge between Faces that join smoothly and move by different distances gets a step Face between its two images: the outer side of the lip or the outer wall of the groove. A sharp Edge lies where the images of its Faces meet, so a wall beside the chain continues on its own Surface up to the top of the lip, or is cut down to the floor of the groove.
 
 Lip and groove differ only by the sign of the distance. Nothing is placed onto the Body, so no Face lies on another and no margin is needed: a groove beside a sharp wall is open towards it because the wall is cut down, not because a tool reaches past it.
 
@@ -31,7 +31,7 @@ The band of a chain is bounded by the chain, by the offset of each Edge of the c
 | an Edge not chosen that continues it smoothly | a square end: the perpendicular geodesic from the Vertex | the end of that geodesic, after w | "an edge that continues it smoothly and is not chosen" |
 | nothing: a ring Edge, or a chain that runs around a whole Loop | the offset closes | none | "nothing: a ring edge" |
 
-The Curve of an Edge goes on beyond its Vertex as Extend Surface lets it grow: a Line or a Circle as it is, the Curve of an intersection as the intersection of the Surfaces of its Faces, the contact Curve of a round along the round (`FaceAlgorithmsEdgeRef::continuation`). For the usual rim, a Plane met by walls, the continuation of the neighbouring Edge is the line where the plane of the rim meets the neighbouring wall: the end of the lip is flush with that wall. The earlier code base ended its lips on the neighbouring Edges in the same way.
+The Curve of an Edge goes on beyond its Vertex by its own definition (`GeometricAlgorithmsCurve::continued_pcurve`): a Line or a Circle as it is, a Curve whose data end at the Vertex (a fitted Curve, the data of an intersection) not at all, which is `EndNotFound`. Going on along the intersection of the Surfaces of its Faces, or along a round, is not built: the rims of the old parts are met by planar walls. On a closed Curve (a Circle), the point at the distance is the one on the Edge or on the rest of the turn the Edge leaves free beyond its Vertex, whichever holds it: on the Edge at a convex corner, beyond the Vertex at a reflex one; the table of Extend Surface took every point as beyond the Vertex before, which made the end of the band at a convex corner, and the end of a moved Edge of Extend Surface at a reflex corner, a turn too long. For the usual rim, a Plane met by walls, the continuation of the neighbouring Edge is the line where the plane of the rim meets the neighbouring wall: the end of the lip is flush with that wall. The earlier code base ended its lips on the neighbouring Edges in the same way.
 
 The row "an edge between two faces of the sheet" of Extend Surface has no counterpart here: rim Faces on one Surface form one region of the rim, and an Edge between two of them is not where the band ends; the band passes it (next table).
 
@@ -54,16 +54,18 @@ The row "an edge between two faces of the sheet" of Extend Surface has no counte
 |---|---|---|---|
 | chain Edge, sharp, convex (a wall falling away from the rim) | the wall continues on its own Surface up to the top: the inner side of the lip | the wall is cut down to the floor: the groove is open towards it (a rebate) | none: the wall keeps its name |
 | chain Edge, sharp, concave (a wall rising above the rim) | the wall shrinks to the top: the lip fills the corner | the wall continues down to the floor | none |
-| chain Edge, smooth (a round between rim and wall) | a step standing on the chain Edge: the inner side of the lip | a step: the inner wall of the groove; the round beside it stays | `Inner(chain Edge)` |
+| chain Edge at a blend between rim and wall (a round or a chamfer the solid records) | the blend is taken out, the wall continues on its own Surface up to the top, and the blend is built again between the top and the wall | the same down to the floor: the blend is built again between the floor and the wall | none: the blend keeps its name |
+| chain Edge, smooth, to a Face that is no blend | a step standing on the chain Edge: the inner side of the lip | a step: the inner wall of the groove | `Inner(chain Edge)` |
 | offset inside the rim (smooth: the band and the rest of the rim lie on one Surface) | a step: the outer side of the lip | a step: the outer wall of the groove | `Side(chain Edge)` |
 | offset on whole Edges of the rim's boundary, sharp | the outer wall grows up to the top | the outer wall is cut down: the groove is open outward | none |
-| offset on whole Edges of the rim's boundary, smooth (a rounded outer Edge) | a step on that Edge | a step on that Edge | `Side(chain Edge)` |
+| offset on whole Edges of the rim's boundary, smooth, to a Face that is no blend | a step on that Edge | a step on that Edge | `Side(chain Edge)` |
+| a step at any other Edge of the band (an Edge between a rim Face and a Face beside it that joins it smoothly) | a step | a step | `Side(that Edge)`, as Move Face names it |
 | end on an Edge not chosen, at a convex corner of the rim (on the Edge itself) | the neighbouring wall grows up to the top: the end of the lip is flush with it | the neighbouring wall is cut down: the groove runs out through it | none |
-| end on the continuation of an Edge not chosen, at a reflex corner (inside the rim) | a step on the continuation: the end of the lip, flush with the plane of the neighbouring wall where that wall stands along the normal | a step: the end wall of the groove | `End(neighbouring Edge)` |
+| end on the continuation of an Edge not chosen, at a reflex corner (inside the rim) | a step on the continuation: the end of the lip, flush with the plane of the neighbouring wall where that wall stands along the normal | a step: the end wall of the groove; where the neighbouring wall stands along the normal, the step lies in its plane and faces as it does, and the two are one Face: the wall continues down to the floor | `End(neighbouring Edge)`; merged with the wall `Merged` of both names |
 | square end at a smooth Edge not chosen | a step on the perpendicular geodesic | a step | `End(neighbouring Edge)` |
 | the band itself | the offset of the band: the top of the lip | the floor of the groove | `Offset(rim Face)` |
 
-A step is the ruled Surface between the two images of its Edge; on a rim the band is moved along its normal, so the step stands along that normal.
+A step is the ruled Surface between the two images of its Edge; on a rim the band is moved along its normal, so the step stands along that normal. The feature tells the cells of the move apart by their IDs and its record of the band: a step at a chain Edge is `Inner`, at an Edge of the band that comes from `BandEdge::Offset(chain Edge)` `Side(chain Edge)`, at one that comes from `BandEdge::End(Edge)` `End(Edge)`.
 
 **The Vertices** follow the rules of the skin for Vertices at steps and at sharp Edges ([hollow.md](hollow.md)):
 
@@ -72,7 +74,7 @@ A step is the ruled Surface between the two images of its Edge; on a rim the ban
 | a corner of the chain on the rim's boundary | the band and two walls | the point at the three distances (±h, 0, 0); where the two walls are tangent, where the image of their smooth Edge reaches the band | covered |
 | a corner or a smooth joint of the offset inside the rim | the band and the rest, two step Edges | two points, V and V ± h · n; the line between them is the one Edge of both step Faces | covered (the mitre of two steps) |
 | the end of the band on an Edge not chosen, at a convex corner | the band, the rest, the neighbouring wall | the Vertex of a step, a wall and a floor | covered |
-| the Vertex of the chain at an end inside the rim (a reflex corner, a square end) | the band, the wall beside the chain, the wall beside the Edge not chosen, the rest | two points, V and V ± h · n. The Edge between the two walls ends at the first of them along its curve; the line from there to the second is an Edge of the end step and of the wall whose corner ends at the second: for a lip the wall beside the chain, which grows, for a groove the other wall | `VertexSplits`: see [what the lip needs of the skin](#what-the-lip-needs-of-the-skin) |
+| the Vertex of the chain at an end inside the rim (a reflex corner, a square end) | the band, the wall beside the chain, the wall beside the Edge not chosen, the rest | two points, V and V ± h · n. The Edge between the two walls ends at the first of them along its curve; the line from there to the second is an Edge of the end step and of the wall whose corner ends at the second: for a lip the wall beside the chain, which grows, for a groove the other wall | built (`step_vertex_plan`, see [what the lip needs of the skin](#what-the-lip-needs-of-the-skin)) |
 
 ### What the move refuses
 
@@ -100,30 +102,30 @@ A step is the ruled Surface between the two images of its Edge; on a rim the ban
 - **Naming:** one new feature token `Lip` for both kinds, appended at the end of `Token` (the next free value when it is built), labelled "Lip/Groove": the name of a feature is drawn once at its creation, while its kind can change later, so a token per kind would leave a "Groove" that is a lip. The Body keeps its name; the new Faces are named as in the [table](#what-the-move-makes-of-the-band) with the existing role tokens `Offset`, `Side`, `Inner` and `End`; every other Face keeps its name, also a wall that grows or shrinks and the rest of the rim. Edges and Vertices are named by the namer.
 - **Regeneration:** resolve, check, per solid two operations (the band, the move), the namer at the end. The solid of the move replaces the Body.
 - **Suppression and rollback:** as every feature.
-- **File format:** `FeatureFile::Lip { name, suppressed, kind, rim, edges, width, height, propagate }` in `pm-api`, `kind` stored as `lip` or `groove`.
+- **File format:** `FeatureFile::Lip { name, suppressed, drivers, kind, rim, edges, width, height, propagate }` in `pm-api`, `kind` stored as `lip` or `groove`.
 
-The numbers are plain numbers, as in every feature of the kernel today. `FeatureParameter` of `pm-features` names the numbers of a feature that an application drags and, by [variables.md](variables.md), that an expression drives; `width` and `height` get their variants there when that design extends it to every number of every feature. Until then the translator refuses an old lip whose width or height is an expression, as it refuses every expression.
+`width` and `height` are numbers an expression drives ([variables.md](variables.md)): `FeatureParameter::Width` (new) and `FeatureParameter::Height`, both lengths, listed by `Feature::parameters` and in the `numbers` of the page. The translator drives them by the expression of an old file.
 
 ## Algorithm
 
 ### Feature
 
-1. Resolve `rim` and `edges`. Empty `edges`: `ParameterError::NoEdges`; empty `rim`: `ParameterError::NoRimFaces`. Check `width` and `height`: `LengthNotPositive`. A Face or an Edge of a sheet: `NotSolid`. Group the references by their solid.
+1. Resolve `rim` and `edges`. Empty `edges`: `ParameterError::NoEdges`; empty `rim`: `ParameterError::NoRimFaces`. Check `width` and `height`: `LengthNotPositive`. A Face or an Edge of a sheet: `NotSolid`. Group the references by their solid; a solid with rim Faces but no chosen Edge keeps its shape.
 2. Per solid `operation(OperationKind::SplitBand, |world| world.split_band(&rim, &edges, propagate, width))` gives the `Band`: the Faces of the band and, per new Edge, what it came from. All bands are split before the first solid is moved; the feature works on its own version of the World, so a failure leaves nothing behind.
-3. Per solid `operation(OperationKind::OffsetSolid, |world| world.offset_solid(body, image, name))` with `image(face)` = `FaceImage::offset(+h)` for a Face of the band and a lip, `FaceImage::offset(−h)` for a groove, `FaceImage::identity()` otherwise; `name` maps the cells: the Body to its name, the image of a band Face to `Offset(rim Face)`, a step at an Edge the band created from a chain Edge to `Side(chain Edge)`, at a chain Edge itself to `Inner(chain Edge)`, at an end Edge to `End(neighbouring Edge)`, every other Face to its own name. Its errors are those of Hollow (`OperationError::Skin`, `OperationError::Boolean`), with the objects they name.
+3. Per solid `operation(OperationKind::OffsetSolid, |world| world.local_operation(body, &band.faces, image, name))`, the local face operation Move Face calls, which takes the blends beside the band out and builds them again, with `image(face)` = `FaceImage::offset(+h)` for a Face of the band and a lip, `FaceImage::offset(−h)` for a groove, `FaceImage::identity()` otherwise; `name` maps the cells by their IDs: the Body to its name, the image of a band Face to `Offset(rim Face)`, a step at an Edge the band created from a chain Edge to `Side(chain Edge)`, at a chain Edge itself to `Inner(chain Edge)`, at an end Edge to `End(neighbouring Edge)`, at any other Edge to `Side(Edge)`, every other Face to its own name. Its errors are those of Move Face (`OperationError::Skin`, `OperationError::Boolean`, `OperationError::Rebuild`), with the objects they name.
 4. The old Body is removed; the first solid of the result takes its name, further solids are pieces of it.
 
 ### Operation: the band
 
 `OperationsWorld::split_band(faces, edges, propagate, width) -> Result<Band, BandError>` in `pm-operations`, module `band`. It is an operation of its own because splitting Faces along the curve at a distance from some of their Edges is not particular to the lip.
 
-1. **Regions.** The Faces are grouped into regions: Faces joined across an Edge between two of them that lie on one Surface (the test `merge_faces_along` uses for Faces on one Surface). The boundary Loops of a region are its Loops without the Edges between its Faces.
+1. **Regions.** The Faces are grouped into regions: Faces joined across an Edge between two of them whose Surfaces are equal, so that they have one parameter plane in which the distance is measured. The boundary Loops of a region are its Loops without the Edges between its Faces.
 2. **Chains.** Every chosen Edge bounds exactly one of the Faces (else `EdgeNotOnFaces`). With `propagate`, it continues along the boundary Loop of its region at each end through every Vertex where the next Edge of that Loop joins it smoothly (`FaceAlgorithmsVertexRef::joint`). This is a run along one Loop, not the tangent chain of an Edge (`FaceAlgorithmsEdgeRef::tangent_chain`, which follows the one tangent continuation among all Edges of a Vertex and ends where two branch): a band cannot leave the boundary of its rim. The chains are the maximal runs of consecutive chosen and propagated Edges along a Loop; a run around a whole Loop is closed.
 3. **New Vertices.** By the table of [the boundary of the band](#the-boundary-of-the-band), with the function lifted out of `extend_edges` (below).
 4. **Curves.** Per chain Edge the offset between its two new Vertices at distance w (`Offsets::curve` with one distance, exact where its table allows: a Line on a Plane moved, a Circle on a Plane concentric); per end the piece of the neighbouring Edge (split there), the piece of its continuation, or the perpendicular geodesic (`GeometricAlgorithmsSurface::geodesic_curve`).
 5. **Checks.** Each new curve against the boundary Loops of its region and against the new curves of the other chains, in the parameter plane of the Surface (`GeometricAlgorithmsPCurve::intersect_pcurve`), and lying on a boundary Edge (`GeometricAlgorithmsCurve::max_distance_to_piece`), three-valued by the table of [the band against the rest of the rim](#the-band-against-the-rest-of-the-rim). Nothing is changed before every check has passed.
 6. **Imprinting.** `split_edges` at the new Vertices on existing Edges (the neighbouring Edges, the Edges between rim Faces the offset crosses), then `imprint_face` per Face with the new Edges in it.
-7. **The result.** `Band { faces, sources }`: the pieces between the chain and its offset, and per new Edge its source, `BandEdge::Offset(chain Edge)` or `BandEdge::End(neighbouring Edge)`.
+7. **The result.** `Band { faces, chain, sources }`: the pieces between the chains and their offsets, the chain Edges (chosen and propagated), and per Edge of the boundary of the band that is no chain Edge and no piece of an Edge not chosen its source, `BandEdge::Offset(chain Edge)` (a new Edge, or an Edge of the Faces the offset lies on) or `BandEdge::End(neighbouring Edge)`. Every check runs on a plan; a failure while the World is changed restores it.
 
 ### Tolerances
 
@@ -135,29 +137,30 @@ The numbers are plain numbers, as in every feature of the kernel today. `Feature
 
 ### Reused functions
 
-`Offsets`, `GeometricAlgorithmsPCurve::offset_on`, `GeometricAlgorithmsSurface::geodesic_curve`, `FaceAlgorithmsEdgeRef::continuation`, `FaceAlgorithmsVertexRef::joint`, `GeometricAlgorithmsPCurve::intersect_pcurve`, `GeometricAlgorithmsCurve::max_distance_to_piece`, `OperationsWorld::split_edges`, `OperationsWorld::imprint_face`, `OperationsWorld::offset_solid` with its images, the namer of `pm-features`.
+`Offsets`, `GeometricAlgorithmsPCurve::offset_on`, `GeometricAlgorithmsSurface::geodesic_curve`, `GeometricAlgorithmsCurve::continued_pcurve`, `FaceAlgorithmsVertexRef::joint`, `GeometricAlgorithmsPCurve::intersect_pcurve`, `GeometricAlgorithmsCurve::max_distance_to_piece`, `OperationsWorld::split_edges`, `OperationsWorld::imprint_face`, `OperationsWorld::local_operation` with its images, the namer of `pm-features`.
 
 ### New functions and changes
 
 | Crate | Function or change | What it does |
 |---|---|---|
-| `pm-operations`, module `extend` | the new Vertices of a moved Edge lifted into a function (`moved_ends`, crate-private) that `extend_edges` and `split_band` both call, with a signed distance | one table, one implementation; `extend_edges` keeps its row for an Edge between two Faces of the sheet, which `split_band` never asks |
+| `pm-operations`, module `extend` | the new Vertices of a moved Edge lifted into a function (`moved_end`, crate-private) that `extend_edges` and `split_band` both call, with a signed distance, and the curve of a new Edge along a curve of the parameter plane (`edge_curve`); the point on a closed neighbour taken on the Edge or beyond its Vertex, whichever holds it | one table, one implementation; `extend_edges` keeps its row for an Edge between two Faces of the sheet, which `split_band` never asks |
+| `pm-topology` | `BodyCopy::edges`: the copy of every Edge | the skin of a decomposed piece names a step by the Edge of the solid it copies |
 | `pm-operations` | `OperationsWorld::split_band`, `Band`, `BandEdge`, `BandError` | the band above |
 | `pm-operations`, module `skin` | the three changes of the next section | the Vertices at the ends of a band, a lip that cuts another Face, the names of its cells |
-| `pm-features` | `LipFeature`, `LipKind`, `OperationKind::SplitBand`, `OperationError::Band(BandError)`, `ParameterError::{NoEdges, NoRimFaces}` | the feature |
+| `pm-features` | `LipFeature`, `LipKind`, `OperationKind::SplitBand`, `OperationError::Band(BandError)`, `ParameterError::{NoEdges, NoRimFaces}`, `FeatureParameter::Width`; the resolution of a list of Edges (`Regeneration::resolve_edges`) lifted out of Extend Surface | the feature |
 | `pm-naming` | `Token::Lip` | the feature token |
-| `pm-api` | `FeatureFile::Lip` | the file format |
+| `pm-protocol`, `pm-api` | `FeatureSpec::Lip`, `LipKind`, `FeatureParameter::Width`; `FeatureFile::Lip` | the messages and the file format |
 | `pm-testing` | `Builder::lip` in the translator | see [Translation](#translation-of-old-files) |
 
-`NoEdges` is shared with Pipe Cut ([pipe-cut.md](pipe-cut.md)).
+`NoEdges`, `Regeneration::resolve_edges` and, in the UI, `selectedSolidEdges` (the Edges of solids among the selection, for a new feature) are shared with Pipe Cut ([pipe-cut.md](pipe-cut.md)).
 
 ### What the lip needs of the skin
 
 Beyond the changes every local face operation brings ([local-face-operations.md](local-face-operations.md#new-or-changed)):
 
-1. **The rule of steps at a Vertex where an Edge between two Faces without a step ends.** The rule exists ([hollow.md](hollow.md), Steps): an Edge ends where it meets the image of a step on one of its Faces, otherwise where it meets its neighbours; where the two Edges of a corner of a Face end at different points, the line between them is an Edge of that Face and of the step Face. `step_vertex_plan` takes the points only of the corners that have a step Edge, and fails with `VertexSplits` where an Edge has no such corner at either of its Faces. That holds for the Vertices of a Hollow (a step, a wall and a floor: three Faces). At the end of a band inside the rim four Faces meet, and the Edge between the two walls has no step at either. The rule read for it: every corner has its point (`corner_point`); an Edge whose two corners end at different points ends at the first of them along its curve, and the line to the second is an Edge of the Face whose corner ends there and of the step Face that the line closes. Where both corners of every Edge end at one point, the reading is today's. Without this change every lip on an open chain that ends inside its rim fails; closed chains and ends on an Edge of the rim's boundary are covered by the code as it is (read, not run).
-2. **A step Face that cuts another Face fails with `Crosses`, naming the step by its Edge.** Today it ends in a panic ([local-face-operations.md](local-face-operations.md#found-in-the-kernel), item 1). The sides of a lip are step Faces.
-3. **`SkinCell::Face` and `SkinCell::Step` carry the ID of the Face or Edge besides its name.** A caller that split Faces and created Edges in the same feature cannot tell its cells by name: the two pieces of a rim Face carry one name until the namer runs, and a new Edge has none. With the IDs it names the cells by its own record (`Band`).
+1. **The rule of steps at a Vertex where an Edge between two Faces without a step ends.** Built in `step_vertex_plan` as read below, for every operation on the skin; the existing tests of Hollow, Offset Surface, Thicken, Move Face and Draft are unchanged by it. The rule exists ([hollow.md](hollow.md), Steps): an Edge ends where it meets the image of a step on one of its Faces, otherwise where it meets its neighbours; where the two Edges of a corner of a Face end at different points, the line between them is an Edge of that Face and of the step Face. `step_vertex_plan` takes the points only of the corners that have a step Edge, and fails with `VertexSplits` where an Edge has no such corner at either of its Faces. That holds for the Vertices of a Hollow (a step, a wall and a floor: three Faces). At the end of a band inside the rim four Faces meet, and the Edge between the two walls has no step at either. The rule read for it: every corner has its point (`corner_point`); an Edge whose two corners end at different points ends at the first of them along its curve, and the line to the second is an Edge of the Face whose corner ends there and of the step Face that the line closes. Where both corners of every Edge end at one point, the reading is today's. Without this change every lip on an open chain that ends inside its rim fails; closed chains and ends on an Edge of the rim's boundary are covered by the code as it is (read, not run).
+2. **A step Face that cuts another Face fails with `Crosses`, naming the step by its Edge.** Built with Move Face, before this feature; a test of the band reaches it. It ended in a panic ([local-face-operations.md](local-face-operations.md#found-in-the-kernel), item 1). The sides of a lip are step Faces.
+3. **`SkinCell::Face` and `SkinCell::Step` carry the ID of the Face or Edge besides its name.** Built: `SkinCell::Face(FaceId, &Name)`, `SkinCell::Step(EdgeId, Option<&Name>)`; a piece of a decomposed solid maps its IDs back to those of the solid. A caller that split Faces and created Edges in the same feature cannot tell its cells by name: the two pieces of a rim Face carry one name until the namer runs, and a new Edge has none. With the IDs it names the cells by its own record (`Band`).
 
 ## Contracts
 
@@ -170,10 +173,10 @@ Beyond the changes every local face operation brings ([local-face-operations.md]
 | Variant | Data | When |
 |---|---|---|
 | `EdgeNotOnFaces` | the Edge | a chosen Edge bounds none of the Faces, or two |
-| `TooWide` | the chain Edge, the Edge or chain Edge it meets (none for `NotRegular` and `SurfaceEnds`) | the band reaches the rest of the boundary otherwise than along whole Edges, another band, or a centre of curvature |
+| `TooWide` | the chain Edge, the Edge or chain Edge it meets (none for `NotRegular` and `SurfaceEnds`) | the band reaches the rest of the boundary otherwise than along whole Edges, another band, or a centre of curvature; what joins the chain at an end does not reach the distance; the curve at the distance lies outside the Faces |
 | `LeavesSurface` | the Edge between two of the Faces on different Surfaces | the band would cross it |
 | `EndNotFound` | the neighbouring Edge | its Curve cannot be continued to the distance w (a Curve whose data end and that has no definition beyond them) |
-| `OffsetFailed` | the chain Edge | the fit of the offset does not reach its accuracy (`OffsetError::NotConverged`) |
+| `OffsetFailed` | the chain Edge | the fit of the offset does not reach its accuracy (`OffsetError::NotConverged`), or the curve cannot be intersected with the Edges of the Faces |
 
 The world is unchanged by an error.
 
@@ -217,9 +220,9 @@ The translator (`kernel/crates/testing/src/fwpart.rs`, a branch `"lip" => self.l
 |---|---|---|
 | `id` | the name drawn with `new_feature_name(Token::Lip)`; `features[id]` records it | |
 | `kind` | `LipKind::Groove` for `groove`, else `LipKind::Lip` | absent: lip |
-| `faces` (names) | `rim`, each name by `Builder::faces` | empty: the rule of the earlier code base, applied by the translator on the state of the kernel: per translated Edge, the one of its two Faces that lies on a Plane where exactly one does; an Edge without such a Face adds none, and the feature fails with `EdgeNotOnFaces` where the old one failed with `lipFace` |
+| `faces` (names) | `rim`, each name by `Builder::faces` | empty: the rule of the earlier code base, applied by the translator on the state of the kernel: per translated Edge, the one of its two Faces that lies on a Plane where exactly one does; an Edge without such a Face adds none, and the feature fails where the old one failed with `lipFace`: with `NoRimFaces` where no Edge adds one, with `EdgeNotOnFaces` for an Edge none of whose Faces is in the rim |
 | `edges` (`{faces, at}`) | `edges`, each by `Builder::edge` | empty: `NoEdges` where the old failed with `missingReference` |
-| `width` | `width` | absent: 0, `LengthNotPositive` where the old failed with `invalidValue` |
+| `width` | `width`, driven by its expression where the old file gives one (`"=w"`) | absent: 0, `LengthNotPositive` where the old failed with `invalidValue` |
 | `height` | `height` | the same |
 | `propagate` | `propagate` | absent: true |
 
@@ -234,7 +237,7 @@ The earlier code base propagated by the tangent chain of an Edge among all Edges
 | `nothingToCut` (no solid) | `Parameter.NotSolid`, or a reference error where nothing resolves |
 | `invalidValue` (width or height ≤ 0) | `Parameter.LengthNotPositive` |
 | `missingReference` | `Parameter.NoEdges`, `Parameter.NoRimFaces`; an unresolved reference fails in the translator (`Query`) |
-| `lipFace` (a rim not planar; no single planar Face beside an Edge) | `Operation.Band.EdgeNotOnFaces`; a curved rim is no error any more |
+| `lipFace` (a rim not planar; no single planar Face beside an Edge) | `Parameter.NoRimFaces` where no Edge has one, `Operation.Band.EdgeNotOnFaces` for an Edge without one among others; a curved rim is no error any more |
 | `lipTooWide` | `Operation.Band.TooWide` |
 | `lipNoEdges` | `Operation.Band.EdgeNotOnFaces` |
 
@@ -245,7 +248,7 @@ The earlier code base propagated by the tangent chain of an Edge among all Edges
 | a closed chain on a planar rim between walls along the normal (the tray, the housings) | the extruded band united or subtracted | the same volume |
 | the side of a lip beside a leaning wall | stands along the normal of the rim (a kink at the chain) | continues the wall (open point 1) |
 | a groove at an open chain end at a reflex corner | reaches 0.5 · min(w, h) past the neighbouring wall (`GROOVE_PAST`) | ends flush with it (open point 2) |
-| a groove beside a round between rim and wall | cuts into the round within 0.5 · min(w, h) of the chain | the round stays; the groove has a wall along the chain Edge |
+| a groove beside a round between rim and wall | cuts into the round within 0.5 · min(w, h) of the chain | the round is taken out and built again between the wall and the floor of the groove |
 | a curved rim | refused (`lipFace`) | built |
 | a lip that runs into another part of the solid | united through | `Crosses` until the skin unites it |
 | no rim Faces given | the planar Face beside each Edge | the translator chooses them by the same rule; a new feature requires them |
@@ -253,6 +256,8 @@ The earlier code base propagated by the tangent chain of an Edge among all Edges
 ## Tests
 
 ### Unit tests (`pm-operations`, modules `band`, `extend` and `skin`)
+
+Built: the module `band_tests` (every row of the two tables of the band and its failures; the band moved as the feature moves it, against the extrusion of the band and a Boolean, at each Vertex of the table of the skin, for a lip and a groove: a closed band, an end on the boundary of the rim, an end inside it at a Vertex of four Faces; a round between rim and wall built again on the moved band; a band across a Cylinder; a step that runs into an overhang, `Crosses` with the Edge of the step), `extend_tests` (an arc at a reflex corner), the mapped copy of the Edges in `pm-topology`, the feature (`lip_tests`), the round trip through the file in `pm-api`, the translator and the module of the UI. The exact offsets are tested against the ends of the geodesics where `Offsets` lives (`pm-geometric-algorithms`); the existing tests of Extend Surface, Hollow, Offset Surface, Thicken, Move Face and Draft run unchanged with the IDs in the cells.
 
 - Each row of [the boundary of the band](#the-boundary-of-the-band) on a planar rim: a smooth chosen continuation, a mitre at a convex and at a reflex corner of the rim, an unchosen Edge at a convex and at a reflex corner, a square end, a closed chain and a ring Edge; the new Vertex against its construction by hand.
 - Each row of [the band against the rest of the rim](#the-band-against-the-rest-of-the-rim): apart; on whole Edges (w equal to the width of the rim); crossing; touching in a point; on part of an Edge; two chains meeting; w beyond the radius of a round of the rim towards the band; an Edge between two pieces of one Plane crossed; an Edge to a Face on a Cylinder reached (`LeavesSurface`); a hole inside the band.
@@ -295,7 +300,31 @@ None. Decided at the sign-off:
 3. **A band across Faces of different Surfaces is refused with `LeavesSurface`** until a part needs it: `Offsets` measures on one Surface, and a band across a smooth Edge to a Face on another Surface needs geodesics that cross Edges. The old parts have planar rims.
 4. **Gaps, drafts and the mating pair** are not in this feature. The old parts give the groove a width 0.1 above that of the lip by hand; a draft of the sides and a gap would be parameters of the same rule later.
 
+## As built
+
+Corrections of the signed-off design, made while building it; the text above is corrected:
+
+1. **The move is `local_operation`, not `offset_solid`.** The principle is Move Face of the band, and Move Face is the local face operation, which takes the blends beside the chosen Faces out and builds them again. With `offset_solid` a round between rim and wall would have become a step (`Inner`); with the local face operation it follows the band, as it does for Move Face. The row of the table of the move is corrected, and the difference to the earlier code base at a groove beside a round.
+2. **Regions are Faces on equal Surfaces**, not the test of `merge_faces_along`: the distance is measured in the one parameter plane of the region.
+3. **`Band` carries `chain`**, and `sources` lists also an Edge of the Faces that an offset lies on (`BandEdge::Offset`).
+4. **A point of the band on an Edge between two rim Faces of one region splits it**, also an end point, not only a crossing of the offset.
+5. **The neighbour goes on by the definition of its Curve** (`continued_pcurve`), not by `FaceAlgorithmsEdgeRef::continuation`: an intersection Curve whose data end at the Vertex gives `EndNotFound`.
+6. **The point on a closed neighbour** is taken on the Edge or beyond its Vertex, whichever holds it, in the table both Extend Surface and the band use; before, it was always taken beyond the Vertex, which failed for a band ending on an arc at a convex corner and for Extend Surface at an arc at a reflex corner.
+7. **A step at any other Edge of the band is `Side(Edge)`**, as Move Face names it; the design named only the steps at chain, offset and end Edges.
+8. **Width and height are drivable** (`FeatureParameter::Width`, `FeatureParameter::Height`); the design said the translator refuses expressions.
+9. **The translator's rule for `faces: []`** fails with `NoRimFaces` where no Edge has a single planar Face, not with `EdgeNotOnFaces`.
+10. **The feature has no `parameter_locations`**: no number of it is dragged in the view.
+11. **A groove ending at a reflex corner beside a wall along the normal** has its end step in the plane of that wall, facing as it does. The design kept them as two Faces; a solid has no two Faces side by side on one Surface, so the result of every local face operation merges such Faces as a Boolean does ([local-face-operations.md](local-face-operations.md#regularization)).
+
+Not built or not verified:
+
+- The continuation of a neighbouring Edge along the intersection of the Surfaces of its Faces or along a round (`EndNotFound` instead).
+- A band across Faces of different Surfaces (open point 3, `LeavesSurface`).
+- The translated old parts (`js-handle-*`, `hair-dryer-shell-*`, the fixture, the two bug reports): the corpus files have no block `located`; the translation is tested on small old parts written in the tests. Not run.
+
 ## Links to add
+
+Added.
 
 - README.md, the list of features: an entry "Lip/Groove" with the rule in one sentence and a link to this document.
 - [hollow.md](hollow.md), Steps: the reading of the rule at a Vertex of four Faces, and a link to this document as its first user; the change of `SkinCell`.

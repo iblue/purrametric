@@ -46,8 +46,8 @@ fn moved(world: &mut World, body: BodyId, chosen: &[FaceId], distance: f64) -> R
         },
         |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
-            SkinCell::Face(source) => Name::created(name(Token::MoveFace, 9), Token::Offset, vec![source.clone()]),
-            SkinCell::Step(source) => Name::created(
+            SkinCell::Face(_, source) => Name::created(name(Token::MoveFace, 9), Token::Offset, vec![source.clone()]),
+            SkinCell::Step(_, source) => Name::created(
                 name(Token::MoveFace, 9),
                 Token::Side,
                 source.into_iter().cloned().collect(),

@@ -119,7 +119,7 @@ pub(crate) fn local_operation(
         if edges_between(&work, body, [&pair[0], &pair[1]]) != spine.edges {
             return Err(in_the_way(spine.round));
         }
-        supports.push(pair.map(|source| name(SkinCell::Face(&source))));
+        supports.push([0, 1].map(|k| name(SkinCell::Face(spine.supports[k], &pair[k]))));
     }
     let offset = solid_offset::offset_solid(&mut work, body, image_of, &name).map_err(LocalOperationError::Offset)?;
     let mut rebuilt: BTreeMap<BodyId, Vec<Spine>> = BTreeMap::new();
@@ -143,13 +143,13 @@ pub(crate) fn local_operation(
             round: spine.round,
             supports: [named(a), named(b)],
             section: spine.section.clone(),
-            name: Some(name(SkinCell::Face(&blend_name))),
+            name: Some(name(SkinCell::Face(spine.round, &blend_name))),
             edges,
             courses: spine.courses.clone(),
             parts: spine
                 .parts
                 .iter()
-                .map(|(part, old)| (*part, old.as_ref().map(|n| name(SkinCell::Face(n)))))
+                .map(|(part, face, old)| (*part, *face, old.as_ref().map(|n| name(SkinCell::Face(*face, n)))))
                 .collect(),
         };
         // A course is placed by the shares of the length of its run: its edges in the order of the run.
@@ -159,7 +159,9 @@ pub(crate) fn local_operation(
         rebuilt.entry(result).or_default().push(spine);
     }
     for (&result, spines) in &rebuilt {
-        let joints = joint_names(&work, spines, &unblended.joints, |old| name(SkinCell::Face(old)));
+        let joints = joint_names(&work, spines, &unblended.joints, |face, old| {
+            name(SkinCell::Face(face, old))
+        });
         blend_again(&mut work, result, spines, &joints).map_err(|error| {
             LocalOperationError::Rebuild(RebuildError::Fails(
                 spines.iter().map(|s| s.round).collect(),
@@ -245,11 +247,11 @@ fn can_be_taken_out(face: FaceRef<'_>) -> bool {
 /// face at the vertex at the same end of the run of its blend, the start or the end of the path the lanes of the
 /// support on its left take ([`Spine::in_run_order`]). Each name is the one the operation gives that face (`name`). A
 /// face whose blends are not all among `spines`, or whose place is no one vertex, has none: the blend names what it
-/// makes there after its blend.
+/// makes there after its blend. `name` takes the face taken out and its name.
 ///
 /// # Cost
 /// Per corner face the vertices of the edges of its spines; per end face the order of the edges of its spine.
-fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(&Name) -> Name) -> JointNames {
+fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(FaceId, &Name) -> Name) -> JointNames {
     let mut names = JointNames::default();
     for joint in joints {
         let Some(old) = &joint.name else { continue };
@@ -272,7 +274,7 @@ fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(
                 common = common.intersection(&vertices(spine)).copied().collect();
             }
             if let [vertex] = common.into_iter().collect::<Vec<_>>()[..] {
-                names.corners.insert(vertex, name(old));
+                names.corners.insert(vertex, name(joint.face, old));
             }
             continue;
         }
@@ -286,7 +288,7 @@ fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(
                 _ => lane(order[order.len() - 1]).and_then(|l| l.end_vertex()),
             };
             if let Some(vertex) = vertex {
-                names.ends.insert((vertex.id(), round), name(old));
+                names.ends.insert((vertex.id(), round), name(joint.face, old));
             }
         }
     }
@@ -341,8 +343,8 @@ pub(crate) mod tests {
     fn keep(cell: SkinCell<'_>) -> Name {
         match cell {
             SkinCell::Body => named(Token::Body, 1),
-            SkinCell::Face(source) => source.clone(),
-            SkinCell::Step(source) => Name::created(
+            SkinCell::Face(_, source) => source.clone(),
+            SkinCell::Step(_, source) => Name::created(
                 named(Token::MoveFace, 1),
                 Token::Side,
                 source.into_iter().cloned().collect(),

@@ -13,7 +13,7 @@ use pm_geometry::{
     Surface,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, atan2, cos, part_bounds, sin, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, World};
 
@@ -236,6 +236,37 @@ fn an_arc_moves_to_the_arc_about_its_centre() {
     };
     assert!(near(circle.radius(), radius + 5.0));
     assert_eq!(world.body(body).edges().count(), 4);
+}
+
+#[test]
+fn an_arc_at_a_reflex_corner_shrinks_to_the_moved_edge() {
+    // The rectangle 10 × 5 with the quarter disc of radius 5 about (0, 5) on it: its top edge (10, 5) to (5, 5) meets
+    // the arc at a reflex corner. Moved up by 1, the top meets the arc on the arc itself at (√24, 6): the arc shrinks
+    // to begin there, the right side grows to (10, 6). The face gains the strip 5 ≤ y ≤ 6 between the arc and x = 10,
+    // 10 − ∫₀¹ √(25 − s²) ds = 10 − (√24 / 2 + 12.5 · asin(0.2)).
+    let corners = vec![at(0.0, 0.0), at(10.0, 0.0), at(10.0, 5.0), at(5.0, 5.0), at(0.0, 10.0)];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        segment(corners[1], corners[2], 2),
+        segment(corners[2], corners[3], 3),
+        arc((0.0, 5.0), 5.0, 0.0, FRAC_PI_2, 4),
+        segment(corners[4], corners[0], 5),
+    ];
+    let mut world = World::new();
+    let body = sheet(&mut world, &[ProfileLoop { segments, corners }]);
+    let before = 50.0 + 25.0 * PI / 4.0;
+    assert!(near(area(&world, body), before));
+    let moved = extended(&mut world, body, &[at(7.5, 5.0)], 1.0);
+    let gained = 10.0 - (sqrt(24.0) / 2.0 + 12.5 * asin(0.2));
+    assert!(near(area(&world, body), before + gained), "{}", area(&world, body));
+    let [left, right] = ends(&world, moved[0]);
+    assert!(left.coincides(at(sqrt(24.0), 6.0), 1e-9), "{left:?}");
+    assert!(right.coincides(at(10.0, 6.0), 1e-9), "{right:?}");
+    assert_eq!(
+        world.body(body).edges().count(),
+        5,
+        "the arc keeps its place in the loop"
+    );
 }
 
 /// A quarter of a cylinder of radius 20 about z, 30 high, as a sheet.

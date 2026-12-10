@@ -105,7 +105,7 @@ pub enum FeatureParameter {
     Engagement,
     /// The rise of a helix per revolution.
     Pitch,
-    /// The rise of a helix from its start to its end.
+    /// The rise of a helix from its start to its end; the height of a lip or the depth of a groove.
     Height,
     /// The number of revolutions of a helix, not necessarily whole.
     Revolutions,
@@ -148,6 +148,8 @@ pub enum FeatureParameter {
     MoveOffset(usize, Coordinate),
     /// The weight of the move of a control point of an Edit Curve with this index, where it sets one.
     MoveWeight(usize),
+    /// The width of the band of a lip or a groove, across its rim from the chain.
+    Width,
 }
 
 /// A number of a feature to read or to write, with its kind: where a feature keeps it.

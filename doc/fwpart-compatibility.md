@@ -33,7 +33,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 4 | Move Face, with the rule of the local face operations | [local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md) | | built |
 | 5 | Draft | [draft.md](draft.md) | 1, 4 | built |
 | 6 | Dome, with the pole of the sweep Surface before it | [dome.md](dome.md) | 4 | not built |
-| 7 | Lip and Groove, with the shared pieces of the tools along Edges | [edge-sweeps.md](edge-sweeps.md), [lip.md](lip.md) | 4 | not built |
+| 7 | Lip and Groove, with the shared pieces of the tools along Edges | [edge-sweeps.md](edge-sweeps.md), [lip.md](lip.md) | 4 | built |
 | 8 | Pipe Cut | [pipe-cut.md](pipe-cut.md) | 1, 7 | not built |
 | 9 | Fillet profiles: curvature continuous and chord width | [fillet-profiles.md](fillet-profiles.md) | 3 | built |
 | 10 | Full round | [fillet-full-round.md](fillet-full-round.md) | 9 | not built |

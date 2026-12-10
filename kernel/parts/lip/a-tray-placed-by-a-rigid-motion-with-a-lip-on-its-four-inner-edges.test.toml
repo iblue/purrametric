@@ -1,0 +1,14 @@
+# Checked by hand: the tray on the right plane, turned by 30° in it and moved by (7, −11): the volume and the
+# area of the tray with the lip on its four inner edges, 11994 and 12676, and its centroid moved with it.
+description = "The tray of 60 by 40 by 20 on the right plane, turned by 30 degrees in it and moved, a lip of width 1 and height 1.5 on the four inner edges."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 36
+vertices = 24
+genus = 0
+volume = 11994.000000000005
+area = 12676.0
+centroid = [7.227238619309659, 21.320508075688767, -22.980762113533157]

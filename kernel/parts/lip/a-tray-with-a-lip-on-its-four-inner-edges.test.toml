@@ -1,0 +1,16 @@
+# Checked by hand: the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# The band is the ring between 56 × 36 and 58 × 38, raised by 1.5: + (2204 − 2016) · 1.5 = + 282, 11994. Faces:
+# the 11 of the tray, the rim split into the band and the rest, four steps at the offset. Area: the inner walls
+# grow by 184 · 1.5 = 276, the steps 192 · 1.5 = 288, 12676.
+description = "The tray of 60 by 40 by 20 hollowed with walls of 2, a lip of width 1 and height 1.5 on the four inner edges of its rim."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 36
+vertices = 24
+genus = 0
+volume = 11993.999999999985
+area = 12675.999999999998
+centroid = [30.0, 20.0, 7.227238619309655]

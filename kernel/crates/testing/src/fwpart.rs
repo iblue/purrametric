@@ -290,6 +290,7 @@ impl Builder {
             "shell" => self.shell(f),
             "moveFace" => self.move_face(f),
             "draft" => self.draft(f),
+            "lip" => self.lip(f),
             "sweep" => self.sweep(f),
             "loft" => self.loft(f),
             "moveBody" => self.move_body(f),

@@ -41,6 +41,7 @@ import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feat
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
+import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
 import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
 import { newDraft } from './draft-feature';
 import { newRib } from './rib-feature';
@@ -1281,7 +1282,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']],
-      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -2316,6 +2317,60 @@ describe('the move face feature', () => {
 
   it('has one number, its distance, which its field enters', () => {
     expect(SPEC_NUMBERS(moved)).toEqual([{ type: 'distance' }]);
+  });
+});
+
+describe('the lip feature', () => {
+  // 1 and 2 are faces of the solid 9, 5 an edge of face 1, 3 the face of the surface body 11.
+  const lip = {
+    type: 'lip' as const,
+    kind: 'lip' as const,
+    rim: [1],
+    edges: [5],
+    width: 2,
+    height: 1,
+    propagate: true,
+  };
+
+  it('takes the selected edges of solids as the chain and the selected faces of solids as the rim', () => {
+    expect([DEFAULT_LIP_WIDTH, DEFAULT_LIP_HEIGHT]).toEqual([1, 1]);
+    expect(newLip(stateWithFaces([1, 5, 3, 7], true))).toEqual({
+      type: 'lip',
+      kind: 'lip',
+      rim: [1],
+      edges: [5],
+      width: DEFAULT_LIP_WIDTH,
+      height: DEFAULT_LIP_HEIGHT,
+      propagate: true,
+    });
+  });
+
+  it('is complete with an edge and a rim face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.lip.complete(lip)).toBe(true);
+    expect(FEATURES.lip.previewable(lip)).toBe(true);
+    expect(FEATURES.lip.complete({ ...lip, edges: [] })).toBe(false);
+    expect(FEATURES.lip.complete({ ...lip, rim: [] })).toBe(false);
+    expect(FEATURES.lip.defaultPreview(lip)).toBe('ghost');
+    expect(FEATURES.lip.tabs).toEqual(['features']);
+    expect(FEATURES.lip.group).toBe('modify');
+  });
+
+  it('takes edges for the chain and faces of solids for the rim, a pick toggling one', () => {
+    const state = stateWithFaces([], true);
+    const [edges, rim] = FEATURES.lip.fields(lip);
+    expect(edges?.pick(lip, { kind: 'edge', name: 5 }, state)).toEqual({ ...lip, edges: [] });
+    expect(edges?.pick(lip, { kind: 'face', name: 2 }, state)).toBeNull();
+    expect(rim?.pick(lip, { kind: 'face', name: 2 }, state)).toEqual({ ...lip, rim: [1, 2] });
+    expect(rim?.pick(lip, { kind: 'face', name: 3 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields', () => {
+    expect(SPEC_NAMES.names(lip)).toEqual([5, 1]);
+    expect(SPEC_NAMES.renamed(lip, (name) => name + 100)).toEqual({ ...lip, rim: [101], edges: [105] });
+  });
+
+  it('has two numbers, its height and its width, which its fields enter', () => {
+    expect(SPEC_NUMBERS(lip)).toEqual([{ type: 'height' }, { type: 'width' }]);
   });
 });
 

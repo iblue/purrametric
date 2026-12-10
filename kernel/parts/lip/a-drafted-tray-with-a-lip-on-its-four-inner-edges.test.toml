@@ -1,0 +1,18 @@
+# Checked by hand, t = tan 3°, c = cos 3°: the outer walls at the height z are (60 − 2zt) × (40 − 2zt), the
+# inner ones 4 / c narrower from the floor at z = 2 up; the tray ∫₀²⁰ (60 − 2zt)(40 − 2zt) dz −
+# ∫₂²⁰ (60 − 2zt − 4 / c)(40 − 2zt − 4 / c) dz = 11533.9004.
+# The band of width 1 outside the inner edges at the rim, raised by 1.5: its step stands along the normal of
+# the rim, its inner side continues the drafted inner walls, so its cross section at z is the rectangle of the
+# step less the inner walls at z: + 279.7296, 11813.6299.
+description = "The tray of 60 by 40 by 20 with its walls drafted inwards by 3 degrees before the hollow, a lip of width 1 and height 1.5 on the four inner edges."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 36
+vertices = 24
+genus = 0
+volume = 11813.629939406015
+area = 12470.956588738825
+centroid = [30.00000000000001, 20.000000000000004, 7.150567569370058]

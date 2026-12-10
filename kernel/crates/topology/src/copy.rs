@@ -14,7 +14,8 @@ use crate::world::World;
 
 /// A copy of a body ([`World::copy_body_mapped`]).
 ///
-/// Invariant: `faces` pairs every face of the original, in the order of their IDs, with its copy in `body`.
+/// Invariant: `faces` pairs every face of the original, in the order of their IDs, with its copy in `body`; `edges`
+/// pairs every edge of the original, in the order it first occurs in the loops of those faces, with its copy.
 /// Established by [`World::copy_body_mapped`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyCopy {
@@ -22,6 +23,8 @@ pub struct BodyCopy {
     pub body: BodyId,
     /// Per face of the original its copy.
     pub faces: Vec<(FaceId, FaceId)>,
+    /// Per edge of the original its copy.
+    pub edges: Vec<(EdgeId, EdgeId)>,
 }
 
 /// What a copy of a body takes from its world ([`World::copied`]): the kind and the name of the body, its shells, and
@@ -61,7 +64,7 @@ impl World {
     /// some faces of the copy.
     ///
     /// # Cost
-    /// That of [`World::copy_body`], and a pair of IDs per face.
+    /// That of [`World::copy_body`], and a pair of IDs per face and per edge.
     pub fn copy_body_mapped(&mut self, body: BodyId) -> BodyCopy {
         let copied = self.copied(body);
         self.add_copied(copied)
@@ -143,12 +146,14 @@ impl World {
             vertex_map.insert(v, self.add_vertex(data.point, data.tol, data.name));
         }
         let mut edge_map = BTreeMap::new();
+        let mut edge_pairs = Vec::with_capacity(copied.edges.len());
         for (e, data) in copied.edges {
             let start = data.start.map(|v| vertex_map[&v]);
             let end = data.end.map(|v| vertex_map[&v]);
             let new = self.add_edge(data.curve, data.t0, data.t1, start, end, data.tol, data.name);
             self.edges.get_mut(new).smooth = data.smooth;
             edge_map.insert(e, new);
+            edge_pairs.push((e, new));
         }
         let mut face_map = Vec::with_capacity(copied.faces.len());
         for (face, data, loops) in copied.faces {
@@ -180,6 +185,7 @@ impl World {
         BodyCopy {
             body: copy,
             faces: face_map,
+            edges: edge_pairs,
         }
     }
 

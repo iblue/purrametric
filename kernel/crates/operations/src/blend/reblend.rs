@@ -74,9 +74,9 @@ pub(crate) struct Spine {
     /// a blend without a course.
     pub courses: [Option<Arc<RunCourse>>; 2],
     /// The faces of the blend of a run as they were: per face the part of the run it covered, its lower share and its
-    /// higher one, read like `courses`, with its name. A new face of the run takes the name of the old face whose part
-    /// holds the middle of its own ([`name_parts`]). Empty for a blend without a course.
-    pub parts: Vec<([f64; 2], Option<Name>)>,
+    /// higher one, read like `courses`, the face and its name. A new face of the run takes the name of the old face
+    /// whose part holds the middle of its own ([`name_parts`]). Empty for a blend without a course.
+    pub parts: Vec<([f64; 2], FaceId, Option<Name>)>,
 }
 
 impl Spine {
@@ -250,6 +250,8 @@ pub(crate) struct Joint {
     /// A corner face where blends meet ([`BlendKind::Corner`]); an end face that closes one otherwise
     /// ([`BlendKind::End`]).
     pub corner: bool,
+    /// The face, in the body it was taken out of.
+    pub face: FaceId,
     /// Its name.
     pub name: Option<Name>,
     /// The sharp vertex its blends end at, in the body they were taken out of.
@@ -1050,6 +1052,7 @@ fn sharp_ends(
         }
         joined.push(Joint {
             corner: matches!(world.face(f).blend(), Some(BlendKind::Corner)),
+            face: f,
             name: world.face_name(f),
             vertex,
             ends: joins,
@@ -1469,7 +1472,7 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
             continue;
         };
         // The middle of a part between two control places lies half a part away from the share of every control place.
-        let holding = spine.parts.iter().find(|([lo, hi], _)| {
+        let holding = spine.parts.iter().find(|([lo, hi], _, _)| {
             compare_exact(
                 *lo,
                 middle,
@@ -1481,7 +1484,7 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
                     "the middle of a part and the share of a control place, half a part apart",
                 ) == Ordering::Less
         });
-        if let Some((_, Some(name))) = holding {
+        if let Some((_, _, Some(name))) = holding {
             world.face_mut(f).set_name(name.clone());
         }
     }
@@ -1598,7 +1601,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             name: world.face_name(r.face),
             courses: r.run.as_ref().map(|p| p.courses.clone()).unwrap_or_default(),
             parts: match r.run {
-                Some(_) => r.faces.iter().map(|&(f, part)| (part, world.face_name(f))).collect(),
+                Some(_) => r.faces.iter().map(|&(f, part)| (part, f, world.face_name(f))).collect(),
                 None => Vec::new(),
             },
         })
@@ -2142,7 +2145,7 @@ mod tests {
         let samples: Vec<(f64, f64)> = course.samples().iter().map(|s| (s.at, s.value)).collect();
         let forward = [(0.0, 1.0), (0.25, 3.0), (1.0, 2.0)];
         let backward = [(0.0, 2.0), (0.75, 3.0), (1.0, 1.0)];
-        let parts: Vec<[f64; 2]> = spine.parts.iter().map(|&(part, _)| part).collect();
+        let parts: Vec<[f64; 2]> = spine.parts.iter().map(|&(part, _, _)| part).collect();
         if samples == forward {
             assert_eq!(parts, vec![[0.0, 0.25], [0.25, 1.0]]);
         } else {

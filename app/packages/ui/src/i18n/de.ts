@@ -302,6 +302,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.moveFace':
     'Flächen eines Volumenkörpers entlang ihrer Normalen um einen Abstand verschieben; die Flächen um sie folgen.',
+  'tip.lip':
+    'Ein Band von Randflächen entlang einer Kette ihrer Kanten anheben (Lippe) oder absenken (Nut), damit zwei Gehäusehälften ineinandergreifen.',
   'tip.draft':
     'Flächen eines Volumenkörpers um einen Winkel gegen eine Entformungsrichtung neigen, um die Linie, in der sie eine neutrale Ebene schneiden.',
   'tip.planarSurface':
@@ -1077,6 +1079,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'draft.angle': 'Formschrägenwinkel',
   'draft.reversePull': 'Entformungsrichtung umkehren',
   'draft.propagate': 'Tangential fortsetzen',
+  'lip.section': 'Lippe/Nut',
+  'lip.edges': 'Kanten der Kette',
+  'lip.edgesHint': 'Kanten des Rands wählen, entlang derer das Band läuft, meist seine inneren Kanten.',
+  'lip.rim': 'Randflächen',
+  'lip.rimHint': 'Flächen von Volumenkörpern wählen, auf denen das Band liegt.',
+  'lip.kind': 'Art',
+  'lip.kind.lip': 'Lippe (erhaben)',
+  'lip.kind.groove': 'Nut (vertieft)',
+  'lip.width': 'Breite',
+  'lip.height': 'Höhe',
+  'lip.depth': 'Tiefe',
+  'lip.propagate': 'Tangential fortsetzen',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1242,6 +1256,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.tolerance': 'Toleranz',
   'parameter.moveOffset': 'Verschiebung',
   'parameter.moveWeight': 'Gewicht einer Verschiebung',
+  'parameter.width': 'Breite',
   'pattern.skipSection': 'Zu überspringende Instanzen',
   'pattern.skip': 'Übersprungen',
   'pattern.skipHint': 'Klicke den Marker einer Instanz in der Ansicht an.',
@@ -1532,6 +1547,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.SplitBody': 'Körper teilen',
   'token.SplitFace': 'Fläche teilen',
   'token.Draft': 'Formschräge',
+  'token.Lip': 'Lippe/Nut',
   'token.OffsetFace': 'Fläche versetzen',
   'token.MoveFace': 'Fläche verschieben',
   'token.DeleteFace': 'Fläche löschen',
@@ -1775,6 +1791,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NothingSplit':
     'Keine Kurve von {o0} teilt eine Fläche: Jede liegt auf einer Kante der Flächen, außerhalb von ihnen oder endet in ihnen. Kurven zeichnen, die sich schließen oder von Kante zu Kante laufen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
+  'error.Parameter.NoEdges': 'Die Kanten wählen, entlang derer das Band läuft.',
+  'error.Parameter.NoRimFaces': 'Die Randflächen wählen, auf denen das Band liegt.',
   'error.Parameter.NoRoomForWalls':
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
   'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
@@ -2147,6 +2165,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Extend.SidesDoNotMeet':
     'Die Kanten an den Enden der verlängerten Kante schließen deren neuen Rand nicht ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} würde sich selbst durchdringen: Der Abstand ist zu groß.',
+  'error.Operation.Band.EdgeNotOnFaces': '{o0} ist keine Kante genau einer der Randflächen.',
+  'error.Operation.Band.TooWide': 'Das Band entlang {o0} ist zu breit für seine Randflächen.',
+  'error.Operation.Band.LeavesSurface':
+    'Das Band würde {o0} erreichen, hinter der der Rand auf einer anderen Oberfläche liegt: Ein Band bleibt auf der Oberfläche seines Rands.',
+  'error.Operation.Band.EndNotFound': 'Die Kurve von {o0} lässt sich nicht so weit fortsetzen, wie das Band reicht.',
+  'error.Operation.Band.OffsetFailed':
+    'Die Kante des Bands entlang {o0} ließ sich nicht auf ihre Genauigkeit berechnen.',
   'error.Operation.Patch.DoesNotClose': 'Die Flächen um {o0} schließen das Loch nicht, das sie hinterlässt.',
   'error.Operation.Patch.OpenWound': '{o0} liegt am Rand ihres Flächenkörpers: Das Loch bliebe dort offen.',
   'error.Operation.Patch.NotCovered':
