@@ -510,6 +510,32 @@ impl<'a> ToolMotion<'a> {
     }
 }
 
+/// What the names of the edges of a swept profile are, which the cells swept from them are named after and a failure
+/// names them by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EdgeNames {
+    /// The names of the pieces of entities of a sketch ([`SketchSegment::name`]): the merged name of every entity a
+    /// stretch several of them share lies on, so that a cell is named after each of them.
+    Entities,
+    /// The names of edges, of the model or of the feature itself, each the one source of a cell as it is, also a merged
+    /// one.
+    Edges,
+}
+
+impl EdgeNames {
+    /// The sources an edge named `name` gives a cell swept from it: its parts for the edge of a piece of entities (each
+    /// entity it lies on), the name itself for an edge.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn sources(self, name: &Name) -> &[Name] {
+        match self {
+            EdgeNames::Entities => name.parts(),
+            EdgeNames::Edges => std::slice::from_ref(name),
+        }
+    }
+}
+
 /// Whether the side faces of a swept body that lie side by side on one surface are merged when it is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SideFaces {
@@ -542,8 +568,19 @@ pub(crate) fn swept_tool(
     let creator = ctx.creator().clone();
     let cap = ctx.created(Token::Start, profile.sources.clone());
     let names = motion.path_names();
-    let name = |world: &World, cell| cell_name(&creator, &profile.sources, names, None, world, motion.named_cell(cell));
-    let solid = swept_body(ctx, &loops, plane, motion, cap, name, faces)?;
+    let name = |world: &World, cell| {
+        let cell = motion.named_cell(cell);
+        cell_name(
+            &creator,
+            &profile.sources,
+            names,
+            None,
+            EdgeNames::Entities,
+            world,
+            cell,
+        )
+    };
+    let solid = swept_body(ctx, &loops, plane, motion, cap, name, faces, EdgeNames::Entities)?;
     let marker = marker(ctx, solid, &profile.sources);
     Ok(Tool {
         body: solid,
@@ -556,7 +593,8 @@ pub(crate) fn swept_tool(
 /// named as the segments), swept by `motion` into a new body named `Body()` of the feature, the cells named by `name`,
 /// the sides on one surface merged into one face with both names ([`Regeneration::merge_swept`]) or left apart as
 /// `faces` says, the sheet removed. Edges and vertices `name` leaves implicit are named after their faces at the end
-/// of the feature. A failed sweep leaves no body behind, so that the feature can sweep otherwise.
+/// of the feature. A failed sweep leaves no body behind, so that the feature can sweep otherwise; it names the edges of
+/// the sheet as `edges` says what their names are.
 ///
 /// # Preconditions
 /// `loops` bound a planar region on `plane` as [`pm_operations::OperationsWorld::planar_sheet`] requires.
@@ -568,6 +606,11 @@ pub(crate) fn swept_tool(
 /// # Cost
 /// Per segment of the loops a vertex, an edge and a lane of the sheet, and the sweep: O(segments × segments of the
 /// path) objects.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the profile as loops on its plane, the motion, and how the sheet, the cells, the side faces and the \
+              edges of a failure are named"
+)]
 pub(crate) fn swept_body(
     ctx: &mut Regeneration<'_>,
     loops: &[ProfileLoop],
@@ -576,6 +619,7 @@ pub(crate) fn swept_body(
     sheet_face: Name,
     name: impl Fn(&World, SweepCell) -> Option<Name>,
     faces: SideFaces,
+    edges: EdgeNames,
 ) -> Result<BodyId, FeatureError> {
     let sheet = sheet(ctx, loops, plane, sheet_face);
     let body = ctx.created(Token::Body, Vec::new());
@@ -589,7 +633,7 @@ pub(crate) fn swept_body(
     let solid = match swept {
         Ok(solid) => solid,
         Err(error) => {
-            let failure = sweep_failure(ctx.state().world(), kind, error, names);
+            let failure = sweep_failure(ctx.state().world(), kind, error, names, edges);
             ctx.state_mut().world_mut().remove_body(sheet);
             return Err(failure);
         }
@@ -742,11 +786,11 @@ pub(crate) fn swept_sheets(
             world.curve_profile(plane, &contours)
         })
         .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
-    swept_curve_sheets(ctx, profile, motion)
+    swept_curve_sheets(ctx, profile, motion, EdgeNames::Entities)
 }
 
 /// The sheets of the curves `profile`, in the world, swept by `motion`: the sweep, naming, merging and removal of the
-/// curves of [`swept_sheets`].
+/// curves of [`swept_sheets`], the cells named after the edges of the profile as `edges` says what their names are.
 ///
 /// # Preconditions
 /// `profile` has the plane the motion needs; `motion` has no draft.
@@ -760,11 +804,12 @@ pub(crate) fn swept_curve_sheets(
     ctx: &mut Regeneration<'_>,
     profile: CurveProfile,
     motion: ToolMotion<'_>,
+    edges: EdgeNames,
 ) -> Result<Vec<BodyId>, FeatureError> {
     let creator = ctx.creator().clone();
     let body = ctx.created(Token::Body, Vec::new());
     let (kind, names, boundary) = (motion.kind(), motion.path_names(), motion.last_joint());
-    let name = |world: &World, cell| cell_name(&creator, &[], names, boundary, world, cell);
+    let name = |world: &World, cell| cell_name(&creator, &[], names, boundary, edges, world, cell);
     let swept = ctx.operation(kind, |world| match motion {
         ToolMotion::Extrude(vector) => world.extrude_curves(&profile, vector, body, name),
         ToolMotion::Drafted { .. } => panic!("a profile of curves has no draft: a contour has no outside"),
@@ -772,7 +817,7 @@ pub(crate) fn swept_curve_sheets(
         ToolMotion::Path(path, _) => world.sweep_curves(&profile, path, body, name),
     });
     // A failure names the edges of the profile, which live until it is translated.
-    let swept = swept.map_err(|error| sweep_failure(ctx.state().world(), kind, error, names));
+    let swept = swept.map_err(|error| sweep_failure(ctx.state().world(), kind, error, names, edges));
     ctx.operation(OperationKind::CurveProfile, |world| world.remove_curve_profile(profile));
     let sheets = swept?;
     for &sheet in &sheets {
@@ -1006,7 +1051,8 @@ pub(crate) fn sketch_names(ctx: &Regeneration<'_>, sketches: Vec<u32>) -> Vec<Na
     names
 }
 
-/// The segment `s` of a sketch carried into space by `place`, with the name of its entity.
+/// The segment `s` of a sketch carried into space by `place`, with the name of its entity, or of every entity it lies
+/// on merged ([`SketchSegment::name`]).
 fn profile_segment(s: &SketchSegment, place: &Transform) -> ProfileSegment {
     ProfileSegment {
         curve: s.curve.transformed(place),
@@ -1017,12 +1063,12 @@ fn profile_segment(s: &SketchSegment, place: &Transform) -> ProfileSegment {
         } else {
             Direction::Along
         },
-        name: s.entity.clone(),
+        name: s.name(),
     }
 }
 
 /// The loops of a profile carried from the sketch into space by `place`, segment by segment with the name of the
-/// entity at each.
+/// entities at each ([`SketchSegment::name`]).
 pub(crate) fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
     loops
         .iter()
@@ -1033,8 +1079,8 @@ pub(crate) fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<Prof
         .collect()
 }
 
-/// The contours of a sketch carried into space by `place`, segment by segment with the name of the entity at each, an
-/// open one with the names of the points at its ends.
+/// The contours of a sketch carried into space by `place`, segment by segment with the name of the entities at each
+/// ([`SketchSegment::name`]), an open one with the names of the points at its ends.
 pub(crate) fn profile_contours(contours: &[SketchContour], place: &Transform) -> Vec<ProfileContour> {
     contours
         .iter()
@@ -1074,19 +1120,21 @@ fn sheet(ctx: &mut Regeneration<'_>, loops: &[ProfileLoop], plane: Plane, face: 
 ///
 /// | Cell | Name |
 /// |---|---|
-/// | side face | `Side(entity)` after the entity of its edge (the edges of a profile carry the names of their entities) and, along a path of entities (`path`, by segment), the entity of its segment |
+/// | side face | `Side(entity)` after the entity of its edge (the edges of a profile carry the names of their entities) and, along a path of entities (`path`, by segment), the entity of its segment; for an edge on a stretch several entities share one such name per entity, merged ([`Creator::created_for_each`]) |
 /// | cap | `Start(regions)`, `End(regions)` |
-/// | copy of an edge at an end of the path of a profile of curves | `StartEdge(entity)` at the first joint, `EndEdge(entity)` at the last one (`boundary`): the boundary of the sheet, where a solid has its caps |
+/// | copy of an edge at an end of the path of a profile of curves | `StartEdge(entity)` at the first joint, `EndEdge(entity)` at the last one (`boundary`), merged per entity as the side face: the boundary of the sheet, where a solid has its caps |
 /// | side edge of a vertex that carries a name, the end of an open contour | `SideEdge(point)`, with the entity of the segment along a path: the boundary of the sheet beside the contour |
 /// | every other edge and every vertex | implicit |
 ///
 /// `boundary` is the last joint of an open path for a profile of curves ([`ToolMotion::last_joint`]), none for a
-/// profile with a face, whose copies lie between a side face and a cap.
+/// profile with a face, whose copies lie between a side face and a cap. `edges` says what the names of the edges of
+/// the profile are.
 fn cell_name(
     creator: &Creator,
     regions: &[Name],
     path: Option<&[Name]>,
     boundary: Option<u32>,
+    edges: EdgeNames,
     world: &World,
     cell: SweepCell,
 ) -> Option<Name> {
@@ -1094,48 +1142,94 @@ fn cell_name(
     let entity = |edge| {
         let name = world.edge(edge).name();
         name.expect("the edges of a profile carry the names of their entities")
-            .clone()
     };
-    let along = |source: Name, segment: u32| {
-        let of_segment = path.map(|path| path[segment as usize].clone());
-        std::iter::once(source).chain(of_segment).collect::<Vec<Name>>()
+    let of_segment = |segment: u32| path.map(|path| std::slice::from_ref(&path[segment as usize]));
+    let after_edge = |role, edge, segment: Option<u32>| {
+        let places: Vec<&[Name]> = std::iter::once(edges.sources(entity(edge)))
+            .chain(segment.and_then(of_segment))
+            .collect();
+        Some(creator.created_for_each(role, Name::one_of_each(&places)))
     };
     match cell {
-        SweepCell::Side(edge, segment) => created(Token::Side, along(entity(edge), segment)),
+        SweepCell::Side(edge, segment) => after_edge(Token::Side, edge, Some(segment)),
         SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, regions.to_vec()),
         SweepCell::Cap(_, SweepEnd::End) => created(Token::End, regions.to_vec()),
         SweepCell::EdgeCopy(edge, joint) => match boundary {
-            Some(_) if joint == 0 => created(Token::StartEdge, vec![entity(edge)]),
-            Some(last) if joint == last => created(Token::EndEdge, vec![entity(edge)]),
+            Some(_) if joint == 0 => after_edge(Token::StartEdge, edge, None),
+            Some(last) if joint == last => after_edge(Token::EndEdge, edge, None),
             Some(_) | None => None,
         },
         SweepCell::Rail(vertex, segment) => {
             let point = world.vertex(vertex).name()?;
-            created(Token::SideEdge, along(point.clone(), segment))
+            let sources = std::iter::once(point.clone()).chain(of_segment(segment).into_iter().flatten().cloned());
+            created(Token::SideEdge, sources.collect())
         }
         SweepCell::VertexCopy(..) => None,
     }
 }
 
 /// The failure of a feature from a failed sweep `operation` of a profile in `world`: the objects the error names, as
-/// names (an edge of the profile by the name of its entity, a segment of the path by `path`, the joint between two
-/// segments by both).
+/// names (an edge of the profile by the name of its entity, every entity of a stretch several of them share, as
+/// `edges` says what the names of the edges are; a segment of the path by `path`, the joint between two segments by
+/// both).
 pub(crate) fn sweep_failure(
     world: &World,
     operation: OperationKind,
     error: SweepError,
     path: Option<&[Name]>,
+    edges: EdgeNames,
 ) -> FeatureError {
+    let edge_objects = |of: &[EdgeId]| -> Vec<Name> {
+        of.iter()
+            .filter_map(|&edge| world.edge(edge).name())
+            .flat_map(|name| edges.sources(name).iter().cloned())
+            .collect()
+    };
+    let objects = match error {
+        SweepError::Unsupported(edge, _) | SweepError::DraftCollapses(edge) => edge_objects(&[edge]),
+        SweepError::TouchesAxis(a, b) | SweepError::DraftCrosses(a, b) => edge_objects(&[a, b]),
+        SweepError::TooShort(_)
+        | SweepError::CrossesAxis(_)
+        | SweepError::TwistDoesNotClose
+        | SweepError::UnsupportedPath(_)
+        | SweepError::TangentAlongDirection(_)
+        | SweepError::Reverses(_)
+        | SweepError::Folds(_)
+        | SweepError::TurnsOverlap(_)
+        | SweepError::PathCorner(_) => path_objects(error, path),
+    };
+    FeatureError::Operation(OperationFailure {
+        operation,
+        error: OperationError::Sweep(error),
+        objects,
+        position: None,
+    })
+}
+
+/// The failure of a feature from the error `error` of the path of a sweep alone, before a profile is swept along it
+/// (e.g. a segment that is no motion of a profile): the objects it names by `path`, the names of the entities of the
+/// path by segment.
+///
+/// # Preconditions
+/// `error` names no edge of a profile, which a path without one has none of.
+pub(crate) fn path_failure(operation: OperationKind, error: SweepError, path: &[Name]) -> FeatureError {
+    FeatureError::Operation(OperationFailure {
+        operation,
+        error: OperationError::Sweep(error),
+        objects: path_objects(error, Some(path)),
+        position: None,
+    })
+}
+
+/// The objects the error `error` of a sweep names on its path `path` (by segment): a segment by its name, the joint
+/// between two segments by both, nothing where it names neither.
+///
+/// # Preconditions
+/// `error` names no edge of the profile.
+fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
-    let objects: Vec<Name> = match error {
+    match error {
         SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),
-        SweepError::Unsupported(edge, _) | SweepError::DraftCollapses(edge) => {
-            world.edge(edge).name().cloned().into_iter().collect()
-        }
-        SweepError::TouchesAxis(a, b) | SweepError::DraftCrosses(a, b) => [a, b]
-            .into_iter()
-            .filter_map(|edge| world.edge(edge).name().cloned())
-            .collect(),
         SweepError::UnsupportedPath(k)
         | SweepError::TangentAlongDirection(k)
         | SweepError::Reverses(k)
@@ -1149,28 +1243,28 @@ pub(crate) fn sweep_failure(
             }
             None => Vec::new(),
         },
-    };
-    FeatureError::Operation(OperationFailure {
-        operation,
-        error: OperationError::Sweep(error),
-        objects,
-        position: None,
-    })
+        SweepError::Unsupported(..)
+        | SweepError::DraftCollapses(_)
+        | SweepError::TouchesAxis(..)
+        | SweepError::DraftCrosses(..) => {
+            panic!("an error that names an edge of the profile is named by its edges, not by the path: {error:?}")
+        }
+    }
 }
 
 /// `Add`: one union of the first body of the scope with the other bodies and the tools. A body of the result with no
 /// face of a body of the scope holds only tools: they stay apart, each recognised by its marker. A face of the result
-/// comes from a face of the scope if one of its roots ([`Name::roots`]) is the root of the name that face had before
-/// the union: a piece of a face keeps its name, and a face the union merges with a face of a tool is named after both.
-/// Whichever operand's name a body of the result carries does not decide.
+/// comes from a face of the scope if a part of its root ([`Name::root`], [`Name::parts`]) is a part of the root of the
+/// name that face had before the union: a piece of a face keeps its name, and a face the union merges with a face of a
+/// tool is named after both. Whichever operand's name a body of the result carries does not decide.
 ///
 /// # Errors
 /// [`ParameterError::NoContact`] with the regions of the profiles, or the names of the copies, whose tools stay
 /// separate; the errors of the boolean.
 ///
 /// # Cost
-/// The boolean, the sorted roots of the names of the faces of the scope, and a binary search per root of a face of the
-/// bodies of the result.
+/// The boolean, the sorted parts of the roots of the names of the faces of the scope, and a binary search per part of
+/// the root of a face of the bodies of the result.
 pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     if ctx.state().world().body(targets[0]).kind() == BodyKind::Sheet {
         return add_sheets(ctx, targets, tools);
@@ -1183,7 +1277,7 @@ pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]
     let world = ctx.state().world();
     let mut scope_faces: Vec<Name> = targets
         .iter()
-        .flat_map(|&b| world.body(b).faces().map(|f| f.name().root()))
+        .flat_map(|&b| world.body(b).faces().flat_map(|f| f.name().root().parts().to_vec()))
         .collect();
     scope_faces.sort();
     scope_faces.dedup();
@@ -1192,7 +1286,13 @@ pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]
     let mut regions: Vec<Name> = Vec::new();
     for &b in &result.bodies {
         let body = world.body(b);
-        let of_scope = |f: FaceRef<'_>| f.name().roots().iter().any(|r| scope_faces.binary_search(r).is_ok());
+        let of_scope = |f: FaceRef<'_>| {
+            f.name()
+                .root()
+                .parts()
+                .iter()
+                .any(|p| scope_faces.binary_search(p).is_ok())
+        };
         if body.faces().any(of_scope) {
             continue;
         }

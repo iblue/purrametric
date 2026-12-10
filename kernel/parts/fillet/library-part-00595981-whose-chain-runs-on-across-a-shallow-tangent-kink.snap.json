@@ -12,10 +12,10 @@
       "edges": 57,
       "vertices": 28,
       "genus": 4,
-      "volume": 6424.700983799754,
-      "area": 5113.475417244155,
+      "volume": 6424.700983799757,
+      "area": 5113.475417244159,
       "centroid": [
-        0.01648352228254013,
+        0.016483522282546348,
         34.21278822644433,
         3.175
       ],
@@ -67,8 +67,8 @@
       "edges": 5,
       "vertices": 0,
       "genus": 0,
-      "volume": 1022.5755554832905,
-      "area": 955.0243040507356,
+      "volume": 1022.5755554832904,
+      "area": 955.024304050736,
       "centroid": [
         46.299491077661514,
         54.69215288758278,
@@ -105,8 +105,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 2160,
-        "Projections": 259,
+        "CurveEvaluations": 2088,
+        "Projections": 223,
         "SurfaceEvaluations": 1278
       }
     },
@@ -115,16 +115,16 @@
       "counters": {
         "BandParts": 60,
         "Classifications": 492,
-        "CurveEvaluations": 93050,
+        "CurveEvaluations": 92884,
         "CurveSurfaceIntersections": 227,
         "IsolationParts": 8184,
-        "LeafCopies": 37,
+        "LeafCopies": 63,
         "MarchingSteps": 3774,
         "NewtonSolves": 16045,
         "NewtonSteps": 18296,
         "NotConverged": 142,
-        "Projections": 10369,
-        "RootSteps": 8646,
+        "Projections": 10295,
+        "RootSteps": 8644,
         "SurfaceEvaluations": 125604,
         "SurfaceIntersections": 66
       }
@@ -159,7 +159,7 @@
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 3,
         "IsolationParts": 18,
-        "LeafCopies": 3,
+        "LeafCopies": 4,
         "Projections": 103,
         "SurfaceEvaluations": 244,
         "SurfaceIntersections": 3
@@ -171,7 +171,7 @@
         "Classifications": 8,
         "CurveEvaluations": 334,
         "CurveSurfaceIntersections": 3,
-        "LeafCopies": 7,
+        "LeafCopies": 10,
         "Projections": 14,
         "SurfaceEvaluations": 291
       }

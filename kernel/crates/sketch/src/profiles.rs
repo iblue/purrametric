@@ -14,7 +14,8 @@
 //! 5. **Joining:** two consecutive segments of the same curve of the same entity whose ranges meet at the corner, in
 //!    the same direction, with no other segment beginning there, become one segment and the corner goes. A rectangle
 //!    halved by a line whose halves are both chosen has four corners again; a circle with both halves chosen is one
-//!    segment again.
+//!    segment again. The joined segment keeps the pieces of the other entities lying on either part, each with its
+//!    range: it is a piece of each of them where they lie.
 //! 6. **Order:** the loop of positive area is the outer contour and comes first, the holes after it by their first
 //!    corner (x, then y). Every loop begins at its lexicographically smallest corner, so the same regions give the
 //!    same loops however they were chosen.
@@ -225,7 +226,7 @@ pub(crate) fn joined_areas(areas: &[&[SketchLoop]]) -> Result<Vec<JoinedAreas>, 
 /// linear resolution: a length within the linear resolution of it does not surely reach it, and fails as below it.
 ///
 /// # Errors
-/// [`SketchError::BelowMinimumSize`] with the entities of the short segments, sorted, each once.
+/// [`SketchError::BelowMinimumSize`] with every entity a short segment lies on, sorted, each once.
 ///
 /// # Cost
 /// A length per segment.
@@ -242,7 +243,7 @@ pub(crate) fn below_minimum_size<'a>(segments: impl Iterator<Item = &'a SketchSe
                 Comparison::Greater => false,
             }
         })
-        .map(|s| s.entity.clone())
+        .flat_map(|s| s.entities().cloned())
         .collect();
     if short.is_empty() {
         return Ok(());
@@ -335,7 +336,8 @@ fn continues(a: &SketchSegment, b: &SketchSegment) -> bool {
     same_parameter(end, start)
 }
 
-/// `a` followed by `b` as one segment.
+/// `a` followed by `b` as one segment, with the pieces of the other entities of both: an entity lying on both keeps
+/// a piece from each.
 fn joined(a: &SketchSegment, b: &SketchSegment) -> SketchSegment {
     let length = b.t1 - b.t0;
     let (t0, t1) = if a.reversed {
@@ -343,7 +345,13 @@ fn joined(a: &SketchSegment, b: &SketchSegment) -> SketchSegment {
     } else {
         (a.t0, a.t1 + length)
     };
-    SketchSegment { t0, t1, ..a.clone() }
+    let others = a.others.iter().chain(&b.others).cloned().collect();
+    SketchSegment {
+        t0,
+        t1,
+        others,
+        ..a.clone()
+    }
 }
 
 /// Step 5: joins consecutive segments of the same entity at corners where no other segment of the loop begins.

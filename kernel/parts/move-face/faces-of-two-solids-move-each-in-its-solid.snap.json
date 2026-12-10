@@ -83,15 +83,15 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 672,
+        "CurveEvaluations": 768,
         "SurfaceEvaluations": 528
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CurveEvaluations": 793,
-        "LeafCopies": 22,
+        "CurveEvaluations": 944,
+        "LeafCopies": 50,
         "NewtonSolves": 96,
         "NewtonSteps": 83,
         "Projections": 55,

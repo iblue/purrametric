@@ -29,8 +29,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, marker, profile_contours, resolve_profiles,
-    sketch_names, sweep_failure, swept_curve_sheets, swept_sheets, swept_tool,
+    EdgeNames, OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, marker, path_failure,
+    profile_contours, resolve_profiles, sketch_names, swept_curve_sheets, swept_sheets, swept_tool,
 };
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
@@ -285,8 +285,8 @@ impl SweepFeature {
             let (path, place) = self.path_chain(ctx)?;
             self.placed_path(ctx, path, place, &frame, &bounds, self.twist)?
         };
-        let back = start_of_profile(&sweep_path, crossing)
-            .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
+        let back =
+            start_of_profile(&sweep_path, crossing).map_err(|e| path_failure(OperationKind::Sweep, e, &names))?;
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
@@ -335,8 +335,8 @@ impl SweepFeature {
             entities: names,
             crossing,
         } = self.placed_path(ctx, path, place, &curves.frame, &curves.bounds, self.twist)?;
-        let back = start_of_profile(&sweep_path, crossing)
-            .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
+        let back =
+            start_of_profile(&sweep_path, crossing).map_err(|e| path_failure(OperationKind::Sweep, e, &names))?;
         let plane = Plane::new(curves.frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
         let sheets = match curves.source {
@@ -347,7 +347,7 @@ impl SweepFeature {
                 let profile = ctx.operation(OperationKind::CurveProfile, |world| {
                     world.edge_profile(&chains, &back).on_plane(plane)
                 });
-                swept_curve_sheets(ctx, profile, motion)?
+                swept_curve_sheets(ctx, profile, motion, EdgeNames::Edges)?
             }
         };
         let world = ctx.state().world();
@@ -546,8 +546,8 @@ impl SweepFeature {
         let (untwisted, back) = if untwisted.chain.is_closed() {
             (untwisted.opened(crossing).0, Transform::IDENTITY)
         } else {
-            let back = start_of_profile(&untwisted, crossing)
-                .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
+            let back =
+                start_of_profile(&untwisted, crossing).map_err(|e| path_failure(OperationKind::Sweep, e, &names))?;
             (untwisted, back)
         };
         let last = untwisted.chain.pieces().len() - 1;
@@ -593,10 +593,8 @@ impl SweepFeature {
     ) -> Result<PlacedPath, FeatureError> {
         let path = begun_in_plane(path, &place, frame, bounds);
         let chosen = self.chosen_direction(ctx)?;
-        let failure = |ctx: &Regeneration<'_>, entities: &[Name], error: SweepError| {
-            sweep_failure(ctx.state().world(), OperationKind::Sweep, error, Some(entities))
-        };
-        let sweep_path = swept_path(&path, &place, twist, chosen).map_err(|e| failure(ctx, &path.entities, e))?;
+        let failure = |entities: &[Name], error: SweepError| path_failure(OperationKind::Sweep, error, entities);
+        let sweep_path = swept_path(&path, &place, twist, chosen).map_err(|e| failure(&path.entities, e))?;
         Ok(match crossing_of_profile(&sweep_path, frame, bounds) {
             Some(crossing) => PlacedPath {
                 path: sweep_path,
@@ -606,7 +604,7 @@ impl SweepFeature {
             None => {
                 let path = nearest_end_first(path, &place, frame, bounds);
                 PlacedPath {
-                    path: swept_path(&path, &place, twist, chosen).map_err(|e| failure(ctx, &path.entities, e))?,
+                    path: swept_path(&path, &place, twist, chosen).map_err(|e| failure(&path.entities, e))?,
                     entities: path.entities,
                     crossing: None,
                 }

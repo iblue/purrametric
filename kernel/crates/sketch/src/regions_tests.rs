@@ -9,8 +9,9 @@ use pm_numerics::{Vec2, Vec3, asin, cos, sin};
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
-use crate::graph::ArrangementEdge;
+use crate::graph::{ArrangementEdge, OtherCurve};
 use crate::id::SketchObject;
+use crate::loops::{EntityPiece, SketchSegment};
 use crate::regions::{Region, areas};
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, created, empty, halved_rectangle, line, line_edits, point, position,
@@ -669,31 +670,28 @@ fn a_line_drawn_on_a_side_lies_on_the_edge_it_shares_with_the_side() {
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 1);
     let region = &regions[0];
-    let along: Vec<(f64, Vec<Name>)> = region.loops[0]
+    let along: Vec<&SketchSegment> = region.loops[0]
         .segments
         .iter()
         .filter(|seg| seg.entity == *bottom)
-        .map(|seg| {
-            (
-                seg.t1 - seg.t0,
-                region.entities_on(seg, &s).cloned().collect::<Vec<_>>(),
-            )
-        })
         .collect();
     assert_eq!(along.len(), 3, "the bottom side in three pieces");
-    for (length, entities) in along {
-        if (length - 3.0).abs() < 1e-9 {
+    for seg in along {
+        let entities: Vec<Name> = seg.entities().cloned().collect();
+        if (seg.t1 - seg.t0 - 3.0).abs() < 1e-9 {
             assert_eq!(entities, vec![bottom.clone(), on.clone()]);
+            // The line's own piece: all of it, from 0 to 3 along it, in the direction of the loop.
+            let piece = &seg.others[0];
+            assert!(piece.t0.abs() < 1e-9 && (piece.t1 - 3.0).abs() < 1e-9 && !piece.reversed);
+            assert_eq!(seg.name(), Name::merged(vec![bottom.clone(), on.clone()]));
         } else {
             assert_eq!(entities, vec![bottom.clone()]);
+            assert_eq!(seg.name(), *bottom);
         }
     }
     // The other sides carry no other entity.
     for seg in region.loops[0].segments.iter().filter(|seg| seg.entity != *bottom) {
-        assert_eq!(
-            region.entities_on(seg, &s).cloned().collect::<Vec<_>>(),
-            vec![seg.entity.clone()]
-        );
+        assert_eq!(seg.entities().cloned().collect::<Vec<_>>(), vec![seg.entity.clone()]);
     }
 }
 
@@ -753,11 +751,45 @@ fn two_named_curves_that_coincide_over_a_stretch_bound_it_with_both_names() {
             "the curve of the smaller name"
         );
         assert_eq!(edge.others.len(), 1);
-        let (index, same) = edge.others[0];
-        assert_eq!(&arrangement.curves[index].name, other);
-        assert!(!same, "the line runs against the side");
+        let on_other = edge.others[0];
+        assert_eq!(&arrangement.curves[on_other.curve].name, other);
+        assert!(!on_other.same, "the line runs against the side");
+        // Each curve with the range of the stretch along itself: the side from 2 to 7, the line from 0 to 5.
+        let range_of = |name: &Name| if *name == line { (0.0, 5.0) } else { (2.0, 7.0) };
+        let near = |(a, b): (f64, f64), (c, d): (f64, f64)| (a - c).abs() < 1e-9 && (b - d).abs() < 1e-9;
+        assert!(near((edge.t0, edge.t1), range_of(first)));
+        assert!(near((on_other.t0, on_other.t1), range_of(other)));
         let areas = areas(&arrangement).expect("areas");
         assert_eq!(areas.len(), 1, "the square");
+        // The segment of the stretch in the loop of the square is a piece of both, whichever is its first: the side
+        // run along it, the line against it.
+        let stretch = areas[0].loops[0]
+            .segments
+            .iter()
+            .find(|seg| !seg.others.is_empty())
+            .expect("the segment of the stretch");
+        let mut pieces: Vec<EntityPiece> = stretch.pieces().collect();
+        pieces.sort_by(|a, b| a.entity.cmp(&b.entity));
+        let mut wanted = vec![
+            EntityPiece {
+                entity: sides[0].clone(),
+                t0: 2.0,
+                t1: 7.0,
+                reversed: false,
+            },
+            EntityPiece {
+                entity: line.clone(),
+                t0: 0.0,
+                t1: 5.0,
+                reversed: true,
+            },
+        ];
+        wanted.sort_by(|a, b| a.entity.cmp(&b.entity));
+        for (got, want) in pieces.iter().zip(&wanted) {
+            assert_eq!((&got.entity, got.reversed), (&want.entity, want.reversed));
+            assert!(near((got.t0, got.t1), (want.t0, want.t1)), "{got:?}");
+        }
+        assert_eq!(pieces.len(), 2);
         let mut expected: Vec<Bound> = sides
             .iter()
             .map(|n| Bound {
@@ -817,4 +849,20 @@ fn a_segment_lies_on_the_curve_of_a_line_that_covers_it_also_of_construction() {
     );
     assert!(!segment_of(bottom).lies_on(&curve(beside)));
     assert!(!segment_of(right).lies_on(&curve(over)));
+}
+
+#[test]
+fn the_sizes_of_an_edge_and_a_segment_without_and_with_an_overlap() {
+    // The bytes the costs of the types name (64-bit targets). A tripwire for the costs in the doc comments: the layout
+    // of a Rust type depends on the toolchain, and a change here asks for those costs to be read again. Without an
+    // overlap the lists of other curves and pieces are empty and allocate nothing; with one they hold one entry each.
+    assert_eq!(
+        (
+            size_of::<ArrangementEdge>(),
+            size_of::<OtherCurve>(),
+            size_of::<SketchSegment>() - size_of::<Curve>(),
+            size_of::<EntityPiece>()
+        ),
+        (80, 32, 56, 32)
+    );
 }

@@ -12,12 +12,12 @@
       "edges": 78,
       "vertices": 50,
       "genus": 2,
-      "volume": 19890.391076387226,
-      "area": 8470.014766504979,
+      "volume": 19890.39107638723,
+      "area": 8470.014766504977,
       "centroid": [
-        -0.005893169791040072,
-        -0.9971509545993051,
-        6.413306162532793
+        -0.005893169791041285,
+        -0.997150954599299,
+        6.4133061625327965
       ],
       "min": [
         -20.00000000305634,
@@ -34,7 +34,7 @@
         "Extrude 1 · Side(Sketch 1 / Arc 1)",
         "Extrude 1 · Side(Sketch 1 / Arc 1) ‹Extrude 2: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Left, Sketch 1 / Arc 6 Left)›), Extrude 2 · Side(Sketch 2 / Line 6), Extrude 2 · Side(Sketch 2 / Arc 1))›",
         "Extrude 1 · Side(Sketch 1 / Arc 2) ‹Extrude 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right, Sketch 1 / Arc 5 Left, Sketch 1 / Arc 6 Left)›), Extrude 2 · Side(Sketch 2 / Line 6), Extrude 2 · Side(Sketch 2 / Arc 1))›",
-        "Extrude 1 · Side(Sketch 1 / Arc 2) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 14), Extrude 2 · Side(Sketch 2 / Line 15), Extrude 2 · Side(Sketch 2 / Line 16), Merged(Extrude 2 · Side(Sketch 2 / Line 9), Extrude 2 · Side(Sketch 2 / Line 10)))›",
+        "Extrude 1 · Side(Sketch 1 / Arc 2) ‹Extrude 2: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 14), Extrude 2 · Side(Sketch 2 / Line 15), Extrude 2 · Side(Sketch 2 / Line 16), Merged(Extrude 2 · Side(Sketch 2 / Line 9), Extrude 2 · Side(Sketch 2 / Line 10), Extrude 2 · Side(Sketch 2 / Line 11)))›",
         "Extrude 1 · Side(Sketch 1 / Arc 3)",
         "Extrude 1 · Side(Sketch 1 / Arc 3) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 14), Extrude 2 · Side(Sketch 2 / Line 16))›",
         "Extrude 1 · Side(Sketch 1 / Arc 4)",
@@ -57,8 +57,8 @@
         "Extrude 2 · Side(Sketch 2 / Line 15)",
         "Extrude 2 · Side(Sketch 2 / Line 16)",
         "Extrude 2 · Side(Sketch 2 / Line 6)",
-        "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 8), Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 17))",
-        "Merged(Extrude 2 · Side(Sketch 2 / Line 9), Extrude 2 · Side(Sketch 2 / Line 10))"
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 8), Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 7), Extrude 2 · Side(Sketch 2 / Line 17))",
+        "Merged(Extrude 2 · Side(Sketch 2 / Line 9), Extrude 2 · Side(Sketch 2 / Line 10), Extrude 2 · Side(Sketch 2 / Line 11))"
       ]
     }
   ],
@@ -80,8 +80,8 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1791,
-        "Projections": 131,
+        "CurveEvaluations": 1631,
+        "Projections": 91,
         "SurfaceEvaluations": 1022
       }
     },
@@ -91,17 +91,17 @@
         "BandParts": 42,
         "CandidatePairs": 287,
         "Classifications": 569,
-        "CurveEvaluations": 13739,
+        "CurveEvaluations": 12411,
         "CurveSurfaceIntersections": 228,
         "FaceIntersections": 79,
         "IsolationParts": 11869,
-        "LeafCopies": 31,
+        "LeafCopies": 67,
         "MarchingSteps": 152,
-        "NewtonSolves": 656,
-        "NewtonSteps": 644,
+        "NewtonSolves": 634,
+        "NewtonSteps": 634,
         "NotConverged": 2,
-        "Projections": 4011,
-        "RootSteps": 1066,
+        "Projections": 3675,
+        "RootSteps": 1052,
         "SubdivisionPairs": 176,
         "SurfaceEvaluations": 9828,
         "SurfaceIntersections": 79

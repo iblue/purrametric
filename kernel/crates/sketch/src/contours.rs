@@ -179,12 +179,8 @@ fn segments_of(path: &SketchPath) -> Vec<SketchSegment> {
         .pieces()
         .iter()
         .zip(&path.entities)
-        .map(|(piece, entity)| SketchSegment {
-            curve: piece.curve.clone(),
-            t0: piece.t0,
-            t1: piece.t1,
-            reversed: piece.reversed,
-            entity: entity.clone(),
+        .map(|(piece, entity)| {
+            SketchSegment::of(entity.clone(), piece.curve.clone(), piece.t0, piece.t1, piece.reversed)
         })
         .collect()
 }
