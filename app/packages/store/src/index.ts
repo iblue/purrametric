@@ -3,6 +3,7 @@
 export type {
   AutosaveStorage,
   BusyState,
+  DocumentKind,
   KeptPart,
   DapChannel,
   DebugProtocol,
@@ -11,6 +12,7 @@ export type {
   SafeStorage,
   Transport,
 } from '@purrametric/kernel-client';
+export { documentKind } from '@purrametric/kernel-client';
 export {
   type App,
   type AppActions,
@@ -52,6 +54,21 @@ export {
   withoutIndex,
 } from './drivers';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
+export {
+  type AssemblyChange,
+  assemblyChange,
+  type AssemblyDocument,
+  type AssemblyPage,
+  composeAssembly,
+  type InsertedSource,
+  contentHash,
+  definitionOf,
+  modelAssembly,
+  occurrenceAt,
+  rootComponent,
+  samePath,
+  topOccurrences,
+} from './assembly';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {
   memoryLibrary,
@@ -145,6 +162,10 @@ export {
   basePlanesOf,
   bodyNames,
   isReady,
+  documentReady,
+  openDocumentKind,
+  canUndoDocument,
+  canRedoDocument,
   isSurfaceSketch,
   markedErrors,
   type PlacedFeature,

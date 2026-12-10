@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+// The frame on an assembly, on the kernel double: the tab Assembly in place of those of a part, the tree of the
+// components with their states and the nested ones inside, the menu of a component acting on it, the bill of materials
+// with its CSV, a page of the assembly in the left column, and the banner of a part edited in context.
+import type { AssemblyRequest } from '@purrametric/protocol';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { barCommand, commandEnabled, renderShell } from '../components/shell.fixture';
+import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import { assemblyAnswer, BRACKET } from './assembly.fixture';
+import { CSV_LINE_END } from './bom';
+
+afterEach(cleanup);
+
+/** A text in English, the language the tests render in. */
+function t(key: MessageKey, params?: MessageParams): string {
+  return translate('en', key, params);
+}
+
+/** The frame with a new assembly the kernel double answers as the fixture's view. */
+async function assemblyShell() {
+  const rendered = renderShell({ languages: ['en'], answer: assemblyAnswer });
+  await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
+  await rendered.app.actions.newAssembly('Machine');
+  const tree = await screen.findByRole('tree', { name: t('left.assemblyTree') });
+  return { ...rendered, tree };
+}
+
+/** The requests of the assembly of the type `type` sent so far. */
+function sent<T extends AssemblyRequest['type']>(rendered: Awaited<ReturnType<typeof assemblyShell>>, type: T) {
+  return rendered.transport
+    .requestsOf('assembly')
+    .map((body) => body.request)
+    .filter((request): request is AssemblyRequest & { type: T } => request.type === type);
+}
+
+/** The row of the tree whose name is `text`. */
+function row(tree: HTMLElement, text: string): HTMLElement {
+  const found = within(tree).getByText(text, { selector: '.tree-name' }).closest('.tree-row');
+  if (!(found instanceof HTMLElement)) {
+    throw new Error(`no row ${text}`);
+  }
+  return found;
+}
+
+describe('the frame on an assembly', () => {
+  it('shows the tab of the assembly alone, and the components in the tree with their states', async () => {
+    const { tree } = await assemblyShell();
+    const tabs = document.querySelector('.cm-tabs');
+    if (!(tabs instanceof HTMLElement)) {
+      throw new Error('the command toolbar has tabs');
+    }
+    expect(
+      within(tabs)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual([t('tab.assembly')]);
+    expect(row(tree, 'Bracket<1>').textContent).toContain(t('tree.state.free'));
+    expect(row(tree, 'Bracket<2>').textContent).toContain(t('tree.state.fixed'));
+    expect(row(tree, 'Bolt<1>').className).toContain('hidden-feature');
+    expect(within(tree).queryByText('Pin<1>')).toBeNull();
+    const toggle = row(tree, 'Hinge<1>').querySelector('.tree-toggle');
+    if (!(toggle instanceof HTMLElement)) {
+      throw new Error('a nested assembly opens');
+    }
+    fireEvent.click(toggle);
+    expect(row(tree, 'Pin<1>')).toBeTruthy();
+  });
+
+  it('opens the menu of a component on it, and its commands act on it', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.contextMenu(row(rendered.tree, 'Bracket<1>'));
+    expect(rendered.app.store.getState().selection).toEqual([11]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('asm.menu.fix') }));
+    await waitFor(() => expect(sent(rendered, 'setComponent')).toMatchObject([{ component: 11, fixed: true }]));
+  });
+
+  it('lists the bill of materials, numbered, and exports it as a CSV file', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.click(barCommand(t('command.bom')));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Bolt');
+    const rows = within(dialog)
+      .getAllByRole('row')
+      .map((tableRow) => [...tableRow.querySelectorAll('td')].map((cell) => cell.textContent));
+    expect(rows.filter((cells) => cells.length > 0)).toEqual([
+      ['1', 'Bracket', '2', '1,500'],
+      ['2', 'Bolt', '1', t('bom.noVolume')],
+    ]);
+    fireEvent.click(within(dialog).getByRole('button', { name: t('bom.export') }));
+    const [file] = rendered.environment.saved;
+    expect(file?.fileName).toBe(`${t('bom.fileName', { name: t('document.unnamedAssembly') })}.csv`);
+    expect(typeof file?.content === 'string' && file.content.split(CSV_LINE_END)[1]).toBe('1;Bracket;2;1,500');
+  });
+
+  it('opens a page of the assembly in the left column, and sends what it holds on OK', async () => {
+    const rendered = await assemblyShell();
+    fireEvent.click(barCommand(t('command.insertComponent')));
+    const definitions = await screen.findByRole('listbox', { name: t('asm.insert.definitions') });
+    fireEvent.click(within(definitions).getByRole('option', { name: 'Bracket' }));
+    const [ok] = screen.getAllByRole('button', { name: t('common.ok') });
+    if (ok === undefined) {
+      throw new Error('the page has an OK');
+    }
+    fireEvent.click(ok);
+    await waitFor(() =>
+      expect(sent(rendered, 'insertComponent')).toMatchObject([
+        { source: { type: 'existing', definition: BRACKET }, at: [0, 0, 0] },
+      ]),
+    );
+    await waitFor(() => expect(rendered.app.store.getState().mode.kind).toBe('model'));
+  });
+
+  it('offers a circular pattern of components the rows of a circular pattern of features', async () => {
+    const rendered = await assemblyShell();
+    rendered.app.actions.select([11]);
+    await waitFor(() => expect(commandEnabled(t('command.componentCircularPattern'))).toBe(true));
+    fireEvent.click(barCommand(t('command.componentCircularPattern')));
+    const axis = await screen.findByRole('combobox', { name: t('pattern.worldAxis') });
+    expect(axis.textContent).toContain(t('pattern.worldAxis.Z'));
+    fireEvent.click(screen.getByRole('checkbox', { name: t('pattern.useSecond') }));
+    expect(rendered.app.store.getState().mode).toMatchObject({
+      kind: 'assembly',
+      page: { kind: 'pattern', spec: { seeds: [11], layout: { type: 'circular', second: { type: 'symmetric' } } } },
+    });
+  });
+
+  it('edits the part of a component in context under a banner, whose Exit ends the edit', async () => {
+    const rendered = await assemblyShell();
+    rendered.app.actions.select([11]);
+    await waitFor(() => expect(commandEnabled(t('command.editInContext'))).toBe(true));
+    fireEvent.click(barCommand(t('command.editInContext')));
+    const text = await screen.findByText(t('asm.inContext.banner', { component: 'Bracket<1>' }));
+    const banner = text.closest('[role="status"]');
+    if (!(banner instanceof HTMLElement)) {
+      throw new Error('the text stands in the banner');
+    }
+    fireEvent.click(within(banner).getByRole('button', { name: t('command.exitInContext') }));
+    await waitFor(() => expect(sent(rendered, 'exitInContext')).toHaveLength(1));
+  });
+});

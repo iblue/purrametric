@@ -7,15 +7,41 @@ import type { PlaneOwner, PlaneShape } from '../scene/plane-shapes';
 import { planeCorners } from '../scene/plane-shapes';
 import type { TriangleSides, ViewGeometry } from '../scene/view-geometry';
 import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
-import { CornerValueBuffer, FloatTableTexture, SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
+import {
+  CornerValueBuffer,
+  FloatTableTexture,
+  SegmentBuffer,
+  type SegmentSource,
+  SlotStateTexture,
+  type TriangleSource,
+  VertexBuffer,
+} from './gpu-buffers';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
+
+/**
+ * What a frame draws of a view: its faces with the slot states and the thread table they read, the values of a face
+ * analysis per corner (none where the view has none), its edges, the sides of its triangles (those last uploaded), its
+ * regions and its curves, and the number of bodies its faces belong to. A model view's buffers and an assembly's are
+ * such views.
+ */
+export interface DrawnView {
+  readonly faces: TriangleSource;
+  readonly values: CornerValueBuffer | null;
+  readonly edges: SegmentSource;
+  readonly triangleSides: SegmentSource;
+  readonly regions: TriangleSource;
+  readonly curves: SegmentSource;
+  readonly states: SlotStateTexture;
+  readonly threads: FloatTableTexture;
+  readonly faceBodies: number;
+}
 
 /**
  * A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. The sides of
  * the triangles are those last uploaded with `uploadTriangleSides`, which may belong to an earlier geometry: whoever
  * draws them uploads them for the geometry first.
  */
-export class ViewBuffers {
+export class ViewBuffers implements DrawnView {
   readonly faces: VertexBuffer;
   readonly edges: SegmentBuffer;
   readonly triangleSides: SegmentBuffer;

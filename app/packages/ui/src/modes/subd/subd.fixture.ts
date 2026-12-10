@@ -132,7 +132,7 @@ export class CageKernel {
     }
     if (body.type === 'newPart' || body.type === 'openPart') {
       this.features = [];
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
     }
     if (body.type === 'edit' && body.edit.type === 'insert' && body.edit.spec.type === 'subd') {
       const names: NameNode[] = [{ id: FEATURE, body: { type: 'numbered', owner: null, kind: 'Subd', number: 1 } }];
@@ -148,7 +148,7 @@ export class CageKernel {
           warnings: [],
         },
       ];
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null }, names };
     }
     if (body.type === 'resync') {
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
@@ -207,7 +207,7 @@ export class CageKernel {
     if (body.type === 'finishSubd' || body.type === 'cancelSubd') {
       this.open = false;
       this.features = body.type === 'cancelSubd' ? [] : this.features;
-      return { kind: 'ok', body: { type: 'subdClosed', part: this.part(), views: [] } };
+      return { kind: 'ok', body: { type: 'subdClosed', part: this.part(), views: [], around: null } };
     }
     return { kind: 'failed', error: { type: 'unsupported', code: body.type } };
   };

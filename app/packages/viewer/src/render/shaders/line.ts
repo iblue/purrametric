@@ -9,6 +9,8 @@ import {
   ATTRIBUTE_SEGMENT_WIDTH,
   ATTRIBUTES,
   HEADER,
+  PLACED_STATE,
+  PLACEMENT,
   SECTION,
   SLOT_STATE,
 } from './common';
@@ -68,6 +70,8 @@ ${ATTRIBUTES}
 layout(location = ${ATTRIBUTE_SEGMENT_END}) in vec3 aSegmentEnd;
 ${attributes}
 ${SLOT_STATE}
+${PLACEMENT}
+${PLACED_STATE}
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 const float FRINGE = float(${LINE_FRINGE_PIXELS});
 const float MIN_WIDTH = float(${LINE_MIN_WIDTH_PIXELS});
@@ -94,7 +98,7 @@ flat out float vLength;
 flat out float vHalfWidth;
 flat out vec4 vColor;
 void main() {
-  uvec4 state = slotState(aSlot);
+  uvec4 state = placedState(aSlot);
   int code = int(state.x);
   if (code == EMPHASIS_NONE && (state.w & SLOT_FLAG_EMPHASIZED_ONLY) != 0u) {
     gl_Position = CLIPPED;
@@ -103,8 +107,10 @@ void main() {
   ${style}
   vColor.a *= min(width / MIN_WIDTH, 1.0);
   vHalfWidth = 0.5 * max(width, MIN_WIDTH);
-  vec4 start = uViewProjection * vec4(aPosition, 1.0);
-  vec4 end = uViewProjection * vec4(aSegmentEnd, 1.0);
+  vec3 from = placed(aPosition);
+  vec3 to = placed(aSegmentEnd);
+  vec4 start = uViewProjection * vec4(from, 1.0);
+  vec4 end = uViewProjection * vec4(to, 1.0);
   vec2 toPixels = 0.5 * uViewport;
   vec2 a = start.xy * toPixels;
   vec2 d = end.xy * toPixels - a;
@@ -118,7 +124,7 @@ void main() {
   vLocal = vec2(mix(-reach, vLength + reach, atEnd), side * reach);
   vec2 screen = a + along * vLocal.x + across * vLocal.y;
   // The world point beside which the corner lies: on the segment's line, beyond its ends by the reach on the screen.
-  vWorld = vLength > 0.0 ? mix(aPosition, aSegmentEnd, vLocal.x / vLength) : aPosition;
+  vWorld = vLength > 0.0 ? mix(from, to, vLocal.x / vLength) : from;
   float depth = uLayered ? -float(code) * LAYER_DEPTH : mix(start.z, end.z, atEnd) - uPull;
   gl_Position = vec4(screen / toPixels, depth, 1.0);
 }

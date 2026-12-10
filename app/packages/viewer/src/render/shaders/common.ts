@@ -1,7 +1,7 @@
 // GLSL shared by the shaders: the version header, the fixed attribute locations, the microfacet model, sampling of the
 // hemisphere, the slot states, the tables of float records, the relief of cosmetic threads, the section and its caps,
 // tone mapping and the sRGB encoding of the output.
-import { SLOT_FLAG_SHEET } from '../../scene/view-geometry';
+import { SLOT_BODY_SHIFT, SLOT_FLAG_SHEET } from '../../scene/view-geometry';
 
 /** The attribute locations, fixed in every vertex shader, so that one vertex array serves all programs. */
 export const ATTRIBUTE_POSITION = 0;
@@ -18,6 +18,12 @@ export const ATTRIBUTE_VALUES = 7;
 export const ATTRIBUTE_SEGMENT_COLOR = 8;
 /** The width of a line segment of its own, in CSS pixels. */
 export const ATTRIBUTE_SEGMENT_WIDTH = 9;
+/** The rows of the matrix of an instance's pose (see `INSTANCE_ROWS`). */
+export const ATTRIBUTE_PLACEMENT_0 = 10;
+export const ATTRIBUTE_PLACEMENT_1 = 11;
+export const ATTRIBUTE_PLACEMENT_2 = 12;
+/** The state of an instance (see `INSTANCE_STATE`). */
+export const ATTRIBUTE_INSTANCE = 13;
 
 /**
  * The width of the textures that hold the slot states, in texels; a view with more slots uses more rows. WebGL2
@@ -68,6 +74,46 @@ uvec4 slotState(float slot) {
 // The number of the hole of a thread from a slot state: 0 for none, else its index in the thread table plus 1.
 uint slotThread(uvec4 state) {
   return state.z;
+}
+`;
+
+/**
+ * The pose of the instance a vertex is drawn for (see `INSTANCE_FLOATS`), as the rows of its matrix: `placed` takes a
+ * point into the world, `turned` a direction. A draw that is not instanced reads the identity (see `placeAtIdentity`).
+ */
+export const PLACEMENT = `
+layout(location = ${ATTRIBUTE_PLACEMENT_0}) in vec4 aPlacement0;
+layout(location = ${ATTRIBUTE_PLACEMENT_1}) in vec4 aPlacement1;
+layout(location = ${ATTRIBUTE_PLACEMENT_2}) in vec4 aPlacement2;
+vec3 placed(vec3 p) {
+  vec4 h = vec4(p, 1.0);
+  return vec3(dot(aPlacement0, h), dot(aPlacement1, h), dot(aPlacement2, h));
+}
+vec3 turned(vec3 v) {
+  return vec3(dot(aPlacement0.xyz, v), dot(aPlacement1.xyz, v), dot(aPlacement2.xyz, v));
+}
+`;
+
+/**
+ * The state of a slot of the unit the instance a vertex is drawn for draws (see `INSTANCE_STATE`): its emphasis and
+ * look those of the instance where it has them, its body the instance's. A draw that is not instanced reads a state
+ * that keeps the slot's own (see `placeAtIdentity`).
+ *
+ * # Preconditions
+ * The shader includes `SLOT_STATE` before.
+ */
+export const PLACED_STATE = `
+layout(location = ${ATTRIBUTE_INSTANCE}) in vec4 aInstance;
+const uint PLACED_BODY_SHIFT = ${SLOT_BODY_SHIFT}u;
+uvec4 placedState(float slot) {
+  uvec4 state = slotState(slot + aInstance.z);
+  if (aInstance.x > 0.5) state.x = uint(aInstance.x + 0.5);
+  if (aInstance.y > 0.5) state.y = uint(aInstance.y + 0.5) - 1u;
+  if (aInstance.w > 0.5) {
+    uint flags = state.w & ((1u << PLACED_BODY_SHIFT) - 1u);
+    state.w = (uint(aInstance.w + 0.5) << PLACED_BODY_SHIFT) | flags;
+  }
+  return state;
 }
 `;
 

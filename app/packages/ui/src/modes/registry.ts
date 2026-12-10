@@ -4,6 +4,8 @@
 import type { Mode } from '@purrametric/store';
 import type { ComponentType } from 'react';
 
+import { assemblyController } from '../assembly/controller';
+import { AssemblyPageColumn } from '../assembly/page';
 import type { CommandContext } from '../commands/command';
 import type { CommandTab } from '../ui-store';
 import type { ControllerDependencies, ModeController } from './controller';
@@ -69,5 +71,12 @@ export const MODES: { readonly [K in Mode['kind']]: ModeModule } = {
     confirmation: { ok: 'finishSubd', cancel: 'cancelSubd' },
     cornerCommands: () => [],
     tab: 'subd',
+  },
+  assembly: {
+    createController: assemblyController,
+    Page: AssemblyPageColumn,
+    confirmation: { ok: 'applyAssemblyPage', cancel: 'closeAssemblyPage' },
+    cornerCommands: () => [],
+    tab: 'assembly',
   },
 };

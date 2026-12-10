@@ -2,17 +2,20 @@
 // supersedes one still waiting, cancelling, the request log, the handshake, and the recovery of the part after the
 // kernel's session died.
 //
-// Recovery: after every request that changed the part, the client asks the kernel for the part in its file format
-// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`, together with the application's label of
-// the part (e.g. the name the user gave it), so that a label read back is always that of its content. A part the user
-// opens or starts is kept from its reply on, before its first autosave. A new session opens the kept part: the
-// first one when the application starts, and every later one. When the session dies (a panic of the kernel, a
+// Recovery: after every request that changed the document the session holds, a part or an assembly, the client asks
+// the kernel for it in its file format (`savePart`, or `saveAssembly` for an assembly) and keeps the content, in memory
+// and in an `AutosaveStorage`, together with the application's label of the document (e.g. the name the user gave
+// it), so that a label read back is always that of its content. A document the user opens or starts is kept from its
+// reply on, before its first autosave. A new session opens the kept document, by the format of its content: the
+// first one when the application starts, and every later one. In this module "the part" is the document the session
+// holds, whichever kind it is. When the session dies (a panic of the kernel, a
 // cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session,
 // opens the kept part in it and tells its listener first that the old session is gone: names (`NameId`s) and views of
 // the old session are invalid, and the new session sends them again. A kept part that does not open (e.g. written by
 // another version of the kernel) gives way to an empty part, but stays kept until the part changes, so that a
 // developer can still take it from the storage.
 import {
+  type AssemblyRequest,
   type BasePlaneView,
   decodeEnvelope,
   EnvelopeError,
@@ -83,14 +86,15 @@ export type ClientEvent =
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
   /**
-   * The session holds the kept part: the reply of opening it (`openPart`), or of a new part (`newPart`) if nothing was
-   * kept or the kept part did not open. `unopened` is the kept part that did not open (the kernel refused it or died
-   * on it), or none. `label` is the application's label of the part the session holds now: that of the kept part if
-   * it opened, none for an empty part. `quality` is the quality of the meshes the views of the reply were asked at.
+   * The session holds the kept part: the reply of opening it (`openPart`, or `assembly` opening an assembly), or of a
+   * new part (`newPart`) if nothing was kept or the kept part did not open. `unopened` is the kept part that did not
+   * open (the kernel refused it or died on it), or none. `label` is the application's label of the part the session
+   * holds now: that of the kept part if it opened, none for an empty part. `quality` is the quality of the meshes the
+   * views of the reply were asked at.
    */
   | {
       readonly type: 'restored';
-      readonly request: 'openPart' | 'newPart';
+      readonly request: 'openPart' | 'newPart' | 'assembly';
       readonly body: Revived<ReplyBody>;
       readonly unopened: string | null;
       readonly label: string | null;
@@ -145,6 +149,119 @@ export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBo
   return reply.type === 'part' || reply.type === 'sketchClosed' || reply.type === 'subdClosed' ? reply.part : null;
 }
 
+/** The requests of an assembly that change its document; the others write it, count it or change what is shown. */
+const ASSEMBLY_CHANGES: ReadonlySet<AssemblyRequest['type']> = new Set([
+  'newAssembly',
+  'openAssembly',
+  'insertComponent',
+  'newComponent',
+  'makeIndependent',
+  'setComponent',
+  'deleteComponents',
+  'replaceDefinition',
+  'moveComponent',
+  'addComponentPattern',
+  'editComponentPattern',
+  'addComponentMirror',
+  'editComponentMirror',
+  'deleteAssemblyObject',
+  'addExplodedView',
+  'editExplodeStep',
+  'addInContextPlane',
+  'updateInContext',
+  'updateFromLibrary',
+]);
+
+/**
+ * Whether a successful reply changed the document the session holds, which the client then autosaves: a request
+ * that changed the part (`changedPart`), an assembly request that changes the assembly, or an undo or redo answered
+ * by the assembly.
+ *
+ * # Preconditions
+ * `reply` answers `request`.
+ */
+export function changesDocument(request: Revived<RequestBody>, reply: Revived<ReplyBody>): boolean {
+  if (changedPart(request.type, reply) !== null) {
+    return true;
+  }
+  if (request.type === 'assembly') {
+    return ASSEMBLY_CHANGES.has(request.request.type);
+  }
+  return (request.type === 'undo' || request.type === 'redo') && reply.type === 'assembly';
+}
+
+/** The kinds of documents a session holds, each told by the `format` of its file. */
+export type DocumentKind = 'part' | 'assembly';
+
+/** The `format` of an assembly file of the kernel. */
+export const ASSEMBLY_FORMAT = 'purrametric-assembly';
+
+/**
+ * The kind of the document in a file of the kernel: an assembly if its `format` says so, else a part (the kernel
+ * refuses what is neither when it is opened).
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * Parses the content, O(its length).
+ */
+export function documentKind(content: string): DocumentKind {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return typeof parsed === 'object' && parsed !== null && 'format' in parsed && parsed.format === ASSEMBLY_FORMAT
+      ? 'assembly'
+      : 'part';
+  } catch {
+    return 'part';
+  }
+}
+
+/**
+ * The kind of document a request makes the session hold, if it replaces the document: `openPart` and `newPart` a
+ * part, `newAssembly` and `openAssembly` an assembly; none for any other request.
+ *
+ * # Preconditions
+ * None.
+ */
+export function replacedDocument(body: Revived<RequestBody>): DocumentKind | null {
+  if (body.type === 'openPart' || body.type === 'newPart') {
+    return 'part';
+  }
+  if (body.type === 'assembly') {
+    return body.request.type === 'newAssembly' || body.request.type === 'openAssembly' ? 'assembly' : null;
+  }
+  return null;
+}
+
+/** The request that opens `content`, a file of the kernel, as the document the session holds. */
+function openRequest(content: string, quality: Revived<MeshQualityView> | null): Revived<RequestBody> {
+  return documentKind(content) === 'assembly'
+    ? { type: 'assembly', request: { type: 'openAssembly', content, quality } }
+    : { type: 'openPart', content, quality };
+}
+
+/**
+ * The content a request that replaces the document opens, none for a new one.
+ *
+ * # Preconditions
+ * `replacedDocument(body)` is not none.
+ */
+function openedContent(body: Revived<RequestBody>): string | null {
+  if (body.type === 'openPart') {
+    return body.content;
+  }
+  return body.type === 'assembly' && body.request.type === 'openAssembly' ? body.request.content : null;
+}
+
+/** The quality of the meshes an assembly request that restores the kept part asks the views at. */
+function restoredQuality(request: Revived<AssemblyRequest>): Revived<MeshQualityView> | null {
+  if (request.type !== 'openAssembly') {
+    throw new Error('the client restores an assembly by opening it');
+  }
+  return request.quality;
+}
+
 /** A font for the texts of the parts. */
 export interface FontFile {
   /** The name texts refer to the font by. */
@@ -158,8 +275,8 @@ export interface RequestOptions {
   /** A queued request with the same tag is superseded by this one, which takes its place in the queue. */
   readonly replace?: string;
   /**
-   * For a request that replaces the part (`openPart`, `newPart`): the application's label of the part it makes, which
-   * the client keeps with it from its reply on (see `KernelClient.relabel`); none if not given.
+   * For a request that replaces the part (see `replacedDocument`): the application's label of the part it makes,
+   * which the client keeps with it from its reply on (see `KernelClient.relabel`); none if not given.
    */
   readonly label?: string | null;
 }
@@ -195,6 +312,8 @@ export class KernelClient {
    * kept until the part changes, and no label of the empty part is stored with it.
    */
   #keptUnopened = false;
+  /** The kind of document the session holds, which decides how it is autosaved. */
+  #document: DocumentKind = 'part';
   /** Set while the client opens the kept part in a session: what it opens. */
   #restoring: 'autosave' | 'empty' | null = null;
   /** Resolved once the kept part is open in the session or the client gave up; set exactly while `#restoring` is. */
@@ -259,7 +378,7 @@ export class KernelClient {
       return;
     }
     if (this.#autosave === null) {
-      void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
+      void this.#enqueue(this.#saveRequest(), AUTOSAVE_TAG, 'autosave', 'back');
       return;
     }
     this.#storage.save({ content: this.#autosave, label });
@@ -310,7 +429,7 @@ export class KernelClient {
    *
    * # Preconditions
    * `connect` was called. Names in the request belong to the current session (the listener has not reported
-   * `sessionLost` since they were received). Only a request that replaces the part (`openPart`, `newPart`) has a
+   * `sessionLost` since they were received). Only a request that replaces the part (see `replacedDocument`) has a
    * `label`.
    *
    * # Errors
@@ -318,7 +437,7 @@ export class KernelClient {
    * handled, i.e. by the listener: a bug above the client, which must not pass for an unavailable kernel.
    */
   request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
-    if (options.label !== undefined && body.type !== 'openPart' && body.type !== 'newPart') {
+    if (options.label !== undefined && replacedDocument(body) === null) {
       throw new Error(`a ${body.type} request does not replace the part and takes no label`);
     }
     if (this.#incompatible) {
@@ -500,27 +619,31 @@ export class KernelClient {
       this.#handshake(job, body.version, body.build, body.basePlanes);
       return;
     }
-    if (body.type === 'partFile' && job.purpose === 'autosave') {
+    if ((body.type === 'partFile' || body.type === 'assemblyFile') && job.purpose === 'autosave') {
       this.#autosave = body.content;
       this.#keptUnopened = false;
       const stored = this.#storage?.save({ content: body.content, label: this.#label }) ?? true;
       this.#settle(job, { kind: 'ok', body }, 'ok', stored ? null : 'storage refused the autosave');
       return;
     }
-    if (job.purpose !== 'restore' && (job.body.type === 'openPart' || job.body.type === 'newPart')) {
+    const replaced = replacedDocument(job.body);
+    if (replaced !== null) {
+      this.#document = replaced;
+    }
+    if (job.purpose !== 'restore' && replaced !== null) {
       // The session holds another part, which is the kept one from now on: a session lost before its first autosave
       // restores it, and a label stored before then is stored with its content.
-      this.#autosave = job.body.type === 'openPart' ? job.body.content : null;
+      this.#autosave = openedContent(job.body);
       this.#label = job.label;
       this.#keptUnopened = false;
     }
     // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
     // open must not overwrite it.
-    if (job.purpose !== 'restore' && changedPart(job.body.type, body) !== null) {
-      void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
+    if (job.purpose !== 'restore' && changesDocument(job.body, body)) {
+      void this.#enqueue(this.#saveRequest(), AUTOSAVE_TAG, 'autosave', 'back');
     }
     if (job.purpose === 'restore') {
-      if (job.body.type !== 'openPart' && job.body.type !== 'newPart') {
+      if (job.body.type !== 'openPart' && job.body.type !== 'newPart' && job.body.type !== 'assembly') {
         throw new Error('the client restores by opening the kept part or a new one');
       }
       const unopened = this.#restoring === 'empty' ? this.#autosave : null;
@@ -529,7 +652,7 @@ export class KernelClient {
         this.#keptUnopened = unopened !== null;
       }
       this.#endRestore();
-      const { quality } = job.body;
+      const quality = job.body.type === 'assembly' ? restoredQuality(job.body.request) : job.body.quality;
       this.#listener({ type: 'restored', request: job.body.type, body, unopened, label: this.#label, quality });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
@@ -617,8 +740,7 @@ export class KernelClient {
     this.#restoring = what;
     const content = what === 'autosave' ? this.#autosave : null;
     const quality = this.#restoreQuality();
-    const body: Revived<RequestBody> =
-      content === null ? { type: 'newPart', quality } : { type: 'openPart', content, quality };
+    const body: Revived<RequestBody> = content === null ? { type: 'newPart', quality } : openRequest(content, quality);
     // From the last to the first, as each goes to the front.
     void this.#insert(body, null, 'restore', 'front');
     if (handshake || what === 'autosave') {
@@ -631,6 +753,13 @@ export class KernelClient {
     }
     void this.#pump();
     return restored.promise;
+  }
+
+  /** The request that writes the document the session holds in the kernel's file format. */
+  #saveRequest(): Revived<RequestBody> {
+    return this.#document === 'assembly'
+      ? { type: 'assembly', request: { type: 'saveAssembly' } }
+      : { type: 'savePart' };
   }
 
   /** The kept part is open, or the client gave up opening it. */

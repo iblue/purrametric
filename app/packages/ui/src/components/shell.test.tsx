@@ -2319,7 +2319,7 @@ function withTests(reports: { tests: PartTestResult[] }[]) {
           },
         },
         openPart: (content, test) => app.actions.openPart(content, partName(test)),
-        savePart: () => app.actions.savePart(),
+        savePart: () => app.actions.saveDocument(),
       })),
   });
   fireEvent.click(screen.getByRole('tab', { name: t('tab.debug') }));

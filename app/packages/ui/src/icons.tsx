@@ -1829,6 +1829,294 @@ const BODIES = {
     `<circle cx="12" cy="9.2" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
     `<circle cx="20.5" cy="14" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
     `<path d="M20.5 14L22 17.5" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  assembly:
+    `<path d="M12 6.21L22.29 12.15L12 18.09L1.71 12.15Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.71 12.15L12 18.09L12 19.08L1.71 13.14Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M22.29 12.15L12 18.09L12 19.08L22.29 13.14Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6.21L22.29 12.15L22.29 13.14L12 19.08L1.71 13.14L1.71 12.15Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.71 12.15L12 18.09L22.29 12.15M12 18.09L12 19.08" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 2.58L16.57 5.22L12 7.86L7.43 5.22Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M7.43 5.22L12 7.86L12 13.14L7.43 10.5Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M16.57 5.22L12 7.86L12 13.14L16.57 10.5Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 2.58L16.57 5.22L16.57 10.5L12 13.14L7.43 10.5L7.43 5.22Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.43 5.22L12 7.86L16.57 5.22M12 7.86L12 13.14" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  insertComponent:
+    `<path d="M12 8.67L22.2 14.56L12 20.45L1.8 14.56Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.8 14.56L12 20.45L12 21.38L1.8 15.49Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M22.2 14.56L12 20.45L12 21.38L22.2 15.49Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 8.67L22.2 14.56L22.2 15.49L12 21.38L1.8 15.49L1.8 14.56Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.8 14.56L12 20.45L22.2 14.56M12 20.45L12 21.38" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 -0.32L16.56 2.31L12 4.95L7.44 2.31Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M7.44 2.31L12 4.95L12 10.22L7.44 7.59Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M16.56 2.31L12 4.95L12 10.22L16.56 7.59Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 -0.32L16.56 2.31L16.56 7.59L12 10.22L7.44 7.59L7.44 2.31Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.44 2.31L12 4.95L16.56 2.31M12 4.95L12 10.22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 8.21L12 13.01" stroke="${A}" stroke-width="1.3"/>` +
+    `<path d="M12.8 11.62L12 13.01L11.2 11.62Z" fill="${A}" stroke="${A}" stroke-width="0.6"/>`,
+  newComponent:
+    `<path d="M11 8.27L21.2 14.16L11 20.05L0.8 14.16Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M0.8 14.16L11 20.05L11 20.98L0.8 15.09Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M21.2 14.16L11 20.05L11 20.98L21.2 15.09Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M11 8.27L21.2 14.16L21.2 15.09L11 20.98L0.8 15.09L0.8 14.16Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M0.8 14.16L11 20.05L21.2 14.16M11 20.05L11 20.98" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11 6.1L15.56 8.73L11 11.37L6.44 8.73Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M6.44 8.73L11 11.37L11 16.64L6.44 14Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.56 8.73L11 11.37L11 16.64L15.56 14Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M11 6.1L15.56 8.73L15.56 14L11 16.64L6.44 14L6.44 8.73Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.44 8.73L11 11.37L15.56 8.73M11 11.37L11 16.64" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M19 2.5v6M16 5.5h6" stroke="${A}" stroke-width="1.8"/>`,
+  editInContext:
+    `<path d="M10.5 7.67L20.7 13.56L10.5 19.45L0.3 13.56Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M0.3 13.56L10.5 19.45L10.5 20.38L0.3 14.49Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.7 13.56L10.5 19.45L10.5 20.38L20.7 14.49Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M10.5 7.67L20.7 13.56L20.7 14.49L10.5 20.38L0.3 14.49L0.3 13.56Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M0.3 13.56L10.5 19.45L20.7 13.56M10.5 19.45L10.5 20.38" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.5 3.64L15.06 6.27L10.5 8.91L5.94 6.27Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M5.94 6.27L10.5 8.91L10.5 14.18L5.94 11.54Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.06 6.27L10.5 8.91L10.5 14.18L15.06 11.54Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M10.5 3.64L15.06 6.27L15.06 11.54L10.5 14.18L5.94 11.54L5.94 6.27Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.94 6.27L10.5 8.91L15.06 6.27M10.5 8.91L10.5 14.18" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.5 21.5l.7-2.9 6.6-6.6a1.1 1.1 0 0 1 1.5 0l.7.7a1.1 1.1 0 0 1 0 1.5l-6.6 6.6z"` +
+    ` fill="${PAPER}" stroke="${INK}" stroke-width="1.2"/>`,
+  exitInContext:
+    `<path d="M10.5 7.67L20.7 13.56L10.5 19.45L0.3 13.56Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M0.3 13.56L10.5 19.45L10.5 20.38L0.3 14.49Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.7 13.56L10.5 19.45L10.5 20.38L20.7 14.49Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M10.5 7.67L20.7 13.56L20.7 14.49L10.5 20.38L0.3 14.49L0.3 13.56Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M0.3 13.56L10.5 19.45L20.7 13.56M10.5 19.45L10.5 20.38" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.5 3.64L15.06 6.27L10.5 8.91L5.94 6.27Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M5.94 6.27L10.5 8.91L10.5 14.18L5.94 11.54Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.06 6.27L10.5 8.91L10.5 14.18L15.06 11.54Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M10.5 3.64L15.06 6.27L15.06 11.54L10.5 14.18L5.94 11.54L5.94 6.27Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.94 6.27L10.5 8.91L15.06 6.27M10.5 8.91L10.5 14.18" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="17.5" cy="17.5" r="5.2" fill="${OK}" stroke="${PAPER}" stroke-width="1.2"/>` +
+    `<path d="M15 17.6l1.8 1.8 3.4-3.6" stroke="${PAPER}" stroke-width="1.7"/>`,
+  updateInContext:
+    `<path d="M12 8.53L22.55 14.62L15.01 18.97L4.47 12.88Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M4.47 12.88L15.01 18.97L15.01 19.84L4.47 13.75Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M22.55 14.62L15.01 18.97L15.01 19.84L22.55 15.49Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 8.53L22.55 14.62L22.55 15.49L15.01 19.84L4.47 13.75L4.47 12.88Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.47 12.88L15.01 18.97L22.55 14.62M15.01 18.97L15.01 19.84" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.99 6.79L12.5 8.82L8.99 10.85L5.47 8.82Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.47 8.82L8.99 10.85L8.99 14.91L5.47 12.88Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12.5 8.82L8.99 10.85L8.99 14.91L12.5 12.88Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M8.99 6.79L12.5 8.82L12.5 12.88L8.99 14.91L5.47 12.88L5.47 8.82Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.47 8.82L8.99 10.85L12.5 8.82M8.99 10.85L8.99 14.91" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.03 8.53L21.54 10.56L18.03 12.59L14.51 10.56Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M14.51 10.56L18.03 12.59L18.03 16.65L14.51 14.62Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M21.54 10.56L18.03 12.59L18.03 16.65L21.54 14.62Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M18.03 8.53L21.54 10.56L21.54 14.62L18.03 16.65L14.51 14.62L14.51 10.56Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.51 10.56L18.03 12.59L21.54 10.56M18.03 12.59L18.03 16.65" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.4 4.6L8.6 1.6L13.2 1.9L16.4 4.5" stroke="${A}" stroke-width="1.3"/>` +
+    `<path d="M15.82 3L16.4 4.5L14.82 4.24Z" fill="${A}" stroke="${A}" stroke-width="0.6"/>`,
+  componentLinearPattern:
+    `<path d="M6.6 7.91L20.94 16.19L17.36 18.26L3.01 9.98Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.01 9.98L17.36 18.26L17.36 18.95L3.01 10.67Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.94 16.19L17.36 18.26L17.36 18.95L20.94 16.88Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M6.6 7.91L20.94 16.19L20.94 16.88L17.36 18.95L3.01 10.67L3.01 9.98Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.01 9.98L17.36 18.26L20.94 16.19M17.36 18.26L17.36 18.95" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.6 5.84L8.99 7.22L6.6 8.6L4.21 7.22Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M4.21 7.22L6.6 8.6L6.6 11.36L4.21 9.98Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M8.99 7.22L6.6 8.6L6.6 11.36L8.99 9.98Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M6.6 5.84L8.99 7.22L8.99 9.98L6.6 11.36L4.21 9.98L4.21 7.22Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.21 7.22L6.6 8.6L8.99 7.22M6.6 8.6L6.6 11.36" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.98 8.95L14.37 10.32L11.98 11.71L9.59 10.32Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M9.59 10.32L11.98 11.71L11.98 14.46L9.59 13.08Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M14.37 10.32L11.98 11.71L11.98 14.46L14.37 13.08Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M11.98 8.95L14.37 10.32L14.37 13.08L11.98 14.46L9.59 13.08L9.59 10.32Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.59 10.32L11.98 11.71L14.37 10.32M11.98 11.71L11.98 14.46" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.36 12.05L19.75 13.43L17.36 14.81L14.97 13.43Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M14.97 13.43L17.36 14.81L17.36 17.57L14.97 16.19Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M19.75 13.43L17.36 14.81L17.36 17.57L19.75 16.19Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M17.36 12.05L19.75 13.43L19.75 16.19L17.36 17.57L14.97 16.19L14.97 13.43Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.97 13.43L17.36 14.81L19.75 13.43M17.36 14.81L17.36 17.57" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  componentCircularPattern:
+    `<path d="M12 8.11L22.13 13.96L12 19.81L1.87 13.96Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.87 13.96L12 19.81L12 20.4L1.87 14.55Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M22.13 13.96L12 19.81L12 20.4L22.13 14.55Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 8.11L22.13 13.96L22.13 14.55L12 20.4L1.87 14.55L1.87 13.96Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.87 13.96L12 19.81L22.13 13.96M12 19.81L12 20.4" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 7.56L14.03 8.73L12 9.9L9.97 8.73Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M9.97 8.73L12 9.9L12 12.24L9.97 11.07Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M14.03 8.73L12 9.9L12 12.24L14.03 11.07Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 7.56L14.03 8.73L14.03 11.07L12 12.24L9.97 11.07L9.97 8.73Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.97 8.73L12 9.9L14.03 8.73M12 9.9L12 12.24" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 13.96L12 9.48" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.02 10.45L19.04 11.62L17.02 12.79L14.99 11.62Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M14.99 11.62L17.02 12.79L17.02 15.13L14.99 13.96Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M19.04 11.62L17.02 12.79L17.02 15.13L19.04 13.96Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M17.02 10.45L19.04 11.62L19.04 13.96L17.02 15.13L14.99 13.96L14.99 11.62Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.99 11.62L17.02 12.79L19.04 11.62M17.02 12.79L17.02 15.13" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.98 10.45L9.01 11.62L6.98 12.79L4.96 11.62Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M4.96 11.62L6.98 12.79L6.98 15.13L4.96 13.96Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M9.01 11.62L6.98 12.79L6.98 15.13L9.01 13.96Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M6.98 10.45L9.01 11.62L9.01 13.96L6.98 15.13L4.96 13.96L4.96 11.62Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.96 11.62L6.98 12.79L9.01 11.62M6.98 12.79L6.98 15.13" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 13.35L14.03 14.52L12 15.69L9.97 14.52Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M9.97 14.52L12 15.69L12 18.03L9.97 16.86Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M14.03 14.52L12 15.69L12 18.03L14.03 16.86Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 13.35L14.03 14.52L14.03 16.86L12 18.03L9.97 16.86L9.97 14.52Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.97 14.52L12 15.69L14.03 14.52M12 15.69L12 18.03" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  mirrorComponents:
+    `<path d="M12 6.08L22.39 12.08L15.74 15.92L5.35 9.92Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.35 9.92L15.74 15.92L15.74 16.64L5.35 10.64Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M22.39 12.08L15.74 15.92L15.74 16.64L22.39 12.8Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6.08L22.39 12.08L22.39 12.8L15.74 16.64L5.35 10.64L5.35 9.92Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.35 9.92L15.74 15.92L22.39 12.08M15.74 15.92L15.74 16.64" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.96 4.28L13.87 5.96L10.96 7.64L8.05 5.96Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M8.05 5.96L10.96 7.64L10.96 11L8.05 9.32Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M13.87 5.96L10.96 7.64L10.96 11L13.87 9.32Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M10.96 4.28L13.87 5.96L13.87 9.32L10.96 11L8.05 9.32L8.05 5.96Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.05 5.96L10.96 7.64L13.87 5.96M10.96 7.64L10.96 11" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.61 8.84L10.13 13.16L10.13 6.92L17.61 2.6Z" fill="${GREY_LIGHT}" fill-opacity="0.7"` +
+    ` stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.78 7.64L19.69 9.32L16.78 11L13.87 9.32Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M13.87 9.32L16.78 11L16.78 14.36L13.87 12.68Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M19.69 9.32L16.78 11L16.78 14.36L19.69 12.68Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M16.78 7.64L19.69 9.32L19.69 12.68L16.78 14.36L13.87 12.68L13.87 9.32Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.87 9.32L16.78 11L19.69 9.32M16.78 11L16.78 14.36" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  moveComponent:
+    `<path d="M12 6.79L24.16 13.81L18.08 17.32L5.92 10.3Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.92 10.3L18.08 17.32L18.08 18.13L5.92 11.11Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M24.16 13.81L18.08 17.32L18.08 18.13L24.16 14.62Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6.79L24.16 13.81L24.16 14.62L18.08 18.13L5.92 11.11L5.92 10.3Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.92 10.3L18.08 17.32L24.16 13.81M18.08 17.32L18.08 18.13" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.3 3.95L14.81 5.98L14.81 10.03L11.3 12.05L7.79 10.03L7.79 5.98ZM7.79 5.98L11.3 8L14.81` +
+    ` 5.98M11.3 8L11.3 12.05" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4` +
+    ` 1.2"/>` +
+    `<path d="M18.31 8L21.82 10.03L18.31 12.05L14.81 10.03Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M14.81 10.03L18.31 12.05L18.31 16.11L14.81 14.08Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M21.82 10.03L18.31 12.05L18.31 16.11L21.82 14.08Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M18.31 8L21.82 10.03L21.82 14.08L18.31 16.11L14.81 14.08L14.81 10.03Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.81 10.03L18.31 12.05L21.82 10.03M18.31 12.05L18.31 16.11" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.1 2.6L18.78 5.3" stroke="${A}" stroke-width="1.3"/>` +
+    `<path d="M17.98 3.92L18.78 5.3L17.18 5.3Z" fill="${A}" stroke="${A}" stroke-width="0.6"/>`,
+  explodedView:
+    `<path d="M12 10.45L19.79 14.95L12 19.45L4.21 14.95Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M4.21 14.95L12 19.45L12 20.2L4.21 15.7Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M19.79 14.95L12 19.45L12 20.2L19.79 15.7Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 10.45L19.79 14.95L19.79 15.7L12 20.2L4.21 15.7L4.21 14.95Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.21 14.95L12 19.45L19.79 14.95M12 19.45L12 20.2" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 9.95L15.46 11.95L12 13.95L8.54 11.95Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M8.54 11.95L12 13.95L12 16.95L8.54 14.95Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M15.46 11.95L12 13.95L12 16.95L15.46 14.95Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 9.95L15.46 11.95L15.46 14.95L12 16.95L8.54 14.95L8.54 11.95Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 11.95L12 13.95L15.46 11.95M12 13.95L12 16.95" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 4.7L15.46 6.7L12 8.7L8.54 6.7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M8.54 6.7L12 8.7L12 11.2L8.54 9.2Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.46 6.7L12 8.7L12 11.2L15.46 9.2Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 4.7L15.46 6.7L15.46 9.2L12 11.2L8.54 9.2L8.54 6.7Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 6.7L12 8.7L15.46 6.7M12 8.7L12 11.2" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 0.7L15.46 2.7L12 4.7L8.54 2.7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M8.54 2.7L12 4.7L12 6.95L8.54 4.95Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M15.46 2.7L12 4.7L12 6.95L15.46 4.95Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 0.7L15.46 2.7L15.46 4.95L12 6.95L8.54 4.95L8.54 2.7Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 2.7L12 4.7L15.46 2.7M12 4.7L12 6.95" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  replacePart:
+    `<path d="M12 8.25L24.12 15.25L18.93 18.25L6.8 11.25Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M6.8 11.25L18.93 18.25L18.93 19L6.8 12Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M24.12 15.25L18.93 18.25L18.93 19L24.12 16Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 8.25L24.12 15.25L24.12 16L18.93 19L6.8 12L6.8 11.25Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.8 11.25L18.93 18.25L24.12 15.25M18.93 18.25L18.93 19" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.57 5.75L14.6 7.5L11.57 9.25L8.54 7.5Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M8.54 7.5L11.57 9.25L11.57 12.75L8.54 11Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M14.6 7.5L11.57 9.25L11.57 12.75L14.6 11Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M11.57 5.75L14.6 7.5L14.6 11L11.57 12.75L8.54 11L8.54 7.5Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 7.5L11.57 9.25L14.6 7.5M11.57 9.25L11.57 12.75" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M19.36 10.25L22.39 12L19.36 13.75L16.33 12Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M16.33 12L19.36 13.75L19.36 17.25L16.33 15.5Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M22.39 12L19.36 13.75L19.36 17.25L22.39 15.5Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M19.36 10.25L22.39 12L22.39 15.5L19.36 17.25L16.33 15.5L16.33 12Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.33 12L19.36 13.75L22.39 12M19.36 13.75L19.36 17.25" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.6 3.4L11.5 1.6L15.6 3.2" stroke="${A}" stroke-width="1.3"/>` +
+    `<path d="M14.59 1.95L15.6 3.2L14.01 3.44Z" fill="${A}" stroke="${A}" stroke-width="0.6"/>` +
+    `<path d="M16.2 19.4L12.4 21.1L8.6 19.6" stroke="${REFERENCE}" stroke-width="1.3"/>`,
+  newAssembly:
+    `<path d="M6 3h7.5L18 7.5V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13 3v5h5"/>` +
+    `<path d="M8 18.5h8v-2.6H8z M10 15.9v-3.4h4v3.4" stroke="${A}" stroke-width="1.5"/>`,
+  bom:
+    `<rect x="3.5" y="4" width="17" height="16" rx="1"/><path d="M3.5 8.5h17M8.5 4v16M3.5 12.5h17M3.5` +
+    ` 16.5h17"/>` +
+    `<path d="M5.2 10.5h1.6M5.2 14.5h1.6M5.2 18.4h1.6" stroke="${A}" stroke-width="1.8"/>`,
+  floatComponent:
+    `<path d="M12 17V9.5" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<circle cx="12" cy="7.5" r="3" fill="${A}" stroke="${PAPER}" stroke-width="1"/>` +
+    `<path d="M4.5 18.5h15M7 16.2l-2.5 2.3L7 20.8M17 16.2l2.5 2.3L17 20.8" stroke="${A}"` +
+    ` stroke-width="1.6"/>`,
+  copyComponent:
+    `<rect x="4" y="4" width="11" height="11" rx="1.5"/>` +
+    `<rect x="9" y="9" width="11" height="11" rx="1.5" fill="${ACCENT_LIGHT}" stroke="${A}"/>`,
+  makeIndependent:
+    `<path d="M10 7.5L8.2 5.7a3.4 3.4 0 0 0-4.8 4.8l2.8 2.8a3.4 3.4 0 0 0 4.4.4"/>` +
+    `<path d="M14 16.5l1.8 1.8a3.4 3.4 0 0 0 4.8-4.8l-2.8-2.8a3.4 3.4 0 0 0-4.4-.4" stroke="${A}"/>` +
+    `<path d="M12 3v2.5M16.5 6l-1.6 1.6M7.5 18l1.6-1.6M12 21v-2.5"/>`,
+  updateFromLibrary:
+    `<path d="M4 20V6M7.5 20V4.5M11 20V7"/><path d="M3 20.5h9"/>` +
+    `<path d="M20.5 11.5a5 5 0 0 1-8.6 3.5" stroke="${A}"/><path d="M14.5 7.5a5 5 0 0 1 5.9 2.1"` +
+    ` stroke="${A}"/>` +
+    `<path d="M18.2 9.9l2.4.2.2-2.5M13.9 15.2l-2.2-.4-.2 2.5" stroke="${A}"/>`,
 } as const;
 
 /** The name of an icon. */

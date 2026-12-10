@@ -10,6 +10,8 @@ import type {
   ViewKind,
 } from '@purrametric/protocol';
 
+import type { DocumentKind } from '@purrametric/kernel-client';
+
 import type { AppState, Connection } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
 import { sketchOfRegion } from './views';
@@ -61,7 +63,8 @@ export function activeView(mode: Mode): ViewKind {
  * The errors the 3D view marks, each by its objects and its place: those of the features the user looks at. While a
  * feature is edited that is the feature, with the error of its preview as the page shows it: the failure of the
  * previewed feature, or the refusal of the preview where it names objects; in the model it is every failed feature
- * that is hovered or selected (its row in the tree), in the order of the part. None while a sketch is open.
+ * that is hovered or selected (its row in the tree), in the order of the part. None while a sketch, a cage or a page
+ * of the assembly is open.
  *
  * # Preconditions
  * None.
@@ -90,6 +93,7 @@ export function markedErrors(
     }
     case 'sketch':
     case 'subd':
+    case 'assembly':
       return [];
   }
 }
@@ -205,4 +209,43 @@ export function surfaceSketchOfRegion(state: Pick<AppState, 'mode' | 'views' | '
 /** Whether the kernel can take requests and the part is there. */
 export function isReady(state: AppState): boolean {
   return state.connection.status === 'ready' && state.part !== null;
+}
+
+/**
+ * Whether the kernel can take requests and the session holds a document: a part, an assembly, or both while a part of
+ * the assembly is edited in context.
+ */
+export function documentReady(state: AppState): boolean {
+  return state.connection.status === 'ready' && (state.part !== null || state.assembly !== null);
+}
+
+/**
+ * The kind of the document the session holds: an assembly while the store holds one (also while a part of it is edited
+ * in context, as the assembly is what is saved), else a part.
+ *
+ * # Preconditions
+ * None.
+ */
+export function openDocumentKind(state: AppState): DocumentKind {
+  return state.assembly === null ? 'part' : 'assembly';
+}
+
+/**
+ * The history of the document the user works on: that of the part while one is open (also one edited in context, whose
+ * history the kernel reports for the steps made in the edit), else that of the assembly; none without a document.
+ */
+function documentHistory(
+  state: Pick<AppState, 'part' | 'assembly'>,
+): { readonly canUndo: boolean; readonly canRedo: boolean } | null {
+  return state.part ?? state.assembly?.view ?? null;
+}
+
+/** Whether the document the user works on has a step to undo (see `documentHistory`). */
+export function canUndoDocument(state: Pick<AppState, 'part' | 'assembly'>): boolean {
+  return documentHistory(state)?.canUndo ?? false;
+}
+
+/** Whether the document the user works on has a step to redo (see `documentHistory`). */
+export function canRedoDocument(state: Pick<AppState, 'part' | 'assembly'>): boolean {
+  return documentHistory(state)?.canRedo ?? false;
 }

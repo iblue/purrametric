@@ -2,9 +2,20 @@
 // application through the store's actions; none talks to the kernel itself.
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import type { DerivationKindSpec, FrameView, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, basePlanesOf, isReady, type Op, selectedFeature, viewObjects } from '@purrametric/store';
+import {
+  type AppState,
+  basePlanesOf,
+  canRedoDocument,
+  canUndoDocument,
+  documentReady,
+  isReady,
+  type Op,
+  selectedFeature,
+  viewObjects,
+} from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
+import { ASSEMBLY_COMMANDS, ASSEMBLY_TAB_PANELS } from '../assembly/commands';
 import { addIntoDraft, draftComplete } from '../features/pages';
 import type { FeatureKind } from '../features/feature-module';
 import { FEATURE_COMMANDS, featurePanels, FEATURES, openFeaturePage } from '../features/registry';
@@ -152,13 +163,21 @@ function inSketchOf(context: CommandContext, planarOnly: boolean, spatialOnly: b
       : inSketch(context);
 }
 
+/**
+ * Whether the document is shown with no page, sketch or cage open, and the kernel ready: a part, an assembly, or a part
+ * edited in context, which the commands of the file save with its assembly.
+ */
+function atDocument({ state }: CommandContext): boolean {
+  return documentReady(state) && state.mode.kind === 'model';
+}
+
 const FILE_COMMANDS: readonly Command[] = [
   command({
     id: 'newPart',
     icon: 'new',
     label: 'command.newPart',
     tip: 'tip.newPart',
-    enabled: inModel,
+    enabled: atDocument,
     run({ app, environment, t }) {
       if (environment.confirm(t('confirm.newPart'))) {
         void app.actions.newPart();
@@ -171,7 +190,7 @@ const FILE_COMMANDS: readonly Command[] = [
     label: 'command.openPart',
     tip: 'tip.openPart',
     shortcut: ctrl('o'),
-    enabled: inModel,
+    enabled: atDocument,
     run: ({ ui }) => ui.setState({ partDialog: { kind: 'library' } }),
   }),
   command({
@@ -180,7 +199,7 @@ const FILE_COMMANDS: readonly Command[] = [
     label: 'command.savePart',
     tip: 'tip.savePart',
     shortcut: ctrl('s'),
-    enabled: inModel,
+    enabled: atDocument,
     run(context) {
       const { name } = context.state.document;
       void (name === null ? askName(context, 'store') : storeUnder(context, name));
@@ -191,7 +210,7 @@ const FILE_COMMANDS: readonly Command[] = [
     icon: 'download',
     label: 'command.downloadPart',
     tip: 'tip.downloadPart',
-    enabled: inModel,
+    enabled: atDocument,
     run(context) {
       const { name } = context.state.document;
       void (name === null ? askName(context, 'download') : downloadAs(context, name));
@@ -230,7 +249,7 @@ const FILE_COMMANDS: readonly Command[] = [
     shortcut: ctrl('z'),
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
-      (inModel(context) && !!context.state.part?.canUndo),
+      (atDocument(context) && canUndoDocument(context.state)),
     run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
   }),
   command({
@@ -241,7 +260,7 @@ const FILE_COMMANDS: readonly Command[] = [
     shortcut: ctrl('y'),
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
-      (inModel(context) && !!context.state.part?.canRedo),
+      (atDocument(context) && canRedoDocument(context.state)),
     run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
   }),
   command({
@@ -1045,6 +1064,7 @@ export const COMMANDS: readonly Command[] = [
   ...PAGE_COMMANDS,
   ...SKETCH_COMMANDS,
   ...SUBD_COMMANDS,
+  ...ASSEMBLY_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
   ...SELECTION_COMMANDS,
   ...VIEW_COMMANDS,
@@ -1132,6 +1152,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
   ],
   surfaces: featurePanels('surfaces'),
   subd: SUBD_TAB_PANELS,
+  assembly: ASSEMBLY_TAB_PANELS,
   sketch: [
     panel({
       id: 'sketch',
@@ -1226,6 +1247,7 @@ export function tabCommands(tabs: readonly CommandTab[], current: CommandTab): r
 /** The commands of the title bar. */
 export const TITLE_COMMANDS: readonly string[] = [
   'newPart',
+  'newAssembly',
   'openPart',
   'savePart',
   'downloadPart',

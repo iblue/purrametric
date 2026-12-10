@@ -21,10 +21,15 @@ import {
   SLOT_VERTEX_STRIDE,
 } from '../scene/view-geometry';
 import { check } from '../bug';
+import { INSTANCE_FLOATS, INSTANCE_ROWS, INSTANCE_STATE } from '../scene/assembly-scene';
 import { CORNER_VALUES } from '../scene/corner-values';
-import { createVertexArray } from './gl/resources';
+import { createVertexArray, type VertexBinding } from './gl/resources';
 import {
+  ATTRIBUTE_INSTANCE,
   ATTRIBUTE_NORMAL,
+  ATTRIBUTE_PLACEMENT_0,
+  ATTRIBUTE_PLACEMENT_1,
+  ATTRIBUTE_PLACEMENT_2,
   ATTRIBUTE_POSITION,
   ATTRIBUTE_SEGMENT_COLOR,
   ATTRIBUTE_SEGMENT_END,
@@ -99,6 +104,78 @@ export const SEGMENT_QUAD_CORNERS = 4;
  * on the left side): 0–1–2 and 2–1–3 cover the quad.
  */
 export const QUAD_TRIANGLE_CORNERS = [0, 1, 2, 2, 1, 3] as const;
+
+/** The attributes of an instance record (see `INSTANCE_FLOATS`): the rows of its pose's matrix and its state. */
+const INSTANCE_ATTRIBUTES = [
+  { location: ATTRIBUTE_PLACEMENT_0, size: 4, offset: INSTANCE_ROWS[0] },
+  { location: ATTRIBUTE_PLACEMENT_1, size: 4, offset: INSTANCE_ROWS[1] },
+  { location: ATTRIBUTE_PLACEMENT_2, size: 4, offset: INSTANCE_ROWS[2] },
+  { location: ATTRIBUTE_INSTANCE, size: 4, offset: INSTANCE_STATE },
+] as const;
+
+/**
+ * Sets the values the vertex shaders read for the attributes of an instance where a vertex array does not read them
+ * from a buffer: the identity as the pose, and a state that keeps the slots' own (see `INSTANCE_STATE`). Every draw
+ * that is not instanced draws so. These values are state of the context, not of a vertex array, and nothing else sets
+ * them: they are set once for the context.
+ */
+export function placeAtIdentity(gl: WebGL2RenderingContext): void {
+  gl.vertexAttrib4f(ATTRIBUTE_PLACEMENT_0, 1, 0, 0, 0);
+  gl.vertexAttrib4f(ATTRIBUTE_PLACEMENT_1, 0, 1, 0, 0);
+  gl.vertexAttrib4f(ATTRIBUTE_PLACEMENT_2, 0, 0, 1, 0);
+  gl.vertexAttrib4f(ATTRIBUTE_INSTANCE, 0, 0, 0, 0);
+}
+
+/**
+ * The instance records of an instanced draw (see `INSTANCE_FLOATS`), which the vertex arrays of the buffers drawn per
+ * instance read. Invariant: `count` records lie in the buffer.
+ */
+export class InstanceBuffer {
+  readonly buffer: WebGLBuffer;
+  private instances = 0;
+
+  constructor(private readonly gl: WebGL2RenderingContext) {
+    this.buffer = gl.createBuffer();
+  }
+
+  /** The number of instances. */
+  get count(): number {
+    return this.instances;
+  }
+
+  /**
+   * Replaces the records with `count` records of `records`.
+   *
+   * # Preconditions
+   * `records` holds exactly `count` records.
+   *
+   * # Errors
+   * Throws `ViewerBug` otherwise.
+   *
+   * # Cost
+   * One upload of 64 bytes per instance.
+   */
+  upload(records: Float32Array<ArrayBuffer>, count: number): void {
+    check(records.length === count * INSTANCE_FLOATS, 'instance records of the wrong length');
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, records, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.instances = count;
+  }
+
+  /** Releases the buffer. */
+  dispose(): void {
+    this.gl.deleteBuffer(this.buffer);
+  }
+}
+
+/** The binding of a vertex array that reads the records of `instances` per instance; none for a draw not instanced. */
+function instanceBindings(instances: InstanceBuffer | null): VertexBinding[] {
+  return instances === null
+    ? []
+    : [{ buffer: instances.buffer, stride: INSTANCE_FLOATS, attributes: INSTANCE_ATTRIBUTES, perInstance: true }];
+}
 
 /** Which records a vertex buffer holds: corner records, or vertices of flat geometry. */
 export type VertexLayout = 'corners' | 'slotVertices';
@@ -208,25 +285,48 @@ abstract class RecordBuffer {
   }
 }
 
-/** A buffer of vertices: corner records or vertices of flat geometry, one record per vertex. */
+/**
+ * A buffer of vertices: corner records or vertices of flat geometry, one record per vertex; drawn once, or once per
+ * instance of `instances` if given.
+ */
 export class VertexBuffer extends RecordBuffer implements TriangleSource {
-  constructor(gl: WebGL2RenderingContext, layout: VertexLayout) {
+  constructor(
+    gl: WebGL2RenderingContext,
+    layout: VertexLayout,
+    private readonly instances: InstanceBuffer | null = null,
+  ) {
     super(gl, layout === 'corners' ? CORNER_STRIDE : SLOT_VERTEX_STRIDE, 1, (buffer) =>
-      layout === 'corners'
-        ? createVertexArray(gl, [{ buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES }])
-        : createVertexArray(gl, [{ buffer, stride: SLOT_VERTEX_STRIDE, attributes: SLOT_VERTEX_ATTRIBUTES }]),
+      createVertexArray(gl, [
+        layout === 'corners'
+          ? { buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES }
+          : { buffer, stride: SLOT_VERTEX_STRIDE, attributes: SLOT_VERTEX_ATTRIBUTES },
+        ...instanceBindings(instances),
+      ]),
     );
   }
 
-  /** Draws all vertices as `mode` (e.g. triangles) with the bound program. */
+  /** Draws all vertices as `mode` (e.g. triangles) with the bound program, once per instance if instanced. */
   draw(mode: GLenum): void {
-    if (this.count === 0) {
+    const instances = this.instances?.count ?? 1;
+    if (this.count === 0 || instances === 0) {
       return;
     }
     this.gl.bindVertexArray(this.vertexArray);
-    this.gl.drawArrays(mode, 0, this.count);
+    if (this.instances === null) {
+      this.gl.drawArrays(mode, 0, this.count);
+    } else {
+      this.gl.drawArraysInstanced(mode, 0, this.count, instances);
+    }
     this.gl.bindVertexArray(null);
   }
+}
+
+/** What a frame draws as line segments with the bound line program: a number of segments and the draw itself. */
+export interface SegmentSource {
+  /** The number of segments drawn. */
+  readonly count: number;
+  /** Draws all segments with the bound program, the line program. */
+  draw(): void;
 }
 
 /** Which records a segment buffer holds: segment records, or those with a colour and a width of their own. */
@@ -244,20 +344,28 @@ export type SegmentLayout = 'plain' | 'styled';
  * Per segment its record four times (128 bytes plain, 208 styled) and six 32-bit indices (24 bytes, kept for the most
  * segments the buffer has held); one draw call for all segments.
  */
-export class SegmentBuffer extends RecordBuffer {
+export class SegmentBuffer extends RecordBuffer implements SegmentSource {
   /** The indices of the quads' triangles, bound in the vertex array. */
   private readonly indices: WebGLBuffer;
   /** The segments whose triangles the index buffer holds. */
   private indexedSegments = 0;
 
-  constructor(gl: WebGL2RenderingContext, layout: SegmentLayout = 'plain') {
+  /** A buffer of segments of `layout`, drawn once, or once per instance of `instances` if given. */
+  constructor(
+    gl: WebGL2RenderingContext,
+    layout: SegmentLayout = 'plain',
+    private readonly instances: InstanceBuffer | null = null,
+  ) {
     const styled = layout === 'styled';
     const stride = styled ? STYLED_SEGMENT_STRIDE : SEGMENT_STRIDE;
     const indices = gl.createBuffer();
     super(gl, stride, SEGMENT_QUAD_CORNERS, (buffer) =>
       createVertexArray(
         gl,
-        [{ buffer, stride, attributes: styled ? STYLED_SEGMENT_ATTRIBUTES : SEGMENT_ATTRIBUTES }],
+        [
+          { buffer, stride, attributes: styled ? STYLED_SEGMENT_ATTRIBUTES : SEGMENT_ATTRIBUTES },
+          ...instanceBindings(instances),
+        ],
         indices,
       ),
     );
@@ -290,14 +398,20 @@ export class SegmentBuffer extends RecordBuffer {
     this.indexedSegments = count;
   }
 
-  /** Draws all segments with the bound program, the line program. */
+  /** Draws all segments with the bound program, the line program, once per instance if instanced. */
   draw(): void {
-    if (this.count === 0) {
+    const instances = this.instances?.count ?? 1;
+    if (this.count === 0 || instances === 0) {
       return;
     }
     const gl = this.gl;
+    const indices = this.count * QUAD_TRIANGLE_CORNERS.length;
     gl.bindVertexArray(this.vertexArray);
-    gl.drawElements(gl.TRIANGLES, this.count * QUAD_TRIANGLE_CORNERS.length, gl.UNSIGNED_INT, 0);
+    if (this.instances === null) {
+      gl.drawElements(gl.TRIANGLES, indices, gl.UNSIGNED_INT, 0);
+    } else {
+      gl.drawElementsInstanced(gl.TRIANGLES, indices, gl.UNSIGNED_INT, 0, instances);
+    }
     gl.bindVertexArray(null);
   }
 

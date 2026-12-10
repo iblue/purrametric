@@ -424,7 +424,7 @@ function LinearPatternPage({ spec, awaiting, failure, change }: FeaturePageProps
         />
       </Section>
       <Section title="pattern.skipSection" icon="linearPattern">
-        <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
+        <SkipList skip={spec.skip} hint="pattern.skipHint" change={(skip) => change({ ...spec, skip })} />
       </Section>
     </>
   );
