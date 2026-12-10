@@ -651,8 +651,15 @@ const BOWL_POINT_DIRECTIONS: [[f64; 2]; 8] = [
 /// not hang on the last bits of the sketch.
 fn assert_builds_alike(points: &[SweepPoint], per_shift: f64) {
     let first = &points[0].bodies[0];
-    let diagonal = sqrt((0..3).map(|k| (first.max[k] - first.min[k]).powi(2)).sum::<f64>());
-    let measured = 2.0 * MASS_TARGET * diagonal.powi(3);
+    let diagonal = sqrt(
+        (0..3)
+            .map(|k| {
+                let side = first.max[k] - first.min[k];
+                side * side
+            })
+            .sum::<f64>(),
+    );
+    let measured = 2.0 * MASS_TARGET * diagonal * diagonal * diagonal;
     for p in points {
         assert_eq!(p.outcome, TestOutcome::Built, "shift {}", p.value);
         assert!(p.failures.is_empty(), "shift {}: {:?}", p.value, p.failures);
@@ -704,10 +711,16 @@ fn the_round_of_the_mouth_of_a_bowl_at_its_wall_builds_alike_with_the_points_of_
                 let at = point["position"].as_array().expect("a point has a position");
                 let (x, y) = (at[0].as_f64().expect("a number"), at[1].as_f64().expect("a number"));
                 point["position"] = serde_json::json!([x + dx * shift, y + dy * shift]);
-                point.as_object_mut().expect("a point is an object").remove("derivation");
+                point
+                    .as_object_mut()
+                    .expect("a point is an object")
+                    .remove("derivation");
             }
             for entity in sketch["entities"].as_array_mut().expect("a sketch has entities") {
-                entity.as_object_mut().expect("an entity is an object").remove("derivation");
+                entity
+                    .as_object_mut()
+                    .expect("an entity is an object")
+                    .remove("derivation");
             }
             file["features"][4]["sets"][0]["radius"] = BOWL_WALL.into();
         })

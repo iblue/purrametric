@@ -444,9 +444,13 @@ mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Frame, KnotVector, Line, NurbsCurve, NurbsSurface, Plane, Surface};
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, cbrt, sqrt};
+    use pm_geometry::{
+        Circle, Cone, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsSurface, Plane, Sphere, Surface,
+        Torus,
+    };
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, cbrt, sqrt};
 
+    use super::super::closed_form;
     use super::*;
     use crate::GeometricAlgorithmsCurve;
 
@@ -764,177 +768,314 @@ mod tests {
         }
     }
 
-    /// A curve of the closed forms over its range that ends with the signed distance `c` from its surface, with the
-    /// surface and its range: built per value of `c`.
-    type Ending = fn(f64) -> (Curve, (f64, f64), Surface, Box2);
-
-    /// The circle of radius 3 about (5, 0, 0) in the plane z = 0 from the angle 0, where it lies 8 from the z axis, to
-    /// the angle where it lies `rho` from it: a conic whose distance from an axis falls monotonically along it.
-    fn circle_to(rho: f64) -> (Curve, (f64, f64)) {
-        let frame = Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
-        // |(5, 0) + 3 (cos t, sin t)|² = 34 + 30 cos t.
-        let end = pm_numerics::acos((rho * rho - 34.0) / 30.0);
-        (Curve::Circle(pm_geometry::Circle::new(frame, 3.0)), (0.0, end))
+    /// A line or a conic that crosses a surface with a signed distance once over `range`, in the position of one
+    /// closed form, with the range of the surface; `special` where that closed form is one of the special positions,
+    /// which [`closed_form`](super::super::closed_form) decides without the monotone pieces.
+    struct Crossing {
+        name: String,
+        curve: Curve,
+        range: (f64, f64),
+        surface: Surface,
+        uv: Box2,
+        special: bool,
     }
 
-    /// The line from 5 beyond `rho` to `rho` from the z axis along the direction (0.6, 0.8, 0) in the plane z = 0.
-    fn line_to(rho: f64) -> (Curve, (f64, f64)) {
-        let radial = Vec3::new(0.6, 0.8, 0.0);
-        (line(radial * (rho + 5.0), radial * rho), (0.0, 5.0))
-    }
-
-    /// The radius of the sphere, the cylinder and the tube of the torus, and of the cone at z = 0, in the tests of the
-    /// ends of the closed forms.
+    /// The radius of the cylinder and the sphere, of the cone at z = 0 and of the outer equator of the torus in the
+    /// tests of the ends of the closed forms.
     const END_RADIUS: f64 = 6.0;
 
-    /// The major radius of the torus of the tests of the ends of the closed forms.
+    /// The major radius of the torus of the tests of the ends of the closed forms: with its minor radius 2 its outer
+    /// equator lies at [`END_RADIUS`].
     const END_MAJOR: f64 = 4.0;
 
     /// The half angle of the cone of the tests of the ends of the closed forms.
     const END_HALF_ANGLE: f64 = 0.3;
 
-    #[test]
-    fn the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band() {
-        // The end of a curve swept from 2τ beyond the surface to 2τ before it, in steps of τ/8, through every closed
-        // form that decides an end: one point `Transversal` where the end lies within τ, at the zero where the curve
-        // reaches the surface and at the end where it ends within τ above it, nothing beyond τ, as the band gives.
-        // The values of c lie between the multiples of τ/8, so that none of them lies on ±τ, where the rounding of
-        // the construction would decide; then the end swept across the surface by roundings, where a zero of the
-        // closed form a rounding beyond the end is that end.
-        let cases: [(&str, Ending); 10] = [
+    /// The angle about z by which the curves of the tests of the ends of the closed forms are turned, so that their
+    /// crossings lie inside the ranges of u of the cylinder, the cone, the sphere and the torus, away from their seams.
+    const END_AZIMUTH: f64 = 0.9;
+
+    /// The distances of the end of a curve from the surface across it at the scale of the roundings of its coordinates
+    /// (about 10, a unit in the last place 1.8 · 10⁻¹⁵) and somewhat above them, on both sides and none.
+    const END_ROUNDINGS: [f64; 7] = [-1e-11, -1e-13, -1e-15, 0.0, 1e-15, 1e-13, 1e-11];
+
+    /// The distance of the end of a curve from the surface well apart from the band: ten thousand tolerances, small
+    /// against the sizes of the curves (from 2 up), so that the curve still crosses the surface once.
+    const END_APART: f64 = 1e4 * TOL;
+
+    /// A [`Crossing`] with its surface borrowed, as [`crossings`] lists them: name, curve, range, surface, its range and
+    /// whether the position is a special one.
+    type CrossingOn<'s> = (String, Curve, (f64, f64), &'s Surface, Box2, bool);
+
+    /// Every position of a line or a conic against a surface with a signed distance in which the distance varies along
+    /// the curve, each by the closed form that decides it: against a plane a line, a circle and an ellipse; against a
+    /// cylinder a line (the quadratic), a circle in a plane perpendicular to the axis (the cross section), a tilted
+    /// circle and an ellipse (the monotone pieces); against a cone, a sphere and a torus a line and a circle in a plane
+    /// through the axis (the profiles), an ellipse there against the sphere, and a line, a tilted circle and an ellipse
+    /// off it (the monotone pieces). A circle about an axis, a line along a cylinder and an oblique section of a
+    /// cylinder keep their distance: they have no end to meet a surface at. Each curve turned about z by
+    /// [`END_AZIMUTH`].
+    fn crossings() -> Vec<Crossing> {
+        let frame = |origin: Vec3, normal: Vec3, x: Vec3| {
+            Frame::new(origin, normal.normalized().expect("not zero"), x).expect("not parallel")
+        };
+        let segment =
+            |origin: Vec3, direction: Vec3| Curve::Line(Line::new(origin, direction.normalized().expect("not zero")));
+        let circle = |f: Frame, r: f64| Curve::Circle(Circle::new(f, r));
+        let ellipse = |f: Frame, a: f64, b: f64| Curve::Ellipse(Ellipse::new(f, a, b));
+        let tilt = Vec3::new(0.3, 0.0, 1.0);
+        let plane = Surface::Plane(Plane::new(axes()));
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), END_RADIUS));
+        let cone = Surface::Cone(Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
+        let sphere = Surface::Sphere(Sphere::new(axes(), END_RADIUS));
+        let torus = Surface::Torus(Torus::new(axes(), END_MAJOR, END_RADIUS - END_MAJOR));
+        // The curves in the plane y = 0 through the axis, and beside it.
+        let in_meridian = segment(Vec3::new(10.0, 0.0, 2.0), Vec3::new(-1.0, 0.0, -0.2));
+        let off_meridian = segment(Vec3::new(10.0, 1.0, 2.0), Vec3::new(-1.0, 0.0, -0.2));
+        let profile_circle = circle(frame(Vec3::new(5.0, 0.0, 1.0), Vec3::Y, Vec3::X), 3.0);
+        let tilted = circle(frame(Vec3::new(5.0, 0.0, 1.0), tilt, Vec3::Y), 3.0);
+        let flat_ellipse = ellipse(frame(Vec3::new(5.0, 0.0, 0.0), Vec3::Z, Vec3::X), 3.0, 2.0);
+        let mut cases: Vec<CrossingOn<'_>> = vec![
             (
-                "line × plane",
-                |c| {
-                    let curve = line(Vec3::new(0.0, 0.0, 5.0), Vec3::new(3.0, 0.0, c));
-                    let length = Vec3::new(3.0, 0.0, c - 5.0).length();
-                    (curve, (0.0, length), Surface::Plane(Plane::new(axes())), wide())
-                },
+                "line × plane".into(),
+                segment(Vec3::new(0.0, 0.0, 5.0), Vec3::new(3.0, 0.0, -10.0)),
+                (0.0, 10.0),
+                &plane,
+                wide(),
+                true,
             ),
             (
-                "circle × plane",
-                |c| {
-                    // The circle of radius 5 about (0, 0, 3) in the plane y = 0, from the angle where it lies c above
-                    // the plane z = 0 up to the angle 0.
-                    let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Y, Vec3::X).expect("not parallel");
-                    let start = pm_numerics::asin((c - 3.0) / 5.0);
-                    let curve = Curve::Circle(pm_geometry::Circle::new(frame, 5.0));
-                    (curve, (start, 0.0), Surface::Plane(Plane::new(axes())), wide())
-                },
+                "circle × plane".into(),
+                circle(frame(Vec3::new(0.0, 0.0, 3.0), -Vec3::Y, Vec3::X), 5.0),
+                (-1.27, 0.5),
+                &plane,
+                wide(),
+                true,
             ),
             (
-                "line × cylinder",
-                |c| {
-                    let (curve, range) = line_to(END_RADIUS + c);
-                    (
-                        curve,
-                        range,
-                        Surface::Cylinder(Cylinder::new(axes(), END_RADIUS)),
-                        turn(),
-                    )
-                },
+                "ellipse × plane".into(),
+                ellipse(frame(Vec3::new(0.0, 0.0, 3.0), -Vec3::Y, Vec3::X), 5.0, 4.0),
+                (-1.4, 0.5),
+                &plane,
+                wide(),
+                true,
             ),
             (
-                "circle × cylinder",
-                |c| {
-                    let (curve, range) = circle_to(END_RADIUS + c);
-                    (
-                        curve,
-                        range,
-                        Surface::Cylinder(Cylinder::new(axes(), END_RADIUS)),
-                        turn(),
-                    )
-                },
+                "line × cylinder".into(),
+                segment(Vec3::new(10.0, 1.0, -2.0), Vec3::new(-1.0, 0.05, 0.2)),
+                (0.0, 6.0),
+                &cylinder,
+                turn(),
+                true,
             ),
             (
-                "line × sphere",
-                |c| {
-                    let (curve, range) = line_to(END_RADIUS + c);
-                    let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
-                    (curve, range, sphere, sphere_range())
-                },
+                "circle × cylinder, the cross section".into(),
+                circle(frame(Vec3::new(5.0, 0.0, 1.0), Vec3::Z, Vec3::X), 3.0),
+                (0.0, 2.5),
+                &cylinder,
+                turn(),
+                true,
             ),
             (
-                "circle × sphere",
-                |c| {
-                    let (curve, range) = circle_to(END_RADIUS + c);
-                    let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
-                    (curve, range, sphere, sphere_range())
-                },
+                "tilted circle × cylinder".into(),
+                tilted.clone(),
+                (-FRAC_PI_2, 0.3),
+                &cylinder,
+                turn(),
+                false,
             ),
             (
-                "line × cone",
-                |c| {
-                    let (curve, range) = line_to(END_RADIUS + c / pm_numerics::cos(END_HALF_ANGLE));
-                    let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
-                    (curve, range, cone, turn())
-                },
-            ),
-            (
-                "circle × cone",
-                |c| {
-                    let (curve, range) = circle_to(END_RADIUS + c / pm_numerics::cos(END_HALF_ANGLE));
-                    let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
-                    (curve, range, cone, turn())
-                },
-            ),
-            (
-                "line × torus",
-                |c| {
-                    let (curve, range) = line_to(END_MAJOR + 2.0 + c);
-                    let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
-                    (curve, range, torus, torus_range())
-                },
-            ),
-            (
-                "circle × torus",
-                |c| {
-                    let (curve, range) = circle_to(END_MAJOR + 2.0 + c);
-                    let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
-                    (curve, range, torus, torus_range())
-                },
+                "ellipse × cylinder".into(),
+                flat_ellipse.clone(),
+                (0.0, 2.5),
+                &cylinder,
+                turn(),
+                false,
             ),
         ];
-        let roundings = [-1e-11, -1e-13, -1e-15, 0.0, 1e-15, 1e-13, 1e-11];
-        for (name, ending) in cases {
-            for k in -16..16 {
-                let c = (f64::from(k) + 0.5) * TOL / 8.0;
-                let (curve, (t0, t1), surface, uv) = ending(c);
-                let x = curve.intersect_surface(&surface, t0, t1, uv, TOL).expect("decided");
-                assert!(x.sections.is_empty(), "{name} {c}: {x:?}");
-                if c > TOL {
-                    assert!(x.points.is_empty(), "{name} {c}: {x:?}");
-                    continue;
-                }
-                assert_eq!(x.points.len(), 1, "{name} {c}: {x:?}");
-                let p = x.points[0];
-                assert_eq!(p.contact, Contact::Transversal, "{name} {c}: {p:?}");
-                // Where the curve ends within the band above the surface, the point is the end.
-                if c > 0.0 {
-                    assert!(
-                        p.t == t0 || p.t == t1,
-                        "{name} {c}: {p:?} not at an end of [{t0}, {t1}]"
+        let tube = circle(frame(Vec3::new(6.5, 0.0, 0.0), Vec3::Y, Vec3::X), 2.0);
+        let tilted_tube = circle(frame(Vec3::new(6.5, 0.0, 0.5), tilt, Vec3::Y), 2.0);
+        let flat_tube_ellipse = ellipse(frame(Vec3::new(6.5, 0.0, 0.5), Vec3::Z, Vec3::X), 2.5, 1.5);
+        for (name, surface, uv) in [("cone", &cone, turn()), ("sphere", &sphere, sphere_range())] {
+            cases.extend([
+                (
+                    format!("line in a plane through the axis × {name}"),
+                    in_meridian.clone(),
+                    (0.0, 6.0),
+                    surface,
+                    uv,
+                    true,
+                ),
+                (
+                    format!("circle in a plane through the axis × {name}"),
+                    profile_circle.clone(),
+                    (0.0, 2.5),
+                    surface,
+                    uv,
+                    true,
+                ),
+                (
+                    format!("line × {name}"),
+                    off_meridian.clone(),
+                    (0.0, 6.0),
+                    surface,
+                    uv,
+                    false,
+                ),
+                (
+                    format!("tilted circle × {name}"),
+                    tilted.clone(),
+                    (-FRAC_PI_2, 0.3),
+                    surface,
+                    uv,
+                    false,
+                ),
+                (
+                    format!("ellipse × {name}"),
+                    flat_ellipse.clone(),
+                    (0.0, 2.5),
+                    surface,
+                    uv,
+                    false,
+                ),
+            ]);
+        }
+        cases.extend([
+            (
+                "ellipse in a plane through the axis × sphere".into(),
+                ellipse(frame(Vec3::new(5.0, 0.0, 1.0), Vec3::Y, Vec3::X), 3.0, 2.0),
+                (0.0, 2.5),
+                &sphere,
+                sphere_range(),
+                true,
+            ),
+            (
+                "line in a plane through the axis × torus".into(),
+                in_meridian,
+                (0.0, 5.0),
+                &torus,
+                torus_range(),
+                true,
+            ),
+            (
+                "circle in a plane through the axis × torus".into(),
+                tube,
+                (0.0, 2.5),
+                &torus,
+                torus_range(),
+                true,
+            ),
+            (
+                "line × torus".into(),
+                off_meridian,
+                (0.0, 5.0),
+                &torus,
+                torus_range(),
+                false,
+            ),
+            (
+                "tilted circle × torus".into(),
+                tilted_tube,
+                (-FRAC_PI_2, FRAC_PI_2),
+                &torus,
+                torus_range(),
+                false,
+            ),
+            (
+                "ellipse × torus".into(),
+                flat_tube_ellipse,
+                (0.0, 2.8),
+                &torus,
+                torus_range(),
+                false,
+            ),
+        ]);
+        let turned = Transform::from_rotation(Vec3::Z, END_AZIMUTH);
+        cases
+            .into_iter()
+            .map(|(name, curve, range, surface, uv, special)| Crossing {
+                name,
+                curve: curve.transformed(&turned),
+                range,
+                surface: surface.clone(),
+                uv,
+                special,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_closed_form_decides_the_ends_of_its_range_as_the_band() {
+        // Each curve ends at its crossing, at the end and at the start of a range, moved along the normal of the
+        // surface there so that the end lies at the signed distance c on the side of the rest of the range (c < 0
+        // beyond the surface): c swept from 2τ beyond to 2τ before in steps of τ/8, between the multiples of τ/8 so
+        // that none lies on ±τ, where the rounding of the construction would decide; across the surface by roundings;
+        // and well apart. The closed form gives what the band, the general way of these pairs, gives: one point
+        // `Transversal` where the end lies within τ, at the end where the curve ends within τ before the surface,
+        // nothing beyond τ, never a section.
+        let swept = (-16..16).map(|k| ((f64::from(k) + 0.5) * TOL / 8.0, false));
+        let values: Vec<(f64, bool)> = swept
+            .chain(END_ROUNDINGS.map(|c| (c, true)))
+            .chain([(-END_APART, false), (END_APART, false)])
+            .collect();
+        for case in crossings() {
+            let name = &case.name;
+            let (a, b) = case.range;
+            let special = closed_form(&case.curve, &case.surface, a, b, case.uv, TOL).is_some();
+            assert_eq!(special, case.special, "{name}: the position of a special closed form");
+            let x = case
+                .curve
+                .intersect_surface(&case.surface, a, b, case.uv, TOL)
+                .expect("decided");
+            assert!(x.sections.is_empty(), "{name}: {x:?}");
+            assert_eq!(x.points.len(), 1, "{name}: one crossing over the range, {x:?}");
+            assert_eq!(x.points[0].contact, Contact::Transversal, "{name}: {x:?}");
+            let end = x.points[0].t;
+            let implicit = case.surface.implicit().expect("a signed distance");
+            let (at_end, normal) = implicit.signed_distance(case.curve.eval(end));
+            for (range, rest) in [((end, b), b), ((a, end), a)] {
+                let side = implicit.signed_distance(case.curve.eval(rest)).0.signum();
+                for &(c, rounding) in &values {
+                    let moved = case
+                        .curve
+                        .transformed(&Transform::from_translation(normal * (side * c - at_end)));
+                    let closed = moved
+                        .intersect_surface(&case.surface, range.0, range.1, case.uv, TOL)
+                        .expect("decided");
+                    let band = Job::new(&moved, &case.surface, range.0, range.1, case.uv, TOL)
+                        .general()
+                        .expect("decided");
+                    let what = format!("{name} over {range:?}, c = {c}: {closed:?} against {band:?}");
+                    assert!(closed.sections.is_empty() && band.sections.is_empty(), "{what}");
+                    if c > TOL {
+                        assert!(closed.points.is_empty() && band.points.is_empty(), "{what}");
+                        continue;
+                    }
+                    assert_eq!((closed.points.len(), band.points.len()), (1, 1), "{what}");
+                    let (p, q) = (closed.points[0], band.points[0]);
+                    assert_eq!(
+                        (p.contact, q.contact),
+                        (Contact::Transversal, Contact::Transversal),
+                        "{what}"
                     );
+                    assert!(p.position.dist(q.position) <= TOL, "{what}");
+                    if rounding {
+                        // On the surface up to roundings: the crossing at the end, up to them, closer than the
+                        // smallest distance τ/16 of the sweep.
+                        assert!(p.position.dist(moved.eval(end)) <= TOL / 16.0, "{what}");
+                    } else if c > 0.0 {
+                        // Within the band before the surface: the crossing is the end itself.
+                        assert!(p.t == end && q.t == end, "{what}");
+                    }
                 }
-            }
-            for c in roundings {
-                let (curve, (t0, t1), surface, uv) = ending(c);
-                let x = curve.intersect_surface(&surface, t0, t1, uv, TOL).expect("decided");
-                assert!(x.sections.is_empty(), "{name} {c}: {x:?}");
-                assert_eq!(x.points.len(), 1, "{name} {c}: {x:?}");
-                let p = x.points[0];
-                assert_eq!(p.contact, Contact::Transversal, "{name} {c}: {p:?}");
-                assert!(
-                    curve.eval(p.t).dist(curve.eval(t1)) < 1e-9 || curve.eval(p.t).dist(curve.eval(t0)) < 1e-9,
-                    "{name} {c}: {p:?} not at an end of [{t0}, {t1}]"
-                );
             }
         }
     }
 
     #[test]
     fn the_probes_give_nothing_where_a_curve_ends_within_the_band_without_reaching_the_surface() {
-        // The probes, which a curve on a surface takes, decide an end like the closed forms: a point where the curve
-        // reaches the surface, nothing where it ends within τ above it. A line on a tilted plane, as a curve on that
+        // The probes, which a curve on a surface takes, do not follow the rule of the band at an end (see the module):
+        // a point where the curve reaches the surface, nothing where it ends within τ above it. A line on a tilted plane, as a curve on that
         // plane, against the plane z = 0, its end swept as in the tests of the band.
         let plane = Surface::Plane(Plane::new(axes()));
         for k in -16..16 {

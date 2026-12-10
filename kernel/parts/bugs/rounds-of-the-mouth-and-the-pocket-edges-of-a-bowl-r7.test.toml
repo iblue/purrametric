@@ -4,6 +4,13 @@ description = "Bug reports 2026-10-30-123308 and 123359: a bowl, a cushion profi
 # validity and determinism are checked as for every test. Plausible: the bowl without the rounds has 923440.4 mm³, the
 # convex round of the mouth alone takes 1362, the concave rounds of the pocket alone add 1504; together 923611.8, the
 # round of the mouth taken away and the concave rounds along the remaining edges added, every vertex at x >= 0.
+#
+# The sweeps of this part in `kernel/crates/testing/tests/sweeps.rs` guard the rounds at r = 10, the thickness of the
+# wall: there the free rim of the round of the mouth is a circle that ends on the plane of the flank. With the wall
+# shifted, and with each point of the sketch of the pocket moved on its own, by amounts from 1.4e-14 up to 1e-6, the
+# part builds one valid body with the same Faces, Edges and Vertices and a volume that follows the shift: the crossing
+# of that circle with the flank does not hang on the rounding of its end (a curve that ends within the tolerance of a
+# surface meets it at its end).
 
 [budget.time_ms]
 "Fillet 2" = 120

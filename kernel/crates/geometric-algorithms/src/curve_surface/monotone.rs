@@ -350,22 +350,20 @@ impl Job<'_> {
     /// lying parts in the range; this adds the crossing at an end of the last kind where `x` holds nothing in its part,
     /// so that the zero of d beyond the end, by less than the part reaches or by a rounding, is that end. A value of d
     /// at the end within the accuracy of the band ([`PROJECTION_TARGET`]) is a zero there, whichever its sign: the
-    /// crossing is the end. For a line or a conic over a range that covers no period against a surface with a signed
-    /// distance, the pairs whose general way is the band; every other pair keeps `x`, as its general way, the probes,
-    /// does.
+    /// crossing is the end. An end within the tolerance of a point of `x` or of an end of one of its sections keeps
+    /// what `x` holds there, as points within the tolerance of each other are one ([`Job::finish`]). For a line or a
+    /// conic over a range that covers no period against a surface with a signed distance, the pairs whose general way
+    /// is the band; every other pair keeps `x`, as its general way, the probes, does.
     ///
     /// # Cost
-    /// One signed distance per end; where an end lies within the tolerance, the pieces of the curve ([`Job::pieces`])
-    /// and a signed distance at the other end, and a projection per point added.
+    /// One signed distance per end; where an end lies within the tolerance and `x` holds nothing within the tolerance
+    /// of it, the pieces of the curve ([`Job::pieces`]) and a signed distance at the other end, and a projection per
+    /// point added.
     pub(super) fn with_ends(&self, x: CurveSurfaceIntersection) -> CurveSurfaceIntersection {
         let Some(implicit) = self.surface.implicit() else {
             return x;
         };
-        if self
-            .curve
-            .period()
-            .is_some_and(|p| covers_period(self.t0, self.t1, p))
-        {
+        if self.curve.period().is_some_and(|p| covers_period(self.t0, self.t1, p)) {
             return x;
         }
         let mut pieces: Option<Option<Pieces>> = None;
@@ -376,6 +374,20 @@ impl Job<'_> {
             match classify(value, self.tol) {
                 Comparison::Within => {}
                 Comparison::Less | Comparison::Greater => continue,
+            }
+            let at = self.curve.eval(end);
+            let held = x
+                .points
+                .iter()
+                .map(|p| p.position)
+                .chain(
+                    x.sections
+                        .iter()
+                        .flat_map(|s| [self.curve.eval(s.t0), self.curve.eval(s.t1)]),
+                )
+                .any(|q| q.coincides(at, self.tol));
+            if held {
+                continue;
             }
             let Some(pieces) = pieces.get_or_insert_with(|| self.pieces(implicit)) else {
                 return x;
