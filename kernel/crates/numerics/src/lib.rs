@@ -1,11 +1,11 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, the analysis of the Jacobian of a solved
-//! system of constraints (degrees of freedom, redundant rows), linear algebra, vectors, transforms, polynomials in
-//! Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the isolation of
-//! zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by enclosures),
-//! boxes, disjoint sets, the bridges of a graph, oriented boxes and their separating axes, the hasher, the division of
-//! ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the exact predicates of
-//! the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
-//! computes it receives through callbacks.
+//! system of constraints (degrees of freedom, redundant rows), linear algebra, vectors, transforms, rotation vectors
+//! and their exponential map, polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point
+//! and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where
+//! it lies within a bound, by enclosures), boxes, disjoint sets, the bridges of a graph, oriented boxes and their
+//! separating axes, the hasher, the division of ranges into equal parts, the global accuracy, the comparisons of
+//! floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of
+//! curves, surfaces, topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -70,6 +70,7 @@ mod predicates;
 mod quadrature;
 mod range;
 mod roots;
+mod rotation;
 mod scatter;
 mod sets;
 mod solve;
@@ -132,6 +133,7 @@ pub use quadrature::{
 };
 pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
+pub use rotation::ROTATION_SERIES_BELOW;
 pub use scatter::Scatter;
 pub use sets::DisjointSets;
 pub use solve::{
