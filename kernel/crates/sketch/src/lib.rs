@@ -157,7 +157,7 @@ pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, sn
 pub use solve::DragPull;
 pub use sources::PointOnSource;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
-pub use wall::ContourSide;
+pub use wall::{ContourFoot, ContourSide};
 
 use pm_numerics::{ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, classify};
 

@@ -884,7 +884,7 @@ fn a_profile_of_an_old_3d_sketch_is_unsupported() {
 #[test]
 fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "rib", "sketch": "F1", "thickness": 1}));
+    features.push(json!({"id": "F3", "type": "lip", "kind": "lip", "faces": ["F2.C1"], "width": 1, "height": 1}));
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     let mut features = block();
     features.push(json!({"id": "F3", "type": "trimSurface", "surface": "F2", "toolSurface": "F1", "mutual": true}));
@@ -1584,4 +1584,176 @@ fn an_old_thin_revolve_turns_the_walls_of_its_curves_but_the_axis() {
     // 10.75 from 0.75 to 20.
     let expected = std::f64::consts::PI * (10.75 * 10.75 * 1.5 + (10.75 * 10.75 - 9.25 * 9.25) * 19.25);
     assert_volumes(&cup, &[expected]);
+}
+
+/// The old sketch `id` on the old front plane (the x-y plane) of the lines `lines`, each from its first point to its
+/// second, the line k the entity `ek` from `p(2k)` to `p(2k + 1)`, and the circles `circles` (centre and radius), the
+/// circle k the entity `ck` about the point `ck`.
+fn lines_sketch(id: &str, lines: &[[[f64; 2]; 2]], circles: &[([f64; 2], f64)]) -> Value {
+    let mut points = Vec::new();
+    let mut entities = Vec::new();
+    for (k, [a, b]) in lines.iter().enumerate() {
+        points.push(json!({"id": format!("p{}", 2 * k), "x": a[0], "y": a[1]}));
+        points.push(json!({"id": format!("p{}", 2 * k + 1), "x": b[0], "y": b[1]}));
+        entities.push(
+            json!({"id": format!("e{k}"), "type": "line", "p1": format!("p{}", 2 * k),
+            "p2": format!("p{}", 2 * k + 1)}),
+        );
+    }
+    for (k, (centre, radius)) in circles.iter().enumerate() {
+        points.push(json!({"id": format!("c{k}"), "x": centre[0], "y": centre[1]}));
+        entities.push(json!({"id": format!("c{k}"), "type": "circle", "c": format!("c{k}"), "r": radius}));
+    }
+    json!({
+        "id": id, "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": points, "entities": entities, "constraints": []
+    })
+}
+
+/// The old solid of the closed polygon `corners` on the old front plane, extruded by 40 symmetric about it: the
+/// features `F1` and `F2`.
+fn mid_block(corners: &[[f64; 2]]) -> Vec<Value> {
+    let n = corners.len();
+    let points: Vec<Value> = corners
+        .iter()
+        .enumerate()
+        .map(|(k, c)| json!({"id": format!("p{k}"), "x": c[0], "y": c[1]}))
+        .collect();
+    let entities: Vec<Value> = (0..n)
+        .map(|k| json!({"id": format!("e{k}"), "type": "line", "p1": format!("p{k}"), "p2": format!("p{}", (k + 1) % n)}))
+        .collect();
+    vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": points, "entities": entities, "constraints": []
+        }),
+        json!({"id": "F2", "type": "extrude", "op": "add", "end": "mid", "depth": 40, "sketch": "F1"}),
+    ]
+}
+
+/// The corners of the old L-bracket of the rib tests: legs 60 and 50 long, 8 thick.
+const BRACKET: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [60.0, 0.0],
+    [60.0, 8.0],
+    [8.0, 8.0],
+    [8.0, 50.0],
+    [0.0, 50.0],
+];
+
+/// The volume of [`BRACKET`] extruded by 40: (60 · 8 + 8 · 42) · 40.
+const BRACKET_VOLUME: f64 = (60.0 * 8.0 + 8.0 * 42.0) * 40.0;
+
+/// The old rib `F4` of the sketch `F3` with `thickness` and the located ribs `ribs` (per chain `at` and `inside`).
+fn old_rib(thickness: f64, ribs: Value) -> Value {
+    json!({"id": "F4", "type": "rib", "sketch": "F3", "thickness": thickness, "located": {"ribs": ribs}})
+}
+
+/// The Ribs of a translation.
+fn ribs(translation: &Translation) -> Vec<&pm_features::RibFeature> {
+    translation
+        .part
+        .features()
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Rib(r) => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_old_rib_grows_to_the_side_its_located_inside_point_lies_on() {
+    // The gusset line of the bracket from (8, 40) to (50, 8), and apart from it a circle, a closed chain the old rib
+    // left out. Its new front, right of its direction, lies towards the corner, where the old rib kept its piece.
+    let mut features = mid_block(&BRACKET);
+    features.push(lines_sketch(
+        "F3",
+        &[[[8.0, 40.0], [50.0, 8.0]]],
+        &[([30.0, 30.0], 2.0)],
+    ));
+    let corner = json!([{"at": [29, 24, 0], "inside": [25, 20, 0]}]);
+    features.push(old_rib(6.0, corner));
+    let gusset = translate(features).expect("translated");
+    assert!(gusset.result.is_ok(), "{:?}", gusset.result);
+    assert_volumes(&gusset, &[BRACKET_VOLUME + 42.0 * 32.0 / 2.0 * 6.0]);
+    let [rib] = ribs(&gusset)[..] else { panic!("one rib") };
+    assert_eq!(
+        (rib.profile().len(), rib.wall(), rib.flip()),
+        (1, pm_features::ThinWall::Symmetric(6.0), false)
+    );
+    // Where the old rib kept the other side, the new one grows there, and that side is open.
+    let mut features = mid_block(&BRACKET);
+    features.push(lines_sketch("F3", &[[[8.0, 40.0], [50.0, 8.0]]], &[]));
+    features.push(old_rib(6.0, json!([{"at": [29, 24, 0], "inside": [33, 28, 0]}])));
+    let open = translate(features).expect("translated");
+    assert!(ribs(&open)[0].flip());
+    assert!(matches!(
+        open.result,
+        Err(FeatureFailure {
+            error: pm_features::FeatureError::Parameter(pm_features::ParameterError::RibOpen(_)),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn old_chains_that_grow_to_different_sides_are_two_ribs() {
+    // A frame 60 by 40 with a wall of 2: a line across at y = 15 grows down to the floor, one at y = 30 up to the
+    // ceiling; both run along +x, so their new front lies below them.
+    let outer = [[-30.0, 0.0], [30.0, 0.0], [30.0, 40.0], [-30.0, 40.0]];
+    let inner = [[-28.0, 2.0], [28.0, 2.0], [28.0, 38.0], [-28.0, 38.0]];
+    let mut features = mid_block(&outer);
+    // The inner rectangle cuts the frame out of the box.
+    features.push(json!({
+        "id": "F5", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": inner.iter().enumerate().map(|(k, c)| json!({"id": format!("q{k}"), "x": c[0], "y": c[1]}))
+            .collect::<Vec<_>>(),
+        "entities": (0..4).map(|k| json!({"id": format!("f{k}"), "type": "line", "p1": format!("q{k}"),
+            "p2": format!("q{}", (k + 1) % 4)})).collect::<Vec<_>>(),
+        "constraints": []
+    }));
+    features.push(json!({"id": "F6", "type": "extrude", "op": "cut", "end": "mid", "depth": 40, "sketch": "F5"}));
+    features.push(lines_sketch(
+        "F3",
+        &[[[-28.0, 15.0], [28.0, 15.0]], [[-28.0, 30.0], [28.0, 30.0]]],
+        &[],
+    ));
+    let located = json!([{"at": [0, 15, 0], "inside": [0, 10, 0]}, {"at": [0, 30, 0], "inside": [0, 34, 0]}]);
+    features.push(old_rib(2.0, located));
+    let frame = translate(features).expect("translated");
+    assert!(frame.result.is_ok(), "{:?}", frame.result);
+    let flips: Vec<bool> = ribs(&frame).iter().map(|r| r.flip()).collect();
+    assert_eq!(flips, [false, true], "the rib that grows to its front first");
+    let walls = 60.0 * 40.0 - 56.0 * 36.0;
+    assert_volumes(
+        &frame,
+        &[(walls + 56.0 * 13.0 * 2.0 / 40.0 + 56.0 * 8.0 * 2.0 / 40.0) * 40.0],
+    );
+}
+
+#[test]
+fn an_old_rib_the_file_does_not_locate_is_not_translated() {
+    let rib_of = |located: Value| {
+        let mut features = mid_block(&BRACKET);
+        features.push(lines_sketch("F3", &[[[8.0, 40.0], [50.0, 8.0]]], &[]));
+        features.push(json!({"id": "F4", "type": "rib", "sketch": "F3", "thickness": 6, "located": located}));
+        translate(features)
+    };
+    // No block, a block without the chain, and a point inside on the chain.
+    for located in [
+        Value::Null,
+        json!({"ribs": []}),
+        json!({"ribs": [{"at": [29, 24, 0], "inside": [29, 24, 0]}]}),
+    ] {
+        assert!(
+            matches!(rib_of(located.clone()), Err(TranslationError::Query(_))),
+            "{located}"
+        );
+    }
+    // A sketch of closed chains only.
+    let mut features = mid_block(&BRACKET);
+    features.push(lines_sketch("F3", &[], &[([30.0, 30.0], 2.0)]));
+    features.push(old_rib(6.0, json!([])));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
 }

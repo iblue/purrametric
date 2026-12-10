@@ -110,7 +110,7 @@ describe('the menu of a panel', () => {
     await frame();
     fireEvent.click(nameOf(t('panel.create')));
     const menu = screen.getByRole('menu', { name: t('panel.create') });
-    expect(itemIds(menu)).toEqual(['extrude', 'revolve', 'sweep', 'loft', 'hole']);
+    expect(itemIds(menu)).toEqual(['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']);
     expect(nameOf(t('panel.create')).getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -180,7 +180,7 @@ describe('the menu of a panel', () => {
     await user.keyboard('{ArrowUp}');
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: t('token.Revolve') }));
     await user.keyboard('{End}');
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: t('token.Hole') }));
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: t('token.Rib') }));
     await user.keyboard('{Home}{Enter}');
     expect(screen.queryByRole('menu')).toBeNull();
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('editFeature'));

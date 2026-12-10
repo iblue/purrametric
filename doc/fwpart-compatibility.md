@@ -40,7 +40,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 11 | Freeform and Rebuild Face, the sides map | [freeform.md](freeform.md) | | not built |
 | 12 | Radius difference dimension | [sketch-radius-difference.md](sketch-radius-difference.md) | | not built |
 | 13 | Thin Extrude and Revolve | [thin-features.md](thin-features.md) | | built (the part tests of its files of the corpus run once the locator writes `located.chains`, point 1) |
-| 14 | Rib | [rib.md](rib.md) | 13 | not built |
+| 14 | Rib | [rib.md](rib.md) | 13 | built (the part tests of its files of the corpus run once the locator writes `located.ribs`, point 1) |
 | 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | built |
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | built |
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |

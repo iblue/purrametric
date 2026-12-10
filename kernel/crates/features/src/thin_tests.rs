@@ -50,14 +50,14 @@ const U_WALL_AREA: f64 = 24.0 * 12.0 - 20.0 * 10.0;
 
 /// How closely the volume of a wall matches that of the region drawn as its outline, and of a closed form, in mm³:
 /// the target of the mass properties ([`LINEAR_RESOLUTION`]) on volumes of a few thousand mm³.
-const VOLUME_TOLERANCE: f64 = 1e-6;
+pub(crate) const VOLUME_TOLERANCE: f64 = 1e-6;
 
-fn new_part() -> Part {
+pub(crate) fn new_part() -> Part {
     Part::new(Arc::new(Collect::default()))
 }
 
 /// The edits of the closed polygon through `corners`: its points (edits 0 to n − 1) and its lines (edits n to 2 n − 1).
-fn polygon(corners: &[(f64, f64)]) -> Vec<SketchEdit> {
+pub(crate) fn polygon(corners: &[(f64, f64)]) -> Vec<SketchEdit> {
     let n = corners.len();
     let mut edits: Vec<SketchEdit> = corners
         .iter()
@@ -85,7 +85,7 @@ fn u_on_top(part: &mut Part) -> (Vec<Reference>, Vec<Vec<Name>>) {
 }
 
 /// The volume of all solids of `state`.
-fn solid_volume(state: &State) -> f64 {
+pub(crate) fn solid_volume(state: &State) -> f64 {
     let world = state.world();
     state
         .bodies()
@@ -102,7 +102,7 @@ fn solid_volume(state: &State) -> f64 {
 }
 
 /// Inserts `feature` into `part` and regenerates it: its index, or the error of the feature.
-fn inserted(part: &mut Part, feature: Feature) -> Result<usize, FeatureError> {
+pub(crate) fn inserted(part: &mut Part, feature: Feature) -> Result<usize, FeatureError> {
     let at = part.insert(feature);
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }

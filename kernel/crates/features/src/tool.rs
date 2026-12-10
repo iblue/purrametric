@@ -22,7 +22,7 @@ use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
 use pm_sketch::{EntityId, Sketch, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceRef, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -415,13 +415,15 @@ fn resolve_scope_bodies(
 /// measured for the extrusion, see [`crate::EndCondition::ThroughAll`]; a hole uses it at both ends of its tool.
 pub const THROUGH_ALL_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
-/// The box of the bodies `bodies` of the state `state`: the union of their boxes in space.
+/// The box of the bodies `bodies` of the state `state` in the coordinates `into` (a transform from the world into
+/// them; the identity for the box in space): the union of their boxes, each taken in those coordinates, so that along
+/// each of their axes it bounds the bodies as closely as the boxes of their faces do.
 ///
 /// # Cost
 /// A box per face of every body, plus O(faces of the world) per body to find them.
-pub(crate) fn bodies_box(state: &State, bodies: &[BodyId]) -> Box3 {
+pub(crate) fn bodies_box(state: &State, bodies: &[BodyId], into: &Transform) -> Box3 {
     bodies.iter().fold(Box3::empty(), |reach, &body| {
-        reach.union(&state.world().body(body).bounding_box(&Transform::IDENTITY))
+        reach.union(&state.world().body(body).bounding_box(into))
     })
 }
 
@@ -508,9 +510,20 @@ impl<'a> ToolMotion<'a> {
     }
 }
 
+/// Whether the side faces of a swept body that lie side by side on one surface are merged when it is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SideFaces {
+    /// Merged at once into one face with both names ([`Regeneration::merge_swept`]): the tool of a profile.
+    Merged,
+    /// Left apart, each named after its own cell, for a caller that reads from the names which cell a piece of a face
+    /// comes from before it merges the faces itself: the slab of a rib.
+    Apart,
+}
+
 /// The tool of one profile: the loops of `profile` carried from the sketch into space by `place`, swept on `plane` by
-/// `motion` ([`swept_body`]), the faces named by [`cell_name`], the regions those of the profile, whatever the
-/// operation of the feature; the sheet's face is named `Start(regions)`. The marker of the tool comes from [`marker`].
+/// `motion` ([`swept_body`]), the faces named by [`cell_name`], the side faces on one surface merged as `faces` says,
+/// the regions those of the profile, whatever the operation of the feature; the sheet's face is named
+/// `Start(regions)`. The marker of the tool comes from [`marker`].
 ///
 /// # Errors
 /// Those of [`swept_body`].
@@ -523,13 +536,14 @@ pub(crate) fn swept_tool(
     place: &Transform,
     plane: Plane,
     motion: ToolMotion<'_>,
+    faces: SideFaces,
 ) -> Result<Tool, FeatureError> {
     let loops = profile_loops(&profile.loops, place);
     let creator = ctx.creator().clone();
     let cap = ctx.created(Token::Start, profile.sources.clone());
     let names = motion.path_names();
     let name = |world: &World, cell| cell_name(&creator, &profile.sources, names, None, world, motion.named_cell(cell));
-    let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
+    let solid = swept_body(ctx, &loops, plane, motion, cap, name, faces)?;
     let marker = marker(ctx, solid, &profile.sources);
     Ok(Tool {
         body: solid,
@@ -540,9 +554,9 @@ pub(crate) fn swept_tool(
 
 /// A body swept from loops in space: the planar sheet of `loops` on `plane` (its face named `sheet_face`, the edges
 /// named as the segments), swept by `motion` into a new body named `Body()` of the feature, the cells named by `name`,
-/// the sides on one surface merged into one face with both names ([`Regeneration::merge_swept`]), the sheet removed.
-/// Edges and vertices `name` leaves implicit are named after their faces at the end of the feature. A failed sweep
-/// leaves no body behind, so that the feature can sweep otherwise.
+/// the sides on one surface merged into one face with both names ([`Regeneration::merge_swept`]) or left apart as
+/// `faces` says, the sheet removed. Edges and vertices `name` leaves implicit are named after their faces at the end
+/// of the feature. A failed sweep leaves no body behind, so that the feature can sweep otherwise.
 ///
 /// # Preconditions
 /// `loops` bound a planar region on `plane` as [`pm_operations::OperationsWorld::planar_sheet`] requires.
@@ -561,6 +575,7 @@ pub(crate) fn swept_body(
     motion: ToolMotion<'_>,
     sheet_face: Name,
     name: impl Fn(&World, SweepCell) -> Option<Name>,
+    faces: SideFaces,
 ) -> Result<BodyId, FeatureError> {
     let sheet = sheet(ctx, loops, plane, sheet_face);
     let body = ctx.created(Token::Body, Vec::new());
@@ -579,9 +594,121 @@ pub(crate) fn swept_body(
             return Err(failure);
         }
     };
-    ctx.merge_swept(solid);
+    match faces {
+        SideFaces::Merged => ctx.merge_swept(solid),
+        SideFaces::Apart => {}
+    }
     ctx.state_mut().world_mut().remove_body(sheet);
     Ok(solid)
+}
+
+/// The tool of `profile` of the sketch in `frame` between the distances a < b along `normal`: the loops carried into
+/// space and moved by a · n, the planar sheet on the moved plane of the sketch, extruded by (b − a) · n
+/// ([`swept_tool`], the side faces on one surface merged as `faces` says), its caps `Start(regions)` at a and
+/// `End(regions)` at b.
+///
+/// # Preconditions
+/// a < b; `normal` is a unit vector.
+///
+/// # Errors
+/// Those of [`swept_tool`].
+///
+/// # Cost
+/// As [`swept_tool`].
+pub(crate) fn prism(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    normal: Vec3,
+    (a, b): (f64, f64),
+    faces: SideFaces,
+) -> Result<Tool, FeatureError> {
+    let (place, plane) = moved_along(frame, normal, a);
+    swept_tool(
+        ctx,
+        profile,
+        &place,
+        plane,
+        ToolMotion::Extrude(normal * (b - a)),
+        faces,
+    )
+}
+
+/// Where a profile of the sketch in `frame` lies after it is moved by `a` along `normal`: the transform that carries
+/// it from the sketch into space there, and the plane of the sketch moved with it.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn moved_along(frame: &Frame, normal: Vec3, a: f64) -> (Transform, Plane) {
+    let shift = Transform::from_translation(normal * a);
+    (frame.to_world().then(&shift), Plane::new(frame.transformed(&shift)))
+}
+
+/// The pieces of the tool `tool` outside all of `solids`: one subtraction of copies of them all, each moved by
+/// `motion` if any. Where `name` is given, every face of the copies is named `name` ([`named_copy`]), so that the
+/// pieces carry that name where they meet a solid; otherwise the faces of the copies keep the names of the faces of the
+/// solids, and a piece carries the name of a face of a solid exactly where it touches that solid. `tool` is consumed;
+/// `solids` stay as they are.
+///
+/// # Preconditions
+/// `motion` is a rigid motion; `solids` are solids.
+///
+/// # Errors
+/// The errors of the boolean.
+///
+/// # Cost
+/// A copy of every solid and its image under `motion`, and one boolean.
+pub(crate) fn outside_solids(
+    ctx: &mut Regeneration<'_>,
+    tool: BodyId,
+    solids: &[BodyId],
+    motion: Option<&Transform>,
+    name: Option<&Name>,
+) -> Result<Vec<BodyId>, FeatureError> {
+    let copies: Vec<BodyId> = solids
+        .iter()
+        .map(|&b| match name {
+            Some(name) => named_copy(ctx, b, motion, name),
+            None => moved_copy(ctx, b, motion),
+        })
+        .collect();
+    Ok(ctx.boolean(tool, &copies, BoolOp::Subtract)?.bodies)
+}
+
+/// A copy of `body` in the world of the state, moved by `motion` if any, its faces named as those of `body`.
+///
+/// # Preconditions
+/// `motion` is a rigid motion.
+///
+/// # Cost
+/// The copy and its image under `motion`.
+fn moved_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transform>) -> BodyId {
+    let world = ctx.state_mut().world_mut();
+    let copy = world.copy_body(body);
+    if let Some(motion) = motion {
+        world
+            .transform_body(copy, motion)
+            .expect("a rigid motion has an image of every body");
+    }
+    copy
+}
+
+/// A copy of `body` in the world of the state, moved by `motion` if any, every face of it named `name`: a body that
+/// ends a side, whose faces become the end of the side where a piece of the tool ends at them.
+///
+/// # Preconditions
+/// `motion` is a rigid motion.
+///
+/// # Cost
+/// The copy, its image under `motion`, and a write per face.
+pub(crate) fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transform>, name: &Name) -> BodyId {
+    let copy = moved_copy(ctx, body, motion);
+    let world = ctx.state_mut().world_mut();
+    let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
+    for face in faces {
+        world.face_mut(face).set_name(name.clone());
+    }
+    copy
 }
 
 /// The sheets of the contours `contours` of a sketch: carried into space by `place`, their curves put into the world on
@@ -792,11 +919,12 @@ pub(crate) fn resolve_profiles(
     })
 }
 
-/// The profile of a feature that sweeps it and builds `result`: the references at `indices`
-/// ([`resolve_profiles`], taking the regions of a Surface Sketch as `on_faces` says), all of one sketch.
+/// The profile of a feature that sweeps it or grows from it: the references at `indices` resolved to objects of the
+/// kinds `kinds` ([`resolve_profiles`], taking the regions of a Surface Sketch as `on_faces` says;
+/// [`ProfileResult::profile_kinds`] for a profile that is swept), all of one sketch.
 ///
 /// # Preconditions
-/// At least one reference at `indices`.
+/// At least one reference at `indices`; `kinds` holds regions or entities of a sketch only.
 ///
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
@@ -808,13 +936,13 @@ pub(crate) fn resolve_profiles(
 pub(crate) fn resolve_profile(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
-    result: &ProfileResult,
+    kinds: &[EntityKind],
     on_faces: OnFaces,
 ) -> Result<ProfileNames, FeatureError> {
-    let chosen = resolve_profiles(ctx, indices, result.profile_kinds(), on_faces)?;
+    let chosen = resolve_profiles(ctx, indices, kinds, on_faces)?;
     assert!(
         chosen.edges.is_empty(),
-        "the profile of a sweep holds regions and curves of sketches only"
+        "the profile of one sketch holds regions and curves of sketches only"
     );
     let mut groups = chosen.sketches;
     if groups.len() == 1 {
@@ -1043,7 +1171,7 @@ pub(crate) fn sweep_failure(
 /// # Cost
 /// The boolean, the sorted roots of the names of the faces of the scope, and a binary search per root of a face of the
 /// bodies of the result.
-fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
+pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     if ctx.state().world().body(targets[0]).kind() == BodyKind::Sheet {
         return add_sheets(ctx, targets, tools);
     }

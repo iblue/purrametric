@@ -1,6 +1,6 @@
 //! The translation of the old features of the solid and of construction: extrudes and revolves (solid and surface),
-//! sweeps, lofts, fillets, chamfers, planes, shells, moved and drafted faces, and the features that move, mirror,
-//! pattern and delete bodies.
+//! sweeps, lofts, fillets, chamfers, planes, shells, moved and drafted faces, ribs, and the features that move,
+//! mirror, pattern and delete bodies.
 //!
 //! Directions are carried through space: an old extrude goes along the normal of its old sketch frame (a cut against
 //! it, both reversed with `flip`), the kernel's along the normal of its frame, reversed with `flip` where the two
@@ -19,7 +19,7 @@ use pm_features::{
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature,
     ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SizeKind, SweepFeature, ThinWall, ToolOperation,
+    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall, ToolOperation,
     TransformFeature,
 };
 use pm_features::{FeatureParameter, OfTwo};
@@ -28,7 +28,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_exact,
 };
-use pm_sketch::{ContourSide, EntityGeometry, SketchSpace};
+use pm_sketch::{ContourFoot, ContourSide, EntityGeometry, SketchContour, SketchSpace};
 use pm_topology::{BodyKind, EdgeId, FaceId};
 use serde_json::Value;
 
@@ -39,6 +39,43 @@ use crate::translator::TranslationError;
 
 /// A wall of an old thin feature and the curves it thickens ([`Builder::walls`]).
 type OldWall = (ThinWall, Vec<Reference>);
+
+/// The chain of `contours` that the block `located` names by the point `at` of it, in the coordinates of the sketch:
+/// the chain nearest to `at`, with the foot of `at` on its nearest segment ([`SketchContour::normals_towards`],
+/// towards its front).
+///
+/// # Errors
+/// [`TranslationError::Query`] for no chain, a point that no chain comes within `reach` of, and one that two chains
+/// come equally near.
+fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(usize, ContourFoot), TranslationError> {
+    let mut feet: Vec<(usize, ContourFoot)> = contours
+        .iter()
+        .enumerate()
+        .flat_map(|(c, contour)| {
+            contour
+                .normals_towards(ContourSide::Front, at)
+                .into_iter()
+                .map(move |f| (c, f))
+        })
+        .collect();
+    feet.sort_by(|a, b| {
+        compare_exact(
+            a.1.distance,
+            b.1.distance,
+            "distances sorted for the nearest; ties are checked below",
+        )
+    });
+    let Some(&(c, foot)) = feet.first() else {
+        return Err(TranslationError::Query("no chains".into()));
+    };
+    let tied = feet[1..].iter().any(|&(other, f)| {
+        other != c && compare_with_tolerance(f.distance, foot.distance, LINEAR_RESOLUTION) == Comparison::Within
+    });
+    if tied || compare_with_tolerance(foot.distance, reach, LINEAR_RESOLUTION) == Comparison::Greater {
+        return Err(TranslationError::Query(format!("no one chain at {at:?}")));
+    }
+    Ok((c, foot))
+}
 
 /// An old end of one direction of an extrude, as the kernel ends it, and the driver of its depth, the number `depth`
 /// of the feature, where the end is blind and its depth follows variables.
@@ -433,21 +470,8 @@ impl Builder {
             "back" => (ThinWall::Back(thickness), ThinWall::Front(thickness)),
             other => return Err(TranslationError::Syntax(format!("the side {other} of a wall"))),
         };
+        let contours = self.chains(sketch, &curves)?;
         let state = self.state();
-        let entry = state
-            .sketch(&sketch.feature)
-            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
-        let entities: Vec<_> = curves
-            .iter()
-            .filter_map(|r| match entry.sketch.object(r.name()) {
-                Ok(pm_sketch::SketchObject::Entity(e)) => Some(e),
-                _ => None,
-            })
-            .collect();
-        let contours = entry
-            .sketch
-            .contours(&[], &entities)
-            .map_err(|e| TranslationError::Query(format!("the chains of a wall: {e:?}")))?;
         let reach = locate::reach(state);
         let mut agrees: Vec<Option<bool>> = vec![None; contours.len()];
         for chain in f
@@ -460,27 +484,12 @@ impl Builder {
             let (Some(at), Some(front)) = (chain.get("at").and_then(vec3), chain.get("front").and_then(vec3)) else {
                 return Err(TranslationError::Syntax("a located chain".into()));
             };
-            let at = sketch.kernel.local(at);
-            let mut feet: Vec<(f64, usize, Vec3)> = contours
-                .iter()
-                .enumerate()
-                .flat_map(|(c, contour)| {
-                    let normals = contour.normals_towards(ContourSide::Front, at);
-                    normals.into_iter().map(move |(d, n)| (d, c, n))
-                })
-                .collect();
-            feet.sort_by(|a, b| compare_exact(a.0, b.0, "distances sorted for the nearest; ties are checked below"));
-            let Some(&(nearest, c, normal)) = feet.first() else {
-                return Err(TranslationError::Query("a wall without chains".into()));
-            };
-            let tied = feet[1..].iter().any(|&(d, other, _)| {
-                other != c && compare_with_tolerance(d, nearest, LINEAR_RESOLUTION) == Comparison::Within
-            });
-            if tied || compare_with_tolerance(nearest, reach, LINEAR_RESOLUTION) == Comparison::Greater {
-                return Err(TranslationError::Query(format!("no one chain of a wall at {at:?}")));
-            }
+            let (c, foot) = located_chain(&contours, sketch.kernel.local(at), reach)?;
             let size = contours[c].bounding_box().diagonal();
-            agrees[c] = match normal.side_within(sketch.kernel.local_vector(front), size, LINEAR_RESOLUTION) {
+            agrees[c] = match foot
+                .normal
+                .side_within(sketch.kernel.local_vector(front), size, LINEAR_RESOLUTION)
+            {
                 Comparison::Greater => Some(true),
                 Comparison::Less => Some(false),
                 Comparison::Within => {
@@ -498,6 +507,105 @@ impl Builder {
         Ok(Some(
             sides.into_iter().filter(|(_, curves)| !curves.is_empty()).collect(),
         ))
+    }
+
+    /// The chains of `curves` of the old sketch `sketch` in the kernel's sketch ([`pm_sketch::Sketch::contours`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a sketch that did not regenerate and chains that cannot be formed.
+    fn chains(&self, sketch: &OldSketch, curves: &[Reference]) -> Result<Vec<SketchContour>, TranslationError> {
+        let entry = self
+            .state()
+            .sketch(&sketch.feature)
+            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+        let entities: Vec<_> = curves
+            .iter()
+            .filter_map(|r| match entry.sketch.object(r.name()) {
+                Ok(pm_sketch::SketchObject::Entity(e)) => Some(e),
+                _ => None,
+            })
+            .collect();
+        entry
+            .sketch
+            .contours(&[], &entities)
+            .map_err(|e| TranslationError::Query(format!("the chains of {}: {e:?}", sketch.feature.to_text())))
+    }
+
+    /// An old `rib`: material grown from the open chains of its sketch up to the solid, as Ribs on every solid, one
+    /// per side the chains grow to.
+    ///
+    /// The curves are those of the open chains of the sketch ([`Builder::curves`], chained by
+    /// [`pm_sketch::Sketch::contours`]); a closed chain, which the old rib left out, is left out. The thickness
+    /// (`thickness`, 0 where it is missing, which the old regeneration refused) lies half on each side of the plane
+    /// ([`ThinWall::Symmetric`]). The old rib grew to one side of a chain, or to the other where that one was open:
+    /// which side it built only the block `located` tells, per chain a point `at` of the chain and a point `inside`
+    /// of the piece the old rib kept (`ribs`), in space. The new chain the point `at` lies on ([`located_chain`])
+    /// grows to the side of `inside` at the foot of `inside` on it: to its front where the signed distance of `inside`
+    /// along the front normal there lies above the linear resolution, to its back where it lies below. The chains
+    /// that grow to their front make one Rib, those that grow to their back a second one after it.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for a located rib that cannot be read; [`TranslationError::Query`] for a sketch
+    /// without open chains, a chain the block does not locate, a point `inside` on its chain, and those of
+    /// [`located_chain`] and [`Builder::chains`]; [`TranslationError::Unsupported`] for an expression at the thickness
+    /// and a 3D sketch.
+    pub(super) fn rib(&mut self, f: &OldFeature<'_>) -> Step {
+        let sketch = self.profile_sketch(f.get("sketch").and_then(Value::as_str))?;
+        let thickness = f.number("thickness", 0.0)?;
+        let curves = self.curves(&sketch, None)?;
+        let open: Vec<SketchContour> = self
+            .chains(&sketch, &curves)?
+            .into_iter()
+            .filter(|c| c.ends.is_some())
+            .collect();
+        if open.is_empty() {
+            return Err(TranslationError::Query("a rib without open chains".into()));
+        }
+        let reach = locate::reach(self.state());
+        let mut flips: Vec<Option<bool>> = vec![None; open.len()];
+        for rib in f
+            .located()
+            .and_then(|l| l.get("ribs"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(at), Some(inside)) = (rib.get("at").and_then(vec3), rib.get("inside").and_then(vec3)) else {
+                return Err(TranslationError::Syntax("a located rib".into()));
+            };
+            let (c, _) = located_chain(&open, sketch.kernel.local(at), reach)?;
+            let inside = sketch.kernel.local(inside);
+            let foot = open[c]
+                .normals_towards(ContourSide::Front, inside)
+                .into_iter()
+                .min_by(|a, b| compare_exact(a.distance, b.distance, "the nearest foot; equally near ones agree"))
+                .expect("an open chain has a segment");
+            flips[c] = Some(match classify(foot.normal.dot(inside - foot.foot), LINEAR_RESOLUTION) {
+                Comparison::Greater => false,
+                Comparison::Less => true,
+                Comparison::Within => {
+                    return Err(TranslationError::Query(format!("a rib inside its chain at {inside:?}")));
+                }
+            });
+        }
+        let mut sides: [Vec<Name>; 2] = [Vec::new(), Vec::new()];
+        for (contour, flip) in open.iter().zip(flips) {
+            let flip = flip.ok_or_else(|| TranslationError::Query("a chain of a rib is not located".into()))?;
+            sides[usize::from(flip)].extend(contour.sources.iter().cloned());
+        }
+        for (side, entities) in sides.into_iter().enumerate().filter(|(_, e)| !e.is_empty()) {
+            let profile = entities
+                .into_iter()
+                .map(|n| reference(self.state(), n))
+                .collect::<Result<Vec<_>, _>>()?;
+            let name = self.part.new_feature_name(Token::Rib);
+            let wall = ThinWall::Symmetric(thickness);
+            let rib = RibFeature::new(name, profile, wall, side == 1, self.solids()?);
+            if let Err(failure) = self.add(Feature::Rib(rib)) {
+                return Ok(Err(failure));
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude, a thin one as an

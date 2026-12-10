@@ -543,6 +543,12 @@ impl Coded for ParameterError {
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
             }
+            ParameterError::RibOpen(entities) => {
+                data.segment("RibOpen").objects(entities);
+            }
+            ParameterError::RibWithin(entities) => {
+                data.segment("RibWithin").objects(entities);
+            }
             ParameterError::NothingRemoved => {
                 data.segment("NothingRemoved");
             }
@@ -1289,6 +1295,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
                 .chain(moves.iter().copied())
                 .map(index_number)
                 .collect(),
+            position: None,
+        },
+        FeatureWarning::RibPartlyOpen { entities } => ErrorView {
+            code: "Rib.PartlyOpen".to_string(),
+            objects: entities.iter().map(|e| names.id(e)).collect(),
+            numbers: Vec::new(),
             position: None,
         },
     }
@@ -2473,6 +2485,35 @@ mod tests {
         assert_eq!(view.code, "Sweep.SelfIntersecting");
         assert_eq!(view.objects.len(), 1);
         assert!(view.numbers.is_empty() && view.position.is_none());
+        let lines = vec![
+            Name::numbered(None, Token::Line, 1),
+            Name::numbered(None, Token::Line, 2),
+        ];
+        let warning = FeatureWarning::RibPartlyOpen {
+            entities: lines.clone(),
+        };
+        let view = warning_view(&warning, &mut names);
+        assert_eq!(view.code, "Rib.PartlyOpen");
+        assert_eq!(view.objects, lines.iter().map(|l| names.id(l)).collect::<Vec<_>>());
+        assert!(view.numbers.is_empty() && view.position.is_none());
+    }
+
+    #[test]
+    fn a_rib_that_finds_no_space_codes_the_entities_of_its_chain() {
+        let mut names = NameTable::new();
+        let lines = vec![
+            Name::numbered(None, Token::Line, 1),
+            Name::numbered(None, Token::Line, 2),
+        ];
+        for (error, code) in [
+            (ParameterError::RibOpen(lines.clone()), "Parameter.RibOpen"),
+            (ParameterError::RibWithin(lines.clone()), "Parameter.RibWithin"),
+        ] {
+            let view = error_view(&FeatureError::Parameter(error), &mut names);
+            assert_eq!(view.code, code);
+            assert_eq!(view.objects, lines.iter().map(|l| names.id(l)).collect::<Vec<_>>());
+            assert!(view.numbers.is_empty());
+        }
     }
 
     #[test]
