@@ -17,12 +17,13 @@
 # the larger amount of work in shorter pieces, so that both end together instead of the end-to-end tests running on
 # after the kernel's tests are done.
 #
-# Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=6G`, `MEMORY_LIMIT`) and
-# writes into a log of its own. A line tells when each step started and when it ended, with its status and its wall
-# time. At the end the log of every step that failed follows in full, and of every step that passed the lines in which
-# it sums up what it ran (nextest's summary and one line per crate of the doc tests, Playwright's counts, the ends of
-# the builds and of the lints' check, and the lints' warnings). Exits with a status other than 0 if a build or a step
-# failed, after every step that started has ended.
+# Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`: `BUILD_MEMORY_LIMIT` for
+# a step that compiles, `MEMORY_LIMIT` for a step that runs what was built) and writes into a log of its own. A line
+# tells when each step started and when it ended, with its status and its wall time. At the end the log of every step
+# that failed follows in full, and of every step that passed the lines in which it sums up what it ran (nextest's
+# summary and one line per crate of the doc tests, Playwright's counts, the ends of the builds and of the lints' check,
+# and the lints' warnings). Exits with a status other than 0 if a build or a step failed, after every step that started
+# has ended.
 #
 #     tools/gate.sh       # from anywhere in the repository
 #
@@ -44,13 +45,19 @@ logs=$(mktemp -d)
 # The steps still running when the script ends early are ended with it.
 trap 'jobs -pr | xargs -r kill 2>/dev/null; rm -rf "$logs"' EXIT
 
-# The memory each step and each build may take: what every process of the repository is started with, so that a step
-# that runs away ends alone instead of taking the machine with it.
+# The memory a step that runs what was built may take: what every process of the repository is started with, so that a
+# step that runs away ends alone instead of taking the machine with it.
 MEMORY_LIMIT=6G
 
-# Runs a command under `MEMORY_LIMIT`, in a scope of its own.
+# The memory a step that compiles may take: what every compilation of the repository is started with. Above
+# `MEMORY_LIMIT`, because a compiler holds a whole crate, and a link of the release profile the whole kernel, at once.
+BUILD_MEMORY_LIMIT=8G
+
+# Runs a command under a memory limit (the first argument), in a scope of its own.
 limited() {
-  systemd-run --user --scope --quiet -p MemoryMax="$MEMORY_LIMIT" "$@"
+  local limit=$1
+  shift
+  systemd-run --user --scope --quiet -p MemoryMax="$limit" "$@"
 }
 
 # The niceness of the step that fills the processors the others leave: 10, under which the scheduler gives a process
@@ -63,12 +70,12 @@ failed=()
 passed=()
 
 # Starts a step in the background: its name, the directory it runs in, the extended regular expression of the lines of
-# its log that sum it up, and its command, whose output goes to its log.
+# its log that sum it up, its memory limit, and its command, whose output goes to its log.
 start() {
-  local name=$1 dir=$2
+  local name=$1 dir=$2 limit=$4
   summary[$name]=$3
-  shift 3
-  (cd "$dir" && limited "$@") >"$logs/$name.log" 2>&1 &
+  shift 4
+  (cd "$dir" && limited "$limit" "$@") >"$logs/$name.log" 2>&1 &
   step_of[$!]=$name
   started[$name]=$SECONDS
   echo "gate: $name started"
@@ -94,15 +101,18 @@ await_one() {
 }
 
 begin=$SECONDS
-start dylint-wasm "$kernel" '^(warning|error)|Finished' cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
-start build "$kernel" 'Finished' sh -c 'cargo nextest run --workspace --no-run && cargo build -p pm-server'
+start dylint-wasm "$kernel" '^(warning|error)|Finished' "$BUILD_MEMORY_LIMIT" \
+  cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
+start build "$kernel" 'Finished' "$BUILD_MEMORY_LIMIT" \
+  sh -c 'cargo nextest run --workspace --no-run && cargo build -p pm-server'
 
 while ((${#step_of[@]} > 0)); do
   await_one
   # The tests and the end-to-end tests run once their builds are done, and not after a failed build.
   if [[ $ended == build ]] && ((ended_status == 0)); then
-    start kernel-tests "$root" '^ +Summary |^test result:' nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
-    start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' npm run e2e
+    start kernel-tests "$root" '^ +Summary |^test result:' "$MEMORY_LIMIT" \
+      nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
+    start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' "$MEMORY_LIMIT" npm run e2e
   fi
 done
 

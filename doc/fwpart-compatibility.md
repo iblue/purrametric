@@ -58,9 +58,8 @@ What the building of the rows above left open, beyond what each row's document l
 
 1. **Rows not started:** 6 (Dome), 8 (Pipe Cut; row 7, which it waits for, is built), 10 (full round) and 12 (radius difference dimension).
 2. **Walkthroughs:** the rows 7, 13, 15, 16, 19 and 22 have none. The runner and the generator of the walkthroughs know their two catalogs by name; a runner that takes a catalog by one interface comes first.
-3. **The release build of the part-test runner** exceeds the memory limit of 6 GB; the binary of the test profile was used instead.
-4. **Translation:** besides what waits for the locator (prerequisite 1), the direction of an old surface extrusion translates for an axis, a line of a sketch and an Edge only ([surface-features.md](surface-features.md)).
-5. **Decided while building without the user, to be confirmed:**
+3. **Translation:** besides what waits for the locator (prerequisite 1), the direction of an old surface extrusion translates for an axis, a line of a sketch and an Edge only ([surface-features.md](surface-features.md)).
+4. **Decided while building without the user, to be confirmed:**
    - The rebuild of a curve corrects its parameters in three rounds, the number of the earlier application; the rounds bring a small part of what the correction could give, and carrying it to its end does not converge ([edit-curve.md](edit-curve.md), principle 2 and open point 2).
    - The index of names has no limit above which an object is left out, and copies 1.43 times the leaves of its maps per feature ([names.md](names.md)).
    - A side Face on a stretch of two curves is the merged side of both; a reference of the old form `Side(a, b)` on a region of a Face, saved before, is lost ([names.md](names.md)).

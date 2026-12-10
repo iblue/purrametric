@@ -72,7 +72,7 @@ The principle says no check is removed. Two now run on fewer inputs, because the
 In `kernel/`, with `<names>` the 741 tests (the part tests of commit `9b7a606ac`):
 
 ```sh
-cargo build --release -p pm-testing
+cargo build --release -p pm-testing --bin pm-testing
 perf stat -e instructions:u -- target/release/pm-testing open --runs 1 <names>
 target/release/pm-testing open --runs 1 --json <names> > open.json   # the checksums of the replies, to compare builds
 ```
@@ -141,7 +141,7 @@ Tried and not kept: splitting a patch across the direction in which its net reac
 In `kernel/`, with `<names>` the 741 tests:
 
 ```sh
-cargo build --release -p pm-testing
+cargo build --release -p pm-testing --bin pm-testing
 RAYON_NUM_THREADS=1 perf stat -e instructions:u,cycles:u -- target/release/pm-testing build --jobs 1 <names>
 target/release/pm-testing build --jobs 16 <names>          # the wall time, on a quiet machine
 target/release/pm-testing build --json <names> > build.json  # every part with its time, start and thread

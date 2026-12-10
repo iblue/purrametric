@@ -74,7 +74,8 @@ debug = true
 
 # The native kernel for the tests and the benchmarks: all of it as one unit, so that the small functions of the
 # numerics and the geometry that every layer calls inline across crates, and optimized for the machine it is built on
-# (kernel/.cargo/config.toml).
+# (kernel/.cargo/config.toml). A binary of this profile links as one unit of the whole kernel, which takes about 6 GB
+# of memory while it links: one binary is built at a time, by its name (`--bin`), not all binaries of a package.
 [profile.release]
 debug = 1
 lto = "fat"
