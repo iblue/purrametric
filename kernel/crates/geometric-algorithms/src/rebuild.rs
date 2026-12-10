@@ -1,9 +1,10 @@
-//! The rebuild of a chain of curves as one clean B-spline of a chosen degree: by a number of control points, or with
-//! the fewest control points that come within a tolerance of the chain ([`GeometricAlgorithmsChain::rebuilt`]).
+//! The rebuild of a chain of curves as one clean B-spline of a chosen degree: by a number of control points, or by a
+//! tolerance of the chain ([`GeometricAlgorithmsChain::rebuilt`]).
 //!
-//! The rebuild fits B-spline data (a degree p, knots over [0, 1] and n control points) to the chain by least squares
-//! ([`SplineData::least_squares`]). The parameter of the data is the share of the arc length of the chain at the start,
-//! and the Greville abscissa of a control point is its share of the curve.
+//! The rebuild fits B-spline data (a degree p, knots over [0, 1] and n control points) to the chain. The data at the
+//! parameter s stand for the point of the chain at the share s of its length: the fit is the least squares of the
+//! distances between them at places evenly in arc length, a sum that stands for the integral of the squared distance
+//! over the length. The Greville abscissa of a control point is its share of the curve.
 //!
 //! - **Knots.** A kept corner (a joint the caller keeps) is a knot of multiplicity p at its share of the arc length,
 //!   its control point held on the corner: the stretches between kept corners have nothing in common, and the data
@@ -11,48 +12,68 @@
 //!   (largest remainder, of two equal remainders the earlier stretch first), evenly within each stretch. Without kept
 //!   corners the knots are uniform.
 //! - **Held points.** With ends held, the first and last control points lie on the ends of the chain; with tangents
-//!   held, the second and the second to last lie on the tangents of the chain at its ends, at lengths the least squares
-//!   find, which must come out positive.
-//! - **Places.** The least squares weigh places evenly in arc length: max([`FIT_SAMPLES_PER_SPAN`], p + 1) on each span
-//!   of the data, so that every span has as many as its polynomial has coefficients, and [`FIT_SAMPLES_PER_SPAN`] on
-//!   each span of every curve of the chain, so that the fit sees every detail of it. The start of every piece of the
-//!   chain is one of them, and so is every kept corner.
-//! - **Parameter correction.** The parameter of every place moves to the foot of its point on the fit, within its
-//!   stretch, and the fit is solved again. The rounds end with the first that does not lower the deviation by more than
-//!   [`FIT_ACCURACY`]; of the last two fits the one with the smaller deviation is the result.
-//! - **Deviation**, both ways: from the places of the chain to the fit (at their feet), and from the fit between two
-//!   neighbouring feet to the chain (projected onto the pieces of the two places).
+//!   held, the second and the second to last lie on the tangents of the chain at its ends, at lengths the fit finds,
+//!   which must come out positive.
+//! - **Places**, [`REBUILD_PLACES_PER_POINT`] per control point of a span, 4 (p + 1) per span of the data, evenly in arc
+//!   length over each stretch, its ends included; none at the curves or the pieces of the chain, so that a chain cut
+//!   into more pieces gives the same fit.
+//! - **First fit:** the least squares at the shares ([`SplineData::least_squares`]), every component of every residual
+//!   counted.
+//! - **Parameter correction**, [`REBUILD_CORRECTIONS`] rounds: every place takes the parameter of its foot on the fit,
+//!   within its stretch, from its parameter before, and the least squares fit again. A round lowers the sum of the
+//!   squared distances between the places and the points of the fit that stand for them. The places at the ends of a
+//!   stretch (the ends of an open chain, the kept corners) keep their parameters: the chain stands for the whole fit,
+//!   and a free end does not run where no place sees it.
+//! - **Deviation**, measured once on the fit after its rounds: the largest distance between the fit and the chain both
+//!   ways, stretch by stretch, each point from the nearest piece of the other.
 //! - **Count or tolerance.** With a tolerance, the search starts at the fewest control points, doubles the spans until
-//!   the fit lies within it, then halves the interval between the last count above and the first within. Where even
-//!   the most control points miss, the fit with the smallest deviation found is the result, and it says so.
+//!   the fit lies within it, then halves the interval between the last count above and the first within: it finds a
+//!   count within the tolerance whose predecessor is not. Where even the most control points miss, the fit with the
+//!   smallest deviation found is the result, and it says so.
 //! - **Closed chain.** The data are periodic: as smooth where the chain closes as at any simple knot. With kept corners
 //!   they begin at the first of them, and the seam is a kept corner, its control point the last one.
 //!
-//! **Cost:** one fit is a least squares within its band and a foot per place per round; the tolerance method about
-//! 2 log₂ n fits. The places of the chain cost a search for a parameter by arc length each.
+//! **Cost:** one fit is a least squares within its band and, per round, a foot per place and a least squares again, and
+//! the deviation once; the tolerance method about 2 log₂ n fits. The places of the chain cost a search for a parameter
+//! by arc length each.
 
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    ChainPiece, ControlLaying, CurveChain, CurveEval, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, MAX_NURBS_DEGREE,
-    MeasuredChain, NurbsError, SplineData, representative_from,
+    ChainPiece, ControlLaying, CurveChain, CurveEval, FIT_MAX_SPANS, MAX_NURBS_DEGREE, MeasuredChain, NurbsError,
+    SplineData, representative_from,
 };
 use pm_numerics::{
     Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec3, clamp_exact, classify, compare_exact,
-    compare_with_tolerance, largest_exact,
+    compare_with_tolerance, larger_exact,
 };
 
-use crate::curve_distance::foot_near;
+use crate::DistanceCheck;
+use crate::curve_distance::{PreparedChain, foot_near, max_distance_between_chains};
 
 /// The lowest degree of a rebuild: a quadratic is the lowest degree that bends.
 pub const REBUILD_MIN_DEGREE: u32 = 2;
+
+/// The places of a fit per control point of a span: a span of degree p is the work of its p + 1 control points, and
+/// the fit lays 4 (p + 1) places on it, evenly in arc length. p + 1 places determine a span; with four times as many,
+/// the sum of the squared distances at the places stands for their integral over the length of the span: doubling the
+/// places moves the fit by less than a fifth of its deviation (or of the linear resolution, where the deviation is
+/// finer) on spans of every degree, and by less than a fortieth up to degree 6.
+const REBUILD_PLACES_PER_POINT: usize = 4;
+
+/// The rounds of the parameter correction of every fit: 3, the number of rounds the curves of stored files were made
+/// with, so that a move of such a file acts on the base it was made on. Each round lowers the sum of the squared
+/// distances; the rounds do not carry it to its least, which the correction approaches by a constant factor per round
+/// where the first fit lies far from the chain.
+const REBUILD_CORRECTIONS: usize = 3;
 
 /// How a rebuild finds its number of control points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RebuildMethod {
     /// This many control points.
     Count(u32),
-    /// The fewest control points whose fit lies within this deviation of the chain, in mm.
+    /// A number of control points whose fit lies within this deviation of the chain, in mm, and that of one fewer does
+    /// not: the fewest where the deviation falls with the number.
     Tolerance(f64),
 }
 
@@ -144,10 +165,10 @@ pub struct RebuiltCorner {
     pub joint: usize,
 }
 
-/// A place of a rebuild on the chain and its foot on the fit.
+/// A place of a rebuild on the chain and the parameter of the fit that stands for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RebuiltPlace {
-    /// The parameter of the foot on the data.
+    /// The parameter of the data that stands for the place: its share of the arc length, corrected by the rounds.
     pub t: f64,
     /// The piece of the chain the place lies on.
     pub piece: usize,
@@ -158,7 +179,7 @@ pub struct RebuiltPlace {
 /// The result of a rebuild ([`GeometricAlgorithmsChain::rebuilt`]).
 ///
 /// Invariant: the data have knots over [0, 1]; every corner names a control point of the data and a joint of the chain;
-/// the places ascend along the chain, their feet in the range of the data. Established by
+/// the places ascend along the chain, their parameters in the range of the data. Established by
 /// [`GeometricAlgorithmsChain::rebuilt`].
 ///
 /// # Cost
@@ -170,7 +191,6 @@ pub struct Rebuilt {
     start_piece: usize,
     deviation: f64,
     reached: bool,
-    rounds: usize,
     places: Vec<RebuiltPlace>,
 }
 
@@ -205,11 +225,6 @@ impl Rebuilt {
         self.data.points().len()
     }
 
-    /// How many rounds of the parameter correction the fit took.
-    pub fn rounds(&self) -> usize {
-        self.rounds
-    }
-
     /// The share of the curve of every control point: its Greville abscissa ([`SplineData::greville`]).
     ///
     /// # Cost
@@ -218,14 +233,14 @@ impl Rebuilt {
         self.data.greville()
     }
 
-    /// The places of the chain the fit was measured at, along the chain.
+    /// The places of the chain the fit was made at, along the chain.
     pub fn places(&self) -> &[RebuiltPlace] {
         &self.places
     }
 
     /// The deviation of a curve of the same parameter, e.g. the fit with its control points moved, from the chain at
-    /// the places of the rebuild: per place the parameter of its foot on the fit and the distance of `curve` there from
-    /// the piece of the chain of the place, projected near the place.
+    /// the places of the rebuild: per place the parameter of the fit that stands for it and the distance of `curve`
+    /// there from the piece of the chain of the place, projected near the place.
     ///
     /// # Parameters
     /// - `chain`: the chain the rebuild was made of.
@@ -247,16 +262,88 @@ impl Rebuilt {
             })
             .collect()
     }
+
+    /// The largest distance between `curve`, the pieces of B-spline data with the knots of the fit in its parameter
+    /// (e.g. its control points moved, [`SplineData::chain`]), and the chain, both ways, stretch by stretch: the
+    /// deviation of the fit measured for another curve of its knots.
+    ///
+    /// # Parameters
+    /// - `chain`: the chain the rebuild was made of.
+    /// - `curve`: the pieces of data with the knots of the fit.
+    ///
+    /// # Preconditions
+    /// `chain` is the chain the rebuild was made of; `curve` holds data with the knots of the fit.
+    ///
+    /// # Cost
+    /// That of the largest distance between two chains (see the module), once per stretch.
+    pub fn deviation_of(&self, chain: &CurveChain, curve: &CurveChain) -> f64 {
+        let n = chain.pieces().len();
+        let turned = (self.start_piece > 0).then(|| chain.starting_at(self.start_piece));
+        let used = turned.as_ref().unwrap_or(chain);
+        let corners: Vec<(f64, usize)> = self
+            .corners
+            .iter()
+            .map(|c| (c.share, (c.joint + n - self.start_piece) % n))
+            .collect();
+        largest_distance(used, &corners, curve)
+    }
+}
+
+/// The largest distance between `curve`, pieces in the parameter of data of a rebuild, and the chain `used` it was made
+/// of (turned to begin at its first kept corner where it is closed), both ways, stretch by stretch: of the pieces of
+/// `curve` within the shares of a stretch and the pieces of `used` between its joints, each point from the nearest
+/// piece of the other ([`max_distance_between_chains`]). `corners` are the kept corners by their shares and joints in
+/// `used`, along it; of a closed chain the first at the share 0 and the joint 0.
+///
+/// # Cost
+/// The largest distance between two chains per stretch.
+fn largest_distance(used: &CurveChain, corners: &[(f64, usize)], curve: &CurveChain) -> f64 {
+    let closed = used.is_closed();
+    let mut shares: Vec<f64> = corners.iter().map(|&(share, _)| share).collect();
+    let mut joints: Vec<usize> = corners.iter().map(|&(_, joint)| joint).collect();
+    if !closed || corners.is_empty() {
+        shares.insert(0, 0.0);
+        joints.insert(0, 0);
+    }
+    shares.push(1.0);
+    joints.push(used.pieces().len());
+    let mut largest: f64 = 0.0;
+    for (s, j) in shares.windows(2).zip(joints.windows(2)) {
+        let within = |piece: &&ChainPiece| {
+            compare_exact(
+                piece.t0,
+                s[0],
+                "the start of a piece against a stretch, knots of the data",
+            ) != Ordering::Less
+                && compare_exact(
+                    piece.t1,
+                    s[1],
+                    "the end of a piece against a stretch, knots of the data",
+                ) != Ordering::Greater
+        };
+        let fit = PreparedChain::new(curve.pieces().iter().filter(within));
+        let input = PreparedChain::new(&used.pieces()[j[0]..j[1]]);
+        let DistanceCheck::Within(distance) = max_distance_between_chains(&fit, &input, None) else {
+            unreachable!("the largest distance without a limit is within it")
+        };
+        largest = larger_exact(
+            largest,
+            distance,
+            "deviations of the stretches, the largest of which is that of the fit; a tie changes nothing",
+        );
+    }
+    largest
 }
 
 /// A place of the chain the least squares weigh: its share of the arc length, the piece and the parameter of its curve
-/// there, the point, and the stretch of the data it lies in.
+/// there, the point, and whether it is an end of its stretch, whose parameter the rounds keep.
 #[derive(Clone, Copy, Debug)]
 struct Place {
     share: f64,
     piece: usize,
     at: f64,
     point: Vec3,
+    end: bool,
 }
 
 /// A kept corner while rebuilding: its share of the arc length, the joint of the chain and the point.
@@ -274,12 +361,31 @@ struct Fit {
     lengths: Vec<f64>,
     corner_points: Vec<usize>,
     deviation: f64,
-    rounds: usize,
     places: Vec<RebuiltPlace>,
 }
 
-/// What a rebuild of one chain fits at every count: the chain measured, its kept corners and stretches, its ends and
-/// the places on the spans of its curves.
+/// A least squares of the places: the data, the lengths of the held tangents, and the parameter of every place it was
+/// fitted at.
+#[derive(Clone, Debug)]
+struct Fitted {
+    data: SplineData,
+    lengths: Vec<f64>,
+    ts: Vec<f64>,
+}
+
+/// The pieces of the fit `data`.
+///
+/// # Errors
+/// [`RebuildError::NotConverged`] where the data are not regular, so that the feet of the places cannot be found on
+/// them.
+fn pieces_of(data: &SplineData) -> Result<CurveChain, RebuildError> {
+    data.chain().map_err(|error| match error {
+        NurbsError::Singular(_) | NurbsError::KnotsTooClose(_) => RebuildError::NotConverged,
+        other => panic!("the data of a rebuild make valid pieces, got {other:?}"),
+    })
+}
+
+/// What a rebuild of one chain fits at every count: the chain measured, its kept corners and stretches, and its ends.
 struct Rebuilding<'c> {
     chain: &'c CurveChain,
     measured: MeasuredChain,
@@ -290,8 +396,6 @@ struct Rebuilding<'c> {
     corners: Vec<Corner>,
     /// The ranges of the stretches between the kept corners and the ends, in shares.
     stretches: Vec<(f64, f64)>,
-    /// The places on the spans of the curves of the chain, along it.
-    input: Vec<Place>,
     /// The point and the unit tangent in the direction of travel at the start and at the end of an open chain.
     ends: [(Vec3, Vec3); 2],
 }
@@ -324,39 +428,7 @@ impl<'c> Rebuilding<'c> {
         }
         bounds.push(1.0);
         let stretches = bounds.windows(2).map(|w| (w[0], w[1])).collect();
-        let mut input = Vec::new();
-        for (k, piece) in pieces.iter().enumerate() {
-            let breaks = piece.curve.spans(piece.t0, piece.t1);
-            let spans: Vec<(f64, f64)> = breaks.windows(2).map(|w| (w[0], w[1])).collect();
-            let ordered: Vec<(f64, f64)> = match piece.reversed {
-                false => spans,
-                true => spans.into_iter().rev().collect(),
-            };
-            for (a, b) in ordered {
-                for i in 0..FIT_SAMPLES_PER_SPAN {
-                    let along = i as f64 / FIT_SAMPLES_PER_SPAN as f64;
-                    let share = if piece.reversed { 1.0 - along } else { along };
-                    let t = piece.curve.at_length_share(a, b, share).map_err(not_converged)?;
-                    let arc = measured.arc_at(k, t).map_err(not_converged)?;
-                    input.push(Place {
-                        share: arc / total,
-                        piece: k,
-                        at: t,
-                        point: piece.curve.eval(t),
-                    });
-                }
-            }
-        }
         let last = pieces.len() - 1;
-        if !chain.is_closed() {
-            let end = &pieces[last];
-            input.push(Place {
-                share: 1.0,
-                piece: last,
-                at: end.end_parameter(),
-                point: end.end(),
-            });
-        }
         let unit = |piece: &ChainPiece, t: f64| {
             piece
                 .tangent_at(t)
@@ -375,7 +447,6 @@ impl<'c> Rebuilding<'c> {
             hold_tangents: rebuild.hold_tangents,
             corners,
             stretches,
-            input,
             ends,
         })
     }
@@ -480,96 +551,130 @@ impl<'c> Rebuilding<'c> {
         layings
     }
 
-    /// The places of a fit over `knots`: those of the curves of the chain and max([`FIT_SAMPLES_PER_SPAN`], p + 1)
-    /// evenly on every span of the data, along the chain.
+    /// The places of a fit over `knots`: on every stretch [`REBUILD_PLACES_PER_POINT`] (p + 1) per span of the data in
+    /// it, evenly in arc length over the stretch, its start included, and the end of the last stretch of an open chain.
+    /// Every place but those of a closed chain without kept corners at the start or the end of its stretch is an end.
     ///
     /// # Errors
     /// [`RebuildError::NotConverged`] where a parameter by arc length does not converge.
     fn places(&self, knots: &[f64]) -> Result<Vec<Place>, RebuildError> {
-        let per_span = FIT_SAMPLES_PER_SPAN.max(self.degree + 1);
-        let mut places = self.input.clone();
-        for w in knots.windows(2) {
-            if compare_exact(w[0], w[1], "knots of one vector: a span has two distinct knots") != Ordering::Less {
-                continue;
-            }
-            for i in 0..per_span {
-                let share = w[0] + (w[1] - w[0]) * i as f64 / per_span as f64;
+        let open = !self.chain.is_closed();
+        let cyclic = self.cyclic();
+        let last = self.stretches.len() - 1;
+        let mut places = Vec::new();
+        for (j, &(a, b)) in self.stretches.iter().enumerate() {
+            // The knots within a stretch are made of its bounds.
+            let spans = knots
+                .windows(2)
+                .filter(|w| {
+                    compare_exact(w[0], w[1], "knots of one vector: a span has two distinct knots") == Ordering::Less
+                        && compare_exact(a, w[0], "a knot against the stretch it was made in") != Ordering::Greater
+                        && compare_exact(w[1], b, "a knot against the stretch it was made in") != Ordering::Greater
+                })
+                .count();
+            let parts = spans * REBUILD_PLACES_PER_POINT * (self.degree + 1);
+            let through = if open && j == last { parts } else { parts - 1 };
+            for i in 0..=through {
+                let share = if i == parts {
+                    b
+                } else {
+                    a + (b - a) * i as f64 / parts as f64
+                };
                 let (piece, at) = self.measured.place_at_share(share).map_err(not_converged)?;
                 places.push(Place {
                     share,
                     piece,
                     at,
                     point: self.chain.pieces()[piece].curve.eval(at),
+                    end: !cyclic && (i == 0 || i == parts),
                 });
             }
         }
-        places.sort_by(|a, b| compare_exact(a.share, b.share, "shares of places of one chain, in their order"));
         Ok(places)
     }
 
-    /// The fit with `count` control points after its rounds of parameter correction.
+    /// The least squares of `places` at the parameters `ts` over `knots`, the control points laid by `layings`.
     ///
     /// # Errors
-    /// [`RebuildError::Singular`] for least squares without a unique solution, [`RebuildError::NotConverged`] for a
-    /// fit that is not regular or a parameter that does not converge.
+    /// [`RebuildError::Singular`] where the least squares have no unique solution.
+    fn fitted(
+        &self,
+        knots: &[f64],
+        layings: &[ControlLaying],
+        places: &[Place],
+        ts: Vec<f64>,
+    ) -> Result<Fitted, RebuildError> {
+        let points: Vec<Vec3> = places.iter().map(|place| place.point).collect();
+        let closed = self.chain.is_closed();
+        let (data, lengths) = SplineData::least_squares(self.degree, knots.to_vec(), closed, layings, &ts, &points)
+            .map_err(|_| RebuildError::Singular)?;
+        Ok(Fitted { data, lengths, ts })
+    }
+
+    /// One round of the parameter correction of `fitted`: every place but an end of its stretch takes the parameter of
+    /// its foot on the fit, within its stretch, from its parameter before, and the least squares fit again.
+    ///
+    /// # Errors
+    /// [`RebuildError::NotConverged`] where the fit is not regular; [`RebuildError::Singular`] where the least squares
+    /// have no unique solution.
+    fn corrected(
+        &self,
+        knots: &[f64],
+        layings: &[ControlLaying],
+        places: &[Place],
+        fitted: &Fitted,
+    ) -> Result<Fitted, RebuildError> {
+        let base = pieces_of(&fitted.data)?;
+        let ts = places
+            .iter()
+            .zip(&fitted.ts)
+            .map(|(place, &t)| match place.end {
+                true => t,
+                false => self.foot(base.pieces(), place.share, place.point, t),
+            })
+            .collect();
+        self.fitted(knots, layings, places, ts)
+    }
+
+    /// The fit with `count` control points: the first least squares at the shares, [`REBUILD_CORRECTIONS`] rounds of
+    /// the parameter correction, then its deviation.
+    ///
+    /// # Errors
+    /// [`RebuildError::Singular`] for a least squares without a unique solution, [`RebuildError::NotConverged`] for a
+    /// fit that is not regular or a parameter by arc length that does not converge.
     fn fit(&self, count: usize) -> Result<Fit, RebuildError> {
         let (knots, corner_points) = self.knots(count);
         let layings = self.layings(count, &corner_points);
         let places = self.places(&knots)?;
-        let points: Vec<Vec3> = places.iter().map(|p| p.point).collect();
-        let mut ts: Vec<f64> = places.iter().map(|p| p.share).collect();
-        let mut previous: Option<Fit> = None;
-        let mut rounds = 0;
-        loop {
-            rounds += 1;
-            let (data, lengths) = SplineData::least_squares(
-                self.degree,
-                knots.clone(),
-                self.chain.is_closed(),
-                &layings,
-                &ts,
-                &points,
-            )
-            .map_err(|_| RebuildError::Singular)?;
-            let (feet, deviation) = self.measured_fit(&data, &places, &ts)?;
-            let fit = Fit {
-                data,
-                lengths,
-                corner_points: corner_points.clone(),
-                deviation,
-                rounds,
-                places: places
-                    .iter()
-                    .zip(&feet)
-                    .map(|(p, &t)| RebuiltPlace {
-                        t,
-                        piece: p.piece,
-                        at: p.at,
-                    })
-                    .collect(),
-            };
-            // The rounds go on while each lowers the deviation by more than the accuracy of a fit.
-            if let Some(before) = previous.take()
-                && compare_with_tolerance(before.deviation, fit.deviation, FIT_ACCURACY) != Comparison::Greater
-            {
-                let kept = match compare_exact(
-                    fit.deviation,
-                    before.deviation,
-                    "two deviations of fits of one count: the smaller fit is the result, a tie keeps the earlier",
-                ) {
-                    Ordering::Less => fit,
-                    Ordering::Equal | Ordering::Greater => before,
-                };
-                return Ok(Fit { rounds, ..kept });
-            }
-            previous = Some(fit);
-            ts = feet;
+        let shares = places.iter().map(|place| place.share).collect();
+        let mut fitted = self.fitted(&knots, &layings, &places, shares)?;
+        for _ in 0..REBUILD_CORRECTIONS {
+            fitted = self.corrected(&knots, &layings, &places, &fitted)?;
         }
+        let base = pieces_of(&fitted.data)?;
+        let corners: Vec<(f64, usize)> = self.corners.iter().map(|c| (c.share, c.joint)).collect();
+        let deviation = largest_distance(self.chain, &corners, &base);
+        Ok(Fit {
+            places: places
+                .iter()
+                .zip(&fitted.ts)
+                .map(|(place, &t)| RebuiltPlace {
+                    t,
+                    piece: place.piece,
+                    at: place.at,
+                })
+                .collect(),
+            data: fitted.data,
+            lengths: fitted.lengths,
+            corner_points,
+            deviation,
+        })
     }
 
-    /// The fewest control points from `fewest` to `most` whose fit lies within `tolerance` of the chain: from the
-    /// fewest, the spans doubled until a fit lies within it, then the interval between the last count above it and the
-    /// first within halved. With whether one was found: where even `most` misses, the fit with the smallest deviation.
+    /// A count from `fewest` to `most` whose fit lies within `tolerance` of the chain and whose predecessor's does not
+    /// (or `fewest`): from the fewest, the spans doubled until a fit lies within it, then the interval between the
+    /// last count above it and the first within halved. With whether one was found: where even `most` misses, the fit
+    /// with the smallest deviation.
     ///
     /// # Errors
     /// Those of [`Rebuilding::fit`].
@@ -615,62 +720,16 @@ impl<'c> Rebuilding<'c> {
         Ok((found, true))
     }
 
-    /// The feet of the places on the fit `data`, from their parameters `ts`, each within its stretch, and the
-    /// deviation of the fit both ways: the largest distance of a place from its foot, and of the fit halfway between
-    /// two neighbouring feet from the chain, projected onto the pieces of the two places.
-    ///
-    /// # Errors
-    /// [`RebuildError::NotConverged`] where the fit is not regular, so that it has no feet.
-    fn measured_fit(&self, data: &SplineData, places: &[Place], ts: &[f64]) -> Result<(Vec<f64>, f64), RebuildError> {
-        let base = data.chain().map_err(|e| match e {
-            NurbsError::Singular(_) | NurbsError::KnotsTooClose(_) => RebuildError::NotConverged,
-            other => panic!("the data of a rebuild make valid pieces, got {other:?}"),
-        })?;
-        let mut feet = Vec::with_capacity(places.len());
-        let mut deviations = Vec::with_capacity(2 * places.len());
-        for (place, &t) in places.iter().zip(ts) {
-            let (foot, at) = self.foot(base.pieces(), place.share, place.point, t);
-            feet.push(foot);
-            deviations.push(at.dist(place.point));
-        }
-        let n = places.len();
-        let pairs = if self.chain.is_closed() { n } else { n - 1 };
-        for i in 0..pairs {
-            let j = (i + 1) % n;
-            let (a, b) = (feet[i], if j == 0 { feet[j] + 1.0 } else { feet[j] });
-            let middle = representative_from((a + b) / 2.0, 0.0, 1.0);
-            let point = data.eval(middle);
-            let distance = |place: &Place| {
-                let piece = &self.chain.pieces()[place.piece];
-                foot_near(&piece.curve, point, piece.t0, piece.t1, place.at)
-                    .at
-                    .dist(point)
-            };
-            let (first, second) = (distance(&places[i]), distance(&places[j]));
-            deviations.push(
-                match compare_exact(first, second, "two distances of one point: the nearer piece") {
-                    Ordering::Less | Ordering::Equal => first,
-                    Ordering::Greater => second,
-                },
-            );
-        }
-        let deviation = largest_exact(
-            deviations,
-            0.0,
-            "deviations of one fit, the largest of which is its deviation; a tie changes nothing",
-        );
-        Ok((feet, deviation))
-    }
-
     /// The foot of `point` on the pieces `base` of the fit from the parameter `start`, within the stretch that holds
     /// `share`: on a lone periodic piece within half a period either way; otherwise from piece to piece of the stretch
-    /// (of a closed chain without kept corners around the ring) as long as the foot runs off one into the next.
-    fn foot(&self, base: &[ChainPiece], share: f64, point: Vec3, start: f64) -> (f64, Vec3) {
+    /// (of a closed chain without kept corners around the ring) as long as the foot runs off one into the next: its
+    /// parameter on the data.
+    fn foot(&self, base: &[ChainPiece], share: f64, point: Vec3, start: f64) -> f64 {
         if let [lone] = base
             && self.cyclic()
         {
             let foot = foot_near(&lone.curve, point, start - 0.5, start + 0.5, start);
-            return (representative_from(foot.t, 0.0, 1.0), foot.at);
+            return representative_from(foot.t, 0.0, 1.0);
         }
         let (a, b) = self.stretch_of(share);
         let cyclic = self.cyclic();
@@ -723,7 +782,7 @@ impl<'c> Rebuilding<'c> {
                 continue;
             }
             let t = foot.t + shift;
-            return (if cyclic { representative_from(t, 0.0, 1.0) } else { t }, foot.at);
+            return if cyclic { representative_from(t, 0.0, 1.0) } else { t };
         }
         unreachable!("the last move returns the foot")
     }
@@ -808,7 +867,6 @@ pub(crate) fn rebuilt(chain: &CurveChain, kept: &[usize], rebuild: &Rebuild) -> 
         start_piece,
         deviation: fit.deviation,
         reached,
-        rounds: fit.rounds,
     })
 }
 

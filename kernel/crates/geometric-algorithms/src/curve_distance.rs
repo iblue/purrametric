@@ -1,4 +1,5 @@
-//! Distances of curves: the projection of a point onto a curve and the largest distance between two curves.
+//! Distances of curves: the projection of a point onto a curve and the largest distance between two curves, or between
+//! two chains of curves, the distance from a chain being that from its nearest piece ([`PreparedChain`]).
 //!
 //! The general way samples [`DISTANCE_SAMPLES`] start values per span and refines from each; the closed forms of line
 //! and circle are optimizations that give the same result within the tolerance and are tested against it, and so is
@@ -10,10 +11,11 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_cache::Cache;
-use pm_geometry::{Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Newton, Roots, Vec3, clamp_exact, classify, compare_exact, is_finite_range,
-    larger_exact, part_bound, part_bounds, same_parameter,
+    Box3, Comparison, Extremum, LINEAR_RESOLUTION, Newton, Roots, Vec3, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, is_finite_range, larger_exact, parameter_resolution_at, part_bound, part_bounds,
+    same_parameter,
 };
 use pm_trace::{Counter, Trace};
 
@@ -939,26 +941,131 @@ impl Separation {
     }
 }
 
-pub(crate) fn separation(a: &Curve, b: &PreparedCurve, t: f64) -> Separation {
-    let (s0, s1) = (b.t0, b.t1);
+pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separation {
     let da = a.derivatives(t, 2);
-    let (s, distance, at_foot) = b.project_at_foot(da.at(0));
-    // The derivatives at the foot are those Newton ended on where it found the foot.
-    let db = at_foot.unwrap_or_else(|| b.curve.derivatives(s, 2));
+    let foot = b.foot_of(da.at(0));
+    let db = foot.derivatives;
     let offset = da.at(0) - db.at(0);
     let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
-    // The projection returns an end of the range itself where the foot lies there.
-    let inside = compare_exact(s, s0, "a foot against the start of its range, the start itself at it")
-        == Ordering::Greater
-        && compare_exact(s, s1, "a foot against the end of its range, the end itself at it") == Ordering::Less;
-    if inside {
+    if foot.inside {
         curvature = with_moving_foot(curvature, da.at(1), offset, (db.at(1), db.at(2)));
     }
     Separation {
-        s,
-        distance,
+        s: foot.s,
+        distance: foot.distance,
         slope,
         curvature,
+    }
+}
+
+/// What the distance of a point is measured from: a curve over its range ([`PreparedCurve`]), or the pieces of a chain
+/// ([`PreparedChain`]).
+pub(crate) trait DistanceTarget {
+    /// The foot of `point`: the nearest point of the target ([`TargetFoot`]).
+    fn foot_of(&self, point: Vec3) -> TargetFoot;
+}
+
+/// The foot of a point on a [`DistanceTarget`]: the parameter of the foot on the curve it lies on, its distance from
+/// the point, the derivatives of that curve there up to the second order, and whether it lies inside the range of that
+/// curve, where it moves along the curve with the point; at an end of the range it stays.
+///
+/// Invariant: `derivatives` are those of the curve of the foot at `s`. Established by [`DistanceTarget::foot_of`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TargetFoot {
+    s: f64,
+    distance: f64,
+    derivatives: CurveDerivatives,
+    inside: bool,
+}
+
+impl DistanceTarget for PreparedCurve {
+    /// The projection onto the curve over its range ([`PreparedCurve::project_at_foot`]), with the derivatives Newton
+    /// ended on where it found the foot, else evaluated there.
+    fn foot_of(&self, point: Vec3) -> TargetFoot {
+        let (s, distance, at_foot) = self.project_at_foot(point);
+        let derivatives = at_foot.unwrap_or_else(|| self.curve.derivatives(s, 2));
+        // The projection returns an end of the range itself where the foot lies there.
+        let inside = compare_exact(
+            s,
+            self.t0,
+            "a foot against the start of its range, the start itself at it",
+        ) == Ordering::Greater
+            && compare_exact(s, self.t1, "a foot against the end of its range, the end itself at it") == Ordering::Less;
+        TargetFoot {
+            s,
+            distance,
+            derivatives,
+            inside,
+        }
+    }
+}
+
+/// The pieces of a chain of curves, each prepared over its range ([`PreparedCurve`]): the distance of a point from the
+/// chain is its distance from the nearest piece, and its foot is the foot there. A foot at a joint lies at the end of a
+/// piece and stays there, as at an end of the chain: it lies on a corner, or where a smooth chain passes the point at
+/// that very place.
+///
+/// Invariant: at least one piece. Established by [`PreparedChain::new`].
+///
+/// # Cost
+/// A [`PreparedCurve`] per piece, whose boxes are computed on the first projection onto it.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedChain {
+    pieces: Vec<PreparedCurve>,
+}
+
+impl PreparedChain {
+    /// The pieces `pieces`, each a curve over its range, prepared.
+    ///
+    /// # Preconditions
+    /// At least one piece; each range as [`PreparedCurve::new`] needs it.
+    ///
+    /// # Cost
+    /// O(pieces), each curve cloned (cheap).
+    pub(crate) fn new<'p>(pieces: impl IntoIterator<Item = &'p ChainPiece>) -> PreparedChain {
+        let pieces: Vec<PreparedCurve> = pieces
+            .into_iter()
+            .map(|piece| PreparedCurve::new(&piece.curve, piece.t0, piece.t1))
+            .collect();
+        assert!(!pieces.is_empty(), "a chain to measure distances from has a piece");
+        PreparedChain { pieces }
+    }
+}
+
+impl DistanceTarget for PreparedChain {
+    /// The foot on the nearest piece: the pieces are visited in their order, and a piece whose box lies farther than
+    /// the nearest foot so far is left out, since every point of it lies in its box. Of two pieces at the same
+    /// distance, the first.
+    ///
+    /// # Cost
+    /// A projection onto every piece whose box comes within the nearest distance found before it; the boxes of a
+    /// piece on its first visit.
+    fn foot_of(&self, point: Vec3) -> TargetFoot {
+        let mut nearest: Option<TargetFoot> = None;
+        for piece in &self.pieces {
+            if let Some(found) = &nearest
+                && compare_exact(
+                    piece.span_boxes().whole().distance_to(point),
+                    found.distance,
+                    "the distance of a box against the nearest distance found, a bound of the points in it",
+                ) == Ordering::Greater
+            {
+                continue;
+            }
+            let foot = piece.foot_of(point);
+            let nearer = nearest.as_ref().is_none_or(|found| {
+                compare_exact(
+                    foot.distance,
+                    found.distance,
+                    "distances of one point from the pieces of a chain, the nearest of which is the foot; a tie keeps \
+                     the first",
+                ) == Ordering::Less
+            });
+            if nearer {
+                nearest = Some(foot);
+            }
+        }
+        nearest.expect("a chain to measure distances from has a piece")
     }
 }
 
@@ -1086,35 +1193,53 @@ pub(crate) fn foot_near(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64
 
 /// D′ and D″ of the separation of `a` at `x` from `b` (see [`Separation`]): the function whose roots the searches for
 /// the extremes of the distance refine.
-pub(crate) fn separation_slope(a: &Curve, b: &PreparedCurve, x: f64) -> (f64, f64) {
+pub(crate) fn separation_slope(a: &Curve, b: &impl DistanceTarget, x: f64) -> (f64, f64) {
     let s = separation(a, b, x);
     (s.slope, s.curvature)
 }
 
-/// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the local
-/// maxima between start values where the slope of the distance changes from positive to negative beyond its tolerance
-/// ([`Separation::slope_side`]), found by the safeguarded root search on D′; where it lies within its tolerance at a
-/// start value off `b`, the maximum of the gap is that start value. Where the curves meet at a start value (the
-/// distance within [`PROJECTION_TARGET`]), the distance can only rise from it: a maximum lies between it and a
-/// neighbour where the distance falls towards it beyond its tolerance ([`maximum_from_meeting`]); between two start
-/// values where the curves meet none is sought, as for the slopes within their tolerance. Stops at the first point
-/// farther than `tol`, in the order of the start values. A bracket whose root search fails (only for values that are
-/// not numbers) contributes its start values only. `b` is prepared by the caller, so that many checks against the
-/// same curve (the chains of points of an intersection) prepare it once.
+/// The largest distance of `a` over [t0, t1] from `b`, a curve prepared over its range or a chain of them: at every
+/// start value, and at the local maxima between start values where the slope of the distance changes from positive to
+/// negative beyond its tolerance ([`Separation::slope_side`]), found by the safeguarded root search on D′; where it
+/// lies within its tolerance at a start value off `b`, the maximum of the gap is that start value. Where the values
+/// of a gap contradict its slopes, it holds a maximum the slopes do not bracket: a distance that falls at both ends of
+/// the gap but is higher at its end than at its start rose between them, one that rises at both ends but is lower at
+/// its end fell between them; there the largest distance in the gap is sought ([`Extremum::maximize`]). Where the
+/// curves meet at a start value (the distance within [`PROJECTION_TARGET`]), the distance can only rise from it: a
+/// maximum lies between it and a neighbour where the distance falls towards it beyond its tolerance
+/// ([`maximum_from_meeting`]); between two start values where the curves meet none is sought, as for the slopes within
+/// their tolerance. With a `limit`, a tolerance, it stops at the first point farther than that, in the order of the
+/// start values, and checks `a` against it; without, it measures the largest distance, always
+/// [`DistanceCheck::Within`]. A bracket whose root search fails (only for values that are not numbers) contributes its
+/// start values only. `b` is prepared by the caller, so that many checks against the same curve (the chains of points
+/// of an intersection) prepare it once.
+///
+/// # Preconditions
+/// A `limit` is positive.
 ///
 /// # Cost
-/// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum; beside a start value
-/// where the curves meet, up to log₂ of the gap over the parameter resolution projections more to bracket it.
-pub(crate) fn max_distance_between(a: &Curve, b: &PreparedCurve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
-    assert!(
-        compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
-        "a tolerance is positive, got {tol}"
-    );
+/// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum, or a search of the
+/// maximum in a gap whose values contradict its slopes; beside a start value where the curves meet, up to log₂ of the
+/// gap over the parameter resolution projections more to bracket it.
+pub(crate) fn max_distance_between(
+    a: &Curve,
+    b: &impl DistanceTarget,
+    t0: f64,
+    t1: f64,
+    limit: Option<f64>,
+) -> DistanceCheck {
+    if let Some(tol) = limit {
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+    }
     let ts = samples(a, t0, t1);
     let mut largest: f64 = 0.0;
     let mut previous: Option<(f64, Separation)> = None;
-    // A distance, not negative, against the tolerance: within it the curves meet there.
-    let beyond = |d: f64| classify(d, tol) == Comparison::Greater;
+    // A distance, not negative, against the tolerance: within it the curves meet there. Without one, no point is
+    // beyond.
+    let beyond = |d: f64| limit.is_some_and(|tol| classify(d, tol) == Comparison::Greater);
     let largest_of = |x: f64, y: f64| {
         larger_exact(
             x,
@@ -1137,14 +1262,24 @@ pub(crate) fn max_distance_between(a: &Curve, b: &PreparedCurve, t0: f64, t1: f6
         largest = largest_of(largest, here.distance);
         let maximum = |(tp, before): (f64, Separation)| {
             let lever = (t - tp).abs();
+            // The values against the slopes: each distance lies within the target of its projection, so their
+            // difference within the sum, inside which it tells nothing.
+            let rise = compare_with_tolerance(here.distance, before.distance, PROJECTION_TARGET + PROJECTION_TARGET);
+            let inside = || {
+                let width = parameter_resolution_at(tp.abs() + t.abs());
+                Some(Extremum::maximize(|x| separation(a, b, x).distance, tp, t, width).0)
+            };
             match (meets(&before), meets(&here)) {
-                (false, false) => match (before.slope_side(lever), here.slope_side(lever)) {
-                    (Comparison::Greater, Comparison::Less) => {
+                (false, false) => match (before.slope_side(lever), here.slope_side(lever), rise) {
+                    (Comparison::Greater, Comparison::Less, _) => {
                         Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0).ok()
                     }
-                    (Comparison::Within, _) | (_, Comparison::Within) => None,
-                    (Comparison::Less, Comparison::Less | Comparison::Greater)
-                    | (Comparison::Greater, Comparison::Greater) => None,
+                    (Comparison::Less, Comparison::Less, Comparison::Greater)
+                    | (Comparison::Greater, Comparison::Greater, Comparison::Less) => inside(),
+                    (Comparison::Within, _, _) | (_, Comparison::Within, _) => None,
+                    (Comparison::Less, Comparison::Less, Comparison::Less | Comparison::Within)
+                    | (Comparison::Greater, Comparison::Greater, Comparison::Greater | Comparison::Within)
+                    | (Comparison::Less, Comparison::Greater, _) => None,
                 },
                 (true, false) => match here.slope_side(lever) {
                     Comparison::Less => maximum_from_meeting(a, b, tp, t),
@@ -1183,7 +1318,7 @@ pub(crate) fn max_distance_between(a: &Curve, b: &PreparedCurve, t0: f64, t1: f6
 ///
 /// # Cost
 /// Up to log₂(|falls − meet| / resolution) projections onto `b`, mostly a few, and a root search.
-fn maximum_from_meeting(a: &Curve, b: &PreparedCurve, meet: f64, falls: f64) -> Option<f64> {
+fn maximum_from_meeting(a: &Curve, b: &impl DistanceTarget, meet: f64, falls: f64) -> Option<f64> {
     // Whether `falls` lies after `meet`: a slope of the distance away from `meet` rises with that sign.
     let forward = compare_exact(falls, meet, "two start values, distinct and ordered as given") == Ordering::Greater;
     let away = if forward { 1.0 } else { -1.0 };
@@ -1227,7 +1362,7 @@ pub(crate) fn max_distance_to_piece(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "the largest distance needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
-    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, tol)
+    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, Some(tol))
 }
 
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
@@ -1240,7 +1375,38 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
         .principal_range(f64::NEG_INFINITY, f64::INFINITY)
         .expect("the whole line holds the curve")
         .ends();
-    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, tol)
+    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, Some(tol))
+}
+
+/// The largest distance between two chains of curves, both ways: of every point of `a` from `b` and of every point of
+/// `b` from `a`, each from the nearest piece of the other ([`PreparedChain`]), by [`max_distance_between`] piece by
+/// piece. With a `limit`, a tolerance, it stops at the first point farther than that, `a` checked before `b`; without,
+/// it measures the largest distance, always [`DistanceCheck::Within`].
+///
+/// # Preconditions
+/// A `limit` is positive.
+///
+/// # Cost
+/// That of [`max_distance_between`] for every piece of either chain against the other; a projection of a point onto
+/// the pieces of the other chain whose boxes come within the nearest distance found.
+pub(crate) fn max_distance_between_chains(a: &PreparedChain, b: &PreparedChain, limit: Option<f64>) -> DistanceCheck {
+    let mut largest: f64 = 0.0;
+    for (from, onto) in [(a, b), (b, a)] {
+        for piece in &from.pieces {
+            match max_distance_between(&piece.curve, onto, piece.t0, piece.t1, limit) {
+                DistanceCheck::Exceeds(at, distance) => return DistanceCheck::Exceeds(at, distance),
+                DistanceCheck::Within(distance) => {
+                    largest = larger_exact(
+                        largest,
+                        distance,
+                        "the largest distances of pieces, the largest of which is that of the chains; a tie changes \
+                         nothing",
+                    );
+                }
+            }
+        }
+    }
+    DistanceCheck::Within(largest)
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::parameter_map`].
@@ -1864,6 +2030,119 @@ mod tests {
                 other => panic!("the bump of {bump} lies beyond the tolerance, mirrored {mirrored}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn the_largest_distance_finds_a_maximum_where_the_values_of_a_gap_contradict_its_slopes() {
+        // A curve of degree 9 over [0, 1] at the height h(t) = s (t − ε)(t − r)(1 − t/8g)⁷ above a line, over the first
+        // of its pieces, [0, 8g] with g = 1/32, whose start values are its eighths. Between 0 and g the height falls
+        // through zero at ε and turns into a bump below the line, the largest distance of the piece; at both 0 and g
+        // the distance falls, but it is higher at g than at 0: it rose between them, so the gap holds a maximum its
+        // slopes do not bracket. The largest of the start values lies below the bump.
+        const GAP: f64 = 1.0 / 32.0;
+        const EPSILON: f64 = 0.04 * GAP;
+        const RISE: f64 = 1.3 * GAP;
+        const SCALE: f64 = 5.0;
+        let times = |p: &[f64], q: &[f64]| {
+            let mut r = vec![0.0; p.len() + q.len() - 1];
+            for (i, a) in p.iter().enumerate() {
+                for (j, b) in q.iter().enumerate() {
+                    r[i + j] += a * b;
+                }
+            }
+            r
+        };
+        let at = |p: &[f64], t: f64| p.iter().rev().fold(0.0, |acc, c| acc * t + c);
+        let fading = (0..7).fold(vec![1.0], |p, _| times(&p, &[1.0, -1.0 / (8.0 * GAP)]));
+        let height: Vec<f64> = times(&times(&fading, &[-EPSILON, 1.0]), &[-RISE, 1.0])
+            .iter()
+            .map(|c| c * SCALE)
+            .collect();
+        let dense = (0..=8000)
+            .map(|k| at(&height, 8.0 * GAP * f64::from(k) / 8000.0).abs())
+            .fold(0.0, f64::max);
+        let starts = (0..=8)
+            .map(|k| at(&height, GAP * f64::from(k)).abs())
+            .fold(0.0, f64::max);
+        assert!(starts < 0.9 * dense, "the start values reach {starts} of {dense}");
+        let along = pm_numerics::Polynomial::new(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 1.0);
+        let up = pm_numerics::Polynomial::new(&height, 0.0, 1.0);
+        let points: Vec<Vec3> = along
+            .coefficients()
+            .iter()
+            .zip(up.coefficients())
+            .map(|(&x, &y)| frame().global(Vec3::new(x, y, 0.0)))
+            .collect();
+        let mut knots = vec![0.0; 10];
+        knots.extend([1.0; 10]);
+        let knots = KnotVector::new(9, knots, false).expect("knots");
+        let curve = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let line = Curve::Line(Line::new(frame().global(Vec3::ZERO), frame().x()));
+        let (s0, s1) = line
+            .principal_range(f64::NEG_INFINITY, f64::INFINITY)
+            .expect("the whole line holds the curve")
+            .ends();
+        let target = PreparedCurve::new(&line, s0, s1);
+        let (first, second) = (separation(&curve, &target, 0.0), separation(&curve, &target, GAP));
+        assert_eq!(
+            (first.slope_side(GAP), second.slope_side(GAP)),
+            (Comparison::Less, Comparison::Less),
+            "the distance falls at both ends of the first gap"
+        );
+        assert!(second.distance > first.distance);
+        let DistanceCheck::Within(d) = max_distance_to_curve(&curve, &line, 0.0, 8.0 * GAP, 1.0) else {
+            panic!("within 1");
+        };
+        assert!((d - dense).abs() < 1e-9, "{d} against {dense}");
+    }
+
+    #[test]
+    fn the_largest_distance_between_chains_takes_each_point_from_the_nearest_piece_of_the_other() {
+        // A quarter circle as one piece and as two: the foot of a point of one runs on from piece to piece of the
+        // other, and they lie on each other. Against the polygon of the two chords, both ways the sagitta of an eighth
+        // of the circle.
+        let r = 2.0;
+        let circle = Curve::Circle(Circle::new(frame(), r));
+        let whole = [ChainPiece::new(circle.clone(), 0.0, PI / 2.0, false)];
+        let halves = [
+            ChainPiece::new(circle.clone(), 0.0, PI / 4.0, false),
+            ChainPiece::new(circle.clone(), PI / 4.0, PI / 2.0, false),
+        ];
+        let corners = [circle.eval(0.0), circle.eval(PI / 4.0), circle.eval(PI / 2.0)];
+        let chords: Vec<ChainPiece> = corners
+            .windows(2)
+            .map(|w| {
+                let length = w[0].dist(w[1]);
+                ChainPiece::new(
+                    Curve::Line(Line::new(w[0], (w[1] - w[0]) * (1.0 / length))),
+                    0.0,
+                    length,
+                    false,
+                )
+            })
+            .collect();
+        let (whole, halves, chords) = (
+            PreparedChain::new(&whole),
+            PreparedChain::new(&halves),
+            PreparedChain::new(&chords),
+        );
+        let DistanceCheck::Within(d) = max_distance_between_chains(&whole, &halves, None) else {
+            panic!("without a limit, within");
+        };
+        assert!(d < 1e-12, "{d}");
+        let sagitta = r * (1.0 - cos(PI / 8.0));
+        for (a, b) in [(&whole, &chords), (&chords, &whole)] {
+            let DistanceCheck::Within(d) = max_distance_between_chains(a, b, None) else {
+                panic!("without a limit, within");
+            };
+            assert!((d - sagitta).abs() < 1e-9, "{d} against {sagitta}");
+        }
+        assert!(matches!(
+            max_distance_between_chains(&whole, &chords, Some(sagitta / 2.0)),
+            DistanceCheck::Exceeds(..)
+        ));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use pm_geometry::{
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, clamp_exact, compare_exact, compare_parameters,
-    largest_exact, smaller_exact,
+    smaller_exact,
 };
 
 use crate::curves::{CurveEntry, CurveFailure, CurveFit, curve_piece_names};
@@ -237,7 +237,8 @@ pub struct EditCurveReport {
     pub corners: Vec<usize>,
     /// The deviation of the base from the input, both ways, in mm.
     pub base_deviation: f64,
-    /// The largest deviation of the edited curve from the input at the places of the rebuild, in mm.
+    /// The largest distance between the edited curve and the input, both ways, as the deviation of the base is
+    /// measured ([`Rebuilt::deviation_of`]), in mm.
     pub edited_deviation: f64,
     /// Along the edited curve, at the places of the rebuild, its point and its deviation from the input there.
     pub deviations: Vec<(Vec3, f64)>,
@@ -571,6 +572,7 @@ impl EditCurveFeature {
             }
             other => panic!("the knots of a base make its pieces, got {other:?}"),
         })?;
+        let edited_deviation = rebuilt.deviation_of(chain, &edited_chain);
         let name = self.header.name().clone();
         let names = piece_names(&name, &edited_chain, &rebuilt, sources, closed);
         let count = if closed {
@@ -586,11 +588,6 @@ impl EditCurveFeature {
                 deviation: rebuilt.deviation(),
             });
         let along = rebuilt.deviations(chain, &edited);
-        let edited_deviation = largest_exact(
-            along.iter().map(|&(_, d)| d),
-            0.0,
-            "distances of one curve from its input, the largest of which is its deviation",
-        );
         let report = EditCurveReport {
             degree: base.degree(),
             base: base.points().to_vec(),
