@@ -48,7 +48,7 @@ pub struct FilletSet {
 /// A control of the courses of a set: its place and the values of the cross section there.
 ///
 /// Invariant: none beyond its fields; checked when the feature regenerates (at least one value, a size not below 0,
-/// a rho in (0, 1), a fraction in (0, 1)).
+/// a rho in (0, 1), a fraction in (0, 1), on a ring edge in [0, 1)).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilletControl {
     /// Where on the edges of the set.
@@ -74,7 +74,8 @@ pub enum ControlPlace {
         /// The vertex the share is measured from, an end of the edge; none on a ring edge, measured from the start of
         /// the range of its curve.
         from: Option<Reference>,
-        /// The share of the arc length from `from`, in (0, 1).
+        /// The share of the arc length from `from`, in (0, 1); on a ring edge (without `from`) in [0, 1), 0 at the
+        /// start of the range of its curve, a place inside the ring like any other.
         fraction: f64,
     },
 }
@@ -542,8 +543,8 @@ impl FilletFeature {
     }
 
     /// The checks of the values of the controls (step 1 of [`FilletFeature::regenerate`]): at least one value per
-    /// control, a size not below 0, the rho of a conic in (0, 1), a fraction in (0, 1), and no two controls of a set
-    /// at one place.
+    /// control, a size not below 0, the rho of a conic in (0, 1), a fraction in (0, 1) (in [0, 1) without a vertex to
+    /// measure from, on a ring edge), and no two controls of a set at one place.
     ///
     /// # Errors
     /// [`ParameterError::ControlWithoutValue`], [`ParameterError::LengthNegative`],
@@ -569,10 +570,16 @@ impl FilletFeature {
                 if let Some(rho) = control.rho.filter(|_| conic) {
                     FilletCrossSection::Conic { rho }.section(self.size_kind, s.size)?;
                 }
-                if let ControlPlace::Along { fraction, .. } = control.place {
+                if let ControlPlace::Along { fraction, from, .. } = &control.place {
+                    let fraction = *fraction;
+                    // At 0 a place on an edge with vertices is its vertex; a ring has none, and the start of its range
+                    // is a place inside it. A fraction that is no number is below every bound.
                     let inside = !below(fraction, 0.0)
-                        && compare_exact(fraction, 0.0, "a fraction as the user gave it, against its rule")
-                            == Ordering::Greater
+                        && match compare_exact(fraction, 0.0, "a fraction as the user gave it, against its rule") {
+                            Ordering::Greater => true,
+                            Ordering::Equal => from.is_none(),
+                            Ordering::Less => false,
+                        }
                         && compare_exact(fraction, 1.0, "a fraction as the user gave it, against its rule")
                             == Ordering::Less;
                     if !inside {

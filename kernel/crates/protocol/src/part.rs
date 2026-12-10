@@ -20,6 +20,7 @@ use crate::feature::{
     BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView,
     SeedParameterView,
 };
+use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
@@ -302,6 +303,28 @@ pub enum RequestBody {
         /// The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
         /// masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
         density: f64,
+    },
+    /// Which solids of the part in the state the main view shows share volume, by how much and where, and with
+    /// `contacts` which touch: every pair of them, decided by the boolean's classification of the pair. Changes
+    /// nothing. The reply is [`ReplyBody::Interference`]. A sheet among `bodies` is refused with
+    /// `Interference.NotSolid` and the body.
+    Interference {
+        /// The bodies; empty for every solid of the part (its sheets passed over).
+        bodies: Vec<NameId>,
+        /// Whether pairs that only touch are listed too, and the contacts of pairs that share volume.
+        contacts: bool,
+    },
+    /// The region two solids of the part in the state the main view shows share and where they touch, as meshes and
+    /// polylines for the view of their pair. Changes nothing. The reply is [`ReplyBody::InterferenceRegion`]. A sheet
+    /// is refused with `Interference.NotSolid`, a pair whose classification fails with the code of the undecided pair
+    /// (`Interference.Undecided.…`).
+    InterferenceRegion {
+        /// The first body.
+        a: NameId,
+        /// The second body.
+        b: NameId,
+        /// The quality of the meshes and polylines; the default if none.
+        quality: Option<MeshQualityView>,
     },
     /// Measure one or two faces, edges or vertices of the state the view `view` shows: what each measures (its kind,
     /// length or area, radius, centre, axis, normal or direction, point) and, for two, their minimum distance with its
@@ -813,6 +836,22 @@ pub enum ReplyBody {
     MassProperties {
         /// What the bodies measure.
         properties: MassPropertiesView,
+    },
+    /// The answer to [`RequestBody::Interference`].
+    Interference {
+        /// The solids checked and the pairs found.
+        interference: BodyInterferenceView,
+    },
+    /// The answer to [`crate::assembly::AssemblyRequest::Interference`].
+    AssemblyInterference {
+        /// The solids checked and the pairs found.
+        interference: AssemblyInterferenceView,
+    },
+    /// The answer to [`RequestBody::InterferenceRegion`] and to
+    /// [`crate::assembly::AssemblyRequest::InterferenceRegion`].
+    InterferenceRegion {
+        /// The region and the contacts of the pair.
+        region: InterferenceRegionView,
     },
     /// The answer to [`RequestBody::Measure`].
     Measure {

@@ -28,11 +28,14 @@
 //! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres or end
 //! at faces that cap them, or that are rings: of a constant cross section, or with a course along an open run, whose
 //! faces are one band from end to end of the run and are built again by the control places of the course at the same
-//! shares of the length of the run in the result. With them go the corner faces where they meet and the end faces
-//! that close them: the bands a corner face joins end at the point of their supports, and those of an end face at the
-//! vertex where its chain ended. Every other blend in T is in the way: a course on a closed run, a run whose supports
-//! change, a band whose sides its face does not record, an end of bands with fewer than three supports and no edge
-//! that arrives. A round of a chord width is built again with its width, its ball solved anew on its new edge.
+//! shares of the length of the run in the result, or around a closed run, whose faces are one ring and whose closed
+//! sharp edge carries the place where the run closes as a vertex, from which the control places are taken at the same
+//! shares in the result. With them go the corner faces where they meet and the end faces that close them: the bands a
+//! corner face joins end at the point of their supports, and those of an end face at the vertex where its chain ended.
+//! Every other blend in T is in the way: a run whose supports change, a band whose sides its face does not record, an
+//! end of bands with fewer than three supports and no edge that arrives, a closed run whose edge in the result is no
+//! closed edge with that vertex. A round of a chord width is built again with its width, its ball solved anew on its
+//! new edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,9 +62,10 @@ pub enum LocalOperationError {
 /// Why a blend that a local operation takes out is not built again. Each names the blend faces of the solid given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RebuildError {
-    /// The blend cannot be taken out at this stage (a course on a closed run, a band whose sides its face does not
-    /// record), its sharp edge or the sharp vertex at an end cannot be brought back, or its supports share another
-    /// edge besides it: the operation is refused rather than built against the old blend surface.
+    /// The blend cannot be taken out at this stage (a course on a closed run that has lost the place where it closes, a
+    /// band whose sides its face does not record), its sharp edge or the sharp vertex at an end cannot be brought back,
+    /// or its supports share another edge besides it: the operation is refused rather than built against the old blend
+    /// surface.
     InTheWay(FaceId),
     /// The faces with the names of the two supports of the blend share no edge in the result: the change has parted
     /// them.
@@ -1099,5 +1103,113 @@ pub(crate) mod tests {
                 .expect("an end face, by its name");
             assert_eq!(again.blend(), Some(&BlendKind::End));
         }
+    }
+
+    /// The rim of `body` where its mantle meets the face of the normal `normal`, a ring, and the angle about the z axis
+    /// of the start of its range.
+    fn ring_at(world: &World, body: BodyId, normal: Vec3) -> (EdgeId, f64) {
+        let face = facing(world, body, normal);
+        let rim = world.face(face).edges().next().expect("the rim of the face");
+        let start = rim.curve().eval(rim.t0());
+        (rim.id(), pm_numerics::atan2(start.y, start.x))
+    }
+
+    /// The shares of the ring at which the course of [`around`] has its control places.
+    const AROUND: [f64; 2] = [0.1, 0.35];
+
+    /// The courses of a round around the ring `rim`: from 1 at the share 0.1 of its range to 3 at 0.35 and back over
+    /// the place where its run closes, straight.
+    fn around(rim: EdgeId) -> SectionCourses {
+        let control = |fraction, value| crate::Control {
+            place: crate::ControlPlace::Along {
+                path: vec![rim],
+                from: None,
+                fraction,
+            },
+            value,
+        };
+        SectionCourses {
+            size: vec![control(AROUND[0], 1.0), control(AROUND[1], 3.0)],
+            rho: Vec::new(),
+            transition: crate::Transition::Straight,
+        }
+    }
+
+    /// Where the blend face `face` of a column about the z axis lies: on its rim above the height `middle` or below it,
+    /// and between the two control places of [`around`] or on the rest of the run, by a point inside it at its share
+    /// of the turn from the angle `starts[0]` of the top rim or `starts[1]` of the bottom one.
+    fn place_of(world: &World, face: FaceId, middle: f64, starts: [f64; 2]) -> (bool, bool) {
+        let f = world.face(face);
+        let uv = f.inner_point();
+        let p = pm_geometry::SurfaceEval::eval(f.surface(), uv.x, uv.y);
+        let top = p.z > middle;
+        let start = if top { starts[0] } else { starts[1] };
+        let share = ((pm_numerics::atan2(p.y, p.x) - start) / (2.0 * PI)).rem_euclid(1.0);
+        (top, AROUND[0] < share && share < AROUND[1])
+    }
+
+    #[test]
+    fn a_round_with_a_course_around_a_rim_follows_its_moved_face_at_the_same_shares_of_its_run() {
+        // The column of radius 10 from z = 0 to 20, its top rim and its bottom rim each rounded around from 1 at the
+        // share 0.1 of the range of its ring to 3 at 0.35, straight, and back over the place where its run closes: two
+        // faces each. The top moved out by 5, then the bottom: each band is taken out as one closed sharp edge with a
+        // vertex where its run closed and built again from there at the same shares. The same body as the sharp column
+        // from z = −5 to 25 rounded alike, by its volume and its centroid, which tells the places of a course apart
+        // around the axis; each face keeps the name of the face at its place.
+        let section = || BlendSection::circular(Law::Constant(3.0));
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let (top, top_start) = ring_at(&world, body, Vec3::Z);
+        let mut faces = blended_with(&mut world, body, &[top], section(), &around(top));
+        let (bottom, bottom_start) = ring_at(&world, body, -Vec3::Z);
+        faces.extend(blended_with(&mut world, body, &[bottom], section(), &around(bottom)));
+        assert_eq!(faces.len(), 4, "two faces per rim");
+        let starts = [top_start, bottom_start];
+        let mut names: Vec<((bool, bool), Name)> = Vec::new();
+        for (k, &face) in faces.iter().enumerate() {
+            let name = named(Token::Fillet, 11 + k as u32);
+            world.face_mut(face).set_name(name.clone());
+            names.push((place_of(&world, face, 10.0, starts), name));
+        }
+        let up = facing(&world, body, Vec3::Z);
+        let [once] = moved(&mut world, body, &[up], 5.0).expect("the top round is built again")[..] else {
+            panic!("one solid");
+        };
+        let down = facing(&world, once, -Vec3::Z);
+        let result = moved(&mut world, once, &[down], 5.0).expect("the bottom round is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let mass = world.body(result[0]).mass_properties(1e-9).expect("converges");
+        let again: Vec<FaceId> = world
+            .body(result[0])
+            .faces()
+            .filter(|f| f.blend().is_some())
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(again.len(), 4);
+        for face in again {
+            let at = place_of(&world, face, 10.0, starts);
+            let (_, name) = names
+                .iter()
+                .find(|(place, _)| *place == at)
+                .expect("an old face at that place");
+            assert_eq!(world.face(face).name(), name, "{at:?}");
+        }
+
+        let mut general = World::new();
+        let sharp = column(&mut general, 1, 0.0, 0.0, 10.0, -5.0, 30.0);
+        name_all(&mut general);
+        let (top, _) = ring_at(&general, sharp, Vec3::Z);
+        blended_with(&mut general, sharp, &[top], section(), &around(top));
+        let (bottom, _) = ring_at(&general, sharp, -Vec3::Z);
+        blended_with(&mut general, sharp, &[bottom], section(), &around(bottom));
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges");
+        assert!(
+            (volume - expected.volume).abs() < 1e-6,
+            "{volume} against {}",
+            expected.volume
+        );
+        let moment = (mass.centroid - expected.centroid).length() * volume;
+        assert!(moment < 1e-6, "{:?} against {:?}", mass.centroid, expected.centroid);
     }
 }

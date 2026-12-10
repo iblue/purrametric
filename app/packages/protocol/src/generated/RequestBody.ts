@@ -233,7 +233,27 @@ bodies: Array<NameId>,
  * The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
  * masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
  */
-density: number, } | { "type": "measure", 
+density: number, } | { "type": "interference", 
+/**
+ * The bodies; empty for every solid of the part (its sheets passed over).
+ */
+bodies: Array<NameId>, 
+/**
+ * Whether pairs that only touch are listed too, and the contacts of pairs that share volume.
+ */
+contacts: boolean, } | { "type": "interferenceRegion", 
+/**
+ * The first body.
+ */
+a: NameId, 
+/**
+ * The second body.
+ */
+b: NameId, 
+/**
+ * The quality of the meshes and polylines; the default if none.
+ */
+quality: MeshQualityView | null, } | { "type": "measure", 
 /**
  * The view whose state is measured: `main` or `preview`.
  */

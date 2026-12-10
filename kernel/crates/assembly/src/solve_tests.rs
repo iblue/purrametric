@@ -7,7 +7,7 @@ use pm_features::{FeaturesReference, State};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Vec3};
 
-use crate::tests::{along_x, block, face_reference, insert, round, turned};
+use crate::tests::{along_x, block, elliptic, face_reference, insert, round, turned};
 use crate::*;
 
 /// Mate `n` of `kind`, aligned as `alignment`.
@@ -177,6 +177,44 @@ fn a_free_block_moves_least_to_lie_on_a_fixed_face() {
     assert_eq!(statuses(&solution), vec![MateStatus::Holds]);
     assert_eq!(component_state(&solution, &b), ComponentState::Free(3));
     assert_eq!(component_state(&solution, &a), ComponentState::Fixed);
+}
+
+#[test]
+fn a_point_on_a_free_surface_goes_to_its_nearest_foot_and_not_to_one_from_the_middle_of_the_region() {
+    // The side of a bar of elliptic section, semi-axes 10 along x and 4 along y, is a free surface. The corner of B
+    // starts beside the end of the long axis: its nearest place on the side is about 1 away, the stationary place
+    // across the bar, where a foot started from the middle of the region would stay, more than 20.
+    let mut document = AssemblyDocument::new("Top".into());
+    let bar = insert(&mut document, elliptic(10.0, 4.0, 10.0), "Bar", Pose::IDENTITY);
+    let start = Vec3::new(11.0, 1.0, 5.0);
+    let b = insert(&mut document, block(10.0, 10.0, 10.0), "B", Pose::translation(start));
+    let fixed = ComponentSettings {
+        fixed: Some(true),
+        ..ComponentSettings::default()
+    };
+    document.set_component(&bar, fixed).expect("a component");
+    document.regenerate();
+    let state = state_of(&document, &bar);
+    let world = state.world();
+    let side = world
+        .faces()
+        .iter()
+        .find(|(id, _)| matches!(world.shape(Element::Face(*id)), Shape::Free))
+        .map(|(_, f)| f.name().clone())
+        .expect("the side is free");
+    let kind = MateKind::Coincident {
+        a: vertex(&document, &b, Vec3::ZERO),
+        b: on(&bar, Reference::new(state, side).expect("the face exists")),
+    };
+    let solution = solve(&document, &[mate(1, kind, None)]);
+    assert!(solution.errors.is_empty(), "{:?}", solution.errors);
+    assert_eq!(statuses(&solution), vec![MateStatus::Holds]);
+    let p = pose(&solution, &b).expect("B moves").apply_point(Vec3::ZERO);
+    let (x, y) = (p.x / 10.0, p.y / 4.0);
+    assert!((x * x + y * y - 1.0).abs() < 1e-6, "on the side: {p:?}");
+    // The least motion of B turns it a little as it moves, so its corner does not go straight to the nearest place,
+    // but it stays on the branch beside the start.
+    assert!(p.x > 9.0 && p.dist(start) < 2.0, "the foot beside the start: {p:?}");
 }
 
 #[test]

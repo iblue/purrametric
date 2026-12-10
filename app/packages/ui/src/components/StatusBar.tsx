@@ -1,7 +1,10 @@
 // The status bar: a hint for what the user can do now, the pointer's position in the open sketch, the sketch's
-// status, what the flat of an open Surface Sketch is, and the unit.
+// status, what the flat of an open Surface Sketch is, the state of the one component selected in an assembly (its
+// degrees of freedom), and the unit.
 import { sketchStatus } from '@purrametric/store';
 
+import { soleComponent } from '../assembly/commands';
+import { componentStatus } from '../assembly/labels';
 import { useAppState, useTranslate, useUi } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { flatStatus } from '../modes/sketch/labels';
@@ -18,12 +21,15 @@ export function StatusBar() {
   const status = sketch && modeKind === 'sketch' ? sketchStatus(sketch) : null;
   const locale = useUi((state) => state.locale);
   const surface = modeKind === 'sketch' ? (sketch?.surface ?? null) : null;
+  const component = useAppState(soleComponent);
+  const componentState = component === null ? null : componentStatus(component, locale);
   return (
     <footer className="statusbar">
       <span className="st-hint">{t(hint)}</span>
       <span className="st-coords">{cursor && t('status.coordinates', { x: cursor[0], y: cursor[1] })}</span>
       <span className={`st-sketch${status ? ` status-${status}` : ''}`}>{status && t(`sketch.status.${status}`)}</span>
       {surface && <span className="st-flat">{flatStatus(locale, surface)}</span>}
+      {componentState !== null && <span className="st-component">{componentState}</span>}
       <span className="st-units">{t('unit.mm')}</span>
     </footer>
   );

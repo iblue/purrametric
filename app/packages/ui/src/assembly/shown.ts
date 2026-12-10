@@ -7,7 +7,7 @@ import type { MateReferenceView, NameId, OccurrenceView, Revived } from '@purram
 import { type AssemblyDocument, rootComponent, samePath, shownOccurrences } from '@purrametric/store';
 import type { Emphasis, Placement, Pose, ShownAssembly, Vec3 } from '@purrametric/viewer/api';
 
-import { mateReferences } from './mate-draft';
+import { mateDraft, mateReferences } from './mate-draft';
 
 /**
  * The occurrences the 3D view draws, in the order of its placements: those whose definition has meshes (a part or the
@@ -75,14 +75,19 @@ export function mateComponents(references: readonly Revived<MateReferenceView>[]
 export function emphasizedMembers(assembly: AssemblyDocument, selection: readonly NameId[]): readonly NameId[] {
   const related = assembly.view.mates
     .filter((mate) => selection.includes(mate.name))
-    .flatMap((mate) => mateComponents(mateReferences(mate.spec)));
+    .flatMap((mate) => mateComponents(mateReferences(mateDraft(mate.spec))));
   return [...selection, ...related];
 }
 
-/** What the user points at and has chosen among the components of the assembly, by their names in the root. */
+/**
+ * What the user points at and has chosen among the components of the assembly, by their names in the root, and the
+ * occurrences a page shows alone, by their paths.
+ */
 export interface ComponentEmphasis {
   readonly selected: readonly NameId[];
   readonly hover: NameId | null;
+  /** The occurrences shown as they are, every other faded; none for none faded. */
+  readonly focus: readonly (readonly NameId[])[] | null;
 }
 
 /**
@@ -104,24 +109,33 @@ export function insertedPose(at: Vec3): Pose {
   return { origin: at, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 }
 
-/** The emphasis of an occurrence of the component `component`: hovered before selected. */
-function emphasisOf(component: NameId, emphasis: ComponentEmphasis): Emphasis | null {
+/**
+ * The emphasis of an occurrence: that of the component of the root it belongs to, hovered before selected; else
+ * faded where a focus leaves it out.
+ */
+function emphasisOf(occurrence: Revived<OccurrenceView>, emphasis: ComponentEmphasis): Emphasis | null {
+  const component = rootComponent(occurrence);
   if (emphasis.hover === component) {
     return 'hover';
   }
-  return emphasis.selected.includes(component) ? 'selected' : null;
+  if (emphasis.selected.includes(component)) {
+    return 'selected';
+  }
+  const focused = emphasis.focus?.some((path) => samePath(path, occurrence.path)) ?? true;
+  return focused ? null : 'faded';
 }
 
 /**
  * The assembly as the 3D view draws it. While the assembly is the model, each occurrence carries the emphasis of the
- * component of the root it belongs to and a component being placed is drawn where it will be; while a part of it is
- * edited in context, it is the context around that part, in the part's frame, without emphasis.
+ * component of the root it belongs to, faded where a focus leaves it out, and a component being placed is drawn where
+ * it will be; while a part of it is edited in context, it is the context around that part, in the part's frame,
+ * without emphasis.
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * O(occurrences · path length); the meshes are shared, not copied.
+ * O(occurrences · path length · (1 + occurrences focused)); the meshes are shared, not copied.
  */
 export function shownAssembly(
   assembly: AssemblyDocument,
@@ -133,7 +147,7 @@ export function shownAssembly(
     definition: occurrence.definition,
     pose: occurrence.pose,
     bodies: occurrence.bodies,
-    emphasis: model ? emphasisOf(rootComponent(occurrence), emphasis) : null,
+    emphasis: model ? emphasisOf(occurrence, emphasis) : null,
     look: occurrence.look,
   }));
   if (model && placing !== null && placing.definition !== null && assembly.meshes.has(placing.definition)) {

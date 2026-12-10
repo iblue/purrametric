@@ -1537,6 +1537,9 @@ button {
 .st-flat {
   white-space: nowrap;
 }
+.st-component {
+  white-space: nowrap;
+}
 .st-units {
   font-weight: 600;
 }
@@ -1664,6 +1667,40 @@ button {
 .mass-table th,
 .mass-table td {
   padding-block: 3px;
+}
+/* The pairs of an interference detection: a table per group, a row per pair, the chosen one highlighted. */
+.interference-table {
+  width: 100%;
+  margin-block: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.interference-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-block: 4px;
+}
+.interference-table th {
+  text-align: left;
+  font-weight: 400;
+}
+.interference-table td {
+  text-align: right;
+}
+.interference-table td.interference-problem {
+  text-align: left;
+  color: var(--text-2);
+}
+.interference-table th,
+.interference-table td {
+  padding: 3px 4px;
+}
+.interference-table tbody tr {
+  cursor: pointer;
+}
+.interference-table tbody tr:hover,
+.interference-table tbody tr[aria-selected='true'] {
+  background: var(--accent-soft);
 }
 /* The tools of the Evaluate tab in the left column: a title with the switch of what the tool shows, then rows and
    sections as on the pages of the feature settings. */

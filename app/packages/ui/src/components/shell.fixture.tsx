@@ -3,6 +3,7 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   type BasePlaneView,
+  type BodyInterferenceView,
   BUFFER_ALIGNMENT,
   type CombView,
   type EdgeContinuityView,
@@ -88,12 +89,12 @@ export const NAMES: readonly NameNode[] = [
   { id: 17, body: { type: 'numbered', owner: null, kind: 'Plane', number: 1 } },
 ];
 
-/** A face of the body of the test part, without points: the components never look at them. */
-function face(name: number, planar: boolean): FaceMesh {
+/** A face of a body of the test part (the body 14 if not given), without points: the components never look at them. */
+function face(name: number, planar: boolean, body: NameId = 14): FaceMesh {
   const empty = { $buffer: 'f32', offset: 0, len: 0 } as const;
   return {
     face: name,
-    body: 14,
+    body,
     feature: 12,
     planar,
     positions: empty,
@@ -207,6 +208,70 @@ const SKETCH: SketchView = {
 
 /** Where the names of objects created in the test sketch start. */
 export const CREATED_NAMES = 1000;
+
+/** The second solid of the part of three solids (see `threeSolidsAnswer`): it shares volume with the body 14. */
+export const SECOND_SOLID = { feature: 30, body: 31, face: 32 } as const;
+
+/** The third solid of the part of three solids: apart from the other two. */
+export const THIRD_SOLID = { feature: 33, body: 34, face: 35 } as const;
+
+/** The names of a further solid of the part of three solids: the body of an extrusion numbered `number`, one face. */
+function solidNames(solid: typeof SECOND_SOLID | typeof THIRD_SOLID, number: number): NameNode[] {
+  return [
+    { id: solid.feature, body: { type: 'numbered', owner: null, kind: 'Extrude', number } },
+    { id: solid.body, body: { type: 'created', creator: solid.feature, role: 'Body', sources: [] } },
+    { id: solid.face, body: { type: 'created', creator: solid.feature, role: 'Side', sources: [] } },
+  ];
+}
+
+/**
+ * Answers as `answer`, for the test part with two further solids: the second shares volume with the body 14, the third
+ * lies apart.
+ */
+export function threeSolidsAnswer(request: Request): ScriptedAnswer {
+  const given = answer(request);
+  if (request.body.type !== 'newPart' || given.kind !== 'ok' || given.body.type !== 'part') {
+    return given;
+  }
+  const solids = [SECOND_SOLID, THIRD_SOLID];
+  const main: ModelView = {
+    ...MAIN_VIEW,
+    bodies: [...MAIN_VIEW.bodies, ...solids.map((solid) => ({ name: solid.body, solid: true, faces: [solid.face] }))],
+    faces: [...MAIN_VIEW.faces, ...solids.map((solid) => face(solid.face, true, solid.body))],
+  };
+  const names = [...NAMES, ...solidNames(SECOND_SOLID, 2), ...solidNames(THIRD_SOLID, 3)];
+  return { ...given, names, body: { ...given.body, views: [main] } };
+}
+
+/**
+ * The interference of the part of three solids: the body 14 and the second solid share a block of 2 × 3 × 4 mm and, if
+ * contacts are asked for, touch in an area of 6 mm² beside it.
+ */
+function interferenceOf(contacts: boolean): BodyInterferenceView {
+  const [a, b] = [14, SECOND_SOLID.body];
+  return {
+    solids: [a, b, THIRD_SOLID.body],
+    pairs: [
+      { a, b, meeting: { type: 'interference', volume: 24, centroid: [1, 1.5, 2], min: [0, 0, 0], max: [2, 3, 4] } },
+      ...(contacts ? [{ a, b, meeting: { type: 'contact', contact: { type: 'area', area: 6 } } } as const] : []),
+    ],
+  };
+}
+
+/**
+ * The region of a pair of solids: one triangle of what they share, and a curve where they touch; the answer for the
+ * pair of the part of three solids, and of the pair of an assembly.
+ */
+export function interferenceRegionAnswer(): ScriptedAnswer {
+  const pack = new BufferPack();
+  const shared = {
+    positions: pack.f32([0, 0, 0, 2, 0, 0, 0, 3, 0]),
+    normals: pack.f32([0, 0, -1, 0, 0, -1, 0, 0, -1]),
+    triangles: pack.u32([0, 2, 1]),
+  };
+  const region = { shared: [shared], areas: [], curves: [pack.f32([0, 0, 4, 2, 0, 4])], points: pack.f32([]) };
+  return { kind: 'ok', body: { type: 'interferenceRegion', region }, buffers: pack.bytes() };
+}
 
 /**
  * Where the kernel says the lengths of a previewed feature lie: the one length of an extrusion along the world's x axis
@@ -543,6 +608,10 @@ export function answer(request: Request): ScriptedAnswer {
       return combAnswer(body.objects);
     case 'curvatureMap':
       return curvatureMapAnswer();
+    case 'interference':
+      return { kind: 'ok', body: { type: 'interference', interference: interferenceOf(body.contacts) } };
+    case 'interferenceRegion':
+      return interferenceRegionAnswer();
     case 'curvatureAt':
       return {
         kind: 'ok',

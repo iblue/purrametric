@@ -39,7 +39,7 @@ import {
   placementMenu,
   selectedMembers,
 } from './commands';
-import { definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
+import { componentStatus, definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
 import {
   MATE_A_FIELD,
   MATE_B_FIELD,
@@ -120,10 +120,10 @@ describe('the assembly the 3D view draws', () => {
   });
 
   it('emphasizes the components of the root, hovered before selected, and nothing in the context of an edit', () => {
-    const shown = shownAssembly(assemblyDocument(), { selected: [11, 14], hover: 11 }, null);
+    const shown = shownAssembly(assemblyDocument(), { selected: [11, 14], hover: 11, focus: null }, null);
     expect(shown.role).toBe('model');
     expect(shown.placements.map((placement) => placement.emphasis)).toEqual(['hover', null, 'selected', null, null]);
-    const context = shownAssembly(assemblyDocument(editedView([12])), { selected: [11], hover: 11 }, null);
+    const context = shownAssembly(assemblyDocument(editedView([12])), { selected: [11], hover: 11, focus: null }, null);
     expect(context.role).toBe('context');
     expect(context.placements.every((placement) => placement.emphasis === null)).toBe(true);
   });
@@ -131,7 +131,7 @@ describe('the assembly the 3D view draws', () => {
   it('draws a component being placed where the kernel will place it, if the document holds its definition', () => {
     const placed = shownAssembly(
       assemblyDocument(),
-      { selected: [], hover: null },
+      { selected: [], hover: null, focus: null },
       { definition: BOLT, at: [1, 2, 3] },
     );
     expect(placed.placements.at(-1)).toMatchObject({
@@ -141,7 +141,7 @@ describe('the assembly the 3D view draws', () => {
     });
     const unknown = shownAssembly(
       assemblyDocument(),
-      { selected: [], hover: null },
+      { selected: [], hover: null, focus: null },
       { definition: null, at: [1, 2, 3] },
     );
     expect(unknown.placements).toHaveLength(5);
@@ -192,6 +192,19 @@ describe('the texts of an assembly', () => {
     expect(stateMarker({ ...unsolved, fixed: true }, 'en')?.text).toBe('tree.state.fixed');
     expect(stateMarker(instance, 'en')).toBeNull();
     expect(stateMarker(image, 'en')).toBeNull();
+  });
+
+  it('says in words the state of a component: the tip of its marker, or fully defined; none for one that follows a seed', () => {
+    const [free, fixed, , , , instance, image] = VIEW.occurrences;
+    if (!free || !fixed || !instance || !image) {
+      throw new Error('the fixture has these occurrences');
+    }
+    for (const occurrence of [free, fixed, { ...free, state: { type: 'conflict' } as const }]) {
+      expect(componentStatus(occurrence, 'en')).toBe(stateMarker(occurrence, 'en')?.tip);
+    }
+    expect(componentStatus({ ...free, state: { type: 'free', freedom: 0 } }, 'en')).toBe(t('component.fullyDefined'));
+    expect(componentStatus(instance, 'en')).toBeNull();
+    expect(componentStatus(image, 'en')).toBeNull();
   });
 
   it('lists the occurrences one level below a path', () => {
@@ -451,7 +464,8 @@ describe('the page of a mate', () => {
     expect(page.offered).toBeNull();
     expect(offeredMateKinds(page)).toEqual(PAGE_MATE_KINDS);
     // Coincident is supported: it stays, and the page offers the pair's kinds in its own order, with the kinds a further
-    // role decides (the plane of a symmetric mate, the groove of a width), which the kernel cannot answer for a pair.
+    // role decides (the plane of a symmetric mate, the groove of a width, the second end of a slot, the planes of a
+    // hinge), which the kernel cannot answer for a pair.
     const answered = withMateKinds(page, a, b, MATE_KINDS);
     expect(answered).toEqual({ ...page, offered: { a, b, kinds: MATE_KINDS.kinds } });
     expect(answered.kind === 'mate' && offeredMateKinds(answered)).toEqual([
@@ -461,6 +475,8 @@ describe('the page of a mate', () => {
       'distance',
       'symmetric',
       'width',
+      'slot',
+      'hinge',
     ]);
     // Such a kind stays whatever the pair supports.
     const symmetric = matePage(null, { ...withMateKind(newMate(), 'symmetric'), a, b });

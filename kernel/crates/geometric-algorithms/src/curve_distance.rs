@@ -530,11 +530,33 @@ impl PreparedCurve {
     /// ([`PreparedCurve::project_general`]), without leaving out the far ones, and every foot Newton reaches is kept.
     ///
     /// For the cross sections of a sweep, whose plane holds a point at a foot of the point on the spine, which need
-    /// not be the nearest one where the spine comes back near itself.
+    /// not be the nearest one where the spine comes back near itself; and for the places a follower of a mate may
+    /// touch a curve, all of which are its start where they are as near.
+    ///
+    /// # Returns
+    /// (t, distance) per foot, the projection first; a foot Newton reaches from several starts is listed once per
+    /// start.
     ///
     /// # Cost
     /// The visit of every span ([`visit_span`]); one allocation.
-    pub(crate) fn feet(&self, point: Vec3) -> Vec<(f64, f64)> {
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, TAU};
+    ///
+    /// use pm_geometric_algorithms::PreparedCurve;
+    /// use pm_geometry::{Curve, Ellipse, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Seen from its centre, an ellipse of half axes 3 and 1 is nearest at both ends of its minor axis.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let ellipse = PreparedCurve::new(&Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)), 0.0, TAU);
+    /// let feet = ellipse.feet(Vec3::new(0.0, 0.0, 0.5));
+    /// for end in [FRAC_PI_2, 3.0 * FRAC_PI_2] {
+    ///     assert!(feet.iter().any(|&(t, d)| (t - end).abs() < 1e-9 && (d - 1.25_f64.sqrt()).abs() < 1e-9));
+    /// }
+    /// ```
+    pub fn feet(&self, point: Vec3) -> Vec<(f64, f64)> {
         let mut out = vec![self.project(point)];
         match &self.curve {
             Curve::Line(_) | Curve::Circle(_) => {}
@@ -1904,6 +1926,27 @@ mod tests {
                 assert!(d <= p.dist(e.eval(other)) + 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn every_foot_of_a_point_is_a_local_minimum_and_the_projection_comes_first() {
+        let e = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let prepared = PreparedCurve::new(&e, 0.0, TAU);
+        for p in points() {
+            let feet = prepared.feet(p);
+            assert_eq!(feet[0], prepared.project(p), "the projection first");
+            for &(t, d) in &feet {
+                assert!((p.dist(e.eval(t)) - d).abs() < 1e-12, "the distance of the foot");
+                // A local minimum: no nearer place a little either way.
+                for side in [-1e-4, 1e-4] {
+                    assert!(d <= p.dist(e.eval(t + side)) + 1e-12, "{p:?} at {t}: a minimum");
+                }
+            }
+        }
+        // On a circle the projection alone: its only local minimum.
+        let circle = Curve::Circle(pm_geometry::Circle::new(frame(), 2.0));
+        let p = frame().origin() + frame().x() * 5.0;
+        assert_eq!(PreparedCurve::new(&circle, 0.0, TAU).feet(p).len(), 1);
     }
 
     #[test]

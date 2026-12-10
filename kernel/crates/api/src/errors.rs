@@ -32,7 +32,7 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -41,6 +41,7 @@ use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
 use crate::features::wire_parameter;
+use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
 
 /// The code and the data of an error while it is described.
@@ -1444,6 +1445,9 @@ pub enum Refusal {
     /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
     /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
     Variables(VariableRefusal),
+    /// A request of interference detection cannot be answered: a sheet asked for (`Interference.NotSolid` with the
+    /// body), or a pair whose region was asked for could not be classified (`Interference.Undecided.…`).
+    Interference(InterferenceRefusal),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1538,6 +1542,45 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Assembly(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Interference(refusal) => RequestError::Refused {
+            error: error_view(refusal, names),
+        },
+    }
+}
+
+/// `Interference.Undecided.Operation.Boolean.<the code of the boolean's failure>` with the objects and the place it
+/// names (the code of that failure in a feature, wrapped), or `Interference.Undecided.Measure` where a measure of the
+/// region did not converge.
+impl Coded for Undecided {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Interference").segment("Undecided");
+        match self {
+            Undecided::Classification {
+                error,
+                objects,
+                position,
+            } => {
+                data.segment("Operation").segment("Boolean");
+                error.describe(data);
+                data.objects(objects);
+                data.position = *position;
+            }
+            Undecided::Measure(_) => {
+                data.segment("Measure");
+            }
+        }
+    }
+}
+
+/// `Interference.NotSolid` with the body, or the code of the undecided pair.
+impl Coded for InterferenceRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            InterferenceRefusal::NotSolid(body) => {
+                data.segment("Interference").segment("NotSolid").objects([body]);
+            }
+            InterferenceRefusal::Undecided(undecided) => undecided.describe(data),
+        }
     }
 }
 
@@ -1717,6 +1760,9 @@ impl Coded for AssemblyError {
             AssemblyError::InContextItself => {
                 data.segment("InContext").segment("Itself");
             }
+            AssemblyError::InterferenceUndecided(undecided) => {
+                undecided.describe(data);
+            }
             AssemblyError::ExplodeMotion => {
                 data.segment("Explode").segment("Motion");
             }
@@ -1783,6 +1829,9 @@ impl Coded for MateError {
             MateError::FootAmbiguous { mate } => {
                 data.segment("Mate").segment("FootAmbiguous").objects([mate]);
             }
+            MateError::NotASlot { mate } => {
+                data.segment("Mate").segment("NotASlot").objects([mate]);
+            }
             MateError::Parameter { mate, error } => {
                 data.segment("Parameter");
                 match *error {
@@ -1800,6 +1849,12 @@ impl Coded for MateError {
                     }
                     MateParameterError::CouplerRatioZero { value } => {
                         data.segment("CouplerRatioZero").objects([mate]).number(value);
+                    }
+                    MateParameterError::RatioNotPositive { value } => {
+                        data.segment("RatioNotPositive").objects([mate]).number(value);
+                    }
+                    MateParameterError::PitchNotPositive { value } => {
+                        data.segment("PitchNotPositive").objects([mate]).number(value);
                     }
                     MateParameterError::Malformed => {
                         data.segment("MateMalformed").objects([mate]);
@@ -2221,6 +2276,7 @@ mod tests {
             (MateError::NotAChain { mate: mate() }, "Mate.NotAChain"),
             (MateError::FootLost { mate: mate() }, "Mate.FootLost"),
             (MateError::FootAmbiguous { mate: mate() }, "Mate.FootAmbiguous"),
+            (MateError::NotASlot { mate: mate() }, "Mate.NotASlot"),
         ] {
             let view = error_view(&error, &mut names);
             assert_eq!(
@@ -2237,6 +2293,16 @@ mod tests {
             (
                 MateParameterError::CouplerRatioZero { value: 0.0 },
                 "Parameter.CouplerRatioZero",
+                0.0,
+            ),
+            (
+                MateParameterError::RatioNotPositive { value: -2.0 },
+                "Parameter.RatioNotPositive",
+                -2.0,
+            ),
+            (
+                MateParameterError::PitchNotPositive { value: 0.0 },
+                "Parameter.PitchNotPositive",
                 0.0,
             ),
         ] {

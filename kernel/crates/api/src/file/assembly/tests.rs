@@ -1,11 +1,12 @@
 //! The tests of the assembly file: what is written is read back as it was, and a file that breaks the format or the
 //! invariant of a document is refused with its code.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_assembly::{
-    AssemblyDocument, AssemblyError, BaseGeometry, ComponentSettings, Content, ExplodeMotion, Incoming, MateKind,
-    MateReference, MateSettings, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, PathAlong, Pose,
+    Along, AssemblyDocument, AssemblyError, BaseGeometry, ComponentSettings, Content, ExplodeMotion, Incoming,
+    MateKind, MateReference, MateSettings, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose,
 };
 use pm_errors::BugId;
 use pm_features::{
@@ -14,7 +15,7 @@ use pm_features::{
 };
 use pm_font::NoFonts;
 use pm_naming::{EntityKind, Reference, Token};
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{Transform, Vec3, atan2, cos, sin};
 use serde_json::Value;
 
 use super::{AssemblyFileError, canonical, read_assembly, write_assembly};
@@ -360,8 +361,9 @@ fn mate(document: &mut AssemblyDocument, kind: MateKind, limits: Option<(f64, f6
 
 /// Two plane parts, the first fixed, with a mate of every form a file holds: on an object of an occurrence, on a base
 /// object of an occurrence and of the assembly, on an occurrence as a whole; a distance with limits, an angle, a lock;
-/// a mate of each advanced kind with its further references; the mates that would contradict the first are
-/// suppressed. A third, suppressed plane part holds the pieces of a path, which a plane part has none of.
+/// a mate of each advanced and each mechanical kind with its further references and parameters; the mates that would
+/// contradict the first are suppressed. A third, suppressed plane part holds the pieces of a path, the faces of a cam
+/// and the ends of a slot, which a plane part has none of.
 fn mated() -> AssemblyDocument {
     let mut document = AssemblyDocument::new("Mated".into());
     let base = insert(&mut document, plane_part(1.0), "Base", Pose::IDENTITY);
@@ -462,7 +464,7 @@ fn mated() -> AssemblyDocument {
                 a: moving_base(BaseGeometry::Origin),
                 b: plane_of(&away),
                 further: vec![plane_of(&away)],
-                along: PathAlong::Share(0.4),
+                along: Along::Share(0.4),
             },
             None,
         ),
@@ -473,6 +475,72 @@ fn mated() -> AssemblyDocument {
                 a_reference: None,
                 b_reference: Some(whole(&base)),
                 ratio: -1.5,
+            },
+            None,
+        ),
+        (
+            MateKind::Hinge {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: assembly(BaseGeometry::Axis(BaseAxis::Z)),
+                a2: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+                b2: assembly(BaseGeometry::Plane(BasePlane::Top)),
+                stops: Some([
+                    moving_base(BaseGeometry::Plane(BasePlane::Front)),
+                    assembly(BaseGeometry::Plane(BasePlane::Front)),
+                ]),
+                planes: None,
+            },
+            Some((0.1, 1.0)),
+        ),
+        (
+            MateKind::Slot {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: plane_of(&away),
+                b2: plane_of(&away),
+                along: Along::Distance(2.0),
+            },
+            None,
+        ),
+        (
+            MateKind::Cam {
+                a: moving_base(BaseGeometry::Origin),
+                b: plane_of(&away),
+                further: vec![plane_of(&away)],
+            },
+            None,
+        ),
+        (
+            MateKind::Gear {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: assembly(BaseGeometry::Axis(BaseAxis::Y)),
+                ratio: 2.5,
+                reverse: true,
+            },
+            None,
+        ),
+        (
+            MateKind::RackPinion {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: assembly(BaseGeometry::Axis(BaseAxis::X)),
+                per_revolution: 31.4,
+                reverse: false,
+            },
+            None,
+        ),
+        (
+            MateKind::Screw {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: assembly(BaseGeometry::Axis(BaseAxis::Z)),
+                pitch: 1.25,
+                reverse: true,
+            },
+            None,
+        ),
+        (
+            MateKind::UniversalJoint {
+                a: moving_base(BaseGeometry::Axis(BaseAxis::Z)),
+                b: assembly(BaseGeometry::Axis(BaseAxis::X)),
+                pins: [Vec3::X, Vec3::Y],
             },
             None,
         ),
@@ -496,7 +564,7 @@ fn the_mates_of_an_assembly_file_are_read_as_they_were_written() {
         "write, read, write gives the same bytes"
     );
     let (before, after) = (document.root_assembly().mates(), again.root_assembly().mates());
-    assert_eq!(before.len(), 11);
+    assert_eq!(before.len(), 18);
     assert_eq!(before.len(), after.len());
     for (a, b) in before.iter().zip(after) {
         assert_eq!(
@@ -544,7 +612,7 @@ type FileCase = (&'static str, fn(&mut Value));
 #[test]
 fn a_mate_whose_parameters_or_sides_break_the_format_is_refused() {
     let document = mated();
-    let cases: [FileCase; 5] = [
+    let cases: [FileCase; 9] = [
         ("a coincident mate with a distance", |file| {
             first_mate(file)["distance"] = serde_json::json!(1.0);
         }),
@@ -555,6 +623,21 @@ fn a_mate_whose_parameters_or_sides_break_the_format_is_refused() {
         ("a width without the second face of its groove", |file| {
             let width = kind_of(file, "width");
             width.as_object_mut().expect("a mate").remove("b2");
+        }),
+        ("a hinge with the stop of one side only", |file| {
+            let hinge = kind_of(file, "hinge");
+            hinge.as_object_mut().expect("a mate").remove("b3");
+        }),
+        ("a gear without its ratio", |file| {
+            let gear = kind_of(file, "gear");
+            gear.as_object_mut().expect("a mate").remove("ratio");
+        }),
+        ("a universal joint without its pins", |file| {
+            let joint = kind_of(file, "universalJoint");
+            joint.as_object_mut().expect("a mate").remove("pins");
+        }),
+        ("a screw with the distance per revolution of a rack", |file| {
+            kind_of(file, "screw")["perRevolution"] = serde_json::json!(3.0);
         }),
         ("a side of neither path nor base", |file| {
             first_mate(file)["a"] = serde_json::json!({});
@@ -577,5 +660,82 @@ fn a_mate_whose_parameters_or_sides_break_the_format_is_refused() {
     assert!(
         matches!(negative, Err(Refusal::BadRequest(_))),
         "a mate that breaks its invariant breaks the assembly's: {negative:?}"
+    );
+}
+
+#[test]
+fn an_assembly_saved_after_a_drag_through_several_turns_opens_to_its_stored_poses() {
+    // Two wheels turning about their z axes, B on a fixed pin, coupled by a gear: B dragged through two turns and a
+    // tenth, A turns back by twice that; the file opened again solves to the poses and is written as it was read.
+    let mut document = AssemblyDocument::new("Gears".into());
+    let a = insert(&mut document, plane_part(0.0), "A", Pose::IDENTITY);
+    let pin = insert(&mut document, plane_part(1.0), "Pin", Pose::translation(Vec3::X * 30.0));
+    let b = insert(&mut document, plane_part(2.0), "B", Pose::translation(Vec3::X * 30.0));
+    let fixed = ComponentSettings {
+        fixed: Some(true),
+        ..ComponentSettings::default()
+    };
+    document.set_component(&pin, fixed).expect("set");
+    document.regenerate();
+    let base = |component: &pm_naming::Name, base: BaseGeometry| MateReference::Base {
+        path: OccurrencePath::top(component.clone()),
+        base,
+    };
+    let (axis, top) = (BaseGeometry::Axis(BaseAxis::Z), BaseGeometry::Plane(BasePlane::Top));
+    let carriers = [
+        (&a, MateReference::Assembly(axis), MateReference::Assembly(top)),
+        (&b, base(&pin, axis), base(&pin, top)),
+    ];
+    for (wheel, on_axis, on_plane) in carriers {
+        let concentric = MateKind::Concentric {
+            a: base(wheel, axis),
+            b: on_axis,
+        };
+        mate(&mut document, concentric, None);
+        let coincident = MateKind::Coincident {
+            a: base(wheel, top),
+            b: on_plane,
+        };
+        mate(&mut document, coincident, None);
+    }
+    let gear = MateKind::Gear {
+        a: base(&a, axis),
+        b: base(&b, axis),
+        ratio: 2.0,
+        reverse: false,
+    };
+    mate(&mut document, gear, None);
+    document.regenerate();
+    let (frames, turns) = (151, 2.1);
+    for k in 1..=frames {
+        let angle = turns * TAU * f64::from(k) / f64::from(frames);
+        let target = Vec3::new(30.0 + 20.0 * cos(angle), 20.0 * sin(angle), 0.0);
+        document.drag(&b, Vec3::X * 20.0, target).expect("dragged");
+    }
+    // The turn of a wheel about z, from its definition's x axis.
+    let turn = |document: &AssemblyDocument, wheel: &pm_naming::Name| {
+        let x = document
+            .component(wheel)
+            .expect("a component")
+            .pose
+            .apply_direction(Vec3::X);
+        atan2(x.y, x.x)
+    };
+    let tenth = 0.1 * TAU;
+    assert!((turn(&document, &b) - tenth).abs() < 1e-2, "{}", turn(&document, &b));
+    assert!((turn(&document, &a) + 2.0 * turn(&document, &b)).abs() < 1e-9);
+    let errors = |document: &AssemblyDocument| {
+        let solution = document.mate_solution(document.root()).expect("solved");
+        solution.errors.len()
+    };
+    assert_eq!(errors(&document), 0);
+    let written = write_assembly(&document);
+    let mut opened = read(&written).expect("the file reads");
+    opened.regenerate();
+    assert_eq!(errors(&opened), 0);
+    assert_eq!(
+        write_assembly(&opened),
+        written,
+        "the file opened solves to its stored poses"
     );
 }

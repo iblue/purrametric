@@ -34,6 +34,7 @@ mod drafted;
 mod extend;
 mod import;
 mod imprint;
+mod interference;
 mod knit;
 mod local;
 mod loft;
@@ -59,12 +60,17 @@ pub use blend::{
     BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
     ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
 };
+pub use boolean::shared::{ContactCurve, Contacts, SharedRegion};
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
+pub use interference::{
+    Contact, InterferenceCache, InterferenceItem, InterferencePair, InterferenceSolid, Meeting, PairRegion,
+    SharedVolume, Undecided, interference, pair_region,
+};
 pub use knit::{KnitError, Knitted};
 pub use local::{LocalOperationError, RebuildError};
 pub use loft::{
@@ -1460,6 +1466,80 @@ pub trait OperationsWorld {
     /// at its faces, the grouping in O(n log n), and imprinting, classifying and assembling in O(objects touched)
     /// plus O(faces of the world) for regrouping the shells.
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
+
+    /// The region the solids `a` and `b` share and the places where they only touch, as the boolean classifies the
+    /// pair: its phases 1 to 6 ([`OperationsWorld::boolean`]: candidates, events, cut curves, groups, both solids
+    /// imprinted into this world, every region of their faces inside, outside or on the other), stopped before it
+    /// assembles a body. The region inside both is bounded by the pieces an intersection keeps: those of each inside
+    /// the other, and once those of `a` lying on `b` with the same sense. Where the boundaries meet outside it, the
+    /// solids touch: in an area where pieces lie on each other with opposite sense, along a curve where a cut edge or
+    /// a tangential piece bounds no piece of the region, in a point where a group of points or a touch of two
+    /// surfaces lies on none (see the module `shared` of the boolean). Interference detection decides by it: the
+    /// solids share volume exactly where the region has faces, the same decision as [`BooleanResult::overlaps`],
+    /// without a threshold of volume, and a pair whose intersection would not be manifold (two regions touching in
+    /// an edge) is decided as well.
+    ///
+    /// The world keeps both solids imprinted: their faces split along the cut edges, which a caller works on a copy
+    /// of the world for (a clone of the world costs O(1)).
+    ///
+    /// # Parameters
+    /// - `a`: the first solid; its pieces on `b` with the same sense bound the region, and those with the opposite
+    ///   sense are the areas of contact.
+    /// - `b`: the second solid.
+    ///
+    /// # Returns
+    /// The faces of the region and the contacts, faces after the imprinting of this world.
+    ///
+    /// # Preconditions
+    /// `a` and `b` are different solids of this world.
+    ///
+    /// # Errors
+    /// [`BooleanError::OpenOperand`] for a solid with an open shell; the errors of the phases 1 to 6 of the boolean:
+    /// [`BooleanError::ToleranceExceeded`], [`BooleanError::BelowMinimumSize`], [`BooleanError::IntersectionFailed`],
+    /// [`BooleanError::SeamedRing`], [`BooleanError::Unresolved`], [`BooleanError::NotManifold`] (a ring the
+    /// imprinting cannot insert).
+    ///
+    /// # Cost
+    /// The phases 1 to 6 of one step of the boolean (see [`OperationsWorld::boolean`]); then a box tree of the faces of
+    /// the region and, per cut edge, tangential piece and point where the solids meet, a lookup and a projection onto
+    /// the faces of the region near it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_operations::prelude::*;
+    /// # use pm_geometry::{Curve, Frame, Line, Plane};
+    /// # use pm_naming::{Name, Token};
+    /// # use pm_numerics::Vec3;
+    /// # use pm_operations::{ProfileLoop, ProfileSegment, SweepCell};
+    /// # use pm_topology::{BodyId, Direction, World};
+    /// # fn block(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
+    /// #     let c = [min, Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(min.x, max.y, min.z)];
+    /// #     let name = |token, k: u32| Name::numbered(None, token, n * 100 + k);
+    /// #     let segments = (0..4).map(|i| {
+    /// #         let (p, q) = (c[i], c[(i + 1) % 4]);
+    /// #         let curve = Curve::Line(Line::new(p, (q - p).normalized().expect("not zero")));
+    /// #         let (direction, name) = (Direction::Along, name(Token::Line, i as u32));
+    /// #         ProfileSegment { curve, t0: 0.0, t1: p.dist(q), direction, name }
+    /// #     }).collect();
+    /// #     let loops = [ProfileLoop { segments, corners: c.to_vec() }];
+    /// #     let plane = Plane::new(Frame::new(min, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// #     let (region, body) = (name(Token::Region, 10), name(Token::Body, 11));
+    /// #     let sheet = world.planar_sheet(plane, &loops, region, body).expect("a profile");
+    /// #     let mut k = 20;
+    /// #     let made = |_: &World, _: SweepCell| { k += 1; Some(name(Token::Side, k)) };
+    /// #     let solid = world.extrude(sheet, Vec3::Z * (max.z - min.z), name(Token::Body, 12), made).expect("a solid");
+    /// #     world.remove_body(sheet);
+    /// #     solid
+    /// # }
+    /// // Two blocks that overlap in a box of 2 × 3 × 4: six faces bound the region, three of each block.
+    /// let mut world = World::new();
+    /// let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    /// let b = block(&mut world, 2, Vec3::new(8.0, 7.0, 6.0), Vec3::new(20.0, 20.0, 20.0));
+    /// let region = world.shared_region(a, b).expect("decided");
+    /// assert_eq!(region.faces.len(), 6);
+    /// assert!(region.contacts.faces.is_empty());
+    /// ```
+    fn shared_region(&mut self, a: BodyId, b: BodyId) -> Result<SharedRegion, BooleanError>;
 
     /// Removes the faces `faces` from their bodies, with the edges and vertices no other face uses. A body without one
     /// of its faces bounds no material: what remains of it is a sheet, and where its remaining faces fall into pieces
@@ -2870,6 +2950,10 @@ impl OperationsWorld for World {
 
     fn imprint_face(&mut self, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId> {
         imprint::imprint_face(self, face, edges)
+    }
+
+    fn shared_region(&mut self, a: BodyId, b: BodyId) -> Result<SharedRegion, BooleanError> {
+        boolean::shared::shared_region(self, a, b)
     }
 
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError> {

@@ -20,6 +20,7 @@ import { CombPanel } from './evaluate/CombPanel';
 import { ContinuityPanel } from './evaluate/ContinuityPanel';
 import { CurvaturePanel } from './evaluate/CurvaturePanel';
 import { DraftPanel } from './evaluate/DraftPanel';
+import { InterferencePanel } from './evaluate/InterferencePanel';
 import { MeasurePanel } from './evaluate/MeasurePanel';
 import { SectionPanel } from './evaluate/SectionPanel';
 import { ZebraPanel } from './evaluate/ZebraPanel';
@@ -31,6 +32,7 @@ type LeftTab = 'tree' | 'pm';
 const EVALUATE_PANELS: Readonly<Record<EvaluateTool, ComponentType>> = {
   measure: MeasurePanel,
   massProperties: MassPropertiesPanel,
+  interference: InterferencePanel,
   section: SectionPanel,
   zebra: ZebraPanel,
   draftAnalysis: DraftPanel,

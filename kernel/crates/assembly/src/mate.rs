@@ -7,7 +7,7 @@ use pm_naming::{Name, NameBody, Token};
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_numerics::compare_exact;
+use pm_numerics::{Comparison, NORMAL_ROUNDING, Vec3, compare_exact, compare_with_tolerance};
 
 use crate::occurrence::{OccurrencePath, OccurrenceReference};
 use crate::pose::Pose;
@@ -213,7 +213,7 @@ pub enum MateKind {
         /// The further pieces of the path, in the occurrence of `b`.
         further: Vec<MateReference>,
         /// Where along the path the point is.
-        along: PathAlong,
+        along: Along,
     },
     /// The travels of A and B along their directions, each relative to its reference occurrence, relate by the
     /// ratio: Δs_B = ratio · Δs_A from the poses a solve starts from.
@@ -229,23 +229,107 @@ pub enum MateKind {
         /// The ratio, not 0.
         ratio: f64,
     },
+    /// A turns about B's axis, the axes concentric, and the planes A2 and B2 coincide; with limits, the angle between
+    /// the stops A3 and B3 stays within them.
+    Hinge {
+        /// The axis of the first occurrence.
+        a: MateReference,
+        /// The axis of the second.
+        b: MateReference,
+        /// The plane of the first occurrence across the axis, in the occurrence of `a`.
+        a2: MateReference,
+        /// The plane of the second, in the occurrence of `b`.
+        b2: MateReference,
+        /// The planar faces or planes across the axis whose angle the limits hold, A3 in the occurrence of `a` and B3
+        /// in that of `b`; none without limits.
+        stops: Option<[MateReference; 2]>,
+        /// The alignment of the planes; the mate's alignment is the axes'. Completed when the mate is created.
+        planes: Option<Alignment>,
+    },
+    /// The pin A (an axis, a line or a point) stays in the slot between the axes of the end faces B and B2 of the
+    /// slot, cylinders of equal radius with parallel axes in one occurrence.
+    Slot {
+        /// The pin.
+        a: MateReference,
+        /// The first end face of the slot.
+        b: MateReference,
+        /// The second end face, in the occurrence of `b`.
+        b2: MateReference,
+        /// Where along the slot the pin is, from B's axis.
+        along: Along,
+    },
+    /// The follower A (a point, a sphere or a cylinder) touches the cam B: a chain of faces of one occurrence.
+    Cam {
+        /// The follower.
+        a: MateReference,
+        /// The first face of the cam.
+        b: MateReference,
+        /// The further faces of the cam, in the occurrence of `b`.
+        further: Vec<MateReference>,
+    },
+    /// A turns `ratio` times as far as B about its axis, in the opposite sense about aligned axes, in the same with
+    /// `reverse`: Δτ_A = ∓ratio · Δτ_B from the poses a solve starts from.
+    Gear {
+        /// The axis of the first wheel.
+        a: MateReference,
+        /// The axis of the second.
+        b: MateReference,
+        /// How many times A turns per turn of B, > 0.
+        ratio: f64,
+        /// Both turn the same way.
+        reverse: bool,
+    },
+    /// The rack B travels along its direction by `per_revolution` per turn of the pinion A about its axis by the right
+    /// hand, the other way with `reverse`.
+    RackPinion {
+        /// The axis of the pinion.
+        a: MateReference,
+        /// The direction of the rack: a line or an axis.
+        b: MateReference,
+        /// The travel of the rack per revolution of the pinion, in mm, > 0: the circumference of its pitch circle.
+        per_revolution: f64,
+        /// The rack travels the other way.
+        reverse: bool,
+    },
+    /// A travels along B's axis relative to B by `pitch` per turn about it by the right hand (a right-hand thread),
+    /// the other way with `reverse` (a left-hand thread).
+    Screw {
+        /// The axis of the screw.
+        a: MateReference,
+        /// The axis of the nut.
+        b: MateReference,
+        /// The travel per revolution, in mm, > 0.
+        pitch: f64,
+        /// A left-hand thread.
+        reverse: bool,
+    },
+    /// The pins of a cross, one fixed across each shaft, stay perpendicular: a universal joint.
+    UniversalJoint {
+        /// The first shaft: an axis.
+        a: MateReference,
+        /// The second shaft.
+        b: MateReference,
+        /// The pins of the cross, unit vectors: across A's shaft in the coordinates of A's occurrence's definition,
+        /// across B's in B's. Completed when the mate is created.
+        pins: [Vec3; 2],
+    },
 }
 
-/// Where along its path the point of a path mate is.
+/// Where along its path or slot the point of a path or a slot mate is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PathAlong {
-    /// Anywhere: the point slides along the path, between the ends of an open path.
+pub enum Along {
+    /// Anywhere: the point slides along the path or the slot, between the ends of an open path and of the slot.
     Free,
-    /// At this length of the path from its start, in mm, ≥ 0.
+    /// At this length from the start of the path or from the first end of the slot, in mm, ≥ 0.
     Distance(f64),
-    /// At this share of the length of the path from its start, in [0, 1].
+    /// At this share of the length of the path or the slot from its start, in [0, 1]: ½ centres a pin in its slot.
     Share(f64),
 }
 
 impl MateKind {
     /// The references in the order of the roles of the kind: a, b, then the kind's further roles (the plane of a
     /// symmetric mate; the second faces of a width; the further pieces of a path; the reference occurrences of a
-    /// linear coupler).
+    /// linear coupler; the planes and the stops of a hinge; the second end of a slot; the further faces of a cam).
     ///
     /// # Cost
     /// One allocation.
@@ -259,7 +343,16 @@ impl MateKind {
             | MateKind::Distance { a, b, .. }
             | MateKind::Angle { a, b, .. }
             | MateKind::Lock { a, b, .. }
-            | MateKind::ProfileCentre { a, b, .. } => vec![a, b],
+            | MateKind::ProfileCentre { a, b, .. }
+            | MateKind::Gear { a, b, .. }
+            | MateKind::RackPinion { a, b, .. }
+            | MateKind::Screw { a, b, .. }
+            | MateKind::UniversalJoint { a, b, .. } => vec![a, b],
+            MateKind::Hinge {
+                a, b, a2, b2, stops, ..
+            } => [a, b, a2, b2].into_iter().chain(stops.iter().flatten()).collect(),
+            MateKind::Slot { a, b, b2, .. } => vec![a, b, b2],
+            MateKind::Cam { a, b, further } => [a, b].into_iter().chain(further).collect(),
             MateKind::Symmetric { a, b, plane } => vec![a, b, plane],
             MateKind::Width { a, a2, b, b2 } => [Some(a), a2.as_ref(), Some(b), Some(b2)]
                 .into_iter()
@@ -294,7 +387,14 @@ impl MateKind {
             | MateKind::Width { a, b, .. }
             | MateKind::ProfileCentre { a, b, .. }
             | MateKind::Path { a, b, .. }
-            | MateKind::LinearCoupler { a, b, .. } => [a, b],
+            | MateKind::LinearCoupler { a, b, .. }
+            | MateKind::Hinge { a, b, .. }
+            | MateKind::Slot { a, b, .. }
+            | MateKind::Cam { a, b, .. }
+            | MateKind::Gear { a, b, .. }
+            | MateKind::RackPinion { a, b, .. }
+            | MateKind::Screw { a, b, .. }
+            | MateKind::UniversalJoint { a, b, .. } => [a, b],
         }
     }
 
@@ -327,6 +427,13 @@ impl MateKind {
             MateKind::ProfileCentre { .. } => MateCode::ProfileCentre,
             MateKind::Path { .. } => MateCode::Path,
             MateKind::LinearCoupler { .. } => MateCode::LinearCoupler,
+            MateKind::Hinge { .. } => MateCode::Hinge,
+            MateKind::Slot { .. } => MateCode::Slot,
+            MateKind::Cam { .. } => MateCode::Cam,
+            MateKind::Gear { .. } => MateCode::Gear,
+            MateKind::RackPinion { .. } => MateCode::RackPinion,
+            MateKind::Screw { .. } => MateCode::Screw,
+            MateKind::UniversalJoint { .. } => MateCode::UniversalJoint,
         }
     }
 }
@@ -360,11 +467,25 @@ pub enum MateCode {
     Path,
     /// [`MateKind::LinearCoupler`].
     LinearCoupler,
+    /// [`MateKind::Hinge`].
+    Hinge,
+    /// [`MateKind::Slot`].
+    Slot,
+    /// [`MateKind::Cam`].
+    Cam,
+    /// [`MateKind::Gear`].
+    Gear,
+    /// [`MateKind::RackPinion`].
+    RackPinion,
+    /// [`MateKind::Screw`].
+    Screw,
+    /// [`MateKind::UniversalJoint`].
+    UniversalJoint,
 }
 
 impl MateCode {
     /// Every kind, in the order of the enum.
-    pub const ALL: [MateCode; 13] = [
+    pub const ALL: [MateCode; 20] = [
         MateCode::Coincident,
         MateCode::Concentric,
         MateCode::Parallel,
@@ -378,6 +499,13 @@ impl MateCode {
         MateCode::ProfileCentre,
         MateCode::Path,
         MateCode::LinearCoupler,
+        MateCode::Hinge,
+        MateCode::Slot,
+        MateCode::Cam,
+        MateCode::Gear,
+        MateCode::RackPinion,
+        MateCode::Screw,
+        MateCode::UniversalJoint,
     ];
 
     /// The kinds a new mate takes first where its pair supports them, in this order: the mates that put the two
@@ -385,10 +513,11 @@ impl MateCode {
     pub const FIRST_CHOICES: [MateCode; 3] = [MateCode::Coincident, MateCode::Concentric, MateCode::Tangent];
 
     /// The kind of this code between `a` and `b` with its further roles empty: a distance, an angle and an offset at
-    /// 0, a lock's relative pose the identity (completed when the mate is added), a path free, a linear coupler of
-    /// ratio 1 in the assembly. Whether a pair of elements has equations for a kind does not depend on these values.
+    /// 0, a lock's relative pose the identity and a universal joint's pins the axes x and y (completed when the mate is
+    /// added), a path free, a linear coupler and a gear of ratio 1 in the assembly, a cam of one face, a rack and a
+    /// screw of [`QUERY_PITCH`]. Whether a pair of elements has equations for a kind does not depend on these values.
     /// None for a kind with a role the pair does not fill (the plane of a symmetric mate, the second face of a
-    /// groove).
+    /// groove, the planes of a hinge, the second end of a slot).
     pub fn kind(self, a: MateReference, b: MateReference) -> Option<MateKind> {
         Some(match self {
             MateCode::Coincident => MateKind::Coincident { a, b },
@@ -408,7 +537,7 @@ impl MateCode {
                 a,
                 b,
                 further: Vec::new(),
-                along: PathAlong::Free,
+                along: Along::Free,
             },
             MateCode::LinearCoupler => MateKind::LinearCoupler {
                 a,
@@ -417,10 +546,42 @@ impl MateCode {
                 b_reference: None,
                 ratio: 1.0,
             },
-            MateCode::Symmetric | MateCode::Width => return None,
+            MateCode::Cam => MateKind::Cam {
+                a,
+                b,
+                further: Vec::new(),
+            },
+            MateCode::Gear => MateKind::Gear {
+                a,
+                b,
+                ratio: 1.0,
+                reverse: false,
+            },
+            MateCode::RackPinion => MateKind::RackPinion {
+                a,
+                b,
+                per_revolution: QUERY_PITCH,
+                reverse: false,
+            },
+            MateCode::Screw => MateKind::Screw {
+                a,
+                b,
+                pitch: QUERY_PITCH,
+                reverse: false,
+            },
+            MateCode::UniversalJoint => MateKind::UniversalJoint {
+                a,
+                b,
+                pins: [Vec3::X, Vec3::Y],
+            },
+            MateCode::Symmetric | MateCode::Width | MateCode::Hinge | MateCode::Slot => return None,
         })
     }
 }
+
+/// The pitch of a screw and the travel per revolution of a rack of the kinds a pair supports ([`MateCode::kind`]), in
+/// mm: any positive value, as their equations exist for every one.
+const QUERY_PITCH: f64 = 1.0;
 
 /// The kinds of mates a pair of references supports.
 ///
@@ -466,8 +627,19 @@ pub enum MateParameterError {
         /// The ratio.
         value: f64,
     },
+    /// The ratio of a gear is not a positive finite number.
+    RatioNotPositive {
+        /// The ratio.
+        value: f64,
+    },
+    /// The pitch of a screw or the travel per revolution of a rack is not a positive finite number.
+    PitchNotPositive {
+        /// The pitch or the travel.
+        value: f64,
+    },
     /// A reference to an occurrence as a whole for a kind that relates objects, an offset that is not a finite
-    /// number, or the name of the mate is no name of a mate.
+    /// number, limits on a hinge without stops, pins of a universal joint that are not unit vectors, or the name of
+    /// the mate is no name of a mate.
     Malformed,
 }
 
@@ -475,7 +647,7 @@ pub enum MateParameterError {
 ///
 /// Invariant: the name is `Mate n` without an owner; the parameters lie in their ranges; `alignment` is set where the
 /// kind relates directions of its pair of elements, `side` where it has a signed distance or a tangency of two sides;
-/// `limits` only on a distance or an angle, within the range of the measure, min ≤ max. Established by
+/// `limits` only on a distance, an angle or a hinge with stops, within the range of the measure, min ≤ max. Established by
 /// [`Mate::check`], which the assembly calls on every mate it takes; alignment and side are completed for the pair
 /// of elements when the mate is created ([`crate::AssemblyDocument::add_mate`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -501,6 +673,7 @@ impl Mate {
     /// # Errors
     /// [`MateParameterError::DistanceNegative`] (also a distance along a path), [`MateParameterError::AngleOutOfRange`],
     /// [`MateParameterError::ShareOutOfRange`], [`MateParameterError::CouplerRatioZero`],
+    /// [`MateParameterError::RatioNotPositive`], [`MateParameterError::PitchNotPositive`],
     /// [`MateParameterError::LimitsReversed`] (limits on a kind that has none: with the values given),
     /// [`MateParameterError::Malformed`].
     ///
@@ -557,16 +730,43 @@ impl Mate {
                 }
                 None
             }
-            MateKind::Path { along, .. } => {
+            MateKind::Path { along, .. } | MateKind::Slot { along, .. } => {
                 match along {
-                    PathAlong::Free => {}
-                    PathAlong::Distance(value) if !within(value, 0.0, f64::INFINITY) => {
+                    Along::Free => {}
+                    Along::Distance(value) if !within(value, 0.0, f64::INFINITY) => {
                         return Err(MateParameterError::DistanceNegative { value });
                     }
-                    PathAlong::Share(value) if !within(value, 0.0, 1.0) => {
+                    Along::Share(value) if !within(value, 0.0, 1.0) => {
                         return Err(MateParameterError::ShareOutOfRange { value });
                     }
-                    PathAlong::Distance(_) | PathAlong::Share(_) => {}
+                    Along::Distance(_) | Along::Share(_) => {}
+                }
+                None
+            }
+            MateKind::Hinge { ref stops, .. } => {
+                if self.limits.is_some() && stops.is_none() {
+                    return Err(MateParameterError::Malformed);
+                }
+                Some((0.0, PI))
+            }
+            MateKind::Gear { ratio, .. } => {
+                if !positive(ratio) {
+                    return Err(MateParameterError::RatioNotPositive { value: ratio });
+                }
+                None
+            }
+            MateKind::RackPinion {
+                per_revolution: value, ..
+            }
+            | MateKind::Screw { pitch: value, .. } => {
+                if !positive(value) {
+                    return Err(MateParameterError::PitchNotPositive { value });
+                }
+                None
+            }
+            MateKind::UniversalJoint { pins, .. } => {
+                if !pins.iter().all(|pin| is_unit(*pin)) {
+                    return Err(MateParameterError::Malformed);
                 }
                 None
             }
@@ -592,6 +792,17 @@ impl Mate {
         }
         Ok(())
     }
+}
+
+/// True if `value` is a finite number above 0, as given.
+fn positive(value: f64) -> bool {
+    value.is_finite() && compare_exact(value, 0.0, "a parameter as the user gave it against 0") == Ordering::Greater
+}
+
+/// True if `v` is a finite unit vector within the rounding of a computed unit vector ([`NORMAL_ROUNDING`]).
+fn is_unit(v: Vec3) -> bool {
+    [v.x, v.y, v.z].iter().all(|c| c.is_finite())
+        && compare_with_tolerance(v.length(), 1.0, NORMAL_ROUNDING) == Comparison::Within
 }
 
 /// True if `value` is a finite number in [`low`, `high`], as given.

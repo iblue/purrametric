@@ -15,6 +15,7 @@ use crate::error::ErrorView;
 use crate::feature::{
     AxisChoice, BaseAxis, BasePlane, CircularDirection, CircularSecond, InstanceIndex, LinearDirection,
 };
+use crate::interference::{InterferenceOptionsView, OccurrenceSolidView};
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::NameId;
 
@@ -179,6 +180,30 @@ pub enum AssemblyRequest {
     Bom {
         /// Its structure.
         structure: BomStructureView,
+    },
+    /// Which solids of the occurrences of `scope` share volume and, with the option, which touch, at their poses in
+    /// the root. Changes nothing. The reply is [`crate::part::ReplyBody::AssemblyInterference`]. A path of `scope`
+    /// that names no occurrence is refused with `Reference.Lost` and the path up to its first name that names none.
+    Interference {
+        /// The occurrences checked, each with those under it, as paths of component names from the root; none for
+        /// every occurrence.
+        scope: Vec<Vec<NameId>>,
+        /// What is listed and which solids are taken.
+        options: InterferenceOptionsView,
+    },
+    /// The region two solids of occurrences share and where they touch, as meshes and polylines in the root's
+    /// coordinates for the view of their pair. Changes nothing. The reply is
+    /// [`crate::part::ReplyBody::InterferenceRegion`]. A path that does not reach an occurrence of a part is refused
+    /// as a reference through it is (`Reference.Lost`, `Reference.Suppressed`, `Component.NotAPart`), a body its
+    /// definition does not have with `Reference.Lost`, a sheet with `Reference.WrongKind`, and a pair whose
+    /// classification fails with the code of the undecided pair (`Interference.Undecided.…`).
+    InterferenceRegion {
+        /// The first solid.
+        a: OccurrenceSolidView,
+        /// The second solid.
+        b: OccurrenceSolidView,
+        /// The quality of the meshes and polylines; the default if none.
+        quality: Option<MeshQualityView>,
     },
     /// Edit the part at the end of an occurrence in context: the requests of a part act on its definition, and
     /// every change is a step of the assembly's history. The reply is [`crate::part::ReplyBody::Part`] with the assembly around it.
@@ -468,7 +493,7 @@ pub enum MateKindView {
         /// The further pieces of the path, in the occurrence of B.
         further: Vec<MateReferenceView>,
         /// Where along the path the point is.
-        along: PathAlongView,
+        along: AlongView,
     },
     /// The travel of B along its direction is the ratio times the travel of A, each from where the solve starts.
     LinearCoupler {
@@ -479,21 +504,67 @@ pub enum MateKindView {
         /// The occurrence B's travel is measured in; the assembly where none.
         b_reference: Option<MateReferenceView>,
     },
+    /// The axes A and B are concentric and the planes A2 and B2 coincide: A turns about B's axis.
+    Hinge {
+        /// The plane of A, in the occurrence of A.
+        a2: MateReferenceView,
+        /// The plane of B, in the occurrence of B.
+        b2: MateReferenceView,
+        /// The faces or planes across the axis, of A and of B, whose angle the limits hold; none without limits.
+        stops: Option<[MateReferenceView; 2]>,
+        /// Whether the planes face the same way or each other; chosen as they lie where none.
+        planes: Option<AlignmentView>,
+    },
+    /// The pin A stands in the slot between the end faces B and B2.
+    Slot {
+        /// The second end of the slot, in the occurrence of B.
+        b2: MateReferenceView,
+        /// Where along the slot the pin is.
+        along: AlongView,
+    },
+    /// The follower A touches the cam whose faces begin with B.
+    Cam {
+        /// The further faces of the cam, in the occurrence of B.
+        further: Vec<MateReferenceView>,
+    },
+    /// A turns the ratio times as far as B, the other way about aligned axes.
+    Gear {
+        /// Teeth of B over teeth of A, > 0.
+        ratio: f64,
+        /// The same way instead.
+        reverse: bool,
+    },
+    /// The rack B travels the distance per revolution of the pinion A.
+    RackPinion {
+        /// In mm, > 0.
+        per_revolution: f64,
+        /// The other way along the rack's direction.
+        reverse: bool,
+    },
+    /// A advances along B's axis by the pitch per turn about it, right-handed.
+    Screw {
+        /// In mm per revolution, > 0.
+        pitch: f64,
+        /// Left-handed instead.
+        reverse: bool,
+    },
+    /// The pins of a cross between the shafts A and B stay perpendicular; the pins are taken when the mate is added.
+    UniversalJoint,
 }
 
-/// Where along its path the point of a path mate is.
+/// Where along its path the point of a path mate is, or a pin along its slot.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum PathAlongView {
+pub enum AlongView {
     /// Anywhere between the ends.
     Free,
-    /// At this length of the path from its start.
+    /// At this length of the path from its start, or from the slot's first end.
     Distance {
         /// In mm, at least 0.
         distance: f64,
     },
-    /// At this share of the length of the path.
+    /// At this share of the length of the path or the slot.
     Share {
         /// In [0, 1].
         share: f64,
@@ -531,6 +602,20 @@ pub enum MateKindCode {
     Path,
     /// [`MateKindView::LinearCoupler`].
     LinearCoupler,
+    /// [`MateKindView::Hinge`].
+    Hinge,
+    /// [`MateKindView::Slot`].
+    Slot,
+    /// [`MateKindView::Cam`].
+    Cam,
+    /// [`MateKindView::Gear`].
+    Gear,
+    /// [`MateKindView::RackPinion`].
+    RackPinion,
+    /// [`MateKindView::Screw`].
+    Screw,
+    /// [`MateKindView::UniversalJoint`].
+    UniversalJoint,
 }
 
 /// Whether two directions a mate relates point the same way or opposite ways.

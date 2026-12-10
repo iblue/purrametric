@@ -4,7 +4,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
 import { EVALUATE_SETTINGS_KEY, parseEvaluateSettings } from '../../evaluate/settings';
-import { barCommand, CONTINUITY_EDGES, MemoryPreferences, renderShell, ViewerDouble } from '../shell.fixture';
+import {
+  barCommand,
+  CONTINUITY_EDGES,
+  MemoryPreferences,
+  renderShell,
+  SECOND_SOLID,
+  THIRD_SOLID,
+  threeSolidsAnswer,
+  ViewerDouble,
+} from '../shell.fixture';
+import { pairGroups, regionMarks } from './InterferenceList';
+import { pointsOf } from './marks';
 
 afterEach(cleanup);
 
@@ -109,6 +120,119 @@ describe('measure', () => {
     // The tool closed, the marks go.
     fireEvent.click(screen.getByRole('button', { name: 'Measure' }));
     await waitFor(() => expect(viewer.marks).toBeNull());
+  });
+});
+
+describe('interference detection', () => {
+  it('checks the solids on Calculate, lists the pairs by how they meet and shows the region of a chosen pair', async () => {
+    const { app, viewer, transport } = await openTool('Interference detection', { answer: threeSolidsAnswer });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'List contacts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    await waitFor(() =>
+      expect(transport.requestsOf('interference')).toEqual([{ type: 'interference', bodies: [], contacts: true }]),
+    );
+    const interferences = await screen.findByRole('table', { name: 'Interferences (1)' });
+    expect(within(interferences).getByRole('rowheader').textContent).toBe('Body of Extrude 1 and Body of Extrude 2');
+    expect(within(interferences).getByRole('cell').textContent).toBe('24 mm³');
+    const contacts = screen.getByRole('table', { name: 'Contacts (1)' });
+    expect(within(contacts).getByRole('cell').textContent).toBe('In an area of 6 mm²');
+    // A chosen pair: its region is asked for and drawn, and the two solids are what the view focuses on.
+    const row = within(interferences).getAllByRole('row')[0];
+    if (row === undefined) {
+      throw new Error('the table of interferences has no row');
+    }
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect(transport.requestsOf('interferenceRegion')).toEqual([
+        { type: 'interferenceRegion', a: 14, b: SECOND_SOLID.body, quality: null },
+      ]),
+    );
+    await waitFor(() => expect(viewer.marks?.areas?.length).toBe(1));
+    expect(viewer.marks?.lines[0]?.points).toEqual([
+      [0, 0, 4],
+      [2, 0, 4],
+    ]);
+    // The two solids of the pair show as they are, the third fades.
+    const faded = () => viewer.emphasis.find((set) => set.emphasis === 'faded')?.names;
+    await waitFor(() => expect(faded()).toEqual([THIRD_SOLID.face]));
+    // Chosen again, the pair lets go: the region goes and nothing fades.
+    fireEvent.click(row);
+    await waitFor(() => expect(viewer.marks).toBeNull());
+    expect(faded()).toEqual([]);
+    // A changed part drops the list, which held the part as it was.
+    fireEvent.click(row);
+    await waitFor(() => expect(viewer.marks).not.toBeNull());
+    await act(async () => app.actions.undo());
+    await waitFor(() => expect(screen.queryByRole('table', { name: 'Interferences (1)' })).toBeNull());
+    expect(viewer.marks).toBeNull();
+    expect(faded()).toEqual([]);
+  });
+
+  it('checks the selected bodies only once a body is selected', async () => {
+    const { app, transport } = await openTool('Interference detection', { answer: threeSolidsAnswer });
+    fireEvent.click(screen.getByRole('radio', { name: 'The selected bodies' }));
+    expect(screen.getByText('Select a body, face, edge or vertex of each solid to check.')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Calculate' }).hasAttribute('disabled')).toBe(true);
+    await act(async () => app.actions.select([13, SECOND_SOLID.body]));
+    fireEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    await waitFor(() =>
+      expect(transport.requestsOf('interference')).toEqual([
+        { type: 'interference', bodies: [14, SECOND_SOLID.body], contacts: false },
+      ]),
+    );
+    expect(await screen.findByRole('table', { name: 'Interferences (1)' })).toBeDefined();
+    expect(screen.queryByRole('table', { name: /Contacts/ })).toBeNull();
+  });
+
+  it('groups the pairs of an answer by how they meet, keeping their order', () => {
+    const shared = { type: 'interference', volume: 1, centroid: [0, 0, 0], min: [0, 0, 0], max: [1, 1, 1] } as const;
+    const touch = { type: 'contact', contact: { type: 'point' } } as const;
+    const undecided = {
+      type: 'undecided',
+      error: { code: 'Interference.Undecided.Measure', objects: [], numbers: [], position: null },
+    } as const;
+    const pairs = [
+      { a: 1, b: 2, meeting: touch },
+      { a: 1, b: 3, meeting: shared },
+      { a: 2, b: 3, meeting: undecided },
+      { a: 2, b: 4, meeting: shared },
+    ];
+    const groups = pairGroups(pairs);
+    expect(groups.interferences.map((pair) => [pair.a, pair.b])).toEqual([
+      [1, 3],
+      [2, 4],
+    ]);
+    expect(groups.contacts.map((pair) => [pair.a, pair.b])).toEqual([[1, 2]]);
+    expect(groups.undecided.map((pair) => [pair.a, pair.b])).toEqual([[2, 3]]);
+  });
+
+  it('draws what two solids share in one colour and where they touch in another, seen faintly through the model', () => {
+    const mesh = {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      triangles: new Uint32Array([0, 1, 2]),
+    };
+    const marks = regionMarks({
+      shared: [mesh],
+      areas: [mesh],
+      curves: [new Float32Array([0, 0, 0, 1, 1, 1])],
+      points: new Float32Array([2, 2, 2]),
+    });
+    const [shared, touch] = marks.areas ?? [];
+    expect(shared?.color).not.toEqual(touch?.color);
+    expect([shared?.behind, touch?.behind]).toEqual(['faint', 'faint']);
+    expect(marks.lines[0]?.style.color).toEqual(touch?.color);
+    expect(marks.points.map((point) => point.point)).toEqual([[2, 2, 2]]);
+  });
+});
+
+describe('the points of a buffer', () => {
+  it('are its coordinates by threes, none for an empty buffer', () => {
+    expect(pointsOf(new Float32Array([1, 2, 3, 4, 5, 6]))).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ]);
+    expect(pointsOf(new Float32Array([]))).toEqual([]);
   });
 });
 

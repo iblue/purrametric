@@ -62,6 +62,10 @@ pub enum Span {
     BooleanAssemble,
     /// Operations: the check of the topology at the end of a boolean.
     BooleanCheck,
+    /// Operations: the region two solids share and where they touch, the boolean's classification of the pair.
+    SharedRegion,
+    /// Operations: the check which solids share volume: the broad phase and the pairs it leaves.
+    Interference,
     /// Operations: merging the faces side by side on one surface across the edges an operation passes.
     MergeFaces,
     /// Operations: a blend.
@@ -161,6 +165,8 @@ impl Span {
             Span::BooleanClassify => "BooleanClassify",
             Span::BooleanAssemble => "BooleanAssemble",
             Span::BooleanCheck => "BooleanCheck",
+            Span::SharedRegion => "SharedRegion",
+            Span::Interference => "Interference",
             Span::MergeFaces => "MergeFaces",
             Span::Blend => "Blend",
             Span::BlendDefinition => "BlendDefinition",
@@ -226,6 +232,8 @@ impl Span {
             | Span::BooleanClassify
             | Span::BooleanAssemble
             | Span::BooleanCheck
+            | Span::SharedRegion
+            | Span::Interference
             | Span::MergeFaces
             | Span::Blend
             | Span::BlendDefinition

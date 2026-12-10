@@ -1,6 +1,6 @@
 [package]
 name = "pm-assembly"
-description = "The assembly document: definitions placed as components by poses, their occurrences, references through them, patterns, mirrors, exploded views and the bill of materials"
+description = "The assembly document: definitions placed as components by poses, their occurrences, references through them, patterns, mirrors, exploded views, the bill of materials and interference detection"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }
+pm-operations = { path = "../operations" }
 pm-oriented-geometry = { path = "../oriented-geometry" }
 pm-sketch = { path = "../sketch" }
 pm-topology = { path = "../topology" }

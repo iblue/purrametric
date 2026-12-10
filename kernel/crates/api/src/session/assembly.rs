@@ -10,22 +10,24 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_assembly::{
-    Alignment, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings, ComponentState,
-    Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference, MateSettings, MateStatus,
-    MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, PathAlong, Pose, Shown, Side, Source,
+    Alignment, Along, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings,
+    ComponentState, Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference,
+    MateSettings, MateStatus, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, OccurrenceSolid,
+    Origin, Pose, Shown, Side, Source,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
 use pm_naming::{Name, Reference};
 use pm_numerics::{Transform, Vec3};
 use pm_protocol::assembly::{
-    AlignmentView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView, ComponentMirrorSpec,
-    ComponentMirrorView, ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView,
-    ComponentSource, ComponentStateView, DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView,
-    ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView, LibrarySource, MateKindCode,
-    MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec, MovedView,
-    OccurrenceReferenceView, OccurrenceView, OriginView, PathAlongView, PoseView, ShownBodyView, SideView,
+    AlignmentView, AlongView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView,
+    ComponentMirrorSpec, ComponentMirrorView, ComponentMotion, ComponentPatternLayout, ComponentPatternSpec,
+    ComponentPatternView, ComponentSource, ComponentStateView, DefinitionFailureView, DefinitionKind, DefinitionMeshes,
+    DefinitionView, ExplodeMotionView, ExplodeStepView, ExplodedViewView, InContextAround, InContextView,
+    LibrarySource, MateKindCode, MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView, MirrorPlaneSpec,
+    MovedView, OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
+use pm_protocol::interference::OccurrenceSolidView;
 use pm_protocol::model::ViewKind;
 use pm_protocol::part::ReplyBody;
 use pm_protocol::{EnvelopeWriter, NameId};
@@ -40,6 +42,7 @@ use crate::features::{
 };
 use crate::file::assembly::{ASSEMBLY_FORMAT, AssemblyFileError, canonical, read_assembly, write_assembly};
 use crate::file::{PART_FORMAT, open_part, write_part};
+use crate::interference::{assembly_interference_view, assembly_region_view};
 use crate::names::NameTable;
 use crate::sketch::known;
 use crate::views::{ViewCache, mesh_quality};
@@ -476,6 +479,24 @@ impl SessionState {
                     })
                     .collect();
                 Ok(ReplyBody::Bom { rows })
+            }
+            AssemblyRequest::Interference { scope, options } => {
+                let scope = scope
+                    .iter()
+                    .map(|path| occurrence_path(path, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                // A clone of the document (a few reference counts), so that the cache and the names can change
+                // beside it.
+                let document = self.assembly()?.document().clone();
+                let cache = Arc::make_mut(&mut self.interference);
+                let interference = assembly_interference_view(&document, &scope, *options, cache, &mut self.names)?;
+                Ok(ReplyBody::AssemblyInterference { interference })
+            }
+            AssemblyRequest::InterferenceRegion { a, b, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let (a, b) = (occurrence_solid(a, &self.names)?, occurrence_solid(b, &self.names)?);
+                let region = assembly_region_view(self.assembly()?.document(), (&a, &b), quality, writer)?;
+                Ok(ReplyBody::InterferenceRegion { region })
             }
             AssemblyRequest::EditInContext { path, quality } => {
                 let quality = mesh_quality(*quality)?;
@@ -1205,11 +1226,7 @@ fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
         MateKind::ProfileCentre { offset, .. } => MateKindView::ProfileCentre { offset: *offset },
         MateKind::Path { further, along, .. } => MateKindView::Path {
             further: further.iter().map(&mut side).collect(),
-            along: match *along {
-                PathAlong::Free => PathAlongView::Free,
-                PathAlong::Distance(distance) => PathAlongView::Distance { distance },
-                PathAlong::Share(share) => PathAlongView::Share { share },
-            },
+            along: along_view(*along),
         },
         MateKind::LinearCoupler {
             a_reference,
@@ -1221,20 +1238,83 @@ fn mate_spec(mate: &Mate, names: &mut NameTable) -> MateSpec {
             a_reference: a_reference.as_ref().map(&mut side),
             b_reference: b_reference.as_ref().map(&mut side),
         },
+        MateKind::Hinge {
+            a2, b2, stops, planes, ..
+        } => MateKindView::Hinge {
+            a2: side(a2),
+            b2: side(b2),
+            stops: stops.as_ref().map(|[a3, b3]| [side(a3), side(b3)]),
+            planes: planes.map(alignment_view),
+        },
+        MateKind::Slot { b2, along, .. } => MateKindView::Slot {
+            b2: side(b2),
+            along: along_view(*along),
+        },
+        MateKind::Cam { further, .. } => MateKindView::Cam {
+            further: further.iter().map(&mut side).collect(),
+        },
+        MateKind::Gear { ratio, reverse, .. } => MateKindView::Gear {
+            ratio: *ratio,
+            reverse: *reverse,
+        },
+        MateKind::RackPinion {
+            per_revolution,
+            reverse,
+            ..
+        } => MateKindView::RackPinion {
+            per_revolution: *per_revolution,
+            reverse: *reverse,
+        },
+        MateKind::Screw { pitch, reverse, .. } => MateKindView::Screw {
+            pitch: *pitch,
+            reverse: *reverse,
+        },
+        MateKind::UniversalJoint { .. } => MateKindView::UniversalJoint,
     };
     MateSpec {
         kind,
         a,
         b,
-        alignment: mate.alignment.map(|a| match a {
-            Alignment::Aligned => AlignmentView::Aligned,
-            Alignment::AntiAligned => AlignmentView::AntiAligned,
-        }),
+        alignment: mate.alignment.map(alignment_view),
         side: mate.side.map(|s| match s {
             Side::Positive => SideView::Positive,
             Side::Negative => SideView::Negative,
         }),
         limits: mate.limits.map(|(min, max)| [min, max]),
+    }
+}
+
+/// The wire form of an alignment.
+fn alignment_view(alignment: Alignment) -> AlignmentView {
+    match alignment {
+        Alignment::Aligned => AlignmentView::Aligned,
+        Alignment::AntiAligned => AlignmentView::AntiAligned,
+    }
+}
+
+/// The kernel's alignment of its wire form.
+fn kernel_alignment(view: AlignmentView) -> Alignment {
+    match view {
+        AlignmentView::Aligned => Alignment::Aligned,
+        AlignmentView::AntiAligned => Alignment::AntiAligned,
+    }
+}
+
+/// The wire form of a place along a path or a slot.
+fn along_view(along: Along) -> AlongView {
+    match along {
+        Along::Free => AlongView::Free,
+        Along::Distance(distance) => AlongView::Distance { distance },
+        Along::Share(share) => AlongView::Share { share },
+    }
+}
+
+/// The kernel's place along a path or a slot of its wire form.
+fn kernel_along(view: AlongView) -> Along {
+    match view {
+        AlongView::Free => Along::Free,
+        AlongView::Distance { distance } => Along::Distance(distance),
+        AlongView::Share { share } => Along::Share(share),
     }
 }
 
@@ -1278,10 +1358,18 @@ fn mate_code_view(code: MateCode) -> MateKindCode {
         MateCode::ProfileCentre => MateKindCode::ProfileCentre,
         MateCode::Path => MateKindCode::Path,
         MateCode::LinearCoupler => MateKindCode::LinearCoupler,
+        MateCode::Hinge => MateKindCode::Hinge,
+        MateCode::Slot => MateKindCode::Slot,
+        MateCode::Cam => MateKindCode::Cam,
+        MateCode::Gear => MateKindCode::Gear,
+        MateCode::RackPinion => MateKindCode::RackPinion,
+        MateCode::Screw => MateKindCode::Screw,
+        MateCode::UniversalJoint => MateKindCode::UniversalJoint,
     }
 }
 
-/// The kernel's settings of a mate of `spec`; a lock's relative pose is taken when the mate is added.
+/// The kernel's settings of a mate of `spec`; a lock's relative pose and a universal joint's pins are taken when the
+/// mate is added.
 ///
 /// # Errors
 /// Those of [`kernel_mate_reference`].
@@ -1323,11 +1411,7 @@ fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) 
                 a,
                 b,
                 further: further.iter().map(reference).collect::<Result<_, _>>()?,
-                along: match *along {
-                    PathAlongView::Free => PathAlong::Free,
-                    PathAlongView::Distance { distance } => PathAlong::Distance(distance),
-                    PathAlongView::Share { share } => PathAlong::Share(share),
-                },
+                along: kernel_along(*along),
             },
             MateKindView::LinearCoupler {
                 ratio,
@@ -1340,11 +1424,56 @@ fn kernel_mate(spec: &MateSpec, document: &AssemblyDocument, names: &NameTable) 
                 b_reference: optional(b_reference)?,
                 ratio: *ratio,
             },
+            MateKindView::Hinge { a2, b2, stops, planes } => MateKind::Hinge {
+                a,
+                b,
+                a2: reference(a2)?,
+                b2: reference(b2)?,
+                stops: match stops {
+                    Some([a3, b3]) => Some([reference(a3)?, reference(b3)?]),
+                    None => None,
+                },
+                planes: planes.map(kernel_alignment),
+            },
+            MateKindView::Slot { b2, along } => MateKind::Slot {
+                a,
+                b,
+                b2: reference(b2)?,
+                along: kernel_along(*along),
+            },
+            MateKindView::Cam { further } => MateKind::Cam {
+                a,
+                b,
+                further: further.iter().map(reference).collect::<Result<_, _>>()?,
+            },
+            MateKindView::Gear { ratio, reverse } => MateKind::Gear {
+                a,
+                b,
+                ratio: *ratio,
+                reverse: *reverse,
+            },
+            MateKindView::RackPinion {
+                per_revolution,
+                reverse,
+            } => MateKind::RackPinion {
+                a,
+                b,
+                per_revolution: *per_revolution,
+                reverse: *reverse,
+            },
+            MateKindView::Screw { pitch, reverse } => MateKind::Screw {
+                a,
+                b,
+                pitch: *pitch,
+                reverse: *reverse,
+            },
+            MateKindView::UniversalJoint => MateKind::UniversalJoint {
+                a,
+                b,
+                pins: [Vec3::X, Vec3::Y],
+            },
         },
-        alignment: spec.alignment.map(|a| match a {
-            AlignmentView::Aligned => Alignment::Aligned,
-            AlignmentView::AntiAligned => Alignment::AntiAligned,
-        }),
+        alignment: spec.alignment.map(kernel_alignment),
         side: spec.side.map(|s| match s {
             SideView::Positive => Side::Positive,
             SideView::Negative => Side::Negative,
@@ -1456,6 +1585,17 @@ fn occurrence_path(path: &[NameId], names: &NameTable) -> Result<OccurrencePath,
     Ok(OccurrencePath::new(
         path.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?,
     ))
+}
+
+/// The solid of an occurrence `view` names.
+///
+/// # Errors
+/// As [`occurrence_path`]; [`Refusal::BadRequest`] for a number of a body the session never gave.
+fn occurrence_solid(view: &OccurrenceSolidView, names: &NameTable) -> Result<OccurrenceSolid, Refusal> {
+    Ok(OccurrenceSolid {
+        path: occurrence_path(&view.path, names)?,
+        body: known(view.body, names)?,
+    })
 }
 
 /// The reference to the object `id` of the definition at the end of `path`, made in its final state.

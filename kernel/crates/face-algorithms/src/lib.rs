@@ -936,6 +936,15 @@ pub trait FaceAlgorithmsEdgeRef {
     /// second derivatives of both surfaces.
     fn direction_at(self, v: VertexId) -> (f64, Option<Vec3>);
 
+    /// The parameter of the edge at its end (t1) if `at_end`, at its start (t0) otherwise, and the direction of the
+    /// edge there pointing away from that end along the edge, as [`FaceAlgorithmsEdgeRef::direction_at`] reads it at
+    /// the vertex there: also for each end of an edge whose both ends lie at one vertex, where the vertex does not tell
+    /// the ends apart, and for a ring.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsEdgeRef::direction_at`].
+    fn direction_at_end(self, at_end: bool) -> (f64, Option<Vec3>);
+
     /// Whether the faces of the edge join tangentially at t, the one test of smoothness at a place: the edge is stored
     /// as smooth ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit and the normals of their faces agree
     /// there within the angular resolution ([`FaceAlgorithmsEdgeRef::convexity`] is `Smooth`). False for an edge with
@@ -1391,6 +1400,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn direction_at(self, v: VertexId) -> (f64, Option<Vec3>) {
         convexity::direction_at(self, v)
+    }
+
+    fn direction_at_end(self, at_end: bool) -> (f64, Option<Vec3>) {
+        convexity::direction_at_end(self, at_end)
     }
 
     fn joins_smoothly_at(self, t: f64) -> bool {

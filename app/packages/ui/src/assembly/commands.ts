@@ -28,6 +28,7 @@ import { type Command, command, type CommandContext, DELETE_KEY, key, SEPARATOR 
 import { type CommandPanel, panel } from '../commands/panel';
 import { firstFreeName } from '../free-name';
 import type { UiState } from '../ui-store';
+import { newInterferencePage } from './interference';
 import { definitionText, occurrenceText } from './labels';
 import { mateDraft, matePage, newMate } from './mate-draft';
 import {
@@ -80,8 +81,16 @@ function selectedComponents(state: AppState): readonly Revived<OccurrenceView>[]
   return selectedMembers(state).filter((occurrence) => occurrence.origin.type === 'component');
 }
 
-/** The one component selected, or none if not exactly one is. */
-function soleComponent(state: AppState): Revived<OccurrenceView> | null {
+/**
+ * The one component selected, or none if not exactly one is (or the assembly is not the model).
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(occurrences + selection).
+ */
+export function soleComponent(state: AppState): Revived<OccurrenceView> | null {
   const [only, ...more] = selectedComponents(state);
   return only !== undefined && more.length === 0 ? only : null;
 }
@@ -496,6 +505,14 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     enabled: inAssembly,
     run: ({ ui }) => ui.setState({ partDialog: { kind: 'bom' } }),
   }),
+  command({
+    id: 'assemblyInterference',
+    icon: 'interference',
+    label: 'command.interference',
+    tip: 'tip.interference',
+    enabled: inAssembly,
+    run: ({ app, ui, state }) => openAssemblyPage(app, ui, newInterferencePage(selectedMembers(state).map(memberName))),
+  }),
   flagCommand({ id: 'fixComponent', icon: 'fix', label: 'asm.menu.fix', tip: 'tip.fixComponent' }, (o) => o.fixed, {
     fixed: true,
     suppressed: null,
@@ -600,7 +617,7 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'mate',
-    icon: 'coincident',
+    icon: 'mateCoincident',
     label: 'command.mate',
     tip: 'tip.mate',
     enabled: inAssembly,
@@ -681,7 +698,12 @@ export const ASSEMBLY_TAB_PANELS: readonly CommandPanel[] = [
     sections: [['mate', 'moveComponent', 'explodedView']],
     promoted: ['mate', 'moveComponent', 'explodedView'],
   }),
-  panel({ id: 'tools', label: 'panel.tools', sections: [['bom']], promoted: ['bom'] }),
+  panel({
+    id: 'tools',
+    label: 'panel.tools',
+    sections: [['bom', 'assemblyInterference']],
+    promoted: ['bom', 'assemblyInterference'],
+  }),
 ];
 
 /** The menu of a component, in the tree and in the 3D view. */
