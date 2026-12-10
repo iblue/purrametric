@@ -15,10 +15,12 @@ import {
   otherAxes,
   type Projection,
   remainingAxis,
+  sameHandle,
   scaleAbout,
   scaleAlong,
   screenAngle,
   screenPerMillimetre,
+  shiftOf,
   shownHandles,
   towardViewer,
   turnAbout,
@@ -104,6 +106,68 @@ describe('the handle under the pointer', () => {
       y: -Math.sin(turn) * 0.82 * HANDLE_LENGTH_PX,
     });
     expect(handleAt(shown, on(Math.PI / 4))).toEqual({ kind: 'turn', axis: 1 });
+  });
+});
+
+describe('the same handle', () => {
+  it('is of the same kind on the same axis or in the plane of the same axes; no handle is the same as none', () => {
+    expect(sameHandle({ kind: 'move', axis: 0 }, { kind: 'move', axis: 0 })).toBe(true);
+    expect(sameHandle({ kind: 'move', axis: 0 }, { kind: 'move', axis: 1 })).toBe(false);
+    expect(sameHandle({ kind: 'move', axis: 0 }, { kind: 'turn', axis: 0 })).toBe(false);
+    expect(sameHandle({ kind: 'plane', axes: [0, 1] }, { kind: 'plane', axes: [0, 1] })).toBe(true);
+    expect(sameHandle({ kind: 'plane', axes: [0, 1] }, { kind: 'plane', axes: [1, 2] })).toBe(false);
+    expect(sameHandle({ kind: 'scaleAll' }, { kind: 'scaleAll' })).toBe(true);
+    expect(sameHandle(null, null)).toBe(false);
+    expect(sameHandle({ kind: 'scaleAll' }, null)).toBe(false);
+  });
+
+  it('is every handle shown, each with itself only', () => {
+    const shown = handles();
+    shown.forEach((a, i) => shown.forEach((b, j) => expect(sameHandle(a, b)).toBe(i === j)));
+  });
+});
+
+/** Matches a vector close to `expected`, each coordinate within the precision of a float. */
+function near(expected: Vec) {
+  return expected.map((value) => expect.closeTo(value));
+}
+
+describe('the shift of a drag', () => {
+  const grab: ScreenPoint = { x: 150, y: -100 };
+  const at: ScreenPoint = { x: 175, y: -90 };
+
+  it('along an arrow is the travel along its axis, in a square the travel in its plane, in mm', () => {
+    expect(shiftOf(FROM_ABOVE, FRAME, { kind: 'move', axis: 0 }, WORLD_FRAME_AXES, grab, at)).toEqual(near([25, 0, 0]));
+    expect(shiftOf(FROM_ABOVE, FRAME, { kind: 'plane', axes: [0, 1] }, WORLD_FRAME_AXES, grab, at)).toEqual(
+      near([25, -10, 0]),
+    );
+  });
+
+  it('is carried by the directions given for the axes, as where the motion is read in another space', () => {
+    const turned: readonly [Vec, Vec, Vec] = [
+      [0, 1, 0],
+      [-1, 0, 0],
+      [0, 0, 1],
+    ];
+    expect(shiftOf(FROM_ABOVE, FRAME, { kind: 'move', axis: 0 }, turned, grab, at)).toEqual(near([0, 25, 0]));
+  });
+
+  it('in a square equals the two shifts along its arrows where its axes are at right angles (the special case against the general)', () => {
+    const square = shiftOf(FROM_ABOVE, FRAME, { kind: 'plane', axes: [0, 1] }, WORLD_FRAME_AXES, grab, at);
+    const alongX = shiftOf(FROM_ABOVE, FRAME, { kind: 'move', axis: 0 }, WORLD_FRAME_AXES, grab, at);
+    const alongY = shiftOf(FROM_ABOVE, FRAME, { kind: 'move', axis: 1 }, WORLD_FRAME_AXES, grab, at);
+    if (alongX === null || alongY === null) {
+      throw new Error('the arrows along x and y are seen from above');
+    }
+    expect(square).toEqual(near([alongX[0], alongY[1], 0]));
+  });
+
+  it('is none for a handle that turns or scales, behind the camera, and in a square seen edge on', () => {
+    for (const handle of [{ kind: 'turn', axis: 2 }, { kind: 'scale', axis: 0 }, { kind: 'scaleAll' }] as const) {
+      expect(shiftOf(FROM_ABOVE, FRAME, handle, WORLD_FRAME_AXES, grab, at)).toBeNull();
+    }
+    expect(shiftOf(() => null, FRAME, { kind: 'move', axis: 0 }, WORLD_FRAME_AXES, grab, at)).toBeNull();
+    expect(shiftOf(FROM_ABOVE, FRAME, { kind: 'plane', axes: [0, 2] }, WORLD_FRAME_AXES, grab, at)).toBeNull();
   });
 });
 

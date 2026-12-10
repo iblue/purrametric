@@ -1,7 +1,7 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
 // kernel.
-import type { BasePlane, NameId, Revived, UnwrapStageView } from '@purrametric/protocol';
+import type { BasePlane, NameId, OccurrenceReferenceView, Revived, UnwrapStageView } from '@purrametric/protocol';
 import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type {
@@ -29,6 +29,7 @@ import {
   type EvaluateSettings,
   parseEvaluateSettings,
 } from './evaluate/settings';
+import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
@@ -45,8 +46,11 @@ import {
   type TextDraft,
 } from './modes/sketch/tools';
 
-/** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
-export type CommandTab = 'features' | 'surfaces' | 'subd' | 'sketch' | 'evaluate' | 'debug';
+/**
+ * The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. `assembly` is the tab of an
+ * assembly that is the model; the others are those of a part, alone or edited in context.
+ */
+export type CommandTab = 'features' | 'surfaces' | 'subd' | 'sketch' | 'evaluate' | 'assembly' | 'debug';
 
 /**
  * The tabs whose commands start features: Features, where a new feature builds solids, and Surfaces, where it builds
@@ -87,6 +91,11 @@ export interface ContextMenu {
   readonly commands: readonly string[];
   /** The object of the model the menu was opened on, for the commands that act on it, or none. */
   readonly target: PickedObject | null;
+  /**
+   * The face of another occurrence of the assembly around a part edited in context that the menu was opened on, for the
+   * commands that take it into the part, or none.
+   */
+  readonly occurrence: Revived<OccurrenceReferenceView> | null;
 }
 
 /** A shape of a drawn debug value under the pointer, and where the pointer is, in CSS pixels of the viewport. */
@@ -125,7 +134,9 @@ export type PartDialog =
       /** The name the dialog offers to begin with. */
       readonly suggestion: string;
     }
-  | { readonly kind: 'exportStl' };
+  | { readonly kind: 'exportStl' }
+  /** The bill of materials of the assembly. */
+  | { readonly kind: 'bom' };
 
 /** What the left column shows on the Debug tab: the debugger, or the part tests. */
 export type DebugColumn = 'debugger' | 'tests';
@@ -277,6 +288,11 @@ export interface UiState {
   readonly recentCommands: RecentCommands;
   /** The open dialog about the part as a document, or none. */
   readonly partDialog: PartDialog | null;
+  /**
+   * The component on its way into the assembly while the page Insert Component follows the pointer with it, or none
+   * while the pointer is on nothing it can be placed on.
+   */
+  readonly placing: Placing | null;
   /** The view selector while the 3D view shows it, or none; never restored across a reload. */
   readonly viewSelector: ViewSelectorState | null;
   readonly dimension: DimensionEditing | null;
@@ -598,6 +614,7 @@ export function createUiStore(
     commandSearch: false,
     recentCommands,
     partDialog: null,
+    placing: null,
     viewSelector: null,
     dimension: null,
     viewer: null,

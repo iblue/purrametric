@@ -41,7 +41,8 @@ import type { Program, ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { MarkBuffers } from './mark-buffers';
-import type { SegmentBuffer, SlotStateTexture, TriangleSource } from './gpu-buffers';
+import type { SegmentBuffer, SegmentSource, SlotStateTexture, TriangleSource } from './gpu-buffers';
+import { placeAtIdentity } from './gpu-buffers';
 import type { CageBuffers, ShadedSet } from './cage-buffers';
 import type { LookTable } from './looks';
 import type { SectionPlane } from '../scene/section';
@@ -68,6 +69,8 @@ import {
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
+  CONTEXT_COLOR,
+  CONTEXT_EDGE,
   GHOST_ANALYSIS_BEHIND_OPACITY,
   GHOST_COLOR,
   GHOST_EDGE,
@@ -89,7 +92,7 @@ import { hasCornerValues } from './shaders/analysis';
 import { LINE_FRAGMENT, LINE_VERTEX, STYLED_LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
 import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
-import type { PlaneBuffers, ViewBuffers } from './view-buffers';
+import type { DrawnView, PlaneBuffers, ViewBuffers } from './view-buffers';
 
 /**
  * How far lines are drawn in front of their faces, in pixels of depth: a fixed depth would show lines behind steps. It
@@ -119,9 +122,14 @@ export interface FrameInput {
   /** How the active view's faces and edges are drawn. */
   readonly style: DisplayStyle;
   /** The active view, shaded, and the box around its faces. */
-  readonly active: { readonly buffers: ViewBuffers; readonly faceBounds: Bounds | null } | null;
+  readonly active: { readonly buffers: DrawnView; readonly faceBounds: Bounds | null } | null;
+  /**
+   * What surrounds the active view, drawn translucent around it in a neutral colour (an assembly around a part edited in
+   * context), or none; it does not enter shadows or occlusion.
+   */
+  readonly context: DrawnView | null;
   /** The ghost of an unapplied change, or none; it does not enter shadows or occlusion. */
-  readonly ghost: ViewBuffers | null;
+  readonly ghost: DrawnView | null;
   /** Objects drawn from other views over the model, each with its emphasis. */
   readonly references: readonly ViewBuffers[];
   /** The base planes. */
@@ -140,6 +148,12 @@ export interface FrameInput {
   readonly analysis: FaceAnalysis | null;
   /** The lighting of the shaded faces (clamped, see `clampedLighting`). */
   readonly lighting: Lighting;
+}
+
+/** How a translucent layer over the model (the context, the ghost) is drawn: its faces' colour and its edges' style. */
+interface TranslucentLayer {
+  readonly color: Vec3;
+  readonly edges: LineStyle;
 }
 
 /** Faces as a frame drew them (the model's, the cage's, the surface's), whose depth the frame restores after the ghost. */
@@ -314,7 +328,14 @@ export class Renderer {
    */
   private readonly triangleSideStyle = lineStyle(uniformTable(TRIANGLE_SIDE_COLOR), uniformTable(TRIANGLE_SIDE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
-  private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
+  private readonly ghostLayer: TranslucentLayer = {
+    color: GHOST_COLOR,
+    edges: lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH)),
+  };
+  private readonly contextLayer: TranslucentLayer = {
+    color: CONTEXT_COLOR,
+    edges: lineStyle(uniformTable(CONTEXT_EDGE), uniformTable(GHOST_EDGE_WIDTH)),
+  };
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   /** The edges of a cage: the emphasized ones from the tables, the others in their own style. */
   private readonly cageEdgeStyle = lineStyle(EDGE_COLORS, CAGE_EDGE_WIDTHS);
@@ -342,6 +363,7 @@ export class Renderer {
   ) {
     const programs = new ProgramCache(gl);
     this.programs = programs;
+    placeAtIdentity(gl);
     this.target = new FrameTarget(gl, rendering === 'full');
     // In the order the browser compiles them: the short programs first (the gradient of the background under the full
     // rendering, the lines, the flat fills, the ghost, the plain shading of the faces), then the long ones (the
@@ -564,6 +586,9 @@ export class Renderer {
     if (active !== null) {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, lines, true);
     }
+    if (frame.context !== null) {
+      this.drawGhost(frame.context, this.contextLayer, models, shading, lines);
+    }
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
         const ghost = frame.ghost;
@@ -586,7 +611,7 @@ export class Renderer {
           lines,
         );
       } else {
-        this.drawGhost(frame.ghost, models, shading, lines);
+        this.drawGhost(frame.ghost, this.ghostLayer, models, shading, lines);
       }
     }
     if (active !== null) {
@@ -656,7 +681,13 @@ export class Renderer {
    * Two draws of the ghost's faces, one of its edges, and the restored depth of the model's faces (`model`, none in a
    * wireframe; see `FaceShading.restoreDepth`), and those of the cage's faces or surface.
    */
-  private drawGhost(ghost: ViewBuffers, models: readonly DrawnModel[], shading: ShadingView, lines: LineFrame): void {
+  private drawGhost(
+    ghost: DrawnView,
+    layer: TranslucentLayer,
+    models: readonly DrawnModel[],
+    shading: ShadingView,
+    lines: LineFrame,
+  ): void {
     const gl = this.gl;
     const view = shading.view;
     gl.depthMask(true);
@@ -671,7 +702,7 @@ export class Renderer {
     gl.useProgram(g.handle);
     gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(g.uniforms.uView, false, view);
-    gl.uniform3fv(g.uniforms.uColor, GHOST_COLOR);
+    gl.uniform3fv(g.uniforms.uColor, layer.color);
     gl.uniform1f(g.uniforms.uOpacityFacing, GHOST_OPACITY_FACING);
     gl.uniform1f(g.uniforms.uOpacityGrazing, GHOST_OPACITY_GRAZING);
     gl.uniform4fv(g.uniforms.uSection, lines.faceSection);
@@ -681,7 +712,7 @@ export class Renderer {
     gl.uniform1i(g.uniforms.uThreads, UNIT_THREADS);
     gl.depthMask(false);
     ghost.faces.draw(gl.TRIANGLES);
-    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
+    this.drawLines(ghost.edges, ghost.states, layer.edges, lines, 'scene');
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.restoreModelDepth(models, shading);
@@ -697,7 +728,7 @@ export class Renderer {
    * # Cost
    * Two draws of the ghost's faces and one of its edges.
    */
-  private drawAnalysisGhost(ghost: ViewBuffers, drawOpaque: () => void, drawFaint: () => void, lines: LineFrame): void {
+  private drawAnalysisGhost(ghost: DrawnView, drawOpaque: () => void, drawFaint: () => void, lines: LineFrame): void {
     const gl = this.gl;
     gl.depthFunc(gl.GREATER);
     drawFaint();
@@ -705,7 +736,7 @@ export class Renderer {
     gl.depthMask(true);
     drawOpaque();
     gl.depthMask(false);
-    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
+    this.drawLines(ghost.edges, ghost.states, this.ghostLayer.edges, lines, 'scene');
   }
 
   /**
@@ -770,7 +801,7 @@ export class Renderer {
    * must have been cleared before and depth writes be on. Cut by the section unless `cut` is false.
    */
   private drawLines(
-    buffer: SegmentBuffer,
+    buffer: SegmentSource,
     states: SlotStateTexture,
     style: LineStyle,
     frame: LineFrame,

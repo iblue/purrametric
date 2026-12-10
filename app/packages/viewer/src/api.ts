@@ -7,6 +7,7 @@ import type {
   BasePlane,
   BasePlaneView,
   BuildDirection,
+  ComposedView,
   DebugObject,
   DebugValue,
   FrameView,
@@ -14,6 +15,7 @@ import type {
   LookView,
   ModelViews,
   NameId,
+  PoseView,
   Revived,
   ViewKind,
 } from '@purrametric/protocol';
@@ -71,10 +73,22 @@ export type CagePickKind = 'cageVertex' | 'cageEdge' | 'cageFace';
  * of debug values, and the elements of a cage. The elements of a cage are found only by `pickCage` and `pickCageBox`,
  * which answer in ids of the caller's (see [`CageHit`]), not in the names of the model; `pick` takes no cage kind.
  */
-export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug' | CagePickKind;
+export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug' | 'placement' | CagePickKind;
 
 /** What lies under the pointer. */
-export type PickHit = ModelHit | BasePlaneHit | OriginHit | DebugHit;
+export type PickHit = ModelHit | BasePlaneHit | OriginHit | DebugHit | PlacementHit;
+
+/**
+ * A face of a placed definition of the assembly shown (see [`Viewer.setAssembly`]) under the pointer: the placement by
+ * its index among the placements given, and the face by its name in the definition.
+ */
+export interface PlacementHit {
+  readonly kind: 'placement';
+  readonly placement: number;
+  readonly face: NameId;
+  /** The point hit, in world coordinates. */
+  readonly point: Vec3;
+}
 
 /** The origin of the world under the pointer. */
 export interface OriginHit {
@@ -641,6 +655,51 @@ export interface CageBoxHits {
   readonly faces: readonly number[];
 }
 
+/**
+ * A rigid motion from the coordinates of a definition into the world: where the definition's origin lies and the
+ * directions of its axes, the columns of the motion's matrix. Invariant (the kernel's): the axes are orthonormal and
+ * right-handed.
+ */
+export type Pose = Revived<PoseView>;
+
+/** A body of a placement drawn at a pose of its own (moved on its own by an exploded view). */
+export interface PlacedBody {
+  readonly body: NameId;
+  readonly pose: Pose;
+}
+
+/** A definition drawn at a pose: an occurrence of an assembly as the viewer draws it. */
+export interface Placement {
+  /** The definition drawn, a key of [`ShownAssembly.definitions`]. */
+  readonly definition: number;
+  readonly pose: Pose;
+  /** Bodies of the definition drawn at poses of their own; every other body is drawn at `pose`. */
+  readonly bodies: readonly PlacedBody[];
+  /** The emphasis of all of it, or none. */
+  readonly emphasis: Emphasis | null;
+  /** The look of all its faces, or none for the looks of its definition. */
+  readonly look: Look | null;
+}
+
+/**
+ * What the assembly shown is to the model views. `model`: it is the model, drawn shaded and picked in place of the
+ * active view (which is then empty). `context`: it surrounds the model views (a part edited in context, in the frame
+ * of the occurrence edited), drawn translucent around them, outside the shadows and the occlusion, and picked where
+ * nothing of the model views is nearer.
+ */
+export type AssemblyRole = 'model' | 'context';
+
+/**
+ * An assembly as the viewer draws it: the meshes of each definition once, in the definition's own coordinates, drawn
+ * at every placement of it. The viewer computes no pose: it draws each body under the pose it is given.
+ */
+export interface ShownAssembly {
+  /** The meshes of each definition by its id: its composed main view, of which only the bodies are drawn. */
+  readonly definitions: ReadonlyMap<number, ComposedView>;
+  readonly placements: readonly Placement[];
+  readonly role: AssemblyRole;
+}
+
 /** The 3D view. One instance per canvas. */
 export interface Viewer {
   /**
@@ -655,6 +714,24 @@ export interface Viewer {
    * looks, and the slot states of the views are written anew.
    */
   setModelViews(views: ModelViews): void;
+  /**
+   * Shows an assembly (see [`ShownAssembly`]), or none. A definition whose composed view is the one shown keeps what
+   * the viewer derived from it, so that a change of the placements alone (a pose, an emphasis) changes only the
+   * records drawn per placement. The relief of cosmetic threads is not drawn on placed bodies. Pickable as
+   * `placement`.
+   *
+   * # Preconditions
+   * Every placement's definition is among the definitions, and every body it moves on its own among the bodies of the
+   * definition's view.
+   *
+   * # Errors
+   * Throws `ViewerBug` otherwise, or for an inconsistent face mesh.
+   *
+   * # Cost
+   * O(f) for the f faces of the definitions whose views changed (their meshes assembled body by body, as the model
+   * views are); O(p · b) for p placements of definitions of b bodies (64 bytes per body drawn).
+   */
+  setAssembly(assembly: ShownAssembly | null): void;
   /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
   setActiveView(kind: ViewKind): void;
   /** Picks only this source view; null follows the shaded view. Overlays never participate. */

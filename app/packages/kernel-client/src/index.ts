@@ -48,15 +48,20 @@ export {
 } from './debug/debug-server-protocol';
 export { type Fetch, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';
 export {
+  ASSEMBLY_FORMAT,
   AUTOSAVE_TAG,
   type BusyState,
   changedPart,
+  changesDocument,
   type ClientEvent,
   type ClientListener,
+  type DocumentKind,
+  documentKind,
   type FontFile,
   KernelClient,
   type RequestOptions,
   type RequestOutcome,
+  replacedDocument,
   type SessionLossCause,
 } from './kernel-client';
 export { LOG_LIMIT, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';

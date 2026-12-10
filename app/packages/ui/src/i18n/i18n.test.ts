@@ -380,6 +380,83 @@ describe('formatTime', () => {
   });
 });
 
+describe('the codes of an assembly', () => {
+  /** Every code of an error of an assembly, its file and its edit in context the kernel sends. */
+  const CODES = [
+    'File.Format',
+    'File.Version',
+    'File.PoseNotRigid',
+    'File.DefinitionCycle',
+    'File.DefinitionMissing',
+    'File.DefinitionUnused',
+    'Definition.Cycle',
+    'Definition.Missing',
+    'Definition.Unused',
+    'Definition.NotAPart',
+    'Definition.MirrorPlaced',
+    'Definition.ContentKind',
+    'Definition.Measure.Area',
+    'Definition.Measure.MassProperties',
+    'Definition.MirrorImage.Surface',
+    'Definition.MirrorImage.Curve',
+    'Definition.MirrorImage.Tolerance',
+    ...[
+      'DefinitionIds',
+      'RootNotAssembly',
+      'MirrorOfMirror',
+      'TwoMirrors',
+      'Names',
+      'Counters',
+      'Seeds',
+      'Carriers',
+      'MirrorPlaced',
+    ].map((variant) => `Assembly.Malformed.${variant}`),
+    'Assembly.UnknownName',
+    'Assembly.PatternUnsupported',
+    'Assembly.NotASeed',
+    'Reference.Lost',
+    'Reference.Suppressed',
+    'Component.NotAPart',
+    'Component.PoseOutside',
+    'Pattern',
+    'Mirror.PlaneLost',
+    'InContext.Lost',
+    'InContext.Itself',
+    'Explode.Motion',
+    'Explode.Missing',
+  ];
+
+  it('have a text in both languages, and so have the states an assembly request can be refused in', () => {
+    for (const locale of LOCALES) {
+      for (const code of CODES) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      for (const state of ['AssemblyOpen', 'InContextOpen', 'InContextClosed', 'PartOpen']) {
+        expect([locale, state, Object.hasOwn(DICTIONARIES[locale], `wrongState.${state}`)]).toEqual([
+          locale,
+          state,
+          true,
+        ]);
+      }
+    }
+  });
+
+  it('say where a wrapped error arose, then word the error itself', () => {
+    const inner = DICTIONARIES.en['error.Parameter.LengthNotPositive'].replace('{n0}', '-2');
+    const pattern = { code: 'Pattern.Parameter.LengthNotPositive', objects: [7], numbers: [-2], position: null };
+    expect(messageText(errorMessage('en', pattern, nameOf))).toBe(`#7: ${inner}`);
+    const lost = DICTIONARIES.en['error.Reference.Lost'];
+    const plane = { code: 'Mirror.PlaneLost.Reference.Lost', objects: [8, 1], numbers: [], position: null };
+    expect(messageText(errorMessage('en', plane, nameOf))).toBe(
+      DICTIONARIES.en['error.Mirror.PlaneLost'].replace('{o0}', '#8').replace('{error}', lost),
+    );
+    const context = { code: 'InContext.Lost.Reference.Lost', objects: [5, 2], numbers: [], position: null };
+    expect(messageText(errorMessage('en', context, nameOf))).toBe(
+      DICTIONARIES.en['error.InContext.Lost'].replace('{o0}', '#5').replace('{error}', lost),
+    );
+  });
+});
+
 describe('preferredLocale', () => {
   it('takes the first language of ours the browser prefers', () => {
     expect(preferredLocale(['fr-FR', 'en-GB', 'de'])).toBe('en');

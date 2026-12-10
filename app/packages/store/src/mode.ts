@@ -1,4 +1,5 @@
 // What the user is doing: looking at the model, editing a sketch, or editing a feature's parameters on its page.
+import type { AssemblyPage } from './assembly';
 import type {
   DriverView,
   FeatureSpec,
@@ -92,13 +93,14 @@ export interface FeatureDraft {
 
 /**
  * The mode of the application. In `sketch` and `subd` the store holds the open sketch (`AppState.sketch`) or the open
- * cage (`AppState.subd`) that the mode edits.
+ * cage (`AppState.subd`) that the mode edits; in `assembly` a page of the assembly is open (see `AssemblyPage`).
  */
 export type Mode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
   | { readonly kind: 'subd'; readonly feature: NameId }
-  | { readonly kind: 'editFeature'; readonly draft: FeatureDraft };
+  | { readonly kind: 'editFeature'; readonly draft: FeatureDraft }
+  | { readonly kind: 'assembly'; readonly page: AssemblyPage };
 
 /** The mode at the start and after leaving a sketch or a page. */
 export const MODEL_MODE: Mode = { kind: 'model' };

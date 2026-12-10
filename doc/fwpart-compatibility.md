@@ -39,14 +39,14 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 10 | Full round | [fillet-full-round.md](fillet-full-round.md) | 9 | not built |
 | 11 | Freeform and Rebuild Face, the sides map | [freeform.md](freeform.md) | | not built |
 | 12 | Radius difference dimension | [sketch-radius-difference.md](sketch-radius-difference.md) | | not built |
-| 13 | Thin Extrude and Revolve | [thin-features.md](thin-features.md) | | not built |
+| 13 | Thin Extrude and Revolve | [thin-features.md](thin-features.md) | | built (the part tests of its files of the corpus run once the locator writes `located.chains`, point 1) |
 | 14 | Rib | [rib.md](rib.md) | 13 | not built |
 | 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | built (without the rebuild, which comes with row 16) |
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | not built |
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
-| 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session and protocol built; UI and the translation of mates, component patterns and lumps not built |
+| 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session, protocol and UI built; the translation of mates, component patterns and lumps not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | not built |
 | 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |
 

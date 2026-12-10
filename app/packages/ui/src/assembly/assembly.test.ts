@@ -1,0 +1,399 @@
+import type { BomRowView, Revived } from '@purrametric/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { COMMAND_TAB_PANELS, commandById } from '../commands/registry';
+import { SEPARATOR } from '../commands/command';
+import { currentCommandContext } from '../commands/current-context';
+import { documentTabs } from '../components/CommandToolbar';
+import { EnvironmentDouble } from '../components/shell.fixture';
+import { formatNumber, translate, type Translate } from '../i18n/i18n';
+import {
+  appHolding,
+  assemblyDocument,
+  BOLT,
+  BRACKET,
+  BRACKET_IMAGE,
+  editedView,
+  EXPLODE,
+  MIRROR,
+  PATTERN,
+  PIN,
+  startedAssembly,
+  VIEW,
+} from './assembly.fixture';
+import { childOccurrences } from './AssemblyTree';
+import { bomCsv, CSV_LINE_END, itemNumbers, rowPart } from './bom';
+import {
+  ASSEMBLY_OBJECT_MENU,
+  componentText,
+  COMPONENT_MENU,
+  inAssembly,
+  openObjectPage,
+  placementMenu,
+  selectedMembers,
+} from './commands';
+import { definitionText, occurrenceText, stateMarker } from './labels';
+import {
+  AXIS_FIELD,
+  explodeMotion,
+  explodeRequest,
+  firstField,
+  FIRST_FIELD,
+  gizmoFrame,
+  memberInto,
+  moveRequest,
+  newCircularPattern,
+  newLinearPattern,
+  openAssemblyPage,
+  NEW_SPACING,
+  pageComplete,
+  pageComponents,
+  pageRequest,
+  pickableOn,
+  pickedInto,
+  placeRequest,
+  placingDefinition,
+  PLANE_FIELD,
+  SEEDS_FIELD,
+  withSecondDirection,
+} from './pages';
+import { drawnOccurrences, insertedPose, placedComponent, placedOccurrence, shownAssembly } from './shown';
+
+const t: Translate = (key, params) => translate('en', key, params);
+
+/** A chosen file of the library entry `Bolt` with the content of `hash`. */
+function boltFile(hash: string) {
+  return {
+    source: { type: 'file', content: '', label: 'Bolt', library: { library: 'Bolt', hash } },
+    label: 'Bolt',
+  } as const;
+}
+
+/** A row of a bill of materials of two of `definition` at `level`. */
+function row(level: number, definition: number, volume: number | null): Revived<BomRowView> {
+  return { level, definition, quantity: 2, volume };
+}
+
+/** The paths of the occurrences drawn, in the order of the placements. */
+function drawnPaths(view = VIEW) {
+  return drawnOccurrences(assemblyDocument(view)).map((occurrence) => occurrence.path);
+}
+
+describe('the assembly the 3D view draws', () => {
+  it('draws every occurrence whose definition has meshes, not suppressed, hidden or edited in context', () => {
+    expect(drawnPaths()).toEqual([[11], [12], [14, 15], [16], [17]]);
+    expect(drawnPaths(editedView([12]))).toEqual([[11], [14, 15], [16], [17]]);
+  });
+
+  it('emphasizes the components of the root, hovered before selected, and nothing in the context of an edit', () => {
+    const shown = shownAssembly(assemblyDocument(), { selected: [11, 14], hover: 11 }, null);
+    expect(shown.role).toBe('model');
+    expect(shown.placements.map((placement) => placement.emphasis)).toEqual(['hover', null, 'selected', null, null]);
+    const context = shownAssembly(assemblyDocument(editedView([12])), { selected: [11], hover: 11 }, null);
+    expect(context.role).toBe('context');
+    expect(context.placements.every((placement) => placement.emphasis === null)).toBe(true);
+  });
+
+  it('draws a component being placed where the kernel will place it, if the document holds its definition', () => {
+    const placed = shownAssembly(
+      assemblyDocument(),
+      { selected: [], hover: null },
+      { definition: BOLT, at: [1, 2, 3] },
+    );
+    expect(placed.placements.at(-1)).toMatchObject({
+      definition: BOLT,
+      emphasis: 'offered',
+      pose: { origin: [1, 2, 3] },
+    });
+    const unknown = shownAssembly(
+      assemblyDocument(),
+      { selected: [], hover: null },
+      { definition: null, at: [1, 2, 3] },
+    );
+    expect(unknown.placements).toHaveLength(5);
+  });
+
+  it('places an inserted component at its point, not turned', () => {
+    expect(insertedPose([1, 2, 3])).toEqual({ origin: [1, 2, 3], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] });
+  });
+
+  it('tells the component of a placement, none in the context of an edit or for the one being placed', () => {
+    const document = assemblyDocument();
+    expect(placedOccurrence(document, 2)?.path).toEqual([14, 15]);
+    expect(placedComponent(document, 2)).toBe(14);
+    expect(placedComponent(document, 5)).toBeNull();
+    expect(placedComponent(assemblyDocument(editedView([12])), 0)).toBeNull();
+    expect(placedComponent(null, 0)).toBeNull();
+  });
+});
+
+describe('the texts of an assembly', () => {
+  it('names a component by its label and instance, an instance by its index, a mirror image as the opposite hand', () => {
+    const [first, , , , pin, instance, image] = VIEW.occurrences;
+    if (!first || !pin || !instance || !image) {
+      throw new Error('the fixture has these occurrences');
+    }
+    expect(occurrenceText(VIEW, first, t)).toBe('Bracket<1>');
+    expect(occurrenceText(VIEW, pin, t)).toBe('Pin<1>');
+    expect(occurrenceText(VIEW, instance, t)).toBe('Bracket (2, 1)');
+    expect(occurrenceText(VIEW, image, t)).toBe('Bracket (opposite hand)');
+    const mirror = VIEW.definitions.find((definition) => definition.id === BRACKET_IMAGE);
+    expect(mirror && definitionText(mirror, t)).toBe('Bracket (opposite hand)');
+  });
+
+  it('marks a component fixed or placed freely, an instance or a mirror image not at all', () => {
+    const [free, fixed, , , , instance, image] = VIEW.occurrences;
+    expect(free && stateMarker(free)?.text).toBe('tree.state.free');
+    expect(fixed && stateMarker(fixed)?.text).toBe('tree.state.fixed');
+    expect(instance && stateMarker(instance)).toBeNull();
+    expect(image && stateMarker(image)).toBeNull();
+  });
+
+  it('lists the occurrences one level below a path', () => {
+    expect(childOccurrences(VIEW, []).map((o) => o.path)).toEqual([[11], [12], [13], [14], [16], [17]]);
+    expect(childOccurrences(VIEW, [14]).map((o) => o.path)).toEqual([[14, 15]]);
+    expect(childOccurrences(VIEW, [11])).toEqual([]);
+  });
+});
+
+describe('the pages of an assembly', () => {
+  it('start a linear pattern along x and a circular one around z over a full turn', () => {
+    const linear = newLinearPattern([11]);
+    expect(linear.layout).toMatchObject({ type: 'linear', first: { spacing: NEW_SPACING }, second: null });
+    expect(linear.carriers).toEqual([null]);
+    const circular = newCircularPattern([11]);
+    expect(circular.layout).toMatchObject({ type: 'circular', axis: { type: 'base', axis: 'Z' } });
+  });
+
+  it('add and drop the second direction of a linear pattern with its carrier, keeping that of the first', () => {
+    const linear = { ...newLinearPattern([11]), carriers: [[14]] };
+    const two = withSecondDirection(linear, true);
+    expect(two.layout.type === 'linear' && two.layout.second?.direction).toEqual({ type: 'base', axis: 'Y' });
+    expect(two.carriers).toEqual([[14], null]);
+    expect(withSecondDirection(two, false).carriers).toEqual([[14]]);
+    expect(() => withSecondDirection(newCircularPattern([11]), true)).toThrow('second direction');
+  });
+
+  it('open with the field that needs a pick first, and let the view pick what the page takes', () => {
+    const mirror = { kind: 'mirror', target: null, seeds: [11], plane: null } as const;
+    expect(firstField(mirror)).toBe(PLANE_FIELD);
+    expect(firstField({ ...mirror, seeds: [] })).toBe(SEEDS_FIELD);
+    expect(firstField({ kind: 'move', component: null })).toBeNull();
+    expect(pickableOn(mirror, PLANE_FIELD)).toEqual(['placement', 'basePlane']);
+    expect(pickableOn({ kind: 'insert', source: null }, null)).toEqual([]);
+    const source = { source: { type: 'existing', definition: BOLT }, label: 'Bolt' } as const;
+    expect(pickableOn({ kind: 'insert', source }, null)).toContain('placement');
+  });
+
+  it('take a component the user placed as the one moved or a seed, any member into a step', () => {
+    const move = { kind: 'move', component: null } as const;
+    expect(memberInto(move, null, 12, VIEW)).toEqual({ kind: 'move', component: 12 });
+    expect(memberInto(move, null, 16, VIEW)).toBeNull();
+    const pattern = { kind: 'pattern', target: null, spec: newLinearPattern([11]) } as const;
+    const toggled = memberInto(pattern, SEEDS_FIELD, 11, VIEW);
+    expect(toggled?.kind === 'pattern' && toggled.spec.seeds).toEqual([]);
+    expect(memberInto(pattern, FIRST_FIELD, 12, VIEW)).toBeNull();
+    const explode = { kind: 'explode', view: EXPLODE, moved: [] } as const;
+    expect(memberInto(explode, null, 16, VIEW)).toEqual({ ...explode, moved: [16] });
+  });
+
+  it('skip an instance of the pattern edited that is clicked, whatever field is active, and bring it back', () => {
+    const app = appHolding();
+    const page = { kind: 'pattern', target: PATTERN, spec: newLinearPattern([11]) } as const;
+    const skipped = memberInto(page, SEEDS_FIELD, 16, VIEW);
+    expect(skipped?.kind === 'pattern' && skipped.spec.skip).toEqual([{ first: 2, second: 1 }]);
+    expect(skipped && memberInto(skipped, FIRST_FIELD, 16, VIEW)).toMatchObject({ spec: { skip: [] } });
+    // A click on its face in the view skips it too: the faces of an instance cannot carry the pattern's own direction.
+    const face = { kind: 'placement', placement: 3, face: 99, point: [0, 0, 0] } as const;
+    expect(pickedInto(page, FIRST_FIELD, face, app)).toMatchObject({
+      spec: { skip: [{ first: 2, second: 1 }], carriers: [null] },
+    });
+    // A new pattern has no instances yet; another pattern's instance is neither a seed nor skipped.
+    expect(memberInto({ ...page, target: null }, SEEDS_FIELD, 16, VIEW)).toBeNull();
+    expect(memberInto({ ...page, target: MIRROR }, SEEDS_FIELD, 16, VIEW)).toBeNull();
+  });
+
+  it('take a face as a direction or a plane, and a base plane as a plane', () => {
+    const app = appHolding();
+    const face = { kind: 'placement', placement: 2, face: 99, point: [0, 0, 0] } as const;
+    const pattern = { kind: 'pattern', target: null, spec: newCircularPattern([11]) } as const;
+    const onFace = pickedInto(pattern, AXIS_FIELD, face, app);
+    expect(onFace?.kind === 'pattern' && onFace.spec.layout.type === 'circular' && onFace.spec.layout.axis).toEqual({
+      type: 'on',
+      reference: 99,
+    });
+    expect(onFace?.kind === 'pattern' && onFace.spec.carriers).toEqual([[14, 15]]);
+    const mirror = { kind: 'mirror', target: null, seeds: [11], plane: null } as const;
+    expect(pickedInto(mirror, PLANE_FIELD, { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] }, app)).toMatchObject({
+      plane: { type: 'base', plane: 'Top' },
+    });
+    expect(pickedInto(mirror, PLANE_FIELD, face, app)).toMatchObject({
+      plane: { type: 'on', source: { path: [14, 15], reference: 99 } },
+    });
+    expect(pickedInto(mirror, SEEDS_FIELD, face, app)).toMatchObject({ seeds: [11, 14] });
+  });
+
+  it('place a chosen definition where a click hits, and at the origin on OK', () => {
+    const source = { source: { type: 'existing', definition: BOLT }, label: 'Bolt' } as const;
+    const page = { kind: 'insert', source } as const;
+    const hit = { kind: 'placement', placement: 0, face: 3, point: [4, 5, 6] } as const;
+    expect(placeRequest(page, hit)).toMatchObject({ type: 'insertComponent', at: [4, 5, 6] });
+    expect(placeRequest(page, null)).toBeNull();
+    expect(placeRequest({ kind: 'insert', source: null }, hit)).toBeNull();
+    expect(pageRequest(page)).toMatchObject({ type: 'insertComponent', at: [0, 0, 0] });
+  });
+
+  it('send a pattern or a mirror only once it has seeds and a plane; the pages that move send nothing on OK', () => {
+    const pattern = { kind: 'pattern', target: null, spec: newLinearPattern([]) } as const;
+    expect(pageComplete(pattern)).toBe(false);
+    expect(pageRequest({ ...pattern, spec: newLinearPattern([11]) })).toMatchObject({ type: 'addComponentPattern' });
+    expect(pageRequest({ ...pattern, target: 20, spec: newLinearPattern([11]) })).toMatchObject({
+      type: 'editComponentPattern',
+      pattern: 20,
+    });
+    const mirror = { kind: 'mirror', target: null, seeds: [11], plane: null } as const;
+    expect(pageComplete(mirror)).toBe(false);
+    expect(pageRequest({ ...mirror, plane: { type: 'base', plane: 'Right' } })).toMatchObject({
+      type: 'addComponentMirror',
+    });
+    expect(pageComplete({ kind: 'move', component: null })).toBe(true);
+    expect(pageRequest({ kind: 'move', component: 11 })).toBeNull();
+  });
+
+  it('move a component by a shift or a turn, and step an exploded view by a direction and its distance', () => {
+    const move = { kind: 'move', component: 11 } as const;
+    expect(moveRequest(move, { kind: 'shift', shift: [1, 2, 3] })).toMatchObject({
+      motion: { type: 'translate', shift: [1, 2, 3] },
+    });
+    expect(moveRequest({ kind: 'move', component: null }, { kind: 'shift', shift: [1, 2, 3] })).toBeNull();
+    expect(explodeMotion({ kind: 'shift', shift: [0, 3, 4] })).toEqual({
+      type: 'translate',
+      direction: [0, 0.6, 0.8],
+      distance: 5,
+    });
+    expect(explodeMotion({ kind: 'shift', shift: [0, 0, 0] })).toBeNull();
+    const explode = { kind: 'explode', view: EXPLODE, moved: [11] } as const;
+    expect(explodeRequest(explode, { type: 'spread', factor: 2 })).toMatchObject({
+      type: 'editExplodeStep',
+      step: null,
+      moved: [{ path: [11], body: null }],
+    });
+    expect(explodeRequest({ ...explode, moved: [] }, { type: 'spread', factor: 2 })).toBeNull();
+  });
+
+  it('find the definition a component being placed will be of: chosen, or the same version of a library entry', () => {
+    const existing = { source: { type: 'existing', definition: BRACKET }, label: 'Bracket' } as const;
+    expect(placingDefinition(VIEW, existing)).toBe(BRACKET);
+    expect(placingDefinition(VIEW, boltFile('abc'))).toBe(BOLT);
+    expect(placingDefinition(VIEW, boltFile('other'))).toBeNull();
+  });
+
+  it('show what a page holds as selected and stand the handles at the first component it moves', () => {
+    expect(pageComponents({ kind: 'explode', view: EXPLODE, moved: [12, 11] })).toEqual([12, 11]);
+    expect(gizmoFrame({ kind: 'explode', view: EXPLODE, moved: [12, 11] }, VIEW)?.origin).toEqual([12, 0, 0]);
+    expect(gizmoFrame({ kind: 'move', component: null }, VIEW)).toBeNull();
+  });
+});
+
+describe('the bill of materials', () => {
+  it('numbers the rows by their levels', () => {
+    expect(itemNumbers([row(0, 1, 1), row(1, 4, 1), row(1, 4, 1), row(2, 4, 1), row(0, 2, 1)])).toEqual([
+      '1',
+      '1.1',
+      '1.2',
+      '1.2.1',
+      '2',
+    ]);
+    expect(itemNumbers([row(0, 1, 1), row(0, 2, 1)])).toEqual(['1', '2']);
+    expect(() => itemNumbers([row(1, 1, 1)])).toThrow('at most one level below');
+  });
+
+  it('names the part of a row as the tree does, and nothing for a definition the assembly lacks', () => {
+    expect(rowPart(VIEW, row(0, BRACKET, 1), t)).toBe('Bracket');
+    expect(rowPart(VIEW, row(0, BRACKET_IMAGE, 1), t)).toBe('Bracket (opposite hand)');
+    expect(rowPart(VIEW, row(0, 99, 1), t)).toBe('');
+  });
+
+  it('writes a line of titles and a line per row, quoting a field with a separator and leaving out no volume', () => {
+    const definitions = VIEW.definitions.filter((definition) => definition.id !== PIN);
+    definitions.push({ id: PIN, label: 'Pin; long', kind: { type: 'part' }, source: null, failure: null });
+    const view = { ...VIEW, definitions };
+    const csv = bomCsv(view, [row(0, BRACKET, 1234.5), row(0, PIN, null)], t, 'en');
+    expect(csv.split(CSV_LINE_END)).toEqual([
+      'Item;Part;Quantity;Volume (mm³)',
+      `1;Bracket;2;${formatNumber('en', 1234.5)}`,
+      '2;"Pin; long";2;',
+      '',
+    ]);
+  });
+});
+
+describe('the commands of an assembly', () => {
+  it('lists only commands of the registry on its tab and in its menus', () => {
+    for (const id of [
+      ...COMMAND_TAB_PANELS.assembly.flatMap((panel) => panel.sections.flat()),
+      ...COMPONENT_MENU,
+      ...ASSEMBLY_OBJECT_MENU,
+    ]) {
+      expect(id === SEPARATOR || commandById(id).id === id).toBe(true);
+    }
+  });
+
+  it('take the members of the root the selection holds, none while a part is edited in context', () => {
+    const app = appHolding();
+    app.store.setState({ selection: [12, 16, 99] });
+    expect(selectedMembers(app.store.getState()).map((o) => o.path)).toEqual([[12], [16]]);
+    app.store.setState({ assembly: assemblyDocument(editedView([12])) });
+    expect(selectedMembers(app.store.getState())).toEqual([]);
+  });
+
+  it('open the menu of a component on it, selected, and on another component in context the menu of its face', () => {
+    const app = appHolding();
+    expect(placementMenu(app, 1, 7)).toEqual({ commands: COMPONENT_MENU, occurrence: null });
+    expect(app.store.getState().selection).toEqual([12]);
+    app.store.setState({ assembly: assemblyDocument(editedView([12])) });
+    expect(placementMenu(app, 0, 7)).toEqual({
+      commands: ['inContextPlane'],
+      occurrence: { path: [11], reference: 7 },
+    });
+  });
+
+  it('run on the assembly as the model only: not on a part, while a part is edited in context or a page is open', async () => {
+    const { app, ui } = await startedAssembly();
+    const contextOf = () => currentCommandContext(app, ui, new EnvironmentDouble(), null, null, null);
+    expect(inAssembly(contextOf())).toBe(true);
+    openAssemblyPage(app, ui, { kind: 'move', component: null });
+    expect(inAssembly(contextOf())).toBe(false);
+    app.actions.closeAssemblyPage();
+    app.store.setState({ assembly: assemblyDocument(editedView([11])) });
+    expect(inAssembly(contextOf())).toBe(false);
+    app.store.setState({ assembly: null });
+    expect(inAssembly(contextOf())).toBe(false);
+  });
+
+  it('name a component of the root for the pages, none that the assembly lacks', () => {
+    const app = appHolding();
+    const context = { state: app.store.getState(), t };
+    expect(componentText(context, 12)).toBe('Bracket<2>');
+    expect(componentText(context, 15)).toBeNull();
+    expect(componentText({ state: appHolding(null).store.getState(), t }, 12)).toBeNull();
+  });
+
+  it('open the page of a mirror or an exploded view by its name, and none for a component', async () => {
+    const { app, ui } = await startedAssembly();
+    expect(openObjectPage(app, ui, VIEW, MIRROR)).toBe(true);
+    expect(app.store.getState().mode).toMatchObject({
+      kind: 'assembly',
+      page: { kind: 'mirror', target: MIRROR, seeds: [11] },
+    });
+    expect(openObjectPage(app, ui, VIEW, EXPLODE)).toBe(true);
+    expect(app.store.getState().mode).toMatchObject({ kind: 'assembly', page: { kind: 'explode', view: EXPLODE } });
+    expect(openObjectPage(app, ui, VIEW, 11)).toBe(false);
+  });
+
+  it('show the tab of the assembly in place of those of a part', () => {
+    expect(documentTabs(true, false)).toEqual(['assembly']);
+    expect(documentTabs(true, true)).toEqual(['assembly', 'debug']);
+    expect(documentTabs(false, false)).not.toContain('assembly');
+  });
+});

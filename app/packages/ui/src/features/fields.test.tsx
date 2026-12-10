@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { translate } from '../i18n/i18n';
-import { ChoiceField, enteredWholeNumber, IconSelectField, type IconSelectOption } from './fields';
+import { ChoiceField, enteredWholeNumber, ErrorPlaceMark, IconSelectField, type IconSelectOption } from './fields';
 
 // The field needs nothing of the context but the language.
 vi.mock('../context', async (original) => ({
@@ -152,5 +152,25 @@ describe('enteredWholeNumber', () => {
   it('takes no number above the largest value', () => {
     expect(enteredWholeNumber('100', 3, 100)).toBe(100);
     expect(enteredWholeNumber('101', 3, 100)).toBeNull();
+  });
+});
+
+describe('ErrorPlaceMark', () => {
+  afterEach(cleanup);
+
+  it('underlines the characters of the error after the text before it, shifted by the scroll of the input', () => {
+    const { container } = render(<ErrorPlaceMark text="1+*2" place={[2, 3]} scrolled={7} />);
+    expect(container.querySelector('.pm-error-chars')?.textContent).toBe('*');
+    const line = container.querySelector('.pm-error-place > span');
+    expect(line?.textContent).toBe('1+*');
+    expect(line instanceof HTMLElement && line.style.transform).toBe('translateX(-7px)');
+  });
+
+  it('marks an error at the end of the text as one character after it, and nothing without a place', () => {
+    const { container } = render(<ErrorPlaceMark text="10 +" place={[4, 5]} scrolled={0} />);
+    expect(container.querySelector('.pm-error-chars')?.textContent).toBe(' ');
+    cleanup();
+    const none = render(<ErrorPlaceMark text="10" place={null} scrolled={0} />);
+    expect(none.container.innerHTML).toBe('');
   });
 });

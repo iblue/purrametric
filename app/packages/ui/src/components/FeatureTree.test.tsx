@@ -29,7 +29,12 @@ async function treeFixture() {
       }
       return {
         kind: 'ok',
-        body: { type: 'part', part: { ...initial.body.part, rollback: request.body.edit.position }, views: [] },
+        body: {
+          type: 'part',
+          part: { ...initial.body.part, rollback: request.body.edit.position },
+          views: [],
+          around: null,
+        },
       };
     }
     return answer(request);

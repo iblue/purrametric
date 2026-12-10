@@ -1,18 +1,20 @@
 //! Profiles for features: the boundary of chosen regions as loops, so that extrude, revolve, sweep and loft do not
-//! each write it again.
+//! each write it again. Steps 2 to 6 join any areas of an arrangement of named curves ([`joined_areas`]): the
+//! regions here, the areas of walls for thin features.
 //!
 //! 1. **Regions:** the regions of the sketch for the names.
-//! 2. **Neighbours:** two chosen regions are neighbours if they share an edge: a segment of the same entity over the
-//!    same range, in opposite directions, compared exactly because both come from the same edge. Regions that touch
-//!    only at a node are no neighbours; together they would give a face that touches itself in a point. Profiles are
-//!    the connected components.
+//! 2. **Neighbours:** two chosen regions are neighbours if they share an edge: a segment of the same curve of the same
+//!    entity over the same range, in opposite directions, compared exactly because both come from the same edge.
+//!    Regions that touch only at a node are no neighbours; together they would give a face that touches itself in a
+//!    point. Profiles are the connected components.
 //! 3. **Common boundary:** every segment that occurs in opposite direction in another region of the profile goes with
 //!    its counterpart: the line between two chosen halves, the boundary of a hole whose inside is chosen too.
 //! 4. **Loops:** the remaining segments join at their corners. Where several begin at a corner (regions of the profile
 //!    also touch there), the loop goes on with the one that turns most to the left, by the order of the regions.
-//! 5. **Joining:** two consecutive segments of the same entity whose ranges meet at the corner, in the same direction,
-//!    with no other segment beginning there, become one segment and the corner goes. A rectangle halved by a line
-//!    whose halves are both chosen has four corners again; a circle with both halves chosen is one segment again.
+//! 5. **Joining:** two consecutive segments of the same curve of the same entity whose ranges meet at the corner, in
+//!    the same direction, with no other segment beginning there, become one segment and the corner goes. A rectangle
+//!    halved by a line whose halves are both chosen has four corners again; a circle with both halves chosen is one
+//!    segment again.
 //! 6. **Order:** the loop of positive area is the outer contour and comes first, the holes after it by their first
 //!    corner (x, then y). Every loop begins at its lexicographically smallest corner, so the same regions give the
 //!    same loops however they were chosen.
@@ -39,19 +41,20 @@ use pm_numerics::{
 use crate::error::SketchError;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::counterclockwise;
-use crate::regions::Region;
 use crate::sketch::Sketch;
 
 /// The boundary of connected chosen regions.
 ///
 /// Invariant: `loops[0]` is the outer contour (counterclockwise seen from +z), the further loops are holes
-/// (clockwise); the area lies left of every loop; `regions` is sorted by name. Established by [`Sketch::profiles`].
+/// (clockwise); the area lies left of every loop; `sources` is sorted by name. Established by
+/// [`Sketch::profiles`] and [`Sketch::walls`].
 #[derive(Clone, Debug)]
 pub struct SketchProfile {
     /// The outer contour first, then the holes.
     pub loops: Vec<SketchLoop>,
-    /// The regions the profile consists of, sorted by name, as the sources of the names of the caps.
-    pub regions: Vec<Name>,
+    /// What the profile is made of, sorted by name, as the sources of the names of the caps: the regions it consists
+    /// of; for a wall the regions and entities whose contours it thickens.
+    pub sources: Vec<Name>,
 }
 
 /// A segment of a region with the corners at its start and end; both empty on a closed curve without corners.
@@ -71,13 +74,13 @@ fn opposite(a: &SketchSegment, b: &SketchSegment) -> bool {
             "ends of segments of one arrangement: the same edge has the same numbers in both regions",
         ) == Ordering::Equal
     };
-    a.entity == b.entity && same(a.t0, b.t0) && same(a.t1, b.t1) && a.reversed != b.reversed
+    a.entity == b.entity && a.curve == b.curve && same(a.t0, b.t0) && same(a.t1, b.t1) && a.reversed != b.reversed
 }
 
-/// The pieces of the loops of a region, each with the corners at its ends.
-fn pieces(region: &Region) -> Vec<Piece> {
+/// The pieces of the loops of an area, each with the corners at its ends.
+fn pieces(loops: &[SketchLoop]) -> Vec<Piece> {
     let mut out = Vec::new();
-    for lane in &region.loops {
+    for lane in loops {
         let n = lane.segments.len();
         for (i, segment) in lane.segments.iter().enumerate() {
             out.push(Piece {
@@ -113,72 +116,109 @@ impl Sketch {
         }
         chosen.sort();
         chosen.dedup();
-        let pieces_of: Vec<Vec<Piece>> = chosen.iter().map(|&i| pieces(&all[i])).collect();
-        let mut sets = DisjointSets::new(chosen.len());
-        for a in 0..chosen.len() {
-            for b in a + 1..chosen.len() {
-                let neighbours = pieces_of[a]
-                    .iter()
-                    .any(|x| pieces_of[b].iter().any(|y| opposite(&x.segment, &y.segment)));
-                if neighbours {
-                    sets.union(a, b);
-                }
-            }
-        }
+        let areas: Vec<&[SketchLoop]> = chosen.iter().map(|&i| all[i].loops.as_slice()).collect();
         let mut profiles = Vec::new();
-        for members in sets.groups() {
-            let mut remaining: Vec<Piece> = Vec::new();
-            for &m in &members {
-                for p in &pieces_of[m] {
-                    let shared = members
-                        .iter()
-                        .filter(|&&o| o != m)
-                        .any(|&o| pieces_of[o].iter().any(|q| opposite(&p.segment, &q.segment)));
-                    if !shared {
-                        remaining.push(p.clone());
-                    }
-                }
-            }
-            let mut loops = trace(remaining)?;
-            for lane in &mut loops {
-                join(lane);
-                rotate(lane);
-            }
-            // A connected profile has exactly one outer contour, of positive area, and its holes have negative
-            // areas: the loop of the largest signed area is the outer contour.
-            let areas: Vec<f64> = loops.iter().map(SketchLoop::signed_area).collect();
-            let outer = (1..loops.len()).fold(0, |best, k| {
-                match compare_exact(
-                    areas[k],
-                    areas[best],
-                    "the largest of the signed areas of the loops of a profile, the only positive one: never tied",
-                ) {
-                    Ordering::Greater => k,
-                    Ordering::Less | Ordering::Equal => best,
-                }
-            });
-            assert!(
-                compare_exact(
-                    areas[outer],
-                    0.0,
-                    "the signed area of the outer contour, positive by the orientation of the arrangement: checked as \
-                     the invariant",
-                ) == Ordering::Greater,
-                "a connected profile has exactly one outer contour, of positive area; the largest area is {}",
-                areas[outer]
-            );
-            let outer = vec![loops.remove(outer)];
-            let mut holes = loops;
-            holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
-            let loops: Vec<SketchLoop> = outer.into_iter().chain(holes).collect();
+        for JoinedAreas { loops, members } in joined_areas(&areas)? {
             below_minimum_size(loops.iter().flat_map(|l| &l.segments))?;
             let mut names: Vec<Name> = members.iter().map(|&m| all[chosen[m]].name.clone()).collect();
             names.sort();
-            profiles.push(SketchProfile { loops, regions: names });
+            profiles.push(SketchProfile { loops, sources: names });
         }
-        profiles.sort_by(|a, b| a.regions[0].cmp(&b.regions[0]));
+        profiles.sort_by(|a, b| a.sources[0].cmp(&b.sources[0]));
         Ok(profiles)
     }
+}
+
+/// Areas of one arrangement joined into one profile ([`joined_areas`]).
+///
+/// Invariant: `loops` holds the outer contour first and the holes after it in their order (steps 4 to 6 of the
+/// module); `members` is ascending and not empty. Established by [`joined_areas`].
+pub(crate) struct JoinedAreas {
+    /// The loops of the joined boundary.
+    pub(crate) loops: Vec<SketchLoop>,
+    /// The indices of the areas joined, into the areas given to [`joined_areas`].
+    pub(crate) members: Vec<usize>,
+}
+
+/// Steps 2 to 6 of the module: the areas given by their loops (each the loops of an area of one arrangement, outer
+/// contour first) joined into profiles where they share an edge, their common edges gone and consecutive pieces of
+/// one curve joined. Per profile its loops, the outer contour first and the holes ordered, and the indices of the
+/// areas it consists of, ascending ([`JoinedAreas`]).
+///
+/// # Preconditions
+/// The areas are areas of one arrangement ([`crate::regions::Area`]), each given once.
+///
+/// # Errors
+/// [`SketchError::IntersectionFailed`] where segments that begin at one corner cannot be ordered.
+///
+/// # Cost
+/// O(s²) comparisons for the s segments of the areas, O(s) for tracing and joining.
+pub(crate) fn joined_areas(areas: &[&[SketchLoop]]) -> Result<Vec<JoinedAreas>, SketchError> {
+    let pieces_of: Vec<Vec<Piece>> = areas.iter().map(|loops| pieces(loops)).collect();
+    let mut sets = DisjointSets::new(areas.len());
+    for a in 0..areas.len() {
+        for b in a + 1..areas.len() {
+            let neighbours = pieces_of[a]
+                .iter()
+                .any(|x| pieces_of[b].iter().any(|y| opposite(&x.segment, &y.segment)));
+            if neighbours {
+                sets.union(a, b);
+            }
+        }
+    }
+    let mut profiles = Vec::new();
+    for members in sets.groups() {
+        let mut remaining: Vec<Piece> = Vec::new();
+        for &m in &members {
+            for p in &pieces_of[m] {
+                let shared = members
+                    .iter()
+                    .filter(|&&o| o != m)
+                    .any(|&o| pieces_of[o].iter().any(|q| opposite(&p.segment, &q.segment)));
+                if !shared {
+                    remaining.push(p.clone());
+                }
+            }
+        }
+        let mut loops = trace(remaining)?;
+        for lane in &mut loops {
+            join(lane);
+            rotate(lane);
+        }
+        // A connected profile has exactly one outer contour, of positive area, and its holes have negative areas: the
+        // loop of the largest signed area is the outer contour.
+        let areas: Vec<f64> = loops.iter().map(SketchLoop::signed_area).collect();
+        let outer = (1..loops.len()).fold(0, |best, k| {
+            match compare_exact(
+                areas[k],
+                areas[best],
+                "the largest of the signed areas of the loops of a profile, the only positive one: never tied",
+            ) {
+                Ordering::Greater => k,
+                Ordering::Less | Ordering::Equal => best,
+            }
+        });
+        assert!(
+            compare_exact(
+                areas[outer],
+                0.0,
+                "the signed area of the outer contour, positive by the orientation of the arrangement: checked as the \
+                 invariant",
+            ) == Ordering::Greater,
+            "a connected profile has exactly one outer contour, of positive area; the largest area is {}",
+            areas[outer]
+        );
+        let outer = vec![loops.remove(outer)];
+        let mut holes = loops;
+        holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
+        let mut members = members;
+        members.sort();
+        profiles.push(JoinedAreas {
+            loops: outer.into_iter().chain(holes).collect(),
+            members,
+        });
+    }
+    Ok(profiles)
 }
 
 /// Step 7: checks that every one of `segments` is surely longer than the minimum size, [`MIN_FEATURE_FACTOR`] times the
@@ -281,10 +321,10 @@ fn trace(pieces: Vec<Piece>) -> Result<Vec<SketchLoop>, SketchError> {
     Ok(loops)
 }
 
-/// True if segment `b` continues `a` on the same entity in the same direction, their ranges meeting (for a closed
-/// curve up to a multiple of the period).
+/// True if segment `b` continues `a` on the same curve of the same entity in the same direction, their ranges meeting
+/// (for a closed curve up to a multiple of the period).
 fn continues(a: &SketchSegment, b: &SketchSegment) -> bool {
-    if a.entity != b.entity || a.reversed != b.reversed {
+    if a.entity != b.entity || a.curve != b.curve || a.reversed != b.reversed {
         return false;
     }
     let (end, start) = if a.reversed { (a.t0, b.t1) } else { (a.t1, b.t0) };

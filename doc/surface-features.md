@@ -20,7 +20,7 @@ A sweep is the product of a profile with a path: each cell of the result is the 
 | edge | edge (copy) | face (side face) |
 | face | face (cap at the ends of an open path) | the volume |
 
-A profile with a face gives a solid, a profile of curves only a sheet. It is the same product and the same code; the profile of curves lacks the third row. The loft follows the same rule with its sections instead of a moved profile. Everything else follows from this, without a rule of its own:
+A profile with a face gives a solid, a profile of curves only a sheet. It is the same product and the same code; the profile of curves lacks the third row. The loft follows the same rule with its sections instead of a moved profile. A third kind of result, the thin feature, gives the curves a face before the product: the wall of their contours, the area between their offsets to both sides, is a profile with a face like a region and sweeps a solid ([thin-features.md](thin-features.md)). Everything else follows from this, without a rule of its own:
 
 - **No caps.** A sheet has boundary edges at both ends of an open path, the copies of the edges of the profile.
 - **What no segment moves does not belong to the result.** An edge on the axis of every segment creates no side face; in the solid the caps hold its copy, without caps nothing holds it. The same applies to a vertex that has no edge left.

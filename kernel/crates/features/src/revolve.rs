@@ -97,9 +97,10 @@ impl RevolveFeature {
     }
 
     /// The numbers the revolution has as it is, to read or write: its angle ([`FeatureParameter::Extent`] of one side
-    /// or a symmetric extent, [`FeatureParameter::First`] and [`FeatureParameter::Second`] of two sides).
+    /// or a symmetric extent, [`FeatureParameter::First`] and [`FeatureParameter::Second`] of two sides), and the
+    /// thicknesses of a wall ([`crate::ThinWall`]).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
-        match &mut self.extent {
+        let mut numbers = match &mut self.extent {
             RevolveExtent::OneSide(angle) | RevolveExtent::Symmetric(angle) => {
                 vec![(FeatureParameter::Extent, NumberSlot::angle(angle))]
             }
@@ -107,7 +108,11 @@ impl RevolveFeature {
                 (FeatureParameter::First, NumberSlot::angle(first)),
                 (FeatureParameter::Second, NumberSlot::angle(second)),
             ],
+        };
+        if let ProfileResult::Thin { wall, .. } = &mut self.result {
+            numbers.extend(wall.numbers());
         }
+        numbers
     }
 
     /// Takes the revolution into a mirror image: a reflection reverses the sense of a turn.
@@ -218,8 +223,8 @@ impl RevolveFeature {
         let plane = Plane::new(frame.transformed(&turn));
         let motion = ToolMotion::Revolve(&axis, angle);
         match &self.result {
-            ProfileResult::Solid(operation) => {
-                let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
+            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => {
+                let profiles = self.result.profiles(&entry.sketch, &profile)?;
                 let tools = profiles
                     .iter()
                     .map(|profile| swept_tool(ctx, profile, &place, plane, motion))

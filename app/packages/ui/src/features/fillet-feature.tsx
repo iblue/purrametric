@@ -449,6 +449,7 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':

@@ -406,6 +406,7 @@ pub(super) fn finish(ui: &mut Ui) -> (PartView, Vec<ModelView>) {
         ReplyBody::SubdClosed {
             part: Some(part),
             views,
+            ..
         } => (part, views),
         other => panic!("a closed cage and the part, not {other:?}"),
     }
@@ -570,7 +571,10 @@ fn cancel_drops_the_edits_and_a_draft_is_removed_with_its_cage() {
     let finished = cage.held.clone();
     cage.edit(vec![translation(vec![vertex(1)], [0.0, 0.0, 3.0])]);
     assert_ne!(cage.held, finished);
-    let ReplyBody::SubdClosed { part: closed, views } = cage.ui.send(RequestBody::CancelSubd { quality: None }) else {
+    let ReplyBody::SubdClosed {
+        part: closed, views, ..
+    } = cage.ui.send(RequestBody::CancelSubd { quality: None })
+    else {
         panic!("the cage is closed")
     };
     assert!(closed.is_none() && views.is_empty());

@@ -31,6 +31,8 @@ import {
   selectedProfile,
   tabResultKind,
   withResultKind,
+  resultNumbers,
+  ThinSection,
 } from './tool-body';
 
 type RevolveSpec = SpecOf<'revolve'>;
@@ -120,6 +122,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'upToOffset':
     case 'modifiedPlace':
     case 'thickness':
+    case 'secondThickness':
     case 'strength':
     case 'vector':
     case 'factor':
@@ -181,6 +184,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':
@@ -257,7 +261,7 @@ export function newRevolve(state: AppState, kind: ResultKind): RevolveSpec {
   };
 }
 
-function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
+function RevolvePage({ spec, awaiting, failure, change }: FeaturePageProps<'revolve'>) {
   const { app } = useUiContext();
   const { extent } = spec;
   const props = { spec, awaiting, change };
@@ -319,14 +323,20 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
           </>
         )}
       </Section>
+      <ThinSection {...props} failure={failure} />
       <OperationSection {...props} scope={SCOPE} />
     </>
   );
 }
 
-/** The numbers of a revolution: the angle of one side or of both together, or the angle of each of two sides. */
+/**
+ * The numbers of a revolution: the angle of one side or of both together, or the angle of each of two sides; the
+ * thicknesses of a wall (see `resultNumbers`).
+ */
 function revolveNumbers(spec: RevolveSpec): readonly Revived<FeatureParameter>[] {
-  return spec.extent.type === 'twoSides' ? [{ type: 'first' }, { type: 'second' }] : [{ type: 'extent' }];
+  const angles: readonly Revived<FeatureParameter>[] =
+    spec.extent.type === 'twoSides' ? [{ type: 'first' }, { type: 'second' }] : [{ type: 'extent' }];
+  return [...angles, ...resultNumbers(spec.result)];
 }
 
 /** The revolve feature in the registry. */

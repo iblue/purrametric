@@ -11,10 +11,10 @@ import { useCommandValue, useCurrentCommandContext } from './use-commands';
 
 /**
  * The looks of command buttons: in the command toolbar, as a segment of a panel of the command toolbar, as the button
- * that opens the search of commands, in the title bar, the HUD of the view, a menu of the HUD, and the corner of the
- * view.
+ * that opens the search of commands, in the title bar, the HUD of the view, a menu of the HUD, the corner of the view,
+ * and a banner over the view.
  */
-export type CommandButtonStyle = 'manager' | 'segment' | 'search' | 'title' | 'hud' | 'menu' | 'corner';
+export type CommandButtonStyle = 'manager' | 'segment' | 'search' | 'title' | 'hud' | 'menu' | 'corner' | 'banner';
 
 /** Properties of a command button. */
 export interface CommandButtonProps {
@@ -44,6 +44,7 @@ const LOOKS: Readonly<
   hud: { className: 'hud-btn', labelled: false },
   menu: { className: 'hud-item', labelled: true },
   corner: { className: 'cc-btn', labelled: false },
+  banner: { className: 'banner-btn', labelled: true },
 };
 
 /**

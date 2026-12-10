@@ -54,12 +54,15 @@ pub(super) struct Chain {
     /// The cross section of the spec of the chain, its values where no course varies them.
     pub section: Arc<BlendSection>,
     /// Per edge of the chain, its own cross section as the blend builds it: that of the chain with every course over
-    /// the edge ([`Run::section_of`]), the same as `section` where the courses are constant, and a constant width solved
-    /// to the ball of its places ([`own_section`]).
+    /// the edge as the polynomial of its stretch ([`BlendSection::polynomial`] of [`Chain::recorded`]), the same as
+    /// `section` where the courses are constant, and a constant width solved to the ball of its places
+    /// ([`own_section`]).
     pub sections: BTreeMap<EdgeId, Arc<BlendSection>>,
-    /// Per edge of the chain, its own cross section as given: `sections` before a width is solved. What the face of the
-    /// blend of the edge records ([`pm_topology::BlendKind::Section`]), so that it is built again with its size as
-    /// given, and what a later round takes for the pieces of the edge ([`Chain::section_of_piece`]).
+    /// Per edge of the chain, its own cross section as given: a course as the part of the course of its run over the
+    /// edge ([`Run::section_of`], [`pm_geometry::Law::Stretch`]), a width before it is solved. What the face of the
+    /// blend of the edge records ([`pm_topology::BlendKind::Section`]), so that it is built again with its size and
+    /// the courses of its run as given, and what a later round takes for the pieces of the edge
+    /// ([`Chain::section_of_piece`]).
     pub recorded: BTreeMap<EdgeId, Arc<BlendSection>>,
     /// Per edge of the chain, the range of its curve when the chain was defined, over which its own section runs.
     pub ranges: BTreeMap<EdgeId, (f64, f64)>,
@@ -901,7 +904,11 @@ fn place_courses(
         let group = &groups[k];
         for (run, [size, rho]) in runs {
             let values = |p: &Vec<Placed>| p.iter().map(|c| (c.place.s, c.value)).collect::<Vec<(f64, f64)>>();
-            let (size, rho) = (values(size), values(rho));
+            let transition = spec.courses.transition;
+            let (size, rho) = (
+                run.course(&values(size), transition),
+                run.course(&values(rho), transition),
+            );
             for &(e, _) in run.edges() {
                 let edge = input.edge(e);
                 for piece in lineage.pieces(world, e) {
@@ -920,7 +927,7 @@ fn place_courses(
                         Ok(run.arc_length_at(e, share))
                     };
                     let ends = (s(x.start(), x.t0())?, s(x.end(), x.t1())?);
-                    let own = run.section_of(&chosen.section, (&size, &rho), spec.courses.transition, ends);
+                    let own = run.section_of(&chosen.section, (size.as_ref(), rho.as_ref()), ends);
                     edges.insert(
                         piece,
                         Chosen {
@@ -2430,7 +2437,7 @@ fn chain(
         .collect();
     let sections: BTreeMap<EdgeId, Arc<BlendSection>> = recorded
         .iter()
-        .map(|(&e, own)| (e, own_section(world, e, own.clone(), convex)))
+        .map(|(&e, own)| (e, own_section(world, e, BlendSection::polynomial(own), convex)))
         .collect();
     let radius = largest_exact(
         sections.values().map(|own| own.max_size()),

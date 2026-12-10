@@ -61,7 +61,12 @@ export interface ControllerDependencies {
   readonly environment: UiEnvironment;
 }
 
-/** The name of a hit for hover and selection, or none for a base plane, the origin or a debug shape, which have no names. */
+/**
+ * The name of a hit for hover and selection, or none for a base plane, the origin or a debug shape, which have no
+ * names, and for a placement of an assembly, whose face is named in its definition, not in the part.
+ */
 export function hitName(hit: PickHit | null): number | null {
-  return hit && hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'debug' ? hit.name : null;
+  return hit && hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'debug' && hit.kind !== 'placement'
+    ? hit.name
+    : null;
 }

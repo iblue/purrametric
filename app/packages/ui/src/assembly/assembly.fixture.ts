@@ -1,0 +1,240 @@
+// An assembly for the tests of the assembly's UI: a root with a part placed twice (components 11 and 12, 12 fixed), a
+// part of the library placed once (13, hidden), a nested assembly (14) with a part inside (15), an instance of a linear
+// pattern of 11 (16), the mirror image of 11 (17) and an exploded view (30) with one step (31). The meshes are those of
+// the two parts and of the mirror image; the nested assembly is drawn by the part inside it. A kernel double answers
+// the requests of the assembly with it.
+import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
+import {
+  type AssemblyView,
+  type BomRowView,
+  EMPTY_VIEW,
+  type ModelView,
+  type NameId,
+  type OccurrenceView,
+  type PoseView,
+  type Request,
+  type Revived,
+} from '@purrametric/protocol';
+import { type App, type AssemblyDocument, createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
+
+import { answer as partAnswer, EnvironmentDouble, ViewerDouble } from '../components/shell.fixture';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
+import { createUiStore } from '../ui-store';
+
+/** The definition of the root. */
+export const ROOT = 0;
+
+/** The part placed twice. */
+export const BRACKET = 1;
+
+/** The part from the library. */
+export const BOLT = 2;
+
+/** The nested assembly. */
+export const SUB = 3;
+
+/** The part inside the nested assembly. */
+export const PIN = 4;
+
+/** The mirror image of the bracket. */
+export const BRACKET_IMAGE = 5;
+
+/** The linear pattern of component 11. */
+export const PATTERN = 20;
+
+/** The mirror of component 11. */
+export const MIRROR = 21;
+
+/** The exploded view. */
+export const EXPLODE = 30;
+
+/** Its step. */
+export const STEP = 31;
+
+/** The pose of a component moved to `origin`, not turned. */
+export function at(origin: [number, number, number]): PoseView {
+  return { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+}
+
+/** An occurrence with its flags off and no look. */
+function occurrence(
+  path: NameId[],
+  definition: number,
+  origin: OccurrenceView['origin'],
+  flags: Partial<Pick<OccurrenceView, 'fixed' | 'suppressed' | 'hidden'>> = {},
+): OccurrenceView {
+  return {
+    path,
+    definition,
+    pose: at([path[0] ?? 0, 0, 0]),
+    origin,
+    fixed: flags.fixed ?? false,
+    suppressed: flags.suppressed ?? false,
+    hidden: flags.hidden ?? false,
+    look: null,
+    bodies: [],
+  };
+}
+
+/** The view of the assembly. */
+export const VIEW: AssemblyView = {
+  root: ROOT,
+  definitions: [
+    { id: ROOT, label: 'Machine', kind: { type: 'assembly' }, source: null, failure: null },
+    { id: BRACKET, label: 'Bracket', kind: { type: 'part' }, source: null, failure: null },
+    { id: BOLT, label: 'Bolt', kind: { type: 'part' }, source: { library: 'Bolt', hash: 'abc' }, failure: null },
+    { id: SUB, label: 'Hinge', kind: { type: 'assembly' }, source: null, failure: null },
+    { id: PIN, label: 'Pin', kind: { type: 'part' }, source: null, failure: null },
+    { id: BRACKET_IMAGE, label: 'Bracket', kind: { type: 'mirror', of: BRACKET }, source: null, failure: null },
+  ],
+  occurrences: [
+    occurrence([11], BRACKET, { type: 'component', instance: 1 }),
+    occurrence([12], BRACKET, { type: 'component', instance: 2 }, { fixed: true }),
+    occurrence([13], BOLT, { type: 'component', instance: 1 }, { hidden: true }),
+    occurrence([14], SUB, { type: 'component', instance: 1 }),
+    occurrence([14, 15], PIN, { type: 'component', instance: 1 }),
+    occurrence([16], BRACKET, { type: 'patternInstance', pattern: PATTERN, seed: 11, index: { first: 2, second: 1 } }),
+    occurrence([17], BRACKET_IMAGE, { type: 'mirrored', mirror: MIRROR, seed: 11 }),
+  ],
+  patterns: [],
+  mirrors: [{ name: MIRROR, spec: { seeds: [11], plane: { type: 'base', plane: 'Right' } } }],
+  explodes: [
+    {
+      name: EXPLODE,
+      steps: [
+        {
+          name: STEP,
+          moved: [{ path: [11], body: null }],
+          motion: { type: 'translate', direction: [0, 0, 1], distance: 20 },
+        },
+      ],
+    },
+  ],
+  exploded: null,
+  problems: [],
+  editing: null,
+  canUndo: true,
+  canRedo: false,
+};
+
+/** The assembly as the store holds it: the view and the meshes of the parts and of the mirror image. */
+export function assemblyDocument(view: Revived<AssemblyView> = VIEW): AssemblyDocument {
+  return {
+    view,
+    meshes: new Map([
+      [BRACKET, EMPTY_VIEW],
+      [BOLT, EMPTY_VIEW],
+      [PIN, EMPTY_VIEW],
+      [BRACKET_IMAGE, EMPTY_VIEW],
+    ]),
+  };
+}
+
+/** The view with the occurrence at `path` edited in context. */
+export function editedView(path: NameId[]): AssemblyView {
+  return { ...VIEW, editing: { path, definition: BRACKET } };
+}
+
+/** The meshes of a definition as the kernel sends them: no faces, which the store holds as meshes all the same. */
+function noFaces(): ModelView {
+  return {
+    kind: 'Main',
+    reset: true,
+    bodies: [],
+    faces: [],
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+    points: [],
+    curves: [],
+    edgePieces: [],
+    threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
+  };
+}
+
+/** The meshes the kernel sends with the assembly: those of the parts and of the mirror image. */
+const MESHES = [BRACKET, BOLT, PIN, BRACKET_IMAGE].map((definition) => ({ definition, view: noFaces() }));
+
+/** The rows of the bill of materials the kernel sends, whatever its structure: two brackets and a bolt. */
+export const BOM_ROWS: readonly BomRowView[] = [
+  { level: 0, definition: BRACKET, quantity: 2, volume: 1500 },
+  { level: 0, definition: BOLT, quantity: 1, volume: null },
+];
+
+/** The content of the assembly file the kernel saves. */
+export const SAVED_ASSEMBLY = '{"format":"purrametric-assembly"}';
+
+/**
+ * How the kernel answers on the assembly: every request of the assembly with `VIEW` (Edit Part with the part of the
+ * test part, `VIEW` around it edited at the path asked for), Save with `SAVED_ASSEMBLY`, the bill of materials with
+ * `BOM_ROWS`; every other request as for the test part.
+ */
+export function assemblyAnswer(request: Request): ScriptedAnswer {
+  const { body } = request;
+  if (body.type !== 'assembly') {
+    return partAnswer(request);
+  }
+  const asked = body.request;
+  if (asked.type === 'saveAssembly') {
+    return { kind: 'ok', body: { type: 'assemblyFile', content: SAVED_ASSEMBLY } };
+  }
+  if (asked.type === 'bom') {
+    return { kind: 'ok', body: { type: 'bom', rows: [...BOM_ROWS] } };
+  }
+  if (asked.type === 'editInContext') {
+    const part = partAnswer({ ...request, body: { type: 'newPart', quality: null } });
+    if (part.kind !== 'ok' || part.body.type !== 'part') {
+      throw new Error('the kernel of the test part opens a part');
+    }
+    const around = { assembly: editedView(asked.path), meshes: MESHES };
+    return { ...part, body: { ...part.body, around } };
+  }
+  return { kind: 'ok', body: { type: 'assembly', assembly: VIEW, meshes: MESHES } };
+}
+
+/**
+ * The application with a new assembly the kernel double answers as `VIEW`, and what the controllers of the 3D view and
+ * the commands need beside it: a store of the UI, a viewer double and an environment double.
+ */
+export async function startedAssembly() {
+  const transport = new ScriptedTransport(assemblyAnswer);
+  const app = createApp({
+    transport,
+    storage: null,
+    library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
+    now: () => 0,
+    specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
+  });
+  await app.actions.start();
+  await app.actions.newAssembly('Machine');
+  if (app.store.getState().assembly === null) {
+    throw new Error('the kernel double holds the assembly');
+  }
+  return {
+    app,
+    transport,
+    ui: createUiStore('en'),
+    viewer: new ViewerDouble(),
+    environment: new EnvironmentDouble(),
+  };
+}
+
+/** An application whose kernel is unreachable, holding `assembly` as if the kernel had sent it. */
+export function appHolding(assembly: AssemblyDocument | null = assemblyDocument()): App {
+  const app = createApp({
+    transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
+    storage: null,
+    library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
+    now: () => 0,
+    specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
+  });
+  app.store.setState({ assembly });
+  return app;
+}

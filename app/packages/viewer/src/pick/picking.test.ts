@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { PickHit, PickKind, ScreenPoint, Vec3 } from '../api';
+import type { PickHit, PickKind, Placement, Pose, ScreenPoint, Vec3 } from '../api';
+import { AssemblyScene } from '../scene/assembly-scene';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { depthReach, ScreenProjection, screenRay, standardOrientation } from '../camera/camera';
 import type { PlaneShape } from '../scene/plane-shapes';
@@ -27,6 +28,7 @@ import {
   EDGE_PICK_RADIUS,
   faceAt,
   nearestMeshHit,
+  nearestPlacedHit,
   nearestPlaneHit,
   occluded,
   occlusionTolerance,
@@ -68,6 +70,9 @@ function picked(hit: PickHit | null): string {
   if (hit.kind === 'debug') {
     const object = hit.object === null ? '' : ` ${hit.object.kind} ${hit.object.index}`;
     return `debug ${hit.value}.${hit.shape}${object}`;
+  }
+  if (hit.kind === 'placement') {
+    return `placement ${hit.placement} face ${hit.face}`;
   }
   return `${hit.kind} ${hit.name}`;
 }
@@ -441,5 +446,66 @@ describe('occlusionTolerance', () => {
   it('grows with the size of a pixel, from a least depth on', () => {
     expect(occlusionTolerance(1)).toBeGreaterThan(occlusionTolerance(0.1));
     expect(occlusionTolerance(0)).toBeGreaterThan(0);
+  });
+});
+
+/** The pose that moves without turning to `origin`. */
+function movedTo(origin: Vec3): Pose {
+  return { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+}
+
+/** A quarter turn about z at `origin`. */
+function turnedAt(origin: Vec3): Pose {
+  return { origin, x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] };
+}
+
+describe('picking placements', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const definition = composedView({ bodies: [body], faces });
+  const placed = (poses: readonly Pose[]) => {
+    const scene = new AssemblyScene();
+    const placements: Placement[] = poses.map((pose) => ({
+      definition: 1,
+      pose,
+      bodies: [],
+      emphasis: null,
+      look: null,
+    }));
+    scene.set({ definitions: new Map([[1, definition]]), placements, role: 'model' });
+    return scene.placed();
+  };
+  const PLACEMENT: ReadonlySet<PickKind> = new Set(['face', 'placement']);
+
+  it('takes the face of the placement under the pointer, in the definition, with the point in the world', () => {
+    const units = placed([movedTo([0, 0, 0]), turnedAt([30, 0, 0])]);
+    const hit = pick(null, [], null, PLACEMENT, camera(TOP), screen(TOP, [32, 3, 20]), true, null, units);
+    expect(picked(hit)).toBe('placement 1 face 11');
+    expect(hit?.point).toEqual(near([32, 3, 20]));
+    expect(picked(pick(null, [], null, PLACEMENT, camera(TOP), screen(TOP, [2, 3, 20]), true, null, units))).toBe(
+      'placement 0 face 11',
+    );
+    expect(pick(null, [], null, PLACEMENT, camera(TOP), screen(TOP, [20, 30, 20]), true, null, units)).toBeNull();
+  });
+
+  it('takes the nearer of a face of the model views and a placement, and no placement unless it is pickable', () => {
+    const geometry = geometryOf({ bodies: [body], faces });
+    const above = placed([movedTo([0, 0, 30])]);
+    const below = placed([movedTo([0, 0, -30])]);
+    const pointer = screen(TOP, [2, 3, 20]);
+    expect(picked(pick(geometry, [], null, PLACEMENT, camera(TOP), pointer, true, null, above))).toBe(
+      'placement 0 face 11',
+    );
+    expect(picked(pick(geometry, [], null, PLACEMENT, camera(TOP), pointer, true, null, below))).toBe('face 11');
+    expect(picked(pick(geometry, [], null, new Set(['face']), camera(TOP), pointer, true, null, above))).toBe(
+      'face 11',
+    );
+  });
+
+  it('finds the nearest hit along a ray over every instance, its parameter that along the ray', () => {
+    const units = placed([movedTo([0, 0, -30]), movedTo([0, 0, 0])]);
+    const hit = nearestPlacedHit({ origin: [2, 3, 100], direction: [0, 0, -1] }, units);
+    expect(hit?.placement).toBe(1);
+    expect(hit?.hit.t).toBeCloseTo(80);
+    expect(nearestPlacedHit({ origin: [50, 3, 100], direction: [0, 0, -1] }, units)).toBeNull();
   });
 });

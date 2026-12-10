@@ -206,6 +206,8 @@ pub enum ParameterError {
     /// Loft as a surface: some sections are open chains of curves and others closed contours. A loft runs through
     /// loops or from end to end, not both.
     SectionsOpenAndClosed,
+    /// Loft with a thin wall: which wall of one section belongs to which wall of the next has no rule.
+    ThinLoft,
     /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile, and no vertex
     /// at a corner of a section of edges.
     StartNotOnSection,

@@ -150,7 +150,7 @@ Lengths in mm. Invariant: at least one reference of the profile; established by 
 2. **Arrangement:** of the curves of the contour, the extensions and the circle of the reach, as named curves: the arrangement of the regions of a sketch, run on these curves (the rebuild of [thin-features.md](thin-features.md), "one arrangement for entities and for any named curves"), with its areas and, per area, the curves on its boundary with the side the area lies on (step 11 of the regions).
 3. **Areas:** every area with a segment of the contour on its boundary that lies on `side` of that segment in the direction of the contour (the side of the bound, turned where the contour runs against its entity). Each area is one profile with its own loops; areas beside each other are not joined, because the curve between them is the extended chain.
 
-`ContourSide` (pm-sketch): `Front | Back`, the side of a contour, front right of it seen from +z. The Rib chooses `Front`, or `Back` with `flip`.
+`ContourSide` (pm-sketch, built with the thin features): `Front | Back`, the side of a contour, front right of it seen from +z, with the normal towards it (`ContourSide::normal`, and per segment `SketchContour::normals_towards`). The Rib chooses `Front`, or `Back` with `flip`.
 
 ### Tolerances
 
@@ -172,7 +172,7 @@ The configurations in which the slab meets the bodies degenerately are the ordin
 | Crate | What |
 |---|---|
 | `pm-naming` | `Token::Rib` |
-| `pm-sketch` | `ContourSide`, `SketchContour::beside` |
+| `pm-sketch` | `SketchContour::beside` (`ContourSide` exists) |
 | `pm-features` | module `rib`: `RibFeature`; `Feature::Rib`; `ParameterError::RibOpen(Vec<Name>)`, `RibWithin(Vec<Name>)`; `FeatureWarning::RibPartlyOpen`; `positive`, `prism` and the subtraction of `cut_at_bodies` moved from the module of Extrude to the tool module and shared; `swept_body` gets the choice whether the sides on one surface are merged at once (as today) or by its caller |
 | `pm-protocol`, `pm-api` | `FeatureSpec::Rib`, `FeatureFile::Rib`, the mapping |
 | `pm-testing` | the translation of `rib` |

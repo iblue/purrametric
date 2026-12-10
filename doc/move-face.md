@@ -1,6 +1,6 @@
 # Move Face
 
-Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built up to step 2 of its stages: rounds of a constant circle or conic and chamfers, also rings around a closed Edge, are taken out and built again; a round with a course, a corner or an end Face in the way is refused (`Operation.Offset.BlendInTheWay`) until the later steps. The drag handle of the distance is built.
+Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built with all four of its stages: rounds of a constant circle or conic and chamfers, also rings around a closed Edge, rounds with a course along an open run, and the corner Faces and end Faces they make are taken out and built again; a course on a closed run in the way is refused (`Operation.Offset.BlendInTheWay`), as the table of the rule lists. The drag handle of the distance is built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -27,12 +27,14 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | rounds that meet a round taken out in a mitre | taken out and built again with it | rule 3 |
 | a chamfer beside a moved Face | the same as a round: taken out and built again on the Edge between its supports, each offset at the support it was at; a Face that only caps it is no support, and the chamfer stays and grows up to it | rule 1, what the Body records |
 | a ring round (around the rim or the foot of a boss) beside a moved Face | taken out as a closed sharp Edge and built again around the new one | rule 1 |
-| a round with a course, a corner or an end Face among the blends to take out, or a round whose supports share another Edge | `Operation.Offset.BlendInTheWay` with the blend, until the stage that takes it out | the stages there |
+| rounds that meet in a corner Face (a corner of a part rounded all around), or a round that ends in an end Face | taken out with the corner or end Face and built again: the corner and the end Face keep their names | rule 3, step 4 |
+| a round with a course on a closed run, a round whose supports share another Edge, or an end of rounds with fewer than three supports and no Edge that arrives | `Operation.Offset.BlendInTheWay` with the blend | the table of the rule |
 | the supports of a round no longer meet once moved | `Operation.Offset.BlendLost` with the round | |
 | the round does not fit its new Edge | `Operation.Offset.Blend` with the round | |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
 | a moved Face runs into a boss or a hole beside it | the regularization: decomposition, then the Boolean | [local-face-operations.md](local-face-operations.md#regularization) |
 | a narrow neighbour with one Loop of three to five Edges that is no blend runs out entirely (a narrow Face of the profile whose two long Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
+| a band between two rings that is no blend keeps no region once moved or beside a moved Face (the chamfer of a bore in the profile of a sleeve, its top raised past it: report 2026-12-09-184437) | it vanishes, and the Faces across its two rings meet in one ring Edge (the raised top and the bore) | Faces that vanish ([local-face-operations.md](local-face-operations.md#faces-that-vanish)) |
 | the Boolean of decomposed pieces leaves nothing | `Parameter.NothingLeft` | an empty list from `offset_solid` |
 | the offset falls into several solids (by the Boolean of decomposed pieces) | several Bodies, all with the name of the solid, which the namer distinguishes as pieces | the namer of `pm-features` |
 | a Surface with no offset at d over the Face (a Cone beyond its apex, a Torus beyond its tube) and no Faces around that close over it | `Operation.Offset.SurfaceEnds` | the skin |
@@ -41,7 +43,7 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 
 | Situation | By the rule | Today |
 |---|---|---|
-| a hole wall moved out of the material by its radius or more | the hole closes | `Operation.Offset.SurfaceEnds` with the wall: a Face of two Loops is no gap the skin closes |
+| a hole wall moved out of the material by its radius or more | the hole closes | `Operation.Offset.SurfaceEnds` with the wall: the top and the bottom across its rings do not meet, and that each covers its own ring is not built ([local-face-operations.md](local-face-operations.md#faces-that-vanish)) |
 | a Face moved into the material beyond the opposite Face (a plate thinner than d) | nothing is left | `Operation.Offset.Collapses` with an Edge of a side |
 | a Face moved past a boss standing on it or past the floor of a pocket in it | the boss or the pocket drops out | `Operation.Offset.LoopsPass` with a Face of the boss or the pocket |
 | a neighbour runs out partly | two Faces exchange their neighbours | `Operation.Offset.Collapses` with the Edge |
@@ -162,6 +164,9 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 | block 40 × 40 × 20 with a through hole Ø10, the hole wall moved 1 out of the material | hole Ø8, volume 32000 − 320π = 30994.690 |
 | the same moved 5 and 6 | `Operation.Offset.SurfaceEnds` with the wall (by the rule the hole closes; the test fixes the clean failure until the skin builds it) |
 | block 40 × 40 × 20 with a blind hole Ø10 of depth 10, the hole wall moved 1 out of the material | hole Ø8 with its floor cut back, volume 32000 − 160π = 31497.345 |
+| cube of 10 with the three Edges at a corner rounded by 2, the top moved 3 out of the material | the rounds and the corner Face built again under their names: 1300 − 27(4 − π) − 8(1 − π/6) = 1273.012 |
+| plate 110 × 210 × 10 rounded by 2 on every Edge, the top moved 3 out of the material | the plate of 13 rounded on every Edge, every corner Face under its name: 299167.315 |
+| block 40 × 40 × 20 with a through hole Ø10 whose rim is chamfered 1 × 1, the top and the chamfer moved d | by 2 the chamfer narrows to the width 3 − 2√2; by 3, and by 1 + √2, where its rings fall together, it drops out and the raised top meets the bore in a sharp ring: (1600 − 25π)(20 + d), one Face fewer |
 | block 40 × 40 × 20 with one vertical Edge rounded R5, the side next to the round moved 1 | the round follows: 40 × 41 × 20 less the round R5, volume 32800 − 107.301 = 32692.699, seven Faces, the round under its name; the same as the sharp block moved, then rounded |
 | the same with the round and the other side chosen too | no step; the round keeps R5 on the Edge at (41, 41): 33620 − 107.301 = 33512.699 |
 | the round alone | `Parameter.OnlyBlends` with the round |

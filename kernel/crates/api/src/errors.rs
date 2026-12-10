@@ -360,6 +360,9 @@ impl Coded for ParameterError {
             ParameterError::SectionsOpenAndClosed => {
                 data.segment("SectionsOpenAndClosed");
             }
+            ParameterError::ThinLoft => {
+                data.segment("ThinLoft");
+            }
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
             }
@@ -1201,6 +1204,15 @@ impl Coded for SketchError {
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);
             }
+            SketchError::WallTooThick(name) => {
+                data.segment("WallTooThick").objects([name]);
+            }
+            SketchError::WallCornerOpen(names) => {
+                data.segment("WallCornerOpen").objects(names);
+            }
+            SketchError::WallReverses(names) => {
+                data.segment("WallReverses").objects(names);
+            }
             SketchError::KnotMultiplicity(name) => {
                 data.segment("KnotMultiplicity").objects([name]);
             }
@@ -1552,28 +1564,36 @@ impl Coded for ExplodeMissing<'_> {
     }
 }
 
+/// A defect of the file is coded `File.<what>`: its format, its version, a pose, and the definitions it lists that form
+/// no document (a cycle, a missing or an unused one). Any other error of the document it describes keeps its own code,
+/// as an edit would report it.
 impl Coded for crate::file::assembly::AssemblyFileError {
     fn describe(&self, data: &mut ErrorData) {
         use crate::file::assembly::AssemblyFileError as E;
-        data.segment("File");
         match self {
             E::Format => {
-                data.segment("Format");
+                data.segment("File").segment("Format");
             }
             E::Version { version } => {
-                data.segment("Version").number(f64::from(*version));
+                data.segment("File").segment("Version").number(f64::from(*version));
             }
             E::PoseNotRigid { component } => {
-                data.segment("PoseNotRigid").objects([component]);
+                data.segment("File").segment("PoseNotRigid").objects([component]);
             }
             E::Document(AssemblyError::DefinitionCycle { definition }) => {
-                data.segment("DefinitionCycle").number(f64::from(definition.0));
+                data.segment("File")
+                    .segment("DefinitionCycle")
+                    .number(f64::from(definition.0));
             }
             E::Document(AssemblyError::DefinitionMissing { definition }) => {
-                data.segment("DefinitionMissing").number(f64::from(definition.0));
+                data.segment("File")
+                    .segment("DefinitionMissing")
+                    .number(f64::from(definition.0));
             }
             E::Document(AssemblyError::DefinitionUnused { definition }) => {
-                data.segment("DefinitionUnused").number(f64::from(definition.0));
+                data.segment("File")
+                    .segment("DefinitionUnused")
+                    .number(f64::from(definition.0));
             }
             E::Document(other) => {
                 other.describe(data);
@@ -1678,7 +1698,8 @@ impl Coded for AssemblyError {
                 data.segment("Explode").segment("Motion");
             }
             AssemblyError::Measure { definition, error } => {
-                data.segment("Measure")
+                data.segment("Definition")
+                    .segment("Measure")
                     .segment(match error {
                         MeasureError::Area => "Area",
                         MeasureError::MassProperties => "MassProperties",
@@ -2013,6 +2034,25 @@ mod tests {
         assert_eq!(
             view.code, "Definition.Cycle",
             "an edit names the cycle outside of a file"
+        );
+        let placed = AssemblyFileError::Document(AssemblyError::MirrorImagePlaced {
+            definition: DefinitionId(3),
+        });
+        let view = error_view(&placed, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Definition.MirrorPlaced", vec![3.0]),
+            "an error of the document a file describes keeps its own code"
+        );
+        let unmeasured = AssemblyError::Measure {
+            definition: DefinitionId(2),
+            error: MeasureError::Area,
+        };
+        let view = error_view(&unmeasured, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Definition.Measure.Area", vec![2.0]),
+            "a definition that cannot be measured is told apart from a body of the part"
         );
     }
 

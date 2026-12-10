@@ -131,6 +131,7 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':

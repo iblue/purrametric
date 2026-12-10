@@ -75,7 +75,7 @@ entry: number,
 /**
  * The direction or the arm.
  */
-direction: OfTwo, } | { "type": "thickness" } | { "type": "strength" } | { "type": "vector", 
+direction: OfTwo, } | { "type": "thickness" } | { "type": "secondThickness" } | { "type": "strength" } | { "type": "vector", 
 /**
  * The coordinate.
  */

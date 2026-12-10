@@ -1,9 +1,9 @@
 // The name of the part in the title bar, which the user renames in place: a click turns it into a field, Enter or
 // leaving the field renames the part, Escape keeps the name.
-import { isReady, partName } from '@purrametric/store';
+import { isReady, openDocumentKind, partName } from '@purrametric/store';
 import { useRef, useState } from 'react';
 
-import { renameTo } from '../commands/part-document';
+import { DOCUMENT_TEXTS, renameTo } from '../commands/part-document';
 import { useAppState, useTranslate } from '../context';
 import { useCurrentCommandContext } from './use-commands';
 
@@ -13,6 +13,7 @@ export function PartTitle() {
   const current = useCurrentCommandContext();
   const name = useAppState((state) => state.document.name);
   const ready = useAppState(isReady);
+  const texts = DOCUMENT_TEXTS[useAppState(openDocumentKind)];
   /** The text of the field while the part is renamed, none while its name shows. */
   const [text, setText] = useState<string | null>(null);
   /** Set by Escape, so that leaving the field keeps the name. */
@@ -22,21 +23,21 @@ export function PartTitle() {
       <button
         type="button"
         className={`doc-title${name === null ? ' unnamed' : ''}`}
-        title={t('title.renameTip')}
+        title={t(texts.renameTip)}
         disabled={!ready}
         onClick={() => {
           kept.current = false;
           setText(name ?? '');
         }}
       >
-        {name ?? t('document.unnamed')}
+        {name ?? t(texts.unnamed)}
       </button>
     );
   }
   return (
     <input
       className="doc-title-input"
-      aria-label={t('title.rename')}
+      aria-label={t(texts.rename)}
       // The field is opened to type the name.
       // oxlint-disable-next-line jsx-a11y/no-autofocus
       autoFocus

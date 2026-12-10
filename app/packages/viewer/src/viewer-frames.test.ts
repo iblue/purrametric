@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CageElementSet, CameraState, Vec3, Viewer } from './api';
+import type { CageElementSet, CameraState, Emphasis, ShownAssembly, Vec3, Viewer } from './api';
 import { standardOrientation } from './camera/camera';
 import { TRANSITION_MILLISECONDS } from './camera/camera-animation';
 import { DEFAULT_LIGHTING } from './render/lighting';
@@ -473,5 +473,48 @@ describe('the frames of the viewer', () => {
     expect(runUntilRest()).toBe(1);
     expect(drawnFrames(fake)).toBe(before + 1);
     clock.mockRestore();
+  });
+});
+
+describe('an assembly in the viewer', () => {
+  const { body, faces } = cube([0, 0, 0], [10, 10, 10]);
+  const definitions = new Map([[1, composedView({ bodies: [body], faces })]]);
+  const shown = (origin: Vec3, emphasis: Emphasis | null): ShownAssembly => ({
+    definitions,
+    placements: [
+      { definition: 1, pose: { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, bodies: [], emphasis, look: null },
+    ],
+    role: 'model',
+  });
+
+  it('draws it once per change of its placements, an equal one asking for no frame, and its units uploaded once', () => {
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setAssembly(shown([100, 0, 0], null));
+    runUntilRest();
+    expect(fake.calls).toContain('drawArraysInstanced');
+    viewer.setAssembly(shown([100, 0, 0], null));
+    expect(frameAsked()).toBe(false);
+    fake.calls.length = 0;
+    const before = drawnFrames(fake);
+    viewer.setAssembly(shown([100, 0, 0], 'hover'));
+    runUntilRest();
+    expect(drawnFrames(fake)).toBe(before + 1);
+    expect(fake.calls).not.toContain('createVertexArray');
+    viewer.setAssembly(null);
+    fake.calls.length = 0;
+    runUntilRest();
+    expect(fake.calls).not.toContain('drawArraysInstanced');
+  });
+
+  it('fits the camera to the placed bodies and picks a placement under the pointer', () => {
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    viewer.setAssembly(shown([100, 0, 0], null));
+    viewer.setPickable(['placement']);
+    viewer.fit();
+    runUntilRest();
+    expect(viewer.camera().target[0]).toBeCloseTo(105);
+    const at = viewer.project([105, 5, 10]);
+    const hit = at === null ? null : viewer.pick(at);
+    expect(hit?.kind).toBe('placement');
   });
 });

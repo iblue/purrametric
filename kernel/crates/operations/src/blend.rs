@@ -123,7 +123,7 @@ use crate::EdgePieces;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
-pub(crate) use reblend::{Spine, unblend};
+pub(crate) use reblend::{Joint, JointNames, Spine, unblend};
 use stitch::Sewn;
 #[cfg(test)]
 pub(super) use stitch::unverified;
@@ -978,7 +978,8 @@ fn plain_blend(
 
 /// The blend where it fails on the older rounds `rounds` in the way of its ball: those rounds taken out of the body
 /// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
-/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if they cannot
+/// as one more round of this operation, with the name of its old face (a face of the band of a run that of the old face
+/// at its place, [`reblend::name_parts`]). See the module [`reblend`]. None if they cannot
 /// be taken out or a round fails: the older rounds do not explain the failure of the plain blend then, which the caller
 /// keeps.
 ///
@@ -1041,19 +1042,28 @@ fn re_blend(
     )
     .ok()?;
     let bare = world.clone();
+    // A corner face or an end face in the place of one taken out keeps its name.
+    let joints = unblended.joint_names();
     let mut named = |at: &World, cell: BlendCell| match cell {
         BlendCell::Blend(e) => match spine_of.get(&e) {
             Some(&k) => unblended.spines[k].name.clone(),
             None => name(at, cell),
         },
-        BlendCell::Corner(v) => match unblended.vertices.get(&v) {
-            Some(&p) => name(input, BlendCell::Corner(p)),
-            None => name(at, cell),
+        BlendCell::Corner(v) => match (joints.corners.get(&v), unblended.vertices.get(&v)) {
+            (Some(kept), _) => Some(kept.clone()),
+            (None, Some(&p)) => name(input, BlendCell::Corner(p)),
+            (None, None) => name(at, cell),
         },
-        BlendCell::End(e, v) => match end_in_input(input, &unblended.vertices, e, v) {
-            Some(end) => name(input, end),
-            None => name(at, cell),
-        },
+        BlendCell::End(e, v) => {
+            let kept = spine_of
+                .get(&e)
+                .and_then(|&k| joints.ends.get(&(v, unblended.spines[k].round)));
+            match (kept, end_in_input(input, &unblended.vertices, e, v)) {
+                (Some(kept), _) => Some(kept.clone()),
+                (None, Some(end)) => name(input, end),
+                (None, None) => name(at, cell),
+            }
+        }
     };
     let result = run_rounds(
         world,
@@ -1067,6 +1077,7 @@ fn re_blend(
         met_opposite_round,
     )
     .ok()?;
+    reblend::name_parts(world, input, &result.faces, &unblended.spines);
     merge_passed_vertices(world, body, input);
     Some(result)
 }
@@ -1118,7 +1129,7 @@ fn spine_rounds(
                 edges: s.edges.clone(),
                 section: section.clone(),
                 skip_unblendable: false,
-                courses: SectionCourses::default(),
+                courses: s.section_courses(world),
             })
             .collect();
         let alone = (|_| false, kink);
@@ -1152,15 +1163,18 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 
 /// Builds the blends `spines` again on `body`, which no longer has them: the blends a local operation took out
 /// ([`reblend::unblend`]) on the sharp edges between their supports in its result. One round per cross section, in the
-/// order of `spines` ([`spine_rounds`]), each blend along its own edges only; where blends meet at a vertex whose
-/// edges they all are, they cut each other in a mitre, as blends taken out without a corner face met. Every face of
-/// the blend of a spine carries the name of the spine: the face along its edges and an end face where nothing caps it;
-/// the namer at the end of the feature tells apart faces of one name.
+/// order of `spines` ([`spine_rounds`]), each blend along its own edges only, with the corners and ends the features
+/// build: where the blends of one round meet at a vertex whose edges they all are, the corner face the blend makes
+/// there, and an end face where nothing caps a blend. Every face of the blend of a spine carries the name of the
+/// spine: the face along its edges, and a corner face or an end face where none was taken out; a face of the run of a
+/// course the name of the face of the old run at its place ([`reblend::name_parts`]); a corner face or an end face in
+/// the place of one taken out its name (`joints`). The namer at the end of the feature tells apart faces of one name.
 ///
 /// # Parameters
 /// - `world`: the world of `body`, changed in place.
 /// - `body`: the solid.
 /// - `spines`: the blends to build, each on its edges of `body`, the larger first.
+/// - `joints`: the names of the corner faces and end faces taken out, at the vertices of `body` where they were.
 ///
 /// # Returns
 /// The new faces of the blend ([`BlendResult`]).
@@ -1177,10 +1191,10 @@ pub(crate) fn blend_again(
     world: &mut World,
     body: BodyId,
     spines: &[reblend::Spine],
+    joints: &JointNames,
 ) -> Result<BlendResult, BlendError> {
     let options = BlendOptions {
         propagation: Propagation::None,
-        corner: Some(CornerStyle::Mitre),
         ..BlendOptions::default()
     };
     Trace::span(Span::Blend, Module::Operations, || {
@@ -1192,12 +1206,19 @@ pub(crate) fn blend_again(
         let bare = world.clone();
         // A corner lies among blended edges only, each of a spine or a piece of one.
         let mut named = |at: &World, cell: BlendCell| match cell {
-            BlendCell::Blend(e) | BlendCell::End(e, _) => spines[*spine_of.get(&e)?].name.clone(),
-            BlendCell::Corner(v) => {
-                at.vertices().try_get(v)?;
-                let k = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()).copied())?;
-                spines[k].name.clone()
+            BlendCell::Blend(e) => spines[*spine_of.get(&e)?].name.clone(),
+            BlendCell::End(e, v) => {
+                let spine = &spines[*spine_of.get(&e)?];
+                joints.ends.get(&(v, spine.round)).or(spine.name.as_ref()).cloned()
             }
+            BlendCell::Corner(v) => match joints.corners.get(&v) {
+                Some(name) => Some(name.clone()),
+                None => {
+                    at.vertices().try_get(v)?;
+                    let k = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()).copied())?;
+                    spines[k].name.clone()
+                }
+            },
         };
         let result = run_rounds(
             world,
@@ -1210,6 +1231,7 @@ pub(crate) fn blend_again(
             &mut None,
             &Cell::new(false),
         )?;
+        reblend::name_parts(world, &input, &result.faces, spines);
         merge_passed_vertices(world, body, &input);
         Ok(result)
     })

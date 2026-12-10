@@ -506,6 +506,16 @@ export const GHOST_OPACITY_FACING = 0.34;
  */
 export const GHOST_OPACITY_GRAZING = 0.82;
 
+/**
+ * The colour of the context around a part edited in context (the other components of the assembly): the cool grey of
+ * the model, lighter, so that the part edited, in its looks, stands out from what surrounds it. Drawn as a ghost is,
+ * with its opacities.
+ */
+export const CONTEXT_COLOR: Vec3 = rgb(0xb4bcc6);
+
+/** The edges of the context: a darker tone of `CONTEXT_COLOR`, half opaque, so that they outline it without weight. */
+export const CONTEXT_EDGE: Rgba = [...rgb(0x6b7480), 0.5];
+
 /** The edges of a ghost: a darker tone of `GHOST_COLOR`, nearly opaque, so that they outline it on any face. */
 export const GHOST_EDGE: Rgba = [...rgb(0x06756b), 0.9];
 

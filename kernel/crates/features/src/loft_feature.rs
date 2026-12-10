@@ -366,8 +366,9 @@ impl LoftFeature {
     /// matching of the loft alone, not by the names of its entities.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a reference of the profile (a curve or an edge in the profile of a solid is of
-    /// the wrong kind), the start, an entity or an edge of a connection, a guide or a body of the scope;
+    /// [`ParameterError::ThinLoft`] for a wall, before anything is resolved; [`FeatureError::Reference`] for a
+    /// reference of the profile (a curve or an edge in the profile of a solid is of the wrong kind), the start, an
+    /// entity or an edge of a connection, a guide or a body of the scope;
     /// [`ParameterError::SectionBranches`]; [`ParameterError::TooFewSections`]; [`ParameterError::SectionNotConnected`];
     /// [`ParameterError::SectionsOpenAndClosed`];
     /// [`ParameterError::StartNotOnSection`]; [`ParameterError::ConnectionNotOnSection`];
@@ -380,6 +381,9 @@ impl LoftFeature {
     /// The profiles of the sketches, per section a sheet of O(segments), the loft (O(pieces × sections) objects), then
     /// the booleans as for the extrusion.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        if let ProfileResult::Thin { .. } = self.result {
+            return Err(FeatureError::Parameter(ParameterError::ThinLoft));
+        }
         let sections = self.sections(ctx)?;
         let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let start = self.resolve_start(ctx, &sections)?;
@@ -405,6 +409,7 @@ impl LoftFeature {
             ProfileResult::Surface => {
                 world.loft_surface(&mut placed.0, ends, start, &connections, &sheet_guides, body, name)
             }
+            ProfileResult::Thin { .. } => panic!("a thin loft fails before it lofts"),
         });
         let bodies = match lofted {
             Ok(bodies) => bodies,
@@ -423,6 +428,7 @@ impl LoftFeature {
                 placed.remove(ctx);
                 return Ok(());
             }
+            ProfileResult::Thin { .. } => panic!("a thin loft fails before it lofts"),
         };
         let solid = bodies[0];
         let marker = marker(ctx, solid, first);
@@ -928,7 +934,7 @@ impl SectionKind {
     /// The regions of the section; none for curves and edges.
     fn regions(&self) -> &[Name] {
         match self {
-            SectionKind::Profile { profile, .. } => &profile.regions,
+            SectionKind::Profile { profile, .. } => &profile.sources,
             SectionKind::Chain { .. } | SectionKind::Edges { .. } => &[],
         }
     }
@@ -1089,7 +1095,7 @@ fn sketch_section(ctx: &Regeneration<'_>, group: &ProfileNames) -> Result<Sectio
             segments: chain.segments,
             corners: chain.corners,
         }],
-        regions: Vec::new(),
+        sources: Vec::new(),
     };
     Ok(SectionKind::Profile { sketch, profile })
 }

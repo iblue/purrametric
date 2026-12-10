@@ -470,7 +470,7 @@ describe('the commands', () => {
   });
 
   it('list only commands of the registry in the tabs', () => {
-    for (const tab of ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'debug'] as const) {
+    for (const tab of ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'assembly', 'debug'] as const) {
       for (const id of commandsOnTab(tab)) {
         expect(commandById(id).id).toBe(id);
       }

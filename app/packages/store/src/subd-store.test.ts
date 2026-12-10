@@ -107,19 +107,19 @@ class CageKernel {
     }
     if (body.type === 'newPart' || body.type === 'openPart') {
       this.features = [];
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
     }
     if (body.type === 'edit') {
       if (body.edit.type === 'insert' && body.edit.spec.type === 'subd') {
         const names: NameNode[] = [{ id: FEATURE, body: { type: 'numbered', owner: null, kind: 'Subd', number: 1 } }];
         this.features = [PART_FEATURE(body.edit.spec.faces)];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null }, names };
       }
       if (body.edit.type === 'replace' && body.edit.spec.type === 'subd') {
         this.features = [PART_FEATURE(body.edit.spec.faces)];
         this.faces = body.edit.spec.faces;
       }
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
     }
     if (body.type === 'resync') {
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
@@ -158,7 +158,7 @@ class CageKernel {
     if (body.type === 'finishSubd' || body.type === 'cancelSubd') {
       this.open = false;
       this.features = body.type === 'cancelSubd' ? [] : this.features;
-      return { kind: 'ok', body: { type: 'subdClosed', part: this.part(), views: [] } };
+      return { kind: 'ok', body: { type: 'subdClosed', part: this.part(), views: [], around: null } };
     }
     if (body.type === 'selectSubd') {
       return { kind: 'ok', body: { type: 'subdSelection', elements: [face(1), face(2)] } };

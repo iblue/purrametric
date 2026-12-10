@@ -59,6 +59,7 @@ import type {
   ScreenPoint,
   ScreenRectangle,
   Section,
+  ShownAssembly,
   StandardView,
   SubdSurfaceMesh,
   Viewer,
@@ -395,6 +396,7 @@ export function answer(request: Request): ScriptedAnswer {
           type: 'part',
           part: PART,
           views: [MAIN_VIEW],
+          around: null,
         },
       };
     case 'savePart':
@@ -470,7 +472,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endDrag':
     case 'finishSketch':
     case 'cancelSketch':
-      return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
+      return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [], around: null } };
     case 'featureInput':
       return { kind: 'ok', body: { type: 'views', views: [{ ...MAIN_VIEW, kind: 'Base' }] } };
     case 'edit':
@@ -498,7 +500,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endPreview':
     case 'undo':
     case 'redo':
-      return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
+      return { kind: 'ok', body: { type: 'part', part: PART, views: [], around: null } };
     case 'refresh':
       return { kind: 'ok', body: { type: 'views', views: [] } };
     case 'previewSketch':
@@ -741,6 +743,8 @@ export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
   /** The model views set, in order. */
   readonly views: ModelViews[] = [];
+  /** The assemblies set, in order. */
+  readonly assemblies: (ShownAssembly | null)[] = [];
   hit: PickHit | null = null;
   /** The face under the pointer wherever it is, with the triangle of its mesh (see `Viewer.faceAt`). */
   face: FaceHit | null = null;
@@ -760,6 +764,9 @@ export class ViewerDouble implements Viewer {
 
   setModelViews(views: ModelViews): void {
     this.views.push(views);
+  }
+  setAssembly(assembly: ShownAssembly | null): void {
+    this.assemblies.push(assembly);
   }
   setAxisLabels(): void {
     this.calls.push('setAxisLabels');

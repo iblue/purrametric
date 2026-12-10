@@ -124,8 +124,11 @@ pub enum FeatureParameter {
     UpToOffset(OfTwo),
     /// The own place of the modified instance of Instances to Vary with this index along a direction or an arm.
     ModifiedPlace(usize, OfTwo),
-    /// The thickness of a thickened sheet or the walls of a hollowed solid.
+    /// The thickness of a thickened sheet or the walls of a hollowed solid; of the wall of a thin Extrude, Revolve or
+    /// Sweep its one thickness, or the thickness in front of two sides.
     Thickness,
+    /// The thickness behind the contours of the wall of two sides of a thin Extrude, Revolve or Sweep.
+    SecondThickness,
     /// The strength of the fairing of a meowNURBS sheet, a share.
     Strength,
     /// A coordinate of the vector of the translation of a transform.

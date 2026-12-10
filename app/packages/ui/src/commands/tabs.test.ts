@@ -11,7 +11,15 @@ import type { CommandTab } from '../ui-store';
 import { MAX_PROMOTED } from './panel';
 import { COMMAND_TAB_PANELS, commandById, commandsOnTab, tabCommands } from './registry';
 
-const TABS = ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'debug'] as const satisfies readonly CommandTab[];
+const TABS = [
+  'features',
+  'surfaces',
+  'subd',
+  'sketch',
+  'evaluate',
+  'assembly',
+  'debug',
+] as const satisfies readonly CommandTab[];
 
 /** The group of the feature whose command is `id`. */
 function groupOf(id: string): FeatureGroup | null {

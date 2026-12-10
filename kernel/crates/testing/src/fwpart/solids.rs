@@ -19,7 +19,8 @@ use pm_features::{
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature,
     ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SizeKind, SweepFeature, ToolOperation, TransformFeature,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SizeKind, SweepFeature, ThinWall, ToolOperation,
+    TransformFeature,
 };
 use pm_features::{FeatureParameter, OfTwo};
 use pm_geometry::Surface;
@@ -27,7 +28,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_exact,
 };
-use pm_sketch::{EntityGeometry, SketchSpace};
+use pm_sketch::{ContourSide, EntityGeometry, SketchSpace};
 use pm_topology::{BodyKind, EdgeId, FaceId};
 use serde_json::Value;
 
@@ -35,6 +36,9 @@ use super::document::{OldFeature, number, old_number, vec3};
 use super::sketch::OldSketch;
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::translator::TranslationError;
+
+/// A wall of an old thin feature and the curves it thickens ([`Builder::walls`]).
+type OldWall = (ThinWall, Vec<Reference>);
 
 /// An old end of one direction of an extrude, as the kernel ends it, and the driver of its depth, the number `depth`
 /// of the feature, where the end is blind and its depth follows variables.
@@ -394,11 +398,111 @@ impl Builder {
         }
     }
 
-    /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude.
-    pub(super) fn extrude(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
-        if f.get("thin").is_some_and(|t| t.as_bool() != Some(false)) {
-            return Err(unsupported("a thin extrude"));
+    /// The walls of the old feature `f` with the block `thin` (absent, `null` or `false`: none) of the curves of
+    /// `sketch` but `skip` ([`Builder::curves`]): per wall the curves it thickens.
+    ///
+    /// The old wall lay on the old front of every chain (`side` `front`, the default), on its back (`back`), or half
+    /// on each (`both`), `thickness` thick (0 where it is missing, which the old regeneration refused). The old front
+    /// is right of the old direction of travel of a chain as the front here, but the old and the new direction of a
+    /// chain need not agree. `both` is one wall `Symmetric(t)` of all curves. Otherwise the block `located` gives per
+    /// chain a point in the middle of its first piece and the unit vector towards its old front there (`chains`); the
+    /// new chain nearest the point (its contour, [`pm_sketch::Sketch::contours`]) has its front on the same side
+    /// ([`pm_sketch::SketchContour::normals_towards`] at the nearest segment) or on the other one. The curves of the
+    /// chains whose fronts agree keep the old side, the others take the opposite one: one wall per side that has
+    /// curves, the agreeing ones first.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for a thickness or a side that cannot be read; [`TranslationError::Query`] for
+    /// chains that cannot be formed, a chain the block does not locate, a point that no chain comes within the reach
+    /// of ([`locate::reach`]) or that two come equally near, and fronts that do not decide.
+    fn walls(
+        &self,
+        f: &OldFeature<'_>,
+        sketch: &OldSketch,
+        skip: Option<&str>,
+    ) -> Result<Option<Vec<OldWall>>, TranslationError> {
+        let Some(thin) = f.get("thin").filter(|t| !t.is_null() && t.as_bool() != Some(false)) else {
+            return Ok(None);
+        };
+        let curves = self.curves(sketch, skip)?;
+        let thickness =
+            number(thin.get("thickness"), 0.0).map_err(|()| TranslationError::Syntax("a thickness".into()))?;
+        let (on_front, on_back) = match thin.get("side").and_then(Value::as_str).unwrap_or("front") {
+            "both" => return Ok(Some(vec![(ThinWall::Symmetric(thickness), curves)])),
+            "front" => (ThinWall::Front(thickness), ThinWall::Back(thickness)),
+            "back" => (ThinWall::Back(thickness), ThinWall::Front(thickness)),
+            other => return Err(TranslationError::Syntax(format!("the side {other} of a wall"))),
+        };
+        let state = self.state();
+        let entry = state
+            .sketch(&sketch.feature)
+            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+        let entities: Vec<_> = curves
+            .iter()
+            .filter_map(|r| match entry.sketch.object(r.name()) {
+                Ok(pm_sketch::SketchObject::Entity(e)) => Some(e),
+                _ => None,
+            })
+            .collect();
+        let contours = entry
+            .sketch
+            .contours(&[], &entities)
+            .map_err(|e| TranslationError::Query(format!("the chains of a wall: {e:?}")))?;
+        let reach = locate::reach(state);
+        let mut agrees: Vec<Option<bool>> = vec![None; contours.len()];
+        for chain in f
+            .located()
+            .and_then(|l| l.get("chains"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(at), Some(front)) = (chain.get("at").and_then(vec3), chain.get("front").and_then(vec3)) else {
+                return Err(TranslationError::Syntax("a located chain".into()));
+            };
+            let at = sketch.kernel.local(at);
+            let mut feet: Vec<(f64, usize, Vec3)> = contours
+                .iter()
+                .enumerate()
+                .flat_map(|(c, contour)| {
+                    let normals = contour.normals_towards(ContourSide::Front, at);
+                    normals.into_iter().map(move |(d, n)| (d, c, n))
+                })
+                .collect();
+            feet.sort_by(|a, b| compare_exact(a.0, b.0, "distances sorted for the nearest; ties are checked below"));
+            let Some(&(nearest, c, normal)) = feet.first() else {
+                return Err(TranslationError::Query("a wall without chains".into()));
+            };
+            let tied = feet[1..].iter().any(|&(d, other, _)| {
+                other != c && compare_with_tolerance(d, nearest, LINEAR_RESOLUTION) == Comparison::Within
+            });
+            if tied || compare_with_tolerance(nearest, reach, LINEAR_RESOLUTION) == Comparison::Greater {
+                return Err(TranslationError::Query(format!("no one chain of a wall at {at:?}")));
+            }
+            let size = contours[c].bounding_box().diagonal();
+            agrees[c] = match normal.side_within(sketch.kernel.local_vector(front), size, LINEAR_RESOLUTION) {
+                Comparison::Greater => Some(true),
+                Comparison::Less => Some(false),
+                Comparison::Within => {
+                    return Err(TranslationError::Query(format!("a front across its chain at {at:?}")));
+                }
+            };
         }
+        let mut sides: [(ThinWall, Vec<Reference>); 2] = [(on_front, Vec::new()), (on_back, Vec::new())];
+        for (contour, agree) in contours.iter().zip(agrees) {
+            let agree = agree.ok_or_else(|| TranslationError::Query("a chain of a wall is not located".into()))?;
+            for source in &contour.sources {
+                sides[usize::from(!agree)].1.push(reference(state, source.clone())?);
+            }
+        }
+        Ok(Some(
+            sides.into_iter().filter(|(_, curves)| !curves.is_empty()).collect(),
+        ))
+    }
+
+    /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude, a thin one as an
+    /// Extrude of walls ([`Builder::walls`]).
+    pub(super) fn extrude(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
         for key in ["direction", "curves", "face"] {
             if f.get(key).is_some() {
                 return Err(unsupported(format!("an extrude with {key}")));
@@ -459,11 +563,6 @@ impl Builder {
             (ExtrudeExtent::TwoSides { .. }, Some(second)) if second.is_object() => draft(second)?,
             _ => None,
         };
-        let profile = if surface {
-            self.curves(&sketch, None)?
-        } else {
-            self.regions(&sketch)?
-        };
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
             let mut feature = Feature::Extrude(
                 ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
@@ -473,14 +572,20 @@ impl Builder {
             feature.set_drivers(drivers.clone());
             feature
         };
-        self.swept(f, Token::Extrude, surface, profile, &make)
+        if surface {
+            let curves = self.curves(&sketch, None)?;
+            return self.swept(f, Token::Extrude, surface, curves, &make);
+        }
+        if let Some(walls) = self.walls(f, &sketch, None)? {
+            return self.thin(f, Token::Extrude, walls, &make);
+        }
+        let regions = self.regions(&sketch)?;
+        self.swept(f, Token::Extrude, surface, regions, &make)
     }
 
-    /// An old `revolve` or `surfaceRevolve` (`surface`) about a line of its sketch as a Revolve.
+    /// An old `revolve` or `surfaceRevolve` (`surface`) about a line of its sketch as a Revolve, a thin one as a
+    /// Revolve of walls of the curves but the axis ([`Builder::walls`]).
     pub(super) fn revolve(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
-        if f.get("thin").is_some_and(|t| t.as_bool() != Some(false)) {
-            return Err(unsupported("a thin revolve"));
-        }
         let sketch = self.profile_sketch(f.text("sketch"))?;
         let axis_id = f
             .text("axis")
@@ -503,11 +608,6 @@ impl Builder {
             _ => RevolveExtent::OneSide(angle),
         };
         let flip = f.flag("flip");
-        let profile = if surface {
-            self.curves(&sketch, Some(axis_id))?
-        } else {
-            self.regions(&sketch)?
-        };
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
             Feature::Revolve(RevolveFeature::new(
                 name,
@@ -518,7 +618,15 @@ impl Builder {
                 result,
             ))
         };
-        self.swept(f, Token::Revolve, surface, profile, &make)
+        if surface {
+            let curves = self.curves(&sketch, Some(axis_id))?;
+            return self.swept(f, Token::Revolve, surface, curves, &make);
+        }
+        if let Some(walls) = self.walls(f, &sketch, Some(axis_id))? {
+            return self.thin(f, Token::Revolve, walls, &make);
+        }
+        let regions = self.regions(&sketch)?;
+        self.swept(f, Token::Revolve, surface, regions, &make)
     }
 
     /// An old `sweep` of the profile of a sketch along the curves of another or along a curve feature as a Sweep.
@@ -600,6 +708,30 @@ impl Builder {
             make(name, profile, ProfileResult::Solid(operation))
         };
         Ok(self.add_tool(&tool, token, profile, operation))
+    }
+
+    /// Inserts the features `make` builds for the old thin feature `f`, one per wall of `walls`, each a tool of the old
+    /// operation on the solid ([`Builder::add_tool`]) as [`Builder::swept`] inserts a solid: the second adds to or
+    /// removes from what the first left, as the old feature did with all its chains at once. The first that fails
+    /// ends the step.
+    fn thin(
+        &mut self,
+        f: &OldFeature<'_>,
+        token: Token,
+        walls: Vec<OldWall>,
+        make: &dyn Fn(Name, Vec<Reference>, ProfileResult) -> Feature,
+    ) -> Step {
+        for (wall, curves) in walls {
+            let operation = self.operation(f.text("op").unwrap_or("add"))?;
+            let tool = |name: Name, profile: Vec<Reference>, operation: ToolOperation| {
+                make(name, profile, ProfileResult::Thin { operation, wall })
+            };
+            let built = self.add_tool(&tool, token, curves, operation);
+            if built.is_err() {
+                return Ok(built);
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// An old `fillet` of edges with one size, circular, conic, curvature continuous (by the radius of its middle, with

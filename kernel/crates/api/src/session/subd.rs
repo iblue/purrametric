@@ -479,6 +479,7 @@ impl SessionState {
         Ok(ReplyBody::SubdClosed {
             part: Some(self.part_view()),
             views: vec![main],
+            around: self.around(quality, writer),
         })
     }
 
@@ -496,6 +497,7 @@ impl SessionState {
             return Ok(ReplyBody::SubdClosed {
                 part: None,
                 views: Vec::new(),
+                around: None,
             });
         }
         let feature = self.names.id(&open.feature);
@@ -505,6 +507,7 @@ impl SessionState {
         Ok(ReplyBody::SubdClosed {
             part: Some(self.part_view()),
             views: vec![main],
+            around: self.around(quality, writer),
         })
     }
 }

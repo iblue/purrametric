@@ -11,7 +11,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pm_geometry::{BallCurve, BlendSection, CurveEval, Law, Sample};
+pub use pm_geometry::Transition;
+use pm_geometry::{BallCurve, BlendSection, CurveEval, RunCourse, Sample};
 use pm_numerics::{
     Comparison, MIN_FEATURE_FACTOR, Vec3, compare_exact, compare_with_tolerance, equal_exact, larger_exact,
     larger_tolerance,
@@ -108,16 +109,6 @@ impl ControlPlace {
             }
         }
     }
-}
-
-/// How a course goes from the value of one control place to that of the next along the run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Transition {
-    /// Linearly in the share of the arc length between them.
-    #[default]
-    Straight,
-    /// By the cubic 3t² − 2t³ of that share, stationary at both.
-    Smooth,
 }
 
 /// A control of a chain spec as an error names it: the index of the spec, the course and the index of the control in
@@ -340,100 +331,63 @@ impl Run {
         }
     }
 
-    /// The course of `controls`, places on the run with their values, by `transition`, as the law of the edge between
-    /// the arc lengths `sa` at its start and `sb` at its end ([`Run::course_of`]); the section over an edge of the run
-    /// replaces its courses by these ([`Run::section_of`]).
+    /// The course of `controls`, places on the run with their values, by `transition`, as the course of the run
+    /// ([`RunCourse`]): each control place at the share of the length of the run its arc length is; none without
+    /// controls, where the value of the section holds.
     ///
     /// # Preconditions
-    /// `controls` ascend in their arc length and lie apart from each other; no control lies strictly between `sa` and
-    /// `sb`; `sa` ≠ `sb`.
-    fn law_between(&self, controls: &PlacedValues, transition: Transition, sa: f64, sb: f64) -> Law {
-        let n = controls.len();
-        assert!(n > 0, "a course of control places has one");
-        if n == 1 {
-            return Law::Constant(controls[0].1);
+    /// `controls` ascend in their arc length, apart from each other, within the run; on a closed run before its end.
+    ///
+    /// # Cost
+    /// O(controls), one allocation.
+    pub fn course(&self, controls: &PlacedValues, transition: Transition) -> Option<Arc<RunCourse>> {
+        if controls.is_empty() {
+            return None;
         }
-        let middle = (sa + sb) / 2.0;
-        // The stretch of the edge: between the control places k − 1 and k, held beyond the outermost of an open run,
-        // around a closed run from the last to the first.
-        let after = controls.iter().filter(|&&(s, _)| self.lies_before(s, middle)).count();
-        let wrap = self.closed && (after == 0 || after == n);
-        let (from, to) = match after {
-            0 if !self.closed => return Law::Constant(controls[0].1),
-            k if k == n && !self.closed => return Law::Constant(controls[n - 1].1),
-            _ if wrap => (controls[n - 1], controls[0]),
-            k => (controls[k - 1], controls[k]),
-        };
-        if equal_exact(
-            &from.1,
-            &to.1,
-            "control values as given, which a constant course repeats exactly",
-        ) {
-            return Law::Constant(from.1);
-        }
-        let samples = (Sample { at: 0.0, value: from.1 }, Sample { at: 1.0, value: to.1 });
-        let whole = match transition {
-            Transition::Straight => Law::linear(samples.0, samples.1),
-            Transition::Smooth => Law::smooth(samples.0, samples.1),
-        };
-        // Around the wrap the stretch ends at the first control place one length of the run further, and an arc length
-        // up to that place is taken there, so that the end of the run and its start, one vertex, give the same share.
         let length = self.length();
-        let end = if wrap { to.0 + length } else { to.0 };
-        let share = |s: f64| {
-            let beyond = wrap
-                && compare_exact(s, to.0, "arc lengths of one run, the first control place exact") != Ordering::Greater;
-            let s = if beyond { s + length } else { s };
-            (s - from.0) / (end - from.0)
-        };
-        whole.restricted(share(sa), share(sb))
+        let samples = controls
+            .iter()
+            .map(|&(s, value)| Sample { at: s / length, value })
+            .collect();
+        Some(Arc::new(RunCourse::new(samples, transition, self.closed)))
     }
 
-    /// Whether the control place at the arc length `s` lies before `middle`, the middle of an edge, along the run.
-    fn lies_before(&self, s: f64, middle: f64) -> bool {
-        compare_exact(
-            s,
-            middle,
-            "the arc length of a control place against the middle of an edge apart from it",
-        ) == Ordering::Less
-    }
-
-    /// The section over the edge of the run between the arc lengths `sa` at its start and `sb` at its end: `section`
-    /// with its size replaced by the course of `size` and its rho by that of `rho`, where those have control places,
-    /// each the law over the fraction of the arc length of the edge from its start ([`Law::restricted`] of the law of its
-    /// stretch); a course without control places keeps the value of `section`. Two edges that share a vertex give the
-    /// same values there, exactly, where they pass the same arc length.
+    /// The section over the edge of the run between the arc lengths `sa` at its start and `sb` at its end, as its face
+    /// records it: `section` with its size replaced by the part of the course `size` over the edge and its rho by that
+    /// of `rho` ([`RunCourse::part`], at the shares of the length of the run at its ends), where those are given; a
+    /// course not given keeps the value of `section`. The blend builds with the polynomial of each part
+    /// ([`BlendSection::polynomial`]). Two edges that share a vertex give the same values there, exactly, where they
+    /// pass the same arc length.
     ///
     /// # Preconditions
-    /// As for [`Run::law_between`]; a course only on a section of a ball, of the rho only on a conic.
+    /// `sa` ≠ `sb`, no control place strictly between them; the courses are courses of this run ([`Run::course`]); a
+    /// course only on a section of a ball, of the rho only on a conic.
+    ///
+    /// # Cost
+    /// O(1) without a course; one allocation otherwise.
     pub fn section_of(
         &self,
         section: &Arc<BlendSection>,
-        (size, rho): (&PlacedValues, &PlacedValues),
-        transition: Transition,
+        (size, rho): (Option<&Arc<RunCourse>>, Option<&Arc<RunCourse>>),
         (sa, sb): (f64, f64),
     ) -> Arc<BlendSection> {
-        if size.is_empty() && rho.is_empty() {
+        if size.is_none() && rho.is_none() {
             return section.clone();
         }
-        let course = |controls: &PlacedValues, law: &Law| {
-            if controls.is_empty() {
-                law.clone()
-            } else {
-                self.law_between(controls, transition, sa, sb)
-            }
+        let length = self.length();
+        let part = |course: Option<&Arc<RunCourse>>, law: &pm_geometry::Law| match course {
+            Some(course) => RunCourse::part(course, sa / length, sb / length),
+            None => law.clone(),
         };
         Arc::new(match section.as_ref() {
             BlendSection::Ball { size: ball, curve } => BlendSection::Ball {
-                size: ball.with_course(course(size, ball.law())),
+                size: ball.with_course(part(size, ball.law())),
                 curve: match curve {
                     BallCurve::Arc | BallCurve::Curvature { .. } => {
-                        assert!(rho.is_empty(), "a course of the rho only on a conic");
+                        assert!(rho.is_none(), "a course of the rho only on a conic");
                         curve.clone()
                     }
-                    BallCurve::Conic { rho: shape } => BallCurve::Conic {
-                        rho: course(rho, shape),
-                    },
+                    BallCurve::Conic { rho: shape } => BallCurve::Conic { rho: part(rho, shape) },
                 },
             },
             BlendSection::Chamfer(..) => unreachable!("a chamfer has no course"),

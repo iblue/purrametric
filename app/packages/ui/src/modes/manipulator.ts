@@ -1,8 +1,9 @@
-// The manipulator of the SubD mode, as screen work: its handles (three arrows, three squares, three arcs, three boxes and
-// the centre box) at the pivot of the selection, where they lie on the screen for the frame of the space, which handle
-// is under the pointer, and the amount a drag of a handle stands for. The amount is computed from screen positions alone
-// (the travel along the projected axis, in the projected plane, around the projected centre, the ratio of distances from
-// the projected centre); the kernel applies the motion, the UI never moves a vertex.
+// The manipulator of the 3D view, as screen work: its handles (three arrows, three squares, three arcs, three boxes and
+// the centre box) at a pivot, where they lie on the screen for the frame of the space, which handle is under the
+// pointer, and the amount a drag of a handle stands for. The amount is computed from screen positions alone (the travel
+// along the projected axis, in the projected plane, around the projected centre, the ratio of distances from the
+// projected centre); the kernel applies the motion, the UI never moves a vertex or a component. The SubD mode uses
+// every handle on the selection of a cage; the assembly uses those of a rigid motion (arrows, squares, arcs).
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 /** A point or a direction in world coordinates, in millimetres. */
@@ -293,6 +294,29 @@ export function distanceTo(shown: ShownHandle, p: ScreenPoint): number | null {
 }
 
 /**
+ * Whether two handles are the same: of the same kind, on the same axis or in the plane of the same two axes. No handle
+ * is the same as none, not even as no handle.
+ *
+ * # Preconditions
+ * None.
+ */
+export function sameHandle(a: Handle | null, b: Handle | null): boolean {
+  if (a === null || b === null) {
+    return false;
+  }
+  switch (a.kind) {
+    case 'scaleAll':
+      return b.kind === 'scaleAll';
+    case 'plane':
+      return b.kind === 'plane' && a.axes[0] === b.axes[0] && a.axes[1] === b.axes[1];
+    case 'move':
+    case 'turn':
+    case 'scale':
+      return (b.kind === 'move' || b.kind === 'turn' || b.kind === 'scale') && b.kind === a.kind && b.axis === a.axis;
+  }
+}
+
+/**
  * The handle under the pointer: the nearest of those it is on or near, the first in the order of `handles` at equal
  * distance; none if it is on none.
  */
@@ -432,6 +456,50 @@ export const WORLD_FRAME_AXES: readonly [Vec, Vec, Vec] = [
   [0, 1, 0],
   [0, 0, 1],
 ];
+
+/**
+ * The shift a drag of an arrow or a square stands for: the travel of the pointer from `grab` to `at` in mm along each
+ * axis of `frame` the handle moves along (see `moveAlong`, `moveInPlane`), carried by the directions `axes` that stand
+ * for those axes (those of the frame, or others where the motion is read in another space). None for a handle that does
+ * not move, where the origin or a tip of an axis lies behind the camera, and for a square whose plane is seen edge on.
+ *
+ * # Preconditions
+ * An arrow is one `shownHandles` shows for `frame` under `project`: its axis is not seen end on.
+ */
+export function shiftOf(
+  project: Projection,
+  frame: ManipulatorFrame,
+  handle: Handle,
+  axes: readonly [Vec, Vec, Vec],
+  grab: ScreenPoint,
+  at: ScreenPoint,
+): Vec | null {
+  switch (handle.kind) {
+    case 'move': {
+      const perMillimetre = screenPerMillimetre(project, frame, handle.axis);
+      if (perMillimetre === null) {
+        return null;
+      }
+      const mm = moveAlong(perMillimetre, grab, at);
+      const direction = axes[handle.axis];
+      return [direction[0] * mm, direction[1] * mm, direction[2] * mm];
+    }
+    case 'plane': {
+      const [a, b] = handle.axes;
+      const [screenA, screenB] = [screenPerMillimetre(project, frame, a), screenPerMillimetre(project, frame, b)];
+      const moved = screenA === null || screenB === null ? null : moveInPlane(screenA, screenB, grab, at);
+      if (moved === null) {
+        return null;
+      }
+      const [u, v] = [axes[a], axes[b]];
+      return [u[0] * moved[0] + v[0] * moved[1], u[1] * moved[0] + v[1] * moved[1], u[2] * moved[0] + v[2] * moved[1]];
+    }
+    case 'turn':
+    case 'scale':
+    case 'scaleAll':
+      return null;
+  }
+}
 
 /** The screen vector of one millimetre along an axis of the frame at the origin, or none if it is not seen. */
 export function screenPerMillimetre(project: Projection, frame: ManipulatorFrame, axis: AxisIndex): ScreenPoint | null {

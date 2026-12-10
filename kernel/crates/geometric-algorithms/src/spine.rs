@@ -28,7 +28,7 @@ pub(crate) fn spine(curve: &Curve, t0: f64, t1: f64, closed: bool) -> Result<(Cu
     Ok((Curve::Nurbs(Arc::new(fit)), deviation))
 }
 
-/// [`crate::GeometricAlgorithmsChain::spines`] of `chain`.
+/// See [`crate::GeometricAlgorithmsChain::spines`].
 pub(crate) fn spines(chain: &CurveChain) -> Result<CurveChain, usize> {
     let pieces = chain.pieces();
     let lone = chain.is_closed() && pieces.len() == 1;

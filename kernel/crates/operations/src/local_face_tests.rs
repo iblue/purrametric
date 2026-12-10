@@ -11,6 +11,7 @@ use pm_numerics::{Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
+use crate::blend_tests::chamfered_hole;
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
@@ -224,6 +225,43 @@ fn a_chamfer_below_the_moved_top_vanishes() {
     let volume = volume_of_one(&world, &result);
     assert!(near(volume, 28800.0), "{volume}");
     assert_eq!(world.body(result[0]).faces().count(), faces - 1, "the chamfer is gone");
+}
+
+#[test]
+fn the_chamfer_of_a_bore_raised_with_the_top_past_itself_drops_out_and_the_top_meets_the_bore() {
+    // The block 40 × 40 × 20 with the through hole of radius 5 whose rim is chamfered by 1 × 1, the top and the chamfer
+    // moved out by d. The chamfer moves into the hole and up along its normal (−1, 1)/√2 of the section: its line
+    // r − z = 5 + 1 − 20 goes to r − z = −14 − d√2, which meets the raised top z = 20 + d at r = 6 − d(√2 − 1). By 2
+    // a band of the width s = 3 − 2√2 is left: the block 40 × 40 × 22 less the hole and the ring of the triangle of
+    // legs s at the rim. By 3 its two rings have passed each other (r = 4.757 < 5): it keeps no region and drops out,
+    // and the raised top meets the bore in a sharp ring: the block 40 × 40 × 23 less the hole, one face fewer. By
+    // 1 + √2 the two rings fall together at r = 5: a band of no width is no region either.
+    let mut world = World::new();
+    let (body, band) = chamfered_hole(&mut world, 1.0);
+    let top = facing(&world, body, Vec3::Z);
+    let faces = world.body(body).faces().count();
+    let s = 3.0 - 2.0 * sqrt(2.0);
+    let result = moved(&mut world, body, &[top, band], 2.0).expect("the band narrows");
+    let volume = volume_of_one(&world, &result);
+    let triangle = 2.0 * PI * (5.0 + s / 3.0) * s * s / 2.0;
+    assert!(near(volume, (1600.0 - 25.0 * PI) * 22.0 - triangle), "{volume}");
+    assert_eq!(world.body(result[0]).faces().count(), faces);
+    for distance in [3.0, 1.0 + sqrt(2.0)] {
+        let result = moved(&mut world, body, &[top, band], distance).expect("the band drops out");
+        let volume = volume_of_one(&world, &result);
+        assert!(
+            near(volume, (1600.0 - 25.0 * PI) * (20.0 + distance)),
+            "{distance}: {volume}"
+        );
+        let made = world.body(result[0]);
+        assert_eq!(made.faces().count(), faces - 1, "{distance}: the band is gone");
+        assert_eq!(
+            made.edges().filter(|e| e.is_ring()).count(),
+            2,
+            "the bore meets the top and the bottom"
+        );
+        assert!(made.edges().all(|e| !e.is_smooth()));
+    }
 }
 
 #[test]
