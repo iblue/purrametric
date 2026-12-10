@@ -3219,6 +3219,8 @@ mod knit_tests;
 #[cfg(test)]
 mod local_face_tests;
 #[cfg(test)]
+mod local_sweep_tests;
+#[cfg(test)]
 mod meownurbs_tests;
 #[cfg(test)]
 mod nested_tests;

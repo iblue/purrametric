@@ -1,0 +1,611 @@
+//! Sweeps of the local operation ([`crate::OperationsWorld::local_operation`]) over a ball united with a column: each
+//! of their faces moved along its normal over a range of distances, with and without rounds on the edges between
+//! them, each against the general case. The general case is the solid built with the face already moved: the ball and
+//! the column apart, the face moved on its own primitive (the radius of the ball, the radius of the column, its start
+//! or its end), the two united, and every edge between the same two faces rounded with the same radius where such an
+//! edge exists. A case passes where the operation gives the solids of the general case (their number and, solid by
+//! solid, volume and area, each passing the full check), or fails where the general case cannot be built.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use pm_analysis::prelude::*;
+use pm_errors::BugPayload;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{BlendSection, Frame, Law, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::Vec3;
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, EdgeId, FaceId, World};
+
+use crate::boolean_tests::{ball, column_on, name_all};
+use crate::prelude::*;
+use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, FaceImage, SectionCourses, SkinCell};
+
+/// A ball and a column, as they are united.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Layout {
+    /// The centre of the ball.
+    pub centre: Vec3,
+    /// The radius of the ball.
+    pub radius: f64,
+    /// The centre of the start of the column.
+    pub start: Vec3,
+    /// The direction from the start of the column to its end, a unit vector.
+    pub along: Vec3,
+    /// A direction perpendicular to `along`: where the seam of the side of the column lies.
+    pub seam: Vec3,
+    /// The radius of the column.
+    pub width: f64,
+    /// The length of the column.
+    pub length: f64,
+}
+
+/// A face of the ball or of the column, by what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    /// The sphere of the ball.
+    Sphere,
+    /// The side of the column.
+    Side,
+    /// The start of the column.
+    Start,
+    /// The end of the column.
+    End,
+}
+
+impl Layout {
+    /// The layout with the face `part` moved by `distance` along its normal out of the material. A primitive whose
+    /// face has moved through it is gone: its radius or its length is not positive then
+    /// ([`Layout::has_ball`], [`Layout::has_column`]).
+    pub(crate) fn moved(self, part: Part, distance: f64) -> Layout {
+        let mut moved = self;
+        match part {
+            Part::Sphere => moved.radius += distance,
+            Part::Side => moved.width += distance,
+            Part::Start => {
+                moved.start = self.start - self.along * distance;
+                moved.length += distance;
+            }
+            Part::End => moved.length += distance,
+        }
+        moved
+    }
+
+    /// Whether the ball is there: its radius is positive.
+    fn has_ball(self) -> bool {
+        self.radius > 0.0
+    }
+
+    /// Whether the column is there: its radius and its length are positive.
+    fn has_column(self) -> bool {
+        self.width > 0.0 && self.length > 0.0
+    }
+
+    /// The layout turned by the rotation that takes the axes x, y, z to `axes`.
+    pub(crate) fn turned(self, axes: [Vec3; 3]) -> Layout {
+        let turn = |v: Vec3| axes[0] * v.x + axes[1] * v.y + axes[2] * v.z;
+        Layout {
+            centre: turn(self.centre),
+            start: turn(self.start),
+            along: turn(self.along),
+            seam: turn(self.seam),
+            ..self
+        }
+    }
+
+    /// The ball and the column united, each where it is there ([`Layout::has_ball`], [`Layout::has_column`]): one
+    /// solid, two where they lie apart, none where neither is there. The ball is named after 1, the column after 2.
+    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
+        let ball = self.has_ball().then(|| ball(world, 1, self.centre, self.radius));
+        let column = self.has_column().then(|| {
+            let frame = Frame::new(self.start, self.along, self.seam).expect("the seam is not parallel to the axis");
+            column_on(world, 2, frame, self.width, self.length)
+        });
+        let bodies = match (ball, column) {
+            (Some(ball), Some(column)) => {
+                world
+                    .boolean(ball, &[column], BoolOp::Unite)
+                    .map_err(|error| format!("unite: {error:?}"))?
+                    .bodies
+            }
+            (one, other) => one.into_iter().chain(other).collect(),
+        };
+        name_all(world);
+        Ok(bodies)
+    }
+
+    /// The faces of `body` that are `part` and no blend.
+    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
+        world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend().is_none())
+            .filter(|f| match (part, f.surface()) {
+                (Part::Sphere, Surface::Sphere(_)) | (Part::Side, Surface::Cylinder(_)) => true,
+                (Part::Start, Surface::Plane(_)) => f.normal(f.inner_point()).dot(self.along) < 0.0,
+                (Part::End, Surface::Plane(_)) => f.normal(f.inner_point()).dot(self.along) > 0.0,
+                _ => false,
+            })
+            .map(|f| f.id())
+            .collect()
+    }
+
+    /// The edges of `body` between a face that is `a` and one that is `b`.
+    fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
+        let (a, b) = (self.faces(world, body, a), self.faces(world, body, b));
+        world
+            .body(body)
+            .edges()
+            .filter(|e| e.faces().any(|f| a.contains(&f.id())) && e.faces().any(|f| b.contains(&f.id())))
+            .map(|e| e.id())
+            .collect()
+    }
+}
+
+fn named(token: Token, n: u32) -> Name {
+    Name::numbered(None, token, n)
+}
+
+/// The name of every new solid and face of a local operation, as Move Face names them.
+fn keep(cell: SkinCell<'_>) -> Name {
+    match cell {
+        SkinCell::Body => named(Token::Body, 1),
+        SkinCell::Face(_, source) => source.clone(),
+        SkinCell::Step(_, source) => Name::created(
+            named(Token::MoveFace, 1),
+            Token::Side,
+            source.into_iter().cloned().collect(),
+        ),
+    }
+}
+
+/// Rounds every edge of `bodies` between the faces of each pair of `pairs` with the radius `radius`, in one blend per
+/// solid, as a fillet feature names its faces. Whether any edge was rounded.
+fn rounded(
+    world: &mut World,
+    layout: Layout,
+    bodies: &[BodyId],
+    pairs: &[[Part; 2]],
+    radius: f64,
+) -> Result<bool, String> {
+    let section = Arc::new(BlendSection::circular(Law::Constant(radius)));
+    let mut any = false;
+    for &body in bodies {
+        let specs: Vec<BlendChainSpec> = pairs
+            .iter()
+            .flat_map(|&pair| layout.edges_between(world, body, pair))
+            .map(|edge| BlendChainSpec {
+                edges: vec![edge],
+                section: section.clone(),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            })
+            .collect();
+        if specs.is_empty() {
+            continue;
+        }
+        any = true;
+        let feature = named(Token::Fillet, 1);
+        let name = |w: &World, cell: BlendCell| match cell {
+            BlendCell::Blend(e) => Some(Name::created(feature.clone(), Token::Blend, vec![w.edge_name(e)?])),
+            BlendCell::Corner(v) | BlendCell::End(_, v) => {
+                Some(Name::created(feature.clone(), Token::Corner, vec![w.vertex_name(v)?]))
+            }
+        };
+        world
+            .blend(body, &specs, BlendOptions::default(), name)
+            .map_err(|error| format!("blend: {error:?}"))?;
+        name_all(world);
+    }
+    Ok(any)
+}
+
+/// What is compared of a solid: its volume, its area, and its faces, edges and vertices.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Measure {
+    pub volume: f64,
+    pub area: f64,
+    pub counts: (usize, usize, usize),
+}
+
+/// The relative error to which the volume and the area of a solid are measured.
+const MEASURE_TARGET: f64 = 1e-9;
+
+/// The relative difference up to which two volumes or areas are the same.
+const SAME: f64 = 1e-6;
+
+/// The measures of `bodies`, each passing the full check, ordered by the volume.
+fn measures(world: &mut World, bodies: &[BodyId]) -> Result<Vec<Measure>, String> {
+    name_all(world);
+    let mut all = Vec::new();
+    for &b in bodies {
+        let found = world.deep_check(Some(b));
+        if !found.is_empty() {
+            return Err(format!("the full check: {found:?}"));
+        }
+        let body = world.body(b);
+        let rough = body.mass_properties(1.0).map_err(|e| format!("volume: {e:?}"))?.volume;
+        let volume = body
+            .mass_properties(MEASURE_TARGET * rough.abs())
+            .map_err(|e| format!("volume: {e:?}"))?
+            .volume;
+        let rough = body.area(1.0).map_err(|e| format!("area: {e:?}"))?;
+        let area = body
+            .area(MEASURE_TARGET * rough.abs())
+            .map_err(|e| format!("area: {e:?}"))?;
+        all.push(Measure {
+            volume,
+            area,
+            counts: (body.faces().count(), body.edges().count(), body.vertices().count()),
+        });
+    }
+    all.sort_by(|a, b| a.volume.total_cmp(&b.volume));
+    Ok(all)
+}
+
+/// A case of the sweep.
+#[derive(Clone, Debug)]
+pub(crate) struct Case {
+    pub layout: Layout,
+    /// The pairs of faces whose edges are rounded.
+    pub rounds: Vec<[Part; 2]>,
+    /// The radius of the rounds.
+    pub radius: f64,
+    /// The face moved.
+    pub part: Part,
+    /// By how far, out of the material.
+    pub distance: f64,
+}
+
+/// How a case of the sweep ends.
+#[derive(Clone, Debug)]
+pub(crate) enum Outcome {
+    /// The solid has no such face, or cannot be built before the move: no case.
+    NoCase(String),
+    /// The operation gives the solids of the general case.
+    Same,
+    /// The operation gives the solids of the general case in volume and area, with other faces, edges or vertices.
+    OtherCounts(Vec<Measure>, Vec<Measure>),
+    /// Neither the operation nor the general case builds: the error of the operation, that of the general case.
+    BothFail(String, String),
+    /// The operation fails where the general case builds.
+    Fails(String, Vec<Measure>),
+    /// The operation builds where the general case does not: what it gives, the failure of the general case.
+    OnlyMoved(Result<Vec<Measure>, String>, String),
+    /// The operation gives other solids than the general case, or solids that fail the full check.
+    Differs(Result<Vec<Measure>, String>, Vec<Measure>),
+    /// The operation or the general case aborts.
+    Aborts(String),
+}
+
+impl Outcome {
+    /// What the outcome holds, in one line: empty where the operation gives the solids of the general case.
+    pub(crate) fn detail(&self) -> String {
+        let solids = |measures: &[Measure]| {
+            let each: Vec<String> = measures
+                .iter()
+                .map(|m| format!("{:.3}/{:.3}{:?}", m.volume, m.area, m.counts))
+                .collect();
+            format!("[{}]", each.join(" + "))
+        };
+        let given = |moved: &Result<Vec<Measure>, String>| match moved {
+            Ok(measures) => solids(measures),
+            Err(error) => error.clone(),
+        };
+        match self {
+            Outcome::Same => String::new(),
+            Outcome::NoCase(why) => why.clone(),
+            Outcome::OtherCounts(moved, general) => format!("{} against {}", solids(moved), solids(general)),
+            Outcome::BothFail(error, general) => format!("{error} | the general case: {general}"),
+            Outcome::Fails(error, general) => format!("{error} | the general case: {}", solids(general)),
+            Outcome::OnlyMoved(moved, general) => format!("{} | the general case: {general}", given(moved)),
+            Outcome::Differs(moved, general) => format!("{} against {}", given(moved), solids(general)),
+            Outcome::Aborts(text) => text.clone(),
+        }
+    }
+
+    /// Whether the operation did what the general case does: the same solids, or a failure where it fails.
+    pub(crate) fn passes(&self) -> bool {
+        matches!(self, Outcome::Same | Outcome::OtherCounts(..) | Outcome::BothFail(..))
+    }
+
+    /// A short word for the kind of the outcome.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Outcome::NoCase(_) => "no-case",
+            Outcome::Same => "same",
+            Outcome::OtherCounts(..) => "other-counts",
+            Outcome::BothFail(..) => "both-fail",
+            Outcome::Fails(..) => "FAILS",
+            Outcome::OnlyMoved(..) => "ONLY-MOVED",
+            Outcome::Differs(..) => "DIFFERS",
+            Outcome::Aborts(_) => "ABORTS",
+        }
+    }
+}
+
+/// The general case of `case`: the solid built with the face moved, rounded alike.
+fn general(case: &Case) -> Result<Vec<Measure>, String> {
+    let layout = case.layout.moved(case.part, case.distance);
+    let mut world = World::new();
+    let bodies = layout.united(&mut world)?;
+    rounded(&mut world, layout, &bodies, &case.rounds, case.radius)?;
+    measures(&mut world, &bodies)
+}
+
+/// The operation of `case`: the solid built, rounded, and the face moved. The outer error is that of building the
+/// solid before the move.
+fn operated(case: &Case) -> Result<Result<Vec<Measure>, String>, String> {
+    let mut world = World::new();
+    let bodies = case.layout.united(&mut world)?;
+    let [body] = bodies[..] else {
+        return Err("the ball and the column lie apart".into());
+    };
+    if !case.rounds.is_empty() && !rounded(&mut world, case.layout, &bodies, &case.rounds, case.radius)? {
+        return Err("no edge to round".into());
+    }
+    let chosen = case.layout.faces(&world, body, case.part);
+    if chosen.is_empty() {
+        return Err("no such face".into());
+    }
+    let distance = case.distance;
+    Ok(
+        match world.local_operation(body, &chosen, |_| FaceImage::offset(distance), keep) {
+            Ok(result) => measures(&mut world, &result),
+            Err(error) => Err(format!("{error:?}")),
+        },
+    )
+}
+
+/// What an abort carried.
+fn abort_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(bug) = payload.downcast_ref::<BugPayload>() {
+        let first: String = bug.detail.lines().take(2).collect::<Vec<_>>().join(" ");
+        format!("bug {:?} {:?}: {first}", bug.kind, bug.module)
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else {
+        "an abort without a text".into()
+    }
+}
+
+/// Whether two lists of measures are the same solids in volume and area.
+fn same_solids(a: &[Measure], b: &[Measure]) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= SAME * y.abs();
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| near(a.volume, b.volume) && near(a.area, b.area))
+}
+
+/// Runs `case` against its general case.
+pub(crate) fn run(case: &Case) -> Outcome {
+    let moved = match catch_unwind(AssertUnwindSafe(|| operated(case))) {
+        Ok(Ok(moved)) => moved,
+        Ok(Err(none)) => return Outcome::NoCase(none),
+        Err(payload) => return Outcome::Aborts(format!("the operation: {}", abort_text(payload))),
+    };
+    let general = match catch_unwind(AssertUnwindSafe(|| general(case))) {
+        Ok(general) => general,
+        Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
+    };
+    match (moved, general) {
+        (Ok(moved), Ok(general)) if same_solids(&moved, &general) => {
+            if moved.iter().zip(&general).all(|(a, b)| a.counts == b.counts) {
+                Outcome::Same
+            } else {
+                Outcome::OtherCounts(moved, general)
+            }
+        }
+        (moved, Ok(general)) => match moved {
+            Err(error) if !error.starts_with("the full check") && !error.starts_with("volume") => {
+                Outcome::Fails(error, general)
+            }
+            moved => Outcome::Differs(moved, general),
+        },
+        (Err(error), Err(general)) if !error.starts_with("the full check") => Outcome::BothFail(error, general),
+        (moved, Err(general)) => Outcome::OnlyMoved(moved, general),
+    }
+}
+
+/// The layouts of the sweep, by name.
+pub(crate) fn layouts() -> Vec<(&'static str, Layout)> {
+    let y = Vec3::Y;
+    let base = Layout {
+        centre: Vec3::new(-30.0, 0.0, 0.0),
+        radius: 30.0,
+        start: Vec3::new(3.0, 0.0, 0.0),
+        along: -y,
+        seam: Vec3::X,
+        width: 18.0,
+        length: 60.0,
+    };
+    vec![
+        // The layout of the reports: the start of the column in the plane through the centre of the ball, the side
+        // partly in the ball.
+        ("report", base),
+        // The same with the start off the plane of symmetry.
+        (
+            "off-centre",
+            Layout {
+                start: Vec3::new(3.0, 7.0, 2.0),
+                ..base
+            },
+        ),
+        // The column wider than the ball, which pokes out of its side.
+        ("wide", Layout { width: 56.0, ..base }),
+        // The column through the ball beside its centre, both ends outside.
+        (
+            "through",
+            Layout {
+                start: Vec3::new(-25.0, 45.0, 4.0),
+                width: 10.0,
+                length: 90.0,
+                ..base
+            },
+        ),
+        // The start of the column inside the ball, its end outside.
+        (
+            "start-inside",
+            Layout {
+                start: Vec3::new(-24.0, 8.0, 3.0),
+                width: 12.0,
+                ..base
+            },
+        ),
+        // The ball smaller than the column, on its side.
+        (
+            "ball-on-side",
+            Layout {
+                centre: Vec3::new(-20.0, -25.0, 2.0),
+                radius: 12.0,
+                start: Vec3::new(0.0, 0.0, 0.0),
+                width: 18.0,
+                ..base
+            },
+        ),
+        // The ball on the rim of the end of the column.
+        (
+            "ball-on-rim",
+            Layout {
+                centre: Vec3::new(14.0, -58.0, 5.0),
+                radius: 14.0,
+                start: Vec3::new(0.0, 0.0, 0.0),
+                ..base
+            },
+        ),
+    ]
+}
+
+/// The orientations of the sweep, by name: where the axes x, y, z of a layout go. The sphere of a ball keeps its
+/// poles on z and its seam towards x, so that each orientation puts the column elsewhere against them.
+pub(crate) fn orientations() -> Vec<(&'static str, [Vec3; 3])> {
+    let unit = |v: Vec3| v.normalized().expect("not zero");
+    let a = unit(Vec3::new(2.0, 1.0, 2.0));
+    let b = unit(Vec3::new(1.0, 2.0, -2.0));
+    let c = a.cross(b);
+    vec![
+        ("y", [Vec3::X, Vec3::Y, Vec3::Z]),
+        ("x", [Vec3::Y, Vec3::X, -Vec3::Z]),
+        ("z", [Vec3::X, Vec3::Z, -Vec3::Y]),
+        ("oblique", [a, b, c]),
+    ]
+}
+
+/// The sets of rounded edges of the sweep, by name.
+pub(crate) fn round_sets() -> Vec<(&'static str, Vec<[Part; 2]>)> {
+    use Part::{End, Side, Sphere, Start};
+    vec![
+        ("sharp", vec![]),
+        ("sphere-side", vec![[Sphere, Side]]),
+        ("sphere-start", vec![[Sphere, Start]]),
+        ("sphere-end", vec![[Sphere, End]]),
+        ("side-start", vec![[Side, Start]]),
+        ("side-end", vec![[Side, End]]),
+        ("sphere-column", vec![[Sphere, Side], [Sphere, Start], [Sphere, End]]),
+        (
+            "all",
+            vec![
+                [Sphere, Side],
+                [Sphere, Start],
+                [Sphere, End],
+                [Side, Start],
+                [Side, End],
+            ],
+        ),
+    ]
+}
+
+/// The distances of the sweep.
+pub(crate) const DISTANCES: [f64; 24] = [
+    -64.0, -50.0, -42.0, -31.0, -23.0, -19.0, -17.0, -12.0, -8.0, -4.0, -1.0, -0.1, 0.1, 1.0, 4.0, 8.0, 12.0, 17.0,
+    19.0, 23.0, 31.0, 42.0, 50.0, 64.0,
+];
+
+/// Runs every case of `cases` on `threads` threads; the outcome and the seconds of each, in their order.
+pub(crate) fn run_all(cases: &[Case], threads: usize) -> Vec<(Outcome, f64)> {
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<Option<(Outcome, f64)>> = vec![None; cases.len()];
+    let slots = std::sync::Mutex::new(&mut results);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= cases.len() {
+                        break;
+                    }
+                    let started = Instant::now();
+                    let outcome = run(&cases[k]);
+                    let seconds = started.elapsed().as_secs_f64();
+                    slots.lock().expect("no thread aborts with the lock")[k] = Some((outcome, seconds));
+                }
+            });
+        }
+    });
+    results.into_iter().map(|r| r.expect("every case ran")).collect()
+}
+
+/// The most characters of the detail of an outcome that [`explore`] prints.
+const DETAIL_SHOWN: usize = 600;
+
+/// The threads [`explore`] runs on where the environment names none.
+const THREADS: usize = 6;
+
+/// The radius of the rounds of [`explore`] where the environment names none.
+const ROUND_RADIUS: f64 = 3.0;
+
+/// Explores the sweep and prints one line per case: not a test of its own. The environment chooses the cases:
+/// `SWEEP_LAYOUT`, `SWEEP_TURN`, `SWEEP_ROUNDS` and `SWEEP_PART` a name each (all where unset), `SWEEP_RADIUS` the
+/// radius of the rounds, `SWEEP_DISTANCES` a list of distances separated by commas, `SWEEP_THREADS` the threads.
+#[test]
+#[ignore = "an exploration that prints, chosen by the environment"]
+fn explore() {
+    let chosen = |key: &str, name: &str| std::env::var(key).map_or(true, |v| v.split(',').any(|w| w == name));
+    let radius: f64 = std::env::var("SWEEP_RADIUS").map_or(ROUND_RADIUS, |v| v.parse().expect("a radius"));
+    let threads: usize = std::env::var("SWEEP_THREADS").map_or(THREADS, |v| v.parse().expect("a number of threads"));
+    let distances: Vec<f64> = match std::env::var("SWEEP_DISTANCES") {
+        Ok(list) => list.split(',').map(|d| d.parse().expect("a distance")).collect(),
+        Err(_) => DISTANCES.to_vec(),
+    };
+    let mut cases = Vec::new();
+    let mut labels = Vec::new();
+    for (layout_name, layout) in layouts() {
+        for (turn_name, axes) in orientations() {
+            for (rounds_name, rounds) in round_sets() {
+                for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
+                    if !(chosen("SWEEP_LAYOUT", layout_name)
+                        && chosen("SWEEP_TURN", turn_name)
+                        && chosen("SWEEP_ROUNDS", rounds_name)
+                        && chosen("SWEEP_PART", &format!("{part:?}")))
+                    {
+                        continue;
+                    }
+                    for &distance in &distances {
+                        cases.push(Case {
+                            layout: layout.turned(axes),
+                            rounds: rounds.clone(),
+                            radius,
+                            part,
+                            distance,
+                        });
+                        labels.push(format!("{layout_name} {turn_name} {rounds_name} {part:?} {distance}"));
+                    }
+                }
+            }
+        }
+    }
+    std::panic::set_hook(Box::new(|_| {}));
+    let results = run_all(&cases, threads);
+    for (label, (outcome, seconds)) in labels.iter().zip(&results) {
+        let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+        println!("SWEEP {:12} {seconds:7.2}s {label} | {detail}", outcome.kind());
+    }
+    let passed = results.iter().filter(|(outcome, _)| outcome.passes()).count();
+    println!("SWEEP passed {passed} of {}", results.len());
+}
