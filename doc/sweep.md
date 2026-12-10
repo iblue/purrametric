@@ -73,7 +73,7 @@ The frame starts where the profile lies on the path:
 
 ### 5. The profile of a surface
 
-A surface sweeps curves, and any curves that lie in one plane: the regions and curves of a planar sketch, curves of one spatial sketch, or chains of edges of bodies (the edges stay as they are; the sweep takes copies, as the loft does). Curves of a sketch and edges are not mixed. A planar sketch gives the plane. For the others the plane is read from the curves, by the rule of the loft (`CurveFit`): the plane they lie in, turned to the side of the course; for curves on one line, the plane through the line that the course leaves most steeply. The course is the tangent of the path at its point nearest to the middle of the box of the curves. Principles 3 and 4 then hold with that plane.
+A surface sweeps curves, and any curves that lie in one plane: the regions and curves of a planar sketch, curves of one spatial sketch, or chains of edges of bodies (the edges stay as they are; the sweep takes copies, as the loft does). Curves of a sketch and edges are not mixed. A planar sketch gives the plane. For the others the plane is read from the curves, by the plane rule ([surface-features.md](surface-features.md), "The plane rule"): the plane they lie in, turned to the side of the course; for curves on one line, the plane through the line that the course leaves most steeply. The course is the tangent of the path at its point nearest to the middle of the box of the curves. Principles 3 and 4 then hold with that plane.
 
 | Curves | Plane | Error |
 |---|---|---|

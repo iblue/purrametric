@@ -172,7 +172,7 @@ pub use continuity::Continuity;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
-pub use curves_plane::{CurvePart, CurvesPlane};
+pub use curves_plane::{CurvePart, CurvesPlane, PlaneHeight};
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, FundamentalForms, MAX_DERIVATIVE_ORDER,

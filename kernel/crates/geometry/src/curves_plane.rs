@@ -1,7 +1,9 @@
-//! Whether curves lie in one plane ([`Plane::of_curves`]): the one decision of the planar faces bounded by curves, of
-//! the profile of curves a sweep carries and of the profile of curves an extrusion translates. A part of a curve lies
-//! in a plane where every one of its points does within its tolerance, decided by a bound of its distance from the
-//! plane that holds between its samples ([`Curve::height_against`]).
+//! Whether curves lie in one plane ([`Plane::of_curves`]) and whether a part of a curve lies in a given plane
+//! ([`Curve::height_against`]): the one decision of the planar faces bounded by curves, of the profile of curves a
+//! sweep carries, of the profile of curves an extrusion translates, of the sections of curves a loft reads, of the
+//! plane of one curve ([`Curve::plane`]), of the plane a fitted sweep stays in and of the exact image of a curve in the
+//! parameters of a plane. A part of a curve lies in a plane where every one of its points does within its tolerance,
+//! decided by a bound of its distance from the plane that holds between its samples.
 //!
 //! | Curves | Result |
 //! |---|---|
@@ -16,6 +18,7 @@ use pm_numerics::{Comparison, TENTH, Vec3, compare_with_tolerance, larger_exact,
 use crate::curve::Curve;
 use crate::eval::CurveEval;
 use crate::line::Line;
+use crate::nurbs::Reach;
 use crate::plane::Plane;
 
 /// Into how many parts of equal parameter length every part of a curve is cut for the plane laid through the curves
@@ -70,6 +73,19 @@ pub enum CurvesPlane {
     AtTolerance(usize),
 }
 
+/// How far a part of a curve lies from a plane against a tolerance, see [`Curve::height_against`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlaneHeight {
+    /// Every point of the part lies within the tolerance of the plane, at most this distance from it: an upper bound
+    /// of the largest distance, in mm, below the tolerance.
+    In(f64),
+    /// The largest distance lies at the tolerance, within the precision of its bound: whether the part lies in the
+    /// plane is not decided.
+    AtTolerance,
+    /// A point of the part lies farther than the tolerance from the plane.
+    Off,
+}
+
 impl Plane {
     /// Whether the curves `parts` lie in one plane: in the first plane of `known` that holds every part, which keeps the
     /// normal it has (e.g. the plane of a sketch the curves are drawn in); otherwise in the plane laid through their
@@ -102,8 +118,8 @@ impl Plane {
         assert!(!parts.is_empty(), "the plane of curves is that of at least one");
         let holds = |plane: &Plane| {
             parts.iter().all(|part| match part.height_against(plane) {
-                Comparison::Less => true,
-                Comparison::Within | Comparison::Greater => false,
+                PlaneHeight::In(_) => true,
+                PlaneHeight::AtTolerance | PlaneHeight::Off => false,
             })
         };
         if let Some(index) = known.iter().position(holds) {
@@ -123,9 +139,9 @@ impl Plane {
         let mut undecided = None;
         for (index, part) in parts.iter().enumerate() {
             match part.height_against(&plane) {
-                Comparison::Less => {}
-                Comparison::Greater => return CurvesPlane::Off(index),
-                Comparison::Within => {
+                PlaneHeight::In(_) => {}
+                PlaneHeight::Off => return CurvesPlane::Off(index),
+                PlaneHeight::AtTolerance => {
                     undecided.get_or_insert(index);
                 }
             }
@@ -139,48 +155,50 @@ impl Plane {
 
 impl CurvePart<'_> {
     /// [`Curve::height_against`] of the part with its tolerance.
-    fn height_against(&self, plane: &Plane) -> Comparison {
+    fn height_against(&self, plane: &Plane) -> PlaneHeight {
         self.curve.height_against(plane, (self.t0, self.t1), self.tol)
     }
 }
 
 impl Curve {
-    /// The largest distance of the points of the part [t0, t1] of the curve from `plane`, against `tol`: `Less` where
-    /// every point lies within `tol` of the plane, `Greater` where one lies farther, `Within` where the largest
-    /// distance lies within the precision of its bound, a tenth of `tol`, of `tol`. The bound holds between samples:
+    /// The largest distance of the points of the part [t0, t1] of the curve from `plane`, against `tol`: `In` with an
+    /// upper bound of that distance where every point lies within `tol` of the plane, `Off` where one lies farther,
+    /// `AtTolerance` where the largest distance lies within the precision of its bound, a tenth of `tol`, of `tol`.
+    /// The bound holds between samples:
     ///
     /// | Curve | Bound of the distance |
     /// |---|---|
     /// | line | the larger height of its two ends, exact |
     /// | circle, ellipse | the extent of the arc along the normal, a closed form ([`CurveEval::extent_along`]) |
-    /// | NURBS | the extent along the normal within the precision ([`crate::Nurbs::extent_along_tightly`]): the hulls of its pieces, halved where they reach beyond the curve |
+    /// | NURBS | the largest height of the points of the hulls of its pieces over the range, which hold the curve; where that does not lie short of `tol` by the precision, the extent along the normal within the precision ([`crate::Nurbs::extent_along_tightly`]) plus the precision |
     /// | curve on a surface | the boxes of its cells in the frame of the plane ([`CurveEval::part_box`]), halved up to [`PLANE_HALVINGS`] times where a box reaches beyond the precision of `tol`; a point beyond it decides at once |
     ///
     /// A curve on a surface whose boxes do not come within the precision of `tol` after the halvings counts as lying
-    /// at its tolerance (`Within`), unless a point of it lies beyond.
+    /// at its tolerance (`AtTolerance`), unless a point of it lies beyond.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0, a length.
     ///
     /// # Cost
-    /// O(1) for a line and a conic; for a NURBS curve that of [`crate::Nurbs::extent_along_tightly`], usually a hull per
-    /// knot interval; for a curve on a surface its image in the frame of the plane and a box and an evaluation per
-    /// cell, at most 2 · 2^[`PLANE_HALVINGS`] cells.
+    /// O(1) for a line and a conic; for a NURBS curve the points of the hulls of its pieces, and where they do not
+    /// decide that of [`crate::Nurbs::extent_along_tightly`], usually a hull per knot interval; for a curve on a
+    /// surface its image in the frame of the plane and a box and an evaluation per cell, at most 2 ·
+    /// 2^[`PLANE_HALVINGS`] cells.
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{Circle, Curve, Frame, Plane};
-    /// use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3};
+    /// use pm_geometry::{Circle, Curve, Frame, Plane, PlaneHeight};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
     ///
     /// // A circle of radius 2 in z = 0 lies in that plane and not in the plane z = 1.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     /// let circle = Curve::Circle(Circle::new(frame, 2.0));
     /// let at = |z: f64| Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame"));
     /// let turn = (0.0, std::f64::consts::TAU);
-    /// assert_eq!(circle.height_against(&at(0.0), turn, LINEAR_RESOLUTION), Comparison::Less);
-    /// assert_eq!(circle.height_against(&at(1.0), turn, LINEAR_RESOLUTION), Comparison::Greater);
+    /// assert_eq!(circle.height_against(&at(0.0), turn, LINEAR_RESOLUTION), PlaneHeight::In(0.0));
+    /// assert_eq!(circle.height_against(&at(1.0), turn, LINEAR_RESOLUTION), PlaneHeight::Off);
     /// ```
-    pub fn height_against(&self, plane: &Plane, (t0, t1): (f64, f64), tol: f64) -> Comparison {
+    pub fn height_against(&self, plane: &Plane, (t0, t1): (f64, f64), tol: f64) -> PlaneHeight {
         assert!(
             t0.is_finite() && t1.is_finite(),
             "the distance of a part of a curve from a plane is bounded over a finite range, got [{t0}, {t1}]"
@@ -194,15 +212,41 @@ impl Curve {
                 "the distances of the two extremes of a part, the larger of which is its distance",
             )
         };
+        // A bound of the distance that holds from outside, against the tolerance.
+        let decided = |bound: f64| match compare_with_tolerance(bound, tol, precision) {
+            Comparison::Less => PlaneHeight::In(bound),
+            Comparison::Within => PlaneHeight::AtTolerance,
+            Comparison::Greater => PlaneHeight::Off,
+        };
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
-                compare_with_tolerance(farther(self.extent_along(t0, t1, normal)), tol, precision)
+                decided(farther(self.extent_along(t0, t1, normal)))
             }
             Curve::Nurbs(nurbs) => {
-                let extent = nurbs
-                    .extent_along_tightly(t0, t1, normal, precision)
-                    .expect("a NURBS curve over a finite range is bounded");
-                compare_with_tolerance(farther(extent), tol, precision)
+                let mut hull = 0.0;
+                let reach = nurbs.hull_points(t0, t1, |p| {
+                    hull = larger_exact(
+                        hull,
+                        (p.dot(normal) - level).abs(),
+                        "distances of the points of the hulls, the largest of which bounds the curve",
+                    );
+                });
+                if reach == Reach::Bounded
+                    && let PlaneHeight::In(bound) = decided(hull)
+                {
+                    return PlaneHeight::In(bound);
+                }
+                let reached = farther(
+                    nurbs
+                        .extent_along_tightly(t0, t1, normal, precision)
+                        .expect("a NURBS curve over a finite range is bounded"),
+                );
+                // The extent falls short of the true one by at most the precision, which bounds it from outside.
+                match compare_with_tolerance(reached, tol, precision) {
+                    Comparison::Less => PlaneHeight::In(reached + precision),
+                    Comparison::Within => PlaneHeight::AtTolerance,
+                    Comparison::Greater => PlaneHeight::Off,
+                }
             }
             Curve::Surface(_) => {
                 let into = plane.frame().to_world().inverse();
@@ -214,26 +258,31 @@ impl Curve {
 
 /// The largest |z| of the part [t0, t1] of `curve`, a curve in the frame of a plane, against `tol` within `precision`,
 /// from the boxes of its cells ([`CurveEval::part_box`]) and its points at their ends and middles: a cell whose box
-/// lies within `tol` short of the precision is done; a point beyond `tol` by more than the precision decides
-/// `Greater`; any other cell is halved, up to [`PLANE_HALVINGS`] times, after which it leaves the part undecided.
-fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64) -> Comparison {
+/// lies within `tol` short of the precision is done and bounds its points; a point beyond `tol` by more than the
+/// precision decides `Off`; any other cell is halved, up to [`PLANE_HALVINGS`] times, after which it leaves the part
+/// undecided.
+fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64) -> PlaneHeight {
     let height = |t: f64| curve.eval(t).z.abs();
     let mut reached = larger_exact(
         height(t0),
         height(t1),
         "heights of points, the larger of which is reached",
     );
+    let mut bound = 0.0;
     let mut undecided = false;
     let mut cells = vec![(t0, t1, 0)];
     while let Some((a, b, depth)) = cells.pop() {
         let bounds = curve.part_box(a, b);
-        let bound = larger_exact(
+        let cell = larger_exact(
             bounds.min.z.abs(),
             bounds.max.z.abs(),
             "the heights of the two sides of a box, the larger of which bounds the cell",
         );
-        match compare_with_tolerance(bound, tol, precision) {
-            Comparison::Less => continue,
+        match compare_with_tolerance(cell, tol, precision) {
+            Comparison::Less => {
+                bound = larger_exact(bound, cell, "bounds of cells, the largest of which bounds the part");
+                continue;
+            }
             Comparison::Within | Comparison::Greater => {}
         }
         let middle = (a + b) / 2.0;
@@ -243,7 +292,7 @@ fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64
             "heights of points, the largest of which is reached",
         );
         match compare_with_tolerance(reached, tol, precision) {
-            Comparison::Greater => return Comparison::Greater,
+            Comparison::Greater => return PlaneHeight::Off,
             Comparison::Less | Comparison::Within => {}
         }
         if depth == PLANE_HALVINGS {
@@ -254,10 +303,10 @@ fn height_by_boxes(curve: &Curve, (t0, t1): (f64, f64), tol: f64, precision: f64
         cells.push((middle, b, depth + 1));
     }
     if undecided {
-        return Comparison::Within;
+        return PlaneHeight::AtTolerance;
     }
-    // Every cell lies within `tol` short of the precision.
-    Comparison::Less
+    // Every cell lies within `tol` short of the precision, and the largest of their bounds holds every point.
+    PlaneHeight::In(bound)
 }
 
 #[cfg(test)]

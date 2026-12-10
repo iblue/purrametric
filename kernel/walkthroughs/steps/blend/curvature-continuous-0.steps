@@ -5,17 +5,7 @@ fold.surface | extrusion of nurbs degree 5 with 12 points
 fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865455, z: -0.7071067811865497 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865475, z: 0.7071067811865475 }: reversed true
 blend.B1 | extrusion of nurbs degree 5 with 12 points: normal_reversed true, radius 1.4162500694247255, width 1.4163
 blend.B4 | edge over [0.000, 20.000], piece over [-2.833, 22.833]
-ssi.no-closed-form | extrusion of nurbs degree 5 with 12 points x plane: no closed form applies to this position
-ssi.region | a = extrusion of nurbs degree 5 with 12 points, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.180977300988463, y: -2.0028800558922852 }, max: Vec2 { x: 3.180977300988465, y: 2.002880055892287 } }
-ssi.clean | 2 start points, 2 after merging those within the tolerance
-num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 1.776e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.512e-15, sin θ = 1.0000
-ssi.guide | ahead: 25 nodes, step width 0.066 .. 0.608, ended by Boundary { t: 4.3975180410554335, bound: 4.3975180410554335, limit: None }
-ssi.guide | behind: 6 nodes, step width 0.147 .. 0.550, ended by Boundary { t: -2.0413064397306924, bound: -2.0413064397306924, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 120 points over [-2.0413, 4.3975], closed: false, seed 0.0000000000000025121479338940403 from its start
-ssi.skip | start at [-10.0, -8.583749930575273, 10.0] lies on a branch already traced
-ssi.singular | 0 candidates, classified as []
+ssi.closed-form | extrusion of nurbs degree 5 with 12 points x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering, Leaving]
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(3)]

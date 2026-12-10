@@ -15,14 +15,14 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
     GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
-    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, SectionMap, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, greville_abscissae, periods_between,
+    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, PlaneHeight, SectionMap, Sinusoid2, Sphere,
+    Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, greville_abscissae, periods_between,
     representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
-    part_bound, same_parameter, sin_cos, smaller_exact,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, part_bound,
+    same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -1672,81 +1672,15 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
     (Surface::Cone(cone), start, end)
 }
 
-/// True if a bound of a distance from a plane is at most the linear resolution: the points lie on the plane.
-fn within_resolution(bound: f64) -> bool {
-    match classify(bound, LINEAR_RESOLUTION) {
-        // A bound of a distance is not negative; within the linear resolution the points lie on the plane.
-        Comparison::Less | Comparison::Within => true,
-        Comparison::Greater => false,
-    }
-}
-
-/// The largest distance from `plane` of the points of the curve over [t0, t1], an upper bound: for a line the larger
-/// of its heights at the ends of the range (the height along a line is linear); for a circle the height h of its
-/// centre plus r · |z × n| (its points rise by r · cos and r · sin against the two axes in its plane, whose
-/// projections onto the normal n add up to |z × n|); for an ellipse the same with the major radius; for a NURBS curve
-/// the largest height of a control point (it lies in their hull over the range of its knots, a periodic one
-/// everywhere). The range counts for a line, and for a NURBS curve that is not periodic as far as it must lie in the
-/// range of its knots: the conversion of a conic or a NURBS curve takes the whole curve. Empty where no bound is
-/// proven: for an intersection curve or a curve on a surface, and for a NURBS curve that is not periodic over a range
-/// that leaves the range of its knots by more than the parameter resolution, where it continues by its extension,
-/// which leaves the hull of the control points.
-///
-/// # Preconditions
-/// t0 ≤ t1, both finite for a line.
-fn height_bound(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<f64> {
-    let f = plane.frame();
-    let height = |p: Vec3| f.local(p).z.abs();
-    let tilted = |frame: &Frame, size: f64| height(frame.origin()) + size * frame.z().cross(f.z()).length();
-    match curve {
-        Curve::Surface(_) => None,
-        Curve::Nurbs(n) => {
-            let knots = n.knots();
-            if !knots.is_periodic() {
-                let (lo, hi) = knots.range();
-                let beyond =
-                    compare_parameters(t0, lo) == Comparison::Less || compare_parameters(t1, hi) == Comparison::Greater;
-                if beyond {
-                    return None;
-                }
-            }
-            Some(largest_exact(
-                n.points().iter().map(|&p| height(p)),
-                0.0,
-                "distances of control points, the largest of which bounds the curve",
-            ))
-        }
-        Curve::Line(line) => {
-            assert!(
-                t0.is_finite() && t1.is_finite(),
-                "a line lies in a plane over a bounded range, got [{t0}, {t1}]"
-            );
-            Some(larger_exact(
-                height(line.eval(t0)),
-                height(line.eval(t1)),
-                "the heights at the ends of a line, the larger of which bounds it",
-            ))
-        }
-        Curve::Circle(circle) => Some(tilted(circle.frame(), circle.radius())),
-        Curve::Ellipse(ellipse) => Some(tilted(ellipse.frame(), ellipse.major())),
-    }
-}
-
-/// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane; a
-/// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
-/// the plane is affine; with the bound of the distance by which the conversion moves the points of the curve over
-/// [t0, t1] onto the plane ([`height_bound`]).
+/// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the curve as [`in_plane`] converts it, which its precondition
+/// says it does.
 pub(crate) fn on_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> (PCurve, f64) {
-    let shift = height_bound(curve, plane, t0, t1);
-    assert!(
-        shift.is_some_and(within_resolution),
-        "the curve does not lie provably in the plane within the linear resolution over [{t0}, {t1}], its points up \
-         to {shift:?} off it (none: no bound proven there): {curve:?}"
-    );
-    (
-        converted(curve, plane),
-        shift.expect("a bound, which the precondition just checked"),
-    )
+    let Some(on) = in_plane(curve, plane, t0, t1) else {
+        panic!(
+            "the curve does not lie provably in the plane within the linear resolution over [{t0}, {t1}]: {curve:?}"
+        );
+    };
+    on
 }
 
 /// The curve in the coordinates of the plane, see [`on_plane`], without the check of its precondition.
@@ -1773,24 +1707,33 @@ fn converted(curve: &Curve, plane: &Plane) -> PCurve {
             PCurve::Nurbs2(Arc::new(image))
         }
         Curve::Surface(_) => {
-            unreachable!("no curve on a surface lies provably in a plane")
+            unreachable!("a curve on a surface is not converted into the parameters of a plane")
         }
     }
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::in_plane`]: the curve in the parameter plane of `plane` with the bound of its
-/// move ([`on_plane`]), if the curve over [t0, t1] lies provably in `plane` within the linear resolution, so that its
-/// exact conversion is the same curve: a bound of the largest distance of a point of the curve from the plane
-/// ([`height_bound`]) is at most the linear resolution. A sufficient criterion: empty means no proof,
-/// not that the curve leaves the plane (a NURBS curve beyond the range of its knots, where its control points bound
-/// nothing; an intersection curve or a curve on a surface, whose images in the parameter plane are no exact curve of a
-/// type with control points or a closed form), and the caller takes its general way.
+/// See [`crate::GeometricAlgorithmsCurve::in_plane`]: the line, circle or ellipse in the coordinates of the plane; a
+/// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
+/// the plane is affine; if the curve lies in `plane` within the linear resolution by the decision of the plane
+/// ([`Curve::height_against`]), whose bound of the distance is the move: for a line and a NURBS curve over [t0, t1],
+/// whose points the conversion moves along the normal; for a circle and an ellipse over their whole turn, which the
+/// conversion keeps a conic of the same radii in the plane. Empty where that decision does not hold the curve
+/// (undecided at the linear resolution, or off the plane) and for a curve on a surface, whose image in the parameter
+/// plane is no exact curve of a type with control points or a closed form: the caller takes its general way.
 ///
 /// # Preconditions
-/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
+/// t0 ≤ t1, both finite; the range of a closed curve may be a whole period.
 pub(crate) fn in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)> {
-    let shift = height_bound(curve, plane, t0, t1).filter(|&bound| within_resolution(bound))?;
-    Some((converted(curve, plane), shift))
+    let range = match curve {
+        Curve::Surface(_) => return None,
+        Curve::Circle(_) | Curve::Ellipse(_) => (0.0, TAU),
+        Curve::Line(_) | Curve::Nurbs(_) => (t0, t1),
+    };
+    match curve.height_against(plane, range, LINEAR_RESOLUTION) {
+        PlaneHeight::In(shift) => Some((converted(curve, plane), shift)),
+        // Not proven to lie within the linear resolution: the conversion would not be the same curve.
+        PlaneHeight::AtTolerance | PlaneHeight::Off => None,
+    }
 }
 
 /// The longitude of a point at a pole of `surface` as the limit along a curve leaving the pole in `direction`: the
@@ -3205,10 +3148,9 @@ mod tests {
     }
 
     #[test]
-    fn the_height_bound_of_an_ellipse_holds_and_is_tight_tilted_about_its_minor_axis() {
+    fn the_move_of_an_ellipse_onto_the_plane_is_its_largest_height_tilted_about_either_axis() {
         // An ellipse of radii 3 and 1, lifted by 10⁻⁷ and tilted by 10⁻⁶ about its minor axis (its major end rises)
-        // or about its major axis (its minor end rises): the bound with the major radius holds both; tilted about the
-        // minor axis it is the largest height, about the major axis it lies 3 times above the rise of the minor end.
+        // or about its major axis (its minor end rises): the bound is the largest height in both, a closed form.
         let plane = Plane::new(frame());
         let f = plane.frame();
         let lift = 1e-7;
@@ -3217,19 +3159,21 @@ mod tests {
             let normal = (f.z() + axis * tilt).normalized().expect("not zero");
             let frame = Frame::new(f.origin() + f.z() * lift, normal, f.x()).expect("not parallel");
             let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0));
-            let bound = height_bound(&ellipse, &plane, 0.0, TAU).expect("an ellipse has a bound");
+            let (_, bound) = ellipse
+                .in_plane(&plane, 0.0, TAU)
+                .expect("the ellipse lies in the plane");
             let sampled = sampled_height(&ellipse, &plane, 0.0, TAU);
             assert!(sampled <= bound * (1.0 + 1e-9), "{sampled} above {bound}");
-            let rise = (bound - lift) * factor + lift;
+            let rise = tilt * 3.0 * factor + lift;
             assert!(
-                (sampled - rise).abs() < 1e-3 * rise,
-                "sampled {sampled}, expected {rise} of the bound {bound}"
+                (sampled - rise).abs() < 1e-3 * rise && (bound - rise).abs() < 1e-3 * rise,
+                "sampled {sampled}, bound {bound}, expected {rise}"
             );
         }
     }
 
     #[test]
-    fn the_height_bound_of_a_rational_arc_holds_by_its_control_points() {
+    fn the_move_of_a_rational_arc_onto_the_plane_is_bounded_by_its_control_points() {
         // A quarter of a unit circle as a rational quadratic, tilted by 10⁻⁶ about x: its middle control point lies
         // off the arc, at the corner of the square, and bounds the height above the arc's own largest one.
         let plane = Plane::new(frame());
@@ -3245,7 +3189,7 @@ mod tests {
         let arc = Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points, weights).expect("regular"),
         ));
-        let bound = height_bound(&arc, &plane, 0.0, 1.0).expect("a NURBS curve has a bound");
+        let (_, bound) = arc.in_plane(&plane, 0.0, 1.0).expect("the arc lies in the plane");
         let sampled = sampled_height(&arc, &plane, 0.0, 1.0);
         assert!(sampled <= bound, "{sampled} above {bound}");
         assert!(
@@ -3267,20 +3211,27 @@ mod tests {
     }
 
     #[test]
-    fn a_nurbs_curve_beyond_the_range_of_its_knots_lies_in_no_plane_provably() {
-        // All its control points lie in the plane, but beyond its knots its extension leaves their hull: no proof,
-        // no failure; within them the proof.
+    fn a_nurbs_curve_beyond_the_range_of_its_knots_lies_in_the_plane_where_its_extension_does() {
+        // Its control points lie in the plane, and so does its extension beyond its knots, a ray along its end
+        // tangent; the same segment lifted at one end leaves it along its extension.
         let (segment, plane) = segment_in_the_plane();
-        assert_eq!(segment.in_plane(&plane, 0.0, 2.0), None);
-        assert_eq!(segment.in_plane(&plane, -1.0, 1.0), None);
+        let (image, shift) = segment
+            .in_plane(&plane, 0.0, 2.0)
+            .expect("the extension lies in the plane");
+        assert!(shift < 1e-12, "{shift}");
+        // The image continues as the curve does: beyond the knots it is the image of the extension.
+        let uv = image.eval(2.0);
+        assert!(plane.eval(uv.x, uv.y).coincides(segment.eval(2.0), 1e-12));
+        assert!(segment.in_plane(&plane, -1.0, 1.0).is_some());
         assert!(segment.in_plane(&plane, 0.0, 1.0).is_some());
-    }
-
-    #[test]
-    #[should_panic(expected = "does not lie provably in the plane within the linear resolution over [0, 2]")]
-    fn converting_a_nurbs_curve_beyond_the_range_of_its_knots_is_a_bug() {
-        let (segment, plane) = segment_in_the_plane();
-        on_plane(&segment, &plane, 0.0, 2.0);
+        let f = plane.frame();
+        let knots = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![f.origin(), f.origin() + f.x() + f.z() * (LINEAR_RESOLUTION / 2.0)];
+        let rising = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        assert!(rising.in_plane(&plane, 0.0, 1.0).is_some());
+        assert_eq!(rising.in_plane(&plane, 0.0, 4.0), None);
     }
 
     #[test]
@@ -3304,11 +3255,12 @@ mod tests {
             .collect();
         let changes = inside.windows(2).filter(|w| w[0] != w[1]).count();
         assert!(inside[0] && !inside[steps] && changes == 1, "{inside:?}");
-        // The change lies at the limit: the step before it at most there, the one after above it.
+        // The change lies at the limit within the precision of the decision, a tenth of it: the step before it below
+        // the limit, the first one not proven in the plane within a tenth of it.
         let first_out = inside.iter().position(|x| !x).expect("a step out of the plane");
         let at = |k: usize| 0.5 + 1.5 * k as f64 / steps as f64;
         assert!(
-            at(first_out - 1) <= 1.0 && at(first_out) > 1.0,
+            at(first_out - 1) <= 1.0 && (at(first_out) - 1.0).abs() <= 1.0 / pm_numerics::TENTH,
             "the change at {}",
             at(first_out)
         );

@@ -14,6 +14,7 @@ use pm_trace::{Counter, Trace};
 use crate::approximation::{CurveApproximation, taylor_segment};
 use crate::bernstein::length_of;
 use crate::circle::Circle;
+use crate::curves_plane::PlaneHeight;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
@@ -414,21 +415,24 @@ pub enum CurvePlane {
     Straight,
     /// In this plane, and in no other.
     In(Plane),
-    /// In no plane: a curve in space. Also a curve on a surface other than a plane, which is not examined.
+    /// In no plane known to hold it: a curve in space, also a NURBS curve whose distance from the plane of its control
+    /// points lies at the tolerance, where that is not decided ([`crate::PlaneHeight::AtTolerance`]), and a curve on a
+    /// surface other than a plane, which is not examined.
     Spatial,
 }
 
 impl Curve {
     /// The plane the curve lies in: a line is straight; a circle and an ellipse lie in the plane of their frame; a
-    /// NURBS curve lies where its control points do, since its points are their weighted means with independent weights
-    /// (straight where they span no plane, in the plane through them ([`Plane::through_points`]) where each lies in it
-    /// within `tol`, else in space); a curve on a plane lies in it.
+    /// NURBS curve is straight where its control points span no plane within `tol` (its points are their weighted
+    /// means), and otherwise lies in the plane through them ([`Plane::through_points`]) where every point of it over
+    /// its knots lies within `tol` of that plane ([`Curve::height_against`]), else in space; a curve on a plane lies in
+    /// it.
     ///
     /// # Preconditions
-    /// `tol` is a length.
+    /// `tol` > 0, a length.
     ///
     /// # Cost
-    /// O(1), for a NURBS curve O(control points), no allocation.
+    /// O(1); for a NURBS curve O(control points) and the bound of [`Curve::height_against`].
     pub fn plane(&self, tol: f64) -> CurvePlane {
         match self {
             Curve::Line(_) => CurvePlane::Straight,
@@ -436,8 +440,11 @@ impl Curve {
             Curve::Ellipse(e) => CurvePlane::In(Plane::new(*e.frame())),
             Curve::Nurbs(n) => match Plane::through_points(n.points(), tol) {
                 None => CurvePlane::Straight,
-                Some(plane) if n.points().iter().all(|&p| plane.holds(p, tol)) => CurvePlane::In(plane),
-                Some(_) => CurvePlane::Spatial,
+                Some(plane) => match self.height_against(&plane, n.knots().range(), tol) {
+                    PlaneHeight::In(_) => CurvePlane::In(plane),
+                    // Undecided at the tolerance, or off the plane: no plane is known to hold the curve.
+                    PlaneHeight::AtTolerance | PlaneHeight::Off => CurvePlane::Spatial,
+                },
             },
             Curve::Surface(c) => match c.surface() {
                 Surface::Plane(plane) => CurvePlane::In(*plane),
@@ -452,10 +459,10 @@ impl Curve {
     /// and the axis of a helix ([`SurfaceCurve::winding`]); none for a curve in space without one.
     ///
     /// # Preconditions
-    /// t0 < t1, both in the domain; the curve has a length over the range; `tol` is a length.
+    /// t0 < t1, both in the domain; the curve has a length over the range; `tol` > 0, a length.
     ///
     /// # Cost
-    /// O(1), for a NURBS curve O(control points), no allocation.
+    /// That of [`Curve::plane`].
     pub fn turning_axis(&self, t0: f64, t1: f64, tol: f64) -> Option<Vec3> {
         match self.plane(tol) {
             CurvePlane::Straight => {
@@ -469,41 +476,6 @@ impl Curve {
                 Curve::Surface(curve) => curve.winding().map(|winding| winding.axis),
                 Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => None,
             },
-        }
-    }
-
-    /// Whether the part [t0, t1] of the curve lies in `plane` within `tol`: a straight curve where its two ends do, a
-    /// curve in a plane of its own ([`Curve::plane`]) where that plane is the given one: its normal parallel to that of
-    /// `plane` within `tol` over the extent of the part ([`Vec3::is_parallel_within`]) and its origin on `plane` within
-    /// `tol`; a curve in space does not.
-    ///
-    /// # Preconditions
-    /// t0 ≤ t1, both in the domain; `tol` is a length.
-    ///
-    /// # Cost
-    /// That of [`Curve::plane`] and of the box of the part.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{Circle, Curve, Frame, Plane};
-    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-    ///
-    /// // A circle of radius 2 about the origin in z = 0 lies in that plane, and not in the plane z = 1.
-    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
-    /// let at = |z: f64| Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame"));
-    /// assert!(circle.lies_in(&at(0.0), (0.0, 1.0), LINEAR_RESOLUTION));
-    /// assert!(!circle.lies_in(&at(1.0), (0.0, 1.0), LINEAR_RESOLUTION));
-    /// ```
-    pub fn lies_in(&self, plane: &Plane, (t0, t1): (f64, f64), tol: f64) -> bool {
-        match self.plane(tol) {
-            CurvePlane::Straight => [t0, t1].iter().all(|&t| plane.holds(self.eval(t), tol)),
-            CurvePlane::In(own) => {
-                let extent = self.bounding_box(t0, t1).diagonal();
-                own.frame().z().is_parallel_within(plane.frame().z(), extent, tol)
-                    && plane.holds(own.frame().origin(), tol)
-            }
-            CurvePlane::Spatial => false,
         }
     }
 }
@@ -1417,45 +1389,6 @@ mod tests {
         let lifted = |by: f64| bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, by), Vec3::Y]).plane(1e-6);
         assert_eq!(lifted(1e-3), CurvePlane::Spatial);
         assert!(matches!(lifted(1e-8), CurvePlane::In(_)));
-    }
-
-    #[test]
-    fn a_curve_lies_in_a_plane_where_its_own_plane_is_that_plane_or_its_straight_part_has_both_ends_in_it() {
-        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
-        let plane = Plane::new(frame);
-        let tol = 1e-6;
-        // A circle about the origin of the frame, one about a point of the plane, one shifted off it by more than the
-        // tolerance and one turned about a line through its origin by more than the tolerance over its radius.
-        let circle = |origin: Vec3, axis: Vec3| {
-            Curve::Circle(Circle::new(Frame::new(origin, axis, frame.x()).expect("a frame"), 2.0))
-        };
-        let on = frame.origin() + frame.x() * 5.0;
-        let part = (0.0, 1.0);
-        assert!(circle(frame.origin(), frame.z()).lies_in(&plane, part, tol));
-        assert!(circle(on, frame.z()).lies_in(&plane, part, tol));
-        assert!(!circle(on + frame.z() * 2.0 * tol, frame.z()).lies_in(&plane, part, tol));
-        let tilted = (frame.z() + frame.y() * 1e-3).normalized().expect("not zero");
-        assert!(!circle(frame.origin(), tilted).lies_in(&plane, part, tol));
-        // A line, by the points of the part: along the plane, through it, and parallel above it.
-        let line = |origin: Vec3, direction: Vec3| Curve::Line(Line::new(origin, direction));
-        assert!(line(on, frame.y()).lies_in(&plane, (0.0, 4.0), tol));
-        assert!(!line(on, frame.z()).lies_in(&plane, (0.0, 4.0), tol));
-        assert!(!line(on + frame.z(), frame.y()).lies_in(&plane, (0.0, 4.0), tol));
-        // A curve whose control points lie in the plane, and one with a point off it; a curve in space.
-        let flat = bezier([
-            frame.origin(),
-            frame.origin() + frame.x(),
-            frame.origin() + frame.x() + frame.y(),
-            frame.origin() + frame.y() * 2.0,
-        ]);
-        assert!(flat.lies_in(&plane, part, tol));
-        let raised = bezier([
-            frame.origin(),
-            frame.origin() + frame.x(),
-            frame.origin() + frame.x() + frame.y() + frame.z() * 0.5,
-            frame.origin() + frame.y() * 2.0,
-        ]);
-        assert!(!raised.lies_in(&plane, part, tol));
     }
 
     #[test]

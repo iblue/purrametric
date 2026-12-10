@@ -1,7 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, TENTH, Vec2, Vec3, sin_cos};
+use pm_numerics::{LINEAR_RESOLUTION, TENTH, Vec2, Vec3, sin_cos};
 
 use super::*;
 use crate::{Circle, Cylinder, Frame, KnotVector, Line2, NurbsCurve, PCurve, Surface, SurfaceCurve};
@@ -148,12 +148,12 @@ fn a_circle_and_an_arc_lie_in_their_plane_and_a_tilted_circle_in_no_other() {
     let turn = (0.0, TAU);
     assert_eq!(
         circle.height_against(&tilted, turn, LINEAR_RESOLUTION),
-        Comparison::Greater
+        PlaneHeight::Off
     );
-    assert_eq!(
-        circle.height_against(&Plane::new(frame), turn, LINEAR_RESOLUTION),
-        Comparison::Less
-    );
+    let PlaneHeight::In(bound) = circle.height_against(&Plane::new(frame), turn, LINEAR_RESOLUTION) else {
+        panic!("a circle lies in the plane of its frame");
+    };
+    assert!(bound < 1e-12, "{bound}");
 }
 
 #[test]
@@ -162,15 +162,21 @@ fn a_part_at_its_tolerance_from_the_plane_is_undecided() {
     let tol = LINEAR_RESOLUTION;
     let (rising, length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol));
     let ground = plane(Vec3::ZERO, Vec3::Z);
-    assert_eq!(rising.height_against(&ground, (0.0, length), tol), Comparison::Within);
+    assert_eq!(
+        rising.height_against(&ground, (0.0, length), tol),
+        PlaneHeight::AtTolerance
+    );
     // Beyond a tenth of the tolerance on either side the height decides.
     let (low, low_length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol * 0.8));
     let (high, high_length) = segment(Vec3::ZERO, Vec3::new(4.0, 0.0, tol * 1.2));
-    assert_eq!(low.height_against(&ground, (0.0, low_length), tol), Comparison::Less);
-    assert_eq!(
-        high.height_against(&ground, (0.0, high_length), tol),
-        Comparison::Greater
+    let PlaneHeight::In(bound) = low.height_against(&ground, (0.0, low_length), tol) else {
+        panic!("a line that rises by less than its tolerance lies in the plane");
+    };
+    assert!(
+        (bound - tol * 0.8).abs() < 1e-15,
+        "the height of its end, exact: {bound}"
     );
+    assert_eq!(high.height_against(&ground, (0.0, high_length), tol), PlaneHeight::Off);
     // A quartic whose samples lie in z = 0 and which rises to the tolerance between them leaves the plane through the
     // samples undecided; a further part off the plane decides that the curves lie in none.
     let bulging = waving(tol / largest_wave());
@@ -199,32 +205,118 @@ fn a_curve_on_a_surface_is_bounded_by_its_boxes() {
     let curve = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder.clone(), rim)));
     let at = |z: f64| plane(Vec3::new(0.0, 0.0, z), Vec3::Z);
     let half = (0.0, TAU / 2.0);
-    assert_eq!(
+    assert!(matches!(
         curve.height_against(&at(2.0), half, LINEAR_RESOLUTION),
-        Comparison::Less
-    );
+        PlaneHeight::In(bound) if bound < LINEAR_RESOLUTION
+    ));
     assert_eq!(
         curve.height_against(&at(2.0 + 2.0 * LINEAR_RESOLUTION), half, LINEAR_RESOLUTION),
-        Comparison::Greater
+        PlaneHeight::Off
     );
     // The analytic circle there gives the same answers.
     let circle = Curve::Circle(Circle::new(
         Frame::new(Vec3::new(0.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("a frame"),
         3.0,
     ));
-    assert_eq!(
+    assert!(matches!(
         circle.height_against(&at(2.0), half, LINEAR_RESOLUTION),
-        Comparison::Less
-    );
+        PlaneHeight::In(_)
+    ));
     assert_eq!(
         circle.height_against(&at(2.0 + 2.0 * LINEAR_RESOLUTION), half, LINEAR_RESOLUTION),
-        Comparison::Greater
+        PlaneHeight::Off
     );
     // A helix on the cylinder lies in no plane: a point of it lies beyond the tolerance at once.
     let helix = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.5)));
     let helix = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, helix)));
     assert_eq!(
         helix.height_against(&at(0.0), half, LINEAR_RESOLUTION),
-        Comparison::Greater
+        PlaneHeight::Off
     );
+    // Lifted off the plane by half the tolerance, the circle on the cylinder lies in it with a bound that holds that
+    // height and stays below the tolerance.
+    let PlaneHeight::In(bound) = curve.height_against(&at(2.0 - LINEAR_RESOLUTION / 2.0), half, LINEAR_RESOLUTION)
+    else {
+        panic!("the circle lies within its tolerance of the plane");
+    };
+    assert!((LINEAR_RESOLUTION / 2.0..LINEAR_RESOLUTION).contains(&bound), "{bound}");
+}
+
+#[test]
+fn a_part_lies_in_a_given_plane_by_its_distance_from_it_for_every_kind_of_curve() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
+    let on_plane = Plane::new(frame);
+    let tol = LINEAR_RESOLUTION;
+    let lies_in = |curve: &Curve, range: (f64, f64)| match curve.height_against(&on_plane, range, tol) {
+        PlaneHeight::In(bound) => Some(bound),
+        PlaneHeight::AtTolerance | PlaneHeight::Off => None,
+    };
+    // Circles and ellipses: about a point of the plane, lifted off it by a fifth of the tolerance (a rounding), by
+    // twice the tolerance, and turned about a line through their centre by more than the tolerance over the radius.
+    let on = frame.origin() + frame.x() * 5.0;
+    let lifted = on + frame.z() * (tol / 5.0);
+    let conics = |origin: Vec3, axis: Vec3| {
+        let f = Frame::new(origin, axis, frame.x()).expect("a frame");
+        [
+            Curve::Circle(Circle::new(f, 2.0)),
+            Curve::Ellipse(crate::Ellipse::new(f, 3.0, 2.0)),
+        ]
+    };
+    let arc = (0.0, 1.0);
+    for conic in conics(on, frame.z()) {
+        assert!(lies_in(&conic, arc).is_some_and(|bound| bound < 1e-12), "{conic:?}");
+    }
+    for conic in conics(lifted, frame.z()) {
+        let bound = lies_in(&conic, arc).expect("a rounding off the plane lies in it");
+        assert!((tol / 5.0 * (1.0 - 1e-9)..tol / 4.0).contains(&bound), "{bound}");
+    }
+    for conic in conics(on + frame.z() * 2.0 * tol, frame.z()) {
+        assert_eq!(lies_in(&conic, arc), None);
+    }
+    let tilted = (frame.z() + frame.y() * 1e-3).normalized().expect("not zero");
+    for conic in conics(on, tilted) {
+        assert_eq!(lies_in(&conic, (0.0, TAU)), None);
+    }
+    // A line, by its points over the range: along the plane, through it, and parallel above it.
+    let line = |origin: Vec3, direction: Vec3| Curve::Line(crate::Line::new(origin, direction));
+    assert!(lies_in(&line(on, frame.y()), (0.0, 4.0)).is_some());
+    assert_eq!(lies_in(&line(on, frame.z()), (0.0, 4.0)), None);
+    assert_eq!(lies_in(&line(on + frame.z(), frame.y()), (0.0, 4.0)), None);
+    // A NURBS curve whose control points lie in the plane up to a rounding, bounded by them, and one with a point well
+    // off it.
+    let bezier = |points: Vec<Vec3>| {
+        let knots = Arc::new(KnotVector::new(3, [[0.0; 4], [1.0; 4]].concat(), false).expect("knots"));
+        Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("a cubic")))
+    };
+    let flat = bezier(vec![
+        frame.origin(),
+        frame.origin() + frame.x(),
+        frame.origin() + frame.x() + frame.y() + frame.z() * (tol / 5.0),
+        frame.origin() + frame.y() * 2.0,
+    ]);
+    let bound = lies_in(&flat, (0.0, 1.0)).expect("a cubic in the plane up to a rounding");
+    assert!(
+        bound <= tol / 5.0 * (1.0 + 1e-9),
+        "the height of its control points: {bound}"
+    );
+    let raised = bezier(vec![
+        frame.origin(),
+        frame.origin() + frame.x(),
+        frame.origin() + frame.x() + frame.y() + frame.z() * 0.5,
+        frame.origin() + frame.y() * 2.0,
+    ]);
+    assert_eq!(lies_in(&raised, (0.0, 1.0)), None);
+}
+
+#[test]
+fn the_bound_of_a_nurbs_piece_whose_hull_reaches_into_the_tolerance_is_its_extent() {
+    // The quartic rises to half the tolerance between its samples; its control points reach farther, beyond the
+    // tolerance, so its extent decides, and the bound holds the true height within the precision.
+    let tol = LINEAR_RESOLUTION;
+    let curve = waving(tol / 2.0 / largest_wave());
+    let ground = plane(Vec3::ZERO, Vec3::Z);
+    let PlaneHeight::In(bound) = curve.height_against(&ground, (0.0, 1.0), tol) else {
+        panic!("the quartic lies within its tolerance of z = 0");
+    };
+    assert!((tol / 2.0..=tol / 2.0 + tol / TENTH).contains(&bound), "{bound}");
 }

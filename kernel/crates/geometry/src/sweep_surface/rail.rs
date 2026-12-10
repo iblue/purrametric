@@ -17,7 +17,8 @@ use pm_cache::KeyedCache;
 use pm_numerics::{Box3, Jet3, Range, UpperBound, Vec3, cross_of_ranges};
 
 use super::{Binormal, CarriedBox, CellMotion, SweepMotion, SweepSurface};
-use crate::curve::CurvePlane;
+use crate::curve::{Curve, CurvePlane};
+use crate::curves_plane::PlaneHeight;
 use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::plane::Plane;
@@ -206,10 +207,12 @@ impl SweepMotion {
     ///
     /// # Returns
     /// The normal, up to its sign; none where the motion is twisted, the spine lies in no plane or the frame does not
-    /// turn about its normal, or something of the rail, the marked point or a straight spine lies out of the plane.
+    /// turn about its normal, or something of the rail, the marked point or a straight spine lies out of the plane or
+    /// at the tolerance from it ([`Curve::height_against`]).
     ///
     /// # Cost
-    /// The planes of the spine and of the rail: O(control points) for a NURBS curve, once per decision.
+    /// The planes of the spine and of the rail ([`Curve::plane`]) and the bound of the distance from the plane of the
+    /// spine and of every piece of the rail ([`Curve::height_against`]), once per decision.
     pub fn fit_plane(&self, run: &FitRun<'_>, to: f64, tol: f64) -> Option<Vec3> {
         if !self.untwisted() {
             return None;
@@ -226,9 +229,14 @@ impl SweepMotion {
         let origin = self.spine.eval(self.at);
         let plane = Plane::new(Frame::new(origin, normal, normal.any_perpendicular())?);
         let run_along = Range::spanning(self.at, to);
-        let all_in = self.spine.lies_in(&plane, (run_along.lo(), run_along.hi()), tol)
+        // A part at the tolerance from the plane is not known to lie in it: the motion is fitted without the plane.
+        let lies_in = |curve: &Curve, range: (f64, f64)| match curve.height_against(&plane, range, tol) {
+            PlaneHeight::In(_) => true,
+            PlaneHeight::AtTolerance | PlaneHeight::Off => false,
+        };
+        let all_in = lies_in(&self.spine, (run_along.lo(), run_along.hi()))
             && plane.holds(run.mark, tol)
-            && rail.iter().all(|p| p.curve.lies_in(&plane, (p.t0, p.t1), tol));
+            && rail.iter().all(|p| lies_in(&p.curve, (p.t0, p.t1)));
         all_in.then_some(normal)
     }
 }

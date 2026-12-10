@@ -34,37 +34,34 @@ use pm_trace::{Module, Span, Trace};
 use crate::product::Step;
 
 /// How many parts of equal parameter length every curve is cut into for the fit of its plane ([`CurveFit::of`]), each
-/// standing for its chord at its middle. For curves in a plane the fit is that plane whatever the parts; for curves in
-/// none it only orders and directs, what is built running through the curves themselves. 16 parts cut a full turn into
-/// parts of 22.5°, whose middles lie within 2 % of the radius off their chords.
+/// standing for its chord at its middle. The fit is taken for curves in no plane, where it only orders and directs,
+/// what is built running through the curves themselves. 16 parts cut a full turn into parts of 22.5°, whose middles
+/// lie within 2 % of the radius off their chords.
 const PLANE_FIT_PARTS: usize = 16;
 
-/// How curves in space that no sketch gives a plane lie for a loft, which reads its sections over the plane that fits
-/// them best: that plane, and whether they run along one line, which every plane through it fits.
+/// The plane that fits curves in space best, over which a loft reads a section of curves that lie in no plane
+/// ([`pm_geometry::Plane::of_curves`] decides whether they do).
 ///
-/// Invariant: `scatter` is that of points along the curves, each weighted by the length it stands for; `straight`
-/// says that all of them lie within the tolerance of the line through its centre along `scatter.axes[2]`. Established
-/// by [`CurveFit::of`].
+/// Invariant: `scatter` is that of points along the curves, each weighted by the length it stands for. Established by
+/// [`CurveFit::of`].
 ///
 /// # Cost
-/// The numbers of a [`Scatter`] and a flag.
+/// The numbers of a [`Scatter`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveFit {
     /// The scatter: its centre, the normal of the plane that fits best (`axes[0]`) and the line (`axes[2]`).
     pub scatter: Scatter,
-    /// All curves lie on one line.
-    pub straight: bool,
 }
 
 impl CurveFit {
-    /// The fit of the curves `pieces`, each a curve with its range, straight within `tol`.
+    /// The fit of the curves `pieces`, each a curve with its range.
     ///
     /// # Preconditions
     /// At least one piece; every range is not empty.
     ///
     /// # Cost
     /// A fixed number of points per piece and one eigen decomposition; one allocation.
-    pub fn of<'a>(pieces: impl IntoIterator<Item = (&'a Curve, f64, f64)>, tol: f64) -> CurveFit {
+    pub fn of<'a>(pieces: impl IntoIterator<Item = (&'a Curve, f64, f64)>) -> CurveFit {
         let points: Vec<(Vec3, f64)> = pieces
             .into_iter()
             .flat_map(|(curve, t0, t1)| {
@@ -78,16 +75,9 @@ impl CurveFit {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let scatter = Scatter::of(points.iter().copied());
-        let along = scatter.axes[2];
-        let straight =
-            points.iter().all(
-                |&(q, _)| match classify((q - scatter.centre).perpendicular_to(along).length(), tol) {
-                    Comparison::Less | Comparison::Within => true,
-                    Comparison::Greater => false,
-                },
-            );
-        CurveFit { scatter, straight }
+        CurveFit {
+            scatter: Scatter::of(points.iter().copied()),
+        }
     }
 
     /// The unit normal of the plane through a line with the unit direction `line` that the direction `course` leaves
@@ -626,13 +616,12 @@ mod fit_tests {
     }
 
     fn fit(pieces: &[(Curve, f64, f64)]) -> CurveFit {
-        CurveFit::of(pieces.iter().map(|(c, t0, t1)| (c, *t0, *t1)), LINEAR_RESOLUTION)
+        CurveFit::of(pieces.iter().map(|(c, t0, t1)| (c, *t0, *t1)))
     }
 
     #[test]
-    fn curves_in_a_plane_are_not_straight_and_fit_its_normal() {
+    fn curves_in_a_plane_fit_its_normal() {
         let f = fit(&[line(Vec3::ZERO, Vec3::X), line(Vec3::X, Vec3::new(1.0, 1.0, 0.0))]);
-        assert!(!f.straight);
         assert!(
             f.scatter.axes[0].cross(Vec3::Z).length() < 1e-12,
             "{:?}",
@@ -643,7 +632,6 @@ mod fit_tests {
     #[test]
     fn straight_curves_have_the_plane_the_course_leaves_most_steeply_and_none_along_it() {
         let f = fit(&[line(Vec3::ZERO, Vec3::X)]);
-        assert!(f.straight);
         let along = f.scatter.axes[2];
         let normal = CurveFit::across_line(along, Vec3::new(0.6, 0.8, 0.0), 1.0, LINEAR_RESOLUTION).expect("across");
         assert!(normal.dist(Vec3::Y) < 1e-12, "{normal:?}");

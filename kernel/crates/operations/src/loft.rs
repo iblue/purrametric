@@ -66,7 +66,9 @@ use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
-use pm_geometry::{Curve, CurveChain, CurveEval, Frame, Plane, SurfaceEval, representative_from};
+use pm_geometry::{
+    Curve, CurveChain, CurveEval, CurvePart, CurvesPlane, Frame, Plane, SurfaceEval, representative_from,
+};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
     compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
@@ -929,9 +931,9 @@ fn read_section(world: &World, body: BodyId) -> Section {
 
 /// The section of the curves `curves`: its profile over its plane, tolerance and centroid.
 ///
-/// - **Plane:** the plane given with the curves; for curves of bodies ([`ProfilePlane::OfCurves`]) the plane they fit
-///   best ([`CurveFit`]), the plane they lie in where they do. Curves all of whose points lie within
-///   their tolerance of the line of the largest spread are straight: their plane is decided by the course
+/// - **Plane:** the plane given with the curves; for curves of bodies ([`ProfilePlane::OfCurves`]) the plane they lie
+///   in ([`Plane::of_curves`]), where they lie in none or that is not decided at their tolerance the plane they fit
+///   best ([`CurveFit`]). Curves whose samples lie on one line are straight: their plane is decided by the course
 ///   ([`courses`]).
 /// - **Centroid:** of an open contour, that of its curves by their length, the mean of its points weighted by arc length
 ///   ([`CurveEval::length_moment`]), which takes the place of the centroid of an area where a contour encloses none;
@@ -944,14 +946,16 @@ fn read_section(world: &World, body: BodyId) -> Section {
 /// - `curves`: the profile of the section.
 ///
 /// # Returns
-/// The section; empty where a closed contour encloses no area over its plane ([`LoftError::SectionFolds`]).
+/// The section; empty where a closed contour encloses no area over its plane, a straight closed one included, or the
+/// curves lie within their tolerance of one point ([`LoftError::SectionFolds`]).
 ///
 /// # Preconditions
 /// `curves` has one contour and is not read over a plane ([`ProfilePlane::ReadOver`]), which only an extrusion is.
 ///
 /// # Cost
-/// The profile ([`curves_profile`]); per edge the quadrature of its length and moment; for a fitted plane
-/// the points of [`CurveFit::of`]; for a closed contour the quadrature of its area.
+/// The profile ([`curves_profile`]); per edge the quadrature of its length and moment; the plane of the curves
+/// ([`Plane::of_curves`]), for a fitted plane the points of [`CurveFit::of`]; for a closed contour the quadrature of
+/// its area.
 fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
     let [contour] = &curves.contours[..] else {
         panic!(
@@ -969,20 +973,43 @@ fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
         ProfilePlane::ReadOver(_) => panic!("a section of a loft lies in its plane or has it read from its curves"),
         ProfilePlane::OfCurves => {
             let edges: Vec<_> = contour.steps.iter().map(|step| world.edge(step.edge)).collect();
-            let largest = |p: &Profile| tolerance(world, p);
-            // The tolerance of the decision is that of the curves, which no plane changes.
+            // The tolerance of the section is that of the curves, which no plane changes.
             let any = contours_profile(world, &plane_of(Vec3::ZERO, Vec3::Z), steps.clone());
-            let tol = largest(&any);
-            let fit = CurveFit::of(edges.iter().map(|e| (e.curve(), e.t0(), e.t1())), tol);
-            // Over the plane of the least spread.
-            let p = contours_profile(world, &plane_of(fit.scatter.centre, fit.scatter.axes[0]), steps);
-            let plane = match (fit.straight, contour.closed) {
-                (true, false) => SectionPlane::Straight(fit.scatter.axes[2]),
-                // A straight closed chain encloses no area over any plane.
-                (true, true) => return None,
-                (false, false) => SectionPlane::AlongCourse,
-                (false, true) => SectionPlane::Read,
+            let tol = tolerance(world, &any);
+            let parts: Vec<CurvePart<'_>> = edges
+                .iter()
+                .map(|e| CurvePart {
+                    curve: e.curve(),
+                    t0: e.t0(),
+                    t1: e.t1(),
+                    tol: e.tolerance(),
+                })
+                .collect();
+            let (over, plane) = match Plane::of_curves(&parts, &[]) {
+                CurvesPlane::Known(_) => unreachable!("no plane is known"),
+                CurvesPlane::In(found) => (plane_of(found.frame().origin(), found.frame().z()), None),
+                CurvesPlane::Straight { point, line } => match (line, contour.closed) {
+                    (Some(line), false) => (
+                        plane_of(point, line.direction().any_perpendicular()),
+                        Some(SectionPlane::Straight(line.direction())),
+                    ),
+                    // A straight closed chain, and curves at one point, enclose no area over any plane.
+                    (Some(_), true) | (None, _) => return None,
+                },
+                // Curves in no plane, and curves whose lying in the plane through them is not decided at their
+                // tolerance, are read over the plane of the least spread, which for curves in a plane is that plane
+                // within their tolerance.
+                CurvesPlane::Off(_) | CurvesPlane::AtTolerance(_) => {
+                    let fit = CurveFit::of(edges.iter().map(|e| (e.curve(), e.t0(), e.t1())));
+                    (plane_of(fit.scatter.centre, fit.scatter.axes[0]), None)
+                }
             };
+            let p = contours_profile(world, &over, steps);
+            let plane = plane.unwrap_or(if contour.closed {
+                SectionPlane::Read
+            } else {
+                SectionPlane::AlongCourse
+            });
             (p, tol, plane)
         }
     };
