@@ -73,7 +73,9 @@ pub use loft::{
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
-pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
+pub use profile::{
+    CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment, enclosed_area,
+};
 pub use projection::{ProjectedEnd, ProjectedPiece, Projection, ProjectionError, ProjectionFace};
 pub use sheet::SheetError;
 pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
@@ -612,8 +614,8 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least one contour; every contour as the invariant of [`ProfileContour`] says; every curve lies in `plane`
-    /// within the linear resolution; t0 < t1 for every segment. Whether contours cross is not checked: each sweeps
-    /// sheets of its own.
+    /// within the linear resolution, unless the caller reads the profile over the plane ([`CurveProfile::read_over`]);
+    /// t0 < t1 for every segment. Whether contours cross is not checked: each sweeps sheets of its own.
     ///
     /// # Errors
     /// [`ProfileError::GapAtCorner`] where the end of a segment lies farther than the linear resolution from its
@@ -722,9 +724,16 @@ pub trait OperationsWorld {
     /// names the cells as for [`OperationsWorld::extrude`] ([`SweepCell`], no caps): a face must get a name; an edge or
     /// a vertex without one is implicit.
     ///
+    /// Curves in their plane ([`ProfilePlane::Given`]) move out of it, or within it across their edges. Curves read
+    /// over a plane ([`ProfilePlane::ReadOver`]) move along its normal, the side of their images there. Before
+    /// anything is created the sweep is checked to give every point of a sheet once, from one point of a contour and
+    /// one length: a contour carried out of its plane meets itself only where its edges follow each other, and no two
+    /// points of a contour read over a plane lie on one line along `vector` within its length.
+    ///
     /// # Parameters
     /// - `profile`: the curves of the profile, which stay unchanged.
-    /// - `vector`: the translation, out of the plane of the profile.
+    /// - `vector`: the translation: out of the plane or within it for curves in their plane, along the normal of the
+    ///   plane for curves read over it.
     /// - `body`: the name of every new sheet.
     /// - `name`: called with the world and the cell an object arises from; returns its name.
     ///
@@ -732,15 +741,23 @@ pub trait OperationsWorld {
     /// The sheets, one per connected piece, in the order of their first faces.
     ///
     /// # Preconditions
-    /// `profile` lives in this world; the callback names every side face, otherwise
+    /// `profile` lives in this world and has its plane given ([`ProfilePlane::Given`], [`ProfilePlane::ReadOver`]);
+    /// for curves read over a plane `vector` runs along its normal; the callback names every side face, otherwise
     /// [`pm_errors::BugKind::Unnamed`], raised before anything is created.
     ///
     /// # Errors
-    /// [`SweepError::TooShort`] if the height of `vector` over the plane lies below the minimum size.
+    /// - [`SweepError::TooShort`] if the height of `vector` over the plane of curves in it lies below the minimum size
+    ///   and the curves do not move across themselves by it within the plane, or where a tangent of curves read over a
+    ///   plane runs along `vector`, with the narrowest width swept.
+    /// - [`SweepError::Folds`] where a motion within the plane carries an edge to both of its sides.
+    /// - [`SweepError::CrossesItself`] with the two edges of a contour that the sweep would carry through each other,
+    ///   the same edge twice for one that meets itself.
     ///
     /// # Cost
     /// O(objects of the profile) plus O(faces of the world) to tell the pieces apart; per edge of the profile two
-    /// edges, a side face of four lanes and a surface.
+    /// edges, a side face of four lanes and a surface. For a motion out of the plane and for curves read over a plane,
+    /// the intersections of the edges of every contour with each other and with themselves, of their images along
+    /// `vector` for the latter.
     ///
     /// # Examples
     /// ```

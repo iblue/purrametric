@@ -947,7 +947,7 @@ fn read_section(world: &World, body: BodyId) -> Section {
 /// The section; empty where a closed contour encloses no area over its plane ([`LoftError::SectionFolds`]).
 ///
 /// # Preconditions
-/// `curves` has one contour.
+/// `curves` has one contour and is not read over a plane ([`ProfilePlane::ReadOver`]), which only an extrusion is.
 ///
 /// # Cost
 /// The profile ([`curves_profile`]); per edge the quadrature of its length and moment; for a fitted plane
@@ -966,6 +966,7 @@ fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
             let tol = tolerance(world, &p);
             (p, tol, SectionPlane::Read)
         }
+        ProfilePlane::ReadOver(_) => panic!("a section of a loft lies in its plane or has it read from its curves"),
         ProfilePlane::OfCurves => {
             let edges: Vec<_> = contour.steps.iter().map(|step| world.edge(step.edge)).collect();
             let largest = |p: &Profile| tolerance(world, p);

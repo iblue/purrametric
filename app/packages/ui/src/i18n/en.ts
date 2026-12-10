@@ -1792,6 +1792,9 @@ export const en = {
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
+  'error.Operation.Sweep.CrossesItself':
+    'The surface would run through itself where {o0} and {o1} meet, or lie above each other along the direction ' +
+    'closer than the depth. Make the depth smaller, pick another direction, or use curves that do not cross.',
   'error.Operation.Sweep.UnsupportedPath':
     'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses and splines ' +
     'without weights whose tangent turns by less than a right angle, and of helices about the direction of their axis.',

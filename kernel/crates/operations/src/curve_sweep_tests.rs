@@ -1,16 +1,22 @@
 //! Tests of the sweeps of curves into sheets: a closed contour against the solid of its loop (the same side faces,
 //! without caps), open contours with their boundary, contours at the axis of a turn, paths of several segments, and
-//! the failures; every result checked, named and tessellated.
+//! the failures; the extrusion of curves read over a plane, the check that every point of an extruded sheet arises
+//! once, and the side of curves without a plane of a sketch; every result checked, named and tessellated.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{MeshQuality, Tessellation};
-use pm_geometry::{Circle, Curve, CurveChain, Frame, Line, Plane, Surface, SurfaceEval};
+use pm_geometric_algorithms::PlanarPiece;
+use pm_geometry::{
+    Circle, Curve, CurveChain, CurveEval, Frame, KnotVector, Line, NurbsCurve, Plane, Surface, SurfaceCurve,
+    SurfaceEval,
+};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, sqrt};
+use pm_numerics::{Vec2, Vec3, cos, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, EdgeId, Facing, World};
 
 use crate::prelude::*;
 use crate::sweep_tests::{
@@ -19,6 +25,7 @@ use crate::sweep_tests::{
 use crate::tests::{circle, entity, ground, name, name_edges_and_vertices, segment, sheet};
 use crate::{
     CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment, SweepCell, SweepError, SweepPath,
+    enclosed_area,
 };
 
 /// The name of point `n` of the sketch of the profiles.
@@ -757,4 +764,316 @@ fn a_plane_of_curves_tilted_against_the_ground_carries_its_normal() {
     let face = sheets.world.body(sheets.bodies[0]).faces().next().expect("a face");
     // Travel +z, normal of the plane +x: right of the travel seen from +x is z × x = +y.
     assert!(face.normal(Vec2::ZERO).dot(Vec3::Y) > 0.99);
+}
+
+/// The curves of `contours`, which need not lie in the ground plane, read over it.
+fn read_over_ground(world: &mut World, contours: &[ProfileContour]) -> CurveProfile {
+    world
+        .curve_profile(ground(), contours)
+        .expect("a valid profile")
+        .read_over(ground())
+}
+
+/// The open contour of `segments`, run along their curves from their t0 to their t1, its ends named after the points 1
+/// and 2.
+fn open_chain(segments: Vec<ProfileSegment>) -> ProfileContour {
+    let mut corners: Vec<Vec3> = segments.iter().map(|s| s.curve.eval(s.t0)).collect();
+    let last = segments.last().expect("a segment");
+    corners.push(last.curve.eval(last.t1));
+    ProfileContour {
+        segments,
+        corners,
+        ends: Some([point(1), point(2)]),
+    }
+}
+
+/// The segment of `curve` over [t0, t1], run along it, named after entity `n`.
+fn piece(curve: Curve, t0: f64, t1: f64, n: u32) -> ProfileSegment {
+    ProfileSegment {
+        curve,
+        t0,
+        t1,
+        direction: Direction::Along,
+        name: entity(n),
+    }
+}
+
+/// The helix of radius 2 about the z axis from (2, 0, 0) that rises by 3 per turn, over `turns` turns.
+fn helix(turns: f64) -> Curve {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    Curve::Surface(Arc::new(SurfaceCurve::helix(
+        &frame,
+        2.0,
+        3.0 * turns,
+        turns,
+        false,
+        0.0,
+    )))
+}
+
+/// The edges of `profile` in the order of its steps.
+fn edges_of(profile: &CurveProfile) -> Vec<EdgeId> {
+    profile.edges().collect()
+}
+
+#[test]
+fn a_helix_along_its_axis_by_less_than_its_pitch_is_one_band_and_by_its_pitch_crosses_itself() {
+    let band = |length: f64| {
+        let mut world = World::new();
+        let profile = read_over_ground(&mut world, &[open_chain(vec![piece(helix(2.0), 0.0, 1.0, 1)])]);
+        let result = world.extrude_curves(&profile, Vec3::new(0.0, 0.0, length), name(Token::Body, 2), by_cell);
+        (world, profile, result)
+    };
+    let (world, profile, result) = band(2.0);
+    let sheets = Sheets::checked(world, profile, result.expect("a band below the pitch"));
+    assert_eq!(sheets.bodies.len(), 1);
+    // The image of two turns, the circle of radius 2 twice, times the length.
+    assert!(
+        (sheets.area(0) - 2.0 * TAU * 2.0 * 2.0).abs() < 1e-6,
+        "{}",
+        sheets.area(0)
+    );
+    for length in [3.0, 4.0] {
+        let (_, profile, result) = band(length);
+        let edge = edges_of(&profile)[0];
+        assert_eq!(result, Err(SweepError::CrossesItself(edge, edge)), "by {length}");
+    }
+}
+
+#[test]
+fn a_zigzag_in_space_read_over_the_plane_across_the_direction_sweeps_its_image_times_the_length() {
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.0, 1.0),
+        Vec3::new(2.0, 1.0, 0.0),
+        Vec3::new(3.0, 1.0, 2.0),
+    ];
+    let mut world = World::new();
+    let profile = read_over_ground(&mut world, &[polyline(&corners)]);
+    let bodies = world
+        .extrude_curves(&profile, Vec3::new(0.0, 0.0, 1.5), name(Token::Body, 2), by_cell)
+        .expect("no two points on one vertical line");
+    let sheets = Sheets::checked(world, profile, bodies);
+    assert_eq!(sheets.counts(0), (3, 10, 8, 8));
+    assert!((sheets.area(0) - (2.0 + sqrt(2.0)) * 1.5).abs() < 1e-9);
+}
+
+#[test]
+fn an_arc_whose_plane_holds_the_direction_is_read_over_the_plane_by_the_image_of_its_fit() {
+    // The arc of the unit circle in the plane y = 0 between 10° and 80°, whose image along z is a segment.
+    let frame = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+    let arc = piece(Curve::Circle(Circle::new(frame, 1.0)), PI / 18.0, 4.0 * PI / 9.0, 1);
+    let image = cos(PI / 18.0) - cos(4.0 * PI / 9.0);
+    let mut world = World::new();
+    let profile = read_over_ground(&mut world, &[open_chain(vec![arc])]);
+    let bodies = world
+        .extrude_curves(&profile, Vec3::new(0.0, 0.0, 0.5), name(Token::Body, 2), by_cell)
+        .expect("no tangent along z");
+    let sheets = Sheets::checked(world, profile, bodies);
+    assert!((sheets.area(0) - image * 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn a_curve_read_over_the_plane_whose_tangent_runs_along_the_direction_once_is_too_short() {
+    // The arc of the unit circle in the plane y = 0 between −45° and 45°, which runs along z at 0°.
+    let frame = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+    let arc = piece(Curve::Circle(Circle::new(frame, 1.0)), -PI / 4.0, PI / 4.0, 1);
+    let mut world = World::new();
+    let profile = read_over_ground(&mut world, &[open_chain(vec![arc])]);
+    let edges_before = world.edges().live();
+    let result = world.extrude_curves(&profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), by_cell);
+    assert!(
+        matches!(result, Err(SweepError::TooShort(width)) if width < 1e-3),
+        "{result:?}"
+    );
+    assert_eq!(world.edges().live(), edges_before, "nothing is created");
+}
+
+#[test]
+fn points_of_a_contour_read_over_the_plane_on_one_line_along_the_direction_cross_within_the_length() {
+    // The images of the first and the third line cross at (1, 1), the first at height 0, the third at height 1.
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(2.0, 0.0, 1.0),
+        Vec3::new(0.0, 2.0, 1.0),
+    ];
+    for (length, crosses) in [(0.5, false), (1.0, true), (2.0, true)] {
+        let mut world = World::new();
+        let profile = read_over_ground(&mut world, &[polyline(&corners)]);
+        let edges = edges_of(&profile);
+        let result = world.extrude_curves(&profile, Vec3::new(0.0, 0.0, length), name(Token::Body, 2), by_cell);
+        if crosses {
+            assert_eq!(
+                result,
+                Err(SweepError::CrossesItself(edges[0], edges[2])),
+                "by {length}"
+            );
+        } else {
+            let sheets = Sheets::checked(world, profile, result.expect("apart by more than the length"));
+            assert_eq!(sheets.bodies.len(), 1);
+        }
+    }
+}
+
+/// The Bézier curve of the control points `points` over [0, 1], without weights.
+fn bezier(points: Vec<Vec3>) -> Curve {
+    let degree = points.len() - 1;
+    let knots = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+    let knots = KnotVector::new(degree, knots, false).expect("clamped");
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+#[test]
+fn edges_whose_images_lie_on_each_other_cross_where_their_heights_come_within_the_length() {
+    // A curve in the plane y = 0 from (0, 0, 3) down to (1, 0, 1) and up to (2, 0, 3), then three lines out of that
+    // plane and back to (2, 0, 0), and the line along x back to the origin under the first: the points with one
+    // image on the first and the last edge lie 3 apart at the ends and 1 apart in the middle.
+    let corners = [
+        Vec3::new(2.0, 0.0, 3.0),
+        Vec3::new(3.0, 2.0, 2.0),
+        Vec3::new(3.0, 1.0, 1.0),
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::ZERO,
+    ];
+    let wave = bezier(vec![
+        Vec3::new(0.0, 0.0, 3.0),
+        Vec3::new(1.0, 0.0, -1.0),
+        Vec3::new(2.0, 0.0, 3.0),
+    ]);
+    let lines = (0..corners.len() - 1).map(|i| segment(corners[i], corners[i + 1], i as u32 + 2));
+    let contour = open_chain(std::iter::once(piece(wave, 0.0, 1.0, 1)).chain(lines).collect());
+    for (length, crosses) in [(0.5, false), (2.0, true)] {
+        let mut world = World::new();
+        let profile = read_over_ground(&mut world, std::slice::from_ref(&contour));
+        let edges = edges_of(&profile);
+        let result = world.extrude_curves(&profile, Vec3::new(0.0, 0.0, length), name(Token::Body, 2), by_cell);
+        if crosses {
+            assert_eq!(
+                result,
+                Err(SweepError::CrossesItself(edges[0], edges[4])),
+                "by {length}"
+            );
+        } else {
+            let sheets = Sheets::checked(world, profile, result.expect("apart by more than the length"));
+            assert_eq!(sheets.bodies.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_contour_carried_out_of_its_plane_must_not_meet_itself() {
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let extruded = |contour: ProfileContour| {
+        let mut world = World::new();
+        let profile = curves(&mut world, &[contour]);
+        let edges = edges_of(&profile);
+        let result = world.extrude_curves(&profile, up, name(Token::Body, 2), by_cell);
+        (result, edges)
+    };
+    // A figure eight of four lines: the first and the third cross at (1, 1).
+    let eight = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
+    ]);
+    let (result, edges) = extruded(closed(&eight));
+    assert_eq!(result, Err(SweepError::CrossesItself(edges[0], edges[2])));
+    // A cubic with a loop meets itself.
+    let looped = bezier(vec![
+        Vec3::ZERO,
+        Vec3::new(4.0, 2.0, 0.0),
+        Vec3::new(-1.0, 2.0, 0.0),
+        Vec3::new(3.0, 0.0, 0.0),
+    ]);
+    let (result, edges) = extruded(open_chain(vec![piece(looped, 0.0, 1.0, 1)]));
+    assert_eq!(result, Err(SweepError::CrossesItself(edges[0], edges[0])));
+    // An open chain whose end lies on the middle of its first line touches itself there.
+    let hook = polyline(&[
+        Vec3::ZERO,
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(4.0, 2.0, 0.0),
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(2.0, 0.0, 0.0),
+    ]);
+    let (result, edges) = extruded(hook);
+    assert_eq!(result, Err(SweepError::CrossesItself(edges[0], edges[3])));
+}
+
+#[test]
+fn contours_that_cross_each_other_sweep_a_sheet_each() {
+    let mut world = World::new();
+    let across = [
+        polyline(&[Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)]),
+        polyline(&[Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)]),
+    ];
+    let profile = curves(&mut world, &across);
+    let bodies = world
+        .extrude_curves(&profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), by_cell)
+        .expect("contours apart may cross");
+    let sheets = Sheets::checked(world, profile, bodies);
+    assert_eq!(sheets.bodies.len(), 2);
+}
+
+/// The area `enclosed_area` gives the contours of `pieces` (each with whether it is closed) about +z.
+fn area_about_z(pieces: &[(Vec<PlanarPiece<'_>>, bool)]) -> f64 {
+    let contours: Vec<(&[PlanarPiece<'_>], bool)> = pieces.iter().map(|(p, c)| (&p[..], *c)).collect();
+    enclosed_area(&contours, Vec3::Z, 1e-12).expect("a closed form")
+}
+
+#[test]
+fn the_side_of_curves_is_the_sense_of_the_area_their_contours_enclose() {
+    let frame = |c: Vec3| Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame(Vec3::new(5.0, 1.0, 0.0)), 2.0));
+    let ring = |reversed| {
+        vec![PlanarPiece {
+            curve: &circle,
+            t0: 0.0,
+            t1: TAU,
+            reversed,
+        }]
+    };
+    // A circle run either way: opposite areas.
+    let forward = area_about_z(&[(ring(false), true)]);
+    assert!((forward - 4.0 * PI).abs() < 1e-9);
+    assert!((area_about_z(&[(ring(true), true)]) + forward).abs() < 1e-9);
+    // An open arc is closed by its chord: a half circle encloses half the disc.
+    let half = vec![PlanarPiece {
+        curve: &circle,
+        t0: 0.0,
+        t1: PI,
+        reversed: false,
+    }];
+    assert!((area_about_z(&[(half, false)]) - 2.0 * PI).abs() < 1e-9);
+    // Off the plane, the area of the images: a circle tilted by 60° about x encloses half its disc about z.
+    let tilted = Frame::new(Vec3::ZERO, Vec3::new(0.0, -sqrt(3.0) / 2.0, 0.5), Vec3::X).expect("not parallel");
+    let tilted = Curve::Circle(Circle::new(tilted, 2.0));
+    let ring = vec![PlanarPiece {
+        curve: &tilted,
+        t0: 0.0,
+        t1: TAU,
+        reversed: false,
+    }];
+    assert!((area_about_z(&[(ring, true)]) - 2.0 * PI).abs() < 1e-9);
+    // An S of two half circles closed by its chord encloses as much on one side as on the other.
+    let left = Curve::Circle(Circle::new(frame(Vec3::new(-1.0, 0.0, 0.0)), 1.0));
+    let right = Curve::Circle(Circle::new(frame(Vec3::new(1.0, 0.0, 0.0)), 1.0));
+    let s = vec![
+        PlanarPiece {
+            curve: &left,
+            t0: 0.0,
+            t1: PI,
+            reversed: true,
+        },
+        PlanarPiece {
+            curve: &right,
+            t0: PI,
+            t1: TAU,
+            reversed: false,
+        },
+    ];
+    assert!(area_about_z(&[(s, false)]).abs() < 1e-9);
 }

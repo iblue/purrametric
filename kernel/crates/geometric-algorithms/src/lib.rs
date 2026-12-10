@@ -49,6 +49,9 @@ mod draft_tests;
 mod enclosed_surface;
 mod flatten;
 mod flattening;
+mod image;
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod imported_edge_tests;
 mod line_crossing;
@@ -103,6 +106,7 @@ pub use flattening::{
     Flattening, FlatteningError, JOIN_PARTS, LaidMesh, LargestChange, METRIC_FADE_SHARE, PROBE_DEPTH, PROBE_OFFSET,
     PartInReach, PiecesError, STRAIN_ACCURACY_SHARE, SWEEP_PARTS, Turns,
 };
+pub use image::CurveImage;
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill};
@@ -161,12 +165,13 @@ pub const CONTACT_PROBE_FACTOR: f64 = 2.0;
 /// The extension of the geometric algorithms on [`Curve`]: intersection with another curve, projection, largest
 /// distance, and the creation of geometry that needs a decision with a tolerance.
 pub trait GeometricAlgorithmsCurve {
-    /// The surface the curve sweeps along `vector`, with the curves in its parameter plane of its rims. A plane or a
-    /// cylinder where the shape is one within `tol`, otherwise an extrusion. See [`Extruded`].
+    /// The surface the curve sweeps along `vector`, with the curves in its parameter plane of its rims. A plane for a
+    /// line, a cylinder where a circle or an ellipse sweeps one within `tol`, otherwise an extrusion, also for a conic
+    /// swept within its plane: that surface lies in the plane and is regular wherever the tangent of the conic does
+    /// not run along `vector`, which the caller keeps out of the range it uses. See [`Extruded`].
     ///
     /// # Preconditions
-    /// `vector` is not zero; the curve is a line not parallel to `vector`, or a plane curve with `vector` outside its
-    /// plane; `tol` > 0.
+    /// `vector` is not zero; a line is not parallel to `vector`; `tol` > 0.
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded;
 
     /// The surface the curve sweeps over [t0, t1] turning about `axis` by `angle` (counterclockwise looking against the
@@ -467,6 +472,61 @@ pub trait GeometricAlgorithmsCurve {
     /// assert!(spine.derivative(1.0).dist(curve.derivative(1.0)) < 1e-12);
     /// ```
     fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError>;
+
+    /// The curve over [t0, t1] moved along the unit vector `direction` onto `plane`, which `direction` leaves: its
+    /// exact image where it has one ([`Curve::projected_along`]), else the image of its fit in space with the same
+    /// parameter, the point and the first derivative of the curve held at both ends, so that the images of curves in
+    /// a chain meet as the curves do (as the spine does, [`GeometricAlgorithmsCurve::spine`]): for a curve on a
+    /// surface, a conic whose plane holds `direction`, and a NURBS curve whose exact image is not provably regular.
+    /// The one rule for whoever reads curves over a plane along a direction, e.g. a projected curve and the extrusion
+    /// of curves that lie in no plane.
+    ///
+    /// # Returns
+    /// The image with the map of the parameter and its deviation ([`CurveImage`]); none where the image of the fit is
+    /// not provably regular either.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; `direction` is a unit vector that leaves the plane; no tangent of the curve over the
+    /// range runs along `direction` (a line along it has no image).
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of the range if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// That of [`Curve::projected_along`] for a curve with an exact image; otherwise the fit of
+    /// [`GeometricAlgorithmsCurve::fitted`] and the image of the fit, O(control points) and one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, CurveEval, Cylinder, Frame, NurbsCurve2, PCurve, Plane, Surface, SurfaceCurve};
+    /// use pm_numerics::{FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A helix on a cylinder about z, moved along z onto the plane z = 0: an arc of the circle of the cylinder,
+    /// // taken of the fit of the helix, which has no exact image.
+    /// let cylinder = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 5.0));
+    /// let line = NurbsCurve2::from_c2_quintics(
+    ///     &[0.0, 1.0],
+    ///     &[std::array::from_fn(|k| Vec2::new(k as f64, 0.6 * k as f64))],
+    ///     None,
+    /// )
+    /// .expect("regular");
+    /// let helix = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, PCurve::Nurbs2(Arc::new(line)))));
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"));
+    /// let image = helix.image_along(0.0, 1.0, Vec3::Z, &plane).expect("a smooth curve").expect("a regular image");
+    /// assert!(image.deviation > 0.0 && image.deviation <= FIT_ACCURACY);
+    /// let p = helix.eval(0.3);
+    /// assert!(image.curve.eval(image.at(0.3)).dist(Vec3::new(p.x, p.y, 0.0)) <= 2.0 * FIT_ACCURACY);
+    /// ```
+    fn image_along(
+        &self,
+        t0: f64,
+        t1: f64,
+        direction: Vec3,
+        plane: &Plane,
+    ) -> Result<Option<CurveImage>, IntersectionError>;
 
     /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
@@ -2487,6 +2547,16 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError> {
         spine::spine(self, t0, t1, closed)
+    }
+
+    fn image_along(
+        &self,
+        t0: f64,
+        t1: f64,
+        direction: Vec3,
+        plane: &Plane,
+    ) -> Result<Option<CurveImage>, IntersectionError> {
+        image::image_along(self, t0, t1, direction, plane)
     }
 
     fn continued_pcurve(

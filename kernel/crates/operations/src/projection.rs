@@ -58,7 +58,7 @@ use crate::arrangement::{
     ArrangementError, CandidatePair, Imprint, ParticipantId, ParticipantSpec, Participants, inconsistent,
 };
 use crate::profile::{ProfileContour, ProfileError, curve_profile};
-use crate::sweep::{SweepCell, extrude_curves};
+use crate::sweep::{SweepCell, extruded_curves};
 
 /// The participant of the sheet in the arrangement of a projection.
 const SHEET: ParticipantId = ParticipantId(0);
@@ -350,7 +350,7 @@ pub(crate) fn projection(
     let lifted_plane = Plane::new(plane.frame().transformed(&lift));
     let profile = curve_profile(&mut world, lifted_plane, &[lifted]).map_err(ProjectionError::Profile)?;
     let (segment_of, corner_of) = profile_places(&world, &profile);
-    let bodies = extrude_curves(
+    let bodies = extruded_curves(
         &mut world,
         &profile,
         d * (h1 - h0),

@@ -1874,6 +1874,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':
     'Die Formschräge schiebt {o0} und {o1} ineinander. Winkel der Formschräge oder Tiefe verkleinern.',
+  'error.Operation.Sweep.CrossesItself':
+    'Die Fläche würde sich selbst durchdringen, wo {o0} und {o1} sich treffen oder entlang der Richtung näher als ' +
+    'die Tiefe übereinander liegen. Tiefe verkleinern, eine andere Richtung wählen oder Kurven verwenden, die sich ' +
+    'nicht kreuzen.',
   'error.Operation.Sweep.UnsupportedPath':
     'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen ' +
     'und Splines ohne Gewichte bestehen, deren Tangente sich um weniger als einen rechten Winkel dreht, und aus ' +

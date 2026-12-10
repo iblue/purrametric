@@ -3,21 +3,21 @@
 //! or intersected with the bodies of a scope ([`crate::ToolOperation`]); as a surface, the contours of the chosen
 //! regions and curves of one sketch, planar or spatial, or the chains of chosen edges of bodies give sheets
 //! ([`ProfileResult`]). A planar sketch gives the plane of its profile; curves of a spatial sketch and edges have it
-//! read from them ([`CurveFit`]), for the course of the path at its point nearest to the middle of their box; they
+//! read from them ([`course_plane`]), for the course of the path at its point nearest to the middle of their box; they
 //! must lie in one plane.
 
 use std::cmp::Ordering;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, Plane};
+use pm_geometry::{Curve, CurveEval, CurvePart, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
-    larger_exact, larger_tolerance,
+    larger_tolerance,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, CurveFit, SweepError, SweepPath};
+use pm_operations::{BoolOp, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile, SketchSpace};
 use pm_topology::{BodyId, EdgeChain, EdgeId};
 
@@ -29,8 +29,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    EdgeNames, OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, marker, path_failure,
-    profile_contours, resolve_profiles, sketch_names, swept_curve_sheets, swept_sheets, swept_tool,
+    CoursePlane, EdgeNames, OnFaces, ProfileNames, ProfileResult, SideFaces, Tool, ToolMotion, course_plane, marker,
+    path_failure, profile_contours, resolve_profiles, sketch_names, swept_curve_sheets, swept_sheets, swept_tool,
 };
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
@@ -358,9 +358,8 @@ impl SweepFeature {
     }
 
     /// The curves of a surface as `chosen`, with the frame of their plane: that of a planar sketch; for a spatial
-    /// sketch and for edges the plane read from the curves ([`CurveFit::normal_along`]) for the tangent of the path
-    /// `path`, moved by `place` into space, at its point nearest to the middle of their box, through the centre of the
-    /// fit.
+    /// sketch and for edges the plane the curves lie in ([`course_plane`]), faced along the tangent of the path `path`,
+    /// moved by `place` into space, at its point nearest to the middle of their box.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] if the entities form no contour; [`ParameterError::ProfileAlongPath`] for straight
@@ -368,7 +367,7 @@ impl SweepFeature {
     /// within their tolerance.
     ///
     /// # Cost
-    /// The contours; for curves without a plane the fit and a projection per segment of the path.
+    /// The contours; for curves without a plane that of [`course_plane`] and a projection per segment of the path.
     fn curves_to_sweep(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -397,10 +396,10 @@ impl SweepFeature {
                         mark,
                     });
                 }
-                let pieces: Vec<(Curve, f64, f64)> = profile_contours(&contours, &to_world)
+                let pieces: Vec<(Curve, f64, f64, f64)> = profile_contours(&contours, &to_world)
                     .into_iter()
                     .flat_map(|c| c.segments)
-                    .map(|s| (s.curve, s.t0, s.t1))
+                    .map(|s| (s.curve, s.t0, s.t1, LINEAR_RESOLUTION))
                     .collect();
                 (pieces, LINEAR_RESOLUTION, CurveSource::Sketch { contours, to_world })
             }
@@ -408,32 +407,46 @@ impl SweepFeature {
                 let world = ctx.state().world();
                 let edges = || chains.iter().flat_map(|c| &c.edges).map(|&e| world.edge(e));
                 let tol = edges().fold(LINEAR_RESOLUTION, |tol, e| larger_tolerance(e.tolerance(), tol));
-                let pieces: Vec<(Curve, f64, f64)> = edges().map(|e| (e.curve().clone(), e.t0(), e.t1())).collect();
+                let pieces: Vec<(Curve, f64, f64, f64)> = edges()
+                    .map(|e| {
+                        (
+                            e.curve().clone(),
+                            e.t0(),
+                            e.t1(),
+                            larger_tolerance(e.tolerance(), LINEAR_RESOLUTION),
+                        )
+                    })
+                    .collect();
                 (pieces, tol, CurveSource::Edges(chains))
             }
         };
         let boxed = |into: &Transform| {
-            pieces.iter().fold(Box3::empty(), |bounds, (curve, t0, t1)| {
+            pieces.iter().fold(Box3::empty(), |bounds, (curve, t0, t1, _)| {
                 bounds.union(&curve.transformed(into).bounding_box(*t0, *t1))
             })
         };
         let space = boxed(&Transform::IDENTITY);
         let course = course_at(path, place, space.center());
-        let fit = CurveFit::of(pieces.iter().map(|(c, t0, t1)| (c, *t0, *t1)), tol);
-        let normal = fit
-            .normal_along(course, space.diagonal(), tol)
-            .ok_or(FeatureError::Parameter(ParameterError::ProfileAlongPath))?;
-        let frame = Frame::new(fit.scatter.centre, normal, normal.any_perpendicular())
-            .expect("a perpendicular is not parallel");
-        let bounds = boxed(&frame.to_world().inverse());
+        let parts: Vec<CurvePart<'_>> = pieces
+            .iter()
+            .map(|(curve, t0, t1, tol)| CurvePart {
+                curve,
+                t0: *t0,
+                t1: *t1,
+                tol: *tol,
+            })
+            .collect();
         // The sweep decides by the motion of the points through the plane of the profile that no face degenerates,
         // which holds for curves in that plane only.
-        let height = larger_exact(-bounds.min.z, bounds.max.z, "the larger of two heights of one box");
-        match compare_with_tolerance(height, 0.0, tol) {
-            Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane)),
-        }
-        let (curve, t0, _) = &pieces[0];
+        let plane = match course_plane(&parts, course, space.diagonal(), tol)? {
+            CoursePlane::In(plane) => plane,
+            CoursePlane::Off(_) => return Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane)),
+        };
+        let normal = plane.frame().z();
+        let frame = Frame::new(plane.frame().origin(), normal, normal.any_perpendicular())
+            .expect("a perpendicular is not parallel");
+        let bounds = boxed(&frame.to_world().inverse());
+        let (curve, t0, _, _) = &pieces[0];
         let mark = curve.eval(*t0);
         Ok(CurvesToSweep {
             source,

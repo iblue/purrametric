@@ -13,14 +13,14 @@
 //! become Cut 1. The same holds for a revolved cut.
 
 use pm_analysis::prelude::*;
-use pm_geometry::{CurveEval, Frame, Line, Plane};
+use pm_geometry::{CurveEval, CurvePart, CurvesPlane, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
-use pm_operations::CurveProfile;
+use pm_numerics::{Box3, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
+use pm_operations::{CurveFit, CurveProfile};
 use pm_sketch::{EntityId, Sketch, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, World};
 
@@ -1041,6 +1041,75 @@ pub(crate) fn profile_box(state: &State, profile: &[Name], into: &Transform) -> 
     })
 }
 
+/// Where curves without a sketch plane lie for a motion along `course`: their plane by [`Plane::of_curves`], faced
+/// along the course, or none ([`course_plane`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CoursePlane {
+    /// The curves lie in this plane, its normal on the side of the course (either for a course in the plane).
+    In(Plane),
+    /// The curves lie in no plane: the part at this index leaves the plane through them.
+    Off(usize),
+}
+
+/// The plane of the curves `parts`, which no sketch gives a plane, for a motion along `course` (the tangent of the path
+/// of a sweep, the direction an extrusion goes): the plane they lie in ([`Plane::of_curves`]), its normal turned to
+/// the side of `course`; for curves on one line the plane through it that `course` leaves most steeply
+/// ([`CurveFit::across_line`]), for curves at one point the plane across `course`, either taken where it holds every
+/// part. The side is decided by the rule for directions over `size`, the extent of the curves: within it the course
+/// lies in the plane, which sweeps the curves within it, and either normal serves.
+///
+/// # Errors
+/// [`ParameterError::ProfileAlongPath`] for curves on a line along `course`; [`ParameterError::ProfileInNoPlane`] for
+/// a part at its tolerance from the plane through the curves, whose lying in it is not decided.
+///
+/// # Preconditions
+/// At least one part; `course` is a unit vector.
+///
+/// # Cost
+/// That of [`Plane::of_curves`], twice for curves on one line.
+pub(crate) fn course_plane(
+    parts: &[CurvePart<'_>],
+    course: Vec3,
+    size: f64,
+    tol: f64,
+) -> Result<CoursePlane, FeatureError> {
+    let plane = match Plane::of_curves(parts, &[]) {
+        CurvesPlane::Known(_) => unreachable!("no plane is known"),
+        CurvesPlane::In(plane) => plane,
+        CurvesPlane::Off(index) => return Ok(CoursePlane::Off(index)),
+        CurvesPlane::AtTolerance(_) => return Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane)),
+        CurvesPlane::Straight { point, line } => {
+            let normal = match line {
+                Some(line) => CurveFit::across_line(line.direction(), course, size, tol)
+                    .ok_or(FeatureError::Parameter(ParameterError::ProfileAlongPath))?,
+                None => course,
+            };
+            let across = Plane::new(
+                Frame::new(point, normal, normal.any_perpendicular()).expect("a perpendicular is not parallel"),
+            );
+            return match Plane::of_curves(parts, &[across]) {
+                CurvesPlane::Known(_) => Ok(CoursePlane::In(across)),
+                CurvesPlane::Off(index) => Ok(CoursePlane::Off(index)),
+                CurvesPlane::In(_) | CurvesPlane::Straight { .. } | CurvesPlane::AtTolerance(_) => {
+                    Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane))
+                }
+            };
+        }
+    };
+    let normal = plane.frame().z();
+    let faced = match normal.side_within(course, size, tol) {
+        Comparison::Greater => normal,
+        Comparison::Less => -normal,
+        // A course in the plane leaves it to no side: the curves move within it, and their sheet takes its front from
+        // the motion, whichever normal the plane has.
+        Comparison::Within => normal,
+    };
+    let frame = plane.frame();
+    Ok(CoursePlane::In(Plane::new(
+        Frame::new(frame.origin(), faced, frame.x()).expect("the x axis of a plane is not along its normal"),
+    )))
+}
+
 /// The names of the sketches with these indices, sorted.
 pub(crate) fn sketch_names(ctx: &Regeneration<'_>, sketches: Vec<u32>) -> Vec<Name> {
     let mut names: Vec<Name> = sketches
@@ -1187,7 +1256,9 @@ pub(crate) fn sweep_failure(
     };
     let objects = match error {
         SweepError::Unsupported(edge, _) | SweepError::DraftCollapses(edge) => edge_objects(&[edge]),
-        SweepError::TouchesAxis(a, b) | SweepError::DraftCrosses(a, b) => edge_objects(&[a, b]),
+        SweepError::TouchesAxis(a, b) | SweepError::DraftCrosses(a, b) | SweepError::CrossesItself(a, b) => {
+            edge_objects(&[a, b])
+        }
         SweepError::TooShort(_)
         | SweepError::CrossesAxis(_)
         | SweepError::TwistDoesNotClose
@@ -1246,7 +1317,8 @@ fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
         SweepError::Unsupported(..)
         | SweepError::DraftCollapses(_)
         | SweepError::TouchesAxis(..)
-        | SweepError::DraftCrosses(..) => {
+        | SweepError::DraftCrosses(..)
+        | SweepError::CrossesItself(..) => {
             panic!("an error that names an edge of the profile is named by its edges, not by the path: {error:?}")
         }
     }
