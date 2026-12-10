@@ -1991,7 +1991,8 @@ pub trait OperationsWorld {
     /// chosen themselves (which get no image), and every blend that shares an edge with one of those; the sharp edges
     /// under them come back, the faces of that solid are taken to their images, and each blend is built again on the
     /// edges between the faces with the names of its supports, with its cross section and its name, the larger first.
-    /// A blend that stands on another blend taken out is taken out before it and built again after it, in layers.
+    /// A blend that stands on another blend taken out is taken out before it and built again after it, in layers; the
+    /// edges of a chain of blends in the result are its one path, band after band, from an end of the chain.
     /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
     /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
     /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
@@ -2016,8 +2017,8 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend: nothing would change.
     /// [`LocalOperationError::Offset`] with the errors of [`OperationsWorld::offset_solid`] on the solid without the
-    /// blends taken out. [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage, its supports
-    /// share another edge, or blends stand on each other in a ring, where the supports of a blend share no edge in the
+    /// blends taken out. [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage, the path of
+    /// its chain by the names of its supports is not unique, or blends stand on each other in a ring, where the supports of a blend share no edge in the
     /// result, or where the blend fails on its edges there. The world is unchanged then.
     ///
     /// # Cost

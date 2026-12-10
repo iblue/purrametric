@@ -1174,6 +1174,11 @@ fn the_floor_of_a_pocket_rounded_wider_than_its_corner_arcs_trims_their_bands_at
 /// A stadium 6 wide, its straight sides from x = 3 to 13 at y = 0 and y = 6 joined by half circles of radius 3,
 /// extruded 10 up from z = 0, its objects named.
 fn stadium(world: &mut World) -> BodyId {
+    stadium_of(world, 10.0)
+}
+
+/// [`stadium`] extruded `height` up from z = 0.
+pub(crate) fn stadium_of(world: &mut World, height: f64) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let arc = |cx: f64, t0: f64, n: u32| ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -1194,7 +1199,7 @@ fn stadium(world: &mut World) -> BodyId {
         ],
         corners: vec![p(3.0, 0.0), p(13.0, 0.0), p(13.0, 6.0), p(3.0, 6.0)],
     }];
-    let body = extruded(world, 1, 0.0, &loops, 10.0);
+    let body = extruded(world, 1, 0.0, &loops, height);
     name_all(world);
     body
 }
@@ -2115,9 +2120,14 @@ const COLUMN_LENGTH: f64 = 60.0;
 /// the side of the column enters the ball, the curve x = −(315 + y²)/66 down to y = −26 at x = −15, from one point of
 /// the top rim of the column to the other.
 pub(crate) fn ball_and_column(world: &mut World) -> (BodyId, EdgeId) {
+    ball_and_column_from(world, 0.0)
+}
+
+/// [`ball_and_column`] with the top of the column at y = `top` instead of y = 0, its bottom rim at y = −60 as there.
+pub(crate) fn ball_and_column_from(world: &mut World, top: f64) -> (BodyId, EdgeId) {
     let body = boolean_tests::ball(world, 1, Vec3::new(-BALL_RADIUS, 0.0, 0.0), BALL_RADIUS);
-    let frame = Frame::new(Vec3::new(COLUMN_OFFSET, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
-    let column = column_on(world, 2, frame, COLUMN_RADIUS, COLUMN_LENGTH);
+    let frame = Frame::new(Vec3::new(COLUMN_OFFSET, top, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let column = column_on(world, 2, frame, COLUMN_RADIUS, COLUMN_LENGTH + top);
     world.boolean(body, &[column], BoolOp::Unite).expect("the column");
     name_all(world);
     let edge = world

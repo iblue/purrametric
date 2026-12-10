@@ -123,7 +123,7 @@ use crate::EdgePieces;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
-pub(crate) use reblend::{Joint, JointNames, Spine, Unblended, unblend};
+pub(crate) use reblend::{BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, path_of, unblend};
 use stitch::Sewn;
 #[cfg(test)]
 pub(super) use stitch::unverified;
@@ -1005,6 +1005,8 @@ fn re_blend(
 ) -> Option<BlendResult> {
     assert!(!rounds.is_empty(), "a rebuild takes out at least one older round");
     let unblended = reblend::unblend(world, rounds).ok()?;
+    // The sharp edges of the spines as they come back, on which the parts of the faces of a band were measured.
+    let sharp = world.clone();
     // An edge asked for by name that went with its older round ends the rebuild; an edge only propagation or a query
     // brought along may go.
     let gone = |e: &EdgeId| world.edges().try_get(*e).is_none();
@@ -1046,7 +1048,10 @@ fn re_blend(
     let joints = unblended.joint_names();
     let mut named = |at: &World, cell: BlendCell| match cell {
         BlendCell::Blend(e) => match spine_of.get(&e) {
-            Some(&k) => unblended.spines[k].name.clone(),
+            Some(&k) => {
+                let spine = &unblended.spines[k];
+                spine.name_of_piece(&bare, &sharp, e).or_else(|| spine.name.clone())
+            }
             None => name(at, cell),
         },
         BlendCell::Corner(v) => match (joints.corners.get(&v), unblended.vertices.get(&v)) {
@@ -1210,7 +1215,10 @@ pub(crate) fn blend_again(
         let bare = world.clone();
         // A corner lies among blended edges only, each of a spine or a piece of one.
         let mut named = |at: &World, cell: BlendCell| match cell {
-            BlendCell::Blend(e) => spines[*spine_of.get(&e)?].name.clone(),
+            BlendCell::Blend(e) => {
+                let spine = &spines[*spine_of.get(&e)?];
+                spine.name_of_piece(&bare, &input, e).or_else(|| spine.name.clone())
+            }
             BlendCell::End(e, v) => {
                 let spine = &spines[*spine_of.get(&e)?];
                 joints.ends.get(&(v, spine.round)).or(spine.name.as_ref()).cloned()
