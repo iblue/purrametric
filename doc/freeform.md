@@ -332,17 +332,19 @@ The general case (held Edges through spans) is the constrained least squares of 
 
 | Variant | Data | When |
 |---|---|---|
-| `NoChart` | face, reason `Pole`, `Wraps`, `OutsideSurface`, `Tube` | no square map (section 3) |
+| `NoChart` | face, reason `Pole`, `Wraps`, `OutsideSurface`, `Tube`, `BoxMap` | no square map (section 3); `BoxMap` while the box map is not built (section [State of the implementation](#state-of-the-implementation)) |
 | `DirectionNotOnFace` | edge | section 3 |
 | `DirectionAmbiguous` | face | section 3 |
 | `FreeOnSharedEdge` | edge | section 2 |
 | `NoCommonTangentPlane` | edge | section 2 |
+| `NoTarget` | edge | the Face beside a held Edge has no normal or no curvature at a place of it (a pole on the Edge) |
 | `EdgeOff` | edge, gap | section 6 |
 | `ContinuityMissed` | edge, order, measured | section 7 |
 | `ToleranceNotReached` | face, deviation | section 7 |
 | `Folds` | face, entry (optional) | section 7 |
 | `Crosses` | face, other | section 7 |
 | `NotSymmetric` | entry | section 4 |
+| `NotConverged` | face | a least squares without a unique solution, the length of a side or the measure of continuity does not converge |
 
 - Parameter errors (`ParameterError`, checked by the feature before the operation): `DegreeOutOfRange { value }`, `SpansOutOfRange { value }`, `ToleranceOutOfRange { value }`, `ExtendOutOfRange { value }`, `RadiusOutOfRange { entry, value }`, `EditsNeedOneFace { count }`, `EntryWithoutPoints { entry }`, `EntryPointOutside { entry, point }`.
 - Warnings (`FeatureWarning`): `ConditionUnused { edge }`, `EditsReplaced { entry }`, `EditsBound { entry }` (every control point of the entry is bound).
@@ -521,6 +523,8 @@ Built in the first stage, on the sides map:
 | `pm-geometry` | the Coons map of four sides (`SidePiece`, `coons_point`, `coons_derivatives`, moved from `pm-subd`), `SidesMap` (the square map on four sides, with `carried` for the PCurves), `NurbsSurface::refined`, `refined_points`, `refined_net`, `net_value`, `KnotVector::contains_space`, `clamped_uniform`, `support`, `nonvanishing_order` (named `vanishing_order` above; the Greville places are the existing `greville_abscissae`, no `KnotVector::greville`), `SurfaceDerivatives::normal_term` and `matched_cross_derivative` |
 | `pm-topology` | `FaceMut::set_facing`, `VertexMut::set_point`, the contract of `EdgeMut::set_curve` widened |
 | `pm-face-algorithms` | `face_sides` moved from `pm-features`, as `FaceAlgorithmsFaceRef::sides` and `side_lanes` |
+| `pm-analysis` | `AnalysisEdgeRef::missed_continuity`: the kernel's rule of open point 2 on the samples of Evaluate › Continuity, the lever the box of the two Faces of the Edge as for `joins_smoothly_along` |
+| `pm-operations` | `OperationsWorld::freeform` with `FreeformSpec`, `FreeformReport` and `FreeformError` (`NoChart` with the reason `BoxMap` for what the box map would take, and `NoTarget` and `NotConverged`, which the table of errors above lacked) |
 | `pm-geometric-algorithms` | `freeform_base` (B on a sides map, pass by order, the least squares of the rest in a `SymmetricEnvelope`), `freeform_bound` (section 5), `freeform_places`, `freeform_edited` (the entries, their frames, symmetry and re-expression, Π_V, the kept share, `Folds` per entry), `freeform_frames` |
 
 Not built in this stage, each a point of its own:
@@ -533,6 +537,8 @@ Not built in this stage, each a point of its own:
 - **Crossings with the neighbours** away from what they share: the acceptance asks `crossing_faces_of`, which leaves out Faces that share an Edge or a Vertex with a rebuilt Face.
 - **The meowNURBS port on the shared target** `matched_cross_derivative`: it keeps its own copy until its own design moves it.
 - **The memo of the prepared fit** (F2, F3): every regeneration and every drag step fits B again.
+
+**Measured on the sides map.** The derivative of order m across a held side at a corner is fixed by the row of the side it meets, which a lower pass fitted (section 1: the corner control points are held from the lowest pass that reaches them). Where a G1 side meets a G0 side, G1 at that corner is therefore as accurate as the end tangent of the fitted G0 side, and a least squares to positions fits end tangents far worse than positions. A round of radius 4 between two planes, held G1 to the planes and G0 to its two arcs (the end caps), rebuilt at degree 5: the largest angle between the normals along the lines is 3.3·10⁻⁴ rad with one span along the arcs, 1.1·10⁻⁵ with three, 6.1·10⁻⁷ with six and 1.8·10⁻⁸ with twelve, and it lies at the corners; the gaps of the arcs are below 10⁻⁵ mm from three spans on. The kernel's rule over the lever of the two Faces (about 18 mm) asks 5·10⁻⁷ rad, so the round is accepted from twelve spans on and fails with `ContinuityMissed` below. Most Faces of the old corpus have one span (section [Translation of old files](#translation-of-old-files)) and will fail the same way where a G0 Edge meets a G1 Edge at a corner. Whether the corners should take the higher-order targets of the side they meet already in the lower pass (the Vertex rule of meowNURBS, which this stage does not build) is a decision for the design, not made here.
 
 ## Rejected
 

@@ -32,6 +32,7 @@ mod delete;
 mod draft;
 mod drafted;
 mod extend;
+mod freeform;
 mod import;
 mod imprint;
 mod interference;
@@ -65,6 +66,7 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
+pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, FreeformSpec, NoChartReason};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use interference::{
@@ -2417,6 +2419,81 @@ pub trait OperationsWorld {
     /// ```
     fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError>;
 
+    /// Rebuilds every Face of `spec` as a B-spline net of the space asked over its square map, nearest to the Face
+    /// while it meets the condition of each held Edge, and moves the control points of the net as the edits say, the
+    /// ones a held Edge binds left where they are; see the module `freeform`. The topology stays: no ID and no name
+    /// changes, held Edges keep their curves, free Edges and their Vertices follow the new Surface.
+    ///
+    /// # Parameters
+    /// - `spec`: the Faces, the space, the direction, the conditions and the edits.
+    ///
+    /// # Returns
+    /// Per Face its base net, the control points bound, the new Surface, the conditions of its Edges and what each
+    /// entry moved; the Edges asked for that lie on no chosen Face.
+    ///
+    /// # Preconditions
+    /// The Faces are distinct Faces of the World, at least one; edits only with one Face; the space and every entry
+    /// are valid (the feature checks them: knots the kernel takes, nodes inside their spaces).
+    ///
+    /// # Errors
+    /// [`FreeformError`]; the World is changed in part after an error, which the feature discards.
+    ///
+    /// # Cost
+    /// Per Face the base fit (m_u · m_v evaluations of its Surface for m = spans · 4 (p + 1) places per direction, and
+    /// per order a least squares of the free control points, O(N · b²) for N control points and the half bandwidth b =
+    /// p_u · n_v + p_v), the edits, the gap and the continuity of every held Edge, and the crossings of the Face with
+    /// its Body.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::collections::BTreeMap;
+    ///
+    /// use pm_geometric_algorithms::NetSpace;
+    /// use pm_geometry::{CurveEval, SurfaceEval};
+    /// use pm_operations::FreeformSpec;
+    /// use pm_operations::prelude::*;
+    /// # use pm_geometry::{Curve, Frame, Line, Plane};
+    /// # use pm_naming::{Name, Token};
+    /// # use pm_numerics::Vec3;
+    /// # use pm_operations::{ProfileLoop, ProfileSegment, SweepCell};
+    /// # use pm_topology::{BodyId, Direction, World};
+    /// # fn block(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
+    /// #     let c = [min, Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(min.x, max.y, min.z)];
+    /// #     let name = |token, k: u32| Name::numbered(None, token, n * 100 + k);
+    /// #     let segments = (0..4).map(|i| {
+    /// #         let (p, q) = (c[i], c[(i + 1) % 4]);
+    /// #         let curve = Curve::Line(Line::new(p, (q - p).normalized().expect("not zero")));
+    /// #         let (direction, name) = (Direction::Along, name(Token::Line, i as u32));
+    /// #         ProfileSegment { curve, t0: 0.0, t1: p.dist(q), direction, name }
+    /// #     }).collect();
+    /// #     let loops = [ProfileLoop { segments, corners: c.to_vec() }];
+    /// #     let plane = Plane::new(Frame::new(min, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// #     let (region, body) = (name(Token::Region, 10), name(Token::Body, 11));
+    /// #     let sheet = world.planar_sheet(plane, &loops, region, body).expect("a profile");
+    /// #     let mut k = 20;
+    /// #     let made = |_: &World, _: SweepCell| { k += 1; Some(name(Token::Side, k)) };
+    /// #     let solid = world.extrude(sheet, Vec3::Z * (max.z - min.z), name(Token::Body, 12), made).expect("a solid");
+    /// #     world.remove_body(sheet);
+    /// #     solid
+    /// # }
+    /// // The top of a block rebuilt as a bicubic net: the same plane, the same Face.
+    /// let mut world = World::new();
+    /// let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+    /// let on_top = |f: &pm_topology::FaceRef<'_>| f.lanes().all(|l| (l.edge().curve().eval(l.edge().t0()).z - 2.0).abs() < 1e-9);
+    /// let top = world.body(solid).faces().find(on_top).map(|f| f.id()).expect("a top");
+    /// let spec = FreeformSpec {
+    ///     faces: vec![top],
+    ///     space: NetSpace { degree: [3, 3], spans: [1, 1] },
+    ///     direction: None,
+    ///     conditions: BTreeMap::new(),
+    ///     edits: Vec::new(),
+    /// };
+    /// let report = world.freeform(&spec).expect("a plane rebuilt");
+    /// assert_eq!(report.faces[0].face, top);
+    /// assert!((world.face(top).surface().eval(0.3, 0.6).z - 2.0).abs() < 1e-12);
+    /// ```
+    fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError>;
+
     /// Merges faces side by side on one surface across `edges` into one face each, and then edges that continue each
     /// other on one curve at a vertex between them alone into one edge each: the cleanup a feature calls after its
     /// booleans with [`BooleanResult::edges`], because merging joins the names of the faces. Faces are merged where
@@ -2916,6 +2993,10 @@ impl OperationsWorld for World {
         extend::extend_edges(self, edges, distance)
     }
 
+    fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
+        freeform::freeform(self, spec)
+    }
+
     fn loft_rails(
         &self,
         sections: &[LoftProfile],
@@ -3019,6 +3100,8 @@ mod draft_tests;
 mod drafted_tests;
 #[cfg(test)]
 mod extend_tests;
+#[cfg(test)]
+mod freeform_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]

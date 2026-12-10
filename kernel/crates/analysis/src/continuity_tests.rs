@@ -164,3 +164,28 @@ fn a_fold_is_a_corner_and_a_single_face_leaves_its_edge_open() {
     assert!(edge.samples.is_empty() && edge.faces.len() == 1);
     assert!(!world.edge(shared).joins_near_smoothly() && !world.edge(open).joins_near_smoothly());
 }
+
+#[test]
+fn an_edge_misses_the_kernels_continuity_where_its_mismatch_over_the_lever_exceeds_the_tolerance() {
+    // The lever is the diagonal of two squares of 10 side by side, √500 mm; the tolerance of the edge the linear
+    // resolution, 10⁻⁵ mm. A kink of 10⁻⁷ rad makes a gap of 2.2·10⁻⁶ mm over it: within; one of 10⁻⁶ rad, 2.2·10⁻⁵
+    // mm: missed at G1.
+    let lever = pm_numerics::sqrt(500.0);
+    let (world, shared, _) = hinge(1e-7);
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G3, 8), Ok(None));
+    let (world, shared, open) = hinge(1e-6);
+    let (level, measured) = world
+        .edge(shared)
+        .missed_continuity(Continuity::G3, 8)
+        .expect("measured")
+        .expect("missed");
+    assert_eq!(level, Continuity::G1);
+    assert!((measured - 1e-6).abs() < 1e-12);
+    assert!(measured * lever > pm_numerics::LINEAR_RESOLUTION);
+    // Judged up to G0 only, nothing is missed; an open edge is never judged.
+    assert_eq!(world.edge(shared).missed_continuity(Continuity::G0, 8), Ok(None));
+    assert_eq!(world.edge(open).missed_continuity(Continuity::G3, 8), Ok(None));
+    // The same measure as the analysis: the angle it reports at its samples.
+    let edge = &world.continuity(&[shared], Continuity::G3, &tolerances(), 8)[0];
+    assert!((edge.as_ref().expect("measured").samples[4].angle - measured).abs() < 1e-15);
+}
