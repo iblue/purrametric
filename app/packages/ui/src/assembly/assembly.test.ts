@@ -120,10 +120,10 @@ describe('the assembly the 3D view draws', () => {
   });
 
   it('emphasizes the components of the root, hovered before selected, and nothing in the context of an edit', () => {
-    const shown = shownAssembly(assemblyDocument(), { selected: [11, 14], hover: 11 }, null);
+    const shown = shownAssembly(assemblyDocument(), { selected: [11, 14], hover: 11, focus: null }, null);
     expect(shown.role).toBe('model');
     expect(shown.placements.map((placement) => placement.emphasis)).toEqual(['hover', null, 'selected', null, null]);
-    const context = shownAssembly(assemblyDocument(editedView([12])), { selected: [11], hover: 11 }, null);
+    const context = shownAssembly(assemblyDocument(editedView([12])), { selected: [11], hover: 11, focus: null }, null);
     expect(context.role).toBe('context');
     expect(context.placements.every((placement) => placement.emphasis === null)).toBe(true);
   });
@@ -131,7 +131,7 @@ describe('the assembly the 3D view draws', () => {
   it('draws a component being placed where the kernel will place it, if the document holds its definition', () => {
     const placed = shownAssembly(
       assemblyDocument(),
-      { selected: [], hover: null },
+      { selected: [], hover: null, focus: null },
       { definition: BOLT, at: [1, 2, 3] },
     );
     expect(placed.placements.at(-1)).toMatchObject({
@@ -141,7 +141,7 @@ describe('the assembly the 3D view draws', () => {
     });
     const unknown = shownAssembly(
       assemblyDocument(),
-      { selected: [], hover: null },
+      { selected: [], hover: null, focus: null },
       { definition: null, at: [1, 2, 3] },
     );
     expect(unknown.placements).toHaveLength(5);

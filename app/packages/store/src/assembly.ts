@@ -5,6 +5,7 @@
 import {
   type AlignmentView,
   type AlongView,
+  type AssemblyInterferenceView,
   type AssemblyView,
   type BaseGeometryView,
   type ComponentPatternSpec,
@@ -14,12 +15,14 @@ import {
   type DefinitionMeshes,
   type DefinitionView,
   EMPTY_VIEW,
+  type InterferenceOptionsView,
   type MateKindCode,
   type MateKindView,
   type MateReferenceView,
   type MateView,
   type MirrorPlaneSpec,
   type NameId,
+  type OccurrencePairView,
   type OccurrenceView,
   type ReplyBody,
   type Revived,
@@ -105,9 +108,25 @@ export interface OfferedMateKinds {
   readonly kinds: readonly MateKindCode[];
 }
 
+/** Which occurrences a check of interference takes: every one, or the components the page holds. */
+export type InterferenceScope = 'all' | 'selected';
+
+/**
+ * A check of interference the page Interference Detection asked: of which assembly and with which options, and the
+ * kernel's answer, none while it is awaited and where none came (the user is told why).
+ */
+export interface InterferenceCheck {
+  /** The assembly asked of: the answer is of it, and stale once the assembly is another. */
+  readonly of: Revived<AssemblyView>;
+  readonly options: InterferenceOptionsView;
+  readonly pending: boolean;
+  readonly answer: Revived<AssemblyInterferenceView> | null;
+}
+
 /**
  * A page of the assembly in the feature settings, with what the user has set on it so far. The kernel is asked when
- * the page applies (or, on the pages that move, when a drag ends); until then nothing of the assembly changes.
+ * the page applies (or, on the pages that move, when a drag ends; on the page of a check, when it calculates); until
+ * then nothing of the assembly changes, and a check changes nothing of it.
  */
 export type AssemblyPage =
   /**
@@ -139,6 +158,19 @@ export type AssemblyPage =
       readonly target: NameId | null;
       readonly draft: MateDraft;
       readonly offered: OfferedMateKinds | null;
+    }
+  /**
+   * Interference Detection: which occurrences are checked (every one, or the components of the root picked, each with
+   * the occurrences under it), what is listed and which solids are taken, the last check asked, and the pair of its
+   * answer whose region is shown, none for none.
+   */
+  | {
+      readonly kind: 'interference';
+      readonly scope: InterferenceScope;
+      readonly components: readonly NameId[];
+      readonly options: InterferenceOptionsView;
+      readonly check: InterferenceCheck | null;
+      readonly chosen: Revived<OccurrencePairView> | null;
     };
 
 /** A definition chosen for a component, with the text the page shows for it. */

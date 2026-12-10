@@ -1,8 +1,10 @@
-// Interference detection of a part as a user meets it, against the real kernel: two cylinders of radius 10 crossing at
-// right angles, each a body of its own, share the solid both walls bound. Calculate lists the pair with its volume,
-// choosing the pair draws the region the kernel sends, and the view is kept as a screenshot.
+// Interference detection as a user meets it, against the real kernel. In a part: two cylinders of radius 10 crossing
+// at right angles, each a body of its own, share the solid both walls bound. In an assembly: a plate and a pin, both
+// inserted at the origin, share the quarter of the pin standing over the plate's corner. Calculate lists the pair with
+// its volume, choosing the pair draws the region the kernel sends, and the view is kept as a screenshot.
 import { readFile } from 'node:fs/promises';
 
+import { insert, leftColumn, storePart } from './assembly';
 import { appUrl, bodies, choose, expect, snapshot, test, viewShown } from './fixtures';
 
 /** Two cylinders of radius 10 about z and about x, each 40 long and centred on the origin, added in the part file. */
@@ -69,4 +71,58 @@ test('interference detection lists two crossing cylinders with the volume they s
   const path = testInfo.outputPath('interference.png');
   await page.locator('section.viewport').screenshot({ path });
   await testInfo.attach('interference', { path, contentType: 'image/png' });
+});
+
+/** The radius of the pin, in mm; it stands about z through its origin and reaches 5 mm below and above it. */
+const PIN_RADIUS = 5;
+
+/** The thickness of the plate, in mm: it lies from z = 0 up, with a corner at the origin. */
+const PLATE_THICKNESS = 3;
+
+/**
+ * The volume the pin, inserted at the origin, shares with the plate inserted there too: the quarter of its disc over
+ * the plate's corner, as thick as the plate, in mm³.
+ */
+const PIN_IN_PLATE = ((Math.PI * PIN_RADIUS ** 2) / 4) * PLATE_THICKNESS;
+
+test('interference detection of an assembly lists the pin standing in the corner of the plate and shows the region', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await page.goto(appUrl(kernel));
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  await storePart(page, 'extrude/blind/plate-with-hole.part.json', 'plate');
+  await storePart(page, 'extrude/symmetric/cylinder.part.json', 'pin');
+  page.once('dialog', (question) => void question.accept());
+  await page.getByRole('button', { name: 'New Assembly', exact: true }).click();
+  await insert(page, 'plate');
+  await insert(page, 'pin');
+
+  // Every component is checked: the plate and the pin, both at the origin, share the quarter of the pin's disc. The
+  // notices so far are those of the parts opened and stored.
+  const told = (await snapshot(page)).notices;
+  await choose(page, 'assemblyInterference');
+  await leftColumn(page).getByRole('button', { name: 'Calculate', exact: true }).click();
+  const table = leftColumn(page).getByRole('table', { name: 'Interferences (1)' });
+  await expect(table.getByRole('rowheader')).toHaveText('plate<1> and pin<1>');
+  const volume = await page.evaluate(() => {
+    const mode = window.purrametric?.store.getState().mode;
+    const open = mode?.kind === 'assembly' && mode.page.kind === 'interference' ? mode.page : null;
+    const meeting = open?.check?.answer?.pairs[0]?.meeting;
+    return meeting?.type === 'interference' ? meeting.volume : null;
+  });
+  expect(Math.abs((volume ?? 0) - PIN_IN_PLATE)).toBeLessThan(PIN_IN_PLATE * VOLUME_ACCURACY);
+
+  // The pair chosen: the kernel sends its region, which the view draws; neither the check nor the region told the
+  // user anything.
+  await table.getByRole('row').first().click();
+  await expect(table.getByRole('row').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(leftColumn(page).getByText('Fetching the region…')).toHaveCount(0);
+  expect((await snapshot(page)).notices).toEqual(told);
+  // The view fitted to the two, so that the screenshot shows the region at a size one can see.
+  await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
+  await viewShown(page);
+  const path = testInfo.outputPath('assembly-interference.png');
+  await page.locator('section.viewport').screenshot({ path });
+  await testInfo.attach('assembly-interference', { path, contentType: 'image/png' });
 });

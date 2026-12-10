@@ -20,7 +20,7 @@ use crate::feature::{
     BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView,
     SeedParameterView,
 };
-use crate::interference::{BodyInterferenceView, InterferenceRegionView};
+use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
@@ -842,7 +842,13 @@ pub enum ReplyBody {
         /// The solids checked and the pairs found.
         interference: BodyInterferenceView,
     },
-    /// The answer to [`RequestBody::InterferenceRegion`].
+    /// The answer to [`crate::assembly::AssemblyRequest::Interference`].
+    AssemblyInterference {
+        /// The solids checked and the pairs found.
+        interference: AssemblyInterferenceView,
+    },
+    /// The answer to [`RequestBody::InterferenceRegion`] and to
+    /// [`crate::assembly::AssemblyRequest::InterferenceRegion`].
     InterferenceRegion {
         /// The region and the contacts of the pair.
         region: InterferenceRegionView,

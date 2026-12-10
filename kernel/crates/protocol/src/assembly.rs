@@ -15,6 +15,7 @@ use crate::error::ErrorView;
 use crate::feature::{
     AxisChoice, BaseAxis, BasePlane, CircularDirection, CircularSecond, InstanceIndex, LinearDirection,
 };
+use crate::interference::{InterferenceOptionsView, OccurrenceSolidView};
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::NameId;
 
@@ -179,6 +180,30 @@ pub enum AssemblyRequest {
     Bom {
         /// Its structure.
         structure: BomStructureView,
+    },
+    /// Which solids of the occurrences of `scope` share volume and, with the option, which touch, at their poses in
+    /// the root. Changes nothing. The reply is [`crate::part::ReplyBody::AssemblyInterference`]. A path of `scope`
+    /// that names no occurrence is refused with `Reference.Lost` and the path up to its first name that names none.
+    Interference {
+        /// The occurrences checked, each with those under it, as paths of component names from the root; none for
+        /// every occurrence.
+        scope: Vec<Vec<NameId>>,
+        /// What is listed and which solids are taken.
+        options: InterferenceOptionsView,
+    },
+    /// The region two solids of occurrences share and where they touch, as meshes and polylines in the root's
+    /// coordinates for the view of their pair. Changes nothing. The reply is
+    /// [`crate::part::ReplyBody::InterferenceRegion`]. A path that does not reach an occurrence of a part is refused
+    /// as a reference through it is (`Reference.Lost`, `Reference.Suppressed`, `Component.NotAPart`), a body its
+    /// definition does not have with `Reference.Lost`, a sheet with `Reference.WrongKind`, and a pair whose
+    /// classification fails with the code of the undecided pair (`Interference.Undecided.…`).
+    InterferenceRegion {
+        /// The first solid.
+        a: OccurrenceSolidView,
+        /// The second solid.
+        b: OccurrenceSolidView,
+        /// The quality of the meshes and polylines; the default if none.
+        quality: Option<MeshQualityView>,
     },
     /// Edit the part at the end of an occurrence in context: the requests of a part act on its definition, and
     /// every change is a step of the assembly's history. The reply is [`crate::part::ReplyBody::Part`] with the assembly around it.

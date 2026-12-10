@@ -330,14 +330,16 @@ pub fn interference(
 /// Both are solids of their worlds, both motions are rigid, and they are not one body at one motion.
 ///
 /// # Errors
-/// Those of [`crate::OperationsWorld::shared_region`].
+/// [`Undecided::Classification`] where the classification of the pair fails, as the pair is listed by
+/// [`interference`]: the failure of [`crate::OperationsWorld::shared_region`] with its objects named in the world of
+/// the pair.
 ///
 /// # Cost
 /// One pair of [`interference`] without its measurement.
 pub fn pair_region(
     a: (InterferenceSolid<'_>, &Transform),
     b: (InterferenceSolid<'_>, &Transform),
-) -> Result<PairRegion, BooleanError> {
+) -> Result<PairRegion, Undecided> {
     let solids = [a.0, b.0];
     let place = PairPlace::of(
         &solids,
@@ -354,7 +356,7 @@ pub fn pair_region(
         true,
     );
     let (mut world, bodies) = place.world(&solids);
-    let region = world.shared_region(bodies[0], bodies[1])?;
+    let region = classified(&mut world, bodies)?;
     Ok(PairRegion {
         world,
         region,
@@ -478,18 +480,27 @@ fn candidates(solids: &[InterferenceSolid<'_>], items: &[InterferenceItem]) -> V
 /// How the pair at `place` meets, in the frame of the world of the pair (steps 3 to 5 of the module).
 fn meet(solids: &[InterferenceSolid<'_>], place: &PairPlace) -> Meeting {
     let (mut world, bodies) = place.world(solids);
-    match world.shared_region(bodies[0], bodies[1]) {
+    match classified(&mut world, bodies) {
         Ok(region) => measured(&world, &region, place.key.contacts)
             .unwrap_or_else(|error| Meeting::Undecided(Undecided::Measure(error))),
-        Err(error) => {
-            let (objects, position) = error.objects(&world);
-            Meeting::Undecided(Undecided::Classification {
-                error,
-                objects,
-                position,
-            })
-        }
+        Err(undecided) => Meeting::Undecided(undecided),
     }
+}
+
+/// The region the two `bodies` of the world of a pair share and where they touch (step 4 of the module).
+///
+/// # Errors
+/// [`Undecided::Classification`] with the failure of the classification, its objects named in `world`, where the
+/// pieces it names live.
+fn classified(world: &mut World, bodies: [BodyId; 2]) -> Result<SharedRegion, Undecided> {
+    world.shared_region(bodies[0], bodies[1]).map_err(|error| {
+        let (objects, position) = error.objects(world);
+        Undecided::Classification {
+            error,
+            objects,
+            position,
+        }
+    })
 }
 
 /// The measures of `region` in `world` (step 5 of the module): the volume, the centroid and the box of the region

@@ -12,8 +12,8 @@ use pm_analysis::MeshQuality;
 use pm_assembly::{
     Alignment, Along, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings,
     ComponentState, Content, DefinitionId, ExplodeMotion, Incoming, Mate, MateCode, MateKind, MateReference,
-    MateSettings, MateStatus, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown,
-    Side, Source,
+    MateSettings, MateStatus, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, OccurrenceSolid,
+    Origin, Pose, Shown, Side, Source,
 };
 use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
 use pm_naming::{Name, Reference};
@@ -27,6 +27,7 @@ use pm_protocol::assembly::{
     MovedView, OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView, SideView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
+use pm_protocol::interference::OccurrenceSolidView;
 use pm_protocol::model::ViewKind;
 use pm_protocol::part::ReplyBody;
 use pm_protocol::{EnvelopeWriter, NameId};
@@ -41,6 +42,7 @@ use crate::features::{
 };
 use crate::file::assembly::{ASSEMBLY_FORMAT, AssemblyFileError, canonical, read_assembly, write_assembly};
 use crate::file::{PART_FORMAT, open_part, write_part};
+use crate::interference::{assembly_interference_view, assembly_region_view};
 use crate::names::NameTable;
 use crate::sketch::known;
 use crate::views::{ViewCache, mesh_quality};
@@ -477,6 +479,24 @@ impl SessionState {
                     })
                     .collect();
                 Ok(ReplyBody::Bom { rows })
+            }
+            AssemblyRequest::Interference { scope, options } => {
+                let scope = scope
+                    .iter()
+                    .map(|path| occurrence_path(path, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                // A clone of the document (a few reference counts), so that the cache and the names can change
+                // beside it.
+                let document = self.assembly()?.document().clone();
+                let cache = Arc::make_mut(&mut self.interference);
+                let interference = assembly_interference_view(&document, &scope, *options, cache, &mut self.names)?;
+                Ok(ReplyBody::AssemblyInterference { interference })
+            }
+            AssemblyRequest::InterferenceRegion { a, b, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let (a, b) = (occurrence_solid(a, &self.names)?, occurrence_solid(b, &self.names)?);
+                let region = assembly_region_view(self.assembly()?.document(), (&a, &b), quality, writer)?;
+                Ok(ReplyBody::InterferenceRegion { region })
             }
             AssemblyRequest::EditInContext { path, quality } => {
                 let quality = mesh_quality(*quality)?;
@@ -1565,6 +1585,17 @@ fn occurrence_path(path: &[NameId], names: &NameTable) -> Result<OccurrencePath,
     Ok(OccurrencePath::new(
         path.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?,
     ))
+}
+
+/// The solid of an occurrence `view` names.
+///
+/// # Errors
+/// As [`occurrence_path`]; [`Refusal::BadRequest`] for a number of a body the session never gave.
+fn occurrence_solid(view: &OccurrenceSolidView, names: &NameTable) -> Result<OccurrenceSolid, Refusal> {
+    Ok(OccurrenceSolid {
+        path: occurrence_path(&view.path, names)?,
+        body: known(view.body, names)?,
+    })
 }
 
 /// The reference to the object `id` of the definition at the end of `path`, made in its final state.

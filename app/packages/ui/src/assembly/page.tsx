@@ -10,11 +10,14 @@ import type {
   BaseAxis,
   ComponentPatternSpec,
   ExplodeMotionView,
+  InterferenceOptionsView,
+  InterferenceRegionView,
   MateReferenceView,
   MateSpec,
   MateView,
   MirrorPlaneSpec,
   NameId,
+  OccurrencePairView,
   Revived,
   SideView,
 } from '@purrametric/protocol';
@@ -24,6 +27,7 @@ import {
   contentHash,
   documentKind,
   type InsertedSource,
+  type InterferenceScope,
   type MateDraft,
   type MateKindDraft,
   samePath,
@@ -32,6 +36,7 @@ import {
 import { useEffect, useState } from 'react';
 
 import { DOCUMENT_TEXTS, nameOfFile } from '../commands/part-document';
+import { InterferenceList, regionMarks } from '../components/evaluate/InterferenceList';
 import { commandAction, PageHeader } from '../components/PageHeader';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
@@ -49,6 +54,7 @@ import { formatNumber, type Locale, type MessageKey, type Translate } from '../i
 import type { IconName } from '../icons';
 import type { ModeConfirmation, ModePageProps } from '../modes/mode';
 import { componentText } from './commands';
+import { calculateInterference, CHECKED_FIELD, checkedScope, currentCheck, solidText } from './interference';
 import { definitionText, MATE_KIND_ICONS, mateReferenceText, occurrenceText } from './labels';
 import {
   MATE_KIND_GROUPS,
@@ -94,6 +100,8 @@ function pageHead(page: AssemblyPage, t: Translate): { readonly icon: IconName; 
       return { icon: 'explodedView', title: t('command.explodedView') };
     case 'mate':
       return { icon: 'coincident', title: t('command.mate') };
+    case 'interference':
+      return { icon: 'interference', title: t('command.interference') };
   }
 }
 
@@ -146,6 +154,8 @@ function PageBody({ page }: { readonly page: AssemblyPage }) {
       return <ExplodePage page={page} />;
     case 'mate':
       return <MatePage page={page} />;
+    case 'interference':
+      return <InterferencePage page={page} />;
   }
 }
 
@@ -801,6 +811,128 @@ function ExplodePage({ page }: { readonly page: AssemblyPage & { kind: 'explode'
           </button>
         </div>
       </Section>
+    </>
+  );
+}
+
+/** The scopes of a check of an assembly. */
+const SCOPE_OPTIONS: readonly ChoiceOption<InterferenceScope>[] = [
+  { value: 'all', label: 'interf.scope.assembly' },
+  { value: 'selected', label: 'interf.scope.components' },
+];
+
+/** The options of a check of an assembly, each with the label of its box. */
+const CHECK_OPTIONS: readonly (readonly [keyof InterferenceOptionsView, MessageKey])[] = [
+  ['contacts', 'interf.option.contacts'],
+  ['subAssemblies', 'interf.option.subAssemblies'],
+  ['multiBody', 'interf.option.multiBody'],
+  ['hidden', 'interf.option.hidden'],
+];
+
+/** The region of a pair as the kernel sent it, none where it refused (the user is told why). */
+interface PairRegion {
+  readonly pair: Revived<OccurrencePairView>;
+  readonly region: Revived<InterferenceRegionView> | null;
+}
+
+/**
+ * Interference Detection: the occurrences checked (every one, or the components picked), the options, Calculate, and
+ * the list of the check as long as the assembly is the one it was asked of. A chosen row shows the region of its
+ * pair, its two occurrences as they are and the rest faded.
+ */
+function InterferencePage({ page }: { readonly page: AssemblyPage & { kind: 'interference' } }) {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  const change = useChange();
+  const nameOf = useNameLabel();
+  const viewer = useUi((state) => state.viewer);
+  const view = useAppState((state) => state.assembly?.view ?? null);
+  const check = currentCheck(page, view);
+  const answer = check?.answer ?? null;
+  const chosen = answer !== null && page.chosen !== null && answer.pairs.includes(page.chosen) ? page.chosen : null;
+  const [region, setRegion] = useState<PairRegion | null>(null);
+  useEffect(() => {
+    if (chosen === null) {
+      return undefined;
+    }
+    let wanted = true;
+    void app.actions.assemblyInterferenceRegion(chosen.a, chosen.b).then((found) => {
+      if (wanted) {
+        setRegion({ pair: chosen, region: found });
+      }
+    });
+    return () => {
+      wanted = false;
+    };
+  }, [app, chosen]);
+  const shown = region !== null && region.pair === chosen ? region : null;
+  useEffect(() => {
+    if (viewer === null || shown === null || shown.region === null) {
+      return undefined;
+    }
+    viewer.setAnalysisMarks(regionMarks(shown.region));
+    return () => viewer.setAnalysisMarks(null);
+  }, [viewer, shown]);
+  return (
+    <>
+      <Section title="interf.check" icon="interference">
+        <ChoiceField<InterferenceScope>
+          label="interf.scopeComponents"
+          value={page.scope}
+          options={SCOPE_OPTIONS}
+          change={(scope) => change({ ...page, scope })}
+        />
+        {page.scope === 'selected' && (
+          <ComponentBox
+            field={CHECKED_FIELD}
+            label="interf.components"
+            hint="interf.pickComponents"
+            names={page.components}
+            remove={(name) => change({ ...page, components: page.components.filter((other) => other !== name) })}
+          />
+        )}
+        {CHECK_OPTIONS.map(([option, label]) => (
+          <CheckField
+            key={option}
+            label={label}
+            checked={page.options[option]}
+            change={(on) => change({ ...page, options: { ...page.options, [option]: on } })}
+          />
+        ))}
+        <div className="pm-buttons">
+          <button
+            type="button"
+            className="pm-btn"
+            disabled={checkedScope(page) === null || check?.pending === true}
+            onClick={() => void calculateInterference(app, page)}
+          >
+            {t('interf.calculate')}
+          </button>
+        </div>
+      </Section>
+      <div aria-live="polite" aria-busy={check?.pending === true}>
+        {check?.pending === true && <p className="evaluate-hint">{t('interf.pending')}</p>}
+        {check !== null && !check.pending && answer === null && (
+          <p className="evaluate-hint">{t('interf.unavailable')}</p>
+        )}
+        {answer !== null && view !== null && (
+          <InterferenceList
+            pairs={answer.pairs}
+            solids={answer.solids.length}
+            contacts={check?.options.contacts === true}
+            label={(pair) =>
+              t('interf.pair', {
+                a: solidText(pair.a, answer.solids, view, t, nameOf),
+                b: solidText(pair.b, answer.solids, view, t, nameOf),
+              })
+            }
+            pairKey={(pair) => JSON.stringify([pair.a, pair.b])}
+            chosen={chosen}
+            choose={(pair) => change({ ...page, chosen: pair })}
+          />
+        )}
+        {chosen !== null && shown === null && <p className="evaluate-hint">{t('interf.regionPending')}</p>}
+      </div>
     </>
   );
 }

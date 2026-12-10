@@ -5,6 +5,7 @@ import {
   EMPTY_VIEW,
   EMPTY_VIEWS,
   type FaceMesh,
+  type InterferenceRegionView,
   type ModelView,
   type OccurrenceView,
   type PartView,
@@ -258,6 +259,14 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
   if (request.type === 'bom') {
     return { kind: 'ok', body: { type: 'bom', rows: [{ level: 0, definition: 1, quantity: 2, volume: 8 }] } };
   }
+  if (request.type === 'interference') {
+    return { kind: 'ok', body: { type: 'assemblyInterference', interference: { solids: [SOLID], pairs: [] } } };
+  }
+  if (request.type === 'interferenceRegion') {
+    return JSON.stringify(request.a) === JSON.stringify(request.b)
+      ? { kind: 'failed', error: { type: 'badRequest', detail: 'one solid twice' } }
+      : { kind: 'ok', body: { type: 'interferenceRegion', region: NO_REGION }, buffers: new Uint8Array() };
+  }
   if (request.type === 'editInContext') {
     shown.assembly = { ...shown.assembly, editing: { path: request.path, definition: 1 } };
     const around = { assembly: shown.assembly, meshes: [{ definition: 1, view: view([40], true) }] };
@@ -278,6 +287,17 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
   const meshes = [{ definition: 1, view: view([40], true) }];
   return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes } };
 }
+
+/** A solid of an occurrence: the body 6 of the component 5. */
+const SOLID = { path: [5], body: 6 };
+
+/** A region without faces, curves or points, as the kernel sends it: its points an empty buffer. */
+const NO_REGION: InterferenceRegionView = {
+  shared: [],
+  areas: [],
+  curves: [],
+  points: { $buffer: 'f32', offset: 0, len: 0 },
+};
 
 /** The refusal of a mate between two references on one component. */
 const SAME_OCCURRENCE = { code: 'Mate.SameOccurrence', objects: [], numbers: [], position: null };
@@ -393,6 +413,23 @@ describe('an assembly in the store', () => {
     // Nothing changes, and the refusal is not told.
     const after = app.store.getState();
     expect([after.assembly, after.mode, after.notices]).toEqual([before.assembly, before.mode, before.notices]);
+  });
+
+  it('checks the interference of occurrences and asks the region of a pair, changing nothing', async () => {
+    const { app, transport } = await started();
+    await app.actions.newAssembly('Frame');
+    const before = app.store.getState();
+    const options = { contacts: true, subAssemblies: false, multiBody: true, hidden: false };
+    expect(await app.actions.assemblyInterference([[5], [7, 8]], options)).toEqual({ solids: [SOLID], pairs: [] });
+    const asked = transport.requestsOf('assembly').map((body) => body.request);
+    expect(asked.at(-1)).toEqual({ type: 'interference', scope: [[5], [7, 8]], options });
+    const region = await app.actions.assemblyInterferenceRegion(SOLID, { path: [7], body: 6 });
+    expect(region).toEqual({ shared: [], areas: [], curves: [], points: new Float32Array() });
+    // A refusal is told, and nothing else changes.
+    expect(await app.actions.assemblyInterferenceRegion(SOLID, SOLID)).toBeNull();
+    const after = app.store.getState();
+    expect([after.assembly, after.mode]).toEqual([before.assembly, before.mode]);
+    expect(after.notices).toHaveLength(before.notices.length + 1);
   });
 
   it('saves the assembly as an assembly, counts it, and gives way to a part that replaces it', async () => {
