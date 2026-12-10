@@ -77,7 +77,7 @@ Each field keeps its own list of kinds and gains `Curve`. A constant of kinds sh
 | Loft guides | no (SketchEntity, Edge) | takes `Curve` |
 | meowNURBS boundary and guides (`MeowNurbsFeature::KINDS`) | no | takes `Curve`: a `BoundaryCurve` per piece, which `BoundaryCurve::chains` joins again |
 | Planar surface (`PlanarSurfaceFeature::KINDS`) | no | takes `Curve` (a closed planar curve bounds a Face) |
-| Extrude of curves in space into a sheet (the old `surfaceExtrude` with `curves`) | no: Extrude takes the profile of a planar sketch only (`ProfileInSpace`) | not specified here (open point 1) |
+| Extrude of curves in space into a sheet (the old `surfaceExtrude` with `curves`) | no: Extrude takes the profile of a planar sketch only (`ProfileInSpace`) | specified in [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space) |
 | Edit Curve input | (new) | Edge, EdgePiece, SketchEntity, SketchPiece, Curve |
 | Project Curve source | (new) | SketchEntity, Curve |
 | Helix circle (`HelixFeature::CIRCLE_KINDS`) | no | unchanged |
@@ -208,7 +208,7 @@ Old consumers of curve features:
 | `sweep` with `path: {"kind": "curve", "id"}` | Sweep with a path reference of kind `Curve` | the sweep translator to accept the kind (today it refuses every path but a sketch); `SketchPath::of_chain` |
 | `plane` with `mode: "normal"`, `path: id` of a curve feature, `atEnd` (default false) | `PlaneDefinition::NormalToCurve { curve: Curve(id), point: CurvePoint(Start or End) }` | `CurvePoint`; NormalToCurve taking `Curve`; the plane translator to handle mode `normal`. The old curve need not run the way the new one runs (the old direction followed the order of the pieces as the old chaining found them): the translator takes the end of the translated curve at which the old plane lay, by the origin of its located frame (`located.after.plane`), with `coincides` within the sum of the tolerance of the point and the linear resolution; an old plane at neither end fails the translation. The sketch on the plane is carried in space from its old frame, as every translated sketch is, so the in-plane axes of the new plane do not matter. |
 | `plane` with `mode: "normal"`, `path: id` of a sketch or a 3D sketch (10 files) | `NormalToCurve` with the entity of the sketch and its point at that end | no change of the kernel; the plane translator |
-| `surfaceExtrude` with `curves: [{"kind": "curve"}]` (3 files) | Extrude of a profile of curves in space | the change to Extrude (open point 1) |
+| `surfaceExtrude` with `curves: [{"kind": "curve"}]` (3 files) | Extrude of a profile of curves in space | the change to Extrude ([surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space)) |
 | `helix` | Helix | the Helix translator (missing today) |
 | `sketch3d` entity `ref` to a curve feature | — | none in the corpus; a 3D sketch's reference to the model is unsupported today |
 | `split line` with a curve, `fill` and `loft` guides of kind curve | — | none in the corpus |

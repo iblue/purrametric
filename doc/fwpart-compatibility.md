@@ -43,7 +43,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 14 | Rib | [rib.md](rib.md) | 13 | built (the part tests of its files of the corpus run once the locator writes `located.ribs`, point 1) |
 | 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | built |
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | built |
-| 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
+| 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points), [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space) | 16 | section written, to be signed off; not built |
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
 | 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session, protocol and UI built; the translation of mates, component patterns and lumps not built |
