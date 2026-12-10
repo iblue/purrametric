@@ -24,6 +24,7 @@ import {
   occurrenceAt,
   placedOf,
   rootComponent,
+  sameMateReference,
   samePath,
   shownOccurrences,
   topOccurrences,
@@ -205,6 +206,24 @@ describe('the occurrences of an assembly', () => {
     expect(samePath([5, 7], [5, 7])).toBe(true);
     expect(samePath([5, 7], [5])).toBe(false);
     expect(samePath([5, 7], [5, 8])).toBe(false);
+  });
+
+  it('are referred to by mates, the same reference by the same object, occurrence or base object', () => {
+    const face = { type: 'on', source: { path: [5, 7], reference: 3 } } as const;
+    const whole = { type: 'on', source: { path: [5, 7], reference: null } } as const;
+    const axis = { type: 'base', path: [5], base: { type: 'axis', axis: 'X' } } as const;
+    const top = { type: 'assembly', base: { type: 'plane', plane: 'Top' } } as const;
+    const origin = { type: 'assembly', base: { type: 'origin' } } as const;
+    for (const reference of [face, whole, axis, top, origin]) {
+      expect(sameMateReference(reference, structuredClone(reference))).toBe(true);
+    }
+    expect(sameMateReference(face, whole)).toBe(false);
+    expect(sameMateReference(face, { type: 'on', source: { path: [5], reference: 3 } })).toBe(false);
+    expect(sameMateReference(axis, { ...axis, base: { type: 'axis', axis: 'Y' } })).toBe(false);
+    expect(sameMateReference(axis, { ...axis, path: [6] })).toBe(false);
+    expect(sameMateReference(top, { type: 'assembly', base: { type: 'plane', plane: 'Front' } })).toBe(false);
+    expect(sameMateReference(top, origin)).toBe(false);
+    expect(sameMateReference(origin, { type: 'base', path: [5], base: { type: 'origin' } })).toBe(false);
   });
 
   it('are found by their path, and their definitions by their id, none where the view has none', () => {

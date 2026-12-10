@@ -191,6 +191,7 @@ export * from './ParameterView';
 export * from './PartTestReport';
 export * from './PartTestResult';
 export * from './PartView';
+export * from './PathAlongView';
 export * from './PieceContact';
 export * from './PieceEnds';
 export * from './PieceSnapshot';

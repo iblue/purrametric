@@ -1,11 +1,13 @@
 // What lies under the pointer: points, vertices, sketch curves, construction curves and edges by their distance on
 // screen, faces, regions and planes by the ray through the pointer. Thin objects come before the surfaces they lie on,
 // so that a pointer near an edge takes the edge rather than the face beside it.
-import type { FaceHit, PickHit, PickKind, ScreenPoint, Section, Vec3 } from '../api';
+import type { MeshObjectKind, NameId } from '@purrametric/protocol';
+
+import type { FaceHit, PickHit, PickKind, Pose, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
-import { worldToFrame } from '../math/frame';
+import { frameToWorld, worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
 import { facesAway, pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
 import { nearestOnScreen, segmentParameter } from '../math/screen';
@@ -127,6 +129,60 @@ function acceptEveryHit(): boolean {
   return true;
 }
 
+/** An object of a placed unit near the pointer on screen, found on the instance of a placement at its pose. */
+export interface PlacedScreenHit {
+  readonly placement: number;
+  readonly pose: Pose;
+  readonly name: NameId;
+  /** The distance on screen in CSS pixels. */
+  readonly distance: number;
+  /** The point of the object nearest to the pointer, in the coordinates of the unit's definition. */
+  readonly local: Vec3;
+}
+
+/**
+ * Finds an object of a unit's geometry near the pointer, by a projection of the points of the unit's definition, of a
+ * point `accept` takes in those coordinates.
+ */
+export type NearOnScreen = (
+  geometry: ViewGeometry,
+  projection: ScreenProjection,
+  accept: (local: Vec3) => boolean,
+) => ScreenHit<{ readonly name: NameId }> | null;
+
+/**
+ * The object of the placed units (see `AssemblyScene.placed`) nearest to the pointer on screen among those `near` finds
+ * on each instance, of a point `accept` takes in world coordinates: each instance projects the points of its unit in
+ * its definition's coordinates through the camera taken into its pose.
+ *
+ * # Cost
+ * O(i) for i instances, and per instance that of `near` on its unit; an allocation per point `accept` is asked about.
+ */
+export function nearestPlacedOnScreen(
+  camera: PickCamera,
+  placed: readonly PlacedUnit[],
+  near: NearOnScreen,
+  accept: (point: Vec3) => boolean,
+): PlacedScreenHit | null {
+  let best: PlacedScreenHit | null = null;
+  for (const { unit, instances } of placed) {
+    for (const { placement, pose } of instances) {
+      const projection = new ScreenProjection(camera.pose, camera.viewport, pose);
+      const hit = near(unit.geometry, projection, (local) => accept(frameToWorld(pose, local)));
+      if (hit !== null && (best === null || hit.distance < best.distance)) {
+        best = { placement, pose, name: hit.item.name, distance: hit.distance, local: hit.point };
+      }
+    }
+  }
+  return best;
+}
+
+/** The hit of an object of the kind `object` found by [`nearestPlacedOnScreen`]. */
+function placedObjectHit(found: PlacedScreenHit, object: MeshObjectKind): PickHit {
+  const { placement, name, local, pose } = found;
+  return { kind: 'placement', placement, object, name, point: frameToWorld(pose, local), local };
+}
+
 /**
  * The mesh among `meshes` whose triangle the ray hits first at a parameter `accept` takes, or none.
  *
@@ -202,7 +258,7 @@ export interface ScreenHit<T> {
   readonly item: T;
   /** The distance on screen in CSS pixels. */
   readonly distance: number;
-  /** The point of the object nearest to the pointer, world coordinates. */
+  /** The point of the object nearest to the pointer, in the coordinates its points are given in (the world's). */
   readonly point: Vec3;
 }
 
@@ -383,8 +439,9 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
  * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a construction
  * point, a point of a sketch, the origin of the world, a vertex, a piece of a sketch curve (or a curve without pieces,
  * as `sketchCurve`), a sketch curve, a construction curve, a piece of an edge (or an edge without pieces, as `edge`), an
- * edge (each within its radius, vertices, edges and their pieces only where no face hides them if `facesHide`), then the nearest of region,
- * face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane,
+ * edge, a vertex of a placed definition, an edge of one (each within its radius, vertices, edges and their pieces only
+ * where no face hides them if `facesHide`), then the nearest of region, face, face of a placed definition and plane
+ * along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane,
  * each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit. Without
  * `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken. What a `section` (with a
  * unit normal) cuts away is not taken, nor does it hide anything; debug shapes, the origin and the planes are not
@@ -392,7 +449,8 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
  *
  * # Cost
  * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
- * and debug shapes, plus the vertices; a few allocations.
+ * and debug shapes, plus the vertices; where edges or vertices of placed definitions are pickable, those of every
+ * instance; a few allocations, and one per instance for its projection.
  */
 export function pick(
   geometry: ViewGeometry | null,
@@ -422,8 +480,11 @@ export function pick(
   const faceT = faceHit === null ? null : seenAt(faceHit, ray, section);
   const placedHit = kinds.has('placement') ? nearestPlacedHit(ray, placed, keptAlongRay) : null;
   const placedT = placedHit === null ? null : seenAt(placedHit.hit, ray, section);
-  const visible = (point: Vec3): boolean =>
-    kept(point) && (!facesHide || faceT === null || faceT >= dot(sub(point, ray.origin), ray.direction) - tolerance);
+  // A point is seen where no face lies in front of it along the ray, a face of the model or of a placed definition.
+  const before = (t: number | null, point: Vec3): boolean =>
+    t === null || t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
+  const visible = (point: Vec3): boolean => kept(point) && (!facesHide || before(faceT, point));
+  const placedVisible = (point: Vec3): boolean => visible(point) && (!facesHide || before(placedT, point));
 
   if (geometry !== null && kinds.has('point')) {
     // Construction points are drawn over the model, as the points of sketches are.
@@ -497,6 +558,22 @@ export function pick(
       }
     }
   }
+  if (kinds.has('placementVertex')) {
+    const near: NearOnScreen = (unit, local, accept) =>
+      nearestPoint(local, at, unit.vertices, POINT_PICK_RADIUS, accept);
+    const hit = nearestPlacedOnScreen(camera, placed, near, placedVisible);
+    if (hit !== null) {
+      return placedObjectHit(hit, 'vertex');
+    }
+  }
+  if (kinds.has('placementEdge')) {
+    const near: NearOnScreen = (unit, local, accept) =>
+      nearestPolyline(local, at, unit.edges, EDGE_PICK_RADIUS, accept);
+    const hit = nearestPlacedOnScreen(camera, placed, near, placedVisible);
+    if (hit !== null) {
+      return placedObjectHit(hit, 'edge');
+    }
+  }
 
   const face = kinds.has('face') ? faceHit : null;
   const region = geometry !== null && kinds.has('region') ? nearestMeshHit(ray, geometry.regions, keptAlongRay) : null;
@@ -512,7 +589,8 @@ export function pick(
     const hitHere: PickHit = {
       kind: 'placement',
       placement,
-      face: hit.mesh.name,
+      object: 'face',
+      name: hit.mesh.name,
       point,
       local: pointOnRay(local, placedT),
     };

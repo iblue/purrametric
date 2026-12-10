@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pm_assembly::{
     AssemblyDocument, AssemblyError, BaseGeometry, ComponentSettings, Content, ExplodeMotion, Incoming, MateKind,
-    MateReference, MateSettings, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose,
+    MateReference, MateSettings, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, PathAlong, Pose,
 };
 use pm_errors::BugId;
 use pm_features::{
@@ -360,17 +360,24 @@ fn mate(document: &mut AssemblyDocument, kind: MateKind, limits: Option<(f64, f6
 
 /// Two plane parts, the first fixed, with a mate of every form a file holds: on an object of an occurrence, on a base
 /// object of an occurrence and of the assembly, on an occurrence as a whole; a distance with limits, an angle, a lock;
-/// the mates that would contradict the first are suppressed.
+/// a mate of each advanced kind with its further references; the mates that would contradict the first are
+/// suppressed. A third, suppressed plane part holds the pieces of a path, which a plane part has none of.
 fn mated() -> AssemblyDocument {
     let mut document = AssemblyDocument::new("Mated".into());
     let base = insert(&mut document, plane_part(1.0), "Base", Pose::IDENTITY);
     let turned = Pose::new(Transform::from_rotation(Vec3::new(0.0, 0.6, 0.8), 0.3));
     let moving = insert(&mut document, plane_part(2.0), "Moving", turned);
+    let away = insert(&mut document, plane_part(3.0), "Away", Pose::IDENTITY);
     let settings = ComponentSettings {
         fixed: Some(true),
         ..ComponentSettings::default()
     };
     document.set_component(&base, settings).expect("set");
+    let suppressed = ComponentSettings {
+        suppressed: Some(true),
+        ..ComponentSettings::default()
+    };
+    document.set_component(&away, suppressed).expect("set");
     // A mate is completed on the built parts.
     document.regenerate();
     let assembly = |base: BaseGeometry| MateReference::Assembly(base);
@@ -425,6 +432,50 @@ fn mated() -> AssemblyDocument {
             },
             None,
         ),
+        (
+            MateKind::Symmetric {
+                a: assembly(BaseGeometry::Plane(BasePlane::Top)),
+                b: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+                plane: assembly(BaseGeometry::Plane(BasePlane::Front)),
+            },
+            None,
+        ),
+        (
+            MateKind::Width {
+                a: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+                a2: Some(moving_base(BaseGeometry::Plane(BasePlane::Front))),
+                b: assembly(BaseGeometry::Plane(BasePlane::Top)),
+                b2: assembly(BaseGeometry::Plane(BasePlane::Right)),
+            },
+            None,
+        ),
+        (
+            MateKind::ProfileCentre {
+                a: moving_base(BaseGeometry::Plane(BasePlane::Top)),
+                b: assembly(BaseGeometry::Plane(BasePlane::Top)),
+                offset: -2.5,
+            },
+            None,
+        ),
+        (
+            MateKind::Path {
+                a: moving_base(BaseGeometry::Origin),
+                b: plane_of(&away),
+                further: vec![plane_of(&away)],
+                along: PathAlong::Share(0.4),
+            },
+            None,
+        ),
+        (
+            MateKind::LinearCoupler {
+                a: assembly(BaseGeometry::Axis(BaseAxis::X)),
+                b: moving_base(BaseGeometry::Axis(BaseAxis::Y)),
+                a_reference: None,
+                b_reference: Some(whole(&base)),
+                ratio: -1.5,
+            },
+            None,
+        ),
     ];
     for (kind, limits) in kinds {
         let name = mate(&mut document, kind, limits);
@@ -445,7 +496,7 @@ fn the_mates_of_an_assembly_file_are_read_as_they_were_written() {
         "write, read, write gives the same bytes"
     );
     let (before, after) = (document.root_assembly().mates(), again.root_assembly().mates());
-    assert_eq!(before.len(), 6);
+    assert_eq!(before.len(), 11);
     assert_eq!(before.len(), after.len());
     for (a, b) in before.iter().zip(after) {
         assert_eq!(
@@ -470,6 +521,17 @@ fn the_mates_of_an_assembly_file_are_read_as_they_were_written() {
     );
 }
 
+/// The first mate of the kind `kind` of the root's file.
+fn kind_of<'f>(file: &'f mut Value, kind: &str) -> &'f mut Value {
+    let root = definitions(file).iter_mut().find(|d| d["id"] == 0).expect("the root");
+    root["assembly"]["mates"]
+        .as_array_mut()
+        .expect("mates")
+        .iter_mut()
+        .find(|m| m["kind"] == kind)
+        .expect("a mate of the kind")
+}
+
 /// The first mate of the root's file.
 fn first_mate(file: &mut Value) -> &mut Value {
     let root = definitions(file).iter_mut().find(|d| d["id"] == 0).expect("the root");
@@ -482,9 +544,17 @@ type FileCase = (&'static str, fn(&mut Value));
 #[test]
 fn a_mate_whose_parameters_or_sides_break_the_format_is_refused() {
     let document = mated();
-    let cases: [FileCase; 3] = [
+    let cases: [FileCase; 5] = [
         ("a coincident mate with a distance", |file| {
             first_mate(file)["distance"] = serde_json::json!(1.0);
+        }),
+        ("a coincident mate with the plane of a symmetric one", |file| {
+            let side = first_mate(file)["a"].clone();
+            first_mate(file)["plane"] = side;
+        }),
+        ("a width without the second face of its groove", |file| {
+            let width = kind_of(file, "width");
+            width.as_object_mut().expect("a mate").remove("b2");
         }),
         ("a side of neither path nor base", |file| {
             first_mate(file)["a"] = serde_json::json!({});

@@ -1802,6 +1802,24 @@ impl Coded for MateError {
                 data.segment("Mate").segment("Reference").objects([mate]);
                 error.describe(data);
             }
+            MateError::SidesMixed { mate } => {
+                data.segment("Mate").segment("SidesMixed").objects([mate]);
+            }
+            MateError::NotAGroove { mate } => {
+                data.segment("Mate").segment("NotAGroove").objects([mate]);
+            }
+            MateError::NotPlanar { mate } => {
+                data.segment("Mate").segment("NotPlanar").objects([mate]);
+            }
+            MateError::NotAChain { mate } => {
+                data.segment("Mate").segment("NotAChain").objects([mate]);
+            }
+            MateError::FootLost { mate } => {
+                data.segment("Mate").segment("FootLost").objects([mate]);
+            }
+            MateError::FootAmbiguous { mate } => {
+                data.segment("Mate").segment("FootAmbiguous").objects([mate]);
+            }
             MateError::Parameter { mate, error } => {
                 data.segment("Parameter");
                 match *error {
@@ -1813,6 +1831,12 @@ impl Coded for MateError {
                     }
                     MateParameterError::LimitsReversed { min, max } => {
                         data.segment("LimitsReversed").objects([mate]).number(min).number(max);
+                    }
+                    MateParameterError::ShareOutOfRange { value } => {
+                        data.segment("ShareOutOfRange").objects([mate]).number(value);
+                    }
+                    MateParameterError::CouplerRatioZero { value } => {
+                        data.segment("CouplerRatioZero").objects([mate]).number(value);
                     }
                     MateParameterError::Malformed => {
                         data.segment("MateMalformed").objects([mate]);
@@ -2218,9 +2242,47 @@ mod tests {
         let view = error_view(&reversed, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects, view.numbers),
-            ("Parameter.LimitsReversed", names.ids(&[first]), vec![3.0, 1.0]),
+            (
+                "Parameter.LimitsReversed",
+                names.ids(std::slice::from_ref(&first)),
+                vec![3.0, 1.0]
+            ),
             "a parameter of a mate is coded as a parameter of a feature"
         );
+        // The codes of the further roles and of the feet on paths name the mate alone.
+        let mate = || first.clone();
+        for (error, code) in [
+            (MateError::SidesMixed { mate: mate() }, "Mate.SidesMixed"),
+            (MateError::NotAGroove { mate: mate() }, "Mate.NotAGroove"),
+            (MateError::NotPlanar { mate: mate() }, "Mate.NotPlanar"),
+            (MateError::NotAChain { mate: mate() }, "Mate.NotAChain"),
+            (MateError::FootLost { mate: mate() }, "Mate.FootLost"),
+            (MateError::FootAmbiguous { mate: mate() }, "Mate.FootAmbiguous"),
+        ] {
+            let view = error_view(&error, &mut names);
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, names.ids(std::slice::from_ref(&first)), vec![])
+            );
+        }
+        for (error, code, value) in [
+            (
+                MateParameterError::ShareOutOfRange { value: 1.2 },
+                "Parameter.ShareOutOfRange",
+                1.2,
+            ),
+            (
+                MateParameterError::CouplerRatioZero { value: 0.0 },
+                "Parameter.CouplerRatioZero",
+                0.0,
+            ),
+        ] {
+            let view = error_view(&MateError::Parameter { mate: mate(), error }, &mut names);
+            assert_eq!(
+                (view.code.as_str(), view.objects, view.numbers),
+                (code, names.ids(std::slice::from_ref(&first)), vec![value])
+            );
+        }
     }
 
     #[test]

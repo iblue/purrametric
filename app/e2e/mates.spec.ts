@@ -1,9 +1,9 @@
 // Mates as a user makes them, against the real kernel and the browser's library: a plate with a hole and a pin are
-// inserted into a new assembly, the plate fixed and the pin moved aside; a concentric mate of the pin and the hole,
-// picked on the faces in the view, brings the pin into the hole, a drag in the model slides it along the hole, and a
-// coincident mate of its top and the plate's top sets its height. For each pair picked, the page offers the kinds the
-// kernel answers the pair supports. The component's marker counts the degrees of freedom it has left; the assembly is
-// stored and opened again with its mates and poses.
+// inserted into a new assembly, the plate fixed, the pin moved aside and the view fitted to both; a concentric mate of
+// the pin and the hole, picked on the faces in the view, brings the pin into the hole, a drag in the model slides it
+// along the hole, and a coincident mate of its top and the plate's top sets its height. For each pair picked, the page
+// offers the kinds the kernel answers the pair supports. The component's marker counts the degrees of freedom it has
+// left; the assembly is stored and opened again with its mates and poses.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -205,6 +205,11 @@ test('a pin is mated into the hole of a plate, dragged along it, and the mates a
   await expect.poll(async () => (await pin(page))?.origin).toEqual([ASIDE, 0, 0]);
   const marker = page.getByRole('treeitem', { name: /pin<1>/ }).locator('.tree-tag');
   await expect(marker).toHaveAttribute('title', 'Under-defined: 6 degrees of freedom are left.');
+
+  // The view fitted to the plate and the pin, as a user zooms in before picking: the wall of the hole, as high as the
+  // plate is thick, then spans more on screen than an edge's pick radius on either side of its middle, so a click
+  // there picks the wall and not one of its rims.
+  await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
 
   // Concentric: the pin's side and the hole's wall, the side the camera sees of each. Two cylinders of one radius
   // have a row for every kind.

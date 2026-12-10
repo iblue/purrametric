@@ -312,14 +312,27 @@ fn a_mate_is_suppressed_edited_and_deleted_and_a_refused_one_is_an_error() {
     };
     assert_eq!(error.code, "Parameter.DistanceNegative");
 
-    // The kinds two top faces support, coincident first; both on one component: none, and why.
+    // The kinds two top faces support, coincident first, the advanced kinds of two planar faces among them;
+    // both on one component: none, and why.
     let [a, b] = tops.clone();
     let asked = assembly_request(&mut ui, AssemblyRequest::MateKinds { a: a.clone(), b });
     let ReplyBody::MateKinds { kinds, first } = asked else {
         panic!("not the kinds: {asked:?}");
     };
-    use MateKindCode::{Angle, Coincident, Distance, Lock, Parallel, Perpendicular};
-    assert_eq!(kinds, [Coincident, Parallel, Perpendicular, Distance, Angle, Lock]);
+    use MateKindCode::{Angle, Coincident, Distance, LinearCoupler, Lock, Parallel, Perpendicular, ProfileCentre};
+    assert_eq!(
+        kinds,
+        [
+            Coincident,
+            Parallel,
+            Perpendicular,
+            Distance,
+            Angle,
+            Lock,
+            ProfileCentre,
+            LinearCoupler
+        ]
+    );
     assert_eq!(first, Coincident);
     let same = ui.refused(RequestBody::Assembly {
         request: AssemblyRequest::MateKinds { a: a.clone(), b: a },

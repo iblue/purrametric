@@ -12,8 +12,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
-    Line, Line2, NormalSide, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval,
-    SweepSurface, Torus, Twist,
+    Line, Line2, NormalSide, NurbsCurve, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin};
@@ -3481,6 +3481,9 @@ fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() 
     let (a, b) = (world.edge(past_x), world.edge(past_y));
     assert!(crossing_at_end(a, b, (off, off), Vec3::ZERO, tol));
     assert_eq!(a.intersect_edge(b).expect("lines").points, vec![]);
+    // The cones of the two lines bound the meetings to 5 · 10⁻⁴ + (2 · 10⁻⁶ + 7.1 · 10⁻⁴) ≈ 1.21 · 10⁻³ from the
+    // vertex, beyond the zone: they do not decide what the intersection finds.
+    assert!(!a.crosses_only_at_shared_vertex(b));
     // With a tolerance of 5 · 10⁻⁴ the zone, 2 · 10⁻⁵ + 10⁻³, still holds the corner; a crossing 2 · 10⁻³ along the
     // line from it does not.
     let s = world.edge(short_x);
@@ -3492,6 +3495,66 @@ fn a_flat_crossing_within_the_zone_of_a_crossing_at_an_end_is_that_of_the_end() 
         Vec3::new(2e-3, 0.0, 0.0),
         tol
     ));
+}
+
+#[test]
+fn the_cones_at_a_shared_vertex_decide_only_pairs_whose_crossings_the_intersection_leaves_to_the_vertex() {
+    // Edges that leave the vertex at the origin, of the default tolerances: the width of the meeting there is
+    // 4 · 10⁻⁶, twice the tolerance of the meeting of two edges, so the cones decide where the sine of their least angle
+    // is at least half that of the angle between them nearest π/2.
+    let mut world = World::new();
+    let origin = world.add_vertex(Vec3::ZERO, None, None);
+    let edge_to = |world: &mut World, curve: Curve| {
+        let end = world.add_vertex(curve.eval(1.0), None, None);
+        world.add_edge(curve, 0.0, 1.0, Some(origin), Some(end), None, None)
+    };
+    let line = |angle: f64| Curve::Line(Line::new(Vec3::ZERO, Vec3::new(cos(angle), sin(angle), 0.0)));
+    let bezier = |points: [(f64, f64); 4]| {
+        let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")))
+    };
+    let x = edge_to(&mut world, line(0.0));
+    let square = edge_to(&mut world, line(FRAC_PI_2));
+    let slant = edge_to(&mut world, line(FRAC_PI_2 / 3.0));
+    let flat = edge_to(&mut world, line(1e-3));
+    // Leaves at 59° and turns to 37°: a cone of about 12° about 48°.
+    let bow = edge_to(&mut world, bezier([(0.0, 0.0), (0.3, 0.5), (0.6, 0.9), (1.0, 1.2)]));
+    // Leaves along y, turns along x and back down across the x axis: its hull is wider than π/2.
+    let hook = edge_to(&mut world, bezier([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, -1.0)]));
+    // Both ends shared with the line along x.
+    let x_end = world.edge(x).end().expect("open").id();
+    let arc = world.add_edge(
+        bezier([(0.0, 0.0), (0.3, 0.3), (0.7, 0.3), (1.0, 0.0)]),
+        0.0,
+        1.0,
+        Some(origin),
+        Some(x_end),
+        None,
+        None,
+    );
+    let transversal = |a: EdgeId, b: EdgeId| {
+        let points = world.edge(a).intersect_edge(world.edge(b)).expect("decided").points;
+        points.iter().filter(|p| p.contact == Contact::Transversal).count()
+    };
+    // The pairs the cones decide: at a right angle, at 30°, at 10⁻³ rad, a line and a curve; and the pairs they do
+    // not: a curve whose cone comes within 7° of a line at 30°, a curve that turns back across the line along x, two
+    // edges with both vertices in common.
+    for (a, b, decided, crossings) in [
+        (x, square, true, 0),
+        (x, slant, true, 0),
+        (x, flat, true, 0),
+        (x, bow, true, 0),
+        (slant, bow, false, 0),
+        (x, hook, false, 1),
+        (x, arc, false, 0),
+    ] {
+        let (ea, eb) = (world.edge(a), world.edge(b));
+        assert_eq!(ea.crosses_only_at_shared_vertex(eb), decided, "{a:?} {b:?}");
+        assert_eq!(eb.crosses_only_at_shared_vertex(ea), decided, "{b:?} {a:?}");
+        // The general case: where the cones decide, the intersection keeps no crossing either.
+        assert_eq!(transversal(a, b), crossings, "{a:?} {b:?}");
+        assert_eq!(transversal(b, a), crossings, "{b:?} {a:?}");
+    }
 }
 
 #[test]

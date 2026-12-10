@@ -257,6 +257,11 @@ impl CurveEval for Ellipse {
         conic_tangent_cone(&self.frame, self.major, self.minor, t0, t1)
     }
 
+    /// The tangent cone, a closed form.
+    fn hull_tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        self.tangent_cone(t0, t1)
+    }
+
     /// √(b² + (a² − b²)·max sin² t) over the range ([`conic_speed`]).
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         Some(conic_speed(self.major, self.minor, t0, t1))

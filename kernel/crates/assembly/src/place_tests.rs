@@ -401,31 +401,47 @@ fn a_restored_assembly_refuses_a_mate_that_breaks_its_invariant() {
 
 #[test]
 fn a_pair_of_references_supports_the_kinds_its_case_tables_have_equations_for() {
-    use MateCode::{Angle, Coincident, Concentric, Distance, Lock, Parallel, Perpendicular, Tangent};
+    use MateCode::{
+        Angle, Coincident, Concentric, Distance, LinearCoupler, Lock, Parallel, Perpendicular, ProfileCentre, Tangent,
+    };
     let (mut document, a, b) = two_blocks(Pose::translation(Vec3::new(30.0, 0.0, 5.0)));
     let rod = insert(&mut document, round(4.0, 10.0), "Rod", Pose::IDENTITY);
     // Of another height: the canonical form of a test part tells parts apart by their features, not their sketches.
     let pin = insert(&mut document, round(5.0, 12.0), "Pin", Pose::IDENTITY);
     document.regenerate();
-    // Two planar faces: everything with a direction and a distance; no centres, no touch of round faces.
+    // Two planar faces: everything with a direction and a distance, the centres of their profiles, a travel along
+    // their normals; no axes to share, no touch of round faces, no edge to follow.
     let planes = document
         .mate_kinds(&face(&document, &b, -Vec3::Z), &face(&document, &a, Vec3::Z))
         .expect("resolved");
     assert_eq!(
         planes.kinds,
-        [Coincident, Parallel, Perpendicular, Distance, Angle, Lock]
+        [
+            Coincident,
+            Parallel,
+            Perpendicular,
+            Distance,
+            Angle,
+            Lock,
+            ProfileCentre,
+            LinearCoupler
+        ]
     );
     assert_eq!(planes.first, Coincident);
     // Two cylinders of different radii: not onto each other, but on one axis or touching.
     let (rod_face, pin_face) = (round_face(&document, &rod), round_face(&document, &pin));
     let rods = document.mate_kinds(&rod_face, &pin_face).expect("resolved");
     assert!(!rods.kinds.contains(&Coincident), "{rods:?}");
+    // A round face has no planar profile.
+    assert!(!rods.kinds.contains(&ProfileCentre), "{rods:?}");
     assert!(rods.kinds.contains(&Tangent) && rods.kinds.contains(&Lock), "{rods:?}");
     assert_eq!(rods.first, Concentric);
     // Each kind offered is one a mate can be added with.
     for code in &rods.kinds {
         let mut added = document.clone();
-        let kind = code.kind(rod_face.clone(), pin_face.clone());
+        let kind = code
+            .kind(rod_face.clone(), pin_face.clone())
+            .expect("a kind offered has the roles of a pair");
         added.add_mate(settings(kind)).expect("a kind the pair supports");
     }
     // One occurrence on both sides: no kind; the error names the mate the pair would be added as.
@@ -440,7 +456,7 @@ fn a_pair_of_references_supports_the_kinds_its_case_tables_have_equations_for() 
         }
         other => panic!("{other:?}"),
     }
-    // A reference in a suppressed occurrence has no element: every kind, as adding takes any.
+    // A reference in a suppressed occurrence has no element: every kind of two references, as adding takes any.
     let suppressed = ComponentSettings {
         suppressed: Some(true),
         ..ComponentSettings::default()
@@ -448,6 +464,10 @@ fn a_pair_of_references_supports_the_kinds_its_case_tables_have_equations_for() 
     document.set_component(&rod, suppressed).expect("a component");
     document.regenerate();
     let unknown = document.mate_kinds(&rod_face, &pin_face).expect("resolved");
-    assert_eq!(unknown.kinds, MateCode::ALL);
+    let pairs: Vec<MateCode> = MateCode::ALL
+        .into_iter()
+        .filter(|code| code.kind(rod_face.clone(), pin_face.clone()).is_some())
+        .collect();
+    assert_eq!(unknown.kinds, pairs);
     assert_eq!(unknown.first, Coincident);
 }

@@ -127,6 +127,8 @@ const ALL_PICK_KINDS: readonly PickKind[] = [
   'basePlane',
   'debug',
   'placement',
+  'placementEdge',
+  'placementVertex',
 ];
 
 /** What a view's GPU copy was last made from. */

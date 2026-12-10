@@ -448,10 +448,11 @@ fn coinciding_loops(pairs: &[[SweptLane<'_>; 2]]) -> Option<[EdgeId; 2]> {
 /// where no two lanes cross. A pair of edges with several lanes in the face is intersected once.
 ///
 /// # Cost
-/// An intersection of two curves per pair of different edges ([`crosses`]): at least the pairs of lanes that follow
-/// each other in a loop, whose boxes meet at the vertex between them. Lines, circles and their pairs have closed
-/// forms; any other pair goes the general way over the spans of each curve that come within the tolerance of the
-/// other. A set of the pairs of edges asked.
+/// Per pair of different edges ([`crosses`]) at least the pairs of lanes that follow each other in a loop, whose boxes
+/// meet at the vertex between them: two cones of the tangents the curves store where the pair shares a vertex, and
+/// where they do not decide, an intersection of two curves. Lines, circles and their pairs have closed forms; any
+/// other pair goes the general way over the spans of each curve that come within the tolerance of the other. A set of
+/// the pairs of edges asked.
 fn crossing_lanes(face: FaceId, pairs: &[[SweptLane<'_>; 2]]) -> Option<DeepCheckError> {
     let mut asked: BTreeSet<[EdgeId; 2]> = BTreeSet::new();
     for [a, b] in pairs {
@@ -482,13 +483,21 @@ fn crossing_lanes(face: FaceId, pairs: &[[SweptLane<'_>; 2]]) -> Option<DeepChec
 /// nor is a meeting at a vertex, which is where the loops follow each other or meet, nor a point of space where the
 /// face lies twice, at two places of its surface. Curves that lie on each other along a stretch have no point there.
 ///
+/// Two edges that leave the one vertex they share with cones of their tangents that keep every crossing in its zone
+/// ([`FaceAlgorithmsEdgeRef::crosses_only_at_shared_vertex`]) do not cross, as the intersection would find: their
+/// curves are not intersected.
+///
 /// # Errors
 /// What the intersection of the curves fails with.
 ///
 /// # Cost
-/// An intersection of the two curves over their ranges, which leaves the meetings at the vertices unclassified, and per
-/// crossing an evaluation of the surface ([`at_one_place`]).
+/// Two cones of the tangents the curves store and their points at the vertex, for a pair that shares one; where these
+/// do not decide, an intersection of the two curves over their ranges, which leaves the meetings at the vertices
+/// unclassified, and per crossing an evaluation of the surface ([`at_one_place`]).
 fn crosses(a: EdgeRef<'_>, b: EdgeRef<'_>, face: FaceId) -> Result<bool, IntersectionError> {
+    if a.crosses_only_at_shared_vertex(b) {
+        return Ok(false);
+    }
     let tol = a.tolerance() + b.tolerance();
     Ok(a.intersect_edge(b)?.points.iter().any(|p| match p.contact {
         Contact::Tangential => false,

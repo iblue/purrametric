@@ -23,13 +23,15 @@ import {
   straightPiece,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
-import type { PickCamera } from './picking';
+import type { NearOnScreen, PickCamera } from './picking';
 import {
   EDGE_PICK_RADIUS,
   faceAt,
   nearestMeshHit,
   nearestPlacedHit,
+  nearestPlacedOnScreen,
   nearestPlaneHit,
+  nearestPolyline,
   occluded,
   occlusionTolerance,
   pick,
@@ -72,7 +74,7 @@ function picked(hit: PickHit | null): string {
     return `debug ${hit.value}.${hit.shape}${object}`;
   }
   if (hit.kind === 'placement') {
-    return `placement ${hit.placement} face ${hit.face}`;
+    return `placement ${hit.placement} ${hit.object} ${hit.name}`;
   }
   return `${hit.kind} ${hit.name}`;
 }
@@ -501,6 +503,49 @@ describe('picking placements', () => {
     expect(picked(pick(geometry, [], null, new Set(['face']), camera(TOP), pointer, true, null, above))).toBe(
       'face 11',
     );
+  });
+
+  it('takes a vertex and an edge of a placement near the pointer before its face, where they are pickable', () => {
+    const units = placed([movedTo([0, 0, 0]), turnedAt([30, 0, 0])]);
+    const objects: ReadonlySet<PickKind> = new Set(['placement', 'placementEdge', 'placementVertex']);
+    // The edge 26 along y = 10 of the top face lies at x = 20 in the world after the quarter turn; 3 pixels from it.
+    const nearEdge = screen(TOP, [20 + 0.3, 0, 20]);
+    const edge = pick(null, [], null, objects, camera(TOP), nearEdge, true, null, units);
+    expect(picked(edge)).toBe('placement 1 edge 26');
+    expect(edge?.point).toEqual(near([20, 0, 20]));
+    expect(edge?.kind === 'placement' ? edge.local : null).toEqual(near([0, 10, 20]));
+    expect(picked(pick(null, [], null, PLACEMENT, camera(TOP), nearEdge, true, null, units))).toBe(
+      'placement 1 face 11',
+    );
+    // The corner 47 at (10, 10, 20) of the definition lies at (20, 10, 20); a vertex comes before its edges.
+    const nearVertex = screen(TOP, [20 + 0.5, 10 - 0.3, 20]);
+    const vertex = pick(null, [], null, objects, camera(TOP), nearVertex, true, null, units);
+    expect(picked(vertex)).toBe('placement 1 vertex 47');
+    expect(vertex?.point).toEqual(near([20, 10, 20]));
+  });
+
+  it('takes no edge of a placement that a face of another placement hides, unless faces hide nothing', () => {
+    // The upper cube covers the edge 26 of the lower one at (0, 10, 20), and none of its own edges is near.
+    const units = placed([movedTo([0, 0, 0]), movedTo([0, 5, 30])]);
+    const objects: ReadonlySet<PickKind> = new Set(['placement', 'placementEdge', 'placementVertex']);
+    const pointer = screen(TOP, [0, 10 - 0.3, 50]);
+    expect(picked(pick(null, [], null, objects, camera(TOP), pointer, true, null, units))).toBe('placement 1 face 11');
+    // Without faces the edges of the top and the bottom of the lower cube lie under the pointer alike.
+    expect(picked(pick(null, [], null, objects, camera(TOP), pointer, false, null, units))).toMatch(
+      /^placement 0 edge (21|26)$/,
+    );
+  });
+
+  it('finds the object nearest the pointer on screen over every instance, in its definition', () => {
+    const units = placed([movedTo([0, 0, 0]), movedTo([25, 0, 0])]);
+    const at = screen(TOP, [15 + 0.2, 0, 20]);
+    const edges: NearOnScreen = (unit, local, accept) =>
+      nearestPolyline(local, at, unit.edges, EDGE_PICK_RADIUS, accept);
+    const hit = nearestPlacedOnScreen(camera(TOP), units, edges, () => true);
+    expect(hit?.placement).toBe(1);
+    expect(hit?.distance).toBeCloseTo(2, 6);
+    expect(hit?.local[0]).toBeCloseTo(-10, 6);
+    expect(nearestPlacedOnScreen(camera(TOP), units, edges, () => false)).toBeNull();
   });
 
   it('finds the nearest hit along a ray over every instance, its parameter that along the ray', () => {

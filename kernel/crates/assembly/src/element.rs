@@ -3,15 +3,16 @@
 //!
 //! An element carries a frame: its point (`origin`), its direction (`axis`: the normal of a plane, the direction of a
 //! line, the axis of a circle or a surface of revolution) and two unit directions across it, fixed in the element,
-//! that a mate measures offsets and turns across the axis with. A free surface or curve is given in the frame's
-//! coordinates.
+//! that a mate measures offsets and turns across the axis with. A free surface or curve and the chain of a path are
+//! given in the frame's coordinates.
 
 use pm_analysis::prelude::*;
 use pm_analysis::{Element, Shape};
 use pm_features::{FeatureError, Located, State};
-use pm_geometry::{Curve, CurveEval, Surface};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec3};
+use pm_geometry::{Curve, CurveChain, CurveEval, Surface, SurfaceEval};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
+use pm_topology::FaceId;
 use pm_topology::Facing;
 
 use crate::mate::BaseGeometry;
@@ -40,6 +41,8 @@ pub enum ElementKind {
     Surface,
     /// Any other edge or curve.
     Curve,
+    /// A chain of edges or curves: the path of a path mate.
+    Path,
     /// An occurrence as a whole.
     Occurrence,
     /// An object that gives no element: a body, a sketch, a region.
@@ -97,6 +100,11 @@ pub enum ElementForm {
         curve: Curve,
         /// Its range.
         range: (f64, f64),
+    },
+    /// A chain of edges or curves, the path of a path mate, given in the frame's coordinates.
+    Path {
+        /// The chain, in the direction of travel from its start.
+        chain: CurveChain,
     },
     /// An occurrence as a whole: the frame of its definition.
     Occurrence,
@@ -316,6 +324,7 @@ impl MateElement {
             ElementForm::Torus { .. } => ElementKind::Torus,
             ElementForm::Surface { .. } => ElementKind::Surface,
             ElementForm::Curve { .. } => ElementKind::Curve,
+            ElementForm::Path { .. } => ElementKind::Path,
             ElementForm::Occurrence => ElementKind::Occurrence,
         }
     }
@@ -337,6 +346,91 @@ impl MateElement {
             across: self.across.map(|d| motion.apply_direction(d)),
             tolerance: self.tolerance,
         }
+    }
+
+    /// The mirror image of the element in the reflection `reflection`: its point and its directions reflected, the two
+    /// directions across swapped so that they stay right-handed about the reflected axis (a reflection turns the hand
+    /// of a frame, and any two perpendicular directions across serve the measures of a mate).
+    ///
+    /// # Preconditions
+    /// `reflection` is a mirror; the element has no shape given in its frame's coordinates (a free surface or curve, a
+    /// path), which a frame of the other hand would not carry.
+    pub fn mirrored(&self, reflection: &Transform) -> MateElement {
+        assert!(reflection.is_mirror(), "a mirror image is taken in a reflection");
+        assert!(
+            !matches!(
+                self.form,
+                ElementForm::Surface { .. } | ElementForm::Curve { .. } | ElementForm::Path { .. }
+            ),
+            "only an element of an analytic form is mirrored, got {:?}",
+            self.kind()
+        );
+        MateElement {
+            form: self.form.clone(),
+            origin: reflection.apply_point(self.origin),
+            axis: reflection.apply_direction(self.axis),
+            across: [
+                reflection.apply_direction(self.across[1]),
+                reflection.apply_direction(self.across[0]),
+            ],
+            tolerance: self.tolerance,
+        }
+    }
+
+    /// The curve of a piece of a path over its range: of an edge its curve, of an entity or a piece of a sketch or a
+    /// construction curve its curve; none for an object without one or a curve of several pieces.
+    ///
+    /// # Errors
+    /// Those of [`State::curve_of`] for an object of a sketch whose image fails.
+    ///
+    /// # Cost
+    /// O(1) for an edge; a sketch object its image.
+    pub fn piece_of(state: &State, located: Located) -> Result<Option<(Curve, f64, f64)>, FeatureError> {
+        Ok(match located {
+            Located::Edge(e) => {
+                let edge = state.world().edge(e);
+                Some((edge.curve().clone(), edge.t0(), edge.t1()))
+            }
+            Located::SketchEntity(..) | Located::SketchPiece(..) | Located::EdgePiece(..) | Located::Curve(_) => {
+                state.curve_of(located)?
+            }
+            Located::Face(_)
+            | Located::Vertex(_)
+            | Located::SketchPoint(..)
+            | Located::Point(_)
+            | Located::CurvePoint(..)
+            | Located::Plane(_)
+            | Located::Body(_)
+            | Located::Sketch(_)
+            | Located::Region(..) => None,
+        })
+    }
+
+    /// The centre of the profile of the planar face `face` of `state`: the area centroid of the region its outer loop
+    /// bounds, in the coordinates of its definition; none for a face without an outer loop.
+    ///
+    /// # Preconditions
+    /// The face lies on a plane.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the area of the loop does not converge.
+    ///
+    /// # Cost
+    /// An adaptive quadrature over the lanes of the outer loop.
+    pub fn profile_centre(state: &State, face: FaceId) -> Result<Option<Vec3>, SolveError> {
+        let face = state.world().face(face);
+        let Some(outer) = face.outer_loop() else {
+            return Ok(None);
+        };
+        // The centroid within a hundredth of the linear resolution: its moment over the area, which is of the order of
+        // the square of the size, needs the integrals to that accuracy times the size.
+        let size = face.space_box().diagonal();
+        let (_, uv) = face
+            .loops()
+            .nth(outer)
+            .expect("the outer loop is one of the loops of the face")
+            .uv_area_centroid(LINEAR_RESOLUTION * size / TARGET_DIVISOR)?;
+        Ok(Some(face.surface().eval(uv.x, uv.y)))
     }
 
     /// The point of the frame coordinates `local` in the coordinates the element lies in.

@@ -156,6 +156,34 @@ export function sendsMeshOf(change: Revived<ModelView>, name: NameId): boolean {
   );
 }
 
+/** The kind of an object a view draws meshes of: a face, an edge on a face's boundary or a vertex at its corner. */
+export type MeshObjectKind = 'face' | 'edge' | 'vertex';
+
+/**
+ * The kind of the object `name` of a composed view: a face it has the mesh of, an edge on the boundary or a vertex at a
+ * corner of one of its meshes; none for a name the view draws no mesh of.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(1) for a face, else O(edges and corners of the meshes).
+ */
+export function meshObjectKind(view: ComposedView, name: NameId): MeshObjectKind | null {
+  if (view.faces.has(name)) {
+    return 'face';
+  }
+  for (const mesh of view.faces.values()) {
+    if (mesh.edges.some((edge) => edge.edge === name)) {
+      return 'edge';
+    }
+    if (mesh.vertices.some((vertex) => vertex.vertex === name)) {
+      return 'vertex';
+    }
+  }
+  return null;
+}
+
 /** A face mesh whose arrays are copies, so that it holds nothing of the envelope it came in. */
 function copiedMesh(mesh: Revived<FaceMesh>): Revived<FaceMesh> {
   return {

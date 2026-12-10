@@ -562,11 +562,12 @@ pub(crate) fn check_curve_derivatives(c: &impl CurveEval, t: f64) {
 }
 
 /// Every sampled point lies in the box and in the extent along each of [`EXTENT_DIRECTIONS`], which is no wider than
-/// that of the box, and every sampled tangent in the tangent cone.
+/// that of the box, and every sampled tangent in the tangent cone and in the hull tangent cone.
 #[cfg(test)]
 pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
     let b = c.bounding_box(t0, t1).expanded(SLACK);
     let cone = c.tangent_cone(t0, t1);
+    let hull = c.hull_tangent_cone(t0, t1);
     let extents = EXTENT_DIRECTIONS.map(|d| {
         let d = d.normalized().expect("not zero");
         let (lo, hi) = c.extent_along(t0, t1, d);
@@ -589,6 +590,7 @@ pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
         }
         let tangent = c.derivative(t).normalized().expect("regular");
         check_in_cone(&cone, tangent);
+        check_in_cone(&hull, tangent);
     }
 }
 

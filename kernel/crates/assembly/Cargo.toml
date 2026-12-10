@@ -15,12 +15,12 @@ pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }
 pm-oriented-geometry = { path = "../oriented-geometry" }
+pm-sketch = { path = "../sketch" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 
 [dev-dependencies]
 pm-errors = { path = "../errors" }
-pm-sketch = { path = "../sketch" }
 
 [lints]
 workspace = true
