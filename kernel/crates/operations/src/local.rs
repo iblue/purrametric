@@ -43,7 +43,7 @@
 //! | a blend of T stands on another blend of T | taken out before it, built again after it |
 //! | blends of T that stand on each other in a ring | [`RebuildError::InTheWay`] |
 //! | a blend of T that this stage cannot take out | [`RebuildError::InTheWay`] |
-//! | a blend no support of which is chosen, the solid with it takes its image | stays a face, grown or cut by the skin |
+//! | a blend no support of which is chosen, the solid with it has an image | stays a face, grown or cut by its skin |
 //! | such blends, the solid with them has no image | those at chosen faces taken out, then all, and built again |
 //! | the supports of a band share no edge in the result | the blend is gone |
 //! | a band of all its supports share, its edge opened, closed, split or in two solids | built on every edge of them |
