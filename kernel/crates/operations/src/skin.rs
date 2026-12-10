@@ -2622,8 +2622,10 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         let mut edge_ids: Vec<EdgeId> = Vec::new();
         let mut vertex_ids: Vec<VertexId> = Vec::new();
         for &face in faces {
+            let mut bounded = false;
             let mut kept = false;
             for lane in world.face(face).lanes() {
+                bounded = true;
                 if gaps.holds_edge(lane.edge().id()) {
                     continue;
                 }
@@ -2652,8 +2654,9 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     }
                 }
             }
-            // A face that loses every edge to the gaps beside it without vanishing itself: the gap is no disk.
-            if !kept {
+            // A face that loses every edge to the gaps beside it without vanishing itself: the gap is no disk. A face
+            // without loops (a whole sphere) has no edge to lose: its image is the whole of its image surface.
+            if bounded && !kept {
                 return Err(Stop::Fails(gaps.first_cause().unwrap_or(SkinError::LoopsPass(face))));
             }
         }

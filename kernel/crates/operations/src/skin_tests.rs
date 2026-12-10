@@ -1020,6 +1020,38 @@ fn a_band_between_parallel_faces_that_pass_each_other_closes_no_gap() {
 }
 
 #[test]
+fn a_face_without_loops_is_its_image_on_the_whole_of_its_surface() {
+    // The ball of radius 10, one face on a whole sphere without loops: it has no edge and no vertex to plan, and its
+    // image is the whole sphere of radius 10 + d. Against the closed form (4/3)π(10 + d)³, outwards and inwards.
+    for d in [5.0, -4.0] {
+        let mut world = World::new();
+        let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let moved = solid_offset(&mut world, body, |_| d);
+        let r: f64 = 10.0 + d;
+        let expected = 4.0 / 3.0 * PI * r * r * r;
+        let measured = world
+            .body(moved)
+            .mass_properties(1e-9 * expected)
+            .expect("converges")
+            .volume;
+        assert!(
+            (measured - expected).abs() < 1e-6 * expected,
+            "{measured} for {expected}"
+        );
+        assert_eq!(counts(&world, moved), (1, 0, 0), "one face, no edge, no vertex");
+    }
+    // Moved inwards beyond its centre the sphere is turned inside out everywhere, and no face is beside it to close
+    // the gap: the failure of a face that keeps no region.
+    let mut world = World::new();
+    let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+    name_all(&mut world);
+    let before = sizes(&world);
+    let failed = raw_skin(&mut world, body, -12.0);
+    assert!(matches!(failed, Err(SkinError::SurfaceEnds(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
 fn the_image_of_a_closed_edge_closes_with_the_period_of_the_edge() {
     // A ball of radius 10 with a hole of radius 3 bored through it 1 beside its axis: a rim of the hole on the ball is
     // no circle, and its curve on the sphere is a fitted one that winds once around. Moved outwards by 2, the image of
