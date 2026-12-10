@@ -174,6 +174,27 @@ describe('the codes of a draft', () => {
   });
 });
 
+describe('the codes of an extrusion of curves in space', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.ProfileOfSketchAndEdges',
+      'Parameter.ProfileBranches',
+      'Parameter.ProfileAlongPath',
+      'Parameter.ProfileInNoPlane',
+      'Parameter.ProfileWithoutSide',
+      'Parameter.EndTrimsSurface',
+      'Operation.Sweep.CrossesItself',
+      'Operation.Sweep.TooShort',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      expect([locale, Object.hasOwn(DICTIONARIES[locale], 'extrude.contoursHint')]).toEqual([locale, true]);
+    }
+  });
+});
+
 describe('the codes of a loft', () => {
   it('have a text in both languages', () => {
     const codes = [

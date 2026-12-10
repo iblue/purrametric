@@ -12,12 +12,12 @@
       "edges": 72,
       "vertices": 36,
       "genus": 1,
-      "volume": 2785.4560000257466,
-      "area": 5636.085953631641,
+      "volume": 2785.45600002575,
+      "area": 5636.0859536316375,
       "centroid": [
-        0.10164453814651461,
-        16.872364792872794,
-        -0.34929044386018526
+        0.10164453814653296,
+        16.872364792872872,
+        -0.34929044386020247
       ],
       "min": [
         -38.18891297115558,
@@ -73,10 +73,10 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 441,
-        "NewtonSolves": 76,
-        "NewtonSteps": 10,
-        "Projections": 98
+        "CurveEvaluations": 72,
+        "NewtonSolves": 2,
+        "NewtonSteps": 6,
+        "Projections": 8
       }
     },
     {
@@ -97,11 +97,11 @@
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 6963,
+        "CurveEvaluations": 6955,
         "CurveSurfaceIntersections": 1,
         "NewtonSolves": 122,
         "NewtonSteps": 174,
-        "Projections": 327,
+        "Projections": 307,
         "QuadratureIntervals": 40,
         "RootSteps": 2,
         "SurfaceEvaluations": 1922
@@ -110,7 +110,7 @@
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 4026,
+        "CurveEvaluations": 4050,
         "LeafCopies": 12,
         "NewtonSolves": 122,
         "NewtonSteps": 174,
@@ -121,15 +121,15 @@
     {
       "feature": "Thicken 2",
       "counters": {
-        "CurveEvaluations": 73662,
+        "CurveEvaluations": 71533,
         "IsolationParts": 1612,
         "LeafCopies": 16,
         "MarchingSteps": 304,
-        "NewtonSolves": 2112,
-        "NewtonSteps": 2392,
-        "Projections": 1585,
+        "NewtonSolves": 1985,
+        "NewtonSteps": 2315,
+        "Projections": 1135,
         "QuadratureIntervals": 2240,
-        "RootSteps": 268,
+        "RootSteps": 232,
         "SurfaceEvaluations": 50133,
         "SurfaceIntersections": 6
       }

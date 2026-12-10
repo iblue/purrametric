@@ -20,7 +20,7 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, SideFaces, ToolMotion, profile_center, resolve_profile, swept_sheets,
+    CurveSource, OnFaces, ProfileNames, ProfileResult, SideFaces, ToolMotion, profile_center, resolve_profile,
     swept_tool,
 };
 
@@ -191,7 +191,7 @@ impl RevolveFeature {
     /// 6. **Tools** of a solid, per profile: the loops carried from the sketch into space and turned by a about the
     ///    axis, a planar sheet from them, the sheet revolved by w ([`swept_tool`]). The faces are named `Side(entity)`,
     ///    `Start(regions)` and `End(regions)`; an entity on the axis gives no face. **Sheets** of a surface: the
-    ///    contours carried and turned the same way, their curves revolved by w ([`swept_sheets`]), a sheet per
+    ///    contours carried and turned the same way, their curves revolved by w ([`CurveSource::sheets`]), a sheet per
     ///    connected piece, each a new body: an entity on the axis gives nothing, and a contour falls into the pieces
     ///    beside it, e.g. a half circle closed by a line on the axis gives the sphere alone. The faces are named
     ///    `Side(entity)`, the edges at the start and the end of a turn that is not full `StartEdge(entity)` and
@@ -237,7 +237,11 @@ impl RevolveFeature {
                     .sketch
                     .contours(&profile.regions, &profile.entities)
                     .map_err(FeatureError::Sketch)?;
-                swept_sheets(ctx, &contours, &place, plane, motion)?;
+                let source = CurveSource::Sketch {
+                    contours,
+                    to_world: place,
+                };
+                source.sheets(ctx, &Transform::IDENTITY, plane, false, motion)?;
                 Ok(())
             }
         }

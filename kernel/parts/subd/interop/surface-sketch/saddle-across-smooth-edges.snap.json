@@ -13,7 +13,7 @@
       "vertices": 63,
       "genus": 0,
       "volume": 0.0,
-      "area": 150.31542072136693,
+      "area": 150.31542072136696,
       "centroid": [
         0.0,
         0.0,
@@ -93,12 +93,12 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 26444,
+        "CurveEvaluations": 4823,
         "Fits": 25,
         "LeafCopies": 9,
-        "NewtonSolves": 4904,
-        "NewtonSteps": 720,
-        "Projections": 6136,
+        "NewtonSolves": 670,
+        "NewtonSteps": 487,
+        "Projections": 974,
         "RootSteps": 130,
         "SurfaceEvaluations": 23324
       }

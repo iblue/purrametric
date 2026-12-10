@@ -7,7 +7,7 @@
 //!
 //! | Step | What |
 //! |---|---|
-//! | 1 The plane | the first known plane that holds every curve, or the plane through the curves ([`plane_of`]) |
+//! | 1 The plane | the first known plane that holds every curve, or the plane through the curves ([`Plane::of_curves`]) |
 //! | 2 Chains | the curves joined at their ends, each end with exactly one other ([`chained`]) |
 //! | 3 Crossings | no two pieces meet except where they follow each other in a loop ([`crossing`]) |
 //! | 4 Direction | every loop turned counterclockwise about the normal, by the sign of its area |
@@ -24,12 +24,12 @@
 use std::cmp::Ordering;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
-use pm_geometry::{Curve, CurveEval, Frame, PCurve, Plane, Surface};
+use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, CurvePoint, PlanarLoop, PlanarPiece};
+use pm_geometry::{Curve, CurveEval, CurvePart, CurvesPlane, Frame, PCurve, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
-    largest_tolerance, part_bounds, same_parameter,
+    same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
 
@@ -57,19 +57,20 @@ pub struct BoundaryCurve {
 }
 
 impl BoundaryCurve {
-    /// The plane the curves lie in, by the rule of planar faces: the first of `planes` that holds every curve at its
-    /// samples within its tolerance, which keeps the normal it has, else the plane through the curves (e.g. the plane
-    /// of a curve in space the projection of a curve takes as the plane of its source).
+    /// The plane the curves lie in, by the rule of planar faces ([`Plane::of_curves`]): the first of `planes` that holds
+    /// every curve within its tolerance, which keeps the normal it has, else the plane through the curves (e.g. the
+    /// plane of a curve in space the projection of a curve takes as the plane of its source).
     ///
     /// # Errors
     /// [`PlanarError::NotPlanar`]: without a source where no plane of `planes` holds the curves and they span none
-    /// (straight pieces on one line); with the source of the first curve that does not lie in the plane through them.
+    /// (straight pieces on one line); with the source of the first curve that does not lie in the plane through them,
+    /// or that lies at its tolerance from it.
     ///
     /// # Preconditions
     /// At least one curve.
     ///
     /// # Cost
-    /// The samples of every curve per plane of `planes`, and once more for the plane through them.
+    /// That of [`Plane::of_curves`].
     ///
     /// # Examples
     /// ```
@@ -168,11 +169,6 @@ pub enum PlanarCell<'a> {
     Edge(&'a Name),
 }
 
-/// How many points of each curve the plane through the curves is laid through ([`plane_through`]) and each curve is
-/// checked against a plane at ([`Piece::lies_in`]): its ends and two points between, which tell a circle, of which a
-/// third of a turn lies between two of them, from a line.
-const PLANE_SAMPLES: usize = 3;
-
 /// A piece of the boundary: a range of a curve with its tolerance and source.
 struct Piece {
     curve: Curve,
@@ -180,18 +176,6 @@ struct Piece {
     t1: f64,
     tol: f64,
     source: Name,
-}
-
-impl Piece {
-    /// The points of the piece the plane is laid through and checked at ([`PLANE_SAMPLES`]).
-    fn samples(&self) -> impl Iterator<Item = Vec3> + '_ {
-        part_bounds(self.t0, self.t1, PLANE_SAMPLES).map(|t| self.curve.eval(t))
-    }
-
-    /// Whether the piece lies in `plane` at its samples, each within the tolerance of the piece.
-    fn lies_in(&self, plane: &Plane) -> bool {
-        self.samples().all(|p| plane.holds(p, self.tol))
-    }
 }
 
 /// A closed loop of pieces.
@@ -237,36 +221,33 @@ fn asked<R>(ring: &Ring, pieces: &[Piece], ask: impl FnOnce(PlanarLoop<'_>) -> R
     })
 }
 
-/// The plane through the pieces ([`Plane::through_points`]), laid through the points of [`Piece::samples`] with the
-/// largest tolerance of the pieces.
-///
-/// # Errors
-/// [`PlanarError::NotPlanar`] without a source where the samples span no plane.
-fn plane_through(pieces: &[Piece]) -> Result<Plane, PlanarError> {
-    let tol = largest_tolerance(pieces.iter().map(|piece| piece.tol));
-    let points: Vec<Vec3> = pieces.iter().flat_map(Piece::samples).collect();
-    Plane::through_points(&points, tol).ok_or(PlanarError::NotPlanar(None))
-}
-
-/// The plane of the pieces, and the curve a loop has to run against to tell the side the faces face there: the first
-/// plane of `side` every piece lies in ([`Piece::lies_in`]), which tells the side by its normal; otherwise the plane
-/// through the pieces ([`plane_through`]) with the curve of `side`, without one facing as that plane does.
+/// The plane of the pieces, and the curve a loop has to run against to tell the side the faces face there
+/// ([`Plane::of_curves`]): the first plane of `side` every piece lies in, which tells the side by its normal; otherwise
+/// the plane through the pieces with the curve of `side`, without one facing as that plane does.
 ///
 /// # Errors
 /// [`PlanarError::NotPlanar`]: without a source where no known plane holds the pieces and they span none; with the
-/// source of the first piece that does not lie in the plane through the pieces.
+/// source of the first piece that does not lie in the plane through the pieces, or of the first that lies at its
+/// tolerance from it, whose lying in it is not decided.
 ///
 /// # Cost
-/// The samples of every piece per known plane, and once more for the plane through them.
+/// That of [`Plane::of_curves`].
 fn plane_of(pieces: &[Piece], side: &PlanarSide) -> Result<(Plane, Option<AgainstCurve>), PlanarError> {
-    let holds = |plane: &Plane| pieces.iter().all(|piece| piece.lies_in(plane));
-    if let Some(known) = side.planes.iter().find(|plane| holds(plane)) {
-        return Ok((*known, None));
-    }
-    let plane = plane_through(pieces)?;
-    match pieces.iter().find(|piece| !piece.lies_in(&plane)) {
-        Some(off) => Err(PlanarError::NotPlanar(Some(off.source.clone()))),
-        None => Ok((plane, side.against)),
+    let parts: Vec<CurvePart<'_>> = pieces
+        .iter()
+        .map(|piece| CurvePart {
+            curve: &piece.curve,
+            t0: piece.t0,
+            t1: piece.t1,
+            tol: piece.tol,
+        })
+        .collect();
+    let off = |index: usize| PlanarError::NotPlanar(Some(pieces[index].source.clone()));
+    match Plane::of_curves(&parts, &side.planes) {
+        CurvesPlane::Known(index) => Ok((side.planes[index], None)),
+        CurvesPlane::In(plane) => Ok((plane, side.against)),
+        CurvesPlane::Straight { .. } => Err(PlanarError::NotPlanar(None)),
+        CurvesPlane::Off(index) | CurvesPlane::AtTolerance(index) => Err(off(index)),
     }
 }
 
@@ -328,16 +309,27 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
         .collect())
 }
 
-/// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop
-/// ([`first_meeting`]).
+/// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop, or the first that
+/// meets itself ([`first_meeting`]).
 ///
 /// # Cost
 /// As [`first_meeting`] for the pieces.
 fn crossing(pieces: &[Piece], rings: &[Ring]) -> Option<(usize, usize)> {
-    // Where two pieces follow each other: the corner between them.
+    // Where two pieces follow each other: the corner between them; a ring of one piece over a whole period follows
+    // itself at its start.
     let mut joints: Vec<SpanJoint> = Vec::new();
     for ring in rings {
         let n = ring.steps.len();
+        if ring.corners.is_empty() {
+            let (index, _) = ring.steps[0];
+            let piece = &pieces[index];
+            joints.push(SpanJoint {
+                first: index,
+                second: index,
+                point: piece.curve.eval(piece.t0),
+                tol: piece.tol,
+            });
+        }
         for (k, corner) in ring.corners.iter().enumerate() {
             joints.push(SpanJoint {
                 first: ring.steps[(k + n - 1) % n].0,
@@ -356,7 +348,7 @@ fn crossing(pieces: &[Piece], rings: &[Ring]) -> Option<(usize, usize)> {
             tol: p.tol,
         })
         .collect();
-    first_meeting(&spans, &joints)
+    first_meeting(&spans, &joints, &|_, _, _| true)
 }
 
 /// A range [t0, t1] of a curve with its tolerance: what [`first_meeting`] intersects.
@@ -374,7 +366,8 @@ pub(crate) struct CurveSpan<'a> {
 }
 
 /// Where two spans follow each other in a loop: their indices, the corner between them and how far their ends lie
-/// from it.
+/// from it. A span that follows itself (both indices the same) is closed over its range: its end is the joint with its
+/// start.
 ///
 /// Invariant: both indices are those of spans. Established by the caller.
 pub(crate) struct SpanJoint {
@@ -388,36 +381,68 @@ pub(crate) struct SpanJoint {
     pub(crate) tol: f64,
 }
 
-/// The first two spans that meet elsewhere than where they follow each other in a loop (`joints`): they cross, touch
-/// or lie on each other, or their intersection cannot be decided. Each pair of spans whose boxes meet is intersected
-/// once, within the sum of the tolerances of the two, at least the linear resolution. A single span that crosses
-/// itself is not found.
+/// How two spans meet ([`first_meeting`]), for the caller to tell whether the meeting counts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Meeting<'a> {
+    /// They cross or touch at this point, t on the first span and s on the second.
+    Point(&'a CurvePoint),
+    /// They lie on each other over this section.
+    Overlap(&'a CurveOverlap),
+}
+
+/// The first two spans that meet elsewhere than where they follow each other in a loop (`joints`), or the first span
+/// that meets itself: they cross, touch or lie on each other where `counts` says that the meeting counts, or their
+/// intersection cannot be decided. `counts` is asked with the indices of the two spans (the same twice for a span
+/// that meets itself) and the meeting; a caller to whom every meeting counts answers true. Each pair of spans whose
+/// boxes meet is intersected once, and every span with itself ([`GeometricAlgorithmsCurve::self_crossings`]), closed
+/// where a joint has it follow itself, within the sum of the tolerances of the two, at least the linear resolution.
 ///
 /// # Returns
-/// The indices of the two spans, the smaller first; none if no two meet.
+/// The indices of the two spans, the smaller first, the same twice for a span that meets itself; none if no two meet
+/// and none meets itself.
 ///
 /// # Cost
-/// O(n²) boxes for n spans, and an intersection of two curves per pair whose boxes meet.
-pub(crate) fn first_meeting(spans: &[CurveSpan<'_>], joints: &[SpanJoint]) -> Option<(usize, usize)> {
+/// O(n²) boxes for n spans, an intersection of two curves per pair whose boxes meet, and the self-crossings of every
+/// span: none for a line, a circle or an ellipse.
+pub(crate) fn first_meeting(
+    spans: &[CurveSpan<'_>],
+    joints: &[SpanJoint],
+    counts: &dyn Fn(usize, usize, Meeting<'_>) -> bool,
+) -> Option<(usize, usize)> {
     let boxes: Vec<Box3> = spans.iter().map(|s| s.curve.bounding_box(s.t0, s.t1)).collect();
+    let met = |i: usize, j: usize, found: &CurveIntersection, tol: f64| {
+        let at_joint = |point: Vec3| {
+            joints.iter().any(|joint| {
+                ((joint.first, joint.second) == (i, j) || (joint.first, joint.second) == (j, i))
+                    && joint.point.coincides(point, tol + joint.tol)
+            })
+        };
+        found
+            .overlaps
+            .iter()
+            .any(|overlap| counts(i, j, Meeting::Overlap(overlap)))
+            || found
+                .points
+                .iter()
+                .any(|hit| !at_joint(hit.position) && counts(i, j, Meeting::Point(hit)))
+    };
     for i in 0..spans.len() {
+        let a = &spans[i];
+        let tol = larger_tolerance(a.tol + a.tol, LINEAR_RESOLUTION);
+        let closed = joints.iter().any(|joint| (joint.first, joint.second) == (i, i));
+        match a.curve.self_crossings((a.t0, a.t1), closed, tol, None) {
+            Ok(found) if !met(i, i, &found, tol) => {}
+            Ok(_) | Err(_) => return Some((i, i)),
+        }
         for j in i + 1..spans.len() {
-            let (a, b) = (&spans[i], &spans[j]);
+            let b = &spans[j];
             let tol = larger_tolerance(a.tol + b.tol, LINEAR_RESOLUTION);
             if !boxes[i].expanded(tol).intersects(&boxes[j]) {
                 continue;
             }
-            let Ok(found) = a.curve.intersect_curve(b.curve, a.t0, a.t1, b.t0, b.t1, tol) else {
-                return Some((i, j));
-            };
-            let at_joint = |point: Vec3| {
-                joints.iter().any(|joint| {
-                    ((joint.first, joint.second) == (i, j) || (joint.first, joint.second) == (j, i))
-                        && joint.point.coincides(point, tol + joint.tol)
-                })
-            };
-            if !found.overlaps.is_empty() || found.points.iter().any(|hit| !at_joint(hit.position)) {
-                return Some((i, j));
+            match a.curve.intersect_curve(b.curve, a.t0, a.t1, b.t0, b.t1, tol) {
+                Ok(found) if !met(i, j, &found, tol) => {}
+                Ok(_) | Err(_) => return Some((i, j)),
             }
         }
     }
@@ -482,7 +507,7 @@ fn contains(pieces: &[Piece], outer: &Ring, inner: &Ring, along: Vec3, normal: V
 /// ([`GeometricAlgorithmsCurve::pcurve_on`]).
 ///
 /// # Preconditions
-/// Every piece lies in `plane` at its samples ([`plane_of`]).
+/// Every piece lies in `plane` within its tolerance ([`plane_of`]).
 ///
 /// # Errors
 /// [`PlanarError::NotPlanar`] with the source of the first piece that leaves the plane by more than its tolerance

@@ -48,6 +48,8 @@ use pm_numerics::{
     compare_with_tolerance, larger_exact,
 };
 
+use pm_trace::{Counter, Trace};
+
 use crate::DistanceCheck;
 use crate::curve_distance::{PreparedChain, foot_near, max_distance_between_chains};
 
@@ -800,6 +802,7 @@ impl<'c> Rebuilding<'c> {
 
 /// [`crate::GeometricAlgorithmsChain::rebuilt`] of `chain`.
 pub(crate) fn rebuilt(chain: &CurveChain, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
+    Trace::count(Counter::Rebuilds, 1);
     let n = chain.pieces().len();
     let closed = chain.is_closed();
     let max_degree = u32::try_from(MAX_NURBS_DEGREE).expect("the highest degree fits 32 bits");

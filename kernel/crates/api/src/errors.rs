@@ -352,6 +352,9 @@ impl Coded for ParameterError {
             ParameterError::ProfileInNoPlane => {
                 data.segment("ProfileInNoPlane");
             }
+            ParameterError::ProfileWithoutSide => {
+                data.segment("ProfileWithoutSide");
+            }
             ParameterError::ProfileAlongPath => {
                 data.segment("ProfileAlongPath");
             }
@@ -880,8 +883,8 @@ impl Coded for ProfileError {
     }
 }
 
-/// The edge of `Unsupported` and `DraftCollapses` and the edges of `TouchesAxis` and `DraftCrosses` come as objects of
-/// the failure, which the feature translated into their names.
+/// The edge of `Unsupported` and `DraftCollapses` and the edges of `TouchesAxis`, `DraftCrosses` and `CrossesItself`
+/// come as objects of the failure, which the feature translated into their names.
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
@@ -923,6 +926,9 @@ impl Coded for SweepError {
             }
             SweepError::DraftCrosses(..) => {
                 data.segment("DraftCrosses");
+            }
+            SweepError::CrossesItself(..) => {
+                data.segment("CrossesItself");
             }
         }
     }

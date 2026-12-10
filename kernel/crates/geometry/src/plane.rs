@@ -15,7 +15,7 @@ use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
-use crate::line::Line;
+use crate::line::{Line, farthest};
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
@@ -92,37 +92,14 @@ impl Plane {
     /// assert!(Plane::through_points(&points[..2], 1e-6).is_none());
     /// ```
     pub fn through_points(points: &[Vec3], tol: f64) -> Option<Plane> {
-        let origin = points[0];
-        let farthest = |measure: &dyn Fn(Vec3) -> f64| {
-            points
-                .iter()
-                .map(|&p| (measure(p), p))
-                .fold((0.0, origin), |best, next| {
-                    // The first of equally far points stays: the choice does not depend on rounding beyond it.
-                    if compare_exact(next.0, best.0, "distances of points, the largest of which is taken")
-                        == Ordering::Greater
-                    {
-                        next
-                    } else {
-                        best
-                    }
-                })
-        };
-        let spans = |distance: f64| compare_with_tolerance(distance, 0.0, tol) == Comparison::Greater;
-        let (length, along) = farthest(&|p| p.dist(origin));
-        if !spans(length) {
-            return None;
+        let line = Line::through_points(points, tol)?;
+        let (origin, x) = (line.origin(), line.direction());
+        let off = |p: Vec3| (p - origin).perpendicular_to(x).length();
+        let (height, beside) = farthest(points, off);
+        match compare_with_tolerance(height, 0.0, tol) {
+            Comparison::Greater => Frame::new(origin, x.cross(beside - origin), x).map(Plane::new),
+            Comparison::Less | Comparison::Within => None,
         }
-        let x = (along - origin) * (1.0 / length);
-        let off = |p: Vec3| {
-            let d = p - origin;
-            (d - x * d.dot(x)).length()
-        };
-        let (height, beside) = farthest(&off);
-        if !spans(height) {
-            return None;
-        }
-        Frame::new(origin, x.cross(beside - origin), x).map(Plane::new)
     }
 
     /// Whether `point` lies on the plane within `tol`: its distance from it is at most `tol`.

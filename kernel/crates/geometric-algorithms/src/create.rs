@@ -1314,7 +1314,6 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
         Curve::Line(line) => extrude_line(line, vector, direction),
         Curve::Circle(circle) => {
             let frame = circle.frame();
-            assert_outside_plane(frame, vector);
             // The lateral offset of the top rim against the tolerance: within it the circle sweeps the cylinder.
             match classify(vector.cross(frame.z()).length(), tol) {
                 Comparison::Less | Comparison::Within => along_axis(frame, circle.radius(), vector, direction),
@@ -1323,7 +1322,6 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
         }
         Curve::Ellipse(ellipse) => {
             let frame = ellipse.frame();
-            assert_outside_plane(frame, vector);
             let lateral = vector.cross(frame.z()).length();
             let roundness = (ellipse.major() - ellipse.minor()) / 2.0;
             // The lateral offset and the deviation from the round circle together against the tolerance: within it
@@ -1338,9 +1336,15 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
         Curve::Nurbs(_) | Curve::Surface(_) => swept(curve, direction, height),
     };
     let (surface, start, end, side_direction) = extruded;
-    let uv = start.eval(0.0);
-    let swept_normal = curve.derivative(0.0).cross(vector);
-    let normal_reversed = is_reversed(surface.normal(uv.x, uv.y), swept_normal);
+    // The normal of an extrusion surface is curve′ × direction by its construction; that of a plane or a cylinder is
+    // read at the start of the curve, where it is regular.
+    let normal_reversed = match &surface {
+        Surface::Extrusion(_) => false,
+        _ => {
+            let uv = start.eval(0.0);
+            is_reversed(surface.normal(uv.x, uv.y), curve.derivative(0.0).cross(vector))
+        }
+    };
     Extruded {
         surface,
         start,
@@ -1360,19 +1364,6 @@ fn is_reversed(normal: Vec3, swept: Vec3) -> bool {
         0.0,
         "the normal of a swept surface against the normal of the sweep, parallel or opposite by construction",
     ) == Ordering::Less
-}
-
-/// Asserts that `vector` leaves the plane of a plane curve with the frame `frame`; otherwise the swept surface would
-/// be singular.
-fn assert_outside_plane(frame: &Frame, vector: Vec3) {
-    assert!(
-        compare_exact(
-            vector.dot(frame.z()),
-            0.0,
-            "the precondition that the vector leaves the plane, as given"
-        ) != Ordering::Equal,
-        "a plane curve is extruded along a vector outside its plane, got {vector:?}"
-    );
 }
 
 /// The parts of an [`Extruded`] before the orientation is read.

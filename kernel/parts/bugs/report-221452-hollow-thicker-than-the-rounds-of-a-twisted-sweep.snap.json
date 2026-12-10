@@ -58,10 +58,10 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 441,
-        "NewtonSolves": 76,
-        "NewtonSteps": 10,
-        "Projections": 98
+        "CurveEvaluations": 72,
+        "NewtonSolves": 2,
+        "NewtonSteps": 6,
+        "Projections": 8
       }
     },
     {

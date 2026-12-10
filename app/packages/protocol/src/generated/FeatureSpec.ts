@@ -68,7 +68,8 @@ faces: Array<NameId>,
  */
 origin: SurfaceOrigin, } | { "type": "extrude", 
 /**
- * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+ * The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
+ * instead edges of bodies and construction curves, not mixed with those of a sketch.
  */
 profile: Array<NameId>, 
 /**

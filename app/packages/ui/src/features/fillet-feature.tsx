@@ -392,15 +392,16 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
     parameter.type === 'curvatureShape'
       ? 'percent'
       : 'length',
+  // A control place at 0 lies inside a ring edge, at the start of its range; on an edge with a vertex the kernel
+  // refuses it, and the page shows that.
   range: (parameter) =>
     parameter.type === 'controlSize'
       ? 'nonNegative'
-      : parameter.type === 'controlRho' ||
-          parameter.type === 'controlFraction' ||
-          parameter.type === 'conicShape' ||
-          parameter.type === 'curvatureShape'
-        ? 'fraction'
-        : 'positive',
+      : parameter.type === 'controlFraction'
+        ? 'shareBelowWhole'
+        : parameter.type === 'controlRho' || parameter.type === 'conicShape' || parameter.type === 'curvatureShape'
+          ? 'fraction'
+          : 'positive',
   value(spec, parameter) {
     switch (parameter.type) {
       case 'size':
@@ -654,7 +655,7 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
               label="fillet.control.fraction"
               number={{ type: 'controlFraction', set: index, control: i }}
               unit="percent"
-              range="fraction"
+              range={FILLET_MEASURES.range({ type: 'controlFraction', set: index, control: i })}
               value={control.place.fraction}
               change={(fraction) => replace(i, withControlValue(control, 'controlFraction', fraction))}
             />

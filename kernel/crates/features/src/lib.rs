@@ -181,6 +181,8 @@ mod edge_piece_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
+mod extrude_curves_tests;
+#[cfg(test)]
 mod extrude_direction_tests;
 #[cfg(test)]
 mod extrude_draft_tests;

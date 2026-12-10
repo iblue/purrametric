@@ -1,10 +1,11 @@
 // Tests of the extrusion of the regions of a Surface Sketch: it goes along the normals of the Faces by a depth, so its
-// parameters hold nothing that needs the plane of a sketch, whether it starts on such regions or they are picked.
+// parameters hold nothing that needs the plane of a sketch, whether it starts on such regions or they are picked; and
+// of the profile of sheets, which takes curves of sketches, edges of bodies and construction curves.
 import { describe, expect, it } from 'vitest';
 
 import { newExtrude, onFaces, onSurfaceSketch } from './extrude-feature';
 import { FEATURES } from './registry';
-import { PLANAR_REGION, stateWithSketches, SURFACE_REGION } from './testing';
+import { PLANAR_CURVE, PLANAR_REGION, stateWithSketches, SURFACE_REGION } from './testing';
 
 describe('the extrusion of the regions of a Surface Sketch', () => {
   it('is one whose profile holds a region of a Surface Sketch', () => {
@@ -52,5 +53,22 @@ describe('the extrusion of the regions of a Surface Sketch', () => {
     // A region of a sketch in a plane keeps the options.
     const planar = profile?.pick(drafted, { kind: 'region', name: PLANAR_REGION }, state);
     expect(planar?.draft).toEqual({ angle: 0.1, outward: true });
+  });
+});
+
+describe('the profile of an extrusion into sheets', () => {
+  it('takes regions, curves of sketches, edges of bodies and construction curves; of solids only regions', () => {
+    const state = stateWithSketches([]);
+    const [sheets] = FEATURES.extrude.fields(newExtrude(state, 'surface'));
+    expect(sheets?.kinds).toEqual(['region', 'sketchCurve', 'edge', 'curve']);
+    expect(sheets?.hint).toBe('extrude.contoursHint');
+    const [solids] = FEATURES.extrude.fields(newExtrude(state, 'solid'));
+    expect(solids?.kinds).toEqual(['region']);
+  });
+
+  it('starts on the selected curves of a sketch', () => {
+    const state = stateWithSketches([PLANAR_CURVE, PLANAR_REGION], false);
+    expect(newExtrude(state, 'surface').profile).toEqual([PLANAR_CURVE, PLANAR_REGION]);
+    expect(newExtrude(state, 'solid').profile).toEqual([PLANAR_REGION]);
   });
 });

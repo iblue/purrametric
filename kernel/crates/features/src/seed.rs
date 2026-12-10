@@ -215,15 +215,12 @@ impl Seed {
     }
 }
 
-/// Whether `feature` has something that moves with a copy: it changes bodies (no sketch, no construction plane, point or
-/// curve), and it holds content in space itself that the copy carries ([`Feature::carry`]: the cage of a Subd feature),
-/// or one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed features
-/// before it (rule 2).
+/// Whether `feature` has something that moves with a copy: it changes bodies (it is no construction feature,
+/// [`Feature::is_construction`]: no sketch, no construction plane, point or curve), and it holds content in space
+/// itself that the copy carries ([`Feature::carry`]: the cage of a Subd feature), or one of its references names an
+/// object of a sketch (rule 1) or an object of one of `before`, the seed features before it (rule 2).
 fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
-    if matches!(
-        feature,
-        Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_) | Feature::ProjectCurve(_)
-    ) {
+    if feature.is_construction() {
         return false;
     }
     if matches!(feature, Feature::Subd(_)) {
@@ -554,7 +551,7 @@ fn copy_features(
             }
         }
         if motion.is_mirror() {
-            feature.reflect();
+            feature.reflect(&state);
         }
         feature.carry(motion);
         for (_, number, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {

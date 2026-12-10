@@ -11,7 +11,7 @@ use crate::chamfer::ChamferFeature;
 use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
-use crate::edit_curve::{EditCurveFeature, EditCurveReport};
+use crate::edit_curve::EditCurveFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
@@ -332,9 +332,9 @@ impl Feature {
         }
     }
 
-    /// True if the feature shows an object of its own the user can hide in the views: a sketch, a construction plane,
-    /// point or curve. Hiding changes no state.
-    pub fn is_hideable(&self) -> bool {
+    /// True if the feature builds construction geometry and changes no body: a sketch, a construction plane, point or
+    /// curve.
+    pub fn is_construction(&self) -> bool {
         matches!(
             self,
             Feature::Sketch(_)
@@ -344,6 +344,12 @@ impl Feature {
                 | Feature::ProjectCurve(_)
                 | Feature::EditCurve(_)
         )
+    }
+
+    /// True if the feature shows an object of its own the user can hide in the views: every construction feature
+    /// ([`Feature::is_construction`]). Hiding changes no state.
+    pub fn is_hideable(&self) -> bool {
+        self.is_construction()
     }
 
     /// True if the feature is hidden: its sketch, its plane, its point or its curve is left out of the views. False for
@@ -658,9 +664,9 @@ impl Feature {
     /// as the sense of a turn is reversed (the side of an extrusion and of a hole, the turn of a revolution, the twist
     /// of a sweep). An input given relative to a face or an edge, whose normal the reflection takes along, or as an
     /// amount stays.
-    pub(crate) fn reflect(&mut self) {
+    pub(crate) fn reflect(&mut self, state: &State) {
         match self {
-            Feature::Extrude(f) => f.reflect(),
+            Feature::Extrude(f) => f.reflect(state),
             Feature::Revolve(f) => f.reflect(),
             Feature::Sweep(f) => f.reflect(),
             Feature::Hole(f) => f.reflect(),
@@ -1087,28 +1093,6 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.direction(&mut ctx)
-    }
-
-    /// What an Edit Curve reports in `input`, the state before the feature, after the features `earlier`, for its page
-    /// and its handles ([`EditCurveFeature::report`]); none for the other kinds. The references resolve as in
-    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards.
-    ///
-    /// # Errors
-    /// Those of [`EditCurveFeature::report`].
-    ///
-    /// # Cost
-    /// That of [`EditCurveFeature::report`]; the context clones `input` in O(1).
-    pub fn edit_curve_report(
-        &self,
-        input: &State,
-        earlier: &[Feature],
-    ) -> Result<Option<EditCurveReport>, FeatureError> {
-        let Feature::EditCurve(f) = self else {
-            return Ok(None);
-        };
-        let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
-        f.report(&mut ctx).map(Some)
     }
 
     /// Where the springs of a curvature-continuous fillet lie in `input`, the state before the feature, after the
