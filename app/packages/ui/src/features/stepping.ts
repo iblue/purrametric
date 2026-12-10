@@ -2,7 +2,8 @@
 // its field or its mark in the 3D view, and the values a drag of the mark snaps to. Every value stays within what the
 // field accepts (`ValueRange`): a positive value above 0, a value that is not negative at 0 or above, and an angle of
 // either at most a full turn; an acute angle and one below a half or a full turn a step from either end; a share from 0
-// to the whole; a value of any sign as it is.
+// to the whole, a fraction a step from either end, and a share below the whole from 0 to a step below it; a value of
+// any sign as it is.
 import {
   type ExpressionUnit,
   FULL_TURN,
@@ -61,7 +62,8 @@ const ON_GRID_SHARE = 1e-9;
  * A value within what a field of `range` accepts: a positive one at least one step (the smallest value a step down or a
  * drag reaches), one that is not negative at least 0, and an angle of either at most a full turn; an acute one and one
  * below a half or a full turn at least a step from both of their ends; a share from 0 to the whole; a fraction inside
- * the whole at least a step from both of its ends; one of any sign as it is.
+ * the whole at least a step from both of its ends; a share below the whole from 0 up to a step below the whole; one of
+ * any sign as it is.
  *
  * # Preconditions
  * None.
@@ -88,6 +90,8 @@ export function bounded(unit: ExpressionUnit, value: number, range: ValueRange):
       return Math.min(Math.max(value, 0), 1);
     case 'fraction':
       return Math.min(Math.max(value, VALUE_STEPS[unit]), 1 - VALUE_STEPS[unit]);
+    case 'shareBelowWhole':
+      return Math.min(Math.max(value, 0), 1 - VALUE_STEPS[unit]);
   }
 }
 

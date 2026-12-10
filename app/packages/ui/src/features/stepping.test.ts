@@ -85,6 +85,13 @@ describe('snapped and bounded', () => {
     expect(stepped('percent', 0.995, 1, 'share')).toBe(1);
   });
 
+  it('keep a share below the whole from nothing to a step below the whole, as a fraction inside it', () => {
+    expect(bounded('percent', -0.2, 'shareBelowWhole')).toBe(0);
+    expect(stepped('percent', 0.01, -1, 'shareBelowWhole')).toBe(0);
+    expect(bounded('percent', 1.3, 'shareBelowWhole')).toBe(bounded('percent', 1.3, 'fraction'));
+    expect(bounded('percent', 0.4, 'shareBelowWhole')).toBe(0.4);
+  });
+
   it('snap a dragged value to the nearest step within the bounds', () => {
     expect(snapped('length', 12.4, 'positive')).toBe(12);
     expect(snapped('length', 12.6, 'positive')).toBe(13);
