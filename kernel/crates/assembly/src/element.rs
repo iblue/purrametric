@@ -9,12 +9,16 @@
 use pm_analysis::prelude::*;
 use pm_analysis::{Element, Shape};
 use pm_features::{FeatureError, Located, State};
-use pm_geometry::{Curve, CurveChain, CurveEval, Surface, SurfaceEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec3};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, SurfaceEval};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, SolveError, TARGET_DIVISOR, Transform, Vec3, classify, compare_with_tolerance,
+    larger_tolerance,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceId;
 use pm_topology::Facing;
 
+use crate::foot::{ChainFace, FaceChain};
 use crate::mate::BaseGeometry;
 
 /// The kind of an element, without its data: what an error of a mate names. Declared in the order of the case tables
@@ -43,6 +47,8 @@ pub enum ElementKind {
     Curve,
     /// A chain of edges or curves: the path of a path mate.
     Path,
+    /// The frame of a slot between the axes of its two ends.
+    Slot,
     /// An occurrence as a whole.
     Occurrence,
     /// An object that gives no element: a body, a sketch, a region.
@@ -85,26 +91,28 @@ pub enum ElementForm {
         /// The minor radius, of the tube, > 0.
         minor: f64,
     },
-    /// A face on another surface, given in the frame's coordinates.
+    /// Faces as surfaces over the boxes of their parameters, given in the frame's coordinates: a face on another
+    /// surface, the one face of its chain; the faces of a cam.
     Surface {
-        /// The surface.
-        surface: Surface,
-        /// The parameters of the face.
-        region: Box2,
-        /// +1 if the normal of the surface points out of the material, −1 if into it.
-        facing: f64,
+        /// The faces.
+        faces: FaceChain,
     },
-    /// An edge or a curve of another kind, given in the frame's coordinates.
+    /// An edge or a curve of another kind as the chain of its one piece, closed where its ends meet within the linear
+    /// resolution, given in the frame's coordinates.
     Curve {
-        /// The curve.
-        curve: Curve,
-        /// Its range.
-        range: (f64, f64),
+        /// The chain.
+        chain: CurveChain,
     },
     /// A chain of edges or curves, the path of a path mate, given in the frame's coordinates.
     Path {
         /// The chain, in the direction of travel from its start.
         chain: CurveChain,
+    },
+    /// The slot between the axes of its two ends: the origin on the first end's axis, the axis along both, the first
+    /// direction across toward the second end's axis, which lies at `length` along it.
+    Slot {
+        /// The distance of the axes of the ends, in mm, > 0.
+        length: f64,
     },
     /// An occurrence as a whole: the frame of its definition.
     Occurrence,
@@ -210,9 +218,11 @@ impl MateElement {
                             Facing::Inward => -1.0,
                         };
                         let form = ElementForm::Surface {
-                            surface: face.surface().clone(),
-                            region: face.uv_box(),
-                            facing,
+                            faces: FaceChain::new(vec![ChainFace {
+                                surface: face.surface().clone(),
+                                region: face.uv_box(),
+                                facing,
+                            }]),
                         };
                         Some(MateElement::in_frame(form, tolerance))
                     }
@@ -223,13 +233,12 @@ impl MateElement {
                 let edge = world.edge(e);
                 let tolerance = world.tolerance(Element::Edge(e));
                 match world.shape(Element::Edge(e)) {
-                    Shape::Free => {
-                        let form = ElementForm::Curve {
-                            curve: edge.curve().clone(),
-                            range: (edge.t0(), edge.t1()),
-                        };
-                        Some(MateElement::in_frame(form, tolerance))
-                    }
+                    Shape::Free => Some(MateElement::of_free_curve(
+                        edge.curve().clone(),
+                        edge.t0(),
+                        edge.t1(),
+                        tolerance,
+                    )),
                     shape => MateElement::of_shape(shape, tolerance),
                 }
             }
@@ -306,8 +315,85 @@ impl MateElement {
                 LINEAR_RESOLUTION,
             ),
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
-                MateElement::in_frame(ElementForm::Curve { curve, range: (t0, t1) }, LINEAR_RESOLUTION)
+                MateElement::of_free_curve(curve, t0, t1, LINEAR_RESOLUTION)
             }
+        }
+    }
+
+    /// The element of the piece of `curve` over [t0, t1] as a free curve of tolerance `tolerance`: the chain of its one
+    /// piece, closed where its ends meet within the linear resolution.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve is regular at both.
+    pub fn of_free_curve(curve: Curve, t0: f64, t1: f64, tolerance: f64) -> MateElement {
+        let closed = curve.eval(t0).coincides(curve.eval(t1), LINEAR_RESOLUTION);
+        let chain = CurveChain::new(vec![ChainPiece::new(curve, t0, t1, false)], closed);
+        MateElement::in_frame(ElementForm::Curve { chain }, tolerance)
+    }
+
+    /// The face `located` of `state` as a chain of its one face, its surface over the box of its parameters whatever
+    /// kind the surface is, in the coordinates of its definition: a face of a cam. None for any other object.
+    ///
+    /// # Cost
+    /// The box of the parameters of the face.
+    pub fn face_of(state: &State, located: Located) -> Option<MateElement> {
+        let Located::Face(f) = located else {
+            return None;
+        };
+        let world = state.world();
+        let face = world.face(f);
+        let facing = match face.facing() {
+            Facing::Outward => 1.0,
+            Facing::Inward => -1.0,
+        };
+        let faces = FaceChain::new(vec![ChainFace {
+            surface: face.surface().clone(),
+            region: face.uv_box(),
+            facing,
+        }]);
+        Some(MateElement::in_frame(
+            ElementForm::Surface { faces },
+            world.tolerance(Element::Face(f)),
+        ))
+    }
+
+    /// The frame of the slot between the cylinders `first` and `second`, its ends ([`ElementForm::Slot`]); none
+    /// where they are no slot: not both cylinders, radii that differ beyond the sum of their tolerances, axes that are
+    /// not parallel within the linear resolution over `lever` or that coincide within it.
+    ///
+    /// # Preconditions
+    /// `lever` > 0.
+    pub fn slot(first: &MateElement, second: &MateElement, lever: f64) -> Option<MateElement> {
+        let (ElementForm::Cylinder { radius: ra }, ElementForm::Cylinder { radius: rb }) = (&first.form, &second.form)
+        else {
+            return None;
+        };
+        let radii = compare_with_tolerance(*ra, *rb, first.tolerance + second.tolerance);
+        if radii != Comparison::Within || !first.axis.is_parallel_within(second.axis, lever, LINEAR_RESOLUTION) {
+            return None;
+        }
+        let offset = second.origin - first.origin;
+        let across = offset - first.axis * offset.dot(first.axis);
+        let length = across.length();
+        match classify(length, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return None,
+        }
+        let towards = across * (1.0 / length);
+        Some(MateElement {
+            form: ElementForm::Slot { length },
+            origin: first.origin,
+            axis: first.axis,
+            across: [towards, first.axis.cross(towards)],
+            tolerance: larger_tolerance(first.tolerance, second.tolerance),
+        })
+    }
+
+    /// The chain of curves of a free curve or a path; none for any other element.
+    pub fn chain(&self) -> Option<&CurveChain> {
+        match &self.form {
+            ElementForm::Curve { chain } | ElementForm::Path { chain } => Some(chain),
+            _ => None,
         }
     }
 
@@ -325,6 +411,7 @@ impl MateElement {
             ElementForm::Surface { .. } => ElementKind::Surface,
             ElementForm::Curve { .. } => ElementKind::Curve,
             ElementForm::Path { .. } => ElementKind::Path,
+            ElementForm::Slot { .. } => ElementKind::Slot,
             ElementForm::Occurrence => ElementKind::Occurrence,
         }
     }
@@ -445,7 +532,11 @@ impl MateElement {
 
     /// The frame coordinates of the point `p`.
     pub fn to_frame(&self, p: Vec3) -> Vec3 {
-        let q = p - self.origin;
-        Vec3::new(q.dot(self.across[0]), q.dot(self.across[1]), q.dot(self.axis))
+        self.direction_to_frame(p - self.origin)
+    }
+
+    /// The frame coordinates of the direction `d`.
+    pub fn direction_to_frame(&self, d: Vec3) -> Vec3 {
+        Vec3::new(d.dot(self.across[0]), d.dot(self.across[1]), d.dot(self.axis))
     }
 }

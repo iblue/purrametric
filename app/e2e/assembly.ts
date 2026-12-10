@@ -19,10 +19,14 @@ export async function storePart(page: Page, file: string, name: string): Promise
   await expect.poll(async () => (await snapshot(page)).document).toEqual({ name, stored: true });
 }
 
-/** Inserts the part `name` of the library at the origin. */
+/**
+ * Inserts the part `name` of the library at the origin, taken from the list of the library: once the assembly holds
+ * the part, the page lists it among the definitions in the assembly as well.
+ */
 export async function insert(page: Page, name: string): Promise<void> {
   await choose(page, 'insertComponent');
-  await leftColumn(page).getByRole('option', { name, exact: true }).click();
+  const library = leftColumn(page).getByRole('listbox', { name: 'Library', exact: true });
+  await library.getByRole('option', { name, exact: true }).click();
   await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 }

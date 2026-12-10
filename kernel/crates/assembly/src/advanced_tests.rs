@@ -16,7 +16,7 @@ use crate::*;
 
 /// The reference to the edge of the component `component` that runs from `p` to `q` (in its definition), or to the
 /// circular edge about `p` where `q` is none.
-fn edge(document: &AssemblyDocument, component: &Name, p: Vec3, q: Option<Vec3>) -> MateReference {
+pub(crate) fn edge(document: &AssemblyDocument, component: &Name, p: Vec3, q: Option<Vec3>) -> MateReference {
     let state = state_of(document, component);
     let world = state.world();
     let name = world
@@ -51,7 +51,7 @@ fn face_at(document: &AssemblyDocument, component: &Name, normal: Vec3, at: Vec3
 }
 
 /// Fixes the component `name`.
-fn fix(document: &mut AssemblyDocument, name: &Name) {
+pub(crate) fn fix(document: &mut AssemblyDocument, name: &Name) {
     let fixed = ComponentSettings {
         fixed: Some(true),
         ..ComponentSettings::default()
@@ -323,14 +323,14 @@ fn corner_path(document: &AssemblyDocument, a: &Name) -> (MateReference, Vec<Mat
 fn a_point_on_a_path_slides_along_it_to_a_place_and_stops_at_its_ends() {
     let (document, a, b) = two_blocks(Pose::translation(Vec3::new(5.0, -2.0, 9.0)));
     let (first, further) = corner_path(&document, &a);
-    let path = |along: PathAlong| MateKind::Path {
+    let path = |along: Along| MateKind::Path {
         a: vertex(&document, &b, Vec3::ZERO),
         b: first.clone(),
         further: further.clone(),
         along,
     };
     let corner = |solution: &MateSolution| placed(&document, solution, &b, Vec3::ZERO);
-    let free = solve(&document, &[mate(1, path(PathAlong::Free), None)]);
+    let free = solve(&document, &[mate(1, path(Along::Free), None)]);
     assert!(free.errors.is_empty(), "{:?}", free.errors);
     let on = corner(&free);
     assert!(
@@ -343,11 +343,11 @@ fn a_point_on_a_path_slides_along_it_to_a_place_and_stops_at_its_ends() {
         "a point on a curve"
     );
     // 25 mm from the start: across the corner, 5 mm along the second edge; half of the path: 15 mm along the first.
-    let along = solve(&document, &[mate(1, path(PathAlong::Distance(25.0)), None)]);
+    let along = solve(&document, &[mate(1, path(Along::Distance(25.0)), None)]);
     assert!(along.errors.is_empty(), "{:?}", along.errors);
     assert_near(corner(&along), Vec3::new(20.0, 5.0, 5.0));
     assert_eq!(component_state(&along, &b), ComponentState::Free(3));
-    let half = solve(&document, &[mate(1, path(PathAlong::Share(0.5)), None)]);
+    let half = solve(&document, &[mate(1, path(Along::Share(0.5)), None)]);
     assert_near(corner(&half), Vec3::new(15.0, 0.0, 5.0));
     // A point beyond the start of the open path comes onto it; dragged beyond the start, it stops there.
     let (document, a, b) = two_blocks(Pose::translation(Vec3::new(-5.0, -1.0, 6.0)));
@@ -358,7 +358,7 @@ fn a_point_on_a_path_slides_along_it_to_a_place_and_stops_at_its_ends() {
             a: vertex(&document, &b, Vec3::ZERO),
             b: first,
             further,
-            along: PathAlong::Free,
+            along: Along::Free,
         },
         None,
     )];
@@ -418,7 +418,7 @@ fn a_foot_equally_near_two_places_is_decided_by_the_least_motion_or_is_ambiguous
                     Some(Vec3::new(0.0, 10.0, 5.0)),
                 ),
             ],
-            along: PathAlong::Free,
+            along: Along::Free,
         };
         let solution = solve(&document, &[mate(1, kind, None)]);
         let centre = placed(&document, &solution, &bar, Vec3::ZERO);
@@ -451,7 +451,7 @@ fn a_foot_equally_near_two_places_is_decided_by_the_least_motion_or_is_ambiguous
         a: vertex(&document, &b, Vec3::ZERO),
         b: edge(&document, &ring, Vec3::Z * 10.0, None),
         further: Vec::new(),
-        along: PathAlong::Free,
+        along: Along::Free,
     };
     let solution = solve(&document, &[mate(1, centred, None)]);
     assert!(
@@ -464,7 +464,7 @@ fn a_foot_equally_near_two_places_is_decided_by_the_least_motion_or_is_ambiguous
         a: vertex(&document, &b, Vec3::ZERO),
         b: edge(&document, &ring, Vec3::Z * 10.0, None),
         further: vec![edge(&document, &ring, Vec3::ZERO, None)],
-        along: PathAlong::Free,
+        along: Along::Free,
     };
     let solution = solve(&document, &[mate(1, apart, None)]);
     assert!(

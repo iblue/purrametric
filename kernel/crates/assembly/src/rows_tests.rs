@@ -2,18 +2,19 @@
 //! tables, their residuals where the mate holds, and the pairs outside the tables; the feet on paths and the gradient
 //! of a mirror image.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use pm_features::BasePlane;
-use pm_geometric_algorithms::PreparedCurve;
 use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line, Sphere, Surface};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, Vec3, cos, sin, tan};
 
 use crate::element::{ElementForm, ElementKind, MateElement};
-use crate::mate::{Alignment, BaseGeometry, MateKind, MateReference, PathAlong, Side};
+use crate::foot::{ChainFace, FaceChain, Feet, Follows, Foot, Place, Target};
+use crate::mate::{Alignment, Along, BaseGeometry, MateKind, MateReference, Side};
 use crate::motion::{Covector, TwistMap};
 use crate::pose::Pose;
-use crate::rows::{CompileError, Compiled, Feet, Hold, Measure, Offsets, PathFoot, compile, evaluate};
+use crate::rows::{CompileError, Compiled, Hold, Measure, Offsets, Reference, compile, evaluate};
+use crate::solve::assign_feet;
 
 /// The lever of the angular rows of the tests, in mm.
 const LEVER: f64 = 7.0;
@@ -40,9 +41,11 @@ fn point(p: Vec3) -> MateElement {
 fn free_surface() -> MateElement {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let form = ElementForm::Surface {
-        surface: Surface::Sphere(Sphere::new(frame, 4.0)),
-        region: Box2::new(Vec2::new(0.0, -1.2), Vec2::new(TAU, 1.2)),
-        facing: 1.0,
+        faces: FaceChain::new(vec![ChainFace {
+            surface: Surface::Sphere(Sphere::new(frame, 4.0)),
+            region: Box2::new(Vec2::new(0.0, -1.2), Vec2::new(TAU, 1.2)),
+            facing: 1.0,
+        }]),
     };
     MateElement::in_frame(form, LINEAR_RESOLUTION).transformed(&placement())
 }
@@ -50,11 +53,8 @@ fn free_surface() -> MateElement {
 /// The free curve of the tests: a circle of radius 3 about the origin, as a curve of no kind of its own.
 fn free_curve() -> MateElement {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    let form = ElementForm::Curve {
-        curve: Curve::Circle(Circle::new(frame, 3.0)),
-        range: (0.0, TAU),
-    };
-    MateElement::in_frame(form, LINEAR_RESOLUTION).transformed(&placement())
+    MateElement::of_free_curve(Curve::Circle(Circle::new(frame, 3.0)), 0.0, TAU, LINEAR_RESOLUTION)
+        .transformed(&placement())
 }
 
 /// A proper motion that moves the free elements off the frame of the coordinates.
@@ -62,16 +62,22 @@ fn placement() -> Transform {
     Transform::from_rotation(unit(1.0, -2.0, 0.5), 0.8).then(&Transform::from_translation(Vec3::new(0.5, -1.0, 2.0)))
 }
 
-/// The feet of the free elements of the tests: the surface's from the middle of its region, the curve prepared.
+/// The feet of the tests: one on the free surface, from the parameters (1, 0) and the follower's point at 0.
 fn feet() -> Feet {
-    let ElementForm::Curve { curve, range } = free_curve().form else {
-        unreachable!("the free curve is a curve")
+    let mut feet = Feet::default();
+    let surface = free_surface();
+    let ElementForm::Surface { faces } = &surface.form else {
+        unreachable!("the free surface is faces")
     };
-    Feet {
-        surface: vec![Vec2::new(1.0, 0.0)],
-        curves: vec![PreparedCurve::new(&curve, range.0, range.1)],
-        paths: Vec::new(),
-    }
+    feet.push(Foot::at(
+        Target::Faces(faces),
+        Place::Face {
+            face: 0,
+            uv: Vec2::new(1.0, 0.0),
+            t: 0.0,
+        },
+    ));
+    feet
 }
 
 /// The rows of `measure` between `first` and `second` held at `value`.
@@ -154,9 +160,35 @@ fn assert_gradients_with(
 fn the_gradient_of_every_measure_is_the_derivative_of_its_residuals_by_both_motions() {
     let p = point(Vec3::new(1.3, -0.7, 2.1));
     let line = element(ElementForm::Line, Vec3::new(0.2, 0.5, -0.3), unit(0.3, -0.4, 0.8));
-    for which in [Offsets::Full, Offsets::Across, Offsets::Along] {
+    for which in [
+        Offsets::Full,
+        Offsets::Across,
+        Offsets::Along,
+        Offsets::First,
+        Offsets::Second,
+    ] {
         assert_gradients(Measure::Offset(which), &p, &line, 0.4);
     }
+    // The turns of couplings from each reference, and a travel, from a start.
+    let wheel = element(ElementForm::Line, Vec3::new(-0.4, 0.9, 0.3), unit(0.1, 0.3, 1.0));
+    let skew = element(ElementForm::Line, Vec3::new(1.5, -0.2, 0.6), unit(0.8, -0.1, 0.4));
+    for reference in [
+        Reference::Normal,
+        Reference::Offset,
+        Reference::Axis,
+        Reference::Across,
+        Reference::Fixed(unit(0.5, 0.2, -0.1)),
+    ] {
+        for sign in [1.0, -1.0] {
+            let spin = Measure::Spin {
+                sign,
+                reference,
+                from: 0.7,
+            };
+            assert_gradients(spin, &wheel, &skew, 0.0);
+        }
+    }
+    assert_gradients(Measure::Travel { from: 0.3 }, &p, &line, 0.0);
     assert_gradients(Measure::Radial, &p, &line, 1.0);
     assert_gradients(Measure::Distance, &p, &point(Vec3::new(-1.0, 0.4, 0.2)), 2.0);
     let other = element(ElementForm::Line, Vec3::new(-0.5, 1.0, 0.7), unit(-0.2, 0.9, 0.3));
@@ -180,10 +212,28 @@ fn the_gradient_of_every_measure_is_the_derivative_of_its_residuals_by_both_moti
     assert_gradients(Measure::Spine { major: 2.5 }, &p, &torus, 0.5);
     // A foot on the surface is stationary, so the rows are exact wherever the foot is found.
     assert_gradients(
-        Measure::Surface { foot: 0 },
+        Measure::Surface {
+            foot: 0,
+            follows: Follows::Point,
+        },
         &point(Vec3::new(3.0, 2.5, 4.0)),
         &free_surface(),
         0.0,
+    );
+    // So is the common normal of a line and the surface: the rows of a cylinder touching it.
+    let roller = element(
+        ElementForm::Cylinder { radius: 1.5 },
+        Vec3::new(6.0, -1.0, 2.0),
+        unit(0.3, 1.0, -0.2),
+    );
+    assert_gradients(
+        Measure::Surface {
+            foot: 0,
+            follows: Follows::Line,
+        },
+        &roller,
+        &free_surface(),
+        1.5,
     );
     let frame = |axis: Vec3, angle: f64, at: Vec3| {
         MateElement::whole().transformed(&Transform::from_rotation(axis, angle).then(&Transform::from_translation(at)))
@@ -199,14 +249,16 @@ fn the_gradient_of_every_measure_is_the_derivative_of_its_residuals_by_both_moti
 #[test]
 fn the_rows_of_a_curve_have_their_gradient_where_the_point_lies_on_it() {
     let curve = free_curve();
+    let chain = curve.chain().expect("a free curve is a chain").clone();
     let on = curve.from_frame(Vec3::new(3.0 * 0.6, 3.0 * 0.8, 0.0));
-    assert_gradients(Measure::Curve { curve: 0 }, &point(on), &curve, 0.0);
+    let scratch = || feet_on(&chain, (0, 0.9));
+    assert_gradients_with(Measure::Path { foot: 0 }, &point(on), &curve, 0.0, &scratch);
     let off = rows(
-        Measure::Curve { curve: 0 },
+        Measure::Path { foot: 0 },
         &point(on + curve.axis * 0.5),
         &curve,
         0.0,
-        &mut feet(),
+        &mut scratch(),
     );
     let distance = Vec2::new(off[0].0, off[1].0).length();
     assert!(
@@ -279,7 +331,10 @@ fn equations(compiled: &Compiled) -> usize {
 
 /// The residuals of the equations of `compiled` between `a` and `b`.
 fn residuals(compiled: &Compiled, a: &MateElement, b: &MateElement) -> Vec<f64> {
-    let mut scratch = feet();
+    let mut scratch = Feet::default();
+    let mut compiled = compiled.clone();
+    let lever = compiled.lever;
+    assign_feet(&mut scratch, &mut compiled, &[a.clone(), b.clone()], lever);
     let mut out = Vec::new();
     for term in &compiled.terms {
         let Hold::At(value) = term.hold else { continue };
@@ -864,7 +919,7 @@ fn limits_hold_a_range_on_the_side_of_the_mate_and_never_compile_to_the_norm() {
 
 /// The L-shaped chain of the tests in its own coordinates: 5 mm along X from the origin, then 5 mm along Y; closed into
 /// a square of four sides where `closed`.
-fn l_chain(closed: bool) -> CurveChain {
+pub(crate) fn l_chain(closed: bool) -> CurveChain {
     let side = |from: Vec3, along: Vec3| ChainPiece::new(Curve::Line(Line::new(from, along)), 0.0, 5.0, false);
     let mut pieces = vec![side(Vec3::ZERO, Vec3::X), side(Vec3::X * 5.0, Vec3::Y)];
     if closed {
@@ -881,73 +936,15 @@ fn path_element(chain: CurveChain) -> MateElement {
 
 /// The feet of the tests with one foot on `chain` at `start`.
 fn feet_on(chain: &CurveChain, start: (usize, f64)) -> Feet {
-    let mut feet = feet();
-    feet.paths.push(PathFoot::new(chain, start));
+    let mut feet = Feet::default();
+    feet.push(Foot::at(
+        Target::Curves(chain),
+        Place::Curve {
+            piece: start.0,
+            t: start.1,
+        },
+    ));
     feet
-}
-
-#[test]
-fn a_foot_on_a_path_follows_its_point_across_joints_and_stops_at_an_open_end() {
-    let open = l_chain(false);
-    let mut foot = PathFoot::new(&open, (0, 2.0));
-    assert_eq!((foot.total(), foot.lost), (10.0, false));
-    let at = |foot: &PathFoot, piece: usize, t: f64| foot.piece == piece && (foot.t - t).abs() < 1e-12;
-    foot.follow(&open, Vec3::new(5.4, 3.0, 0.2));
-    assert!(at(&foot, 1, 3.0), "across the joint onto the second side: {foot:?}");
-    assert!((foot.length(&open).expect("a line has a length") - 8.0).abs() < 1e-12);
-    foot.follow(&open, Vec3::new(5.0, 9.0, 0.0));
-    assert!(at(&foot, 1, 5.0), "the open end holds the foot: {foot:?}");
-    // The foot is followed locally: back across the joint, then to the start, which holds it too.
-    foot.follow(&open, Vec3::new(3.0, -1.0, 0.0));
-    assert!(at(&foot, 0, 3.0), "back across the joint: {foot:?}");
-    foot.follow(&open, Vec3::new(-2.0, 0.5, 0.0));
-    assert!(at(&foot, 0, 0.0), "the start holds the foot: {foot:?}");
-    // A closed path continues from its last piece onto its first.
-    let closed = l_chain(true);
-    let mut foot = PathFoot::new(&closed, (3, 1.0));
-    foot.follow(&closed, Vec3::new(2.0, -0.5, 0.0));
-    assert!(at(&foot, 0, 2.0), "from the last side onto the first: {foot:?}");
-    assert!((foot.length(&closed).expect("a line has a length") - 2.0).abs() < 1e-12);
-}
-
-#[test]
-fn a_foot_starts_at_each_place_nearest_its_point_and_nowhere_at_a_centre() {
-    let open = l_chain(false);
-    // One place nearest; the joint, the end of one piece and the start of the next, is one place.
-    assert_eq!(PathFoot::starts(&open, Vec3::new(2.0, -1.0, 0.0)), Some(vec![(0, 2.0)]));
-    assert_eq!(PathFoot::starts(&open, Vec3::new(6.0, -1.0, 0.0)), Some(vec![(0, 5.0)]));
-    // As far from both sides of the square: two starts.
-    let closed = l_chain(true);
-    assert_eq!(
-        PathFoot::starts(&closed, Vec3::new(2.5, 1.0, 0.0)),
-        Some(vec![(0, 2.5)]),
-        "nearer the first side"
-    );
-    assert_eq!(
-        PathFoot::starts(&closed, Vec3::new(1.0, 2.5, 0.0)),
-        Some(vec![(3, 2.5)]),
-        "nearer the last side"
-    );
-    let both = PathFoot::starts(&closed, Vec3::new(2.5, 2.5, 3.0)).expect("isolated starts");
-    assert_eq!(
-        both,
-        vec![(0, 2.5), (1, 2.5), (2, 2.5), (3, 2.5)],
-        "the centre of a square: every side"
-    );
-    assert_eq!(
-        PathFoot::nearest(&closed, Vec3::new(2.5, 2.5, 3.0)),
-        (0, 2.5),
-        "the first of equal"
-    );
-    // At the centre of a circle every place is as near: no start.
-    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    let circle = CurveChain::new(
-        vec![ChainPiece::new(Curve::Circle(Circle::new(frame, 3.0)), 0.0, TAU, false)],
-        true,
-    );
-    assert_eq!(PathFoot::starts(&circle, Vec3::new(0.0, 0.0, 2.0)), None);
-    let off = PathFoot::starts(&circle, Vec3::new(1.0, 1.0, 2.0)).expect("an isolated start off the centre");
-    assert!(off.len() == 1 && (off[0].1 - FRAC_PI_4).abs() < 1e-9, "{off:?}");
 }
 
 #[test]
@@ -1109,34 +1106,30 @@ fn the_advanced_kinds_compile_to_the_rows_of_their_tables() {
         Err(CompileError::Unsupported(ElementKind::Point, ElementKind::Plane))
     ));
     // Path: 2 rows, 1 more for a place along it, and the end of an open path as a limit.
-    let path = |along: PathAlong| MateKind::Path {
+    let path = |along: Along| MateKind::Path {
         a: a.clone(),
         b: b.clone(),
         further: Vec::new(),
         along,
     };
     let open = path_element(l_chain(false));
-    let free = compiled(&path(PathAlong::Free), &[p.clone(), open.clone()]).expect("compiles");
+    let free = compiled(&path(Along::Free), &[p.clone(), open.clone()]).expect("compiles");
     assert_eq!(
         (equations(&free), free.terms.last().map(|t| t.hold)),
         (2, Some(Hold::Within(0.0, f64::INFINITY)))
     );
-    let half = compiled(&path(PathAlong::Share(0.5)), &[p.clone(), open]).expect("compiles");
+    let half = compiled(&path(Along::Share(0.5)), &[p.clone(), open]).expect("compiles");
     assert_eq!(
         (equations(&half), half.terms[1].part.measure, half.terms[1].hold),
         (3, Measure::PathLength { foot: 0, share: true }, Hold::At(0.5))
     );
-    let closed = compiled(
-        &path(PathAlong::Distance(4.0)),
-        &[p.clone(), path_element(l_chain(true))],
-    )
-    .expect("compiles");
+    let closed = compiled(&path(Along::Distance(4.0)), &[p.clone(), path_element(l_chain(true))]).expect("compiles");
     assert_eq!(
         (equations(&closed), closed.terms.len()),
         (3, 2),
         "a closed path has no end"
     );
-    assert!(compiled(&path(PathAlong::Free), &[plane.clone(), path_element(l_chain(true))]).is_err());
+    assert!(compiled(&path(Along::Free), &[plane.clone(), path_element(l_chain(true))]).is_err());
     // Linear coupler: one row, the travel of B less the ratio times the travel of A, each from its start.
     let coupler = MateKind::LinearCoupler {
         a,
@@ -1154,5 +1147,48 @@ fn the_advanced_kinds_compile_to_the_rows_of_their_tables() {
     assert!(
         compiled(&coupler, &[p.clone(), plane.clone(), p, plane]).is_err(),
         "a point has no direction"
+    );
+}
+
+#[test]
+fn a_spin_is_the_change_of_the_turn_from_its_start_on_the_nearest_branch() {
+    // A frame turned about z by an angle: its turn from the fixed direction x, started at 0.3.
+    let wheel = |angle: f64| MateElement::whole().transformed(&Transform::from_rotation(Vec3::Z, angle));
+    let fixed = Measure::Spin {
+        sign: 1.0,
+        reference: Reference::Fixed(Vec3::X),
+        from: 0.0,
+    };
+    let started = fixed.started(&wheel(0.3), &wheel(0.0), LEVER);
+    let Measure::Spin { from, reference, .. } = started else {
+        unreachable!("a spin starts a spin")
+    };
+    assert!(
+        (from - 0.3).abs() < 1e-12 && reference == Reference::Fixed(Vec3::X),
+        "{started:?}"
+    );
+    // Turned on by 0.4 and by 3π/2 from there: the changes 0.4 and −π/2, the nearest branch.
+    for (to, change) in [(0.7, 0.4), (0.3 + 1.5 * PI, -FRAC_PI_2)] {
+        let r = rows(started, &wheel(to), &wheel(0.0), 0.0, &mut feet())[0].0;
+        assert!((r - LEVER * change).abs() < 1e-9, "{r} against {}", LEVER * change);
+    }
+    // A line of centres of parallel axes is their offset; of axes that cross, their common normal; of coaxial axes,
+    // none: the first direction across of the turning element, held fixed.
+    let axis = |at: Vec3, along: Vec3| element(ElementForm::Line, at, along);
+    let centres = Measure::Spin {
+        sign: 1.0,
+        reference: Reference::Centres,
+        from: 0.0,
+    };
+    let decided = |first: &MateElement, second: &MateElement| match centres.started(first, second, LEVER) {
+        Measure::Spin { reference, .. } => reference,
+        other => unreachable!("a spin starts a spin, got {other:?}"),
+    };
+    let a = axis(Vec3::ZERO, Vec3::Z);
+    assert_eq!(decided(&a, &axis(Vec3::X * 30.0, Vec3::Z)), Reference::Offset);
+    assert_eq!(decided(&a, &axis(Vec3::X * 30.0, Vec3::Y)), Reference::Normal);
+    assert_eq!(
+        decided(&a, &axis(Vec3::Z * 5.0, Vec3::Z)),
+        Reference::Fixed(a.across[0])
     );
 }

@@ -79,9 +79,12 @@ pub struct Sample {
 /// curvature is two courses on two edges, split at that place.
 ///
 /// Invariant: the samples of `Linear` and `Smooth` lie in [0, 1], the first strictly before the second (exactly, as
-/// given); `Part` has f0 ≠ f1 and a whole that is neither constant nor a part; `Stretch` has f0 ≠ f1 in [0, 1] with no
-/// control place of its course strictly between them, so that it is one polynomial, that of its stretch. Established by
-/// [`Law::linear`], [`Law::smooth`], [`Law::restricted`] and [`RunCourse::part`].
+/// given); `Part` has f0 ≠ f1 and a whole that is neither constant nor a part; `Stretch` has the shares f0 ≠ f1 of a
+/// part of its course as [`RunCourse::part`] takes them (in [0, 1] on an open run, an arc of at most one run on a closed
+/// one), with no control place of its course strictly between them, so that it is one polynomial, that of its stretch;
+/// a part of such a part keeps that, and one continued beyond its edge ([`Law::restricted`] over fractions beyond
+/// [0, 1]) reaches as far beyond its shares. Established by [`Law::linear`], [`Law::smooth`], [`Law::restricted`] and
+/// [`RunCourse::part`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
@@ -95,9 +98,10 @@ pub enum Law {
     /// course backwards (see [`Law::restricted`]).
     Part(Arc<Law>, f64, f64),
     /// The part [f0, f1] of the course of a run, the shares of the arc length of the run at the start and the end of
-    /// an edge, with the fraction of the edge counted from 0 at f0 to 1 at f1 ([`RunCourse::part`]): the polynomial of
-    /// the stretch of the course that holds it ([`Law::polynomial`]). What the face of a blend records of a course, so
-    /// that the course of its run and the place of its edge on it can be read back.
+    /// an edge, with the fraction of the edge counted from 0 at f0 to 1 at f1 ([`RunCourse::part`]; on a closed run an
+    /// arc that may end a run further): the polynomial of the stretch of the course that holds it
+    /// ([`Law::polynomial`]). What the face of a blend records of a course, so that the course of its run and the place
+    /// of its edge on it can be read back.
     Stretch(Arc<RunCourse>, f64, f64),
 }
 

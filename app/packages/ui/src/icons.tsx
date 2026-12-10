@@ -84,6 +84,9 @@ const ACTION = 1.9;
 /** The width of guides: the thinnest line of the set. */
 const GUIDE_WIDTH = 1;
 
+/** The rim of the parts of a mate: as wide as their fill stays visible inside it at 16 px. */
+const PART_RIM = 1.4;
+
 const BODIES = {
   new:
     `<path d="M6 3h7.5L18 7.5V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13 3v5h5"/>` +
@@ -2179,6 +2182,156 @@ const BODIES = {
     `<path d="M20.5 11.5a5 5 0 0 1-8.6 3.5" stroke="${A}"/><path d="M14.5 7.5a5 5 0 0 1 5.9 2.1"` +
     ` stroke="${A}"/>` +
     `<path d="M18.2 9.9l2.4.2.2-2.5M13.9 15.2l-2.2-.4-.2 2.5" stroke="${A}"/>`,
+  // The mates, flat like the relations they are related to: the relation's lines become the parts, the part that
+  // stays a grey plate, the part the mate places a plate in the accent; the relation's sign keeps its colours.
+  // The placed plate on the face of the one that stays, the face they share wide in the accent.
+  mateCoincident:
+    `<path d="M3 14.5L21 14.5L21 20.5L3 20.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M6.5 5.5L17.5 5.5L17.5 14.5L6.5 14.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M4.5 14.5H19.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="14.5" r="2.3" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  // The relation's two lines as plates, the placed one in the accent.
+  mateParallel:
+    `<path d="M5.48 14.98L14.98 5.48L12.02 2.52L2.52 12.02Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M11.98 21.48L21.48 11.98L18.52 9.02L9.02 18.52Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>`,
+  // A plate standing on another, with the relation's right angle.
+  matePerpendicular:
+    `<path d="M3 16.5L21 16.5L21 21L3 21Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M6 3L10.5 3L10.5 16.5L6 16.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M10.5 12H15V16.5" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // A plate touching a round along a line, the point of contact as in the relation.
+  mateTangent:
+    `<circle cx="9.5" cy="14.5" r="6.2" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M5.05 6.93L17.07 18.95L19.89 16.13L7.87 4.11Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="13.88" cy="10.12" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A round part and a pin on its axis, the common centre as in the relation.
+  mateConcentric:
+    `<circle cx="12" cy="12" r="8.8" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<circle cx="12" cy="12" r="4.8" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>` +
+    `<circle cx="12" cy="12" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A padlock whose body is the two parts it holds together.
+  mateLock:
+    `<path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" stroke="${REFERENCE}" stroke-width="2"/>` +
+    `<path d="M5.5 11L12 11L12 20.5L5.5 20.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M12 11L18.5 11L18.5 20.5L12 20.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>`,
+  // Two parallel plates and the relation's dimension between them.
+  mateDistance:
+    `<path d="M3 17.5L21 17.5L21 21.5L3 21.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M3 2.5L21 2.5L21 6.5L3 6.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M12 9.5V14.5" stroke="${A}" stroke-width="1.5"/>` +
+    `<path d="M12 7.2L14.2 10.8L9.8 10.8ZM12 16.8L9.8 13.2L14.2 13.2Z" fill="${A}" stroke="none"/>`,
+  // A plate turned up from another, the relation's dimension as an arc between them.
+  mateAngle:
+    `<path d="M3 17L21 17L21 21L3 21Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M5.5 17L16.54 4.74L13.57 2.06L2.53 14.32Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M17.91 15.48A12.5 12.5 0 0 0 14.93 8.8" stroke="${A}" stroke-width="1.5"/>` +
+    `<path d="M18 16.4L16.3 13.2L19.7 13.2ZM13.86 7.71L17.38 8.59L15.1 11.12Z" fill="${A}" stroke="none"/>`,
+  // A square profile centred on a larger one, on their common centre lines.
+  mateProfileCentre:
+    `<path d="M3 3L21 3L21 21L3 21Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M12 4.5V19.5M4.5 12H19.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4` +
+    ` 1.4"/>` +
+    `<path d="M8 8L16 8L16 16L8 16Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>` +
+    `<circle cx="12" cy="12" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // Two mirrored plates on either side of the relation's dashed plane.
+  mateSymmetric:
+    `<path d="M12 2.5v19" stroke="${REFERENCE}" stroke-width="1.6" stroke-dasharray="3 1.8"/>` +
+    `<path d="M3 6.5L9 9.5L9 17.5L3 17.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M21 6.5L15 9.5L15 17.5L21 17.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>`,
+  // A tab held in the middle of a groove, as the relation's midpoint.
+  mateWidth:
+    `<path d="M2.5 7H7.5V15.5H16.5V7H21.5V20.5H2.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M9.5 3.5L14.5 3.5L14.5 15.5L9.5 15.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>`,
+  // A plate whose point rides on the curve of the relation's point on a curve.
+  matePath:
+    `<path d="M3 19C6.5 8.5 17.5 8.5 21 19" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M8.5 3L15.5 3L15.5 11.1L8.5 11.1Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="12" cy="11.1" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // Two plates that travel together, the placed one by its ratio of the other's travel.
+  mateLinearCoupler:
+    `<path d="M2.5 3.5L8.5 3.5L8.5 9.5L2.5 9.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M10.5 6.5H13" stroke="${REFERENCE}" stroke-width="1.5"/>` +
+    `<path d="M16 6.5L12.8 8.2L12.8 4.8Z" fill="${REFERENCE}" stroke="none"/>` +
+    `<path d="M2.5 14.5L8.5 14.5L8.5 20.5L2.5 20.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M10.5 17.5H18" stroke="${A}" stroke-width="1.5"/>` +
+    `<path d="M21.5 17.5L18.3 19.2L18.3 15.8Z" fill="${A}" stroke="none"/>`,
+  // A flat follower held on the lobe of a cam.
+  mateCam:
+    `<path d="M6 15.5a5.2 5.2 0 0 0 10.4 0C16.4 12 13.7 8.3 11.2 7.9C8.7 8.3 6 12 6 15.5z" fill="${GREY_LIGHT}"` +
+    ` stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<circle cx="11.2" cy="15.5" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<path d="M5 3L17.5 3L17.5 7.9L5 7.9Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>`,
+  // A pin that slides in the slot of a plate.
+  mateSlot:
+    `<path d="M2.5 6H21.5V18H2.5ZM8 9H16A3 3 0 0 1 16 15H8A3 3 0 0 1 8 9Z" fill-rule="evenodd"` +
+    ` fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M8 12H16" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<circle cx="14" cy="12" r="2.3" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  // Two leaves on one pin, the placed leaf turned up from the one that stays.
+  mateHinge:
+    `<path d="M6.5 19.2L21.5 19.2L21.5 14.8L6.5 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M8.23 18.35L17.16 6.93L13.69 4.22L4.77 15.65Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="6.5" cy="17" r="3.2" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<circle cx="6.5" cy="17" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A large wheel and a small one in mesh.
+  mateGear:
+    `<path d="M13.88 11.61L15.79 10.9L16.56 12.9L14.67 13.65L14.61 15.83L16.46 16.68L15.59 18.64L13.72` +
+    ` 17.83L12.14 19.33L12.85 21.24L10.85 22.01L10.1 20.12L7.92 20.06L7.07 21.91L5.11 21.04L5.92 19.17L4.42` +
+    ` 17.59L2.51 18.3L1.74 16.3L3.63 15.55L3.69 13.37L1.84 12.52L2.71 10.56L4.58 11.37L6.16 9.87L5.45 7.96L7.45` +
+    ` 7.19L8.2 9.08L10.38 9.14L11.23 7.29L13.19 8.16L12.38 10.03Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M15.43 9.81L14.12 11.22L12.78 9.81L14.25 8.58L13.85 6.92L11.98 6.49L12.53 4.62L14.34 5.28L15.57` +
+    ` 4.1L15.01 2.26L16.9 1.81L17.23 3.7L18.87 4.19L20.18 2.78L21.52 4.19L20.05 5.42L20.45 7.08L22.32 7.51L21.77` +
+    ` 9.38L19.96 8.72L18.73 9.9L19.29 11.74L17.4 12.19L17.07 10.3Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="9.15" cy="14.6" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17.15" cy="7" r="1.2" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A pinion in mesh with a rack below it.
+  mateRackPinion:
+    `<path d="M2.5 21.5L2.5 16.5L3.44 13.9L4.51 16.5L5.58 16.5L6.65 13.9L7.72 13.9L8.79 16.5L9.86 16.5L10.93` +
+    ` 13.9L12 13.9L13.07 16.5L14.14 16.5L15.21 13.9L16.28 13.9L17.35 16.5L18.42 16.5L19.49 13.9L20.56 13.9L21.5` +
+    ` 16.5L21.5 21.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M11.12 12.61L10.41 14.4L8.74 13.71L9.5 11.94L8.26 10.7L6.49 11.46L5.8 9.79L7.59 9.08L7.59 7.32L5.8` +
+    ` 6.61L6.49 4.94L8.26 5.7L9.5 4.46L8.74 2.69L10.41 2L11.12 3.79L12.88 3.79L13.59 2L15.26 2.69L14.5` +
+    ` 4.46L15.74 5.7L17.51 4.94L18.2 6.61L16.41 7.32L16.41 9.08L18.2 9.79L17.51 11.46L15.74 10.7L14.5` +
+    ` 11.94L15.26 13.71L13.59 14.4L12.88 12.61Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="12" cy="8.2" r="1.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A bolt turned through a nut, its thread across the shank.
+  mateScrew:
+    `<path d="M9.5 8L14.5 8L14.5 21.5L9.5 21.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M9.5 11.5l5-1.8M9.5 15l5-1.8M9.5 18.5l5-1.8" stroke="${A}" stroke-width="1.2"/>` +
+    `<path d="M6 2.5L18 2.5L18 8L6 8Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M3 13L9.5 13L9.5 18L3 18Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${PART_RIM}"/>` +
+    `<path d="M14.5 13L21 13L21 18L14.5 18Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>`,
+  // Two shafts at an angle, the cross of the joint where they meet.
+  mateUniversalJoint:
+    `<path d="M2.5 12L10 12L10 16L2.5 16Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<path d="M11.41 15.41L21.91 4.91L19.09 2.09L8.59 12.59Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${PART_RIM}"/>` +
+    `<circle cx="10" cy="14" r="3.4" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<path d="M10 12V16M8 14H12" stroke="${PAPER}" stroke-width="1.2"/>`,
 } as const;
 
 /** The name of an icon. */

@@ -642,10 +642,18 @@ fn the_values_of_the_controls_are_checked_before_anything_is_resolved() {
         FeatureError::Parameter(ParameterError::ConicShapeOutOfRange { .. })
     ));
     let (edge, _) = top_edge_and_its_vertices(&block().part, 1);
-    for fraction in [0.0, 1.0, f64::NAN] {
+    // From a vertex the share lies in (0, 1); without one, on a ring, in [0, 1).
+    for (from, fraction) in [
+        (Some(&a), 0.0),
+        (Some(&a), 1.0),
+        (Some(&a), f64::NAN),
+        (None, -0.25),
+        (None, 1.0),
+        (None, f64::NAN),
+    ] {
         let along = ControlPlace::Along {
             edge: edge.clone(),
-            from: Some(a.clone()),
+            from: from.cloned(),
             fraction,
         };
         assert!(matches!(
@@ -657,6 +665,56 @@ fn the_values_of_the_controls_are_checked_before_anything_is_resolved() {
         fails(vec![control(vertex.clone(), 1.0), control(vertex, 2.0)], false),
         FeatureError::Parameter(ParameterError::ControlsCoincide { set: 0, .. })
     ));
+}
+
+#[test]
+fn a_ring_takes_control_places_from_the_start_of_its_range_and_its_course_goes_on_around() {
+    // The top rim of a cylinder of radius 10, a ring: the radius 1 at the start of its range (the fraction 0) and 3
+    // half a turn further. Every cross section lies in a plane through the axis, where the spandrel of radius r has
+    // the area k·r², k = 1 − π/4, and its centroid at R − r + r / (6k) from the axis: it removes k·R·r² + (1/6 − k)·r³
+    // per radian (Pappus). Over half a turn π on which r runs straight from 1 to 3, ∫r² = π·(1 + 3 + 9)/3 and
+    // ∫r³ = π·(1 + 3)·(1 + 9)/4; the course goes on around from 3 back to 1 over the other half.
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 10.0));
+    let cylinder = extrude_with(
+        &mut part,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+    )
+    .expect("a cylinder");
+    let before = volume(&part, cylinder);
+    let rim = edge_reference(&part, cylinder, Token::Side, Token::End);
+    let at = |fraction: f64, size: f64| {
+        let place = ControlPlace::Along {
+            edge: rim.clone(),
+            from: None,
+            fraction,
+        };
+        control(place, size)
+    };
+    let set = FilletSet {
+        targets: vec![rim.clone()],
+        size: 1.0,
+        controls: vec![at(0.0, 1.0), at(0.5, 3.0)],
+    };
+    let name = part.new_feature_name(Token::Fillet);
+    let feature = FilletFeature::new(name, vec![set], true);
+    let index = part.insert(Feature::Fillet(feature));
+    part.regenerate(index)
+        .map_err(|f| f.error)
+        .expect("the ring regenerates");
+    let k = 1.0 - PI / 4.0;
+    let half = k * 10.0 * PI * 13.0 / 3.0 + (1.0 / 6.0 - k) * PI * 4.0 * 10.0 / 4.0;
+    let removed = before - volume(&part, index);
+    // The surface of a varying band is fitted within the linear resolution: the volume within that times the area of
+    // the band, 2π·10 around by an arc of about π/2·2 across.
+    let band = 2.0 * PI * 10.0 * PI;
+    assert!(
+        (removed - 2.0 * half).abs() < band * LINEAR_RESOLUTION,
+        "{removed} against {}",
+        2.0 * half
+    );
 }
 
 #[test]

@@ -39,7 +39,7 @@ import {
   placementMenu,
   selectedMembers,
 } from './commands';
-import { definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
+import { componentStatus, definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
 import {
   MATE_A_FIELD,
   MATE_B_FIELD,
@@ -192,6 +192,19 @@ describe('the texts of an assembly', () => {
     expect(stateMarker({ ...unsolved, fixed: true }, 'en')?.text).toBe('tree.state.fixed');
     expect(stateMarker(instance, 'en')).toBeNull();
     expect(stateMarker(image, 'en')).toBeNull();
+  });
+
+  it('says in words the state of a component: the tip of its marker, or fully defined; none for one that follows a seed', () => {
+    const [free, fixed, , , , instance, image] = VIEW.occurrences;
+    if (!free || !fixed || !instance || !image) {
+      throw new Error('the fixture has these occurrences');
+    }
+    for (const occurrence of [free, fixed, { ...free, state: { type: 'conflict' } as const }]) {
+      expect(componentStatus(occurrence, 'en')).toBe(stateMarker(occurrence, 'en')?.tip);
+    }
+    expect(componentStatus({ ...free, state: { type: 'free', freedom: 0 } }, 'en')).toBe(t('component.fullyDefined'));
+    expect(componentStatus(instance, 'en')).toBeNull();
+    expect(componentStatus(image, 'en')).toBeNull();
   });
 
   it('lists the occurrences one level below a path', () => {
@@ -451,7 +464,8 @@ describe('the page of a mate', () => {
     expect(page.offered).toBeNull();
     expect(offeredMateKinds(page)).toEqual(PAGE_MATE_KINDS);
     // Coincident is supported: it stays, and the page offers the pair's kinds in its own order, with the kinds a further
-    // role decides (the plane of a symmetric mate, the groove of a width), which the kernel cannot answer for a pair.
+    // role decides (the plane of a symmetric mate, the groove of a width, the second end of a slot, the planes of a
+    // hinge), which the kernel cannot answer for a pair.
     const answered = withMateKinds(page, a, b, MATE_KINDS);
     expect(answered).toEqual({ ...page, offered: { a, b, kinds: MATE_KINDS.kinds } });
     expect(answered.kind === 'mate' && offeredMateKinds(answered)).toEqual([
@@ -461,6 +475,8 @@ describe('the page of a mate', () => {
       'distance',
       'symmetric',
       'width',
+      'slot',
+      'hinge',
     ]);
     // Such a kind stays whatever the pair supports.
     const symmetric = matePage(null, { ...withMateKind(newMate(), 'symmetric'), a, b });

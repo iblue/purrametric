@@ -19,6 +19,7 @@ edge: NameId,
  */
 from: NameId | null, 
 /**
- * The share of the arc length, in (0, 1).
+ * The share of the arc length, in (0, 1); on a ring edge (without `from`) in [0, 1), 0 at the start of its
+ * curve.
  */
 fraction: number, };

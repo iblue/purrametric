@@ -909,7 +909,7 @@ fn place_courses(
                 run.course(&values(size), transition),
                 run.course(&values(rho), transition),
             );
-            for &(e, _) in run.edges() {
+            for &(e, along) in run.edges() {
                 let edge = input.edge(e);
                 for piece in lineage.pieces(world, e) {
                     let Some(chosen) = edges.get(&piece).filter(|c| group.contains(&c.spec)) else {
@@ -927,7 +927,7 @@ fn place_courses(
                         Ok(run.arc_length_at(e, share))
                     };
                     let ends = (s(x.start(), x.t0())?, s(x.end(), x.t1())?);
-                    let own = run.section_of(&chosen.section, (size.as_ref(), rho.as_ref()), ends);
+                    let own = run.section_of(&chosen.section, (size.as_ref(), rho.as_ref()), ends, along);
                     edges.insert(
                         piece,
                         Chosen {
@@ -981,9 +981,9 @@ fn split_vertices(
 
 /// The runs of the edges `mine` of one spec: the edges of `input` they are or are pieces of (`root`), joined where the
 /// links join two of their pieces at a vertex of `input`, each in order with its direction along the run; a run closes
-/// where its links lead around, and a ring edge alone is closed. The links do not pass a place where the blend runs out
-/// and an edge that is not blended: a run ends there, and the pieces of one edge split where the blend runs out inside
-/// it stay on one run.
+/// where its links lead around, also a closed edge whose links lead from its end into its start at its vertex, and a
+/// ring edge alone is closed. The links do not pass a place where the blend runs out and an edge that is not blended:
+/// a run ends there, and the pieces of one edge split where the blend runs out inside it stay on one run.
 ///
 /// # Errors
 /// [`BlendError::CourseWithoutLength`] for an edge without an arc length ([`Run::new`]).
@@ -997,28 +997,25 @@ fn runs_of(
     links: &BTreeMap<End, End>,
     root: &impl Fn(EdgeId) -> EdgeId,
 ) -> Result<Vec<Run>, BlendError> {
-    // Per end of an edge of the input, the end of the edge of the input it goes on into.
+    // Per end of an edge of the input, the end of the edge of the input it goes on into; a closed edge that goes on
+    // into itself at its vertex, from its end into its start.
     let mut next: BTreeMap<End, End> = BTreeMap::new();
+    // The end of a piece at the same end of its edge of the input, where the piece reaches it: the pieces run in the
+    // direction of their edge, so the end of a piece is the end of its edge and its start the start of its edge.
     let end_of = |piece: EdgeId, at_end: bool| -> Option<End> {
         let r = root(piece);
-        let x = world.edge(piece);
-        let v = if at_end { x.end() } else { x.start() }?.id();
-        let e = input.edge(r);
-        if e.end().is_some_and(|x| x.id() == v) {
-            Some((r, true))
-        } else if e.start().is_some_and(|x| x.id() == v) {
-            Some((r, false))
-        } else {
-            None
-        }
+        let (x, e) = (world.edge(piece), input.edge(r));
+        let (v, w) = match at_end {
+            true => (x.end(), e.end()),
+            false => (x.start(), e.start()),
+        };
+        (v?.id() == w?.id()).then_some((r, at_end))
     };
     for (&a, &b) in links {
         if !mine.contains(&a.0) || !mine.contains(&b.0) {
             continue;
         }
-        if let (Some(from), Some(to)) = (end_of(a.0, a.1), end_of(b.0, b.1))
-            && from.0 != to.0
-        {
+        if let (Some(from), Some(to)) = (end_of(a.0, a.1), end_of(b.0, b.1)) {
             next.insert(from, to);
         }
     }
@@ -1694,36 +1691,49 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
     edge.faces().map(|f| f.id()).collect()
 }
 
-/// Whether `f` continues the blend along `e` at their common vertex `v`: `f` is an edge with two lanes in different
-/// faces that is not smooth and opens to the same side at `v`; its direction at `v` continues that of `e` (the
-/// direction where the faces of each cross, [`FaceAlgorithmsEdgeRef::direction_at`]; the angle between them times the
-/// lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the opening there: by
-/// that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
-/// joins one across smooth edges at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
-/// both faces of `f` lie on the supports of `e`, whatever else ends at `v`.
+/// Whether the blend along the edge `e` of the end `a` goes on into the edge `f` of the end `b`, both ends at the
+/// vertex `v`: `f` is an edge with two lanes in different faces that is not smooth and opens to the same side at `v`;
+/// its direction at `b` continues that of `e` at `a` (the direction where the faces of each cross, away from the end,
+/// [`FaceAlgorithmsEdgeRef::direction_at_end`]; the angle between them times the lever L = r / cos(φ/2) at most the
+/// tolerance of `v`, at least the angular resolution, with φ the opening there: by that lever the cross sections of
+/// both blends move apart); each of its faces is a face of `e` or joins one across smooth edges at `v`, and every
+/// other edge at `v` is smooth, a change of support and not an end; or both faces of `f` lie on the supports of `e`,
+/// whatever else ends at `v`. The two ends of one closed edge whose both ends lie at `v` are two ends like any others:
+/// where its curve goes on through `v` into itself, the edge continues itself there.
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it, by the same lever as
 /// the tangents: an opening times L at most the tolerance of `v`, at least the angular resolution, moves the contact
 /// points of the two balls by no more than that tolerance and is none. A conservative flag left by an earlier
 /// operation must not change which chain is propagated or linked from explicit selections.
-fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
-    continues_within(world, e, f, v, radius, None)
+///
+/// # Preconditions
+/// `a` and `b` are two different ends of edges, both at `v`.
+fn continues(world: &World, a: End, b: End, v: VertexId, radius: f64) -> bool {
+    continues_within(world, a, b, v, radius, None)
 }
 
-/// [`continues`], and where the tangents of `e` and `f` really kink at `v` by no more than `kink`, that kink taken as
-/// tangent, also at every other edge at `v` that would have to be smooth. A tangent join with a side edge that is not
-/// smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
-fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64, kink: Option<f64>) -> bool {
+/// [`continues`], and where the tangents at the ends `a` and `b` really kink at `v` by no more than `kink`, that kink
+/// taken as tangent, also at every other edge at `v` that would have to be smooth. A tangent join with a side edge that
+/// is not smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
+///
+/// # Preconditions
+/// Those of [`continues`].
+fn continues_within(world: &World, a: End, b: End, v: VertexId, radius: f64, kink: Option<f64>) -> bool {
+    assert!(a != b, "an end goes on into another end, got {a:?} twice");
+    let ((e, e_end), (f, f_end)) = (a, b);
     let (ea, fa) = (world.edge(e), world.edge(f));
-    if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
+    if fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
     }
-    let (oe, of) = (ea.convexity(ea.leaving(v).0), fa.convexity(fa.leaving(v).0));
+    let (oe, of) = (
+        ea.convexity(ea.leaving_end(e_end).0),
+        fa.convexity(fa.leaving_end(f_end).0),
+    );
     let phi = match (oe, of) {
         (Convexity::Convex(a), Convexity::Convex(_)) | (Convexity::Concave(a), Convexity::Concave(_)) => a,
         _ => return false,
     };
     // Without a direction at `v` (a curve whose tangent vanishes there) nothing tells that `f` goes on along `e`.
-    let ((_, Some(de)), (_, Some(df))) = (ea.direction_at(v), fa.direction_at(v)) else {
+    let ((_, Some(de)), (_, Some(df))) = (ea.direction_at_end(e_end), fa.direction_at_end(f_end)) else {
         return false;
     };
     let lever = radius / cos(phi / 2.0);
@@ -1817,10 +1827,10 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
             == Coincidence::Same
 }
 
-/// Whether the blends along `e` and `f`, which continue each other at their common vertex `v` ([`continues`]), meet
-/// at the cross section through `v` and share it as a joint: on each side the balls of both stand there on the same
-/// support, or on supports that join smoothly where the ball passes from one to the other. Where they do not, the two
-/// blends are two rounds that end at `v` and meet in a mitre.
+/// Whether the blends along the edge `e` of the end `a` and the edge `f`, which continue each other at their common
+/// vertex `v` ([`continues`]), meet at the cross section through `v` and share it as a joint: on each side the balls
+/// of both stand there on the same support, or on supports that join smoothly where the ball passes from one to the
+/// other. Where they do not, the two blends are two rounds that end at `v` and meet in a mitre.
 ///
 /// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both balls, whatever
 /// else ends at `v` between them. Otherwise the edges at `v` between the support of `e` and the face of `f` lie under
@@ -1832,14 +1842,15 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
 /// local tolerance, which is what a cross curve shared by both blends may carry.
 ///
 /// # Preconditions
-/// `f` continues `e` at `v` ([`continues`]).
+/// `a` lies at `v`, and an end of `f` there continues it ([`continues`]).
 ///
 /// # Cost
 /// The edges at `v`; where one without the smooth flag lies between different supports, the cross section of `e` at
 /// `v`, about a dozen Newton solves, and the opening of each such edge at one place.
-fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
+fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, radius: f64) -> bool {
+    let (e, at_end) = a;
     let (ea, fa) = (world.edge(e), world.edge(f));
-    let (te, along) = ea.direction_at(v);
+    let (te, along) = ea.direction_at_end(at_end);
     let convex = match ea.convexity(te) {
         Convexity::Convex(_) => true,
         Convexity::Concave(_) => false,
@@ -2049,27 +2060,29 @@ fn grow(
             .filter_map(|(v, at_end)| v.map(|v| (v.id(), at_end)))
             .collect();
         for (v, at_end) in vertices {
-            let candidates: Vec<EdgeId> = world
+            // The ends at `v` of the other edges there that are not chosen; of a closed edge both ends.
+            let candidates: Vec<End> = world
                 .vertex(v)
                 .edges()
-                .map(|f| f.id())
-                .filter(|&f| {
-                    f != e && !edges.contains_key(&f) && continues_within(world, e, f, v, blended.radius, Some(kink))
-                })
+                .filter(|f| f.id() != e && !edges.contains_key(&f.id()))
+                .flat_map(|f| [((f.id(), false), f.start()), ((f.id(), true), f.end())])
+                .filter(|(_, x)| x.is_some_and(|x| x.id() == v))
+                .map(|(end, _)| end)
+                .filter(|&b| continues_within(world, (e, at_end), b, v, blended.radius, Some(kink)))
                 .collect();
-            let [f] = candidates[..] else {
+            let [(f, f_end)] = candidates[..] else {
                 continue;
             };
             if !admit(f) {
                 continue;
             }
-            match continuation(world, f, v, &blended) {
+            match continuation(world, (f, f_end), &blended) {
                 Ok(Some((opening, place))) => {
                     let (piece, rest) = match place {
                         None => (f, None),
                         Some(place) => {
                             // The first piece keeps the start of the edge, the second its end.
-                            let from_start = world.edge(f).start().is_some_and(|x| x.id() == v);
+                            let from_start = !f_end;
                             let pieces = split_at(world, f, &[place]);
                             let (piece, rest) = if from_start {
                                 (pieces.pieces[0], pieces.pieces[1])
@@ -2117,11 +2130,11 @@ fn grow(
     refused
 }
 
-/// The part of `f` by which a chain of `blended` goes on from the vertex `v` where `f` continues it: its opening, and
-/// the place inside `f` where the part ends and the blend runs out, none where it is all of `f`. Its check
-/// ([`check_for`]) runs over the range from `v` up to the place nearest to `v` while it finds places, so that the part
-/// opens to one side. None where the part opens to the other side than the chain, which then ends at `v` without a
-/// failure.
+/// The part of the edge `f` by which a chain of `blended` goes on from its end `at_end`, where `f` continues it: its
+/// opening, and the place inside `f` where the part ends and the blend runs out, none where it is all of `f`. Its
+/// check ([`check_for`]) runs over the range from that end up to the place nearest to it while it finds places, so
+/// that the part opens to one side. None where the part opens to the other side than the chain, which then ends at the
+/// vertex there without a failure.
 ///
 /// # Errors
 /// That of the check of the part; [`BlendUnsupported::RunOut`] for a part that runs out where its ball does not fit (a
@@ -2132,12 +2145,11 @@ fn grow(
 /// That of [`check`] per range, and the surface of the blend over the part where it runs out.
 fn continuation(
     world: &World,
-    f: EdgeId,
-    v: VertexId,
+    (f, at_end): End,
     blended: &Chosen,
 ) -> Result<Option<(Opening, Option<Place>)>, BlendError> {
     let edge = world.edge(f);
-    let from_start = edge.start().is_some_and(|x| x.id() == v);
+    let from_start = !at_end;
     let mut range = (edge.t0(), edge.t1());
     let mut cut = None;
     let opening = loop {
@@ -2157,7 +2169,7 @@ fn continuation(
                     (places[places.len() - 1], open[open.len() - 1])
                 };
                 if !opens {
-                    // The ball does not touch the supports on their sides from `v` on: the chain ends at `v`.
+                    // The ball does not touch the supports on their sides from that end on: the chain ends there.
                     return Ok(None);
                 }
                 range = if from_start {
@@ -2316,8 +2328,8 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 .filter(|&b| {
                     let chosen = &edges[&a.0];
                     b != a
-                        && continues(world, a.0, b.0, v, chosen.radius)
-                        && meet_at_the_cross_section(world, a.0, b.0, v, chosen.radius_at(a.1))
+                        && continues(world, a, b, v, chosen.radius)
+                        && meet_at_the_cross_section(world, a, b.0, v, chosen.radius_at(a.1))
                 })
                 .collect();
             if let [b] = partners[..] {
@@ -2619,6 +2631,11 @@ mod tests {
         (body, halves, vertex)
     }
 
+    /// The end of `edge` at `vertex`, of an edge whose ends lie at two vertices.
+    fn end_at(world: &World, edge: EdgeId, vertex: VertexId) -> End {
+        (edge, world.edge(edge).end().is_some_and(|v| v.id() == vertex))
+    }
+
     /// The chains of the round of radius `r` of `edges` of `body`, named together.
     fn chains_of(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
         let specs = [BlendChainSpec {
@@ -2637,11 +2654,29 @@ mod tests {
         let mut world = World::new();
         let (body, halves, vertex) = loft_whose_side_edge_is_smooth_at_the_bottom(&mut world);
         assert!(
-            continues(&world, halves[0], halves[1], vertex, 1.0),
+            continues(
+                &world,
+                end_at(&world, halves[0], vertex),
+                end_at(&world, halves[1], vertex),
+                vertex,
+                1.0
+            ),
             "tangent at the vertex"
         );
-        assert!(!meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 1.0));
-        assert!(!meet_at_the_cross_section(&world, halves[1], halves[0], vertex, 1.0));
+        assert!(!meet_at_the_cross_section(
+            &world,
+            end_at(&world, halves[0], vertex),
+            halves[1],
+            vertex,
+            1.0
+        ));
+        assert!(!meet_at_the_cross_section(
+            &world,
+            end_at(&world, halves[1], vertex),
+            halves[0],
+            vertex,
+            1.0
+        ));
         let chains = chains_of(&mut world, body, &halves, 1.0);
         assert_eq!(chains.len(), 2, "two rounds that meet in a mitre");
         assert!(chains.iter().all(|c| c.edges.len() == 1));
@@ -2653,7 +2688,13 @@ mod tests {
         // 0.0002 apart, within the largest local tolerance, and the edges are one chain as across a smooth edge.
         let mut world = World::new();
         let (body, halves, vertex) = loft_whose_side_edge_is_smooth_at_the_bottom(&mut world);
-        assert!(meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 0.05));
+        assert!(meet_at_the_cross_section(
+            &world,
+            end_at(&world, halves[0], vertex),
+            halves[1],
+            vertex,
+            0.05
+        ));
         let chains = chains_of(&mut world, body, &halves, 0.05);
         assert_eq!(chains.len(), 1, "one round over the joint");
         assert_eq!(chains[0].edges.len(), 2);
@@ -2685,8 +2726,20 @@ mod tests {
             matches!(opening, Convexity::Convex(a) if a > 1e-7 && a < 1e-6),
             "an opening far above the angular resolution, got {opening:?}"
         );
-        assert!(continues(&world, halves[0], halves[1], vertex, 1.0));
-        assert!(meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 1.0));
+        assert!(continues(
+            &world,
+            end_at(&world, halves[0], vertex),
+            end_at(&world, halves[1], vertex),
+            vertex,
+            1.0
+        ));
+        assert!(meet_at_the_cross_section(
+            &world,
+            end_at(&world, halves[0], vertex),
+            halves[1],
+            vertex,
+            1.0
+        ));
         let chains = chains_of(&mut world, body, &halves, 1.0);
         assert_eq!(chains.len(), 1, "one round over the joint");
     }
@@ -2699,11 +2752,17 @@ mod tests {
         let mut world = World::new();
         let (_, halves, vertex) = loft_with_the_corner_at(&mut world, 10.001, 10.001);
         assert!(!world.edge(side_edge(&world, halves, vertex)).is_smooth());
-        assert!(!continues(&world, halves[0], halves[1], vertex, 1.0));
+        assert!(!continues(
+            &world,
+            end_at(&world, halves[0], vertex),
+            end_at(&world, halves[1], vertex),
+            vertex,
+            1.0
+        ));
         assert!(continues_within(
             &world,
-            halves[0],
-            halves[1],
+            end_at(&world, halves[0], vertex),
+            end_at(&world, halves[1], vertex),
             vertex,
             1.0,
             Some(WIDE_KINK)
@@ -2749,8 +2808,50 @@ mod tests {
         };
         let pieces = split_at(&mut world, edge, &[place]).pieces;
         let vertex = world.edge(pieces[0]).end().expect("a piece has vertices").id();
-        assert!(continues(&world, pieces[0], pieces[1], vertex, 1.0));
-        assert!(meet_at_the_cross_section(&world, pieces[0], pieces[1], vertex, 1.0));
+        assert!(continues(
+            &world,
+            end_at(&world, pieces[0], vertex),
+            end_at(&world, pieces[1], vertex),
+            vertex,
+            1.0
+        ));
+        assert!(meet_at_the_cross_section(
+            &world,
+            end_at(&world, pieces[0], vertex),
+            pieces[1],
+            vertex,
+            1.0
+        ));
+    }
+
+    #[test]
+    fn a_closed_edge_that_goes_on_into_itself_at_its_vertex_is_a_closed_chain_of_one_edge() {
+        // The top rim of a column split at one place: its end continues its start at the vertex, as the ends of the
+        // two halves of a rim split twice do, and the chain of the round goes around it once, closed as the ring.
+        let mut world = World::new();
+        let body = crate::boolean_tests::column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        crate::boolean_tests::name_all(&mut world);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.middle().z > 10.0)
+            .map(|e| e.id())
+            .expect("the top rim");
+        let ring = chains_of(&mut world.clone(), body, &[rim], 1.0);
+        let t = world.edge(rim).t0() + 1.0;
+        let point = world.edge(rim).curve().eval(t);
+        let vertex = world.add_vertex(point, None, None);
+        world.split_edge(rim, t, vertex);
+        assert!(continues(&world, (rim, true), (rim, false), vertex, 1.0));
+        assert!(continues(&world, (rim, false), (rim, true), vertex, 1.0));
+        assert!(meet_at_the_cross_section(&world, (rim, true), rim, vertex, 1.0));
+        let closed = chains_of(&mut world, body, &[rim], 1.0);
+        assert_eq!((ring.len(), closed.len()), (1, 1));
+        assert!(ring[0].closed && ring[0].joints.is_empty());
+        assert!(closed[0].closed && closed[0].edges == vec![rim]);
+        assert_eq!(closed[0].joints.len(), 1);
+        assert_eq!(closed[0].joints[0].vertex, vertex);
+        assert!(closed[0].end_vertices(&world).is_empty());
     }
 
     /// Per end of the only edge of `chain` (start, end), whether it lies at `point`.

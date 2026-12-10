@@ -1838,6 +1838,9 @@ impl Coded for MateError {
             MateError::FootAmbiguous { mate } => {
                 data.segment("Mate").segment("FootAmbiguous").objects([mate]);
             }
+            MateError::NotASlot { mate } => {
+                data.segment("Mate").segment("NotASlot").objects([mate]);
+            }
             MateError::Parameter { mate, error } => {
                 data.segment("Parameter");
                 match *error {
@@ -1855,6 +1858,12 @@ impl Coded for MateError {
                     }
                     MateParameterError::CouplerRatioZero { value } => {
                         data.segment("CouplerRatioZero").objects([mate]).number(value);
+                    }
+                    MateParameterError::RatioNotPositive { value } => {
+                        data.segment("RatioNotPositive").objects([mate]).number(value);
+                    }
+                    MateParameterError::PitchNotPositive { value } => {
+                        data.segment("PitchNotPositive").objects([mate]).number(value);
                     }
                     MateParameterError::Malformed => {
                         data.segment("MateMalformed").objects([mate]);
@@ -2276,6 +2285,7 @@ mod tests {
             (MateError::NotAChain { mate: mate() }, "Mate.NotAChain"),
             (MateError::FootLost { mate: mate() }, "Mate.FootLost"),
             (MateError::FootAmbiguous { mate: mate() }, "Mate.FootAmbiguous"),
+            (MateError::NotASlot { mate: mate() }, "Mate.NotASlot"),
         ] {
             let view = error_view(&error, &mut names);
             assert_eq!(
@@ -2292,6 +2302,16 @@ mod tests {
             (
                 MateParameterError::CouplerRatioZero { value: 0.0 },
                 "Parameter.CouplerRatioZero",
+                0.0,
+            ),
+            (
+                MateParameterError::RatioNotPositive { value: -2.0 },
+                "Parameter.RatioNotPositive",
+                -2.0,
+            ),
+            (
+                MateParameterError::PitchNotPositive { value: 0.0 },
+                "Parameter.PitchNotPositive",
                 0.0,
             ),
         ] {

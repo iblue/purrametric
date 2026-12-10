@@ -46,7 +46,7 @@ The values a user gives (r, w, rho, offsets) are the **values of the section**. 
 
 ### 2. A course is a value at every place of a run
 
-**The run.** A run is a path of Edges of the Body in which each goes on into the next at their common Vertex by the rule of the propagation (`continues_within` of phase A, with the kink of the propagation; `continues` between the Edges given where propagation is off): the Edges of the set and the Edges propagation reaches from them. A closed run has no ends. The run is formed with the largest size of the set (the set's value and all its control values, `BlendSection::max_size`) as the lever that turns an angle into a distance, as today's chain is, so it exists before any value at a place is known.
+**The run.** A run is a path of Edges of the Body in which each goes on into the next at their common Vertex by the rule of the propagation (`continues_within` of phase A, with the kink of the propagation; `continues` between the Edges given where propagation is off): the Edges of the set and the Edges propagation reaches from them. A closed run has no ends. A closed Edge that goes on into itself at its Vertex is a closed run of one Edge, closed at that Vertex: the same run as the ring Edge on the same Curve, and the two give the same band. Whether an Edge goes on into another is asked of their ends at the Vertex, and the two ends of one closed Edge there are two ends like any others; the chain of the blend over such an Edge is closed as well (the blend joint design, "The two ends of a closed Edge at its Vertex"). The run is formed with the largest size of the set (the set's value and all its control values, `BlendSection::max_size`) as the lever that turns an angle into a distance, as today's chain is, so it exists before any value at a place is known.
 
 The run is not the chain. A chain of the blend (the blend joint design) is a stretch of a run over which the band has common cross sections: a run-out inside an Edge (the run-out design) and a mitre between two Edges whose balls do not meet (Proposal G) cut the band, not the course. So the values on both sides of such a place are those of one course.
 
@@ -56,13 +56,15 @@ The run is made of the Edges phase A keeps for the blend and links, and of the p
 
 **The course.** A course gives one value at every place:
 
-- **Control places** carry given values. A control place is a Vertex of an Edge of the run, or a place inside such an Edge at a fraction q (0 < q < 1) of its arc length, measured from one of its Vertices. On a ring Edge, which has no Vertex, q is measured from the start of the range of the Edge.
+- **Control places** carry given values. A control place is a Vertex of an Edge of the run, or a place inside such an Edge at a fraction q (0 < q < 1) of its arc length, measured from one of its Vertices. On a ring Edge, which has no Vertex, q is measured from the start of the range of the Edge, and 0 ≤ q < 1: every point of a ring is inside it, the start of its range too, and q = 1 is that same place.
+- **Control places follow each other along the run in the order of their places**, whatever order they are given in.
 - **Between two control places that follow each other along the run**, the value depends on those two alone, by the share t of the arc length of the run between them:
   - *Straight:* v = v₀ + (v₁ − v₀)·t.
   - *Smooth:* v = v₀ + (v₁ − v₀)·(3t² − 2t³), the cubic with slope zero at both control places.
 - **Beyond the outermost control places, inside the run,** the value is held. This covers the Edges that propagation adds beyond them.
 - **Beyond an end of the run** there is no Edge and no place. Where the band is continued there to reach a cap or a mitre, it is the continuation of its last piece: the Surface of that piece runs on, with the course as the polynomial it is on that piece (the constant of a held stretch, the line or the cubic otherwise).
 - A run without a control place has the set's value everywhere. A run with one control place has that value everywhere. On a closed run the control places follow each other around it, and nothing is held.
+- **Around a closed run** a place has the share of the arc length of the run from the place where the run closes: its first Vertex, or the start of the range of a ring Edge alone. A share and the same share plus one run are one place. The stretch from the last control place to the first goes on over the place where the run closes, and so does the piece of the band on it. A piece records its part of the course as an arc of the run (`RunCourse::part`): the share at its start and the share at its end, which lies after the start along the run and before it against the run, by at most one run; where the piece crosses the place where the run closes, its end is a run further on that side. With one control place the piece is the whole run. Whatever asks a part for its stretch or its middle counts around the run.
 
 What follows:
 
@@ -190,6 +192,10 @@ The cases follow from four questions: where the control places lie, how the cour
 | 26 | a straight Edge between two planes, straight radius course (the old domain) | every section lies in the plane across the Edge | procedural; the Surface is a cone over a circle oblique to its axis |
 | 27 | an Edge on which no blend can be built (smooth, laminar) between Edges of the set, or a run-out inside an Edge of the run | the Edge without a blend is on no run and ends the runs beside it; across a run-out inside an Edge the course runs on by arc length | the band is cut there; beyond a run-out the values are those of the course; beyond an Edge without a blend those of the course of the other run, the set's value where no control place lies on it |
 | 28 | the band of a varying piece folds | `band_folds` | `TooBig(edge, t)` |
+| 29 | a closed Edge with one Vertex at which it goes on into itself (a rim whose circle has a Vertex) | a closed run of one Edge that closes at the Vertex, the same run as the ring Edge on its Curve; its end goes on into its start | the band of the ring Edge, split at the Vertex as at every Vertex of a run; without a control place one Face around, as on the ring |
+| 30 | one control place on a closed run | that value everywhere (case 3) | a ring Edge is split at the place into a closed Edge; one Face around the run, whose cross section at the place joins it to itself, separates nothing and goes: the Edges of the constant round on the ring |
+| 31 | a control place at the start of the range of a ring Edge (q = 0) | the place where the run closes, a place of the ring like any other | the ring is split there; the piece before it ends a run further |
+| 32 | control places given in another order than that of their places along the run | the course takes them in the order of their places | as if given in that order |
 
 ## Feature definition
 
@@ -216,7 +222,7 @@ Transition::Straight | Transition::Smooth
 | `ControlPlace::Vertex` | a Vertex of an Edge of the set, or of an Edge the run propagates to | reference to a Vertex | – |
 | `ControlPlace::Along::edge` | an Edge of the set, or an Edge the run propagates to | reference to an Edge | – |
 | `ControlPlace::Along::from` | the Vertex q is measured from; none only on a ring Edge (from the start of its range) | reference to a Vertex of `edge` | the first Vertex of the Edge when the user adds the place |
-| `ControlPlace::Along::fraction` | q, the fraction of the arc length of the referenced Edge from `from` | (0, 1), no unit (the UI shows %) | `DEFAULT_CONTROL_FRACTION` = 0.5, the middle of the Edge |
+| `ControlPlace::Along::fraction` | q, the fraction of the arc length of the referenced Edge from `from` | (0, 1); [0, 1) on a ring Edge (no `from`); no unit (the UI shows %) | `DEFAULT_CONTROL_FRACTION` = 0.5, the middle of the Edge |
 | `FilletKind::Sets::transition` | straight or smooth between control places, for every course of the feature | – | `Straight` |
 
 A control gives a value per parameter of the cross section. A parameter the cross section does not have (a rho on a circular section) is kept and not read, so switching the cross section back and forth keeps what the user entered.
@@ -225,7 +231,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
 
 - A `ControlPlace::Along` refers to the Edge as the user picked it. If an earlier feature splits that Edge, the reference resolves to several Edges, and q is measured along all of them from `from`. The place does not move to one of the pieces.
 - A `ControlPlace::Vertex` whose Vertex is gone, or an `Along` whose `from` is gone, fails like every lost reference (`FeatureError::Reference`).
-- A place on a ring Edge is measured from the start of the range of the Edge. It is as stable as the frame of the Curve of that Edge (the circle of a sketch keeps it), and it is the only origin a ring has.
+- A place on a ring Edge is measured from the start of the range of the Edge, q = 0 at that start. It is as stable as the frame of the Curve of that Edge (the circle of a sketch keeps it), and it is the only origin a ring has.
 - The Faces of the band keep today's names (`Blend` after the Edge, `Corner` after the Vertex, `End` after the Edge and the Vertex).
 - The pieces of one Edge split at a control place carry the same name. The namer tells them apart as it does every group of Faces of one name (`LinkKind::Twin`).
 

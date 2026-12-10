@@ -81,13 +81,14 @@ pub enum ControlPlace {
     Vertex(VertexId),
     /// A place inside the path of edges `path`, the edges an edge the caller picked became, in order from `from`: the
     /// share `fraction` of their arc length from `from`. Without `from` only on a ring edge, from the start of its
-    /// range.
+    /// range, which is a place inside the ring as well.
     Along {
         /// The edges in order from `from`, each continuing the one before at a common vertex.
         path: Vec<EdgeId>,
         /// The vertex the share is measured from, an end of the first edge of the path.
         from: Option<VertexId>,
-        /// The share of the arc length of the path, in (0, 1).
+        /// The share of the arc length of the path, in (0, 1); on a ring edge (without `from`) in [0, 1), 0 at the start
+        /// of its range.
         fraction: f64,
     },
 }
@@ -352,31 +353,34 @@ impl Run {
         Some(Arc::new(RunCourse::new(samples, transition, self.closed)))
     }
 
-    /// The section over the edge of the run between the arc lengths `sa` at its start and `sb` at its end, as its face
-    /// records it: `section` with its size replaced by the part of the course `size` over the edge and its rho by that
-    /// of `rho` ([`RunCourse::part`], at the shares of the length of the run at its ends), where those are given; a
-    /// course not given keeps the value of `section`. The blend builds with the polynomial of each part
-    /// ([`BlendSection::polynomial`]). Two edges that share a vertex give the same values there, exactly, where they
-    /// pass the same arc length.
+    /// The section over the edge of the run between the arc lengths `sa` at its start and `sb` at its end, the edge
+    /// along the run with `along`, as its face records it: `section` with its size replaced by the part of the course
+    /// `size` over the edge and its rho by that of `rho` ([`RunCourse::part`], at the shares of the run at its ends,
+    /// [`Run::part_shares`]), where those are given; a course not given keeps the value of `section`. The blend builds
+    /// with the polynomial of each part ([`BlendSection::polynomial`]). Two edges that share a vertex give the same
+    /// values there, exactly, where they pass the same arc length.
     ///
     /// # Preconditions
-    /// `sa` ≠ `sb`, no control place strictly between them; the courses are courses of this run ([`Run::course`]); a
-    /// course only on a section of a ball, of the rho only on a conic.
+    /// `sa` and `sb` lie in [0, length of the run], no control place strictly between them along the edge; they
+    /// differ, but on a closed run of one control place, where the edge from the place back to it is the whole run;
+    /// the courses are courses of this run ([`Run::course`]); a course only on a section of a ball, of the rho only on a
+    /// conic.
     ///
     /// # Cost
-    /// O(1) without a course; one allocation otherwise.
+    /// O(1) without a course; O(control places) and one allocation otherwise.
     pub fn section_of(
         &self,
         section: &Arc<BlendSection>,
         (size, rho): (Option<&Arc<RunCourse>>, Option<&Arc<RunCourse>>),
         (sa, sb): (f64, f64),
+        along: bool,
     ) -> Arc<BlendSection> {
         if size.is_none() && rho.is_none() {
             return section.clone();
         }
-        let length = self.length();
+        let (f0, f1) = self.part_shares((sa, sb), along);
         let part = |course: Option<&Arc<RunCourse>>, law: &pm_geometry::Law| match course {
-            Some(course) => RunCourse::part(course, sa / length, sb / length),
+            Some(course) => RunCourse::part(course, f0, f1),
             None => law.clone(),
         };
         Arc::new(match section.as_ref() {
@@ -392,6 +396,39 @@ impl Run {
             },
             BlendSection::Chamfer(..) => unreachable!("a chamfer has no course"),
         })
+    }
+
+    /// The shares of the run at the start and the end of an edge between the arc lengths `sa` at its start and `sb` at
+    /// its end, the edge along the run with `along`, as [`RunCourse::part`] takes them: the arc lengths over the length
+    /// of the run. On a closed run the end lies after the start along the run and before it against the run: an end
+    /// at or before the start along the run (at or after it against the run) is that of an edge over the place where
+    /// the run closes, and lies a run further on that side; with one control place on a closed run the edge from the
+    /// place back to it is the whole run.
+    ///
+    /// # Preconditions
+    /// `sa` and `sb` lie in [0, length of the run].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn part_shares(&self, (sa, sb): (f64, f64), along: bool) -> (f64, f64) {
+        let length = self.length();
+        // The same quotient as the shares of the control places ([`Run::course`]), so that the end of an edge at a
+        // control place has the share of the place, to the last bit, also a run further.
+        let (f0, f1) = (sa / length, sb / length);
+        if !self.closed {
+            return (f0, f1);
+        }
+        let way = compare_exact(
+            f1,
+            f0,
+            "shares of places of one run, apart or one: an end at or before the start along the run only where the edge \
+             crosses the place where the run closes",
+        );
+        match (along, way) {
+            (true, Ordering::Greater) | (false, Ordering::Less) => (f0, f1),
+            (true, Ordering::Less | Ordering::Equal) => (f0, f1 + 1.0),
+            (false, Ordering::Greater | Ordering::Equal) => (f0, f1 - 1.0),
+        }
     }
 }
 

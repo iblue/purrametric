@@ -23,13 +23,14 @@ The title bar is dark, everything else light. A disabled button in the Command T
 
 **One color rule for all icons:** grey (or the current text color) is what already exists; the accent is what the command creates or changes. So Extrude shows a blue body on a grey plane, Revolve a blue cylinder missing a quarter, with its grey axis, Sweep a blue curved bar starting at the grey profile, Hole a grey block with a bore whose wall and rim are in the accent, Mirror a grey body, the mirror plane and its blue mirror image, Linear Pattern a grey cube and two blue ones in a row, Circular Pattern a grey axis with a dashed track, a grey cube and three blue ones on it, Transform a small grey cube, an arrow in the accent and the moved body in blue, Parallel a grey reference line and a blue line that is made parallel.
 
-The icons belong to six families:
+The icons belong to seven families:
 
 | Family | Visual language | Icons |
 |---|---|---|
 | volumes and planes | isometric, faces shaded, outline in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `subd`, `fillet`, `chamfer`, `moveFace`, `draft`, `lip`, `hole`, `rib`, `massProperties`, `xray`, `measure`, `section`, `draftAnalysis`, `continuity`, `appearance`, `sketch`, `spatialSketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin`, `assembly`, `insertComponent`, `newComponent`, `editInContext`, `exitInContext`, `updateInContext`, `componentLinearPattern`, `componentCircularPattern`, `mirrorComponents`, `moveComponent`, `explodedView`, `replacePart` |
 | analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
 | sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix`, `floatComponent`, `editCurve` |
+| mates | flat like the sketch relation of the nearest meaning, whose lines become the parts: the part that stays a plate in `GREY_LIGHT` with a rim in `REFERENCE`, the part the mate places a plate in `ACCENT_LIGHT` with a rim in the accent, both `PART_RIM` wide; the relation's sign in its colours | `mateCoincident`, `mateParallel`, `matePerpendicular`, `mateTangent`, `mateConcentric`, `mateLock`, `mateDistance`, `mateAngle`, `mateProfileCentre`, `mateSymmetric`, `mateWidth`, `matePath`, `mateLinearCoupler`, `mateCam`, `mateSlot`, `mateHinge`, `mateGear`, `mateRackPinion`, `mateScrew`, `mateUniversalJoint` |
 | operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
 | controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, menus, debugger, e.g. `new`, `newAssembly`, `open`, `save`, `download`, `exportStep`, `exportStl`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport`, `bom`, `copyComponent`, `makeIndependent`, `updateFromLibrary` |
 | states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
@@ -77,6 +78,14 @@ The icons belong to six families:
 - Splines: a spline by control points shows its control polygon dashed in `GUIDE`, its points off the curve; a spline through points has its points on the curve. `editCurve` draws the input curve in `REFERENCE` and the edited curve in the accent over its control polygon, the moved control point as a highlighted point with an arrow in the accent. A command that keeps the shape of a spline (insert a point, raise the degree, convert, show handles) draws the curve in `REFERENCE` and what it adds in the accent.
 - Continuity above tangency shows the curvature comb (teeth `OUTLINE`, envelope `ACTION` in the accent) under a reference curve continued by the constrained one: G2 with an envelope that meets in a corner at the joint, G3 with one that runs through it smoothly.
 
+### Mates
+
+- Each mate is drawn from the relation of the nearest meaning, its lines thickened into plates, so that the two read as related beside each other and apart at a glance: coincident a plate on the face of another, the face they share wide in the accent with the relation's point; parallel the relation's two lines as plates; perpendicular a plate standing on another with the right angle; tangent a plate on a round with the point of contact; concentric a pin on the axis of a round part with the common centre; lock a padlock whose body is the two parts; distance two plates with the dimension between them; angle a plate turned up from another with the dimension as an arc; profile centre a square centred on a larger one on their centre lines; symmetric two mirrored plates beside the dashed plane; width a tab in the middle of a groove; path a plate whose point rides on a curve; linear coupler two plates whose travels are arrows of different length.
+- The mechanical mates have no relation of their meaning and are drawn by the same rule from the machine element: a flat follower on a cam, a pin in the slot of a plate, two leaves on one pin, two wheels in mesh, a pinion on a rack, a bolt through a nut, two shafts bent at the cross of a joint.
+- A plate is at least 4 units wide, so that its fill stays visible inside its rim at 16 px. A part too small for a fill (a pin) is a disc in the accent with a rim in `PAPER`, like a highlighted point; centres and pivots are the points of the relations. A line that stands for a part and has to show on the dark title bar too (the shackle of the lock) is in `REFERENCE`, not in `INK`.
+- The command Mate and the page of a mate show `mateCoincident`.
+- The set was checked on a contact sheet (each mate beside its relation at 16, 26, 48 and 96 px, at 19 px on the title bar and disabled, and the 16 px ones enlarged) and signed off by the coordinator in the user's absence on 2026-12-10.
+
 ### Controls and states
 
 - Lines in `currentColor` with the width `LINE_WIDTH` (that is the default of the component, an element then needs no attributes of its own), round ends and corners.
@@ -101,6 +110,7 @@ All colors and widths the set shares are constants in `icons.tsx`; an icon uses 
 | `OUTLINE` | 1.1 | outlines of volumes and planes: thinner than lines, so that small faces keep their color |
 | `ACTION` | 1.9 | what a sketch command creates |
 | `GUIDE_WIDTH` | 1 | guide lines |
+| `PART_RIM` | 1.4 | rims of the parts of a mate: as wide as their fill stays visible inside it at 16 px |
 
 ### Grid and margin
 

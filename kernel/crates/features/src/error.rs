@@ -552,7 +552,7 @@ pub enum ParameterError {
         control: usize,
     },
     /// Fillet: the fraction of a control place inside an edge outside (0, 1), both ends excluded: at the ends the place
-    /// is a vertex.
+    /// is a vertex. On a ring edge, which has no vertex, outside [0, 1): 0 is the start of its range, 1 the same place.
     ControlFractionOutOfRange {
         /// The fraction.
         fraction: f64,

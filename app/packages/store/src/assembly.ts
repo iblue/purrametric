@@ -4,6 +4,7 @@
 // questions the frame asks about them. The kernel places every occurrence; the store composes no pose and no geometry.
 import {
   type AlignmentView,
+  type AlongView,
   type AssemblyInterferenceView,
   type AssemblyView,
   type BaseGeometryView,
@@ -56,16 +57,30 @@ export interface Placed {
 
 /**
  * The kind of a mate as its page holds it: a kind of the kernel's whose further references may still be missing, none
- * before one is picked (the plane of a symmetric mate, the second face of a groove); every other kind as the kernel
- * takes it.
+ * before one is picked (the plane of a symmetric mate, the second face of a groove, the planes and the stops of a
+ * hinge, the second end of a slot); every other kind as the kernel takes it.
  */
 export type MateKindDraft =
-  | Exclude<Revived<MateKindView>, { readonly type: 'symmetric' | 'width' }>
+  | Exclude<Revived<MateKindView>, { readonly type: 'symmetric' | 'width' | 'hinge' | 'slot' }>
   | { readonly type: 'symmetric'; readonly plane: Revived<MateReferenceView> | null }
   | {
       readonly type: 'width';
       readonly a2: Revived<MateReferenceView> | null;
       readonly b2: Revived<MateReferenceView> | null;
+    }
+  | {
+      readonly type: 'hinge';
+      readonly a2: Revived<MateReferenceView> | null;
+      readonly b2: Revived<MateReferenceView> | null;
+      /** The stops of A and of B, whose angle the limits hold: the hinge takes both or neither. */
+      readonly a3: Revived<MateReferenceView> | null;
+      readonly b3: Revived<MateReferenceView> | null;
+      readonly planes: AlignmentView | null;
+    }
+  | {
+      readonly type: 'slot';
+      readonly b2: Revived<MateReferenceView> | null;
+      readonly along: Revived<AlongView>;
     };
 
 /**
