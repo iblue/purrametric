@@ -29,24 +29,42 @@ mod build;
 mod definition;
 mod derive;
 mod document;
+mod element;
 mod error;
 mod explode;
 mod in_context;
+mod mate;
+mod motion;
 mod occurrence;
+mod place;
 mod pose;
+mod rows;
+mod solve;
 
+#[cfg(test)]
+mod element_tests;
+#[cfg(test)]
+mod place_tests;
+#[cfg(test)]
+mod rows_tests;
+#[cfg(test)]
+mod solve_tests;
 #[cfg(test)]
 mod tests;
 
 pub use assembly::{
-    Assembly, Component, ComponentMirror, ComponentPattern, ExplodeMotion, ExplodeStep, ExplodedView, InContextLink,
-    MirrorPlane, Moved,
+    Assembly, AssemblyObjects, Component, ComponentMirror, ComponentPattern, ExplodeMotion, ExplodeStep, ExplodedView,
+    InContextLink, MirrorPlane, Moved,
 };
 pub use bom::{BomRow, BomStructure};
 pub use build::{BuildFailure, Built, mirrored_copy};
 pub use definition::{Content, Definition, DefinitionId, Source};
 pub use document::{AssemblyDocument, ComponentSettings, Incoming};
-pub use error::{AssemblyError, Malformed};
+pub use element::{ElementForm, ElementKind, MateElement};
+pub use error::{AssemblyError, Malformed, MateError};
 pub use explode::{Exploded, Shown};
+pub use mate::{Alignment, BaseGeometry, Mate, MateCode, MateKind, MateParameterError, MateReference, Side};
 pub use occurrence::{Member, Occurrence, OccurrencePath, OccurrenceReference, Occurrences, Origin, Resolved};
+pub use place::MateSettings;
 pub use pose::Pose;
+pub use solve::{Anchor, ComponentState, MateSolution, MateStatus, SolveRequest};

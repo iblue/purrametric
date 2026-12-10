@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Index, Mul, Neg, Sub};
 
-use crate::accuracy::{ANGULAR_RESOLUTION, SKETCH_TARGET};
+use crate::accuracy::{ANGULAR_RESOLUTION, CONSTRAINT_TARGET};
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
 use crate::math::{atan2, sqrt};
 
@@ -484,8 +484,8 @@ impl Vec3 {
             .normalized()
             .expect("the middle of an arc lies off the chord between its ends, a precondition");
         let radius = (middle - center).length();
-        let on_circle = |p: Vec3| classify((p - center).length() - radius, SKETCH_TARGET) == Comparison::Within;
-        let in_plane = classify((center - start).dot(normal), SKETCH_TARGET) == Comparison::Within;
+        let on_circle = |p: Vec3| classify((p - center).length() - radius, CONSTRAINT_TARGET) == Comparison::Within;
+        let in_plane = classify((center - start).dot(normal), CONSTRAINT_TARGET) == Comparison::Within;
         if in_plane && on_circle(start) && on_circle(end) {
             return None;
         }
@@ -496,7 +496,7 @@ impl Vec3 {
             .expect("the ends of an arc are different points, a precondition");
         let moved = chord + across * (center - chord).dot(across);
         let radius = (start - moved).length();
-        let through = match classify((middle - moved).dot(across), SKETCH_TARGET) {
+        let through = match classify((middle - moved).dot(across), CONSTRAINT_TARGET) {
             Comparison::Less => moved - across * radius,
             // Off the centre by the radius of the arc, the middle is not within the target of it for any arc of a sketch.
             Comparison::Within | Comparison::Greater => moved + across * radius,
@@ -744,6 +744,30 @@ impl Vec3 {
             "the nearest points of two lines need directions that are not parallel, got {da:?} and {db:?}"
         );
         ((b * e - c * d) / determinant, (a * e - b * d) / determinant)
+    }
+
+    /// The point of the straight line through `origin` along `direction` that lies nearest to `self`: the foot of the
+    /// perpendicular from `self`, e.g. where a ray of the pointer passes a point.
+    ///
+    /// # Preconditions
+    /// `direction` has length 1 ([`Vec3::is_unit`]).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// let foot = Vec3::new(3.0, 4.0, 5.0).nearest_on_line(Vec3::new(0.0, 0.0, 1.0), Vec3::X);
+    /// assert_eq!(foot, Vec3::new(3.0, 0.0, 1.0));
+    /// ```
+    pub fn nearest_on_line(self, origin: Vec3, direction: Vec3) -> Vec3 {
+        assert!(
+            direction.is_unit(),
+            "the direction of a line is a unit vector, got {direction:?}"
+        );
+        origin + direction * (self - origin).dot(direction)
     }
 
     /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
@@ -1071,6 +1095,26 @@ mod tests {
         // Lines in a plane meet: the nearest points are their crossing.
         let (s, t) = Vec3::nearest_on_lines(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 0.0, 0.0), -Vec3::X);
         assert_eq!((s, t), (0.0, 4.0));
+    }
+
+    #[test]
+    fn the_nearest_point_of_a_line_is_the_foot_of_the_perpendicular_and_a_point_on_it_its_own() {
+        let (origin, direction) = (Vec3::new(1.0, -2.0, 0.5), Vec3::new(2.0, 1.0, -2.0) * (1.0 / 3.0));
+        let p = Vec3::new(4.0, 0.0, 7.0);
+        let foot = p.nearest_on_line(origin, direction);
+        assert!((p - foot).dot(direction).abs() < 1e-12);
+        assert!(
+            (foot - origin).cross(direction).length() < 1e-12,
+            "the foot lies on the line"
+        );
+        let on = origin + direction * 2.5;
+        assert!(on.nearest_on_line(origin, direction).dist(on) < 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vector")]
+    fn the_nearest_point_of_a_line_needs_a_unit_direction() {
+        Vec3::ZERO.nearest_on_line(Vec3::ZERO, Vec3::X * 2.0);
     }
 
     #[test]

@@ -47,7 +47,7 @@ import { CommandButton } from './CommandButton';
 import { placementMenu } from '../assembly/commands';
 import { InContextBanner } from '../assembly/InContextBanner';
 import { pageComponents } from '../assembly/pages';
-import { shownAssembly } from '../assembly/shown';
+import { emphasizedMembers, shownAssembly } from '../assembly/shown';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
@@ -325,7 +325,7 @@ function useAssemblyDrawing(viewer: Viewer | null) {
     if (assembly === null) {
       return null;
     }
-    const selected = mode.kind === 'assembly' ? pageComponents(mode.page) : selection;
+    const selected = mode.kind === 'assembly' ? pageComponents(mode.page) : emphasizedMembers(assembly, selection);
     return shownAssembly(assembly, { selected, hover }, mode.kind === 'assembly' ? placing : null);
   }, [assembly, selection, hover, mode, placing]);
   useEffect(() => {

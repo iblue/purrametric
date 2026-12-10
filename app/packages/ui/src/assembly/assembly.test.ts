@@ -1,5 +1,6 @@
-import type { BomRowView, Revived } from '@purrametric/protocol';
-import { describe, expect, it } from 'vitest';
+import type { AssemblyRequest, BomRowView, Revived } from '@purrametric/protocol';
+import type { MateDraft } from '@purrametric/store';
+import { describe, expect, it, vi } from 'vitest';
 
 import { COMMAND_TAB_PANELS, commandById } from '../commands/registry';
 import { SEPARATOR } from '../commands/command';
@@ -15,6 +16,7 @@ import {
   BRACKET_IMAGE,
   editedView,
   EXPLODE,
+  MATE,
   MIRROR,
   PATTERN,
   PIN,
@@ -28,22 +30,34 @@ import {
   componentText,
   COMPONENT_MENU,
   inAssembly,
+  MATE_MENU,
   openObjectPage,
   placementMenu,
   selectedMembers,
 } from './commands';
-import { definitionText, occurrenceText, stateMarker } from './labels';
+import { definitionText, mateReferenceText, occurrenceText, stateMarker } from './labels';
 import {
   AXIS_FIELD,
+  basePlaneInto,
+  closeAssemblyPage,
   explodeMotion,
   explodeRequest,
+  fieldAfterPick,
   firstField,
   FIRST_FIELD,
   gizmoFrame,
+  MATE_A_FIELD,
+  MATE_B_FIELD,
+  mateDraft,
+  matePreviewRequest,
+  mateSpec,
   memberInto,
   moveRequest,
   newCircularPattern,
   newLinearPattern,
+  newMate,
+  NEW_MATE_ANGLE,
+  NEW_MATE_DISTANCE,
   openAssemblyPage,
   NEW_SPACING,
   pageComplete,
@@ -55,9 +69,18 @@ import {
   placingDefinition,
   PLANE_FIELD,
   SEEDS_FIELD,
+  withMateKind,
   withSecondDirection,
 } from './pages';
-import { drawnOccurrences, insertedPose, placedComponent, placedOccurrence, shownAssembly } from './shown';
+import {
+  drawnOccurrences,
+  emphasizedMembers,
+  insertedPose,
+  mateComponents,
+  placedComponent,
+  placedOccurrence,
+  shownAssembly,
+} from './shown';
 
 const t: Translate = (key, params) => translate('en', key, params);
 
@@ -141,12 +164,20 @@ describe('the texts of an assembly', () => {
     expect(mirror && definitionText(mirror, t)).toBe('Bracket (opposite hand)');
   });
 
-  it('marks a component fixed or placed freely, an instance or a mirror image not at all', () => {
-    const [free, fixed, , , , instance, image] = VIEW.occurrences;
-    expect(free && stateMarker(free)?.text).toBe('tree.state.free');
-    expect(fixed && stateMarker(fixed)?.text).toBe('tree.state.fixed');
-    expect(instance && stateMarker(instance)).toBeNull();
-    expect(image && stateMarker(image)).toBeNull();
+  it('marks a component by its state, an instance or a mirror image not at all', () => {
+    const [free, fixed, unsolved, , , instance, image] = VIEW.occurrences;
+    if (!free || !fixed || !unsolved || !instance || !image) {
+      throw new Error('the fixture has these occurrences');
+    }
+    expect(stateMarker(free, t)).toEqual({ text: 'tree.state.free', tip: t('component.dof', { count: 3 }) });
+    expect(stateMarker(fixed, t)?.text).toBe('tree.state.fixed');
+    expect(stateMarker({ ...free, state: { type: 'free', freedom: 0 } }, t)).toBeNull();
+    expect(stateMarker({ ...free, state: { type: 'conflict' } }, t)?.text).toBe('tree.state.conflict');
+    // Before a solve, the flag tells.
+    expect(stateMarker(unsolved, t)).toEqual({ text: 'tree.state.free', tip: t('tree.state.freeTip') });
+    expect(stateMarker({ ...unsolved, fixed: true }, t)?.text).toBe('tree.state.fixed');
+    expect(stateMarker(instance, t)).toBeNull();
+    expect(stateMarker(image, t)).toBeNull();
   });
 
   it('lists the occurrences one level below a path', () => {
@@ -204,7 +235,7 @@ describe('the pages of an assembly', () => {
     expect(skipped?.kind === 'pattern' && skipped.spec.skip).toEqual([{ first: 2, second: 1 }]);
     expect(skipped && memberInto(skipped, FIRST_FIELD, 16, VIEW)).toMatchObject({ spec: { skip: [] } });
     // A click on its face in the view skips it too: the faces of an instance cannot carry the pattern's own direction.
-    const face = { kind: 'placement', placement: 3, face: 99, point: [0, 0, 0] } as const;
+    const face = { kind: 'placement', placement: 3, face: 99, point: [0, 0, 0], local: [0, 0, 0] } as const;
     expect(pickedInto(page, FIRST_FIELD, face, app)).toMatchObject({
       spec: { skip: [{ first: 2, second: 1 }], carriers: [null] },
     });
@@ -215,7 +246,7 @@ describe('the pages of an assembly', () => {
 
   it('take a face as a direction or a plane, and a base plane as a plane', () => {
     const app = appHolding();
-    const face = { kind: 'placement', placement: 2, face: 99, point: [0, 0, 0] } as const;
+    const face = { kind: 'placement', placement: 2, face: 99, point: [0, 0, 0], local: [0, 0, 0] } as const;
     const pattern = { kind: 'pattern', target: null, spec: newCircularPattern([11]) } as const;
     const onFace = pickedInto(pattern, AXIS_FIELD, face, app);
     expect(onFace?.kind === 'pattern' && onFace.spec.layout.type === 'circular' && onFace.spec.layout.axis).toEqual({
@@ -236,7 +267,7 @@ describe('the pages of an assembly', () => {
   it('place a chosen definition where a click hits, and at the origin on OK', () => {
     const source = { source: { type: 'existing', definition: BOLT }, label: 'Bolt' } as const;
     const page = { kind: 'insert', source } as const;
-    const hit = { kind: 'placement', placement: 0, face: 3, point: [4, 5, 6] } as const;
+    const hit = { kind: 'placement', placement: 0, face: 3, point: [4, 5, 6], local: [4, 5, 6] } as const;
     expect(placeRequest(page, hit)).toMatchObject({ type: 'insertComponent', at: [4, 5, 6] });
     expect(placeRequest(page, null)).toBeNull();
     expect(placeRequest({ kind: 'insert', source: null }, hit)).toBeNull();
@@ -295,6 +326,106 @@ describe('the pages of an assembly', () => {
   });
 });
 
+/** The page of a new mate with `draft`. */
+const matePage = (draft: MateDraft = newMate()) => ({ kind: 'mate', target: null, draft }) as const;
+
+/** A click on the face 7 of the placement `placement`. */
+const face = (placement: number) =>
+  ({ kind: 'placement', placement, face: 7, point: [0, 0, 0], local: [0, 0, 0] }) as const;
+
+/** The base plane Top of the root, clicked. */
+const top = { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] } as const;
+
+/** A reference on the face `reference` of the occurrence at `path`, or on the whole occurrence. */
+const on = (path: number[], reference: number | null) => ({ type: 'on', source: { path, reference } }) as const;
+
+describe('the page of a mate', () => {
+  it('starts coincident without references, and a distance or an angle with its value, all choices reset', () => {
+    expect(newMate()).toEqual({
+      kind: { type: 'coincident' },
+      a: null,
+      b: null,
+      alignment: null,
+      side: null,
+      limits: null,
+    });
+    const chosen: MateDraft = { ...newMate(), alignment: 'aligned', side: 'negative', limits: [1, 2] };
+    expect(withMateKind(chosen, 'distance')).toEqual({
+      ...newMate(),
+      kind: { type: 'distance', distance: NEW_MATE_DISTANCE },
+    });
+    expect(withMateKind(chosen, 'angle').kind).toEqual({ type: 'angle', angle: NEW_MATE_ANGLE });
+    expect(withMateKind(chosen, 'lock').kind).toEqual({ type: 'lock' });
+    // The same kind keeps everything.
+    expect(withMateKind(chosen, 'coincident')).toBe(chosen);
+  });
+
+  it('takes a face or a base plane as a reference, then the second, and for a lock whole components', () => {
+    const app = appHolding();
+    const page = matePage();
+    expect(firstField(page)).toBe(MATE_A_FIELD);
+    expect(pickableOn(page, MATE_A_FIELD)).toEqual(['placement', 'basePlane']);
+    const first = pickedInto(page, MATE_A_FIELD, face(0), app);
+    expect(first?.kind === 'mate' && first.draft.a).toEqual({ type: 'on', source: { path: [11], reference: 7 } });
+    expect(first && fieldAfterPick(first, MATE_A_FIELD)).toBe(MATE_B_FIELD);
+    expect(first && firstField(first)).toBe(MATE_B_FIELD);
+    const second = first && pickedInto(first, MATE_B_FIELD, top, app);
+    expect(second?.kind === 'mate' && second.draft.b).toEqual({
+      type: 'assembly',
+      base: { type: 'plane', plane: 'Top' },
+    });
+    expect(second && fieldAfterPick(second, MATE_B_FIELD)).toBe(MATE_B_FIELD);
+    // Once both are set, a pick replaces the active one; the field stays.
+    const nested = second && pickedInto(second, MATE_A_FIELD, face(2), app);
+    expect(nested?.kind === 'mate' && nested.draft.a).toEqual({ type: 'on', source: { path: [14, 15], reference: 7 } });
+    expect(nested && fieldAfterPick(nested, MATE_A_FIELD)).toBe(MATE_A_FIELD);
+    expect(nested && pageComponents(nested)).toEqual([14]);
+    const lock = matePage(withMateKind(newMate(), 'lock'));
+    expect(pickableOn(lock, MATE_A_FIELD)).toEqual(['placement']);
+    expect(pickedInto(lock, MATE_A_FIELD, top, app)).toBeNull();
+    const locked = pickedInto(lock, MATE_A_FIELD, face(2), app);
+    expect(locked?.kind === 'mate' && locked.draft.a).toEqual({ type: 'on', source: { path: [14], reference: null } });
+    expect(memberInto(lock, MATE_B_FIELD, 12, VIEW)).toMatchObject({
+      draft: { b: { type: 'on', source: { path: [12], reference: null } } },
+    });
+    expect(memberInto(page, MATE_A_FIELD, 12, VIEW)).toBeNull();
+    expect(basePlaneInto({ kind: 'mirror', target: null, seeds: [], plane: null }, SEEDS_FIELD, 'Top')).toBeNull();
+  });
+
+  it('is sent and previewed once both references are set, as a new mate or the edit of its target', () => {
+    const [mate] = VIEW.mates;
+    if (!mate) {
+      throw new Error('the fixture has a mate');
+    }
+    const half = matePage({ ...newMate(), a: mate.spec.a });
+    expect([pageRequest(half), matePreviewRequest(half), pageComplete(half)]).toEqual([null, null, false]);
+    const draft = mateDraft(mate.spec);
+    expect(mateSpec(draft)).toEqual(mate.spec);
+    expect(pageRequest(matePage(draft))).toEqual({ type: 'addMate', spec: mate.spec, quality: null });
+    const edited = { kind: 'mate', target: MATE, draft } as const;
+    expect(pageRequest(edited)).toEqual({ type: 'editMate', mate: MATE, spec: mate.spec, quality: null });
+    expect(matePreviewRequest(edited)).toEqual({ type: 'previewMate', mate: MATE, spec: mate.spec });
+    expect(matePreviewRequest({ kind: 'move', component: 11 })).toBeNull();
+    expect(pageComponents(edited)).toEqual([11, 12]);
+  });
+
+  it('names a reference by what it lies on, and shows the components of a selected mate as selected', () => {
+    expect(mateReferenceText(VIEW, on([11], 7), t)).toBe(t('asm.onFace', { component: 'Bracket<1>' }));
+    expect(mateReferenceText(VIEW, on([14, 15], null), t)).toBe('Pin<1>');
+    expect(mateReferenceText(VIEW, { type: 'assembly', base: { type: 'plane', plane: 'Top' } }, t)).toBe(
+      t('plane.Top'),
+    );
+    expect(mateReferenceText(VIEW, { type: 'base', path: [12], base: { type: 'axis', axis: 'X' } }, t)).toBe(
+      t('mate.baseOf', { base: t('pattern.worldAxis.X'), component: 'Bracket<2>' }),
+    );
+    expect(mateReferenceText(VIEW, { type: 'assembly', base: { type: 'origin' } }, t)).toBe(t('mate.origin'));
+    expect(mateComponents({ a: on([11], 7), b: on([11], 8) })).toEqual([11]);
+    expect(mateComponents({ a: null, b: null })).toEqual([]);
+    expect(emphasizedMembers(assemblyDocument(), [MATE])).toEqual([MATE, 11, 12]);
+    expect(emphasizedMembers(assemblyDocument(), [13])).toEqual([13]);
+  });
+});
+
 describe('the bill of materials', () => {
   it('numbers the rows by their levels', () => {
     expect(itemNumbers([row(0, 1, 1), row(1, 4, 1), row(1, 4, 1), row(2, 4, 1), row(0, 2, 1)])).toEqual([
@@ -334,6 +465,7 @@ describe('the commands of an assembly', () => {
       ...COMMAND_TAB_PANELS.assembly.flatMap((panel) => panel.sections.flat()),
       ...COMPONENT_MENU,
       ...ASSEMBLY_OBJECT_MENU,
+      ...MATE_MENU,
     ]) {
       expect(id === SEPARATOR || commandById(id).id === id).toBe(true);
     }
@@ -388,7 +520,53 @@ describe('the commands of an assembly', () => {
     });
     expect(openObjectPage(app, ui, VIEW, EXPLODE)).toBe(true);
     expect(app.store.getState().mode).toMatchObject({ kind: 'assembly', page: { kind: 'explode', view: EXPLODE } });
+    expect(openObjectPage(app, ui, VIEW, MATE)).toBe(true);
+    expect(app.store.getState().mode).toMatchObject({
+      kind: 'assembly',
+      page: { kind: 'mate', target: MATE, draft: { kind: { type: 'coincident' }, alignment: 'antiAligned' } },
+    });
     expect(openObjectPage(app, ui, VIEW, 11)).toBe(false);
+  });
+
+  it('open a new mate, edit, suppress and delete a selected one, and delete components with their mates', async () => {
+    const { app, ui, transport } = await startedAssembly();
+    const sentOf = (type: AssemblyRequest['type']) =>
+      transport
+        .requestsOf('assembly')
+        .map((body) => body.request)
+        .filter((request) => request.type === type);
+    const contextOf = () => currentCommandContext(app, ui, new EnvironmentDouble(), null, null, null);
+    const enabled = (id: string) => commandById(id).enabled(contextOf());
+    commandById('mate').run(contextOf());
+    expect(app.store.getState().mode).toMatchObject({ kind: 'assembly', page: { kind: 'mate', target: null } });
+    expect(ui.getState().activeField).toBe(MATE_A_FIELD);
+    closeAssemblyPage(app, ui);
+    app.actions.select([MATE]);
+    expect(['editAssemblyObject', 'suppressMate', 'unsuppressMate'].map(enabled)).toEqual([true, true, false]);
+    commandById('suppressMate').run(contextOf());
+    await vi.waitFor(() =>
+      expect(sentOf('suppressMate')).toEqual([{ type: 'suppressMate', mate: MATE, suppressed: true, quality: null }]),
+    );
+    app.actions.select([MATE, MIRROR]);
+    expect(enabled('editAssemblyObject')).toBe(false);
+    app.actions.select([11, MATE]);
+    commandById('deleteAssemblySelection').run(contextOf());
+    await vi.waitFor(() => expect(sentOf('deleteMates')).toHaveLength(1));
+    expect(sentOf('deleteComponents')).toEqual([
+      { type: 'deleteComponents', components: [11], withMates: false, quality: null },
+    ]);
+    expect(sentOf('deleteMates')).toEqual([{ type: 'deleteMates', mates: [MATE], quality: null }]);
+    app.actions.select([MATE]);
+    expect(enabled('deleteWithMates')).toBe(false);
+    app.actions.select([12]);
+    commandById('deleteWithMates').run(contextOf());
+    await vi.waitFor(() => expect(sentOf('deleteComponents')).toHaveLength(2));
+    expect(sentOf('deleteComponents').at(1)).toEqual({
+      type: 'deleteComponents',
+      components: [12],
+      withMates: true,
+      quality: null,
+    });
   });
 
   it('show the tab of the assembly in place of those of a part', () => {

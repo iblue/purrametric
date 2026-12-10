@@ -43,26 +43,28 @@ pub const TENTH: f64 = 10.0;
 /// the iteration does not stop right at the edge of the accuracy and leaves room for the residuals of later steps.
 pub const TARGET_DIVISOR: f64 = 100.0;
 
-/// A sketch counts as solved when every residual is at most this, in mm.
+/// A system of constraints (a sketch, the mates of an assembly) counts as solved when every residual is at most this,
+/// in mm: a positional residual directly, a directional or turning one as its angle times its lever.
 ///
-/// A tenth of [`LINEAR_RESOLUTION`], so that solved sketches lie safely within the linear resolution.
-pub const SKETCH_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
+/// A tenth of [`LINEAR_RESOLUTION`], so that solved positions lie safely within the linear resolution.
+pub const CONSTRAINT_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 
-/// The solver of a sketch stops as soon as every residual is below this, in mm.
+/// The solver of a system of constraints (a sketch, the mates of an assembly) stops as soon as every residual is below
+/// this, in mm.
 ///
-/// [`SKETCH_RESOLUTION`] divided by [`TARGET_DIVISOR`], so that the solver does not stop right at the edge of
+/// [`CONSTRAINT_RESOLUTION`] divided by [`TARGET_DIVISOR`], so that the solver does not stop right at the edge of
 /// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
-pub const SKETCH_TARGET: f64 = SKETCH_RESOLUTION / TARGET_DIVISOR;
+pub const CONSTRAINT_TARGET: f64 = CONSTRAINT_RESOLUTION / TARGET_DIVISOR;
 
 /// The error the integration of a length in the metric of a sketch may leave, in mm: the length of a segment, a circle
 /// or an arc that a dimension of a Surface Sketch holds on its Faces.
 ///
-/// A tenth of [`SKETCH_RESOLUTION`], so that a sketch solved to its resolution holds its lengths on the Faces within
-/// that resolution, of which the integration takes a tenth. It may lie above [`SKETCH_TARGET`]: the integration of a
-/// length gives the same value at every evaluation that does not change its pieces, so the solver meets its target on
-/// the integrated lengths; where a change of the ends changes the pieces, the length jumps by less than this, which a
-/// solve that ends within the sketch resolution covers.
-pub const SKETCH_LENGTH_ACCURACY: f64 = SKETCH_RESOLUTION / TENTH;
+/// A tenth of [`CONSTRAINT_RESOLUTION`], so that a sketch solved to its resolution holds its lengths on the Faces
+/// within that resolution, of which the integration takes a tenth. It may lie above [`CONSTRAINT_TARGET`]: the
+/// integration of a length gives the same value at every evaluation that does not change its pieces, so the solver
+/// meets its target on the integrated lengths; where a change of the ends changes the pieces, the length jumps by less
+/// than this, which a solve that ends within the constraint resolution covers.
+pub const SKETCH_LENGTH_ACCURACY: f64 = CONSTRAINT_RESOLUTION / TENTH;
 
 /// The largest deviation of a fit or of the pieces of a traced curve from the exact geometry at their places of
 /// measurement, in mm. It enters the tolerance of an edge and therefore lies a tenth below the [`LINEAR_RESOLUTION`],
@@ -944,9 +946,9 @@ mod tests {
 
     #[test]
     fn derived_constants_follow_the_linear_resolution() {
-        assert!((SKETCH_RESOLUTION - 1e-6).abs() <= 1e-6 * f64::EPSILON);
-        const { assert!(SKETCH_TARGET < SKETCH_RESOLUTION) };
-        const { assert!(SKETCH_LENGTH_ACCURACY < SKETCH_RESOLUTION) };
+        assert!((CONSTRAINT_RESOLUTION - 1e-6).abs() <= 1e-6 * f64::EPSILON);
+        const { assert!(CONSTRAINT_TARGET < CONSTRAINT_RESOLUTION) };
+        const { assert!(SKETCH_LENGTH_ACCURACY < CONSTRAINT_RESOLUTION) };
         assert_eq!(MAX_LOCAL_TOL, 1e-3);
         assert_eq!(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL, 1e-2);
     }

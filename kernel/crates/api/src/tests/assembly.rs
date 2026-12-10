@@ -3,8 +3,9 @@
 //! all of it.
 
 use pm_protocol::assembly::{
-    AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMotion,
-    ComponentPatternLayout, ComponentPatternSpec, ComponentSource, DefinitionKind, DefinitionMeshes, ExplodeMotionView,
+    AlignmentView, AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMotion,
+    ComponentPatternLayout, ComponentPatternSpec, ComponentSource, ComponentStateView, DefinitionKind,
+    DefinitionMeshes, ExplodeMotionView, MateKindView, MateReferenceView, MateSpec, MateStatusView, MateView,
     MirrorPlaneSpec, MovedView, OccurrenceReferenceView, OccurrenceView, OriginView,
 };
 
@@ -74,6 +75,250 @@ fn occurrence<'a>(ui: &Ui, view: &'a AssemblyView, text: &str) -> &'a Occurrence
         .iter()
         .find(|o| o.path.last().is_some_and(|&n| ui.text(n) == text))
         .unwrap_or_else(|| panic!("an occurrence {text}"))
+}
+
+/// The id of the name `text`, which the session sent before (with the meshes of a face's definition, for a face).
+fn sent_name(ui: &Ui, text: &str) -> NameId {
+    ui.nodes
+        .iter()
+        .map(|n| n.id)
+        .find(|&id| ui.text(id) == text)
+        .unwrap_or_else(|| panic!("the name {text} was sent"))
+}
+
+/// A session with two blocks 20 × 10 × 10, the first fixed at the origin, the second free at y = 30, and the
+/// references to their top faces.
+fn two_blocks() -> (Ui, [MateReferenceView; 2]) {
+    let (content, top) = block_file(10.0);
+    let mut ui = new_assembly();
+    insert(&mut ui, &content, "Block", [0.0; 3]);
+    let (view, _) = insert(&mut ui, &content, "Block", [0.0, 30.0, 0.0]);
+    let paths = [view.occurrences[0].path.clone(), view.occurrences[1].path.clone()];
+    assembly_request(
+        &mut ui,
+        AssemblyRequest::SetComponent {
+            component: paths[0][0],
+            fixed: Some(true),
+            suppressed: None,
+            hidden: None,
+            look: None,
+            quality: None,
+        },
+    );
+    let face = sent_name(&ui, &top);
+    let on = |path: Vec<NameId>| MateReferenceView::On {
+        source: OccurrenceReferenceView {
+            path,
+            reference: Some(face),
+        },
+    };
+    let [first, second] = paths;
+    (ui, [on(first), on(second)])
+}
+
+/// A distance mate of `distance` between the two references, the kernel choosing its side.
+fn distance_mate(references: &[MateReferenceView; 2], distance: f64) -> MateSpec {
+    MateSpec {
+        kind: MateKindView::Distance { distance },
+        a: references[0].clone(),
+        b: references[1].clone(),
+        alignment: None,
+        side: None,
+        limits: None,
+    }
+}
+
+/// The occurrences and the mates of a reply that places without a step.
+fn placed(body: ReplyBody) -> (Vec<OccurrenceView>, Vec<MateView>) {
+    match body {
+        ReplyBody::Placed { occurrences, mates } => (occurrences, mates),
+        other => panic!("not placed: {other:?}"),
+    }
+}
+
+/// How near a solved position lies to where its mates put it, in mm: the solve's resolution with room for the rounding
+/// of the poses sent.
+const MATED_PRECISION: f64 = 1e-6;
+
+/// How far a dragged component may stay behind the pointer, relative to its motion: `DRAG_WEIGHT` leaves the grab
+/// point about 10⁻⁴ behind, and the turn that lag gives a grab point off the centre of the component adds to it.
+const DRAG_LAG: f64 = 1e-3;
+
+#[test]
+fn a_mate_places_its_component_and_the_view_shows_the_states() {
+    let (mut ui, tops) = two_blocks();
+    let (added, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: distance_mate(&tops, 5.0),
+            quality: None,
+        },
+    ));
+    assert_eq!(added.mates.len(), 1);
+    assert_eq!(added.mates[0].status, MateStatusView::Holds);
+    assert_eq!(
+        added.mates[0].spec.alignment,
+        Some(AlignmentView::Aligned),
+        "completed as the tops lie"
+    );
+    let moved = added.occurrences[1].pose.origin;
+    assert!((moved[2].abs() - 5.0).abs() < MATED_PRECISION, "{moved:?}");
+    assert!(
+        moved[0].abs() < MATED_PRECISION && (moved[1] - 30.0).abs() < MATED_PRECISION,
+        "least motion"
+    );
+    assert_eq!(added.occurrences[0].state, Some(ComponentStateView::Fixed));
+    assert_eq!(
+        added.occurrences[1].state,
+        Some(ComponentStateView::Free { freedom: 3 })
+    );
+    let mate = added.mates[0].name;
+    let (previewed, mates) = placed(assembly_request(
+        &mut ui,
+        AssemblyRequest::PreviewMate {
+            mate: Some(mate),
+            spec: distance_mate(&tops, 8.0),
+        },
+    ));
+    assert!((previewed[1].pose.origin[2].abs() - 8.0).abs() < MATED_PRECISION);
+    assert_eq!(mates[0].spec.kind, MateKindView::Distance { distance: 8.0 });
+    ui.send(RequestBody::Undo { quality: None });
+    let (redone, _) = assembly(ui.send(RequestBody::Redo { quality: None }));
+    assert_eq!(redone, added, "a preview changes nothing and takes no step");
+}
+
+#[test]
+fn a_drag_slides_a_mated_component_and_its_end_is_one_step() {
+    let (mut ui, tops) = two_blocks();
+    let (added, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: distance_mate(&tops, 5.0),
+            quality: None,
+        },
+    ));
+    let path = added.occurrences[1].path.clone();
+    let at = added.occurrences[1].pose.origin;
+    let shift = 10.0;
+    let ray = |path: Vec<NameId>| AssemblyRequest::Drag {
+        path,
+        grab: [0.0; 3],
+        origin: [at[0] + shift, at[1], at[2] + 50.0],
+        direction: [0.0, 0.0, -2.0],
+    };
+    for _ in 0..2 {
+        let (dragged, mates) = placed(assembly_request(&mut ui, ray(path.clone())));
+        let origin = dragged[1].pose.origin;
+        assert!((origin[0] - shift).abs() < shift * DRAG_LAG, "{origin:?}");
+        assert!(
+            (origin[2] - at[2]).abs() < MATED_PRECISION,
+            "the mate holds: {origin:?}"
+        );
+        assert_eq!(mates[0].status, MateStatusView::Holds);
+    }
+    let (ended, _) = assembly(assembly_request(&mut ui, AssemblyRequest::EndDrag { quality: None }));
+    assert!((ended.occurrences[1].pose.origin[0] - shift).abs() < shift * DRAG_LAG);
+    let (undone, _) = assembly(ui.send(RequestBody::Undo { quality: None }));
+    assert!(undone.can_redo);
+    assert_eq!(
+        AssemblyView {
+            can_redo: false,
+            ..undone
+        },
+        added,
+        "the drag is one step"
+    );
+    let refused = ui.refused(RequestBody::Assembly {
+        request: AssemblyRequest::Drag {
+            path,
+            grab: [0.0; 3],
+            origin: [0.0; 3],
+            direction: [0.0; 3],
+        },
+    });
+    assert!(
+        matches!(refused, RequestError::BadRequest { .. }),
+        "a ray needs a direction"
+    );
+}
+
+#[test]
+fn a_deleted_component_takes_its_mates_along_or_leaves_them_failed() {
+    let (mut ui, tops) = two_blocks();
+    let (added, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: distance_mate(&tops, 5.0),
+            quality: None,
+        },
+    ));
+    let first = added.occurrences[0].path[0];
+    let delete = |with_mates| AssemblyRequest::DeleteComponents {
+        components: vec![first],
+        with_mates,
+        quality: None,
+    };
+    let (kept, _) = assembly(assembly_request(&mut ui, delete(false)));
+    assert_eq!(kept.mates.len(), 1);
+    assert_eq!(kept.mates[0].status, MateStatusView::Failed, "its reference is lost");
+    assert!(kept.mates[0].error.is_some());
+    ui.send(RequestBody::Undo { quality: None });
+    let (taken, _) = assembly(assembly_request(&mut ui, delete(true)));
+    assert!(taken.mates.is_empty());
+}
+
+#[test]
+fn a_mate_is_suppressed_edited_and_deleted_and_a_refused_one_is_an_error() {
+    let (mut ui, tops) = two_blocks();
+    let (added, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: distance_mate(&tops, 5.0),
+            quality: None,
+        },
+    ));
+    let mate = added.mates[0].name;
+    let (suppressed, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::SuppressMate {
+            mate,
+            suppressed: true,
+            quality: None,
+        },
+    ));
+    assert_eq!(suppressed.mates[0].status, MateStatusView::Suppressed);
+    assert_eq!(
+        suppressed.occurrences[1].state,
+        Some(ComponentStateView::Free { freedom: 6 })
+    );
+    let (edited, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::EditMate {
+            mate,
+            spec: distance_mate(&tops, 7.0),
+            quality: None,
+        },
+    ));
+    assert!(edited.mates[0].suppressed, "an edit keeps the suppression");
+    assert_eq!(edited.mates[0].name, mate);
+    let refused = ui.refused(RequestBody::Assembly {
+        request: AssemblyRequest::AddMate {
+            spec: distance_mate(&tops, -1.0),
+            quality: None,
+        },
+    });
+    let RequestError::Refused { error } = refused else {
+        panic!("a refused mate is an error of the kernel: {refused:?}");
+    };
+    assert_eq!(error.code, "Parameter.DistanceNegative");
+    let (deleted, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::DeleteMates {
+            mates: vec![mate],
+            quality: None,
+        },
+    ));
+    assert!(deleted.mates.is_empty());
 }
 
 #[test]
@@ -283,12 +528,7 @@ fn a_plane_taken_in_context_is_fixed_where_the_face_of_the_other_occurrence_lies
     let (view, _) = insert(&mut ui, &content, "Block", [0.0, 40.0, 0.0]);
     let path = view.occurrences[1].path.clone();
     assembly_request(&mut ui, AssemblyRequest::EditInContext { path, quality: None });
-    let face = ui
-        .nodes
-        .iter()
-        .map(|n| n.id)
-        .find(|&id| ui.text(id) == top)
-        .expect("the top face was sent with the meshes");
+    let face = sent_name(&ui, &top);
     let ReplyBody::Part { part: edited, .. } = assembly_request(
         &mut ui,
         AssemblyRequest::AddInContextPlane {

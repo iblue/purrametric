@@ -22,9 +22,12 @@ import {
   definitionOf,
   modelAssembly,
   occurrenceAt,
+  placedOf,
   rootComponent,
   samePath,
+  shownOccurrences,
   topOccurrences,
+  withPlaced,
 } from './assembly';
 import { memoryFonts } from './fonts';
 import { REGION_NAMES } from './held.fixture';
@@ -113,6 +116,7 @@ function occurrence(path: number[]): OccurrenceView {
     pose: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
     origin: { type: 'component', instance: 1 },
     fixed: false,
+    state: null,
     suppressed: false,
     hidden: false,
     look: null,
@@ -134,6 +138,7 @@ function assembly(definitions: number[], occurrences: OccurrenceView[] = [], edi
     occurrences,
     patterns: [],
     mirrors: [],
+    mates: [],
     explodes: [],
     exploded: null,
     problems: [],
@@ -143,6 +148,12 @@ function assembly(definitions: number[], occurrences: OccurrenceView[] = [], edi
   };
   return shown;
 }
+
+/** The occurrences of the assembly of the tests as a drag or a preview places them: component 5 moved along z. */
+const MOVED: readonly OccurrenceView[] = [
+  { ...occurrence([5]), pose: { origin: [0, 0, 7], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } },
+  occurrence([6]),
+];
 
 const PART: PartView = {
   features: [],
@@ -205,7 +216,7 @@ describe('the occurrences of an assembly', () => {
   });
 
   it('are the model while no part of the assembly is edited in context', () => {
-    const held = { view: assembly([1], [occurrence([5])]), meshes: new Map() };
+    const held = { view: assembly([1], [occurrence([5])]), meshes: new Map(), placed: null };
     expect(modelAssembly(held)).toBe(held);
     expect(modelAssembly({ ...held, view: assembly([1], [occurrence([5])], [5]) })).toBeNull();
     expect(modelAssembly(null)).toBeNull();
@@ -236,6 +247,9 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
   if (request.type === 'exitInContext') {
     shown.assembly = { ...shown.assembly, editing: null };
     return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes: [] } };
+  }
+  if (request.type === 'drag' || request.type === 'previewMate') {
+    return { kind: 'ok', body: { type: 'placed', occurrences: [...MOVED], mates: [] } };
   }
   const meshes = [{ definition: 1, view: view([40], true) }];
   return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes } };
@@ -318,7 +332,7 @@ describe('an assembly in the store', () => {
     if (held === undefined) {
       throw new Error('a new assembly is held');
     }
-    app.store.setState({ assembly: { view: { ...held, canUndo: true }, meshes: new Map() } });
+    app.store.setState({ assembly: { view: { ...held, canUndo: true }, meshes: new Map(), placed: null } });
     expect([canUndoDocument(app.store.getState()), canRedoDocument(app.store.getState())]).toEqual([true, false]);
     app.actions.select([5]);
     await app.actions.assemblyRequest({ type: 'editInContext', path: [5], quality: null });
@@ -347,5 +361,42 @@ describe('an assembly in the store', () => {
     expect(await app.actions.saveDocument()).toBe('part');
     // The store asks the meshes of a request at the quality of the views, whatever the request names.
     expect(transport.requestsOf('assembly').map((body) => body.request.type)).toContain('newAssembly');
+  });
+
+  it('shows the poses of a drag until the next change, those of a preview only while the page of a mate is open', async () => {
+    const { app } = await started();
+    await app.actions.newAssembly('Frame');
+    const held = app.store.getState().assembly;
+    if (held === null) {
+      throw new Error('the store holds the assembly');
+    }
+    expect(shownOccurrences(held)).toBe(held.view.occurrences);
+    const ray = { origin: [0, 0, 10], direction: [0, 0, -1] } as const;
+    const drag: Revived<AssemblyRequest> = { type: 'drag', path: [5], grab: [0, 0, 0], ...ray };
+    expect(await app.actions.placeRequest(drag, 'drag')).toBe(true);
+    const dragged = app.store.getState().assembly;
+    expect(dragged && shownOccurrences(dragged)).toEqual(MOVED);
+    expect(dragged?.view).toBe(held.view);
+    await app.actions.assemblyRequest({ type: 'endDrag', quality: null });
+    expect(app.store.getState().assembly?.placed).toBeNull();
+    // A preview that answers after its page closed shows nothing.
+    const spec = {
+      kind: { type: 'coincident' },
+      a: { type: 'on', source: { path: [5], reference: 1 } },
+      b: { type: 'on', source: { path: [6], reference: 1 } },
+      alignment: null,
+      side: null,
+      limits: null,
+    } as const;
+    const preview: Revived<AssemblyRequest> = { type: 'previewMate', mate: null, spec };
+    expect(await app.actions.placeRequest(preview, 'previewMate')).toBe(true);
+    expect(app.store.getState().assembly?.placed).toBeNull();
+    app.actions.setAssemblyPage({ kind: 'mate', target: null, draft: spec });
+    await app.actions.placeRequest(preview, 'previewMate');
+    expect(app.store.getState().assembly?.placed).toEqual({ occurrences: MOVED, mates: [] });
+    app.actions.closeAssemblyPage();
+    expect(app.store.getState().assembly?.placed).toBeNull();
+    expect(placedOf({ type: 'assembly', assembly: held.view, meshes: [] })).toBeNull();
+    expect(withPlaced(held, null)).toEqual(held);
   });
 });

@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{Frame, MetricForm, MetricLength, PlaneMetric, Surface, SurfaceEval, SymmetricForm2};
-use pm_numerics::{QuadratureTarget, SKETCH_RESOLUTION, TENTH, Vec2, Vec3};
+use pm_numerics::{CONSTRAINT_RESOLUTION, QuadratureTarget, TENTH, Vec2, Vec3};
 
 use super::tests::{cylinder_band, lane, torus_band};
 use super::*;
@@ -80,7 +80,7 @@ fn on_a_strained_patch_a_length_in_the_metric_is_the_length_of_its_image_on_the_
     let (a, b) = (pole + Vec2::new(-3.0, 1.0), pole + Vec2::new(2.5, -2.0));
     let measured = metric
         // To a tenth of the resolution of a sketch, as a solve asks of a length.
-        .length_of_segment(a, b, QuadratureTarget::absolute(SKETCH_RESOLUTION / TENTH))
+        .length_of_segment(a, b, QuadratureTarget::absolute(CONSTRAINT_RESOLUTION / TENTH))
         .expect("integrated");
     let steps = 20_000;
     let image = |t: f64| {

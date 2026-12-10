@@ -738,6 +738,9 @@ function recordingContext(): CanvasRenderingContext2D {
   return silentContext({ measureText: (text: string) => ({ width: text.length }) });
 }
 
+/** The height above the plane z = 0 the viewer double's rays start at: above anything a test places. */
+export const RAY_HEIGHT = 1000;
+
 /** A viewer double: it records the calls, picks what the test sets, and draws its overlays on request. */
 export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
@@ -943,6 +946,10 @@ export class ViewerDouble implements Viewer {
     }
     const s = (x * direction[0] + y * direction[1]) / across;
     return [origin[0] + s * direction[0], origin[1] + s * direction[1], origin[2] + s * direction[2]] as const;
+  }
+  /** The ray straight down through the point of the plane z = 0 under a screen position, as `pointInFrame` takes it. */
+  rayAt(at: ScreenPoint) {
+    return { origin: [at.x, -at.y, RAY_HEIGHT] as const, direction: this.viewDirection() };
   }
   /** Looking from above, along −z. */
   viewDirection() {

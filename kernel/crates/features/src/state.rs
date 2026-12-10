@@ -1214,7 +1214,7 @@ impl State {
     ///
     /// # Cost
     /// O(1); on Faces that of [`SketchPlace::point_in_space`].
-    pub(crate) fn point_of(&self, object: Located) -> Result<Option<Vec3>, FeatureError> {
+    pub fn point_of(&self, object: Located) -> Result<Option<Vec3>, FeatureError> {
         Ok(match object {
             Located::Vertex(v) => Some(self.world.vertex(v).point()),
             Located::SketchPoint(s, p) => {

@@ -26,7 +26,7 @@ use crate::test_support::{
 /// Natural ends of an open spline.
 const NATURAL: CubicEnds<SketchRef> = CubicEnds::Open([None, None]);
 
-/// How far two unit directions may be from parallel or perpendicular after a solve: the sketch target over the
+/// How far two unit directions may be from parallel or perpendicular after a solve: the constraint target over the
 /// shortest leg of these tests, about a millimetre, with room for the rounding of the curves.
 const ALIGNED: f64 = 1e-7;
 

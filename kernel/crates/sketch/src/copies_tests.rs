@@ -6,9 +6,8 @@ use std::sync::Arc;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CurveEval, Frame, PlaneMetric};
 use pm_naming::Name;
-use pm_numerics::{Motion2, SKETCH_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{CONSTRAINT_RESOLUTION, DRAG_WEIGHT, Motion2, Vec2, Vec3, atan2, sin_cos};
 
-use crate::DRAG_WEIGHT;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::Derived;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
@@ -22,7 +21,7 @@ use crate::system::System;
 use crate::test_support::{Mantle, sketch_name};
 
 /// The tolerance of the positions the tests compare: the residual a solve may leave.
-const NEAR: f64 = SKETCH_RESOLUTION;
+const NEAR: f64 = CONSTRAINT_RESOLUTION;
 
 /// An empty Surface Sketch on `faces`, without a boundary to derive.
 fn on(faces: Arc<dyn FacesLaidFlat>) -> Sketch {

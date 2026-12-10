@@ -5,7 +5,7 @@
 //! eigenvalues, the component of an axis that gives it its sense, and the handedness of the axes.
 
 use std::cmp::Ordering;
-use std::ops::Mul;
+use std::ops::{Add, Mul, Sub};
 
 use crate::math::sqrt;
 use crate::vector::Vec3;
@@ -37,6 +37,24 @@ impl Mat3 {
         Mat3 {
             values: [r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, r2.x, r2.y, r2.z],
         }
+    }
+
+    /// The matrix of the cross product with `v`: [v]×·w = v × w for every w; skew-symmetric.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// let v = Vec3::new(1.0, -2.0, 0.5);
+    /// let w = Vec3::new(0.3, 4.0, -1.0);
+    /// assert_eq!(Mat3::cross_product(v) * w, v.cross(w));
+    /// ```
+    pub fn cross_product(v: Vec3) -> Mat3 {
+        Mat3::from_rows(
+            Vec3::new(0.0, -v.z, v.y),
+            Vec3::new(v.z, 0.0, -v.x),
+            Vec3::new(-v.y, v.x, 0.0),
+        )
     }
 
     /// The matrix with these columns.
@@ -235,6 +253,28 @@ impl Mul<Mat3> for Mat3 {
     }
 }
 
+impl Add<Mat3> for Mat3 {
+    type Output = Mat3;
+    fn add(self, other: Mat3) -> Mat3 {
+        let mut values = self.values;
+        for (value, o) in values.iter_mut().zip(other.values) {
+            *value += o;
+        }
+        Mat3 { values }
+    }
+}
+
+impl Sub<Mat3> for Mat3 {
+    type Output = Mat3;
+    fn sub(self, other: Mat3) -> Mat3 {
+        let mut values = self.values;
+        for (value, o) in values.iter_mut().zip(other.values) {
+            *value -= o;
+        }
+        Mat3 { values }
+    }
+}
+
 impl Mul<f64> for Mat3 {
     type Output = Mat3;
     fn mul(self, factor: f64) -> Mat3 {
@@ -272,6 +312,18 @@ mod tests {
         assert_eq!(m * Mat3::IDENTITY, m);
         assert_eq!(Mat3::IDENTITY * m, m);
         assert_eq!((m * 2.0).row(0), Vec3::new(4.0, 0.0, 2.0));
+        assert_eq!(m + m, m * 2.0);
+        assert_eq!((m * 3.0) - m, m * 2.0);
+    }
+
+    #[test]
+    fn the_cross_product_matrix_is_skew_and_crosses() {
+        let v = Vec3::new(1.5, -2.0, 0.25);
+        let k = Mat3::cross_product(v);
+        assert_eq!(k.transposed(), k * -1.0);
+        for w in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.3, 4.0, -1.0)] {
+            assert_eq!(k * w, v.cross(w));
+        }
     }
 
     #[test]

@@ -1,8 +1,9 @@
 // The controller of the 3D view while a page of the assembly is open: a click puts what it picks into the page (a
-// component as a seed or to move, a face or a base plane as a direction or a plane), or, on the page Insert Component,
-// places the chosen component where the kernel finds the point under the pointer; while one is chosen it follows the
-// pointer there. On the pages that move components the handles of a motion come first: a drag of one ends in a request
-// that moves the component or adds a step to the exploded view.
+// component as a seed or to move, a face or a base plane as a direction, a plane or the reference of a mate, the next
+// empty reference of a mate taking the picks then), or, on the page Insert Component, places the chosen component
+// where the kernel finds the point under the pointer; while one is chosen it follows the pointer there. On the pages
+// that move components the handles of a motion come first: a drag of one ends in a request that moves the component or
+// adds a step to the exploded view.
 import type { App, AssemblyPage } from '@purrametric/store';
 import { emphasisCssColor, type OverlayContext, type PickHit } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
@@ -14,6 +15,7 @@ import {
   closeAssemblyPage,
   explodeMotion,
   explodeRequest,
+  fieldAfterPick,
   gizmoFrame,
   moveRequest,
   pickableOn,
@@ -113,9 +115,11 @@ export function assemblyController({ app, ui, viewer }: ControllerDependencies):
         void place(app, ui, hit);
         return;
       }
-      const next = hit === null || hit.kind === 'debug' ? null : pickedInto(page, ui.getState().activeField, hit, app);
+      const field = ui.getState().activeField;
+      const next = hit === null || hit.kind === 'debug' ? null : pickedInto(page, field, hit, app);
       if (next !== null) {
         app.actions.setAssemblyPage(next);
+        ui.setState({ activeField: fieldAfterPick(next, field) });
       }
     },
     pointerMove(input) {
