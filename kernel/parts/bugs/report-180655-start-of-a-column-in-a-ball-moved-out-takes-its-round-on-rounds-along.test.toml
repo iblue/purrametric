@@ -1,0 +1,17 @@
+description = "Bug report 2026-12-10-180655: a ball united with a column standing in it, the two concave edges where the side and the start of the column enter the ball rounded by 6, and the rim between the side and the start rounded by 10, which runs on over the rounds of 6 to the mitres between them; the start of the column moved out by 4. The report said the move was denied and should work. The round of 10 stands on the rounds of 6: it is taken out first, as one chain of bands from mitre to mitre, then the rounds of 6, the start moves, the rounds of 6 are built again and the round of 10 on them along its one path."
+
+# Checked against the general case: the same part with the sketch of the ball freed from the origin and moved by −4
+# along the axis of the column, the column 64 long instead of 60, both fillets as they are and no Move Face, which is
+# this solid moved by −4 along y. It gives 15 faces, 31 edges and 18 vertices, the volume 165404.106441, the area
+# 17430.580184 and the centroid (−16.872488, −15.464891, 0): the values below with y of the centroid less 4.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 15
+edges = 31
+vertices = 18
+genus = 0
+volume = 165404.1064583359
+area = 17430.58018571524
+centroid = [-16.87248794515994, -11.464890966627337, -0.0000000011447204485313597]
