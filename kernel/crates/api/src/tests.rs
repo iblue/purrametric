@@ -11,13 +11,13 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl,
-    FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec,
-    ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView,
-    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame, HelixSize,
+    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
+    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -38,6 +38,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
 mod evaluate;
+mod extrude_curves;
 mod shared_stretches;
 mod subd;
 mod subd_codes;
@@ -7600,6 +7601,120 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
 }
 
 #[test]
+fn a_rim_gets_a_lip_or_a_groove_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 hollowed open at its lid with walls of 1: its rim is the ring of 20 × 10 outside and
+    // 18 × 8 inside at z = 10. A lip of width 0.5 and height 1 on the four inner edges of the rim, then a groove.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Hollow {
+                faces: vec![lid],
+                bodies: Vec::new(),
+                thickness: 1.0,
+                side: HollowSide::Inside,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let rim = views[0]
+        .faces
+        .iter()
+        .find(|face| face.planar && face.edges.iter().all(|e| (e.middle[2] - 10.0).abs() < 1e-9))
+        .expect("the rim");
+    let inner: Vec<NameId> = rim
+        .edges
+        .iter()
+        .filter(|e| (0.5..19.5).contains(&e.middle[0]) && (0.5..9.5).contains(&e.middle[1]))
+        .map(|e| e.edge)
+        .collect();
+    assert_eq!(inner.len(), 4);
+    let lip = |kind: LipKind, rim: Vec<NameId>, edges: Vec<NameId>, width: f64| FeatureSpec::Lip {
+        kind,
+        rim,
+        edges,
+        width,
+        height: 1.0,
+        propagate: true,
+    };
+
+    // What it cannot do, it says: no edge, no rim, no width, and a band wider than the rim, with the chain edge.
+    for (spec, code) in [
+        (lip(LipKind::Lip, vec![rim.face], Vec::new(), 0.5), "Parameter.NoEdges"),
+        (
+            lip(LipKind::Lip, Vec::new(), inner.clone(), 0.5),
+            "Parameter.NoRimFaces",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 0.0),
+            "Parameter.LengthNotPositive",
+        ),
+        (
+            lip(LipKind::Lip, vec![rim.face], inner.clone(), 1.5),
+            "Operation.Band.TooWide",
+        ),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[3].status else {
+            panic!("{code}: {:?}", failed.features[3].status);
+        };
+        assert_eq!(error.code, code);
+        if code == "Operation.Band.TooWide" {
+            assert!(
+                error.objects.iter().any(|edge| inner.contains(edge)),
+                "{:?}",
+                error.objects
+            );
+        }
+    }
+
+    let mut feature: Option<NameId> = None;
+    for kind in [LipKind::Lip, LipKind::Groove] {
+        let spec = lip(kind, vec![rim.face], inner.clone(), 0.5);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[3].status, FeatureStatus::Ok, "{kind:?}");
+        assert_eq!(built.features[3].spec, spec);
+        assert_eq!(ui.text(built.features[3].name), "Lip 1", "one token for both kinds");
+        feature = Some(built.features[3].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"lip""#));
+        let written = match kind {
+            LipKind::Lip => r#""kind":"lip""#,
+            LipKind::Groove => r#""kind":"groove""#,
+        };
+        assert!(content.contains(written), "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 4);
+        assert_eq!(reopened.features[3].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
 fn faces_are_drafted_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     // The block 20 × 10 × 10 with its sides drafted by 3° about the top plane: the solid keeps its name and its faces
     // with theirs. The reversed pull and the propagation are written only where they are on.
@@ -12798,13 +12913,19 @@ fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_
         moves,
         flatten_onto: None,
     };
-    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert {
-            spec: spec(vec![lift]),
-            expressions: Vec::new(),
-        },
-        quality: None,
-    }) else {
+    // The session runs its features without a trace, so a recording around the preview counts the rebuilds beside
+    // the regeneration of the feature: none, as the report comes with the curve the regeneration made.
+    let (reply, record) = Trace::record(TraceLevel::Spans, "Preview".to_string(), monotonic_clock, || {
+        ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec: spec(vec![lift]),
+                expressions: Vec::new(),
+            },
+            quality: None,
+        })
+    });
+    assert_eq!(record.expect("recorded").counters.get(Counter::Rebuilds), 0);
+    let ReplyBody::Previewed { curve, .. } = reply else {
         panic!("a preview reply")
     };
     let report = curve.expect("the report of the curve");
@@ -12863,6 +12984,147 @@ fn an_edit_curve_reports_its_control_points_refuses_a_bad_move_and_survives_the_
         panic!("an Edit Curve: {:?}", reopened.features[2].spec)
     };
     assert_eq!(moves[0].offset, [0.0, 0.0, 6.0], "the driven offset");
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_freeform_reports_its_net_fails_on_a_point_outside_it_and_survives_the_file_with_its_drivers() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    // A bicubic net of three spans: its middle 4 × 4 of 6 × 6 control points are free, the lid's sharp edges hold the
+    // rest; the entry lifts the middle ones by 1.
+    let middle: Vec<[u32; 2]> = (1..5).flat_map(|i| (1..5).map(move |j| [i, j])).collect();
+    let lift = FreeformEntrySpec {
+        degree: [3, 3],
+        spans: [3, 3],
+        points: middle.clone(),
+        frame: FreeformFrame::World,
+        offset: [0.0, 0.0, 1.0],
+        radius: 0.0,
+        symmetric: None,
+        enabled: true,
+    };
+    let spec = |edits: Vec<FreeformEntrySpec>| FeatureSpec::Freeform {
+        faces: vec![lid],
+        degree: [3, 3],
+        spans: [3, 3],
+        direction: None,
+        edges: Vec::new(),
+        edits,
+    };
+    let ReplyBody::Previewed { freeform, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![lift.clone()]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    let view = freeform.expect("the nets of a Freeform");
+    assert_eq!(view.faces.len(), 1);
+    let face = &view.faces[0];
+    assert_eq!(face.face, lid);
+    assert_eq!(face.counts, [6, 6]);
+    assert_eq!(
+        (face.nodes.len(), face.base.len(), face.bound.len(), face.frames.len()),
+        (36, 36, 36, 36)
+    );
+    assert_eq!(
+        face.bound.iter().filter(|&&b| b).count(),
+        20,
+        "the border of the net is held"
+    );
+    assert_eq!(face.edges.len(), 4);
+    assert!(
+        face.edges
+            .iter()
+            .all(|e| e.default == Some(ContinuityLevel::G0) && e.used == Some(ContinuityLevel::G0))
+    );
+    assert!(face.edges.iter().any(|e| e.edge == face.direction));
+    let middle_node = 2 * 6 + 2;
+    assert!((face.nodes[middle_node][2] - face.base[middle_node][2] - 1.0).abs() < 1e-12);
+    assert!(
+        (face.base[middle_node][2] - 10.0).abs() < 1e-12,
+        "the base net lies in the lid"
+    );
+    assert!(face.frames.iter().all(|[_, _, normal]| (normal[2] - 1.0).abs() < 1e-12));
+    let entry = face.entries[0].as_ref().expect("an enabled entry");
+    assert_eq!(entry.moved.len(), 16);
+    assert!(
+        entry.kept.is_some_and(|kept| (kept - 1.0).abs() < 1e-12),
+        "{:?}",
+        entry.kept
+    );
+    assert!(!entry.replaced);
+    assert_eq!(
+        entry.axes,
+        Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        "the axes of the world"
+    );
+
+    // A point beyond the net of its entry fails the feature with the entry and the point, numbered from 1 and 0.
+    let outside = FreeformEntrySpec {
+        points: vec![[6, 0]],
+        ..lift.clone()
+    };
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![outside]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("a failed Freeform: {:?}", failed.features[2].status)
+    };
+    assert_eq!(error.code, "Parameter.EntryPointOutside");
+    assert_eq!(error.numbers, vec![1.0, 6.0, 0.0]);
+    part(ui.send(RequestBody::Undo { quality: None }));
+
+    // Inserted with its lift and its falloff driven by expressions: the drivers and the entry are in the file and read
+    // back.
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(vec![lift]),
+            expressions: vec![
+                DriverView {
+                    number: FeatureParameter::MoveOffset {
+                        entry: 0,
+                        axis: Coordinate::Z,
+                    },
+                    expression: "=1 / 2".to_string(),
+                },
+                DriverView {
+                    number: FeatureParameter::MoveRadius { entry: 0 },
+                    expression: "=1 / 4".to_string(),
+                },
+            ],
+        },
+        quality: None,
+    }));
+    assert!(inserted.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_eq!(inserted.features.len(), 3);
+    assert_eq!(ui.text(inserted.features[2].name), "Freeform 1");
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let FeatureSpec::Freeform { edits, .. } = &reopened.features[2].spec else {
+        panic!("a Freeform: {:?}", reopened.features[2].spec)
+    };
+    assert_eq!(edits[0].offset, [0.0, 0.0, 0.5], "the driven offset");
+    assert_eq!(edits[0].radius, 0.25, "the driven falloff");
+    assert_eq!(edits[0].points, middle);
     let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
         panic!("a file")
     };

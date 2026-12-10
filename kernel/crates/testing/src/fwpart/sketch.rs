@@ -68,7 +68,7 @@ pub(super) struct OldSketch {
 
 /// The frame of an old standard plane: `front` the x-y plane, `top` the x-z plane with the normal +Y, `right` the y-z
 /// plane with the normal +X.
-fn standard_frame(id: &str) -> Option<Frame> {
+pub(super) fn standard_frame(id: &str) -> Option<Frame> {
     let frame = |x: Vec3, y: Vec3, z: Vec3| Frame::from_axes(Vec3::ZERO, x, y, z);
     match id {
         "front" => Some(frame(Vec3::X, Vec3::Y, Vec3::Z)),

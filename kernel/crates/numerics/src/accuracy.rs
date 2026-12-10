@@ -628,10 +628,90 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
     classify(gap, reach)
 }
 
+/// True if two surfaces that meet along an edge agree to the order `order` within the tolerance `tol` over the lever
+/// `lever`: the kernel's one rule of continuity for every order. The mismatch Δ of that order parts the two surfaces by
+/// |Δ| · leverⁿ / n! over the lever (the first term of their difference that does not vanish), and that gap is at most
+/// the tolerance. The mismatch of order 1 is the sine of the angle between the normals, so that the rule is that of
+/// [`crate::Vec3::is_parallel_within`] with the lever as the size (the tangency rule of the kernel); of order 2 the
+/// difference of the normal curvatures across the edge, in 1/mm; of order 3 that of their rates, in 1/mm². Order 0, the
+/// position, is a gap itself and is not judged here.
+///
+/// # Parameters
+/// - `order`: the order of the mismatch, 1 to 3.
+/// - `mismatch`: the mismatch of that order, of either sign.
+/// - `lever`: the extent over which the mismatch parts the surfaces, in mm (the diagonal of the box of the faces).
+/// - `tol`: the tolerance of the edge, in mm.
+///
+/// # Returns
+/// True where the gap the mismatch makes over the lever is at most the tolerance.
+///
+/// # Preconditions
+/// `order` is 1, 2 or 3; `lever` and `tol` are finite and not negative; `mismatch` is not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{LINEAR_RESOLUTION, agrees_to_order_within};
+///
+/// // Normals 10⁻⁸ rad apart over a lever of 100 mm part the faces by 10⁻⁶ mm: tangent within the resolution.
+/// assert!(agrees_to_order_within(1, 1e-8, 100.0, LINEAR_RESOLUTION));
+/// assert!(!agrees_to_order_within(1, 1e-6, 100.0, LINEAR_RESOLUTION));
+/// // Curvatures 10⁻⁹ / mm apart part them by 5 · 10⁻⁶ mm over 100 mm, 10⁻⁸ / mm by 5 · 10⁻⁵ mm.
+/// assert!(agrees_to_order_within(2, 1e-9, 100.0, LINEAR_RESOLUTION));
+/// assert!(!agrees_to_order_within(2, 1e-8, 100.0, LINEAR_RESOLUTION));
+/// ```
+pub fn agrees_to_order_within(order: u32, mismatch: f64, lever: f64, tol: f64) -> bool {
+    assert!(
+        (1..=3).contains(&order),
+        "a continuity is judged at the orders 1 to 3, got {order}"
+    );
+    assert!(
+        lever >= 0.0 && lever.is_finite() && tol >= 0.0 && tol.is_finite(),
+        "a lever and a tolerance are finite and not negative, got {lever} and {tol}"
+    );
+    assert!(!mismatch.is_nan(), "a mismatch is a number");
+    let (power, factorial) = (1..=order).fold((1.0, 1.0), |(power, factorial), k| {
+        (power * lever, factorial * f64::from(k))
+    });
+    mismatch.abs() * power / factorial <= tol
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{SplitMix64, Vec3};
+
+    #[test]
+    fn the_rule_of_continuity_at_order_one_is_the_tangency_rule_of_directions() {
+        // Two normals at an angle: the rule of order 1 on its sine decides as the parallel test over the lever does.
+        let lever = 80.0;
+        for angle in [0.0, 1e-9, 1.2e-7, 1.3e-7, 1e-3] {
+            let a = Vec3::new(0.0, 0.0, 1.0);
+            let b = Vec3::new(crate::sin(angle), 0.0, crate::cos(angle));
+            assert_eq!(
+                agrees_to_order_within(1, a.cross(b).length(), lever, LINEAR_RESOLUTION),
+                a.is_parallel_within(b, lever, LINEAR_RESOLUTION),
+                "at {angle}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rule_of_continuity_weighs_an_order_by_the_power_of_the_lever_over_its_factorial() {
+        // At the bound the gap equals the tolerance: Δ = n! · tol / leverⁿ holds, a tenth more does not.
+        let (lever, tol) = (40.0, 1e-5);
+        for (order, factorial) in [(1, 1.0), (2, 2.0), (3, 6.0)] {
+            let bound = factorial * tol / (1..=order).fold(1.0, |p, _| p * lever);
+            assert!(agrees_to_order_within(order, 0.99 * bound, lever, tol), "order {order}");
+            assert!(
+                agrees_to_order_within(order, -0.99 * bound, lever, tol),
+                "order {order}"
+            );
+            assert!(!agrees_to_order_within(order, 1.1 * bound, lever, tol), "order {order}");
+        }
+    }
 
     #[test]
     fn a_point_rounded_to_f32_moves_by_at_most_the_bound_of_its_extent() {

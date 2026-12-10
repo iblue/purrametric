@@ -202,11 +202,11 @@ impl HollowFeature {
             };
             let name = |cell: SkinCell<'_>| match cell {
                 SkinCell::Body => body_name.clone(),
-                SkinCell::Face(source) if open_names.contains(source) => {
+                SkinCell::Face(_, source) if open_names.contains(source) => {
                     creator.created(Token::Side, vec![source.clone()])
                 }
-                SkinCell::Face(source) => creator.created(Token::Offset, vec![source.clone()]),
-                SkinCell::Step(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
+                SkinCell::Face(_, source) => creator.created(Token::Offset, vec![source.clone()]),
+                SkinCell::Step(_, source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {

@@ -17,7 +17,7 @@ export type ExpressionUnit =
   'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor' | 'revolutions';
 
 /** Percent per share. */
-const PERCENT_PER_SHARE = 100;
+export const PERCENT_PER_SHARE = 100;
 
 /** Millimetres per centimetre. */
 const MM_PER_CM = 10;

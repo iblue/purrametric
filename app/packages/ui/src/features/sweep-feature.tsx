@@ -118,6 +118,8 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'tolerance':
       case 'moveOffset':
       case 'moveWeight':
+      case 'width':
+      case 'moveRadius':
         return null;
     }
   },

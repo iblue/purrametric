@@ -13,7 +13,7 @@
       "vertices": 65,
       "genus": 0,
       "volume": 0.0,
-      "area": 149.53021547892288,
+      "area": 149.5302154789229,
       "centroid": [
         0.0,
         0.0,
@@ -93,12 +93,12 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 26444,
+        "CurveEvaluations": 4823,
         "Fits": 25,
         "LeafCopies": 9,
-        "NewtonSolves": 4904,
-        "NewtonSteps": 720,
-        "Projections": 6136,
+        "NewtonSolves": 670,
+        "NewtonSteps": 487,
+        "Projections": 974,
         "RootSteps": 130,
         "SurfaceEvaluations": 23324
       }
@@ -107,12 +107,12 @@
       "feature": "SplitLine 1",
       "counters": {
         "Classifications": 5,
-        "CurveEvaluations": 15203,
+        "CurveEvaluations": 4016,
         "Fits": 5,
-        "LeafCopies": 12,
-        "NewtonSolves": 2557,
-        "NewtonSteps": 443,
-        "Projections": 3304,
+        "LeafCopies": 18,
+        "NewtonSolves": 411,
+        "NewtonSteps": 327,
+        "Projections": 694,
         "RootSteps": 112,
         "SurfaceEvaluations": 2386
       }
@@ -121,7 +121,7 @@
       "feature": "DeleteFace 1",
       "counters": {
         "CurveEvaluations": 365,
-        "LeafCopies": 9,
+        "LeafCopies": 12,
         "NewtonSolves": 28,
         "NewtonSteps": 33,
         "Projections": 65,

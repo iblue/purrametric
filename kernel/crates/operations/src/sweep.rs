@@ -40,25 +40,27 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::CurveImage;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    CarriedCurve, ChainPiece, Circle, Curve, CurveChain, CurveEval, FOLD_HALVINGS, Frame, JointKind, Line, PCurve,
-    ParameterAxis, Plane, PlaneCrossing, SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
+    CarriedCurve, ChainPiece, Circle, Curve, CurveChain, CurveEval, FOLD_HALVINGS, Frame, JointKind, Line, NormalCone,
+    PCurve, ParameterAxis, Plane, PlaneCrossing, SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
 };
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec2, Vec3,
-    acos, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact, sin_cos,
-    smaller_exact,
+    acos, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, larger_tolerance,
+    largest_exact, sin_cos, smaller_exact,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::planar::{CurveSpan, Meeting, SpanJoint, first_meeting};
 use crate::product::{
     Profile, ProfileFace, SideLoops, Step, Swept, add_cap, add_side, curves_profile, is_smooth, rail_directions,
     rim_directions, sheet_bodies, sheet_profile, side_facing, tolerance,
 };
-use crate::profile::CurveProfile;
+use crate::profile::{CurveContour, CurveProfile, ProfilePlane};
 use crate::unnamed;
 
 /// An end of the path of a sweep.
@@ -108,7 +110,9 @@ pub enum SweepError {
     /// The surface this edge of the profile sweeps in the turn of this segment has no analytic type (e.g. the
     /// revolution of an ellipse) and it touches the axis, where the sweep surface along a circle about the axis would
     /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
-    /// rational or periodic NURBS curve).
+    /// rational or periodic NURBS curve); or, for an extrusion of curves read over a plane, segment 0, the image of
+    /// this edge along the direction is not provably regular or its fit does not reach its accuracy
+    /// ([`GeometricAlgorithmsCurve::image_along`]).
     Unsupported(EdgeId, u32),
     /// The curve of this segment of the path is no motion of the profile: a curve on a surface along a straight line
     /// of its parameter plane that is no helix about its direction (a helix with another direction than its axis, a
@@ -148,6 +152,10 @@ pub enum SweepError {
     /// A drafted extrusion moves these two edges of the profile onto each other: at the end their moved copies meet
     /// elsewhere than at a corner between them.
     DraftCrosses(EdgeId, EdgeId),
+    /// An extrusion of a profile of curves would sweep a sheet through itself: a contour carried out of its plane
+    /// crosses or touches itself, or two points of a contour read over the plane across the direction lie on one line
+    /// along it within the length. The two edges of the contour there, the same one twice where an edge meets itself.
+    CrossesItself(EdgeId, EdgeId),
 }
 
 /// The path of a sweep: a chain of segments in the direction of travel ([`CurveChain`]), each beginning where the one
@@ -1766,9 +1774,308 @@ pub(crate) fn extrude_curves(
 ) -> Result<Vec<BodyId>, SweepError> {
     Trace::span(Span::Extrude, Module::Operations, || {
         let p = curves_profile(world, curves);
+        sheet_arises_once(world, curves, &p, vector)?;
         let sheet = translated(world, &p, vector, body, name)?;
         Ok(sheet_bodies(world, sheet))
     })
+}
+
+/// The product of the curves `curves` with the translation by `vector` as [`extrude_curves`] builds it, without the
+/// check that every point of a sheet arises once ([`sheet_arises_once`]): for a projection, which intersects the sheet
+/// of a contour that crosses itself with Faces and branches where its image does.
+///
+/// # Preconditions
+/// Those of [`extrude_curves`].
+///
+/// # Errors
+/// Those of [`extrude_curves`] but [`SweepError::CrossesItself`].
+pub(crate) fn extruded_curves(
+    world: &mut World,
+    curves: &CurveProfile,
+    vector: Vec3,
+    body: Name,
+    name: impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<Vec<BodyId>, SweepError> {
+    Trace::span(Span::Extrude, Module::Operations, || {
+        let p = curves_profile(world, curves);
+        let sheet = translated(world, &p, vector, body, name)?;
+        Ok(sheet_bodies(world, sheet))
+    })
+}
+
+/// Decides before anything is created that the translation by `vector` of the profile of curves `curves`, read as `p`,
+/// sweeps a sheet in which every point arises once, from one point of a contour and one length:
+///
+/// - Curves in their plane ([`ProfilePlane::Given`]) that `vector` carries out of it by the minimum size: no contour
+///   crosses or touches itself, its edges meeting only at the vertices where they follow each other
+///   ([`first_meeting`]). Every tangent lies in the plane, which the motion leaves, so none runs along it. A motion
+///   within the plane the plan decides ([`crossing_side`]).
+/// - Curves read over the plane across `vector` ([`ProfilePlane::ReadOver`]): every edge moves across itself by the
+///   minimum size ([`moves_across_itself`]), and no two points of a contour lie on one line along `vector` within its
+///   length of each other. Such points have one image along `vector` on the plane
+///   ([`GeometricAlgorithmsCurve::image_along`]), so the images of the edges of a contour are intersected
+///   ([`first_meeting`]): they may meet where the edges follow each other, and elsewhere only at points whose heights
+///   along `vector` lie farther apart than the length. Where two images lie on each other, the difference of the
+///   heights of the points with one image changes continuously along the section: it stays beyond the length if it
+///   is beyond it at the start of the section and nowhere equals the length, either way, which is where an edge
+///   moved by the length, forward or back, meets the other ([`GeometricAlgorithmsCurve::intersect_curve`]).
+///
+/// Contours apart may cross each other: each sweeps a sheet of its own.
+///
+/// # Errors
+/// [`SweepError::TooShort`] with the narrowest width of the strip an edge of curves read over the plane sweeps across
+/// itself where a tangent runs along `vector`; [`SweepError::Unsupported`] with the edge and segment 0 where the image
+/// of such an edge is not provably regular or its fit does not reach its accuracy; [`SweepError::CrossesItself`] with
+/// the two edges where a contour meets itself.
+///
+/// # Preconditions
+/// The plane of `curves` is given ([`CurveProfile::given_plane`]); for curves read over a plane `vector` runs along
+/// its normal.
+///
+/// # Cost
+/// Per contour carried out of its plane or read over the plane, the meetings of its edges ([`first_meeting`]); for
+/// curves read over the plane per edge the cones of its cells and its image, a fit for a curve without an exact
+/// image, and two intersections of curves per section on which two images lie on each other.
+fn sheet_arises_once(world: &World, curves: &CurveProfile, p: &Profile, vector: Vec3) -> Result<(), SweepError> {
+    let tol = tolerance(world, p);
+    let minimum = MIN_FEATURE_FACTOR * tol;
+    let length = vector.length();
+    let Some(d) = vector.normalized() else {
+        return Err(SweepError::TooShort(0.0));
+    };
+    let read_over = match &curves.plane {
+        ProfilePlane::Given(_) => None,
+        ProfilePlane::ReadOver(plane) => Some(plane),
+        ProfilePlane::OfCurves => panic!("a profile of curves that is extruded has a given plane"),
+    };
+    let Some(plane) = read_over else {
+        // Within the tolerance of the minimum size the motion does not surely leave the plane: the plan decides it as
+        // a motion within the plane.
+        match compare_with_tolerance(length * d.dot(p.normal).abs(), minimum, tol) {
+            Comparison::Less | Comparison::Within => return Ok(()),
+            Comparison::Greater => {}
+        }
+        for contour in &curves.contours {
+            let images: Vec<EdgeImage<'_>> = contour
+                .steps
+                .iter()
+                .map(|step| EdgeImage::itself(world, step.edge))
+                .collect();
+            if let Some((a, b)) = contour_meeting(world, contour, &images, |p| p, &|_, _, _| true) {
+                return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
+            }
+        }
+        return Ok(());
+    };
+    moves_across_itself(world, p, vector, minimum, tol)?;
+    let shifted = |a: &EdgeImage<'_>, by: f64| a.curve.transformed(&Transform::from_translation(d * by));
+    for contour in &curves.contours {
+        let mut images = Vec::with_capacity(contour.steps.len());
+        for step in &contour.steps {
+            let edge = world.edge(step.edge);
+            let image = edge
+                .curve()
+                .image_along(edge.t0(), edge.t1(), d, plane)
+                .ok()
+                .flatten()
+                .ok_or(SweepError::Unsupported(step.edge, 0))?;
+            images.push(EdgeImage {
+                edge: step.edge,
+                curve: edge.curve(),
+                image,
+            });
+        }
+        let onto = |point: Vec3| point + d * plane.distance_along(point, d);
+        // Two points with one image whose heights lie within the tolerance of the length apart touch across the sheet:
+        // they fail as a crossing.
+        let beyond = |apart: f64| match compare_with_tolerance(apart, length, tol) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        let counts = |i: usize, j: usize, meeting: Meeting<'_>| {
+            let (a, b) = (&images[i], &images[j]);
+            match meeting {
+                Meeting::Point(hit) => !beyond((b.height_at_image(hit.s, d) - a.height_at_image(hit.t, d)).abs()),
+                Meeting::Overlap(overlap) => {
+                    let start = (b.height_at_image(overlap.s0, d) - a.height_at_image(overlap.t0, d)).abs();
+                    let (s0, s1) = overlap.second_range(b.image.curve.period());
+                    let (first, second) = (a.source_range(overlap.t0, overlap.t1), b.source_range(s0, s1));
+                    let tol = larger_tolerance(
+                        world.edge(a.edge).tolerance() + world.edge(b.edge).tolerance(),
+                        LINEAR_RESOLUTION,
+                    );
+                    !beyond(start)
+                        || [length, -length].into_iter().any(|by| {
+                            !matches!(
+                                shifted(a, by).intersect_curve(b.curve, first.0, first.1, second.0, second.1, tol),
+                                Ok(found) if found.points.is_empty() && found.overlaps.is_empty()
+                            )
+                        })
+                }
+            }
+        };
+        if let Some((a, b)) = contour_meeting(world, contour, &images, onto, &counts) {
+            return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
+        }
+    }
+    Ok(())
+}
+
+/// The width |t̂ × `vector`| of the strip the translation by `vector` sweeps across `curve` at t, with t̂ its unit
+/// tangent there.
+fn width_at(curve: &Curve, t: f64, vector: Vec3) -> f64 {
+    curve
+        .derivative(t)
+        .normalized()
+        .map_or(0.0, |tangent| tangent.cross(vector).length())
+}
+
+/// True if every edge of the profile `p` moves across itself by the minimum size `minimum` in the translation by
+/// `vector`: the strip it sweeps, |t̂ × v| wide at every point with t̂ its unit tangent, reaches the minimum size, which
+/// fails where a tangent runs along `vector`. Decided per cell of an edge by the cone of its tangents, whose smallest
+/// angle to the line along `vector` bounds the width from below, halved up to [`FOLD_HALVINGS`] times where a cell is
+/// not clear of the minimum size within `tol`.
+///
+/// # Errors
+/// [`SweepError::TooShort`] with the narrowest width at the middle of a cell the halvings could not clear.
+///
+/// # Preconditions
+/// `vector` is not zero.
+///
+/// # Cost
+/// A cone of tangents per cell: one cell for a line, at most 2 · 2^[`FOLD_HALVINGS`] for a curve.
+fn moves_across_itself(world: &World, p: &Profile, vector: Vec3, minimum: f64, tol: f64) -> Result<(), SweepError> {
+    let (length, along) = (
+        vector.length(),
+        NormalCone::new(vector.normalized().expect("a translation that is not zero"), 0.0),
+    );
+    let mut narrowest = f64::INFINITY;
+    for &e in &p.edges {
+        let edge = world.edge(e);
+        let curve = edge.curve();
+        let mut cells = vec![(edge.t0(), edge.t1(), 0)];
+        while let Some((a, b, depth)) = cells.pop() {
+            let (least, largest) = curve.tangent_cone(a, b).angles_to(&along);
+            let angle = smaller_exact(
+                least,
+                PI - largest,
+                "the angles of a cone to a direction and to its opposite, the smaller of which is its angle to the line",
+            );
+            let (sine, _) = sin_cos(angle);
+            match compare_with_tolerance(length * sine, minimum, tol) {
+                Comparison::Greater => continue,
+                Comparison::Less | Comparison::Within => {}
+            }
+            let middle = (a + b) / 2.0;
+            if depth == FOLD_HALVINGS {
+                narrowest = smaller_exact(
+                    narrowest,
+                    width_at(curve, middle, vector),
+                    "the widths of the cells the search could not clear, the narrowest of which is reported",
+                );
+                continue;
+            }
+            cells.push((a, middle, depth + 1));
+            cells.push((middle, b, depth + 1));
+        }
+    }
+    if narrowest.is_finite() {
+        Err(SweepError::TooShort(narrowest))
+    } else {
+        Ok(())
+    }
+}
+
+/// An edge of a contour of curves with the curve the meetings of its contour are sought on: its image along the
+/// direction of an extrusion onto the plane the curves are read over, or its curve itself for curves in their plane.
+///
+/// Invariant: `image` is the image of `curve`, the curve of `edge`, over the range of the edge, or `curve` itself with
+/// the identity map. Established by [`EdgeImage::itself`] and by [`sheet_arises_once`].
+struct EdgeImage<'w> {
+    /// The edge.
+    edge: EdgeId,
+    /// Its curve.
+    curve: &'w Curve,
+    /// The curve the meetings are sought on, with the map of the parameter.
+    image: CurveImage,
+}
+
+impl<'w> EdgeImage<'w> {
+    /// The edge `edge` as it is: its image is its curve.
+    fn itself(world: &'w World, edge: EdgeId) -> EdgeImage<'w> {
+        let curve = world.edge(edge).curve();
+        EdgeImage {
+            edge,
+            curve,
+            image: CurveImage {
+                curve: curve.clone(),
+                scale: 1.0,
+                shift: 0.0,
+                deviation: 0.0,
+            },
+        }
+    }
+
+    /// The range of the curve whose image is the section [u0, u1] of the image, ascending as the section.
+    fn source_range(&self, u0: f64, u1: f64) -> (f64, f64) {
+        (self.image.source(u0), self.image.source(u1))
+    }
+
+    /// The height along `d` of the point of the curve whose image lies at the parameter `u` of the image.
+    fn height_at_image(&self, u: f64, d: Vec3) -> f64 {
+        self.curve.eval(self.image.source(u)).dot(d)
+    }
+}
+
+/// The first two edges of `contour` that meet elsewhere than at the vertex where they follow each other, or the first
+/// that meets itself, sought on their images `images` (one per step, within the tolerance of the edge and the
+/// deviation of the image) whose vertices lie at `onto` of the points of the vertices ([`first_meeting`], with
+/// `counts`): the indices of the steps.
+///
+/// # Cost
+/// That of [`first_meeting`] for the images.
+fn contour_meeting(
+    world: &World,
+    contour: &CurveContour,
+    images: &[EdgeImage<'_>],
+    onto: impl Fn(Vec3) -> Vec3,
+    counts: &dyn Fn(usize, usize, Meeting<'_>) -> bool,
+) -> Option<(usize, usize)> {
+    let spans: Vec<CurveSpan<'_>> = images
+        .iter()
+        .map(|image| {
+            let edge = world.edge(image.edge);
+            CurveSpan {
+                curve: &image.image.curve,
+                t0: image.image.at(edge.t0()),
+                t1: image.image.at(edge.t1()),
+                tol: edge.tolerance() + image.image.deviation,
+            }
+        })
+        .collect();
+    let n = contour.steps.len();
+    let follows = if contour.closed { n } else { n - 1 };
+    let joints: Vec<SpanJoint> = (0..follows)
+        .map(|k| {
+            let (first, second) = (k, (k + 1) % n);
+            let (_, end) = contour.steps[first].vertices(world);
+            let (point, tol) = match end {
+                Some(v) => (world.vertex(v).point(), world.vertex(v).tolerance()),
+                // A ring edge follows itself at the start of its curve.
+                None => {
+                    let edge = world.edge(contour.steps[first].edge);
+                    (edge.curve().eval(edge.t0()), edge.tolerance())
+                }
+            };
+            SpanJoint {
+                first,
+                second,
+                point: onto(point),
+                tol,
+            }
+        })
+        .collect();
+    first_meeting(&spans, &joints, counts)
 }
 
 /// The product of the profile `p` with the translation by `vector`: one body, a solid for a profile with a face, a

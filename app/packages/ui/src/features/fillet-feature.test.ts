@@ -122,6 +122,7 @@ function previewing(
           seedParameters: [],
           fillet: controls === null ? null : { controls, springs },
           curve: null,
+          freeform: null,
           changedObjects: [],
         },
       },

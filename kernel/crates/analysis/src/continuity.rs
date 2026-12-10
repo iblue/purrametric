@@ -22,7 +22,9 @@ use std::cmp::Ordering;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
-use pm_numerics::{Extremum, SolveError, Vec3, atan2, compare_exact, larger_exact, largest_exact};
+use pm_numerics::{
+    Extremum, SolveError, Vec3, agrees_to_order_within, atan2, compare_exact, larger_exact, largest_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneRef, World};
 use pm_trace::Module;
@@ -273,6 +275,72 @@ fn judge(
     (ContinuityStatus::Ok, largest.0, largest.1)
 }
 
+/// The samples of an edge with two lanes at `segments` + 1 places at equal steps of its parameter, its ends among
+/// them, with their arc lengths from the start; not judged.
+fn sampled(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], segments: usize) -> Result<Vec<ContinuitySample>, SolveError> {
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let at = |k: usize| t0 + (t1 - t0) * k as f64 / segments as f64;
+    let mut samples = Vec::with_capacity(segments + 1);
+    let mut along = 0.0;
+    for k in 0..=segments {
+        let t = at(k);
+        if k > 0 {
+            along += edge.curve().length(at(k - 1), t)?;
+        }
+        samples.push(ContinuitySample {
+            along,
+            ..measure(edge, lanes, t)
+        });
+    }
+    Ok(samples)
+}
+
+/// The mismatch of `level` at a sample by the kernel's rule of continuity: the angle between the normals (G1), the
+/// difference of the normal curvatures across (G2, 1/mm), the sum of the rates of curvature into each face (G3,
+/// 1/mm²: a path across runs out of one face into the other); infinite for G2 and G3 at a sample without curvatures
+/// (a pole), 0 for G0, whose gap the tolerance of the edge judges.
+fn mismatch(sample: &ContinuitySample, level: Continuity) -> f64 {
+    match level {
+        Continuity::G0 => 0.0,
+        Continuity::G1 => sample.angle,
+        Continuity::G2 => sample.curvatures.map_or(f64::INFINITY, |[a, b]| (a - b).abs()),
+        Continuity::G3 => sample.rates.map_or(f64::INFINITY, |[a, b]| (a + b).abs()),
+    }
+}
+
+/// The lowest order from G1 up to `required` that `samples` miss by the kernel's rule (see
+/// [`crate::AnalysisEdgeRef::missed_continuity`]), with its largest mismatch.
+fn missed(samples: &[ContinuitySample], required: Continuity, lever: f64, tol: f64) -> Option<(Continuity, f64)> {
+    Continuity::ALL
+        .into_iter()
+        .filter(|level| (1..=required.order()).contains(&level.order()))
+        .find_map(|level| {
+            let worst = largest_exact(
+                samples.iter().map(|sample| mismatch(sample, level)),
+                0.0,
+                "mismatches of one edge, the largest decides",
+            );
+            let order = u32::try_from(level.order()).expect("an order of continuity is at most 3");
+            (!agrees_to_order_within(order, worst, lever, tol)).then_some((level, worst))
+        })
+}
+
+/// See [`crate::AnalysisEdgeRef::missed_continuity`].
+pub(crate) fn missed_continuity(
+    edge: EdgeRef<'_>,
+    required: Continuity,
+    segments: usize,
+) -> Result<Option<(Continuity, f64)>, SolveError> {
+    assert!(segments >= 1, "an edge is sampled in at least one segment");
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return Ok(None);
+    };
+    let lever = a.face().space_box().union(&b.face().space_box()).diagonal();
+    let samples = sampled(edge, [a, b], segments)?;
+    Ok(missed(&samples, required, lever, edge.tolerance()))
+}
+
 /// The continuity of one edge: see [`crate::AnalysisWorld::continuity`].
 fn edge_continuity(
     edge: EdgeRef<'_>,
@@ -298,18 +366,7 @@ fn edge_continuity(
     let lanes = [a, b];
     let (t0, t1) = (edge.t0(), edge.t1());
     let at = |k: usize| t0 + (t1 - t0) * k as f64 / segments as f64;
-    let mut samples = Vec::with_capacity(segments + 1);
-    let mut along = 0.0;
-    for k in 0..=segments {
-        let t = at(k);
-        if k > 0 {
-            along += edge.curve().length(at(k - 1), t)?;
-        }
-        samples.push(ContinuitySample {
-            along,
-            ..measure(edge, lanes, t)
-        });
-    }
+    let mut samples = sampled(edge, lanes, segments)?;
     let corner = samples
         .iter()
         .all(|s| exceeds(s.angle, tolerances.angle * CONTINUITY_CORNER_FACTOR));

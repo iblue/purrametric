@@ -304,6 +304,7 @@ function previewing(shown: boolean): AppState {
               seedParameters: [],
               fillet: null,
               curve: null,
+              freeform: null,
             }
           : { status: 'pending', previous: null },
       },

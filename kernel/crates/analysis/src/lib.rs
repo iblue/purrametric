@@ -211,6 +211,34 @@ pub trait AnalysisEdgeRef {
     /// Two normals per probe.
     fn joins_near_smoothly(self) -> bool;
 
+    /// The lowest order from G1 up to `required` at which the two faces of the edge miss the kernel's tolerance of
+    /// continuity, with its largest mismatch over the samples; none where every order up to `required` holds. The
+    /// rule is one for all orders: the mismatch of order k times lever^k / k!, the gap it makes over the lever, within
+    /// the tolerance of the edge ([`pm_numerics::agrees_to_order_within`]); the lever is the diagonal of the box of
+    /// the two faces, as for [`pm_face_algorithms::FaceAlgorithmsEdgeRef::joins_smoothly_along`]. The mismatch of G1
+    /// is the angle between the normals, of G2 the difference of the normal curvatures across (1/mm), of G3 the sum
+    /// of the rates of curvature into each face (1/mm², a path across runs out of one face into the other). A sample
+    /// without curvatures (a pole) misses G2 and G3. G0 is the gap, which the tolerance of the edge covers and the full
+    /// check judges, not this. Unlike [`AnalysisWorld::continuity`], which judges against the tolerances the user
+    /// sets, this is the kernel's own measure: what an operation that promises an order asks of its result.
+    ///
+    /// # Parameters
+    /// - `required`: the highest order judged.
+    /// - `segments`: the samples lie at `segments` + 1 places at equal steps of the parameter, the ends among them.
+    ///
+    /// # Returns
+    /// The order missed first and its largest mismatch; none also for an edge without two lanes, which is not judged.
+    ///
+    /// # Preconditions
+    /// `segments` ≥ 1.
+    ///
+    /// # Errors
+    /// [`SolveError`] where the length of a piece of the edge does not converge.
+    ///
+    /// # Cost
+    /// The boxes of the two faces, and per sample the derivatives of both surfaces up to the third order.
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError>;
+
     /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
     /// teeth, one run per span.
     ///
@@ -842,6 +870,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn deviation(self) -> f64 {
         check::edge_deviation(self)
+    }
+
+    fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError> {
+        continuity::missed_continuity(self, required, segments)
     }
 
     fn joins_near_smoothly(self) -> bool {

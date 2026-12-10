@@ -1045,7 +1045,7 @@ fn check_end(
             })
         })
         .collect();
-    match first_meeting(&spans, &joints) {
+    match first_meeting(&spans, &joints, &|_, _, _| true) {
         Some((i, j)) => Err(SweepError::DraftCrosses(open[i], open[j])),
         None => Ok(()),
     }

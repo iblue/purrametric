@@ -930,6 +930,25 @@ const BODIES = {
     `<path d="M4 20L17 12.5L17 6.5L4 14Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M4 14L17 6.5L17 2.5L4 10Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M20.5 8.5L20.5 3M18.7 4.8L20.5 3L22.3 4.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  // The cube of `part` whose top face is rebuilt: the face in the accent with the lines of its new net, its edges kept.
+  rebuildFace:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M14.89 3.67L6.23 8.67M17.77 5.33L9.11 10.33M9.11 3.67L17.77 8.67M6.23 5.33L14.89 10.33" stroke="${A}"` +
+    ` stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // A grey slab whose top face bulges up in the accent, its edges kept, with the lifted control point on top.
+  freeform:
+    `<path d="M3.34 12.5L12 17.5L12 21.5L3.34 16.5Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12 17.5L20.66 12.5L20.66 16.5L12 21.5Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 12.5C5.5 6.5 9 4.2 12 4.2C15 4.2 18.5 6.5 20.66 12.5L12 17.5Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M7.67 10Q12 -3.5 16.33 15M16.33 10Q12 -3.5 7.67 15" stroke="${A}" stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M3.34 12.5C5.5 6.5 9 4.2 12 4.2C15 4.2 18.5 6.5 20.66 12.5" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 12.5L3.34 16.5L12 21.5L20.66 16.5L20.66 12.5L12 17.5Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 17.5L12 21.5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="4.5" r="2" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
   offsetSurface:
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
@@ -960,6 +979,24 @@ const BODIES = {
     `<path d="M5.94 7L12 3.5L18.06 7L18.06 9L12 5.5L5.94 9Z" fill="${GREY_MID}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // The hollowed cube of the part with a lip raised on its rim along the inner edges: the cube and the rim outside the
+  // lip grey, the lip and the inner walls it continues in the accent.
+  lip:
+    `<path d="M12 3.77L20.66 8.77L12 13.77L3.34 8.77ZM12 5.23L18.13 8.77L12 12.31L5.87 8.77Z" fill="${GREY_LIGHT}"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}" fill-rule="evenodd"/>` +
+    `<path d="M12 12.73L8.75 14.6L8.75 8.77L12 6.9Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6.9L8.75 8.77L8.75 6.27L12 4.4Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 12.73L15.25 14.6L15.25 8.77L12 6.9Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12 6.9L15.25 8.77L15.25 6.27L12 4.4Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M5.87 8.77L12 12.31L12 9.81L5.87 6.27Z" fill="${ACCENT_MID}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.13 8.77L12 12.31L12 9.81L18.13 6.27Z" fill="${ACCENT_DARK}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 2.73L18.13 6.27L12 9.81L5.87 6.27ZM12 4.4L15.25 6.27L12 8.15L8.75 6.27Z" fill="${ACCENT_LIGHT}"` +
+    ` stroke="${A}" stroke-width="${OUTLINE}" fill-rule="evenodd"/>` +
+    `<path d="M3.34 16.27L12 21.27L12 13.77L3.34 8.77Z" fill="${GREY_MID}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.66 16.27L12 21.27L12 13.77L20.66 8.77Z" fill="${GREY_DARK}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   // A grey block whose top moved up along its normal: the part the sides grew by in the accent, the arrow of the move.
   moveFace:
     `<path d="M12 6.4L18.93 10.4L12 14.4L5.07 10.4Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +

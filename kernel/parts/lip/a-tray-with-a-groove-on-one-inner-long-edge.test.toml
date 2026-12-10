@@ -1,0 +1,19 @@
+# Checked by hand: the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# The band 56 × 1 along y = 2 sunk by 1.5: − 84, 11628; the groove ends flush with the short inner walls.
+# Area: the long inner wall − 84, the step + 84, the end steps + 3, 12115.
+# Topology: the tray has 11 faces, 24 edges, 16 vertices; the groove adds its floor, its outer step and two end
+# steps, each end step in the plane of the short inner wall beside it and facing as it does, so one face with
+# it: 13 faces. Per end the edge between end step and short wall goes, and the two rim edges on x = 2 (x = 58)
+# at z = 20 join at the vertex left alone between them: 30 edges, 20 vertices.
+description = "The tray of 60 by 40 by 20 hollowed with walls of 2, a groove of width 1 and depth 1.5 on one inner long edge of its rim, ending at reflex corners."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 11628.000000000016
+area = 12115.0
+centroid = [30.0, 20.133642930856556, 6.812435500516001]

@@ -48,6 +48,8 @@ use pm_numerics::{
     compare_with_tolerance, larger_exact,
 };
 
+use pm_trace::{Counter, Trace};
+
 use crate::DistanceCheck;
 use crate::curve_distance::{PreparedChain, foot_near, max_distance_between_chains};
 
@@ -59,7 +61,7 @@ pub const REBUILD_MIN_DEGREE: u32 = 2;
 /// the sum of the squared distances at the places stands for their integral over the length of the span: doubling the
 /// places moves the fit by less than a fifth of its deviation (or of the linear resolution, where the deviation is
 /// finer) on spans of every degree, and by less than a fortieth up to degree 6.
-const REBUILD_PLACES_PER_POINT: usize = 4;
+pub(crate) const REBUILD_PLACES_PER_POINT: usize = 4;
 
 /// The rounds of the parameter correction of every fit: 3, the number of rounds the curves of stored files were made
 /// with, so that a move of such a file acts on the base it was made on. Each round lowers the sum of the squared
@@ -800,6 +802,7 @@ impl<'c> Rebuilding<'c> {
 
 /// [`crate::GeometricAlgorithmsChain::rebuilt`] of `chain`.
 pub(crate) fn rebuilt(chain: &CurveChain, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
+    Trace::count(Counter::Rebuilds, 1);
     let n = chain.pieces().len();
     let closed = chain.is_closed();
     let max_degree = u32::try_from(MAX_NURBS_DEGREE).expect("the highest degree fits 32 bits");

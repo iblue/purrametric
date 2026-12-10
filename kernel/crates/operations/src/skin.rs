@@ -330,15 +330,17 @@ impl Carry {
     }
 }
 
-/// What of a skin gets a name from the caller.
+/// What of a skin gets a name from the caller: each cell by the object of the world it comes from, with that object's
+/// name, so that a caller that split faces or made edges before the skin (whose pieces share a name, or have none yet)
+/// tells its cells apart by their IDs.
 #[derive(Clone, Copy, Debug)]
 pub enum SkinCell<'a> {
     /// The new body.
     Body,
-    /// The face that is the image of the face of this name.
-    Face(&'a Name),
-    /// The step face at the step edge of this name, if it has one: between the images of its two faces.
-    Step(Option<&'a Name>),
+    /// The face that is the image of this face, which has this name.
+    Face(FaceId, &'a Name),
+    /// The step face at this step edge, with its name if it has one: between the images of its two faces.
+    Step(EdgeId, Option<&'a Name>),
 }
 
 /// A skin built by [`crate::OperationsWorld::offset_faces`] or [`crate::OperationsWorld::offset_solid`].
@@ -1217,9 +1219,10 @@ struct CornerPoint {
 /// of the corner are asked before those between the faces beyond, and the edge that arrives before the one that
 /// leaves.
 ///
-/// None where the corner has no such point: an image runs along the offset of the face it is to reach, no new edge of
-/// the corner has a point beside the vertex, the faces have no point at their distances from there, or it lies beyond
-/// an end of a surface; and for a corner across a gap whose two edges both keep an image on the face where an edge has
+/// None where the corner has no such point: an image runs along the offset of the face it is to reach, the two faces
+/// beyond are joined by a step at the vertex (their images lie apart along it), no new edge of the corner has a point
+/// beside the vertex, the faces have no point at their distances from there, or it lies beyond an end of a surface;
+/// and for a corner across a gap whose two edges both keep an image on the face where an edge has
 /// no face beyond it in the skin, or the two images reach the faces beyond at places apart.
 ///
 /// # Cost
@@ -1333,15 +1336,20 @@ fn corner_point(
                     feet: vec![(faces[0], found.feet[0]), (faces[1], found.feet[1])],
                 });
             }
+            // Two faces beyond joined by a step at the vertex have images apart along it, which the third does not
+            // join in a point there.
+            let beyond_joined = ends_between(node, [faces[1], faces[2]], index, gaps);
+            if beyond_joined
+                .iter()
+                .any(|(lane, _)| kinds[&lane.edge().id()] == EdgeKind::Step)
+            {
+                return None;
+            }
             // The ends at the vertex of the edges between two of the three faces: the lane of the edge in the first
             // of its two faces, its end there, and the numbers of its two faces and of the third.
             let joining = [(lanes[0], ends[0], [0, 1, 2]), (lanes[1], ends[1], [0, 2, 1])]
                 .into_iter()
-                .chain(
-                    ends_between(node, [faces[1], faces[2]], index, gaps)
-                        .into_iter()
-                        .map(|(lane, end)| (lane, end, [1, 2, 0])),
-                );
+                .chain(beyond_joined.into_iter().map(|(lane, end)| (lane, end, [1, 2, 0])));
             for (lane, end, [i, j, k]) in joining {
                 let edge = lane.edge();
                 let t = [edge.t0(), edge.t1()][end];
@@ -1972,18 +1980,27 @@ fn vertex_points<'w>(
     }
 }
 
-/// The new points of `vertex` where a step edge ends at it ([`VertexPlan`]), by the rule of steps: an edge that ends at
-/// the vertex where a face of it has a step there ends where it meets the image of the step on that face; a step
-/// image ends where it meets the other edge of its face there. Those are the points the corners of the faces end at
-/// (`at`, [`corner_point`]). Where the two edges of a corner of a face end at different points, the line between them is
-/// an edge of that face and of the step face; lines with the same ends are one edge, which every step face at the
-/// vertex closes and which has exactly two faces.
+/// The new points of `vertex` where a step edge ends at it ([`VertexPlan`]), by the rule of steps: a vertex of the
+/// result is where the images of its faces meet. Every corner of a face ends at its point ([`corner_point`], `at`):
+/// at a step, where the image of the step on the face meets the other edge of the corner; elsewhere where the images
+/// of the faces of its two edges meet. An edge lies where both its faces are, so a new edge whose two corners end at
+/// different points ends at the one it reaches first along its new curve towards the vertex; where they end at one
+/// point, the edge ends there. A corner without a point and without a step leaves its edges to the corners of their
+/// other faces. Where the two edges of a corner of a face end at different points, the line between them is an edge of
+/// that face and of a step face; lines with the same ends are one edge, which every step face at the vertex closes and
+/// which has exactly two faces.
+///
+/// | Corners of the faces of an edge | Its end |
+/// |---|---|
+/// | both end at one point | that point |
+/// | they end at different points | the one it reaches first, the line to the other an edge of the face whose corner ends there |
+/// | one has no point | the point of the other |
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where a corner with a step has no point or a new edge does not run through it, an edge
-/// meets two steps at different points, or an edge has a corner of no step at both its faces; [`SkinError::Steps`]
-/// with the step whose face does not close: its images end at one point, or its end at the vertex is no edge of
-/// exactly two faces, or such an edge does not lie on the offset of its face.
+/// [`SkinError::VertexSplits`] where a corner with a step has no point, a new edge does not run through the point of
+/// a corner of its face, two points of an edge have one parameter on its new curve, or an end of a new edge has no
+/// point; [`SkinError::Steps`] with the step whose face does not close: its images end at one point, or its end at the
+/// vertex is no edge of exactly two faces, or such an edge does not lie on the offset of its face.
 ///
 /// # Cost
 /// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve on
@@ -2002,35 +2019,60 @@ fn step_vertex_plan(
         return Err(splits);
     }
     let corners = &at.corners;
-    // Per end of a new edge at the vertex: where it ends, its parameter there and the tolerance of that point.
-    let mut ends: BTreeMap<(Image, usize), (Vec3, f64, f64)> = BTreeMap::new();
-    let mut record = |key: (Image, usize), point: Vec3, at: f64, tol: f64| -> Result<(), SkinError> {
-        match ends.get(&key) {
-            Some(&(was, _, was_tol)) if !was.coincides(point, was_tol + tol) => Err(splits),
-            Some(_) => Ok(()),
-            None => {
-                ends.insert(key, (point, at, tol));
-                Ok(())
-            }
-        }
-    };
+    /// A point an end of a new edge reaches: where it lies, its parameter on the new curve and its tolerance.
+    #[derive(Clone, Copy)]
+    struct Reach {
+        point: Vec3,
+        at: f64,
+        tol: f64,
+    }
+    // Per end of a new edge at the vertex, the points the corners of its faces end at, in the order of the corners.
+    let mut reached: BTreeMap<(Image, usize), Vec<Reach>> = BTreeMap::new();
     for (corner, found) in corners.iter().zip(&at.points) {
         let keys = [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)];
-        if !steps.contains(&corner.into.edge().id()) && !steps.contains(&corner.out.edge().id()) {
+        let at_step = steps.contains(&corner.into.edge().id()) || steps.contains(&corner.out.edge().id());
+        let Some(found) = found else {
+            if at_step {
+                return Err(splits);
+            }
             continue;
-        }
-        let found = found.as_ref().ok_or(splits)?;
+        };
         for (k, key) in keys.into_iter().enumerate() {
             let plan = edges[&key.0];
             let (t, off) = at_point(plan, key.1, found.position, found.at[k]).ok_or(splits)?;
             if !passes(plan, off, vertex.tolerance()) {
                 return Err(splits);
             }
-            record(key, found.position, t, larger_tolerance(vertex.tolerance(), off))?;
+            let tol = larger_tolerance(vertex.tolerance(), off);
+            reached.entry(key).or_default().push(Reach {
+                point: found.position,
+                at: t,
+                tol,
+            });
         }
     }
-    // Every end of a new edge has its point: an edge whose corners have no step at either face would have to meet its
-    // neighbours somewhere else.
+    // Per end of a new edge: where it ends, its parameter there and the tolerance of that point. Points that coincide
+    // within their tolerances are one, the first found; of points apart, the edge ends at the one it reaches first
+    // towards the vertex, which its parameter there rises to where the end is its end and the curve runs with the old
+    // one, or against it from its start.
+    let mut ends: BTreeMap<(Image, usize), Reach> = BTreeMap::new();
+    for (key, found) in reached {
+        let rising = (key.1 == 1) != edges[&key.0].reversed;
+        let mut first = found[0];
+        for &other in &found[1..] {
+            if other.point.coincides(first.point, first.tol + other.tol) {
+                continue;
+            }
+            match (compare_parameters(other.at, first.at), rising) {
+                (Comparison::Within, _) => return Err(splits),
+                (Comparison::Less, true) | (Comparison::Greater, false) => first = other,
+                (Comparison::Less, false) | (Comparison::Greater, true) => {}
+            }
+        }
+        ends.insert(key, first);
+    }
+    // Every end of a new edge has its point: an edge none of whose corners has one would have to meet its neighbours
+    // somewhere else.
     for corner in corners {
         for key in [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)] {
             if !ends.contains_key(&key) {
@@ -2041,9 +2083,9 @@ fn step_vertex_plan(
     // The points: the ends that coincide within their tolerances are one.
     let mut points: Vec<(Vec3, f64)> = Vec::new();
     let mut on = BTreeMap::new();
-    for (&key, &(point, at, tol)) in &ends {
-        let k = place(&mut points, point, tol);
-        on.insert(key, (k, at));
+    for (&key, end) in &ends {
+        let k = place(&mut points, end.point, end.tol);
+        on.insert(key, (k, end.at));
     }
     let point_of = |key: (Image, usize)| on[&key].0;
     // The lines between points: the split corners of faces without a step there, and the ends of the step faces.
@@ -3387,7 +3429,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 shell,
                 face.surface.clone(),
                 facing,
-                name(SkinCell::Face(&source)),
+                name(SkinCell::Face(*id, &source)),
                 blend,
                 loops,
             );
@@ -3418,7 +3460,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 shell,
                 step.surface.clone(),
                 step.facing,
-                name(SkinCell::Step(source.as_ref())),
+                name(SkinCell::Step(step.edge, source.as_ref())),
                 None,
                 loops,
             );

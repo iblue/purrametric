@@ -17,7 +17,7 @@ use crate::compare::{compare_exact, larger_exact};
 use crate::math::{atan2, sin_cos, sqrt};
 use crate::sets::DisjointSets;
 use crate::solve::SolveError;
-use crate::vector::Vec2;
+use crate::vector::{Vec2, Vec3};
 
 /// Margin, in units of the rounding of `f64`, below which a pivot counts as zero relative to the largest pivot.
 /// Rounding errors of a factorization grow with the size of the system (about with √n for random rounding, n for the
@@ -879,6 +879,43 @@ impl Cholesky {
             }
             y[i] = s / self.at(i, i);
         }
+    }
+
+    /// Solves A·X = B for a right-hand side of points, one system per coordinate ([`Cholesky::solve_in_place`]): the
+    /// normal equations of a fit of points, whose matrix is the same for x, y and z.
+    ///
+    /// # Preconditions
+    /// `b.len()` is the size of A.
+    ///
+    /// # Cost
+    /// Three solves; one allocation of the result and one of a column.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{SymmetricEnvelope, Vec3};
+    ///
+    /// // A = diag(2, 4): the points halved and quartered, up to the rounding of the factor √2.
+    /// let mut a = SymmetricEnvelope::zeros(vec![0, 1]);
+    /// a.add(0, 0, 2.0);
+    /// a.add(1, 1, 4.0);
+    /// let x = a.cholesky().expect("positive definite").solve_points(&[Vec3::new(2.0, 4.0, 6.0), Vec3::new(4.0, 8.0, 12.0)]);
+    /// assert!(x.iter().all(|p| p.coincides(Vec3::new(1.0, 2.0, 3.0), 1e-12)));
+    /// ```
+    pub fn solve_points(&self, b: &[Vec3]) -> Vec<Vec3> {
+        let mut solved = vec![Vec3::ZERO; b.len()];
+        let mut column = vec![0.0; b.len()];
+        for axis in 0..3 {
+            for (c, point) in column.iter_mut().zip(b) {
+                *c = point.component(axis);
+            }
+            self.solve_in_place(&mut column);
+            for (point, &c) in solved.iter_mut().zip(&column) {
+                let mut coordinates: [f64; 3] = (*point).into();
+                coordinates[axis] = c;
+                *point = Vec3::from(coordinates);
+            }
+        }
+        solved
     }
 }
 

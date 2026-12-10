@@ -15,7 +15,6 @@ import {
   nearestOnScreen,
   type OverlayContext,
   type ScreenPoint,
-  screenLength,
   strainCssColor,
   strainPosition,
   strokeScreenPath,
@@ -32,25 +31,19 @@ import {
 } from '../features/edit-curve-feature';
 import type { SpecOf } from '../features/feature-module';
 import { changeDraft } from '../features/pages';
-import { snapped } from '../features/stepping';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
 import {
-  AXIS_INDICES,
-  type AxisIndex,
   type Handle,
   handleAt as manipulatorHandleAt,
   type ManipulatorFrame,
-  otherAxes,
   type Projection,
   sameHandle as sameManipulatorHandle,
-  screenPerMillimetre,
-  shiftOf,
-  type ShownHandle,
   shownHandles,
   WORLD_FRAME_AXES,
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
+import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
 import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './parameter-marks';
 import { DASH, SKETCH_COLORS } from './sketch/painter';
 
@@ -128,84 +121,12 @@ export function frameAt(found: PageControlPoints, point: number): ManipulatorFra
   return { origin, axes: axesOf(report, k === null ? null : (spec.moves[k] ?? null), point) };
 }
 
-/** The handles of the manipulator a control point takes: the arrows and the squares, which shift it. */
-function shifting(shown: readonly ShownHandle[]): readonly ShownHandle[] {
-  return shown.filter(({ handle }) => handle.kind === 'move' || handle.kind === 'plane');
-}
-
-/**
- * The plane a drag of a knob moves its control point in: that of the two axes of `frame` other than the one whose
- * millimetre shows shortest on the screen (the first of equal ones), which runs most nearly along the view.
- *
- * # Preconditions
- * None.
- */
-export function knobPlane(project: Projection, frame: ManipulatorFrame): Handle {
-  const shown = (axis: AxisIndex) => {
-    const step = screenPerMillimetre(project, frame, axis);
-    return step === null ? 0 : screenLength(step);
-  };
-  const dropped = AXIS_INDICES.reduce<AxisIndex>(
-    (shortest, axis) => (shown(axis) < shown(shortest) ? axis : shortest),
-    0,
-  );
-  return { kind: 'plane', axes: otherAxes(dropped) };
-}
-
-/** What a drag holds: which move, what it changes, and the state at the grab. */
-export interface ControlDrag {
+/** What a drag holds: which move and which control point, with the drag of its offset. */
+export interface ControlDrag extends OffsetDrag {
   /** The index of the move. */
   readonly move: number;
   /** The control point. */
   readonly point: number;
-  /** The handle dragged: an arrow or a square of the manipulator, or the plane of a knob (see `knobPlane`). */
-  readonly handle: Handle;
-  /** The frame of the manipulator at the grab, which stays while the drag lasts. */
-  readonly frame: ManipulatorFrame;
-  /** Where the pointer grabbed. */
-  readonly grab: ScreenPoint;
-  /** The offset at the grab. */
-  readonly offset: readonly [number, number, number];
-}
-
-/** The components of an offset a handle changes: the axis of an arrow, the two of a square; none for the others. */
-function changedComponents(handle: Handle): readonly AxisIndex[] {
-  switch (handle.kind) {
-    case 'move':
-      return [handle.axis];
-    case 'plane':
-      return handle.axes;
-    case 'turn':
-    case 'scale':
-    case 'scaleAll':
-      return [];
-  }
-}
-
-/**
- * The offset a drag reaches with the pointer at `screen`: each component the handle moves along changed by the travel
- * of the pointer along that axis of the frame from the grab (see `shiftOf`), on the steps of a length (see `snapped`);
- * the other components as they were. None where the manipulator gives no travel (an end of an axis behind the camera,
- * a plane seen edge on).
- *
- * # Preconditions
- * An arrow of `drag` is one the manipulator shows for its frame: its axis is not seen end on.
- */
-export function draggedOffset(
-  project: Projection,
-  drag: ControlDrag,
-  screen: ScreenPoint,
-): readonly [number, number, number] | null {
-  // Read in the axes of the world, the shift of the frame's axes gives the travel along each of them.
-  const travel = shiftOf(project, drag.frame, drag.handle, WORLD_FRAME_AXES, drag.grab, screen);
-  if (travel === null) {
-    return null;
-  }
-  const offset: [number, number, number] = [drag.offset[0], drag.offset[1], drag.offset[2]];
-  for (const c of changedComponents(drag.handle)) {
-    offset[c] = snapped('length', drag.offset[c] + travel[c], 'any');
-  }
-  return offset;
 }
 
 /** A handle under the pointer: a knob of a control point, or a handle of the manipulator at one. */

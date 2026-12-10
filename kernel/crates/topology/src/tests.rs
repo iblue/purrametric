@@ -1287,6 +1287,29 @@ fn a_mapped_copy_pairs_every_face_with_its_copy() {
 }
 
 #[test]
+fn a_mapped_copy_pairs_every_edge_with_its_copy() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    name_all(&mut world);
+    let copy = world.copy_body_mapped(body);
+    let mut originals: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    originals.sort_unstable();
+    let mut paired: Vec<EdgeId> = copy.edges.iter().map(|(old, _)| *old).collect();
+    paired.sort_unstable();
+    assert_eq!(paired, originals, "every edge once");
+    for &(old, new) in &copy.edges {
+        let (old, new) = (world.edge(old), world.edge(new));
+        assert!(
+            new.faces().all(|f| f.body().id() == copy.body),
+            "the copy lies in the new body"
+        );
+        assert_eq!(old.name(), new.name());
+        assert_eq!(old.curve(), new.curve());
+        assert_eq!(old.middle(), new.middle());
+    }
+}
+
+#[test]
 fn a_copy_from_another_world_takes_over_the_body_and_nothing_else() {
     let mut source = World::new();
     let first = cube(&mut source, 1);
@@ -4452,4 +4475,27 @@ fn the_sides_of_a_face_are_recorded_in_the_order_of_its_lanes_and_one_per_lane()
         world.face_mut(face).set_blend_sides(&sides[1..]);
     }));
     assert!(short.is_err(), "one side per lane");
+}
+
+#[test]
+fn a_turned_face_and_a_moved_vertex_are_what_was_set_and_change_their_body_only() {
+    let mut world = World::new();
+    let (first, _) = (cube(&mut world, 1), cube_at(&mut world, 2, Vec3::new(5.0, 0.0, 0.0)));
+    let original = world.clone();
+    let only = |body: BodyId| [body].into_iter().collect::<std::collections::BTreeSet<BodyId>>();
+    let face = world.body(first).faces().next().expect("cube faces").id();
+    let turned = match world.face(face).facing() {
+        Facing::Outward => Facing::Inward,
+        Facing::Inward => Facing::Outward,
+    };
+    world.face_mut(face).set_facing(turned);
+    assert_eq!(world.face(face).facing(), turned);
+    assert_eq!(world.changed_bodies(&original), only(first));
+    let mut moved = original.clone();
+    let edge = moved.face(face).lanes().next().expect("face lanes").edge().id();
+    let vertex = moved.edge(edge).start().expect("an edge of a cube has vertices").id();
+    let point = moved.vertex(vertex).point() + Vec3::new(0.0, 0.0, 1e-7);
+    moved.vertex_mut(vertex).set_point(point);
+    assert_eq!(moved.vertex(vertex).point(), point);
+    assert_eq!(moved.changed_bodies(&original), only(first));
 }

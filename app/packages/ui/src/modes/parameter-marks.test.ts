@@ -191,6 +191,7 @@ describe('the marks of the open page', () => {
         seedParameters: [],
         fillet: null,
         curve: null,
+        freeform: null,
         changedObjects: [],
       },
     },

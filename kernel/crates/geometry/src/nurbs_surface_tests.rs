@@ -1393,3 +1393,51 @@ fn a_surface_made_from_a_previous_one_of_other_knots_proves_everything() {
     assert!(fresh.is_err());
     assert_eq!(fresh, reused);
 }
+
+/// The largest distance between two surfaces at the same parameters over a grid of `range_u` × `range_v`.
+fn apart(a: &NurbsSurface, b: &NurbsSurface, range_u: (f64, f64), range_v: (f64, f64)) -> f64 {
+    let samples = 23;
+    let at = |(lo, hi): (f64, f64), i: usize| lo + (hi - lo) * i as f64 / samples as f64;
+    (0..=samples)
+        .flat_map(|i| (0..=samples).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let (u, v) = (at(range_u, i), at(range_v, j));
+            a.eval(u, v).dist(b.eval(u, v))
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_surface_refined_in_both_directions_is_the_same_surface() {
+    // A knot inserted in u, the degree raised in v: the control points grow by one row and one column.
+    let surface = wave();
+    let u = Arc::new(surface.u_knots().with_knot(0.3).expect("simple"));
+    let v = Arc::new(surface.v_knots().elevated().expect("below the highest degree"));
+    let refined = surface.refined(Arc::clone(&u), Arc::clone(&v)).expect("regular");
+    assert_eq!((u.count(), v.count()), (6, 5));
+    assert_eq!(refined.points().len(), u.count() * v.count());
+    assert!(apart(&surface, &refined, (0.0, 1.0), (0.0, 1.0)) < 1e-12);
+}
+
+#[test]
+fn a_surface_refined_in_a_periodic_direction_stays_closed_and_the_same() {
+    let surface = tube();
+    let u = surface.u_knots().with_knot(2.5).expect("simple");
+    let u = Arc::new(u.elevated().expect("below the highest degree"));
+    let v = Arc::new(surface.v_knots().with_knot(0.5).expect("simple"));
+    let refined = surface.refined(u, v).expect("regular");
+    assert!(refined.u_knots().is_periodic());
+    assert!(apart(&surface, &refined, (0.0, 5.0), (0.0, 1.0)) < 1e-12);
+}
+
+#[test]
+fn a_surface_refined_into_its_own_space_keeps_its_control_points() {
+    // The space of the surface itself is the smallest larger one: every blossom is a control point.
+    let surface = wave();
+    let same = surface
+        .refined(Arc::clone(surface.u_knots()), Arc::clone(surface.v_knots()))
+        .expect("regular");
+    for (a, b) in surface.points().iter().zip(same.points()) {
+        assert!(a.dist(*b) < 1e-13);
+    }
+}

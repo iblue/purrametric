@@ -460,6 +460,8 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
       case 'tolerance':
       case 'moveOffset':
       case 'moveWeight':
+      case 'width':
+      case 'moveRadius':
         return null;
     }
   },

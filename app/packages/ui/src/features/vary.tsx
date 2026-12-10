@@ -110,6 +110,8 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   tolerance: 'parameter.tolerance',
   moveOffset: 'parameter.moveOffset',
   moveWeight: 'parameter.moveWeight',
+  width: 'parameter.width',
+  moveRadius: 'parameter.moveRadius',
 };
 
 /**

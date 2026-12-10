@@ -208,8 +208,8 @@ impl DraftFeature {
                 .collect();
             let name = |cell: SkinCell<'_>| match cell {
                 SkinCell::Body => body_name.clone(),
-                SkinCell::Face(source) => source.clone(),
-                SkinCell::Step(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
+                SkinCell::Face(_, source) => source.clone(),
+                SkinCell::Step(_, source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
             };
             let result = ctx
                 .operation(OperationKind::OffsetSolid, |world| {

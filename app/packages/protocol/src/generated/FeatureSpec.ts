@@ -14,6 +14,8 @@ import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
 import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
+import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
+import type { FreeformEntrySpec } from "./FreeformEntrySpec";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -22,6 +24,7 @@ import type { HollowSide } from "./HollowSide";
 import type { InstanceIndex } from "./InstanceIndex";
 import type { KnitResult } from "./KnitResult";
 import type { LinearDirection } from "./LinearDirection";
+import type { LipKind } from "./LipKind";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
 import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
@@ -67,7 +70,8 @@ faces: Array<NameId>,
  */
 origin: SurfaceOrigin, } | { "type": "extrude", 
 /**
- * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+ * The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
+ * instead edges of bodies and construction curves, not mixed with those of a sketch.
  */
 profile: Array<NameId>, 
 /**
@@ -485,7 +489,33 @@ guides: Array<NameId>,
 /**
  * How strongly the guides draw the fill, 0 (not at all) to 1.
  */
-strength: number, } | { "type": "knit", 
+strength: number, } | { "type": "freeform", 
+/**
+ * The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+ */
+faces: Array<NameId>, 
+/**
+ * The degree of the nets along U and along V, 1 to the highest degree of the kernel.
+ */
+degree: [number, number], 
+/**
+ * The number of uniform spans along U and along V, from 1; one at a degree below 3.
+ */
+spans: [number, number], 
+/**
+ * The edge along which U runs; none for the side along which the face's surface changes most in its first
+ * parameter.
+ */
+direction: NameId | null, 
+/**
+ * The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
+ * G0 otherwise).
+ */
+edges: Array<FreeformEdgeSpec>, 
+/**
+ * The entries, in the order they apply.
+ */
+edits: Array<FreeformEntrySpec>, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */
@@ -546,7 +576,32 @@ distance: number,
 /**
  * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
  */
-flip: boolean, } | { "type": "draft", 
+flip: boolean, } | { "type": "lip", 
+/**
+ * Whether the band rises or sinks.
+ */
+kind: LipKind, 
+/**
+ * The faces the band lies on, of solids; at least one when the feature regenerates.
+ */
+rim: Array<NameId>, 
+/**
+ * The edges of the chain, each an edge of exactly one rim face; at least one when the feature regenerates.
+ */
+edges: Array<NameId>, 
+/**
+ * The width of the band across the rim from the chain, in mm; above 0.
+ */
+width: number, 
+/**
+ * The height of the lip or the depth of the groove, in mm; above 0.
+ */
+height: number, 
+/**
+ * Whether each edge continues along the boundary of its rim through every vertex where the next edge
+ * continues it smoothly.
+ */
+propagate: boolean, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).

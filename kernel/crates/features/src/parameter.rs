@@ -105,7 +105,7 @@ pub enum FeatureParameter {
     Engagement,
     /// The rise of a helix per revolution.
     Pitch,
-    /// The rise of a helix from its start to its end.
+    /// The rise of a helix from its start to its end; the height of a lip or the depth of a groove.
     Height,
     /// The number of revolutions of a helix, not necessarily whole.
     Revolutions,
@@ -144,10 +144,15 @@ pub enum FeatureParameter {
     /// The tolerance of a rebuilt curve: of an Edit Curve rebuilt within one, of the rebuild of a Project Curve.
     Tolerance,
     /// A coordinate of the offset of the move of a control point of an Edit Curve with this index: x, y and z in the
-    /// frame of the world; along the tangent, the normal and the binormal in the frame of the curve.
+    /// frame of the world; along the tangent, the normal and the binormal in the frame of the curve. Of the offset of
+    /// the entry of a Freeform with this index: along the axes of its frame.
     MoveOffset(usize, Coordinate),
     /// The weight of the move of a control point of an Edit Curve with this index, where it sets one.
     MoveWeight(usize),
+    /// The width of the band of a lip or a groove, across its rim from the chain.
+    Width,
+    /// The falloff of the entry of a Freeform with this index, in control points.
+    MoveRadius(usize),
 }
 
 /// A number of a feature to read or to write, with its kind: where a feature keeps it.

@@ -18,6 +18,7 @@ use pm_trace::Module;
 
 use crate::curves::CurveEntry;
 use crate::error::{FeatureError, FeatureWarning};
+use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
 use crate::reference::Located;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
@@ -546,6 +547,8 @@ pub struct State {
     propagating: Vec<Name>,
     /// What the feature that made this state said about it; nothing of the features before it.
     warnings: Vec<FeatureWarning>,
+    /// What the Freeform that made this state reports for its page and its view; none where another feature made it.
+    freeform: Option<Arc<FreeformFeatureReport>>,
     /// Whether every lookup of the index is checked against relating to every object ([`State::set_index_check`]).
     checks_index: bool,
 }
@@ -566,6 +569,7 @@ impl State {
             threads: Vec::new(),
             propagating: Vec::new(),
             warnings: Vec::new(),
+            freeform: None,
             checks_index: cfg!(any(test, feature = "verify-special-cases")),
         }
     }
@@ -575,9 +579,21 @@ impl State {
         &self.warnings
     }
 
-    /// Starts the warnings of a feature, with this state as its input.
-    pub(crate) fn clear_warnings(&mut self) {
+    /// What the Freeform that made this state reports for its page and its view ([`crate::FreeformFeature`]); none
+    /// where another feature made it.
+    pub fn freeform(&self) -> Option<&FreeformFeatureReport> {
+        self.freeform.as_deref()
+    }
+
+    /// Starts what a feature says about the state it makes, with this state as its input: no warnings and no report.
+    pub(crate) fn start_feature(&mut self) {
         self.warnings.clear();
+        self.freeform = None;
+    }
+
+    /// Sets the report of the Freeform that makes this state.
+    pub(crate) fn set_freeform(&mut self, report: FreeformFeatureReport) {
+        self.freeform = Some(Arc::new(report));
     }
 
     /// Adds a warning of the feature that makes this state.

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, no constraints |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
-//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch |
+//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch; a `surfaceExtrude` of `curves`, Edges and curve features, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
 //! | `sweep`, `loft` | Sweep, Loft |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
 //! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
@@ -21,6 +21,7 @@
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
+//! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is the one of meowNURBS, and its tension has no
@@ -42,7 +43,9 @@
 //! with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the middle of its
 //! first piece and the unit vector `front` towards its old front there, in space), for a rib its `ribs` (per open
 //! chain a point `at` of it and a point `inside` of the piece the old rib kept, in space), and `after` (the error
-//! of the feature in the old regeneration and, for a plane, its frame). A face is then the face of this kernel at such a
+//! of the feature in the old regeneration and, for a plane, its frame); for a surface extrude whose file does not
+//! tell the sign of its direction (curves without a `direction`, or an Edge as the `direction`) its `direction`, the
+//! unit vector the first side of the old extrusion went along. A face is then the face of this kernel at such a
 //! point, an edge the edge nearest to its point within [`locate::AT_REACH`] of the size of the part with as many faces
 //! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose
 //! faces the reference names). A name the file does not locate, an object that is not there or one that is not told
@@ -75,6 +78,7 @@
 pub mod assembly;
 mod curves;
 mod document;
+mod freeform;
 mod locate;
 mod sketch;
 mod solids;
@@ -290,6 +294,7 @@ impl Builder {
             "shell" => self.shell(f),
             "moveFace" => self.move_face(f),
             "draft" => self.draft(f),
+            "lip" => self.lip(f),
             "sweep" => self.sweep(f),
             "loft" => self.loft(f),
             "moveBody" => self.move_body(f),
@@ -308,6 +313,7 @@ impl Builder {
             "projectCurve" => self.project_curve(f),
             "editCurve" => self.edit_curve(f),
             "rib" => self.rib(f),
+            "freeform" => self.freeform(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }

@@ -11,16 +11,15 @@ import type { SpecOf } from '../features/feature-module';
 import {
   axesOf,
   type ControlDrag,
-  draggedOffset,
   frameAt,
   handleAt,
-  knobPlane,
   moveOf,
   type PageControlPoints,
   pageControlPoints,
   paintControlPoints,
 } from './control-points';
 import { HANDLE_LENGTH_PX, type Handle, type ManipulatorFrame, type Projection, SQUARE_FROM } from './manipulator';
+import { draggedOffset, knobPlane } from './offset-drag';
 import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR } from './parameter-marks';
 
 type EditCurveSpec = SpecOf<'editCurve'>;

@@ -66,6 +66,7 @@ mod continuity;
 mod curve;
 mod curve_chain;
 mod curve_support;
+mod curves_plane;
 mod cylinder;
 mod derivatives;
 mod development;
@@ -117,6 +118,7 @@ mod sinusoid2;
 mod sphere;
 mod spline_data;
 mod spline_map;
+mod square_map;
 mod straight_surface;
 mod surface;
 mod surface_curve;
@@ -170,6 +172,7 @@ pub use continuity::Continuity;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
+pub use curves_plane::{CurvePart, CurvesPlane};
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, FundamentalForms, MAX_DERIVATIVE_ORDER,
@@ -211,6 +214,7 @@ pub use metric::{
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_grid::SurfaceGrid;
+pub use nurbs_refine::{net_value, refined_net, refined_points};
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use offset_surface::OffsetSurface;
 pub use pcurve::PCurve;
@@ -237,6 +241,7 @@ pub use spline_data::{
     over_range, same_knot, same_weight,
 };
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
+pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
 pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{SurfaceCurve, Winding};

@@ -3,7 +3,11 @@
 use std::sync::Arc;
 
 use pm_expression::{Number, Variable, VariableTable};
-use pm_features::{FaceScope, Feature, FeatureParameter, OfTwo, PlaneDefinition, ProjectionSense};
+use pm_features::{
+    Coordinate, FaceScope, Feature, FeatureParameter, FreeformFeatureReport, OfTwo, PlaneDefinition, ProjectionSense,
+};
+use pm_geometric_algorithms::NetSpace;
+use pm_geometry::Continuity;
 use pm_numerics::{Box3, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::EntityGeometry;
@@ -884,7 +888,7 @@ fn a_profile_of_an_old_3d_sketch_is_unsupported() {
 #[test]
 fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "lip", "kind": "lip", "faces": ["F2.C1"], "width": 1, "height": 1}));
+    features.push(json!({"id": "F3", "type": "pipeCut", "radius": 1, "edges": [], "faces": ["F2.C1"]}));
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     let mut features = block();
     features.push(json!({"id": "F3", "type": "trimSurface", "surface": "F2", "toolSurface": "F1", "mutual": true}));
@@ -1425,11 +1429,11 @@ fn an_old_edit_of_a_curve_moves_the_control_points_of_its_entries_at_their_share
     // The entry beyond the control points is left out; the others keep their points and their shares of the base.
     let moves = feature.moves();
     assert_eq!(moves.len(), 2);
-    let state = translation.part.state_before(1).expect("computed");
-    let report = translation.part.features()[1]
-        .edit_curve_report(state, &translation.part.features()[..1])
-        .expect("regenerates")
-        .expect("an Edit Curve");
+    let state = translation.part.state_after(1).expect("computed");
+    let Some(pm_features::Located::Curve(c)) = state.locate(translation.part.features()[1].name()) else {
+        panic!("the curve is in the state");
+    };
+    let report = state.curve_at(c).edit().expect("an Edit Curve hands out its report");
     assert_eq!(
         (moves[0].index(), moves[0].of(), moves[0].share()),
         (2, 6, report.shares[2])
@@ -1756,4 +1760,530 @@ fn an_old_rib_the_file_does_not_locate_is_not_translated() {
     features.push(lines_sketch("F3", &[], &[([30.0, 30.0], 2.0)]));
     features.push(old_rib(6.0, json!([])));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+/// The old freeform `F3` of the top of the box, of degree `degree` and one span in both directions, with the entries
+/// `edits`, the old edge conditions `edges` and the corners `corners` of its old net (none: not located).
+fn old_freeform(degree: u32, edits: Value, edges: Value, corners: Option<Value>) -> Value {
+    let mut located = sides_located(0.0);
+    if let Some(corners) = corners {
+        located["freeform"] = json!({"F2.C1": {"corners": corners}});
+    }
+    json!({
+        "id": "F3", "type": "freeform", "faces": ["F2.C1"], "degreeU": degree, "degreeV": degree, "spansU": 1,
+        "spansV": 1, "useTolerance": false, "tolerance": 0.01, "extend": 0, "shrink": true, "direction": null,
+        "edges": edges, "edits": edits, "num": 1, "located": located
+    })
+}
+
+/// The Freeform at `at` of a translation and the report it put into the state after it.
+fn freeform_at(translation: &Translation, at: usize) -> (&pm_features::FreeformFeature, &FreeformFeatureReport) {
+    let part = &translation.part;
+    let Feature::Freeform(freeform) = &part.features()[at] else {
+        panic!("a freeform");
+    };
+    let report = part
+        .state_after(at)
+        .and_then(pm_features::State::freeform)
+        .expect("a regenerated freeform");
+    (freeform, report)
+}
+
+/// The middles of the edges of the translated Freeform at `at` whose condition is `condition`, in the state before it.
+fn edges_held(translation: &Translation, at: usize, condition: Option<Continuity>) -> Vec<Vec3> {
+    let Feature::Freeform(freeform) = &translation.part.features()[at] else {
+        panic!("a freeform");
+    };
+    let state = translation.part.state_before(at).expect("computed");
+    freeform
+        .edges()
+        .iter()
+        .filter(|e| e.condition == condition)
+        .map(|e| match state.locate(e.edge.name()) {
+            Some(pm_features::Located::Edge(edge)) => state.world().edge(edge).middle(),
+            other => panic!("an edge, not {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn an_old_rebuild_face_holds_every_edge_by_the_old_default_and_keeps_the_box() {
+    let mut features = block();
+    features.push(old_freeform(5, json!([]), json!([]), None));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let (freeform, _) = freeform_at(&translation, 2);
+    // Four edges at right angles: every one G0, written out.
+    assert_eq!(freeform.edges().len(), 4);
+    assert_eq!(edges_held(&translation, 2, Some(Continuity::G0)).len(), 4);
+    assert!(freeform.direction().is_none());
+    assert_volumes(&translation, &[1000.0]);
+}
+
+#[test]
+fn the_old_default_holds_a_tangent_edge_g1_and_leaves_an_open_one_free() {
+    // A sheet of a line and an arc tangent to it, the arc rebuilt.
+    let sketch = json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [{"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 10, "y": 0}, {"id": "c", "x": 10, "y": 5},
+                   {"id": "p3", "x": 15, "y": 5}],
+        "entities": [{"id": "e1", "type": "line", "p1": "p1", "p2": "p2"},
+                     {"id": "e2", "type": "arc", "c": "c", "p1": "p2", "p2": "p3"}],
+        "constraints": [], "located": null
+    });
+    let sheet = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 10});
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let freeform = json!({
+        "id": "F3", "type": "freeform", "faces": ["F2.S.e2"], "edits": [],
+        "located": {"faces": {"F2.S.e2": [{"at": [10.0 + 5.0 * half, 5.0 - 5.0 * half, 5.0],
+                                           "normal": [half, -half, 0.0]}]}}
+    });
+    let translation = translate(vec![sketch, sheet, freeform]).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    // The line the arc leaves tangentially, at (10, 0) from z 0 to 10, G1; the rest of the rim free.
+    let tangent = edges_held(&translation, 2, Some(Continuity::G1));
+    assert_eq!(tangent.len(), 1, "{tangent:?}");
+    assert!(tangent[0].coincides(Vec3::new(10.0, 0.0, 5.0), 1e-9), "{tangent:?}");
+    assert_eq!(edges_held(&translation, 2, None).len(), 3);
+}
+
+#[test]
+fn an_old_edge_condition_replaces_the_old_default_of_its_edge() {
+    let mut features = block();
+    let edge = json!([{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5], "continuity": "G1"}]);
+    features.push(old_freeform(5, json!([]), edge, None));
+    let translation = translate(features).expect("translated");
+    let g1 = edges_held(&translation, 2, Some(Continuity::G1));
+    assert_eq!(g1.len(), 1);
+    assert!(g1[0].coincides(Vec3::new(10.0, 0.0, 5.0), 1e-9), "{g1:?}");
+    assert_eq!(edges_held(&translation, 2, Some(Continuity::G0)).len(), 3);
+}
+
+/// The corners of the top of the box, (0, 0) to (20, 10) at z 5, as `[x, y]`.
+const TOP: [[f64; 2]; 4] = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
+
+/// The old nets of the top of the box: per net its corners (0, 0), (n, 0), (0, m), (n, m), as indices into [`TOP`].
+/// Along the loop of the top; against it along u; across, against the normal; across, with it.
+const OLD_NETS: [[usize; 4]; 4] = [[0, 1, 3, 2], [1, 0, 2, 3], [0, 3, 1, 2], [1, 2, 0, 3]];
+
+/// A corner of [`TOP`] in space.
+fn top(k: usize) -> Vec3 {
+    Vec3::new(TOP[k][0], TOP[k][1], 5.0)
+}
+
+/// The corners of the old net `net` of [`OLD_NETS`] as the block `located` gives them.
+fn net_corners(net: [usize; 4]) -> Value {
+    json!(net.map(|k| [TOP[k][0], TOP[k][1], 5.0]))
+}
+
+#[test]
+fn an_old_entry_moves_the_control_point_it_named_on_the_old_net_along_the_old_axes() {
+    for net in OLD_NETS {
+        let [o00, on0, o0m, _] = net.map(top);
+        let mut features = block();
+        let edits = json!([{"points": [[1, 2]], "of": [4, 4], "frame": "surface", "dx": 1, "dy": 2, "dz": 3}]);
+        features.push(old_freeform(3, edits, json!([]), Some(net_corners(net))));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{net:?}: {:?}", translation.result);
+        let (freeform, report) = freeform_at(&translation, 2);
+        let entry = &freeform.edits()[0];
+        let [i, j] = entry.points[0];
+        let node = i * 4 + j;
+        let base = &report.report.faces[0].base;
+        // The control point of the old net: a third along its u and two thirds along its v, as the plane lays it.
+        let old_place = o00 + (on0 - o00) * (1.0 / 3.0) + (o0m - o00) * (2.0 / 3.0);
+        assert!(
+            base.points()[node].coincides(old_place, 1e-9),
+            "{net:?}: {:?}",
+            base.points()[node]
+        );
+        // The offset along the old u, v and the normal of the top.
+        let [x, y, n] = report.frames[0][node];
+        let moved = x * entry.offset.x + y * entry.offset.y + n * entry.offset.z;
+        let (u, v) = (
+            (on0 - o00).normalized().expect("u"),
+            (o0m - o00).normalized().expect("v"),
+        );
+        let expected = u + v * 2.0 + Vec3::Z * 3.0;
+        assert!(
+            moved.coincides(expected, 1e-9),
+            "{net:?}: {moved:?} instead of {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn an_old_entry_in_the_world_moves_the_old_control_point_by_its_offset() {
+    // The middle control point of the 3 × 3 net raised by 2: the top bulges by 2 · 200 · (1/3)², whichever way the
+    // old net ran.
+    for net in OLD_NETS {
+        let mut features = block();
+        let edits = json!([{"points": [[1, 1]], "of": [3, 3], "frame": "world", "dx": 0, "dy": 0, "dz": 2}]);
+        features.push(old_freeform(2, edits, json!([]), Some(net_corners(net))));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{net:?}: {:?}", translation.result);
+        assert_volumes(&translation, &[1000.0 + 2.0 * 200.0 / 9.0]);
+    }
+}
+
+#[test]
+fn an_old_entry_in_the_frame_of_a_standard_plane_moves_along_the_old_axes_of_that_plane() {
+    // The old standard frames: front x-y, top x and −z about the normal +y, right −z and y about the normal +x.
+    for (id, old) in [
+        ("front", [Vec3::X, Vec3::Y, Vec3::Z]),
+        ("top", [Vec3::X, -Vec3::Z, Vec3::Y]),
+        ("right", [-Vec3::Z, Vec3::Y, Vec3::X]),
+    ] {
+        let mut features = block();
+        let edits = json!([{"points": [[1, 1]], "of": [3, 3], "frame": "plane", "plane": {"kind": "std", "id": id},
+                            "dx": 1, "dy": 2, "dz": 3}]);
+        features.push(old_freeform(2, edits, json!([]), Some(net_corners(OLD_NETS[0]))));
+        let translation = translate(features).expect("translated");
+        let (freeform, report) = freeform_at(&translation, 2);
+        let offset = freeform.edits()[0].offset;
+        let [x, y, n] = report.axes[0].expect("the axes of a plane");
+        let moved = x * offset.x + y * offset.y + n * offset.z;
+        let expected = old[0] + old[1] * 2.0 + old[2] * 3.0;
+        assert!(
+            moved.coincides(expected, 1e-12),
+            "{id}: {moved:?} instead of {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn the_expressions_of_an_old_entry_follow_its_axes_with_the_sign_they_take() {
+    // The old net against the loop along u: dx becomes −dx; dz and the falloff keep their expressions.
+    let mut features = block();
+    let edits = json!([{"points": [[1, 1]], "of": [3, 3], "frame": "surface", "dx": "=a", "dy": 0, "dz": "=back",
+                        "proportional": "=r"}]);
+    features.push(old_freeform(2, edits, json!([]), Some(net_corners(OLD_NETS[1]))));
+    let variables = json!([{"name": "a", "expr": "1"}, {"name": "back", "expr": "2"}, {"name": "r", "expr": "1.5"}]);
+    let translation = translate_with(variables, features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let (freeform, _) = freeform_at(&translation, 2);
+    assert_eq!(freeform.edits()[0].offset, Vec3::new(-1.0, 0.0, 2.0));
+    assert_eq!(freeform.edits()[0].radius, 1.5);
+    assert_eq!(
+        drivers(&translation, 2),
+        [
+            (FeatureParameter::MoveOffset(0, Coordinate::X), "-(a)".to_string()),
+            (FeatureParameter::MoveOffset(0, Coordinate::Z), "back".to_string()),
+            (FeatureParameter::MoveRadius(0), "r".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn an_old_freeform_the_kernel_lacks_or_the_file_does_not_locate_is_not_translated() {
+    let entry = json!([{"points": [[1, 1]], "of": [3, 3], "frame": "world", "dz": 1}]);
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut freeform = old_freeform(2, entry.clone(), json!([]), Some(net_corners(OLD_NETS[0])));
+        change(&mut freeform);
+        let mut features = block();
+        features.push(freeform);
+        translate_with(json!([{"name": "d", "expr": "2"}]), features).map(|_| ())
+    };
+    let unsupported = |result: Result<(), TranslationError>, what: &str| {
+        assert!(
+            matches!(&result, Err(TranslationError::Unsupported(_))),
+            "{what}: {result:?}"
+        );
+    };
+    assert!(with(&|_| ()).is_ok());
+    unsupported(with(&|f| f["useTolerance"] = json!(true)), "spans by a tolerance");
+    unsupported(with(&|f| f["extend"] = json!(10)), "an extension");
+    unsupported(with(&|f| f["shrink"] = json!(false)), "the domain of the surface");
+    unsupported(with(&|f| f["degreeU"] = json!("=d")), "an expression at a degree");
+    let face_plane = |f: &mut Value| {
+        f["edits"][0]["frame"] = json!("plane");
+        f["edits"][0]["plane"] = json!({"kind": "face", "id": "F2.C1"});
+    };
+    unsupported(with(&face_plane), "the frame of a face");
+    unsupported(
+        with(&|f| f["faces"] = json!(["F2.C1", "F2.S.e1"])),
+        "entries on two faces",
+    );
+    // Corners a millimetre off those of the face: an old net laid by a box.
+    let off = json!(OLD_NETS[0].map(|k| [TOP[k][0] + 1.0, TOP[k][1], 5.0]));
+    unsupported(
+        with(&|f| f["located"]["freeform"]["F2.C1"]["corners"] = off.clone()),
+        "a net off the corners",
+    );
+    // No corners: not located.
+    let result = with(&|f| f["located"]["freeform"] = Value::Null);
+    assert!(matches!(&result, Err(TranslationError::Query(_))), "{result:?}");
+    // A point outside the net, a frame plane without a plane.
+    for change in [
+        &(|f: &mut Value| f["edits"][0]["points"] = json!([[3, 0]])) as &dyn Fn(&mut Value),
+        &|f: &mut Value| f["edits"][0]["frame"] = json!("plane"),
+    ] {
+        let result = with(change);
+        assert!(matches!(&result, Err(TranslationError::Syntax(_))), "{result:?}");
+    }
+}
+
+#[test]
+fn the_space_of_an_old_entry_is_its_net_at_the_degree_of_the_feature_or_below() {
+    let space = |degree, spans| NetSpace { degree, spans };
+    assert_eq!(freeform::old_space([5, 5], [7, 8]), space([5, 5], [2, 3]));
+    assert_eq!(freeform::old_space([5, 5], [6, 6]), space([5, 5], [1, 1]));
+    // At most as many control points as the degree: one span of the degree they give.
+    assert_eq!(freeform::old_space([5, 2], [3, 3]), space([2, 2], [1, 1]));
+}
+
+/// The old box hollowed open at its top with walls of 1 (`F3`): a tray whose rim is the ring of 20 × 10 outside and
+/// 18 × 8 inside at z = 5, of volume 1000 − 18 · 8 · 4 = 424.
+fn tray() -> Vec<Value> {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "shell", "faces": ["F2.C1"], "thickness": 1, "located": top_located()
+    }));
+    features
+}
+
+/// The old references to the four inner edges of the rim of [`tray`], between the rim `F3.rim` and its inner walls.
+fn inner_edges() -> Value {
+    json!([
+        {"faces": ["F3.rim", "F3.w1"], "at": [10, 1, 5]}, {"faces": ["F3.rim", "F3.w2"], "at": [19, 5, 5]},
+        {"faces": ["F3.rim", "F3.w3"], "at": [10, 9, 5]}, {"faces": ["F3.rim", "F3.w4"], "at": [1, 5, 5]}
+    ])
+}
+
+/// The located block of an old lip that names the rim of [`tray`], `F3.rim`, by a point of it.
+fn rim_located() -> Value {
+    json!({"faces": {"F3.rim": [{"name": "F3.rim", "at": [10, 0.5, 5], "normal": [0, 0, 1]}]}})
+}
+
+#[test]
+fn an_old_lip_or_groove_on_the_inner_edges_of_a_rim_raises_or_sinks_its_band() {
+    // Width 0.5, height 1 on the four inner edges: the band between 18 × 8 and 19 × 9, (171 − 144) · 1 = 27. Without a
+    // kind a lip; the width driven by its expression.
+    for (kind, volume) in [(Value::Null, 424.0 + 27.0), (json!("groove"), 424.0 - 27.0)] {
+        let mut features = tray();
+        features.push(json!({
+            "id": "F4", "type": "lip", "kind": kind, "faces": ["F3.rim"], "edges": inner_edges(),
+            "width": "=w", "height": 1, "located": rim_located()
+        }));
+        let variables = json!([{"name": "w", "expr": "0.5"}]);
+        let translation = translate_with(variables, features).expect("translated");
+        assert!(translation.result.is_ok(), "{kind}: {:?}", translation.result);
+        let Feature::Lip(lip) = &translation.part.features()[3] else {
+            panic!("a lip");
+        };
+        assert_eq!((lip.rim().len(), lip.edges().len(), lip.propagate()), (1, 4, true));
+        assert_eq!(drivers(&translation, 3), [(FeatureParameter::Width, "w".to_string())]);
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn an_old_lip_without_rim_faces_takes_the_one_planar_face_beside_each_edge() {
+    // The disc of radius 5, 5 high: the edge of its top lies between the plane and the cylinder, so the top is the rim.
+    // A lip of width 1 and height 2 along it: the ring between the radii 4 and 5, π · (25 − 16) · 2.
+    let features = vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [{"id": "c", "x": 0, "y": 0}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 5}],
+            "constraints": []
+        }),
+        json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1"}),
+        json!({
+            "id": "F3", "type": "lip", "faces": [], "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [5, 0, 5]}],
+            "width": 1, "height": 2
+        }),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Lip(lip) = &translation.part.features()[2] else {
+        panic!("a lip");
+    };
+    assert_eq!(lip.rim().len(), 1, "the top");
+    let disc = std::f64::consts::PI * 25.0 * 5.0;
+    assert_volumes(&translation, &[disc + std::f64::consts::PI * 9.0 * 2.0]);
+}
+
+#[test]
+fn an_old_lip_without_a_width_or_an_edge_fails_as_it_failed() {
+    // No width: 0, which the kernel refuses as a length that is not positive; no edge: no edge of a chain.
+    for (edges, width, refused) in [
+        (inner_edges(), Value::Null, "LengthNotPositive"),
+        (json!([]), json!(1), "NoEdges"),
+    ] {
+        let mut features = tray();
+        features.push(json!({
+            "id": "F4", "type": "lip", "faces": ["F3.rim"], "edges": edges, "width": width, "height": 1,
+            "located": rim_located()
+        }));
+        let translation = translate(features).expect("translated");
+        let error = translation.result.as_ref().map_err(|failure| &failure.error);
+        let parameter = match error {
+            Err(pm_features::FeatureError::Parameter(parameter)) => format!("{parameter:?}"),
+            other => panic!("{refused}: {other:?}"),
+        };
+        assert!(parameter.starts_with(refused), "{parameter}");
+    }
+}
+
+/// The old surface extrude `F3` of `curves`, blind by 3, with the fields of `extra` beside.
+fn curves_extrude(curves: Value, extra: Value) -> Value {
+    let mut feature = json!({"id": "F3", "type": "surfaceExtrude", "curves": curves, "end": "blind", "depth": 3});
+    for (key, value) in extra.as_object().expect("fields").iter() {
+        feature[key] = value.clone();
+    }
+    feature
+}
+
+/// The upper edge of the old box at the side of the sketch line `line`, by its middle `at`.
+fn upper_edge(line: &str, at: [f64; 3]) -> Value {
+    json!({"kind": "edge", "faces": ["F2.C1", format!("F2.S.{line}")], "at": at})
+}
+
+/// The four upper edges of the old box.
+fn upper_edges() -> Value {
+    json!([
+        upper_edge("e1", [10.0, 0.0, 5.0]),
+        upper_edge("e2", [20.0, 5.0, 5.0]),
+        upper_edge("e3", [10.0, 10.0, 5.0]),
+        upper_edge("e4", [0.0, 5.0, 5.0])
+    ])
+}
+
+/// The lowest and the highest z of the vertices of the last body of a translation, a sheet.
+fn sheet_heights(translation: &Translation) -> (f64, f64) {
+    let state = translation.part.current();
+    let last = *state.bodies().last().expect("a body");
+    let heights: Vec<f64> = state.world().body(last).vertices().map(|v| v.point().z).collect();
+    let lowest = heights.iter().copied().fold(f64::INFINITY, f64::min);
+    let highest = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    (lowest, highest)
+}
+
+/// True if `a` and `b` are the same pair of heights.
+fn same_heights(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
+}
+
+#[test]
+fn an_old_extrude_of_an_edge_along_an_axis_goes_its_way_and_flip_turns_it() {
+    for (flip, expected) in [(false, (5.0, 8.0)), (true, (2.0, 5.0))] {
+        let mut features = block();
+        let up = json!({"direction": {"kind": "axis", "axis": "z"}, "flip": flip});
+        features.push(curves_extrude(json!([upper_edge("e1", [10.0, 0.0, 5.0])]), up));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        let Feature::Extrude(extrude) = &translation.part.features()[2] else {
+            panic!("an Extrude");
+        };
+        // The trial that tells the kernel's direction draws no number of its own.
+        assert_eq!(translation.part.features()[2].name().to_text(), "Extrude 2");
+        assert_eq!(
+            extrude.direction(),
+            Some(&pm_features::AxisChoice::Base(pm_features::BaseAxis::Z))
+        );
+        assert!(same_heights(sheet_heights(&translation), expected), "{flip}");
+    }
+}
+
+#[test]
+fn an_old_extrude_of_edges_without_a_direction_goes_along_its_located_direction() {
+    for (located, expected) in [([0.0, 0.0, 1.0], (5.0, 8.0)), ([0.0, 0.0, -1.0], (2.0, 5.0))] {
+        let mut features = block();
+        let along = json!({"located": {"direction": located}});
+        features.push(curves_extrude(upper_edges(), along));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        assert!(same_heights(sheet_heights(&translation), expected), "{located:?}");
+    }
+    // Without its located direction the side of the old extrusion is not known.
+    let mut features = block();
+    features.push(curves_extrude(upper_edges(), json!({})));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn an_old_extrude_of_edges_up_to_a_point_ends_at_the_plane_through_it() {
+    let mut features = block();
+    let down = json!({
+        "located": {"direction": [0.0, 0.0, -1.0]},
+        "end": "upToPoint", "point": {"kind": "sketchPoint", "sketch": "F1", "point": "p1"}
+    });
+    features.push(curves_extrude(upper_edges(), down));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (0.0, 5.0)));
+}
+
+#[test]
+fn an_old_extrude_of_a_curve_feature_goes_along_its_located_direction() {
+    let mut features = edited_spline(json!([]));
+    let up = json!({"located": {"direction": [0.0, 0.0, 1.0]}});
+    features.push(curves_extrude(json!([{"kind": "curve", "id": "F2"}]), up));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (0.0, 3.0)));
+}
+
+#[test]
+fn an_old_extrude_of_mixed_curves_or_with_a_draft_is_unsupported() {
+    let line = json!({"kind": "sketchCurve", "sketch": "F1", "entity": "e1"});
+    let mut mixed = block();
+    let located = json!({"located": {"direction": [0.0, 0.0, 1.0]}});
+    mixed.push(curves_extrude(
+        json!([line, upper_edge("e3", [10.0, 10.0, 5.0])]),
+        located.clone(),
+    ));
+    assert!(matches!(translate(mixed), Err(TranslationError::Unsupported(_))));
+    let mut drafted = block();
+    let draft = json!({"located": {"direction": [0.0, 0.0, 1.0]}, "draft": 5});
+    drafted.push(curves_extrude(upper_edges(), draft));
+    assert!(matches!(translate(drafted), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn an_old_extrude_of_edges_along_a_sketch_line_goes_from_its_first_point_to_its_second() {
+    // A line of a sketch on the old right plane, whose x runs along -z in the world, from (0, 0) to (-1, 0): along +z;
+    // reversed, from (-1, 0) to (0, 0).
+    for (from, to, expected) in [("q1", "q2", (5.0, 8.0)), ("q2", "q1", (2.0, 5.0))] {
+        let mut features = block();
+        features.insert(
+            2,
+            json!({
+                "id": "F4", "type": "sketch", "plane": {"kind": "std", "id": "right"},
+                "points": [{"id": "q1", "x": 0, "y": 0}, {"id": "q2", "x": -1, "y": 0}],
+                "entities": [{"id": "l", "type": "line", "p1": from, "p2": to}],
+                "constraints": []
+            }),
+        );
+        let along = json!({"direction": {"kind": "sketchLine", "sketch": "F4", "entity": "l"}});
+        features.push(curves_extrude(upper_edges(), along));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        assert!(same_heights(sheet_heights(&translation), expected), "{from} {to}");
+    }
+}
+
+#[test]
+fn an_old_extrude_of_edges_along_a_picked_direction_up_to_an_object_is_unsupported() {
+    let mut features = block();
+    let up_to = json!({
+        "direction": {"kind": "axis", "axis": "z"},
+        "end": "upToPoint", "point": {"kind": "sketchPoint", "sketch": "F1", "point": "p1"}
+    });
+    features.push(curves_extrude(upper_edges(), up_to));
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn an_old_offset_start_of_an_extrude_of_edges_moves_them_along_the_old_normal_without_its_flip() {
+    // The old normal of the upper edges is +z; the extrusion went down (`flip`), from 2 above the edges by 3.
+    let mut features = block();
+    let down = json!({
+        "located": {"direction": [0.0, 0.0, -1.0]}, "flip": true,
+        "from": {"kind": "offset", "offset": 2}
+    });
+    features.push(curves_extrude(upper_edges(), down));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(same_heights(sheet_heights(&translation), (4.0, 7.0)));
 }

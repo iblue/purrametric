@@ -34,6 +34,9 @@ pub enum Counter {
     /// Geometric algorithms: regions an intersection of two surfaces left undecided, after merging, whether the
     /// caller drops them beside its faces or fails at them.
     UncertainRegions,
+    /// Geometric algorithms: rebuilds of a chain of curves into one spline, each with the fits of every count of
+    /// control points it tries.
+    Rebuilds,
     /// Geometry: evaluations of a surface (point or derivatives).
     SurfaceEvaluations,
     /// Geometry: evaluations of a curve.
@@ -78,6 +81,7 @@ impl Counter {
         Counter::MarchingSteps,
         Counter::SubdivisionPairs,
         Counter::UncertainRegions,
+        Counter::Rebuilds,
         Counter::SurfaceEvaluations,
         Counter::CurveEvaluations,
         Counter::Fits,
@@ -117,6 +121,7 @@ impl Counter {
             Counter::MarchingSteps => "MarchingSteps",
             Counter::SubdivisionPairs => "SubdivisionPairs",
             Counter::UncertainRegions => "UncertainRegions",
+            Counter::Rebuilds => "Rebuilds",
             Counter::SurfaceEvaluations => "SurfaceEvaluations",
             Counter::CurveEvaluations => "CurveEvaluations",
             Counter::Fits => "Fits",

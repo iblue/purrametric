@@ -10,18 +10,20 @@ use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, DomainLimit, Frame, Line, PCurveEval, Plane, Sphere, Surface, SurfaceEval};
-use pm_naming::{Name, NameBody, Reference, Token};
+use pm_geometric_algorithms::{Orientation, PlanarPiece};
+use pm_geometry::{
+    Curve, CurveEval, CurvePart, CurvesPlane, DomainLimit, Frame, Line, PCurveEval, Plane, Sphere, Surface, SurfaceEval,
+};
+use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, smaller_exact, tan,
+    compare_parameters, larger_tolerance, smaller_exact, tan,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError};
+use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError, enclosed_area};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{SketchContour, SketchError, SketchProfile, SketchSegment};
+use pm_sketch::{SketchContour, SketchError, SketchProfile, SketchSegment, SketchSpace};
 use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
 
 use crate::axis_choice::AxisChoice;
@@ -36,9 +38,9 @@ use crate::sketch_feature::laid_on_input;
 use crate::state::State;
 use crate::surface_regions::SurfaceRegions;
 use crate::tool::{
-    OnFaces, ProfileNames, ProfileResult, SideFaces, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box,
-    marker, moved_along, named_copy, outside_solids, prism, profile_box, profile_center, resolve_profile, swept_sheets,
-    swept_tool,
+    CoursePlane, CurveSource, OnFaces, ProfileNames, ProfileResult, SideFaces, SpaceContour, SurfaceProfile,
+    THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, course_plane, marker, named_copy, outside_solids,
+    prism, profile_box, profile_center, resolve_profile, resolve_surface_profile, swept_tool,
 };
 
 /// Where one side of an extrusion ends: at a length, at an object, or through every body.
@@ -439,10 +441,26 @@ impl ExtrudeFeature {
         numbers
     }
 
-    /// Takes the extrusion into a mirror image: its sketch lies mirrored with the opposite normal, so the sides are
-    /// swapped to keep their place relative to the profile.
-    pub(crate) fn reflect(&mut self) {
-        self.flip = !self.flip;
+    /// Takes the extrusion into a mirror image. Where its side is the normal of a sketch, which lies mirrored with the
+    /// opposite normal, or the sense of the contours of curves without a plane of a sketch, which the reflection turns
+    /// over, the sides are swapped to keep their place relative to the profile: `flip` is reversed. A direction chosen
+    /// for curves without a plane of a sketch is an input the reflection takes along with its object: `flip` stays.
+    /// Which holds is told by the first reference of the profile as it lies in `state`: an object of a planar sketch
+    /// or not (an Edge, a construction curve, an object of a spatial sketch, or a name `state` does not hold, which
+    /// fails the copy).
+    ///
+    /// # Cost
+    /// A lookup of a name.
+    pub(crate) fn reflect(&mut self, state: &State) {
+        let of_planar_sketch = self
+            .profile
+            .first()
+            .and_then(|reference| state.locate(reference.name()))
+            .and_then(Located::sketch)
+            .is_some_and(|sketch| state.sketch_at(sketch).sketch.space() == SketchSpace::Planar);
+        if of_planar_sketch || self.direction.is_none() {
+            self.flip = !self.flip;
+        }
     }
 
     /// The references of the profile, each resolved with [`Need::Many`]: to regions, and for a surface also to
@@ -559,14 +577,19 @@ impl ExtrudeFeature {
     /// Regenerates the extrusion:
     ///
     /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
-    ///    all hits must lie in the same sketch.
+    ///    all hits must lie in the same sketch. A surface also takes curves of the model, Edges and construction
+    ///    curves, not mixed with those of a sketch ([`ExtrudeFeature::sheet_profile`]).
     /// 2. **Scope** of a solid: for `Add`, `Remove` and `Intersect` every reference resolved with [`Need::Many`] to
     ///    bodies, double hits removed, ordered by their names (not by the order of the references: the first is the
     ///    target of a union and keeps its name, which must not depend on the order the user clicked); every body a
     ///    solid.
     /// 3. **Profiles** of a solid: neighbouring regions joined into one profile, their common boundary gone.
     ///    **Contours** of a surface ([`pm_sketch::Sketch::contours`]): the loops of those profiles, and the chosen
-    ///    curves chained where they share a point.
+    ///    curves chained where they share a point; the Edges chained where they share a Vertex, every construction
+    ///    curve a contour of its own. Curves without a plane of a sketch (a spatial sketch, Edges, construction
+    ///    curves) give the plane that takes the place of the sketch, its normal on their side
+    ///    ([`ExtrudeFeature::curves_frame`]): the plane they lie in, or for curves in no plane with a chosen direction
+    ///    the plane across it through their point lowest along the extrusion, which they are read over.
     /// 4. **Direction and start** ([`ExtrudeFeature::course`]): n is the z axis of the sketch, or the direction the
     ///    object of [`ExtrudeFeature::direction`] gives turned to the side of that axis; reversed with `flip`. Every
     ///    length is measured along n, and the caps stay parallel to the sketch: a side of length L ends in the plane
@@ -605,10 +628,12 @@ impl ExtrudeFeature {
     ///    sketch: n parallel to z within the linear resolution over the size of the profile.
     ///    **Sheets** of a surface: both sides must end at lengths, since an end at a plane tilted against the sketch,
     ///    at a curved face or at bodies would have to cut the sheet, and have no draft, since a contour of curves has
-    ///    no outside. The contours carried from the sketch into space
-    ///    and moved by a · n, their curves extruded by (b − a) · n ([`swept_sheets`]): a sheet per connected piece,
-    ///    each a new body. The faces are named `Side(entity)` as those of the solid, the edges at the start and the end
-    ///    `StartEdge(entity)` and `EndEdge(entity)`, the edges beside an open contour `SideEdge(point)`.
+    ///    no outside; curves read over their plane also may not end at a Vertex or a Face, which they reach only by
+    ///    parts. The contours carried from the sketch into space and moved by a · n, their curves extruded by
+    ///    (b − a) · n ([`CurveSource::sheets`]): a sheet per connected piece, each a new body; where a point of a
+    ///    contour comes back onto the sheet, it fails. The faces are named `Side(entity)` as those of the solid, the
+    ///    edges at the start and the end `StartEdge(entity)` and `EndEdge(entity)`, the edges beside an open contour
+    ///    `SideEdge(point)`; those of Edges and construction curves after the Edge and the piece of the curve.
     /// 7. **Result** of a solid by the operation:
     ///    - `NewBody`: every tool is a body of its own.
     ///    - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools.
@@ -628,7 +653,11 @@ impl ExtrudeFeature {
     /// kind), a vertex, a face or plane, a body of an end or of the scope;
     /// [`ParameterError::ProfileFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]
     /// for a sheet in the scope; [`FeatureError::Sketch`] if no profile or contour can be
-    /// formed; [`ParameterError::EndTrimsSurface`] for a surface with an end that is no length;
+    /// formed; for a surface those of [`resolve_surface_profile`] and [`ExtrudeFeature::curves_frame`]
+    /// ([`ParameterError::ProfileOfSketchAndEdges`], [`ParameterError::ProfileBranches`],
+    /// [`ParameterError::ProfileAlongPath`], [`ParameterError::ProfileInNoPlane`],
+    /// [`ParameterError::ProfileWithoutSide`]); [`ParameterError::EndTrimsSurface`] for a surface with an end that is
+    /// no length, or with an end at a Vertex or a Face of curves read over their plane;
     /// [`ParameterError::DraftOnSurface`] for a surface with a draft; [`ParameterError::DraftAngleOutOfRange`];
     /// [`FeatureError::Reference`] for the object of the direction, [`ParameterError::NoDirection`] for one that
     /// gives no direction, [`ParameterError::DirectionInSketchPlane`] for a direction in the plane of the sketch,
@@ -643,7 +672,9 @@ impl ExtrudeFeature {
     /// [`ParameterError::NoBodyToGoThrough`] for an end through all of a new body in a part without bodies,
     /// [`ParameterError::BodiesBehindSketch`] for one side through all, or two, that find nothing to go through;
     /// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`] if the height lies below the minimum
-    /// size, with [`pm_operations::SweepError::DraftCollapses`], [`pm_operations::SweepError::DraftCrosses`] or
+    /// size, or where a tangent of curves read over their plane runs along the direction, with
+    /// [`pm_operations::SweepError::CrossesItself`] where a contour of a surface comes back onto its sheet, with
+    /// [`pm_operations::SweepError::DraftCollapses`], [`pm_operations::SweepError::DraftCrosses`] or
     /// [`pm_operations::SweepError::Unsupported`] for a draft that moves an edge to nothing, two edges onto each other,
     /// or an edge without a drafted surface (an ellipse, a spline), or with the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
     /// [`ParameterError::NoOverlap`] for an operation without effect. The other failures of the operations a valid
@@ -658,6 +689,9 @@ impl ExtrudeFeature {
     /// the operation, and for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m tools m − 1
     /// copies of every body of the scope.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        if matches!(self.result, ProfileResult::Surface) {
+            return self.regenerate_sheets(ctx);
+        }
         let profile = self.resolve_profile(ctx)?;
         let targets = self
             .result
@@ -667,7 +701,10 @@ impl ExtrudeFeature {
             return self.regenerate_on_faces(ctx, &profile, &targets, operation);
         }
         let sketch = *entry.sketch.frame();
-        let course = self.course(ctx, &sketch, &profile.all())?;
+        let names = profile.all();
+        let course = self.course(ctx, &sketch, |state| {
+            profile_box(state, &names, &Transform::IDENTITY).diagonal()
+        })?;
         let shift = self.shift(course.direction);
         let frame = sketch.transformed(&shift);
         match &self.result {
@@ -679,8 +716,7 @@ impl ExtrudeFeature {
                 let profiles = self.result.profiles(&entry.sketch, &profile)?;
                 let names = self.result.swept_names(&profile);
                 let swept = Swept {
-                    sketch: profile.sketch,
-                    outline: Outline::Areas(&profiles),
+                    outline: Outline::Areas(profile.sketch, &profiles),
                     names: &names,
                 };
                 let sides = self.sides(ctx, &frame, &shift, course, swept, &targets)?;
@@ -696,30 +732,209 @@ impl ExtrudeFeature {
                 }
                 operation.apply(ctx, &targets, &tools)
             }
-            ProfileResult::Surface => {
-                if self.draft.is_some() || self.second_draft.is_some() {
-                    return Err(FeatureError::Parameter(ParameterError::DraftOnSurface));
+            ProfileResult::Surface => unreachable!("a surface regenerates its sheets before a profile of areas"),
+        }
+    }
+
+    /// Regenerates the sheets of a surface (steps 1, 3 to 6 of [`ExtrudeFeature::regenerate`]): the profile with its
+    /// plane ([`ExtrudeFeature::sheet_profile`]), the course from that plane, the ends of both sides, which must be
+    /// lengths, and the curves moved into the start plane and by the length of the first side behind it, extruded
+    /// along the direction into a sheet per contour ([`CurveSource::sheets`]), each a new body. Curves read over the
+    /// plane across the direction reach a Vertex or a Face only by parts: an end there trims the sheet.
+    ///
+    /// # Errors
+    /// Those of [`ExtrudeFeature::sheet_profile`], [`ExtrudeFeature::course`] and [`ExtrudeFeature::sides`];
+    /// [`ParameterError::DraftOnSurface`]; [`ParameterError::EndTrimsSurface`] for an end that is no length, and for an
+    /// end up to a Vertex or a Face of curves read over the plane; those of [`CurveSource::sheets`].
+    ///
+    /// # Cost
+    /// The profile and its plane, the ends, and per piece a vertex and an edge of the profile and the extrusion.
+    fn regenerate_sheets(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        if self.draft.is_some() || self.second_draft.is_some() {
+            return Err(FeatureError::Parameter(ParameterError::DraftOnSurface));
+        }
+        let profile = self.sheet_profile(ctx)?;
+        let course = self.course(ctx, &profile.frame, |_| profile.size)?;
+        let shift = self.shift(course.direction);
+        let frame = profile.frame.transformed(&shift);
+        let at_object = |end: &&EndCondition| {
+            matches!(
+                end,
+                EndCondition::UpTo {
+                    object: EndObject::Vertex(_) | EndObject::Face(_),
+                    ..
                 }
+            )
+        };
+        if profile.read_over && self.ends().iter().any(at_object) {
+            return Err(FeatureError::Parameter(ParameterError::EndTrimsSurface));
+        }
+        let sides = self.sides(ctx, &frame, &shift, course, profile.swept(), &[])?;
+        let (a, b) = sides
+            .lengths()
+            .ok_or(FeatureError::Parameter(ParameterError::EndTrimsSurface))?;
+        let direction = course.direction;
+        let behind = Transform::from_translation(direction * a);
+        let plane = Plane::new(frame.transformed(&behind));
+        let motion = ToolMotion::Extrude(direction * (b - a));
+        profile
+            .source
+            .sheets(ctx, &shift.then(&behind), plane, profile.read_over, motion)?;
+        Ok(())
+    }
+
+    /// The profile of a surface and the plane that takes the place of the sketch (steps 1 and 3 of
+    /// [`ExtrudeFeature::regenerate`] for a surface): every reference resolved to regions and entities of a sketch,
+    /// Edges or construction curves ([`resolve_surface_profile`] with the kinds of [`ProfileResult::section_kinds`] and
+    /// construction curves); a planar sketch gives its plane and its normal, curves without a plane of a sketch (a
+    /// spatial sketch, Edges, construction curves) the plane and the side of [`ExtrudeFeature::curves_frame`].
+    ///
+    /// # Errors
+    /// Those of [`resolve_surface_profile`] and of [`ExtrudeFeature::curves_frame`]; [`FeatureError::Sketch`] if the
+    /// entities form no contour.
+    ///
+    /// # Cost
+    /// The resolution and the contours; for curves without a plane of a sketch a clone of every curve and their plane.
+    fn sheet_profile(&self, ctx: &mut Regeneration<'_>) -> Result<SheetProfile, FeatureError> {
+        let mut kinds = self.result.section_kinds().to_vec();
+        kinds.push(EntityKind::Curve);
+        let (source, names) = match resolve_surface_profile(ctx, &self.profile, &kinds)? {
+            SurfaceProfile::Sketch(profile) => {
+                let input = ctx.input();
+                let entry = input.sketch_at(profile.sketch);
                 let contours = entry
                     .sketch
                     .contours(&profile.regions, &profile.entities)
                     .map_err(FeatureError::Sketch)?;
+                let frame = *entry.sketch.frame();
                 let names = profile.all();
-                let swept = Swept {
-                    sketch: profile.sketch,
-                    outline: Outline::Contours(&contours),
-                    names: &names,
+                let source = CurveSource::Sketch {
+                    contours,
+                    to_world: frame.to_world(),
                 };
-                let sides = self.sides(ctx, &frame, &shift, course, swept, &targets)?;
-                let (a, b) = sides
-                    .lengths()
-                    .ok_or(FeatureError::Parameter(ParameterError::EndTrimsSurface))?;
-                let direction = course.direction;
-                let (place, plane) = moved_along(&frame, direction, a);
-                swept_sheets(ctx, &contours, &place, plane, ToolMotion::Extrude(direction * (b - a)))?;
-                Ok(())
+                if entry.sketch.space() == SketchSpace::Planar {
+                    let size = profile_box(input, &names, &Transform::IDENTITY).diagonal();
+                    let center = profile_center(input, &frame, &names);
+                    return Ok(SheetProfile {
+                        source,
+                        frame,
+                        read_over: false,
+                        sketch: Some(profile.sketch),
+                        space: Vec::new(),
+                        names,
+                        size,
+                        center,
+                    });
+                }
+                (source, names)
             }
+            SurfaceProfile::Model { chains, curves } => {
+                let source = CurveSource::Model { chains, curves };
+                let names = source.model_names(ctx.input());
+                (source, names)
+            }
+        };
+        let space = source.space_contours(ctx.input());
+        let (frame, read_over) = self.curves_frame(ctx, &space)?;
+        let bounds = space_box(&space, &Transform::IDENTITY);
+        let (middle, normal) = (bounds.center(), frame.z());
+        Ok(SheetProfile {
+            source,
+            frame,
+            read_over,
+            sketch: None,
+            space,
+            names,
+            size: bounds.diagonal(),
+            center: middle - normal * (middle - frame.origin()).dot(normal),
+        })
+    }
+
+    /// The plane of curves that no planar sketch holds and the side of the profile, as the frame that takes the place
+    /// of the sketch, its z on that side, and whether the curves are read over it:
+    ///
+    /// - **A chosen direction** d, as given: the plane the curves lie in faced along d, or for curves on one line the
+    ///   plane through it that d leaves most steeply ([`course_plane`]); curves in no plane are read over the plane
+    ///   across d through their point lowest along the direction of the extrusion, d reversed with `flip`.
+    /// - **No direction:** the plane the curves lie in ([`Plane::of_curves`]), its normal turned so that the area their
+    ///   contours enclose about it, each open one closed by its chord, is positive ([`enclosed_area`]): the sense of
+    ///   the contours, which goes along with the curves under every rigid motion and turns over under a reflection.
+    ///   The area is decided where it exceeds what the largest tolerance of the curves sweeps along their size.
+    ///
+    /// # Errors
+    /// Those of [`ExtrudeFeature::chosen_direction`] and of [`course_plane`]; [`ParameterError::ProfileInNoPlane`]
+    /// without a direction for curves on one line, in no plane or at their tolerance from their plane;
+    /// [`ParameterError::ProfileWithoutSide`] for contours that enclose no area, or whose area does not converge.
+    ///
+    /// # Cost
+    /// The samples and bounds of [`Plane::of_curves`]; without a direction an area per contour, with one for curves in
+    /// no plane a box per piece.
+    fn curves_frame(&self, ctx: &mut Regeneration<'_>, space: &[SpaceContour]) -> Result<(Frame, bool), FeatureError> {
+        let parts: Vec<CurvePart<'_>> = space
+            .iter()
+            .flat_map(|c| &c.pieces)
+            .map(|(p, tol)| CurvePart {
+                curve: &p.curve,
+                t0: p.t0,
+                t1: p.t1,
+                tol: *tol,
+            })
+            .collect();
+        let tol = parts
+            .iter()
+            .fold(LINEAR_RESOLUTION, |tol, part| larger_tolerance(part.tol, tol));
+        let size = space_box(space, &Transform::IDENTITY).diagonal();
+        let across = |origin: Vec3, normal: Vec3| {
+            Frame::new(origin, normal, normal.any_perpendicular()).expect("a perpendicular is not parallel")
+        };
+        if let Some(given) = self.chosen_direction(ctx)? {
+            return Ok(match course_plane(&parts, given, size, tol)? {
+                CoursePlane::In(plane) => (across(plane.frame().origin(), plane.frame().z()), false),
+                CoursePlane::Off(_) => {
+                    let ahead = if self.flip { -given } else { given };
+                    let along = across(Vec3::ZERO, ahead);
+                    let bounds = space_box(space, &along.to_world().inverse());
+                    let middle = bounds.center();
+                    let lowest = along
+                        .to_world()
+                        .apply_point(Vec3::new(middle.x, middle.y, bounds.min.z));
+                    (across(lowest, given), true)
+                }
+            });
         }
+        let plane = match Plane::of_curves(&parts, &[]) {
+            CurvesPlane::In(plane) => plane,
+            CurvesPlane::Straight { .. } | CurvesPlane::Off(_) | CurvesPlane::AtTolerance(_) => {
+                return Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane));
+            }
+            CurvesPlane::Known(_) => unreachable!("no plane is offered as known"),
+        };
+        let normal = plane.frame().z();
+        let resolved = tol * size;
+        let pieces: Vec<Vec<PlanarPiece<'_>>> = space
+            .iter()
+            .map(|c| {
+                c.pieces
+                    .iter()
+                    .map(|(p, _)| PlanarPiece {
+                        curve: &p.curve,
+                        t0: p.t0,
+                        t1: p.t1,
+                        reversed: p.reversed,
+                    })
+                    .collect()
+            })
+            .collect();
+        let contours: Vec<(&[PlanarPiece<'_>], bool)> =
+            pieces.iter().zip(space).map(|(p, c)| (&p[..], c.closed)).collect();
+        let without_side = || FeatureError::Parameter(ParameterError::ProfileWithoutSide);
+        let area = enclosed_area(&contours, normal, resolved).map_err(|_| without_side())?;
+        let side = match classify(area, resolved) {
+            Comparison::Greater => normal,
+            Comparison::Less => -normal,
+            Comparison::Within => return Err(without_side()),
+        };
+        Ok((across(plane.frame().origin(), side), false))
     }
 
     /// Regenerates the Extrude of the regions `profile` of a Surface Sketch into the bodies `targets` by `operation`:
@@ -866,6 +1081,12 @@ impl ExtrudeFeature {
     /// The resolution of the profile, a box per segment of the outer loops of its regions and one per curve, the
     /// resolution of the direction.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        if matches!(self.result, ProfileResult::Surface) {
+            let profile = self.sheet_profile(ctx)?;
+            let normal = self.course(ctx, &profile.frame, |_| profile.size)?.direction;
+            let origin = self.shift(normal).apply_point(profile.center);
+            return Ok(self.locations(origin, normal));
+        }
         let profile = self.resolve_profile(ctx)?;
         if let Some(regions) = ctx.input().sketch_at(profile.sketch).regions_on_faces() {
             let blind = matches!(self.extent, ExtrudeExtent::OneSide(EndCondition::Blind(_)));
@@ -887,15 +1108,26 @@ impl ExtrudeFeature {
             }]);
         }
         let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
-        let normal = self.course(ctx, &frame, &profile.all())?.direction;
+        let names = profile.all();
+        let normal = self
+            .course(ctx, &frame, |state| {
+                profile_box(state, &names, &Transform::IDENTITY).diagonal()
+            })?
+            .direction;
         let origin = self
             .shift(normal)
-            .apply_point(profile_center(ctx.input(), &frame, &profile.all()));
+            .apply_point(profile_center(ctx.input(), &frame, &names));
+        Ok(self.locations(origin, normal))
+    }
+
+    /// The places of the lengths of the extent on the line from `origin` along the direction `normal` of the extrusion
+    /// ([`ExtrudeFeature::parameter_locations`]).
+    fn locations(&self, origin: Vec3, normal: Vec3) -> Vec<ParameterLocation> {
         let along = |parameter, direction, rate| ParameterLocation {
             parameter,
             geometry: ParameterGeometry::linear(origin, direction, rate),
         };
-        Ok(match &self.extent {
+        match &self.extent {
             ExtrudeExtent::OneSide(end) => end
                 .is_blind()
                 .then(|| along(FeatureParameter::Extent, normal, 1.0))
@@ -909,11 +1141,12 @@ impl ExtrudeFeature {
             .flatten()
             .collect(),
             ExtrudeExtent::Symmetric(_) => vec![along(FeatureParameter::Extent, normal, 0.5)],
-        })
+        }
     }
 
-    /// The course of the extrusion (step 4 of [`ExtrudeFeature::regenerate`]) from the sketch in `frame` with the
-    /// resolved regions and curves `profile`: the direction n and the normal z of the sketch on its side. Without an
+    /// The course of the extrusion (step 4 of [`ExtrudeFeature::regenerate`]) from the sketch, or the plane that takes
+    /// its place, in `frame`, with `size` the diagonal of the box of the profile, asked for only with a chosen
+    /// direction: the direction n and the normal z of the sketch on its side. Without an
     /// object of the direction n is the z axis of `frame`; with one, the direction the object gives
     /// ([`AxisChoice::chosen`]) turned to the side of that axis; either reversed with `flip`. n lies in the plane of
     /// the sketch where n · z, over the diagonal of the box of the profile, stays within the linear resolution: the
@@ -928,12 +1161,16 @@ impl ExtrudeFeature {
     /// extrusion measures heights above the start plane too.
     ///
     /// # Cost
-    /// O(1) without an object; with one its resolution and a box per segment of the outer loops of the regions and
-    /// one per curve.
-    fn course(&self, ctx: &mut Regeneration<'_>, frame: &Frame, profile: &[Name]) -> Result<Course, FeatureError> {
+    /// O(1) without an object; with one its resolution and `size`.
+    fn course(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        frame: &Frame,
+        size: impl FnOnce(&State) -> f64,
+    ) -> Result<Course, FeatureError> {
         let flipped = |v: Vec3| if self.flip { -v } else { v };
         let normal = flipped(frame.z());
-        let Some(choice) = &self.direction else {
+        let Some(given) = self.chosen_direction(ctx)? else {
             // The normal itself: a unit vector rises by 1 per unit along itself.
             return Ok(Course {
                 direction: normal,
@@ -942,16 +1179,7 @@ impl ExtrudeFeature {
                 along_normal: true,
             });
         };
-        let at = self.profile.len() + self.ends().iter().filter(|end| end.reference().is_some()).count();
-        let input = ctx.input();
-        let (chosen, object) = choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?;
-        let Some(chosen) = chosen else {
-            return Err(FeatureError::Parameter(ParameterError::NoDirection {
-                object: object.expect("a base axis gives a line, so an object that gives nothing has a name"),
-            }));
-        };
-        let size = profile_box(input, profile, &Transform::IDENTITY).diagonal();
-        let given = chosen.direction();
+        let size = size(ctx.input());
         let toward = match given.side_within(frame.z(), size, LINEAR_RESOLUTION) {
             // A direction in the plane of the sketch leaves it to no side: it carries a profile of curves within its
             // plane, as far as its lengths are distances along the direction and no heights above the start plane.
@@ -967,6 +1195,29 @@ impl ExtrudeFeature {
             rise: direction.dot(normal),
             along_normal: direction.is_parallel_within(normal, size, LINEAR_RESOLUTION),
         })
+    }
+
+    /// The direction the object of [`ExtrudeFeature::direction`] gives ([`AxisChoice::chosen`]), as given; none
+    /// without an object.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the object; [`ParameterError::NoDirection`] for an object that gives none.
+    ///
+    /// # Cost
+    /// The resolution of the object.
+    fn chosen_direction(&self, ctx: &mut Regeneration<'_>) -> Result<Option<Vec3>, FeatureError> {
+        let Some(choice) = &self.direction else {
+            return Ok(None);
+        };
+        let at = self.profile.len() + self.ends().iter().filter(|end| end.reference().is_some()).count();
+        let input = ctx.input();
+        let (chosen, object) = choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?;
+        let Some(chosen) = chosen else {
+            return Err(FeatureError::Parameter(ParameterError::NoDirection {
+                object: object.expect("a base axis gives a line, so an object that gives nothing has a name"),
+            }));
+        };
+        Ok(Some(chosen.direction()))
     }
 
     /// True if every length of the extrusion is a distance along its direction, and nothing measures a height above
@@ -1157,21 +1408,25 @@ impl Sides {
     }
 }
 
-/// What an extrusion sweeps, in the coordinates of its sketch.
+/// What an extrusion sweeps: in the coordinates of its sketch, with the index of the sketch in the state, or in space.
 #[derive(Clone, Copy)]
 enum Outline<'a> {
     /// The profiles of a solid: the areas of regions, or the walls of contours.
-    Areas(&'a [SketchProfile]),
-    /// The contours of a surface.
-    Contours(&'a [SketchContour]),
+    Areas(u32, &'a [SketchProfile]),
+    /// The contours of a surface of a planar sketch.
+    Contours(u32, &'a [SketchContour]),
+    /// The contours of a surface of curves without a plane of a sketch, in space.
+    Curves(&'a [SpaceContour]),
 }
 
 impl<'a> Outline<'a> {
-    /// The segments of the outline: of every loop of the profiles, or of every contour.
+    /// The segments of the outline of a sketch: of every loop of the profiles, or of every contour; none for curves in
+    /// space.
     fn segments(self) -> impl Iterator<Item = &'a SketchSegment> {
         let (areas, contours) = match self {
-            Outline::Areas(profiles) => (Some(profiles), None),
-            Outline::Contours(contours) => (None, Some(contours)),
+            Outline::Areas(_, profiles) => (Some(profiles), None),
+            Outline::Contours(_, contours) => (None, Some(contours)),
+            Outline::Curves(_) => (None, None),
         };
         let of_areas = areas
             .into_iter()
@@ -1184,13 +1439,12 @@ impl<'a> Outline<'a> {
 
 /// What an extrusion sweeps, with the names its errors give.
 ///
-/// Invariant: `names` are the regions and curves of the sketch at `sketch` whose areas, walls or contours `outline`
-/// holds. Established by [`ExtrudeFeature::regenerate`].
+/// Invariant: `names` are the regions and curves of the sketch whose areas, walls or contours `outline` holds, or the
+/// Edges and construction curves of its curves in space. Established by [`ExtrudeFeature::regenerate`] and
+/// [`SheetProfile::swept`].
 #[derive(Clone, Copy)]
 struct Swept<'a> {
-    /// The index of the sketch in the state.
-    sketch: u32,
-    /// What is swept, in the coordinates of the sketch.
+    /// What is swept.
     outline: Outline<'a>,
     /// The resolved regions, and for a wall or a surface the curves, named in the sketch.
     names: &'a [Name],
@@ -1216,18 +1470,23 @@ struct Ahead<'a> {
 impl Ahead<'_> {
     /// True if the feature builds sheets: what it sweeps are contours, and no cap lies on a face.
     fn sheet(&self) -> bool {
-        matches!(self.swept.outline, Outline::Contours(_))
+        matches!(self.swept.outline, Outline::Contours(..) | Outline::Curves(_))
     }
 
     /// The box of what the feature sweeps moved into the start plane, in the coordinates `into` (a transform from the
     /// world into them): the union of the boxes of its segments carried from the sketch into the world
-    /// ([`crate::state::SketchPlace::box_of_curves`]), so that along each axis of those coordinates it bounds the
-    /// profile as closely as the boxes of the curves do (exactly for lines and arcs).
+    /// ([`crate::state::SketchPlace::box_of_curves`]), or of its pieces in space ([`space_box`]), so that along each
+    /// axis of those coordinates it bounds the profile as closely as the boxes of the curves do (exactly for lines and
+    /// arcs).
     ///
     /// # Cost
-    /// A box per segment of the outline.
+    /// A box per segment or piece of the outline.
     fn profile_box(&self, state: &State, into: &Transform) -> Box3 {
-        let entry = state.sketch_at(self.swept.sketch);
+        let sketch = match self.swept.outline {
+            Outline::Areas(sketch, _) | Outline::Contours(sketch, _) => sketch,
+            Outline::Curves(space) => return space_box(space, &self.shift.then(into)),
+        };
+        let entry = state.sketch_at(sketch);
         let segments = self.swept.outline.segments();
         let curves = segments.map(|g| (&g.curve, entry.sketch.curve_on_faces(&g.entity), g.t0, g.t1));
         entry
@@ -1250,6 +1509,57 @@ impl Ahead<'_> {
             .expect("a perpendicular of a direction is no axis along it");
         self.profile_box(state, &along.to_world().inverse()).min.z + origin.dot(direction)
     }
+}
+
+/// The profile of a surface Extrude with the plane that takes the place of the sketch
+/// ([`ExtrudeFeature::sheet_profile`]).
+///
+/// Invariant: `frame` is the frame of that plane, its z on the side of the profile; `sketch` names a planar sketch
+/// whose contours `source` holds, and `space` is empty then; otherwise `space` holds the contours of `source` in space.
+/// `size` is the diagonal of the box of the profile, `center` the middle of that box on the plane. Established by
+/// [`ExtrudeFeature::sheet_profile`].
+struct SheetProfile {
+    /// What the curves are built from.
+    source: CurveSource,
+    /// The frame of the plane of the profile.
+    frame: Frame,
+    /// The curves lie in no plane and are read over the plane across the direction.
+    read_over: bool,
+    /// The planar sketch of the profile, if it is one.
+    sketch: Option<u32>,
+    /// The contours in space of curves without a plane of a sketch.
+    space: Vec<SpaceContour>,
+    /// The names of what the profile holds, which errors give.
+    names: Vec<Name>,
+    /// The diagonal of the box of the profile.
+    size: f64,
+    /// The middle of the box of the profile, on its plane.
+    center: Vec3,
+}
+
+impl SheetProfile {
+    /// What the extrusion sweeps: the contours of the planar sketch, or the curves in space.
+    fn swept(&self) -> Swept<'_> {
+        let outline = match (&self.source, self.sketch) {
+            (CurveSource::Sketch { contours, .. }, Some(sketch)) => Outline::Contours(sketch, contours),
+            _ => Outline::Curves(&self.space),
+        };
+        Swept {
+            outline,
+            names: &self.names,
+        }
+    }
+}
+
+/// The box of the contours `space` in the coordinates `into` (a transform from the world into them): the union of the
+/// boxes of their pieces, each taken in those coordinates.
+///
+/// # Cost
+/// A transformed clone and a box per piece.
+fn space_box(space: &[SpaceContour], into: &Transform) -> Box3 {
+    space.iter().flat_map(|c| &c.pieces).fold(Box3::empty(), |b, (p, _)| {
+        b.union(&p.curve.transformed(into).bounding_box(p.t0, p.t1))
+    })
 }
 
 /// The course of an extrusion or of one of its sides: the direction it goes to and the normal of the plane of the
@@ -1635,15 +1945,10 @@ fn surface_end(
     let search = surface.principal_region(Box2::new(of_face.min - far, of_face.max + far));
     let chord = END_SAMPLE_CHORD * profile.diagonal();
     let mut crossings: Vec<(Vec2, Vec3)> = Vec::new();
-    let Outline::Areas(profiles) = ahead.swept.outline else {
+    let Outline::Areas(index, profiles) = ahead.swept.outline else {
         panic!("a sheet has no end on a curved face");
     };
-    let place = state
-        .sketch_at(ahead.swept.sketch)
-        .sketch
-        .frame()
-        .to_world()
-        .then(ahead.shift);
+    let place = state.sketch_at(index).sketch.frame().to_world().then(ahead.shift);
     for l in profiles.iter().flat_map(|p| &p.loops) {
         let first = crossings.len();
         for point in l.polygon(chord, END_SAMPLE_ANGLE).points {

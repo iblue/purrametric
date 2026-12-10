@@ -1,0 +1,19 @@
+# Checked by hand: the tray 60 · 40 · 20 − 56 · 36 · 18 = 11712; its area: outer walls 4000, bottom 2400, inner walls 3312, floor 2016, rim 384, 12112.
+# The old lip names no rim face; each inner edge lies between two planes, so the rule of the earlier code base
+# gives no face: NoRimFaces; the tray stays.
+description = "The tray of 60 by 40 by 20 hollowed with walls of 2, an old lip without rim faces on edges between two planes: no rim face."
+
+[fails]
+feature = "Lip 1"
+error = "Parameter.NoRimFaces"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 11712.000000000015
+area = 12112.0
+centroid = [30.0, 20.0, 6.9016393442623]

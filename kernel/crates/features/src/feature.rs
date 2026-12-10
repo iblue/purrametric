@@ -11,15 +11,17 @@ use crate::chamfer::ChamferFeature;
 use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
-use crate::edit_curve::{EditCurveFeature, EditCurveReport};
+use crate::edit_curve::EditCurveFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::{ControlMarker, FilletFeature, Springs};
+use crate::freeform::FreeformFeature;
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
 use crate::knit::KnitFeature;
+use crate::lip::LipFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
@@ -172,6 +174,8 @@ pub enum Feature {
     PlanarSurface(PlanarSurfaceFeature),
     /// A sheet of one face on the fairest NURBS surface through a closed boundary of edges and curves.
     MeowNurbs(MeowNurbsFeature),
+    /// Faces rebuilt as nets, their control points moved.
+    Freeform(FreeformFeature),
     /// Sheets knit along their common boundary edges into one sheet or a solid.
     Knit(KnitFeature),
     /// Sheets thickened into solids.
@@ -184,6 +188,8 @@ pub enum Feature {
     Rib(RibFeature),
     /// Faces of solids moved along their normals by a distance, the faces around them following.
     MoveFace(MoveFaceFeature),
+    /// A band of rim Faces of solids along a chain of their Edges raised (a lip) or sunk (a groove).
+    Lip(LipFeature),
     /// Faces of solids tilted to a draft angle about a neutral plane, the faces around them following.
     Draft(DraftFeature),
     /// The Faces of a Surface Sketch split along its curves.
@@ -219,12 +225,14 @@ impl Feature {
             Feature::OffsetSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
             Feature::MeowNurbs(f) => f.header(),
+            Feature::Freeform(f) => f.header(),
             Feature::Knit(f) => f.header(),
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
             Feature::Hollow(f) => f.header(),
             Feature::Rib(f) => f.header(),
             Feature::MoveFace(f) => f.header(),
+            Feature::Lip(f) => f.header(),
             Feature::Draft(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
             Feature::Subd(f) => f.header(),
@@ -266,12 +274,14 @@ impl Feature {
             Feature::OffsetSurface(_) => Token::OffsetSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
             Feature::MeowNurbs(_) => Token::MeowNurbs,
+            Feature::Freeform(_) => Token::Freeform,
             Feature::Knit(_) => Token::Knit,
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
             Feature::Rib(_) => Token::Rib,
             Feature::MoveFace(_) => Token::MoveFace,
+            Feature::Lip(_) => Token::Lip,
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
@@ -314,21 +324,23 @@ impl Feature {
             Feature::OffsetSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
             Feature::MeowNurbs(f) => f.header_mut(),
+            Feature::Freeform(f) => f.header_mut(),
             Feature::Knit(f) => f.header_mut(),
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
             Feature::Hollow(f) => f.header_mut(),
             Feature::Rib(f) => f.header_mut(),
             Feature::MoveFace(f) => f.header_mut(),
+            Feature::Lip(f) => f.header_mut(),
             Feature::Draft(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
             Feature::Subd(f) => f.header_mut(),
         }
     }
 
-    /// True if the feature shows an object of its own the user can hide in the views: a sketch, a construction plane,
-    /// point or curve. Hiding changes no state.
-    pub fn is_hideable(&self) -> bool {
+    /// True if the feature builds construction geometry and changes no body: a sketch, a construction plane, point or
+    /// curve.
+    pub fn is_construction(&self) -> bool {
         matches!(
             self,
             Feature::Sketch(_)
@@ -338,6 +350,12 @@ impl Feature {
                 | Feature::ProjectCurve(_)
                 | Feature::EditCurve(_)
         )
+    }
+
+    /// True if the feature shows an object of its own the user can hide in the views: every construction feature
+    /// ([`Feature::is_construction`]). Hiding changes no state.
+    pub fn is_hideable(&self) -> bool {
+        self.is_construction()
     }
 
     /// True if the feature is hidden: its sketch, its plane, its point or its curve is left out of the views. False for
@@ -367,11 +385,13 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -437,12 +457,14 @@ impl Feature {
             Feature::OffsetSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
             Feature::MeowNurbs(f) => f.references(),
+            Feature::Freeform(f) => f.references(),
             Feature::Knit(f) => f.references(),
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
             Feature::Hollow(f) => f.references(),
             Feature::Rib(f) => f.references(),
             Feature::MoveFace(f) => f.references(),
+            Feature::Lip(f) => f.references(),
             Feature::Draft(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(f) => f.references(),
@@ -479,12 +501,14 @@ impl Feature {
             Feature::OffsetSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
             Feature::MeowNurbs(f) => f.set_reference(index, reference),
+            Feature::Freeform(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
             Feature::Hollow(f) => f.set_reference(index, reference),
             Feature::Rib(f) => f.set_reference(index, reference),
             Feature::MoveFace(f) => f.set_reference(index, reference),
+            Feature::Lip(f) => f.set_reference(index, reference),
             Feature::Draft(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
             Feature::Subd(f) => f.set_reference(index, reference),
@@ -623,11 +647,13 @@ impl Feature {
             Feature::ExtendSurface(f) => f.numbers(),
             Feature::OffsetSurface(f) => f.numbers(),
             Feature::MeowNurbs(f) => f.numbers(),
+            Feature::Freeform(f) => f.numbers(),
             Feature::Thicken(f) => f.numbers(),
             Feature::Transform(f) => f.numbers(),
             Feature::Hollow(f) => f.numbers(),
             Feature::Rib(f) => f.numbers(),
             Feature::MoveFace(f) => f.numbers(),
+            Feature::Lip(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
             Feature::Sketch(_)
             | Feature::Loft(_)
@@ -648,9 +674,9 @@ impl Feature {
     /// as the sense of a turn is reversed (the side of an extrusion and of a hole, the turn of a revolution, the twist
     /// of a sweep). An input given relative to a face or an edge, whose normal the reflection takes along, or as an
     /// amount stays.
-    pub(crate) fn reflect(&mut self) {
+    pub(crate) fn reflect(&mut self, state: &State) {
         match self {
-            Feature::Extrude(f) => f.reflect(),
+            Feature::Extrude(f) => f.reflect(state),
             Feature::Revolve(f) => f.reflect(),
             Feature::Sweep(f) => f.reflect(),
             Feature::Hole(f) => f.reflect(),
@@ -675,10 +701,12 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => {}
@@ -714,12 +742,14 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_) => {}
         }
@@ -753,12 +783,14 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::Rib(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => Vec::new(),
@@ -863,11 +895,13 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
+            | Feature::Freeform(_)
             | Feature::OffsetSurface(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::MoveFace(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::Knit(_) => Vec::new(),
         };
@@ -920,12 +954,14 @@ impl Feature {
             Feature::OffsetSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
             Feature::MeowNurbs(f) => f.regenerate(ctx),
+            Feature::Freeform(f) => f.regenerate(ctx),
             Feature::Knit(f) => f.regenerate(ctx),
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
             Feature::Hollow(f) => f.regenerate(ctx),
             Feature::Rib(f) => f.regenerate(ctx),
             Feature::MoveFace(f) => f.regenerate(ctx),
+            Feature::Lip(f) => f.regenerate(ctx),
             Feature::Draft(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
             Feature::Subd(f) => f.regenerate(ctx),
@@ -976,10 +1012,12 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::Rib(_)
+            | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
@@ -1071,28 +1109,6 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.direction(&mut ctx)
-    }
-
-    /// What an Edit Curve reports in `input`, the state before the feature, after the features `earlier`, for its page
-    /// and its handles ([`EditCurveFeature::report`]); none for the other kinds. The references resolve as in
-    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards.
-    ///
-    /// # Errors
-    /// Those of [`EditCurveFeature::report`].
-    ///
-    /// # Cost
-    /// That of [`EditCurveFeature::report`]; the context clones `input` in O(1).
-    pub fn edit_curve_report(
-        &self,
-        input: &State,
-        earlier: &[Feature],
-    ) -> Result<Option<EditCurveReport>, FeatureError> {
-        let Feature::EditCurve(f) = self else {
-            return Ok(None);
-        };
-        let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
-        f.report(&mut ctx).map(Some)
     }
 
     /// Where the springs of a curvature-continuous fillet lie in `input`, the state before the feature, after the

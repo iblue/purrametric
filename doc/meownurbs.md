@@ -167,6 +167,8 @@ The earlier implementation was one crate of operations with its own least square
 
 Every part test checks validity, Knit of the fill with the sheet beside it, and the continuity at its edges by Evaluate › Continuity.
 
+Freeform ([freeform.md](freeform.md), section 8) rebuilds Faces on the same pieces: the targets of continuity across a held Edge (`SurfaceDerivatives::matched_cross_derivative` in `pm-geometry`, of which this feature keeps its own copy until the cleanup moves it there), the kernel's rule of continuity on an Edge (`agrees_to_order_within`, `AnalysisEdgeRef::missed_continuity`), and, once built, the Vertex rule of section 3 and the solver for Edges through spans (Freeform's open point 1). Freeform's measurement of a G1 side meeting a G0 side at a corner (its State of the implementation) is the case the Vertex rule decides.
+
 ## Costs
 
 For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) control points per coordinate; the system is banded with half bandwidth about p (n_v + p) + p in the order of the shorter direction. The three coordinates share the matrix. A decomposition costs O(N b²) for N unknowns and band b, the memory N b values. At the largest grid of the earlier implementation (72 spans, degree 7): N ≈ 6200, b ≈ 560, about 2 · 10⁹ operations and 28 MB per decomposition. A pass decomposes once; a fill takes one pass per order plus one per round of the guides, on each grid it refines through. The energy is assembled once per grid (Gauss points per cell, the basis values cached per direction).

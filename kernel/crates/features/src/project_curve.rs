@@ -8,8 +8,6 @@
 //! ([`GeometricAlgorithmsChain::rebuilt`]), a run that is one line, circle or ellipse staying that curve. The world
 //! does not change.
 
-use std::sync::Arc;
-
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
@@ -432,10 +430,10 @@ impl ProjectCurveFeature {
     /// 2. **Plane:** the chosen plane ([`PlaneChoice`]), else the plane of the source by the rule of the planar faces
     ///    ([`BoundaryCurve::plane_of`]): the first plane of a sketch of the source that holds every piece, else the
     ///    plane through the pieces; none is [`CurveFailure::ProjectionNoDirection`]. The direction d is its normal.
-    /// 3. **Image:** every piece moved onto the plane along d ([`Curve::projected_along`]); a piece whose image has no
-    ///    exact form (a Curve on a Surface, the helix) is fitted first ([`GeometricAlgorithmsCurve::fitted`]) and its
-    ///    fit moved. A piece whose tangent lies along d somewhere ([`CurveEval::tangent_along`]) or whose image is not
-    ///    provably regular there is [`CurveFailure::SourceAlongDirection`].
+    /// 3. **Image:** every piece moved onto the plane along d ([`GeometricAlgorithmsCurve::image_along`]): exactly,
+    ///    or, for a piece whose image has no exact form (a Curve on a Surface, the helix, an arc whose plane holds d),
+    ///    its fit with its ends held. A piece whose tangent lies along d somewhere ([`CurveEval::tangent_along`]) or
+    ///    whose image is not provably regular there is [`CurveFailure::SourceAlongDirection`].
     /// 4. **Heights:** the extent of the boxes of the Faces along d over the plane, grown by
     ///    [`THROUGH_ALL_MARGIN`] on both sides; with [`ProjectionSense::Along`] cut to the heights from 0 on, with
     ///    [`ProjectionSense::Against`] to those up to 0; none left is [`CurveFailure::ProjectionMisses`].
@@ -566,21 +564,16 @@ fn image(plane: &Plane, source: &BoundaryChain) -> Result<ProfileContour, Featur
             return Err(along(name, piece.curve.eval(t)));
         }
         let middle = piece.curve.eval((piece.t0 + piece.t1) / 2.0);
-        let exact = match piece.curve.projected_along(d, plane) {
-            Some(found) => Some(found),
-            None => {
-                let (fit, _) = piece
-                    .curve
-                    .fitted(piece.t0, piece.t1, false)
-                    .map_err(|_| along(name, middle))?;
-                Curve::Nurbs(Arc::new(fit)).projected_along(d, plane)
-            }
-        };
-        let (curve, scale, shift) = exact.ok_or_else(|| along(name, middle))?;
+        let image = piece
+            .curve
+            .image_along(piece.t0, piece.t1, d, plane)
+            .ok()
+            .flatten()
+            .ok_or_else(|| along(name, middle))?;
         segments.push(ProfileSegment {
-            curve,
-            t0: scale * piece.t0 + shift,
-            t1: scale * piece.t1 + shift,
+            t0: image.at(piece.t0),
+            t1: image.at(piece.t1),
+            curve: image.curve,
             direction: if piece.reversed {
                 Direction::Against
             } else {

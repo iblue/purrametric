@@ -46,11 +46,13 @@ mod extend_surface;
 mod extrude;
 mod feature;
 mod fillet;
+mod freeform;
 mod helix_feature;
 mod hole;
 mod hollow;
 mod index;
 mod knit;
+mod lip;
 mod local_face;
 mod loft_feature;
 mod meownurbs;
@@ -110,11 +112,16 @@ pub use fillet::{
     DEFAULT_CURVATURE_SHAPE, FilletControl, FilletCrossSection, FilletFeature, FilletSet, Overflow, SizeKind, Springs,
     Transition,
 };
+pub use freeform::{
+    FREEFORM_DEFAULT_DEGREE, FREEFORM_MAX_SPANS, FREEFORM_ONE_SPAN_DEGREE, FreeformCondition, FreeformEntry,
+    FreeformFeature, FreeformFeatureReport, FreeformFrame,
+};
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
 pub use index::{IndexChange, IndexEntry, NameIndex};
 pub use knit::{KnitFeature, KnitResult};
+pub use lip::{LipFeature, LipKind};
 pub use loft_feature::{
     LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints, OutlinePoint, ProfilePoint,
 };
@@ -179,6 +186,8 @@ mod edge_piece_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
+mod extrude_curves_tests;
+#[cfg(test)]
 mod extrude_direction_tests;
 #[cfg(test)]
 mod extrude_draft_tests;
@@ -191,6 +200,8 @@ mod extrude_up_to_tests;
 #[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]
+mod freeform_tests;
+#[cfg(test)]
 mod helix_tests;
 #[cfg(test)]
 mod hole_tests;
@@ -198,6 +209,8 @@ mod hole_tests;
 mod hollow_tests;
 #[cfg(test)]
 mod knit_tests;
+#[cfg(test)]
+mod lip_tests;
 #[cfg(test)]
 mod loft_edge_tests;
 #[cfg(test)]

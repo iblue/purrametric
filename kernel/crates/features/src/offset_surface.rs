@@ -146,8 +146,8 @@ impl OffsetSurfaceFeature {
         let creator = ctx.creator().clone();
         let name = |cell: SkinCell<'_>| match cell {
             SkinCell::Body => creator.created(Token::Body, Vec::new()),
-            SkinCell::Face(source) => creator.created(Token::Face, vec![source.clone()]),
-            SkinCell::Step(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
+            SkinCell::Face(_, source) => creator.created(Token::Face, vec![source.clone()]),
+            SkinCell::Step(_, source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
         };
         ctx.operation(OperationKind::OffsetFaces, |world| {
             world.offset_faces(&faces, distance, name)

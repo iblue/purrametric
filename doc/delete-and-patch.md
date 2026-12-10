@@ -8,7 +8,7 @@ This document specifies the option "Delete and Patch" of the feature Delete Face
 
 Delete Face has an option with two values: **Delete** (a solid that loses a face becomes a sheet) and **Delete and Patch**: the body keeps its kind. A solid stays a solid, a sheet stays a sheet with the same boundary. Typical uses: remove a fillet or chamfer and get the sharp edge back, remove a hole, a pocket or a boss, a face of an imported part that is in the way.
 
-It is the same feature with the same references; switching the option keeps them. "Delete and Fill" (a new face that fills the hole) is not part of this.
+It is the same feature with the same references; switching the option keeps them. "Delete and Fill" (a new face that fills the hole) is not part of this. Nor is merging faces into one surface: Freeform rebuilds the surface of each face on its own and keeps every face ([freeform.md](freeform.md)).
 
 ## Principle
 

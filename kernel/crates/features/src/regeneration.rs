@@ -79,7 +79,7 @@ impl<'a> Regeneration<'a> {
     ) -> Regeneration<'a> {
         let references = feature.references();
         let mut state = input.clone();
-        state.clear_warnings();
+        state.start_feature();
         Regeneration {
             feature: feature.name().clone(),
             creator,
@@ -222,6 +222,29 @@ impl<'a> Regeneration<'a> {
             }
         }
         Ok(faces)
+    }
+
+    /// The edges the references at `indices` resolve to, each with [`Need::Many`], in the order of the references and
+    /// of their hits, double hits removed: the edges a feature chose.
+    ///
+    /// # Preconditions
+    /// The references at `indices` are references to edges.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a reference that does not resolve.
+    pub(crate) fn resolve_edges(&mut self, indices: Range<usize>) -> Result<Vec<EdgeId>, FeatureError> {
+        let mut edges: Vec<EdgeId> = Vec::new();
+        for index in indices {
+            for hit in self.resolve(index, EntityKind::Edge, Need::Many)?.hits {
+                let Located::Edge(edge) = hit else {
+                    panic!("a reference to an edge resolves to edges");
+                };
+                if !edges.contains(&edge) {
+                    edges.push(edge);
+                }
+            }
+        }
+        Ok(edges)
     }
 
     /// A boolean on the world of the state, followed by merging the faces it left side by side on one surface

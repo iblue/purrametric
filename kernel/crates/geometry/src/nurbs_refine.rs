@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{InnerProductSpace, compare_exact};
+use pm_numerics::{InnerProductSpace, VectorSpace, compare_exact};
 
 use crate::bernstein::Segment;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError};
@@ -52,7 +52,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// ```
     pub fn refined(&self, knots: Arc<KnotVector>) -> Result<Nurbs<P>, NurbsError> {
         let own = self.knots();
-        let (p, q) = (own.degree(), knots.degree());
         assert!(
             !self.is_rational(),
             "a rational curve is refined in its homogeneous form"
@@ -65,37 +64,201 @@ impl<P: InnerProductSpace> Nurbs<P> {
             ) == Ordering::Equal,
             "a wound curve is refined with its winding"
         );
-        assert!(q >= p, "a larger space has a degree of at least {p}, got {q}");
-        assert!(
-            own.is_periodic() == knots.is_periodic() && holds(own, &knots, q - p),
-            "the knots of a larger space hold every knot of the curve, as often plus the rise of the degree, \
-             and its periodicity"
-        );
-        let mut pieces: Vec<Option<Segment<P>>> = vec![None; own.knots().len()];
-        let mut points = Vec::with_capacity(knots.count());
-        let mut args = [0.0; MAX_NURBS_DEGREE];
-        for j in 0..knots.count() {
-            for (r, a) in args[..q].iter_mut().enumerate() {
-                *a = knots.knot((j + 1 + r) as isize);
-            }
-            let mean = args[..q].iter().sum::<f64>() / q as f64;
-            // On a periodic curve the arguments may lie a period on; the piece of that interval is the one of the
-            // first period moved by whole periods.
-            let shift = mean - own.reduce(mean);
-            let span = own.span(mean - shift);
-            let piece = pieces[span].get_or_insert_with(|| {
-                let mut piece = self.extracted(span);
-                for _ in p..q {
-                    piece = piece.elevated();
-                }
-                piece
-            });
-            for a in &mut args[..q] {
-                *a -= shift;
-            }
-            points.push(piece.blossom(&args[..q]));
+        Nurbs::new(
+            Arc::clone(&knots),
+            refined_points(own, self.points(), &knots),
+            Vec::new(),
+        )
+    }
+}
+
+/// The control points over `knots` of the B-spline data of degree p over `own` with the control points `points`, not
+/// rational: the same function of the parameter in the larger space, of the same or a higher degree q, with every
+/// knot of `own` at least as often plus the rise of the degree, the same range and the same periodicity. Control point
+/// j is the blossom at the knots j + 1 to j + q of `knots` of the polynomial piece over the knot interval that holds
+/// their mean, raised to the degree q. The refinement of [`Nurbs::refined`] without the proof of regularity, for data
+/// that need be no curve of the kernel: the rows of a surface, a field of displacements that vanishes in places.
+///
+/// # Parameters
+/// - `own`: the knots of the data.
+/// - `points`: their control points, one per basis function of `own`.
+/// - `knots`: the knots of the larger space.
+///
+/// # Returns
+/// One control point per basis function of `knots`.
+///
+/// # Preconditions
+/// `points` has `own.count()` entries; `knots` is a space of the data as said.
+///
+/// # Cost
+/// O(n′ · q²) for n′ control points of the new space, and one extraction to Bernstein form per knot interval of `own`
+/// that a new control point takes.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{KnotVector, refined_points};
+/// use pm_numerics::Vec2;
+///
+/// // A quadratic Bézier span over [0, 1] raised to the cubic: the end points stay, the inner ones move to the thirds.
+/// let own = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("a Bézier span");
+/// let points = [Vec2::new(0.0, 0.0), Vec2::new(3.0, 3.0), Vec2::new(6.0, 0.0)];
+/// let cubic = own.elevated().expect("below the highest degree");
+/// let raised = refined_points(&own, &points, &cubic);
+/// assert!((raised[1] - Vec2::new(2.0, 2.0)).length() < 1e-14 && (raised[2] - Vec2::new(4.0, 2.0)).length() < 1e-14);
+/// ```
+pub fn refined_points<P: InnerProductSpace>(own: &KnotVector, points: &[P], knots: &KnotVector) -> Vec<P> {
+    let (p, q) = (own.degree(), knots.degree());
+    assert_eq!(points.len(), own.count(), "one control point per basis function");
+    assert!(
+        knots.contains_space(own),
+        "the knots of a larger space have a degree of at least {p}, hold every knot of the data as often plus the rise \
+         of the degree, and its periodicity; got the degree {q}"
+    );
+    let n = points.len() as isize;
+    let point = |i: isize| points[i.rem_euclid(n) as usize];
+    let mut pieces: Vec<Option<Segment<P>>> = vec![None; own.knots().len()];
+    let mut refined = Vec::with_capacity(knots.count());
+    let mut args = [0.0; MAX_NURBS_DEGREE];
+    for j in 0..knots.count() {
+        for (r, a) in args[..q].iter_mut().enumerate() {
+            *a = knots.knot((j + 1 + r) as isize);
         }
-        Nurbs::new(knots, points, Vec::new())
+        let mean = args[..q].iter().sum::<f64>() / q as f64;
+        // On periodic data the arguments may lie a period on; the piece of that interval is the one of the first
+        // period moved by whole periods.
+        let shift = mean - own.reduce(mean);
+        let span = own.span(mean - shift);
+        let piece = pieces[span].get_or_insert_with(|| {
+            let mut piece = Segment::extracted(own, span, point, |_| 1.0, false);
+            for _ in p..q {
+                piece = piece.elevated();
+            }
+            piece
+        });
+        for a in &mut args[..q] {
+            *a -= shift;
+        }
+        refined.push(piece.blossom(&args[..q]));
+    }
+    refined
+}
+
+/// The control points over the knots `u_knots` and `v_knots` of the tensor-product data over `u_own` and `v_own` with
+/// the control points `points`, row by row (P(i, j) at i · (count in v) + j, i in u): [`refined_points`] along every
+/// row of v, then along every column of u. The same function of the parameters in the larger space; no proof of
+/// regularity, so that it serves surfaces ([`crate::NurbsSurface::refined`]) and fields of displacements alike.
+///
+/// # Parameters
+/// - `u_own`, `v_own`: the knots of the data.
+/// - `points`: their control points, row by row.
+/// - `u_knots`, `v_knots`: the knots of the larger space in each direction.
+///
+/// # Returns
+/// The control points of the larger space, row by row.
+///
+/// # Preconditions
+/// `points` has `u_own.count() · v_own.count()` entries; each new vector is a space of the old one as for
+/// [`refined_points`].
+///
+/// # Cost
+/// [`refined_points`] once per row of the data and once per column of the new space.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{KnotVector, refined_net};
+/// use pm_numerics::Vec3;
+///
+/// // A bilinear patch raised to the quadratic in u: three rows in u, the middle one halfway between the outer ones.
+/// let line = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("a span");
+/// let raised = line.elevated().expect("below the highest degree");
+/// let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 4.0)];
+/// let refined = refined_net(&line, &line, &points, &raised, &line);
+/// assert_eq!(refined.len(), 6);
+/// assert!(refined[3].dist(Vec3::new(1.0, 1.0, 2.0)) < 1e-15);
+/// ```
+pub fn refined_net<P: InnerProductSpace>(
+    u_own: &KnotVector,
+    v_own: &KnotVector,
+    points: &[P],
+    u_knots: &KnotVector,
+    v_knots: &KnotVector,
+) -> Vec<P> {
+    let (nu, nv) = (u_own.count(), v_own.count());
+    assert_eq!(points.len(), nu * nv, "one control point per pair of basis functions");
+    let rows: Vec<Vec<P>> = (0..nu)
+        .map(|i| refined_points(v_own, &points[i * nv..(i + 1) * nv], v_knots))
+        .collect();
+    let (mu, mv) = (u_knots.count(), v_knots.count());
+    let mut refined = vec![P::ZERO; mu * mv];
+    let mut column = Vec::with_capacity(nu);
+    for j in 0..mv {
+        column.clear();
+        column.extend(rows.iter().map(|row| row[j]));
+        for (i, point) in refined_points(u_own, &column, u_knots).into_iter().enumerate() {
+            refined[i * mv + j] = point;
+        }
+    }
+    refined
+}
+
+/// The value at (s, t) of the tensor-product B-spline data over `u_knots` and `v_knots` with the control points
+/// `points`, row by row (P(i, j) at i · (count in v) + j): Σ N_i(s) M_j(t) P(i, j) over the basis functions that do
+/// not vanish there. Data that need be no surface of the kernel, e.g. a field of displacements that vanishes in places.
+///
+/// # Preconditions
+/// `points` has `u_knots.count() · v_knots.count()` entries; s and t as for [`KnotVector::basis`].
+///
+/// # Cost
+/// Two bases and (p_u + 1) · (p_v + 1) products, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{KnotVector, net_value};
+/// use pm_numerics::Vec3;
+///
+/// // A bilinear patch: the middle is the mean of its corners.
+/// let line = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("a span");
+/// let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 4.0)];
+/// assert!(net_value(&line, &line, &points, 0.5, 0.5).dist(Vec3::new(1.0, 0.5, 1.0)) < 1e-15);
+/// ```
+pub fn net_value<P: VectorSpace>(u_knots: &KnotVector, v_knots: &KnotVector, points: &[P], s: f64, t: f64) -> P {
+    let (nu, nv) = (u_knots.count(), v_knots.count());
+    assert_eq!(points.len(), nu * nv, "one control point per pair of basis functions");
+    let (bu, bv) = (u_knots.basis(s, 0), v_knots.basis(t, 0));
+    let mut value = P::ZERO;
+    for r in 0..=u_knots.degree() {
+        let i = (bu.first() + r as isize).rem_euclid(nu as isize) as usize;
+        for c in 0..=v_knots.degree() {
+            let j = (bv.first() + c as isize).rem_euclid(nv as isize) as usize;
+            value = value + points[i * nv + j] * (bu.at(0, r) * bv.at(0, c));
+        }
+    }
+    value
+}
+
+impl KnotVector {
+    /// Whether the space of splines over these knots contains the space over `smaller`: a degree at least that of
+    /// `smaller`, the same periodicity and range, and every knot of `smaller` at least as often as there plus the rise
+    /// of the degree. Then every spline over `smaller` is one over these knots ([`refined_points`]).
+    ///
+    /// # Cost
+    /// O(n log n) for n knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// // Two cubic spans lie in four, not in three; one span lies in any number of a higher degree.
+    /// let two = KnotVector::clamped_uniform(3, 2).expect("knots");
+    /// assert!(KnotVector::clamped_uniform(3, 4).expect("knots").contains_space(&two));
+    /// assert!(!KnotVector::clamped_uniform(3, 3).expect("knots").contains_space(&two));
+    /// let one = KnotVector::clamped_uniform(3, 1).expect("knots");
+    /// assert!(KnotVector::clamped_uniform(5, 3).expect("knots").contains_space(&one));
+    /// ```
+    pub fn contains_space(&self, smaller: &KnotVector) -> bool {
+        self.degree() >= smaller.degree()
+            && self.is_periodic() == smaller.is_periodic()
+            && holds(smaller, self, self.degree() - smaller.degree())
     }
 }
 
@@ -285,5 +448,119 @@ mod tests {
         );
         let refined = curve.refined(Arc::new(at_end)).expect("regular");
         assert!(apart(&curve, &refined, 0.0, 2.0) < 1e-12);
+    }
+
+    /// The value at t of scalar B-spline data over `knots`, summed from the basis.
+    fn value(knots: &KnotVector, points: &[f64], t: f64) -> f64 {
+        let basis = knots.basis(t, 0);
+        let n = points.len() as isize;
+        (0..=knots.degree())
+            .map(|r| basis.at(0, r) * points[(basis.first() + r as isize).rem_euclid(n) as usize])
+            .sum()
+    }
+
+    /// Scalar data of a cubic over [0, 1] with the inner knots 0.25 and 0.6 that vanish on the first span and at the
+    /// end: no curve of the kernel, a field of displacements that only some control points move.
+    fn vanishing() -> (KnotVector, Vec<f64>) {
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.6, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+        (knots, vec![0.0, 0.0, 0.0, 0.0, 1.5, 0.0])
+    }
+
+    #[test]
+    fn data_that_vanish_in_places_refine_into_the_same_function_and_vanish_where_they_did() {
+        let (own, points) = vanishing();
+        let larger = own
+            .with_knot(0.1)
+            .expect("simple")
+            .elevated()
+            .expect("below the highest degree");
+        let refined = refined_points(&own, &points, &larger);
+        assert_eq!(refined.len(), larger.count());
+        for i in 0..=50 {
+            let t = i as f64 / 50.0;
+            assert!((value(&own, &points, t) - value(&larger, &refined, t)).abs() < 1e-14);
+        }
+        // The control points whose functions live only on the first span, where the data vanish, stay zero.
+        let on_first = (0..larger.count()).filter(|&i| larger.support(i).1 <= 0.25);
+        for i in on_first {
+            assert_eq!(refined[i], 0.0, "control point {i} lives where the data vanish");
+        }
+    }
+
+    #[test]
+    fn a_space_contains_another_of_no_higher_degree_whose_knots_it_holds_often_enough() {
+        let (own, _) = vanishing();
+        assert!(own.contains_space(&own));
+        // A knot inserted and the degree raised: the larger space holds the smaller, not the reverse.
+        let larger = own
+            .with_knot(0.1)
+            .expect("simple")
+            .elevated()
+            .expect("below the highest degree");
+        assert!(larger.contains_space(&own));
+        assert!(!own.contains_space(&larger));
+        // The degree raised without the multiplicities raised: the inner knots are too rare for the old continuity.
+        let raised = KnotVector::new(
+            4,
+            vec![0.0; 5]
+                .into_iter()
+                .chain([0.25, 0.6])
+                .chain(vec![1.0; 5])
+                .collect(),
+            false,
+        )
+        .expect("knots");
+        assert!(!raised.contains_space(&own));
+        // Another periodicity is another space.
+        assert!(!closed_cubic().knots().contains_space(open_cubic().knots()));
+    }
+
+    #[test]
+    fn the_refinement_of_data_is_that_of_the_curve_they_are() {
+        // The general case (data) against the curve of the kernel it serves.
+        let curve = open_cubic();
+        let knots = curve
+            .knots()
+            .with_knot(0.33)
+            .expect("simple")
+            .elevated()
+            .expect("below the highest degree");
+        let data = refined_points(curve.knots(), curve.points(), &knots);
+        let refined = curve.refined(Arc::new(knots)).expect("regular");
+        assert_eq!(data, refined.points());
+    }
+
+    #[test]
+    fn a_net_refines_row_by_row_and_column_by_column_into_the_same_function() {
+        // Scalar data over two cubic directions, one of them vanishing on its first span: the tensor product of two
+        // refinements against the value of the product sum at a grid of places.
+        let (u_own, u_points) = vanishing();
+        let v_own = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+        let v_points = [0.5, -1.0, 2.0, 0.25, 1.0];
+        let net: Vec<f64> = u_points
+            .iter()
+            .flat_map(|&a| v_points.iter().map(move |&b| a * b))
+            .collect();
+        let u_knots = u_own.with_knot(0.8).expect("simple");
+        let v_knots = v_own.elevated().expect("below the highest degree");
+        let refined = refined_net(&u_own, &v_own, &net, &u_knots, &v_knots);
+        assert_eq!(refined.len(), u_knots.count() * v_knots.count());
+        // The product of the refined directions is the refined product: each direction is refined on its own.
+        let (u_refined, v_refined) = (
+            refined_points(&u_own, &u_points, &u_knots),
+            refined_points(&v_own, &v_points, &v_knots),
+        );
+        for (i, a) in u_refined.iter().enumerate() {
+            for (j, b) in v_refined.iter().enumerate() {
+                assert!((refined[i * v_knots.count() + j] - a * b).abs() < 1e-14);
+            }
+        }
+        for i in 0..=10 {
+            for j in 0..=10 {
+                let (u, v) = (i as f64 / 10.0, j as f64 / 10.0);
+                let own = value(&u_own, &u_points, u) * value(&v_own, &v_points, v);
+                assert!((own - value(&u_knots, &u_refined, u) * value(&v_knots, &v_refined, v)).abs() < 1e-14);
+            }
+        }
     }
 }

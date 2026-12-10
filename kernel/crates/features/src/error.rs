@@ -18,8 +18,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError,
+    PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -83,16 +83,22 @@ pub enum ParameterError {
     ProfileFromDifferentSketches(Vec<Name>),
     /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
     ProfileInSpace(Name),
-    /// Sweep: the profile holds both curves of a sketch and edges of bodies.
+    /// Sweep and Extrude of a surface: the profile holds both curves of a sketch and curves of the model (edges of
+    /// bodies, construction curves).
     ProfileOfSketchAndEdges,
-    /// Sweep: more than two edges of the profile meet at one vertex, so they form no chain: the edges that meet there,
-    /// by the names of their references.
+    /// Sweep and Extrude of a surface: more than two edges of the profile meet at one vertex, so they form no chain:
+    /// the edges that meet there, by the names of their references.
     ProfileBranches(Vec<Name>),
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie on one line that runs along the path, so no plane
-    /// across the path holds them.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie on one line that runs
+    /// along the path or the chosen direction, so no plane across it holds them.
     ProfileAlongPath,
-    /// Sweep: the curves of the profile, in no plane of a sketch, lie in no plane within their tolerance.
+    /// Sweep and Extrude of a surface: the curves of the profile, in no plane of a sketch, lie in no plane within their
+    /// tolerance, and no direction is chosen for the Extrude, over whose plane across it they would be read; or one
+    /// lies at its tolerance from their plane, where whether it lies in it is not decided.
     ProfileInNoPlane,
+    /// Extrude of a surface without a chosen direction: the contours of curves without a plane of a sketch enclose no
+    /// area (a line, a symmetric S), so nothing tells the side the extrusion goes to.
+    ProfileWithoutSide,
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {
@@ -343,8 +349,12 @@ pub enum ParameterError {
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
+    /// Lip: no edge of a chain is chosen.
+    NoEdges,
+    /// Lip: no rim face is chosen, so no band has faces to lie on.
+    NoRimFaces,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
-    /// Hollow, Move Face: a face or a body chosen is of a sheet, and they change solids only.
+    /// Hollow, Move Face, Lip: a face, an edge or a body chosen is of a sheet, and they change solids only.
     NotSolid {
         /// The body.
         body: Name,
@@ -487,7 +497,8 @@ pub enum ParameterError {
         feature: Name,
     },
     /// Pattern, mirror: a seed feature has nothing that moves with a copy (no sketch and no object of an earlier seed
-    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane).
+    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane, point or
+    /// curve).
     NotPatternable {
         /// The feature.
         feature: Name,
@@ -633,6 +644,48 @@ pub enum ParameterError {
         point: Name,
         /// The face met there.
         face: Name,
+    },
+    /// Freeform: a degree of a net or of an entry outside 1 to [`pm_geometry::MAX_NURBS_DEGREE`].
+    DegreeOutOfRange {
+        /// The degree.
+        value: usize,
+    },
+    /// Freeform: a number of spans of a net or of an entry outside 1 to [`crate::FREEFORM_MAX_SPANS`].
+    SpansOutOfRange {
+        /// The number of spans.
+        value: usize,
+    },
+    /// Freeform: more than one span at a degree up to [`crate::FREEFORM_ONE_SPAN_DEGREE`], which cannot be C2 at the
+    /// knots between them.
+    SpansBelowCubic {
+        /// The degree.
+        degree: usize,
+        /// The number of spans.
+        spans: usize,
+    },
+    /// Freeform: the falloff of an entry negative or not a number.
+    RadiusOutOfRange {
+        /// The index of the entry.
+        entry: usize,
+        /// The falloff, in control points.
+        value: f64,
+    },
+    /// Freeform: entries name control points of one net, and the Faces resolve to another number than one.
+    EditsNeedOneFace {
+        /// The Faces resolved.
+        count: usize,
+    },
+    /// Freeform: an entry without control points.
+    EntryWithoutPoints {
+        /// The index of the entry.
+        entry: usize,
+    },
+    /// Freeform: a control point of an entry outside the net of its space.
+    EntryPointOutside {
+        /// The index of the entry.
+        entry: usize,
+        /// The control point (i, j).
+        point: [usize; 2],
     },
 }
 
@@ -780,6 +833,8 @@ pub enum OperationKind {
     PlanarFaces,
     /// A meowNURBS fill through a closed boundary.
     MeowFill,
+    /// Faces rebuilt as nets and their control points moved.
+    Freeform,
     /// Knitting sheets.
     Knit,
     /// The skin of faces: their offset by a distance.
@@ -789,6 +844,8 @@ pub enum OperationKind {
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,
+    /// Splitting faces along the curve at a distance from a chain of their edges: the band of a lip.
+    SplitBand,
     /// The image of a body under a similarity.
     Transform,
     /// The curves of a Surface Sketch imprinted into its Faces.
@@ -825,6 +882,8 @@ pub enum OperationError {
     Planar(PlanarError),
     /// A meowNURBS fill.
     Meow(MeowError),
+    /// Faces rebuilt as nets.
+    Freeform(FreeformError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
     /// The skin of faces, or the offset of a solid.
@@ -833,6 +892,8 @@ pub enum OperationError {
     Rebuild(RebuildError),
     /// Thickening a sheet.
     Thicken(ThickenError),
+    /// Splitting faces along the curve at a distance from a chain of their edges.
+    Band(BandError),
     /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance
     /// grows beyond the bound.
     Image(ImageError),
@@ -922,6 +983,22 @@ pub enum FeatureWarning {
     RibPartlyOpen {
         /// The entities of the chain, sorted.
         entities: Vec<Name>,
+    },
+    /// Freeform: a condition is asked for an Edge that no chosen Face has; it is not used.
+    ConditionUnused {
+        /// The Edge.
+        edge: Name,
+    },
+    /// Freeform: an entry was made on a net of another space that the current one does not contain; it is applied as
+    /// the nearest field in the current net.
+    EditsReplaced {
+        /// The index of the entry.
+        entry: usize,
+    },
+    /// Freeform: the held Edges bind every control point an entry moves, so it moves nothing; more spans free some.
+    EditsBound {
+        /// The index of the entry.
+        entry: usize,
     },
 }
 

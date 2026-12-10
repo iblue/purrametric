@@ -502,6 +502,53 @@ impl NurbsSurface {
         Ok(surface)
     }
 
+    /// The same surface over the knots `u_knots` and `v_knots`: in each direction of the same or a higher degree, with
+    /// every knot of this surface at least as often plus the rise of the degree, the same range and periodicity
+    /// ([`KnotVector::with_knot`] and [`KnotVector::elevated`] give such vectors). Knot insertion and degree elevation
+    /// per direction, the tensor product of [`crate::Nurbs::refined`] ([`crate::refined_net`]). Over its range the same
+    /// surface with the same parameters, up to the rounding of the blossoms.
+    ///
+    /// # Parameters
+    /// - `u_knots`, `v_knots`: the knots of the larger space in u and in v.
+    ///
+    /// # Returns
+    /// The surface in the larger space, checked as [`NurbsSurface::new`] checks it.
+    ///
+    /// # Preconditions
+    /// The surface is not rational; each vector is a space of this surface in its direction as said.
+    ///
+    /// # Errors
+    /// As [`NurbsSurface::new`]: [`NurbsError::Singular`] where the refined surface cannot be proven regular.
+    ///
+    /// # Cost
+    /// [`crate::refined_points`] once per row and once per new column, and the proof of regularity of the result.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A bicubic patch of one knot interval with a knot inserted in u and the degree in v raised: the same surface.
+    /// let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    /// let net: Vec<Vec3> = (0..16).map(|k| Vec3::new((k / 4) as f64, (k % 4) as f64, ((k * 7) % 5) as f64 * 0.1)).collect();
+    /// let patch = NurbsSurface::new(Arc::clone(&knots), Arc::clone(&knots), net, Vec::new()).expect("a patch");
+    /// let u = Arc::new(knots.with_knot(0.4).expect("simple"));
+    /// let v = Arc::new(knots.elevated().expect("below the highest degree"));
+    /// let same = patch.refined(u, v).expect("regular");
+    /// assert_eq!(same.points().len(), 5 * 5);
+    /// assert!(same.eval(0.3, 0.7).dist(patch.eval(0.3, 0.7)) < 1e-13);
+    /// ```
+    pub fn refined(&self, u_knots: Arc<KnotVector>, v_knots: Arc<KnotVector>) -> Result<NurbsSurface, NurbsError> {
+        assert!(
+            !self.is_rational(),
+            "a rational surface is refined in its homogeneous form"
+        );
+        let points = crate::nurbs_refine::refined_net(&self.u_knots, &self.v_knots, &self.points, &u_knots, &v_knots);
+        NurbsSurface::new(u_knots, v_knots, points, Vec::new())
+    }
+
     /// The knots in u.
     pub fn u_knots(&self) -> &Arc<KnotVector> {
         &self.u_knots

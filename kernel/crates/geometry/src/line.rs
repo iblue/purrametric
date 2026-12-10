@@ -1,6 +1,10 @@
 //! The line in space: C(t) = origin + t·direction, t the arc length.
 
-use pm_numerics::{Box3, Range, SolveError, Transform, UpperBound, Vec3};
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, compare_exact, compare_with_tolerance,
+};
 
 use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
@@ -46,6 +50,57 @@ impl Line {
     pub fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// The line laid through `points`: through the first, towards the point farthest from it, the first of equally far
+    /// ones. Whether every point lies on it is the caller's to check ([`Plane::through_points`](crate::Plane) checks
+    /// whether they span a plane).
+    ///
+    /// # Returns
+    /// None where every point lies within `tol` of the first: they span no line.
+    ///
+    /// # Preconditions
+    /// `points` is not empty; `tol` is a length.
+    ///
+    /// # Cost
+    /// One pass over the points, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Line;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let points = [Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+    /// let line = Line::through_points(&points, 1e-6).expect("two points apart");
+    /// assert_eq!(line.direction(), Vec3::X);
+    /// assert!(Line::through_points(&points[..1], 1e-6).is_none());
+    /// ```
+    pub fn through_points(points: &[Vec3], tol: f64) -> Option<Line> {
+        let origin = points[0];
+        let (length, along) = farthest(points, |p| p.dist(origin));
+        match compare_with_tolerance(length, 0.0, tol) {
+            Comparison::Greater => Some(Line::new(origin, (along - origin) * (1.0 / length))),
+            Comparison::Less | Comparison::Within => None,
+        }
+    }
+}
+
+/// The point of `points` at which `measure` is largest, with that value: the first of equally large ones, so that the
+/// choice does not depend on rounding beyond it; (0, the first point) where no measure exceeds 0.
+///
+/// # Preconditions
+/// `points` is not empty; `measure` is not negative.
+pub(crate) fn farthest(points: &[Vec3], measure: impl Fn(Vec3) -> f64) -> (f64, Vec3) {
+    points
+        .iter()
+        .map(|&p| (measure(p), p))
+        .fold((0.0, points[0]), |best, next| {
+            if compare_exact(next.0, best.0, "distances of points, the largest of which is taken") == Ordering::Greater
+            {
+                next
+            } else {
+                best
+            }
+        })
 }
 
 impl CurveEval for Line {

@@ -6,6 +6,7 @@ import type {
   FeatureView,
   CurvePreviewView,
   FilletPreviewView,
+  FreeformView,
   InstanceMarkerView,
   SeedParameterView,
   LoftConnectorsView,
@@ -31,7 +32,8 @@ export type PreviewAnswer =
    * `instances` the markers of the instances of a pattern, for the user to pick the instances to skip, and
    * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary, and
    * `fillet` the control places of a fillet with courses, with the radius at each, and `curve` what a curve feature
-   * reports for its page, with the direction of a projection.
+   * reports for its page, with the direction of a projection, and `freeform` the nets of the faces a Freeform rebuilds,
+   * for the control points the user picks and drags.
    */
   | {
       readonly status: 'shown';
@@ -44,6 +46,7 @@ export type PreviewAnswer =
       readonly seedParameters: readonly Revived<SeedParameterView>[];
       readonly fillet: Revived<FilletPreviewView> | null;
       readonly curve: Revived<CurvePreviewView> | null;
+      readonly freeform: Revived<FreeformView> | null;
     }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };

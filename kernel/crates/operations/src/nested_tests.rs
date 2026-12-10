@@ -60,8 +60,8 @@ fn offset(world: &mut World, body: BodyId, open: &[FaceId], distance: f64) -> Bo
             },
             |cell| match cell {
                 SkinCell::Body => name(Token::Body, 9),
-                SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
-                SkinCell::Step(_) => name(Token::Side, 9),
+                SkinCell::Face(_, source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+                SkinCell::Step(..) => name(Token::Side, 9),
             },
         )
         .expect("the solid has an offset");

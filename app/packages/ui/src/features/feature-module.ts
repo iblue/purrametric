@@ -11,6 +11,7 @@ import {
   type PreviewMode,
   type Spec,
   toggled,
+  viewObjects,
 } from '@purrametric/store';
 import type { ModelPickKind, PickKind, Vec3 } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
@@ -383,6 +384,23 @@ export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
 export function selectedSolidFaces(state: AppState): NameId[] {
   const view = inputView(state);
   return state.selection.filter((name) => view.faces.has(name) && pickedSolid({ kind: 'face', name }, state) !== null);
+}
+
+/**
+ * The selected edges of solids of the input, in the order of the selection: those a new feature along edges of solids
+ * starts with (a lip, a pipe cut).
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedSolidEdges(state: AppState): NameId[] {
+  const view = inputView(state);
+  const objects = viewObjects(view);
+  const solids = new Set(view.bodies.filter((body) => body.solid).map((body) => body.name));
+  return state.selection.filter((name) => {
+    const object = objects.get(name);
+    return object?.kind === 'edge' && [...object.bodies].some((body) => solids.has(body));
+  });
 }
 
 /**
