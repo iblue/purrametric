@@ -135,6 +135,11 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'vector':
       case 'factor':
       case 'share':
+      case 'degree':
+      case 'controlPoints':
+      case 'tolerance':
+      case 'moveOffset':
+      case 'moveWeight':
         return null;
     }
   },

@@ -349,3 +349,52 @@ fn a_degree_below_two_is_a_violated_precondition() {
 fn a_count_below_the_fewest_is_a_violated_precondition() {
     let _ = wave().rebuilt(&[], &rebuild(3, RebuildMethod::Count(3)));
 }
+
+#[test]
+fn a_closed_chain_with_one_kept_corner_takes_a_simple_knot_more_than_one_span() {
+    // A D: a half circle of radius 2 and its diameter, one corner kept: one stretch from the corner round to it. One
+    // span would be p points, fewer than any B-spline data of degree p have: the fewest are p + 1.
+    let half = ChainPiece::new(circle(2.0), 0.0, std::f64::consts::PI, false);
+    let diameter = line(Vec3::new(-2.0, 0.0, 0.0), Vec3::X, 4.0);
+    let chain = CurveChain::new(vec![half, diameter], true);
+    let r = rebuild(3, RebuildMethod::Count(4));
+    assert_eq!(r.fewest(1, true), 4);
+    let rebuilt = chain.rebuilt(&[1], &r).expect("a fit");
+    assert_eq!(rebuilt.count(), 4);
+    assert!(rebuilt.data().is_periodic());
+    let corner = rebuilt.corners()[0];
+    assert_eq!((corner.joint, corner.point, corner.share), (1, 3, 0.0));
+    assert_eq!(rebuilt.data().points()[3], Vec3::new(-2.0, 0.0, 0.0));
+    assert_eq!(rebuilt.start_piece(), 1);
+}
+
+#[test]
+fn a_straight_input_gives_a_straight_base_for_every_degree_and_count() {
+    // Two lines along one direction, joined: the special case of a chain whose every fit is the line, against the
+    // general fit. Every control point lies on the line, and the deviation is that of a fit.
+    let start = Vec3::new(1.0, -1.0, 3.0);
+    let along = Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0);
+    let chain = CurveChain::new(
+        vec![line(start, along, 4.0), line(start + along * 4.0, along, 8.0)],
+        false,
+    );
+    for degree in REBUILD_MIN_DEGREE..=5 {
+        for count in degree + 1..=degree + 6 {
+            let rebuilt = chain
+                .rebuilt(&[], &rebuild(degree, RebuildMethod::Count(count)))
+                .expect("a fit");
+            assert!(
+                rebuilt.deviation() <= FIT_ACCURACY,
+                "{degree}, {count}: {}",
+                rebuilt.deviation()
+            );
+            for &point in rebuilt.data().points() {
+                let off = (point - start).cross(along).length();
+                assert!(
+                    off <= FIT_ACCURACY,
+                    "{degree}, {count}: {point:?} lies {off} off the line"
+                );
+            }
+        }
+    }
+}

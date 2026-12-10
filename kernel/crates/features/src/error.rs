@@ -884,6 +884,23 @@ pub enum FeatureWarning {
         /// The seed feature without effect.
         feature: Name,
     },
+    /// A rebuild within a tolerance misses it even with the most control points: the curve is the closest fit found.
+    ToleranceNotReached {
+        /// The deviation of the closest fit, in mm.
+        deviation: f64,
+        /// The tolerance asked for, in mm.
+        tolerance: f64,
+        /// The number of control points of the closest fit.
+        count: usize,
+    },
+    /// Edit Curve: moves made on a base with another number of control points act on the control points nearest to
+    /// their shares.
+    MovesMatchedByPlace {
+        /// The indices of the moves, ascending.
+        moves: Vec<usize>,
+        /// The number of control points of the base now.
+        count: usize,
+    },
 }
 
 /// A bug of the kernel as the application sees it: what, where and when, and the number of the reproduction file.

@@ -368,6 +368,11 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'vector':
     case 'factor':
     case 'share':
+    case 'degree':
+    case 'controlPoints':
+    case 'tolerance':
+    case 'moveOffset':
+    case 'moveWeight':
       return null;
   }
 }

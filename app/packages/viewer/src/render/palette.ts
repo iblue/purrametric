@@ -567,6 +567,20 @@ export const STRAIN_LARGEST: Vec3 = [0.96, 0.5, 0.1];
 export const STRAIN_RAMP_CSS: readonly string[] = [cssColor(STRAIN_NONE), cssColor(STRAIN_LARGEST)];
 
 /**
+ * The CSS colour of the strain tint at `position` on its ramp, from no change at 0 to the largest at 1 (see
+ * `strainPosition`), mixed between its ends as the shader mixes them: for what the overlay tints the same way, e.g. an
+ * edited curve by its deviation from its input.
+ *
+ * # Preconditions
+ * `position` lies in [0, 1].
+ */
+export function strainCssColor(position: number): string {
+  // As the shader's mix: each end weighted by its share, so that the ends give their colours exactly.
+  const mixed = (i: 0 | 1 | 2) => STRAIN_NONE[i] * (1 - position) + STRAIN_LARGEST[i] * position;
+  return cssColor([mixed(0), mixed(1), mixed(2)]);
+}
+
+/**
  * The CSS colour of a plain sketch region, for what the UI fills on the overlay, so that a region shows alike on the
  * overlay and in the view.
  */

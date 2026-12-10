@@ -10,7 +10,7 @@ A command **meowNURBS** in the tab "Surfaces". Its input:
 
 - **Boundary:** edges of bodies, curves of sketches and construction curves (each a piece per piece of its chain, [curve-features.md](curve-features.md), principle 6) that connect at their end points into one closed chain. Two ends meet where they lie within the sum of their tolerances (at most what a vertex holds), by the same rule as the boundary of a planar surface: edges of different sheets meet where their ends meet, without a vertex in common.
 - **Continuity per piece of the boundary:** G0 (position), G1 (tangent), G2 (curvature), G3 (rate of curvature). G1 and up need the face beside the piece: a boundary edge of a sheet (one face) has it. An edge of a solid (two faces) or a sketch curve has none, and only G0 is offered there.
-- **Guides** (optional): curves of sketches and edges inside the hole, with one **strength** from 0 to 1. The fill is drawn toward them, not through them.
+- **Guides** (optional): curves of sketches and edges inside the hole, with one **strength** from 0 to 1. The fill is drawn toward them, not through them. A construction curve is a guide as well, among them an Edit Curve shaped by its control points ([edit-curve.md](edit-curve.md); [curve-features.md](curve-features.md), principle 6).
 
 Its result is a new sheet body with one face on a NURBS surface. The edges of the fill keep the curves of the boundary, so Knit joins the fill with the sheets beside it into one sheet or a solid.
 

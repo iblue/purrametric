@@ -240,33 +240,6 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'headDiameter':
         return headDiameter(shape.head);
       case 'headDepth':
-      case 'endOffset':
-      case 'startOffset':
-      case 'draft':
-      case 'secondDraft':
-      case 'conicShape':
-      case 'curvatureShape':
-      case 'headAngle':
-      case 'tipAngle':
-      case 'threadDiameter':
-      case 'threadPitch':
-      case 'threadDepth':
-      case 'engagement':
-      case 'pitch':
-      case 'height':
-      case 'revolutions':
-      case 'taper':
-      case 'startAngle':
-      case 'spacing':
-      case 'count':
-      case 'increment':
-      case 'upToOffset':
-      case 'modifiedPlace':
-      case 'thickness':
-      case 'strength':
-      case 'vector':
-      case 'factor':
-      case 'share':
         return shape.head.type === 'counterbore' ? shape.head.depth : null;
       case 'extent':
       case 'first':
@@ -281,20 +254,6 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'distance':
       case 'angle':
       case 'twist':
-        return null;
-    }
-  },
-  withValue(spec, parameter, value) {
-    const { shape, end } = spec;
-    const { head } = shape;
-    switch (parameter.type) {
-      case 'holeDiameter':
-        return { ...spec, shape: { ...shape, diameter: value } };
-      case 'holeDepth':
-        return end.type === 'blind' ? { ...spec, end: { type: 'blind', depth: value } } : spec;
-      case 'headDiameter':
-        return head.type === 'plain' ? spec : { ...spec, shape: { ...shape, head: { ...head, diameter: value } } };
-      case 'headDepth':
       case 'endOffset':
       case 'startOffset':
       case 'draft':
@@ -322,6 +281,25 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'vector':
       case 'factor':
       case 'share':
+      case 'degree':
+      case 'controlPoints':
+      case 'tolerance':
+      case 'moveOffset':
+      case 'moveWeight':
+        return null;
+    }
+  },
+  withValue(spec, parameter, value) {
+    const { shape, end } = spec;
+    const { head } = shape;
+    switch (parameter.type) {
+      case 'holeDiameter':
+        return { ...spec, shape: { ...shape, diameter: value } };
+      case 'holeDepth':
+        return end.type === 'blind' ? { ...spec, end: { type: 'blind', depth: value } } : spec;
+      case 'headDiameter':
+        return head.type === 'plain' ? spec : { ...spec, shape: { ...shape, head: { ...head, diameter: value } } };
+      case 'headDepth':
         return head.type === 'counterbore' ? { ...spec, shape: { ...shape, head: { ...head, depth: value } } } : spec;
       case 'extent':
       case 'first':
@@ -336,6 +314,38 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'distance':
       case 'angle':
       case 'twist':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'curvatureShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
+      case 'degree':
+      case 'controlPoints':
+      case 'tolerance':
+      case 'moveOffset':
+      case 'moveWeight':
         return spec;
     }
   },

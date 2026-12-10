@@ -566,3 +566,80 @@ fn the_tangent_chain_of_a_slot_runs_round_its_outline_in_the_sketch_and_on_the_e
         RequestError::BadRequest { .. }
     ));
 }
+
+#[test]
+fn a_construction_curve_is_combed_along_its_pieces() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (with_sketch, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_sketch.features[0].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [4.0, 0.0, 0.0],
+            },
+            construction: true,
+        }],
+    }));
+    let circle = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::Circle { .. }))
+        .expect("the circle")
+        .name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let pitch = 2.0;
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Helix {
+                circle: Some(circle),
+                size: HelixSize::PitchRevolutions {
+                    pitch,
+                    revolutions: 2.5,
+                },
+                taper: 0.0,
+                left_handed: false,
+                start_angle: 0.0,
+                reverse: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let helix = inserted.features[1].name;
+    let (reply, _, _) = ui.send_raw(RequestBody::Comb {
+        view: ViewKind::Main,
+        objects: vec![helix],
+        density: 20,
+        lines: 1,
+        directions: IsolineDirections::Both,
+    });
+    let ReplyResult::Ok {
+        body: ReplyBody::Comb { combs },
+    } = reply.result
+    else {
+        panic!("a comb of the helix")
+    };
+    assert_eq!(combs.len(), 1);
+    assert!(!combs[0].runs.is_empty());
+    // A helix of radius r and rise c per radian is curved by r / (r² + c²) everywhere.
+    let (r, c) = (4.0, pitch / std::f64::consts::TAU);
+    let peak = combs[0].peak.expect("the helix bends");
+    assert!((peak.curvature - r / (r * r + c * c)).abs() < 1e-6, "{peak:?}");
+}

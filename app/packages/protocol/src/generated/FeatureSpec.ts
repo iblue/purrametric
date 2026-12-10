@@ -4,6 +4,8 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ChamferSet } from "./ChamferSet";
 import type { CircularDirection } from "./CircularDirection";
 import type { CircularSecond } from "./CircularSecond";
+import type { ControlMove } from "./ControlMove";
+import type { CurveRebuild } from "./CurveRebuild";
 import type { DeleteFaceOption } from "./DeleteFaceOption";
 import type { Draft } from "./Draft";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
@@ -30,6 +32,7 @@ import type { PlaneDefinition } from "./PlaneDefinition";
 import type { PointChoice } from "./PointChoice";
 import type { PointDefinition } from "./PointDefinition";
 import type { ProfileResult } from "./ProfileResult";
+import type { ProjectionRebuild } from "./ProjectionRebuild";
 import type { ProjectionSense } from "./ProjectionSense";
 import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
@@ -306,7 +309,30 @@ faces: Array<NameId> | null,
 /**
  * Which heights over the plane count.
  */
-sense: ProjectionSense, } | { "type": "mirror", 
+sense: ProjectionSense, 
+/**
+ * The rebuild of the curve as B-splines within a tolerance, per run between its corners; none for the exact
+ * curve.
+ */
+rebuild: ProjectionRebuild | null, } | { "type": "editCurve", 
+/**
+ * The curves, which join into one chain: Edges, entities of sketches and construction curves. Empty while a
+ * draft awaits them.
+ */
+inputs: Array<NameId>, 
+/**
+ * How the base is rebuilt.
+ */
+rebuild: CurveRebuild, 
+/**
+ * The moves of control points, in the order they act in.
+ */
+moves: Array<ControlMove>, 
+/**
+ * The plane the control points are laid into along its normal: a base plane, a planar face or a construction
+ * plane; none to leave them in space.
+ */
+flattenOnto: PlaneChoice | null, } | { "type": "mirror", 
 /**
  * The mirror plane: a base plane, a planar face or a construction plane.
  */

@@ -4,6 +4,8 @@
 
 The sketch has splines through fit points (`InterpolatingSpline`) as an entity like any other: in the solver, in regions and loops, in every feature that takes regions or curves (Extrude, Revolve, Loft, Sweep, Planar Surface), in the protocol, in the file, in the UI and in the translator of the library (`skFitSpline`, 542 parts of the library fail on it first, see [library-goal.md](library-goal.md)). The curve is the same one CADFS builds, so that volume, area and position of a part agree within the tolerances of the library.
 
+A curve shaped by its control points outside a sketch, rebuilt from Edges, sketch curves or construction curves, is the Edit Curve ([edit-curve.md](edit-curve.md)).
+
 ## Principle
 
 **A spline is the curve of its fit points at their parameters.** The parameters follow from the points, unless a piece of a spline brings those of the original (see Pieces). The fit points are points of the sketch like all others: other entities share them, constraints hold them, the solver moves them. The spline itself brings no equation into the solver; its curve follows from the position of its points, just as the curve of an arc follows from center, start, middle and end. The derivatives at the ends are given vectors of the plane (as the radius of a circle is stored, but is not an unknown); they stay as they are when the points move.

@@ -77,8 +77,9 @@ pub struct Rebuild {
 
 impl Rebuild {
     /// The fewest control points of a rebuild with `corners` kept corners, of a `closed` chain or an open one: one span
-    /// per stretch, p(k + 1) + 1 for k kept corners of an open chain, at least 4 with tangents held (the two points on
-    /// the tangents are two points); p + 1 for a closed chain without kept corners, p · k with k ≥ 1.
+    /// per stretch, p(k + 1) + 1 for k kept corners of an open chain and p · k of a closed one; at least p + 1, the
+    /// fewest of any B-spline data of degree p (a closed chain without a kept corner, or with one, which takes a simple
+    /// knot more); at least 4 with the tangents of an open chain held (the two points on the tangents are two points).
     ///
     /// # Cost
     /// O(1).
@@ -95,17 +96,15 @@ impl Rebuild {
     ///     keep_corners: false,
     /// };
     /// assert_eq!((quadratic.fewest(0, false), quadratic.fewest(1, false), quadratic.fewest(2, true)), (3, 5, 4));
+    /// assert_eq!((quadratic.fewest(0, true), quadratic.fewest(1, true)), (3, 3));
     /// let tangents = Rebuild { hold_tangents: true, ..quadratic };
     /// assert_eq!(tangents.fewest(0, false), 4);
     /// ```
     pub fn fewest(&self, corners: usize, closed: bool) -> u32 {
         let (p, k) = (self.degree, u32::try_from(corners).expect("fewer than 2³² corners"));
-        match (closed, k) {
-            (true, 0) => p + 1,
-            (true, k) => p * k,
-            (false, k) if self.hold_tangents => (p * (k + 1) + 1).max(4),
-            (false, k) => p * (k + 1) + 1,
-        }
+        let spans = if closed { p * k } else { p * (k + 1) + 1 };
+        let held = if !closed && self.hold_tangents { 4 } else { 0 };
+        spans.max(p + 1).max(held)
     }
 
     /// The most control points: [`FIT_MAX_SPANS`] + p, the most spans of any fit of the kernel.
@@ -133,11 +132,14 @@ pub enum RebuildError {
     NotConverged,
 }
 
-/// A kept corner of a rebuild: the control point held on it and the joint of the chain it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A kept corner of a rebuild: the control point held on it, its knot and the joint of the chain it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RebuiltCorner {
     /// The index of the control point on the corner.
     pub point: usize,
+    /// The knot of the data at the corner, of multiplicity p: its share of the arc length; 0 for the seam of a closed
+    /// chain, where its data begin and end.
+    pub share: f64,
     /// The joint of the chain: the start of this piece.
     pub joint: usize,
 }
@@ -748,7 +750,7 @@ pub(crate) fn rebuilt(chain: &CurveChain, kept: &[usize], rebuild: &Rebuild) -> 
         rebuild.degree
     );
     assert!(
-        kept.windows(2).all(|w| w[0] < w[1]) && kept.iter().all(|&j| j < n && (j > 0 || (closed && n > 1))),
+        kept.windows(2).all(|w| w[0] < w[1]) && kept.iter().all(|&j| j < n && (j > 0 || closed)),
         "the kept joints of a rebuild ascend and lie between two pieces, got {kept:?} of {n} pieces"
     );
     let (fewest, most) = (rebuild.fewest(kept.len(), closed), rebuild.most());
@@ -790,6 +792,7 @@ pub(crate) fn rebuilt(chain: &CurveChain, kept: &[usize], rebuild: &Rebuild) -> 
             .zip(&rebuilding.corners)
             .map(|(&point, corner)| RebuiltCorner {
                 point,
+                share: corner.share,
                 joint: back(corner.joint),
             })
             .collect(),

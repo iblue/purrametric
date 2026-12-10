@@ -205,6 +205,23 @@ pub enum FeatureSpec {
         faces: Option<Vec<NameId>>,
         /// Which heights over the plane count.
         sense: ProjectionSense,
+        /// The rebuild of the curve as B-splines within a tolerance, per run between its corners; none for the exact
+        /// curve.
+        rebuild: Option<ProjectionRebuild>,
+    },
+    /// A curve rebuilt from curves as a B-spline (its base), with control points of the base moved and the result
+    /// laid into a plane on request: a construction curve.
+    EditCurve {
+        /// The curves, which join into one chain: Edges, entities of sketches and construction curves. Empty while a
+        /// draft awaits them.
+        inputs: Vec<NameId>,
+        /// How the base is rebuilt.
+        rebuild: CurveRebuild,
+        /// The moves of control points, in the order they act in.
+        moves: Vec<ControlMove>,
+        /// The plane the control points are laid into along its normal: a base plane, a planar face or a construction
+        /// plane; none to leave them in space.
+        flatten_onto: Option<PlaneChoice>,
     },
     /// The mirror images of bodies in a plane.
     Mirror {
@@ -1088,8 +1105,156 @@ pub enum ProjectionSense {
     Against,
 }
 
-/// What a changed or inserted curve feature reports for its page, from its curve in the state after it.
+/// The rebuild of a projection: per run between its corners, its ends held, as B-splines of a degree within a
+/// tolerance.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProjectionRebuild {
+    /// The degree, from 2 to the highest degree of the kernel.
+    pub degree: u32,
+    /// The largest distance of the rebuilt curve from the exact one, in millimetres; above the linear resolution.
+    pub tolerance: f64,
+}
+
+/// How an Edit Curve rebuilds its base from its input.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurveRebuild {
+    /// The degree, from 2 to the highest degree of the kernel.
+    pub degree: u32,
+    /// By a number of control points or within a tolerance.
+    pub method: RebuildMethod,
+    /// The base starts and ends where the input does.
+    pub hold_ends: bool,
+    /// The base leaves and reaches its ends along the tangents of the input there.
+    pub hold_tangents: bool,
+    /// The corners of the input stay corners of the base, through which it passes.
+    pub keep_corners: bool,
+}
+
+/// How many control points a rebuild has.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum RebuildMethod {
+    /// This number.
+    Count {
+        /// The number of control points.
+        count: u32,
+    },
+    /// The fewest within this largest distance from the input, in millimetres.
+    Tolerance {
+        /// The tolerance.
+        tolerance: f64,
+    },
+}
+
+/// A move of a control point of the base of an Edit Curve.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ControlMove {
+    /// The index of the control point the move was made on, below `of`.
+    pub index: u32,
+    /// The number of control points of the base when the move was made.
+    pub of: u32,
+    /// The share of that control point then, from 0 to 1, as the kernel reported it: where the move acts when the
+    /// number of control points changed.
+    pub share: f64,
+    /// The axes of the offset.
+    pub frame: MoveFrame,
+    /// The offset: x, y, z in the frame of the world; along the tangent, the normal and the binormal in the frame of
+    /// the curve. In millimetres.
+    pub offset: [f64; 3],
+    /// The point the control point is placed at, plus the offset: a vertex, a point of a sketch, a construction point
+    /// or a point of a curve; none to move it from where it is.
+    pub to: Option<NameId>,
+    /// The weight of the control point, positive; none for 1.
+    pub weight: Option<f64>,
+    /// The move acts; an inactive one keeps its data.
+    pub active: bool,
+}
+
+/// The axes of the offset of a move of a control point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum MoveFrame {
+    /// The axes of the world.
+    World,
+    /// The tangent, the normal and the binormal of the base at the control point.
+    Curve,
+}
+
+/// The control points of an Edit Curve, as its page and its handles show them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EditCurveView {
+    /// The degree of the base.
+    pub degree: u32,
+    /// The control points of the base, in world coordinates.
+    pub base: Vec<[f64; 3]>,
+    /// The control points after the moves and the flattening.
+    pub points: Vec<[f64; 3]>,
+    /// The weight of each control point.
+    pub weights: Vec<f64>,
+    /// The share of each control point, from 0 to 1: what a move made on it keeps.
+    pub shares: Vec<f64>,
+    /// The frame of the base at each control point: its tangent, normal and binormal, unit vectors.
+    pub frames: Vec<[[f64; 3]; 3]>,
+    /// Per move, the control point it acts on and whether the place decided it (the number of control points changed
+    /// since it was made).
+    pub moves: Vec<MoveTargetView>,
+    /// The indices of the control points at kept corners.
+    pub corners: Vec<u32>,
+    /// The largest distance between the base and the input, in millimetres.
+    pub base_deviation: f64,
+    /// The largest distance of the edited curve from the input, in millimetres.
+    pub edited_deviation: f64,
+    /// The distance of the edited curve from the input at places along it, in order: for its colours.
+    pub deviations: Vec<DeviationView>,
+    /// A rebuild within a tolerance reached it.
+    pub reached: bool,
+}
+
+/// The control point a move acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MoveTargetView {
+    /// Its index.
+    pub point: u32,
+    /// The number of control points changed since the move was made, and the nearest share decided.
+    pub by_place: bool,
+}
+
+/// The distance of a curve from another at a place on it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DeviationView {
+    /// The place, in world coordinates.
+    pub at: [f64; 3],
+    /// The distance, in millimetres.
+    pub deviation: f64,
+}
+
+/// The fit of a rebuilt curve: the number of control points of its B-splines and their largest distance from the
+/// curves they were rebuilt from.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurveFitView {
+    /// The number of control points.
+    pub count: u32,
+    /// The largest distance, in millimetres.
+    pub deviation: f64,
+}
+
+/// What a changed or inserted curve feature reports for its page, from its curve in the state after it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CurvePreviewView {
@@ -1104,6 +1269,10 @@ pub struct CurvePreviewView {
     /// The direction of a projection with the place on its source to draw it at; none for other curve features and
     /// where the source or its plane does not resolve.
     pub direction: Option<DirectionMarkerView>,
+    /// The fit of a rebuilt curve; none for an exact one and where the curve fails.
+    pub fit: Option<CurveFitView>,
+    /// The control points of an Edit Curve; none for other curve features and where it fails.
+    pub edit: Option<EditCurveView>,
 }
 
 /// A direction drawn as an arrow at a place.
@@ -2340,6 +2509,25 @@ pub enum FeatureParameter {
     Factor,
     /// The share of the length of a curve at which a construction point lies.
     Share,
+    /// The degree of a rebuilt curve: of an Edit Curve, of the rebuild of a Project Curve.
+    Degree,
+    /// The number of control points of an Edit Curve rebuilt by a count.
+    ControlPoints,
+    /// The tolerance of a rebuilt curve: of an Edit Curve rebuilt within one, of the rebuild of a Project Curve.
+    Tolerance,
+    /// A coordinate of the offset of a move of a control point of an Edit Curve: x, y and z in the frame of the world;
+    /// along the tangent, the normal and the binormal in the frame of the curve.
+    MoveOffset {
+        /// The index of the move.
+        entry: u32,
+        /// The coordinate.
+        axis: Coordinate,
+    },
+    /// The weight a move of a control point of an Edit Curve sets.
+    MoveWeight {
+        /// The index of the move.
+        entry: u32,
+    },
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

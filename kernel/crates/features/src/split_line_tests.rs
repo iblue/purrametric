@@ -63,7 +63,12 @@ fn split_edges(part: &Part, at: usize) -> Vec<Vec<Name>> {
 
 /// The edits of a ring around the mantle of the cylinder of the part, from the place `origin` on `mantle` in the state
 /// after `at`: the line from a point [`RING`] above the origin to its copy one turn on.
-fn ring_edits(part: &Part, at: usize, mantle: &Reference, origin: &SurfacePlace) -> Vec<pm_sketch::SketchEdit> {
+pub(crate) fn ring_edits(
+    part: &Part,
+    at: usize,
+    mantle: &Reference,
+    origin: &SurfacePlace,
+) -> Vec<pm_sketch::SketchEdit> {
     let input = part.state_after(at).expect("computed");
     let faces = resolve_faces(std::slice::from_ref(mantle), input).expect("resolved");
     let placement = SurfacePlacement::new(input, &faces, origin).expect("lies flat");
