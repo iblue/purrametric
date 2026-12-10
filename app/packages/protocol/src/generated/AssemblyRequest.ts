@@ -6,6 +6,7 @@ import type { ComponentPatternSpec } from "./ComponentPatternSpec";
 import type { ComponentSource } from "./ComponentSource";
 import type { ExplodeMotionView } from "./ExplodeMotionView";
 import type { LookChange } from "./LookChange";
+import type { MateSpec } from "./MateSpec";
 import type { MeshQualityView } from "./MeshQualityView";
 import type { MovedView } from "./MovedView";
 import type { NameId } from "./NameId";
@@ -93,6 +94,10 @@ quality: MeshQualityView | null, } | { "type": "deleteComponents",
  * The components.
  */
 components: Array<NameId>, 
+/**
+ * Delete the mates with a reference in them as well; else they stay with their references lost.
+ */
+withMates: boolean, 
 /**
  * The quality of the meshes; none for the kernel's default.
  */
@@ -245,6 +250,74 @@ content: string,
  * The hash of that content, as 16 hexadecimal digits.
  */
 hash: string, 
+/**
+ * The quality of the meshes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "addMate", 
+/**
+ * What it relates and how.
+ */
+spec: MateSpec, 
+/**
+ * The quality of the meshes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "editMate", 
+/**
+ * The mate.
+ */
+mate: NameId, 
+/**
+ * What it relates and how now.
+ */
+spec: MateSpec, 
+/**
+ * The quality of the meshes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "deleteMates", 
+/**
+ * The mates.
+ */
+mates: Array<NameId>, 
+/**
+ * The quality of the meshes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "suppressMate", 
+/**
+ * The mate.
+ */
+mate: NameId, 
+/**
+ * Suppressed.
+ */
+suppressed: boolean, 
+/**
+ * The quality of the meshes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "previewMate", 
+/**
+ * The mate to change; none to add one.
+ */
+mate: NameId | null, 
+/**
+ * What it relates and how.
+ */
+spec: MateSpec, } | { "type": "drag", 
+/**
+ * The occurrence grabbed; its first name is the component of the root that moves.
+ */
+path: Array<NameId>, 
+/**
+ * The point grabbed, in the coordinates of the occurrence's definition, in mm.
+ */
+grab: [number, number, number], 
+/**
+ * A point of the pointer's ray, in mm.
+ */
+origin: [number, number, number], 
+/**
+ * The direction of the pointer's ray; not zero.
+ */
+direction: [number, number, number], } | { "type": "endDrag", 
 /**
  * The quality of the meshes; none for the kernel's default.
  */

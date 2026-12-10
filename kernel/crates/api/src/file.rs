@@ -1915,6 +1915,26 @@ enum AxisFile {
     Z,
 }
 
+impl AxisFile {
+    /// The file form of `axis`.
+    fn of(axis: BaseAxis) -> AxisFile {
+        match axis {
+            BaseAxis::X => AxisFile::X,
+            BaseAxis::Y => AxisFile::Y,
+            BaseAxis::Z => AxisFile::Z,
+        }
+    }
+
+    /// The base axis.
+    fn axis(self) -> BaseAxis {
+        match self {
+            AxisFile::X => BaseAxis::X,
+            AxisFile::Y => BaseAxis::Y,
+            AxisFile::Z => BaseAxis::Z,
+        }
+    }
+}
+
 /// How a transform moves its bodies.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -2073,6 +2093,26 @@ enum PlaneFile {
     Top,
     Front,
     Right,
+}
+
+impl PlaneFile {
+    /// The file form of `plane`.
+    fn of(plane: BasePlane) -> PlaneFile {
+        match plane {
+            BasePlane::Top => PlaneFile::Top,
+            BasePlane::Front => PlaneFile::Front,
+            BasePlane::Right => PlaneFile::Right,
+        }
+    }
+
+    /// The base plane.
+    fn plane(self) -> BasePlane {
+        match self {
+            PlaneFile::Top => BasePlane::Top,
+            PlaneFile::Front => BasePlane::Front,
+            PlaneFile::Right => BasePlane::Right,
+        }
+    }
 }
 
 /// How far an extrusion goes.
@@ -3818,11 +3858,7 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
 fn axis_file(choice: &AxisChoice, table: &mut NameWriter) -> AxisChoiceFile {
     match choice {
         AxisChoice::Base(axis) => AxisChoiceFile::Base {
-            axis: match axis {
-                BaseAxis::X => AxisFile::X,
-                BaseAxis::Y => AxisFile::Y,
-                BaseAxis::Z => AxisFile::Z,
-            },
+            axis: AxisFile::of(*axis),
         },
         AxisChoice::On(on) => AxisChoiceFile::On {
             reference: reference_file(on, table),
@@ -3992,11 +4028,7 @@ fn read_cage(feature: &Name, file: &CageFile) -> Result<Cage, Refusal> {
 fn choice_file(choice: &PlaneChoice, table: &mut NameWriter) -> PlaneChoiceFile {
     match choice {
         PlaneChoice::Base(plane) => PlaneChoiceFile::Base {
-            plane: match plane {
-                BasePlane::Top => PlaneFile::Top,
-                BasePlane::Front => PlaneFile::Front,
-                BasePlane::Right => PlaneFile::Right,
-            },
+            plane: PlaneFile::of(*plane),
         },
         PlaneChoice::On(on) => PlaneChoiceFile::On {
             reference: reference_file(on, table),
@@ -4859,11 +4891,7 @@ impl<'f> NameReader<'f> {
     /// The choice of a plane; the old form of a planar face as the reference to it.
     fn choice(&self, choice: &PlaneChoiceFile) -> Result<PlaneChoice, Refusal> {
         Ok(match choice {
-            PlaneChoiceFile::Base { plane } => PlaneChoice::Base(match plane {
-                PlaneFile::Top => BasePlane::Top,
-                PlaneFile::Front => BasePlane::Front,
-                PlaneFile::Right => BasePlane::Right,
-            }),
+            PlaneChoiceFile::Base { plane } => PlaneChoice::Base(plane.plane()),
             PlaneChoiceFile::On { reference } | PlaneChoiceFile::OnFace { face: reference } => {
                 PlaneChoice::On(self.reference(reference)?)
             }
@@ -4941,11 +4969,7 @@ impl<'f> NameReader<'f> {
     /// Those of the reference.
     fn axis(&self, choice: &AxisChoiceFile) -> Result<AxisChoice, Refusal> {
         Ok(match choice {
-            AxisChoiceFile::Base { axis } => AxisChoice::Base(match axis {
-                AxisFile::X => BaseAxis::X,
-                AxisFile::Y => BaseAxis::Y,
-                AxisFile::Z => BaseAxis::Z,
-            }),
+            AxisChoiceFile::Base { axis } => AxisChoice::Base(axis.axis()),
             AxisChoiceFile::On { reference } => AxisChoice::On(self.reference(reference)?),
             AxisChoiceFile::Dimension { dimension } => AxisChoice::Dimension(self.at(*dimension)?),
         })

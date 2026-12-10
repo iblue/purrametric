@@ -28,7 +28,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use pm_features::{FeaturesReference, Need};
+use pm_features::{FeaturesReference, Located, Need};
 use pm_geometric_algorithms::PreparedCurve;
 use pm_naming::Name;
 use pm_numerics::{
@@ -42,7 +42,7 @@ use crate::derive::{First, InstanceMotion, right_reflection};
 use crate::document::AssemblyDocument;
 use crate::element::{ElementForm, ElementKind, MateElement};
 use crate::error::{AssemblyError, MateError};
-use crate::mate::{Mate, MateKind, MateReference};
+use crate::mate::{Alignment, Mate, MateKind, MateParameterError, MateReference, Side};
 use crate::motion::{Covector, Derivation, Moved, RIGID, Unknown};
 use crate::occurrence::{Member, Origin};
 use crate::pose::Pose;
@@ -404,8 +404,8 @@ impl AssemblyDocument {
     /// occurrence.
     ///
     /// # Errors
-    /// [`MateError::Reference`] for a reference that does not resolve; [`MateError::SameOccurrence`];
-    /// [`MateError::Unsupported`], [`MateError::RadiiDiffer`], [`MateError::Parameter`] from the case tables.
+    /// Those of [`AssemblyDocument::sides`]; [`MateError::Unsupported`], [`MateError::RadiiDiffer`],
+    /// [`MateError::Parameter`] from the case tables.
     fn prepare(
         &self,
         id: DefinitionId,
@@ -414,80 +414,11 @@ impl AssemblyDocument {
         k: usize,
         mate: &Mate,
     ) -> Result<Option<Prepared>, MateError> {
-        let name = &mate.name;
-        let [ra, rb] = mate.kind.references();
-        let lock = matches!(mate.kind, MateKind::Lock { .. });
-        let mut sides = Vec::new();
-        let mut levers = Vec::new();
-        for reference in [ra, rb] {
-            match self.side(id, members, reference, lock) {
-                Ok(side) => {
-                    levers.extend(side.2);
-                    sides.push((side.0, side.1, side.3));
-                }
-                Err(AssemblyError::Suppressed { .. }) => return Ok(None),
-                Err(error) => {
-                    return Err(MateError::Reference {
-                        mate: name.clone(),
-                        error: Box::new(error),
-                    });
-                }
-            }
-        }
-        let (b_member, b_element, b_pose) = sides.pop().expect("two sides");
-        let (a_member, a_element, a_pose) = sides.pop().expect("two sides");
-        if a_member == b_member {
-            return Err(MateError::SameOccurrence { mate: name.clone() });
-        }
-        let kind_of = |e: &Option<MateElement>| e.as_ref().map_or(ElementKind::Other, MateElement::kind);
-        let (Some(mut a_element), Some(mut b_element)) = (a_element.clone(), b_element.clone()) else {
-            return Err(MateError::Unsupported {
-                mate: name.clone(),
-                kind: mate.kind.code(),
-                a: kind_of(&a_element),
-                b: kind_of(&b_element),
-            });
+        let Some(sides) = self.sides(id, members, mate)? else {
+            return Ok(None);
         };
-        if let MateKind::Lock { relative, .. } = &mate.kind {
-            // The frame of B where the lock holds it, in the coordinates of A's occurrence: L⁻¹ of B's frame.
-            let (to_a, _) = a_pose.expect("a side of a lock lies in an occurrence");
-            a_element = MateElement::whole()
-                .transformed(relative.inverse().motion())
-                .transformed(&to_a);
-            let (to_b, _) = b_pose.expect("a side of a lock lies in an occurrence");
-            b_element = MateElement::whole().transformed(&to_b);
-        }
-        let lever = largest_exact(
-            levers,
-            0.0,
-            "the levers of two occurrences, half the diagonals of their boxes",
-        );
-        let compiled = compile(
-            &mate.kind,
-            mate.alignment,
-            mate.side,
-            mate.limits,
-            &a_element,
-            &b_element,
-            lever,
-        )
-        .map_err(|error| match error {
-            CompileError::Unsupported(a, b) => MateError::Unsupported {
-                mate: name.clone(),
-                kind: mate.kind.code(),
-                a,
-                b,
-            },
-            CompileError::RadiiDiffer(ra, rb) => MateError::RadiiDiffer {
-                mate: name.clone(),
-                ra,
-                rb,
-            },
-            CompileError::AngleOutOfRange(value) => MateError::Parameter {
-                mate: name.clone(),
-                error: crate::mate::MateParameterError::AngleOutOfRange { value },
-            },
-        })?;
+        let [(a_member, a), (b_member, b)] = sides.sides;
+        let compiled = compiled(mate, mate.alignment, mate.side, &a, &b, sides.lever)?;
         let mut unknowns: Vec<usize> = [a_member, b_member]
             .into_iter()
             .flatten()
@@ -503,11 +434,11 @@ impl AssemblyDocument {
             sides: [
                 PreparedSide {
                     member: a_member,
-                    element: a_element,
+                    element: a,
                 },
                 PreparedSide {
                     member: b_member,
-                    element: b_element,
+                    element: b,
                 },
             ],
             compiled,
@@ -515,27 +446,147 @@ impl AssemblyDocument {
         }))
     }
 
-    /// A side of a mate: the member it lies in (none for the assembly), its element in the member's coordinates,
-    /// the lever of its occurrence (none for the assembly), and the motion from the coordinates of its occurrence's
-    /// definition into the member's with the pose of the occurrence in the assembly.
-    #[allow(clippy::type_complexity)]
+    /// The two sides of `mate` of the assembly `id`: per reference the member it lies in and its element in the
+    /// member's coordinates, and the lever of the mate; none if a reference lies in a suppressed occurrence.
+    ///
+    /// # Errors
+    /// [`MateError::Reference`] for a reference that does not resolve; [`MateError::SameOccurrence`];
+    /// [`MateError::Unsupported`] for an object that gives no element.
+    fn sides(&self, id: DefinitionId, members: &[Member], mate: &Mate) -> Result<Option<Sides>, MateError> {
+        let name = &mate.name;
+        let lock = matches!(mate.kind, MateKind::Lock { .. });
+        let mut found = Vec::new();
+        for reference in mate.kind.references() {
+            match self.side(id, members, reference, lock) {
+                Ok(side) => found.push(side),
+                Err(AssemblyError::Suppressed { .. }) => return Ok(None),
+                Err(error) => {
+                    return Err(MateError::Reference {
+                        mate: name.clone(),
+                        error: Box::new(error),
+                    });
+                }
+            }
+        }
+        let b = found.pop().expect("two sides");
+        let a = found.pop().expect("two sides");
+        if a.member == b.member {
+            return Err(MateError::SameOccurrence { mate: name.clone() });
+        }
+        let kind_of = |e: &Option<MateElement>| e.as_ref().map_or(ElementKind::Other, MateElement::kind);
+        let (Some(mut a_element), Some(mut b_element)) = (a.element.clone(), b.element.clone()) else {
+            return Err(MateError::Unsupported {
+                mate: name.clone(),
+                kind: mate.kind.code(),
+                a: kind_of(&a.element),
+                b: kind_of(&b.element),
+            });
+        };
+        if let MateKind::Lock { relative, .. } = &mate.kind {
+            // The frame of B where the lock holds it, in the coordinates of A's occurrence: L⁻¹ of B's frame.
+            a_element = MateElement::whole()
+                .transformed(relative.inverse().motion())
+                .transformed(&a.inner);
+            b_element = MateElement::whole().transformed(&b.inner);
+        }
+        Ok(Some(Sides {
+            sides: [(a.member, a_element), (b.member, b_element)],
+            lever: largest_exact(
+                [a.lever, b.lever].into_iter().flatten(),
+                0.0,
+                "the levers of two occurrences, half the diagonals of their boxes",
+            ),
+            poses: [a.pose, b.pose],
+            faces: [a.face, b.face],
+        }))
+    }
+
+    /// Completes `mate` of the assembly `id` for its pair of elements at the stored poses. A lock takes the relative
+    /// pose of its occurrences. The alignment and the side, where they are not set and change the mate's equations,
+    /// each become the one under which the mate is nearer to holding (the norm of its residuals, a limit's by how far
+    /// its measure lies outside its range): the sign of the cosine of two directions, the side of the plane a signed
+    /// distance lies on, outside or inside by the distance of two cores. Where both are equally near within the
+    /// constraint resolution, the alignment is the kind's default ([`MateKind::default_alignment`]) and the side
+    /// positive. A mate with a reference in a suppressed occurrence is left as it is.
+    ///
+    /// # Errors
+    /// Those of [`AssemblyDocument::sides`] and of the case tables, as the solve reports them.
+    ///
+    /// # Preconditions
+    /// `id` is an assembly of the document; the document is regenerated.
+    ///
+    /// # Cost
+    /// The resolution of both references; four compilations and evaluations of the mate.
+    pub(crate) fn complete_mate(&self, id: DefinitionId, mate: &mut Mate) -> Result<(), MateError> {
+        let (members, _) = self.members(id);
+        let Some(sides) = self.sides(id, &members, mate)? else {
+            return Ok(());
+        };
+        if let MateKind::Lock { relative, .. } = &mut mate.kind {
+            *relative = sides.poses[0].then(&sides.poses[1].inverse());
+            return Ok(());
+        }
+        let placed = |(member, element): &(Option<usize>, MateElement)| match member {
+            Some(m) => element.transformed(members[*m].pose.motion()),
+            None => element.clone(),
+        };
+        let (a, b) = (placed(&sides.sides[0]), placed(&sides.sides[1]));
+        // How the first choice compares with the second: nearer (`Less`), as near (`Within`) or farther.
+        let compare = |first: &Compiled, second: &Compiled| {
+            compare_with_tolerance(
+                residual_norm(first, &a, &b),
+                residual_norm(second, &a, &b),
+                CONSTRAINT_RESOLUTION,
+            )
+        };
+        if mate.alignment.is_none() {
+            let aligned = compiled(mate, Some(Alignment::Aligned), mate.side, &a, &b, sides.lever)?;
+            let anti = compiled(mate, Some(Alignment::AntiAligned), mate.side, &a, &b, sides.lever)?;
+            if aligned != anti {
+                let planes = [&a, &b].iter().all(|e| matches!(e.form, ElementForm::Plane));
+                mate.alignment = Some(match compare(&aligned, &anti) {
+                    Comparison::Less => Alignment::Aligned,
+                    Comparison::Greater => Alignment::AntiAligned,
+                    Comparison::Within => mate.kind.default_alignment(planes && sides.faces == [true, true]),
+                });
+            }
+        }
+        if mate.side.is_none() {
+            let positive = compiled(mate, mate.alignment, Some(Side::Positive), &a, &b, sides.lever)?;
+            let negative = compiled(mate, mate.alignment, Some(Side::Negative), &a, &b, sides.lever)?;
+            if positive != negative {
+                mate.side = Some(match compare(&positive, &negative) {
+                    Comparison::Less | Comparison::Within => Side::Positive,
+                    Comparison::Greater => Side::Negative,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// A side of a mate as its reference resolves in the assembly `id`.
+    ///
+    /// # Errors
+    /// [`AssemblyError::Suppressed`] for a reference in a suppressed occurrence; the errors of walking its path and
+    /// of resolving its object.
     fn side(
         &self,
         id: DefinitionId,
         members: &[Member],
         reference: &MateReference,
         lock: bool,
-    ) -> Result<
-        (
-            Option<usize>,
-            Option<MateElement>,
-            Option<f64>,
-            Option<(Transform, Pose)>,
-        ),
-        AssemblyError,
-    > {
+    ) -> Result<FoundSide, AssemblyError> {
         let path = match reference {
-            MateReference::Assembly(base) => return Ok((None, Some(MateElement::of_base(*base)), None, None)),
+            MateReference::Assembly(base) => {
+                return Ok(FoundSide {
+                    member: None,
+                    element: Some(MateElement::of_base(*base)),
+                    lever: None,
+                    inner: Transform::IDENTITY,
+                    pose: Pose::IDENTITY,
+                    face: false,
+                });
+            }
             MateReference::Base { path, .. } => path,
             MateReference::On(on) => &on.path,
         };
@@ -547,11 +598,11 @@ impl AssemblyDocument {
         // From the occurrence's definition into the member's coordinates: the pose less the member's own.
         let inner = pose.motion().then(members[member].pose.inverse().motion());
         let (_, lever) = lever_of(&self.occurrence_box(definition, &Transform::IDENTITY));
-        let element = match reference {
+        let (element, face) = match reference {
             MateReference::Assembly(_) => unreachable!("handled above"),
-            MateReference::Base { base, .. } => Some(MateElement::of_base(*base)),
+            MateReference::Base { base, .. } => (Some(MateElement::of_base(*base)), false),
             MateReference::On(on) => match (&on.reference, lock) {
-                (_, true) | (None, false) => Some(MateElement::whole()),
+                (_, true) | (None, false) => (Some(MateElement::whole()), false),
                 (Some(r), false) => {
                     let state = self
                         .state(definition)
@@ -562,15 +613,22 @@ impl AssemblyDocument {
                     };
                     let resolution = r.resolve(state, Need::One).map_err(error)?;
                     let located = *resolution.hits.first().expect("a resolution of one object has a hit");
-                    MateElement::of_located(state, located).map_err(|_| AssemblyError::Reference {
+                    let element = MateElement::of_located(state, located).map_err(|_| AssemblyError::Reference {
                         path: path.clone(),
                         error: pm_features::ReferenceError::Lost,
-                    })?
+                    })?;
+                    (element, matches!(located, Located::Face(_)))
                 }
             },
         };
-        let element = element.map(|e| e.transformed(&inner));
-        Ok((Some(member), element, Some(lever), Some((inner, pose))))
+        Ok(FoundSide {
+            member: Some(member),
+            element: element.map(|e| e.transformed(&inner)),
+            lever: Some(lever),
+            inner,
+            pose,
+            face,
+        })
     }
 
     /// The anchor of the request in the unknowns.
@@ -604,6 +662,148 @@ fn lever_of(bounds: &pm_numerics::Box3) -> (Vec3, f64) {
     match classify(half, pm_numerics::LINEAR_RESOLUTION) {
         Comparison::Greater => (bounds.center(), half),
         Comparison::Within | Comparison::Less => (bounds.center(), EMPTY_LEVER),
+    }
+}
+
+/// The two sides of a mate: per reference the member it lies in (none for the assembly) and its element in the
+/// member's coordinates, and the lever of the mate.
+struct Sides {
+    sides: [(Option<usize>, MateElement); 2],
+    lever: f64,
+    /// The poses of the two occurrences in the assembly; the identity for the assembly.
+    poses: [Pose; 2],
+    /// Per side whether its object is a face.
+    faces: [bool; 2],
+}
+
+/// A side of a mate as its reference resolves.
+struct FoundSide {
+    /// The member it lies in; none for the assembly.
+    member: Option<usize>,
+    /// Its element in the member's coordinates; none for an object that gives no element.
+    element: Option<MateElement>,
+    /// The lever of its occurrence; none for the assembly.
+    lever: Option<f64>,
+    /// The motion from the coordinates of its occurrence's definition into the member's.
+    inner: Transform,
+    /// The pose of its occurrence in the assembly; the identity for the assembly.
+    pose: Pose,
+    /// Whether its object is a face.
+    face: bool,
+}
+
+/// The terms of `mate` between `a` and `b` with `alignment` and `side`.
+///
+/// # Errors
+/// The errors of the case tables as the solve reports them.
+fn compiled(
+    mate: &Mate,
+    alignment: Option<Alignment>,
+    side: Option<Side>,
+    a: &MateElement,
+    b: &MateElement,
+    lever: f64,
+) -> Result<Compiled, MateError> {
+    compile(&mate.kind, alignment, side, mate.limits, a, b, lever).map_err(|error| match error {
+        CompileError::Unsupported(ka, kb) => MateError::Unsupported {
+            mate: mate.name.clone(),
+            kind: mate.kind.code(),
+            a: ka,
+            b: kb,
+        },
+        CompileError::RadiiDiffer(ra, rb) => MateError::RadiiDiffer {
+            mate: mate.name.clone(),
+            ra,
+            rb,
+        },
+        CompileError::AngleOutOfRange(value) => MateError::Parameter {
+            mate: mate.name.clone(),
+            error: MateParameterError::AngleOutOfRange { value },
+        },
+    })
+}
+
+/// The norm of the residuals of `compiled` between the placed elements `a` and `b`: of its equations, and of its
+/// limits by how far their measures lie outside their ranges.
+///
+/// # Cost
+/// O(terms); a foot on a free surface or curve its search from the middle of its range.
+fn residual_norm(compiled: &Compiled, a: &MateElement, b: &MateElement) -> f64 {
+    let mut prepared = Prepared {
+        mate: 0,
+        sides: [
+            PreparedSide {
+                member: None,
+                element: a.clone(),
+            },
+            PreparedSide {
+                member: None,
+                element: b.clone(),
+            },
+        ],
+        compiled: compiled.clone(),
+        unknowns: Vec::new(),
+    };
+    let mut feet = Feet {
+        surface: Vec::new(),
+        curves: Vec::new(),
+    };
+    assign_feet(&mut feet, &mut prepared);
+    let mut squares = 0.0;
+    for term in &prepared.compiled.terms {
+        let (first, second) = if term.a_first { (a, b) } else { (b, a) };
+        let scale = if term.measure.is_angular() { compiled.lever } else { 1.0 };
+        let (value, range) = match term.hold {
+            Hold::At(value) => (value, None),
+            Hold::Within(min, max) => (0.0, Some((min * scale, max * scale))),
+        };
+        evaluate(
+            term.measure,
+            first,
+            second,
+            compiled.lever,
+            value,
+            &mut feet,
+            &mut |r, _, _| {
+                // A limit's measure counts by how far it lies outside its range.
+                let r = match range {
+                    None => r,
+                    Some((min, max)) => match (
+                        compare_with_tolerance(r, min, CONSTRAINT_RESOLUTION),
+                        compare_with_tolerance(r, max, CONSTRAINT_RESOLUTION),
+                    ) {
+                        (Comparison::Less, _) => min - r,
+                        (_, Comparison::Greater) => r - max,
+                        (Comparison::Within | Comparison::Greater, Comparison::Within | Comparison::Less) => 0.0,
+                    },
+                };
+                squares += r * r;
+            },
+        );
+    }
+    pm_numerics::sqrt(squares)
+}
+
+/// Gives every term of `prepared` on a free surface its foot and every term on a free curve its prepared curve, as
+/// new slots of `feet`.
+fn assign_feet(feet: &mut Feet, prepared: &mut Prepared) {
+    for term in &mut prepared.compiled.terms {
+        let second = if term.a_first {
+            &prepared.sides[1]
+        } else {
+            &prepared.sides[0]
+        };
+        match (&mut term.measure, &second.element.form) {
+            (Measure::Surface { foot }, ElementForm::Surface { region, .. }) => {
+                *foot = feet.surface.len();
+                feet.surface.push(region.center());
+            }
+            (Measure::Curve { curve }, ElementForm::Curve { curve: c, range }) => {
+                *curve = feet.curves.len();
+                feet.curves.push(PreparedCurve::new(c, range.0, range.1));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -653,24 +853,7 @@ impl System {
     /// Gives every term on a free surface its foot and every term on a free curve its prepared curve.
     fn assign_feet(&mut self) {
         for prepared in &mut self.prepared {
-            for term in &mut prepared.compiled.terms {
-                let second = if term.a_first {
-                    &prepared.sides[1]
-                } else {
-                    &prepared.sides[0]
-                };
-                match (&mut term.measure, &second.element.form) {
-                    (Measure::Surface { foot }, ElementForm::Surface { region, .. }) => {
-                        *foot = self.feet.surface.len();
-                        self.feet.surface.push(region.center());
-                    }
-                    (Measure::Curve { curve }, ElementForm::Curve { curve: c, range }) => {
-                        *curve = self.feet.curves.len();
-                        self.feet.curves.push(PreparedCurve::new(c, range.0, range.1));
-                    }
-                    _ => {}
-                }
-            }
+            assign_feet(&mut self.feet, prepared);
         }
     }
 

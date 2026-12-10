@@ -44,13 +44,14 @@ pub fn mirrored_copy() -> CopyOf {
 
 impl AssemblyDocument {
     /// Builds what the last edits left unbuilt: every part definition whose content changed, all of them in parallel
-    /// on the kernel's pool, then the mirror images of those parts. A part whose rollback marker stands at its end is
-    /// regenerated in place, so that editing it goes on from its computed states; one with an earlier marker is
-    /// regenerated to its end on a copy, the editing state staying as it is.
+    /// on the kernel's pool, then the mirror images of those parts; then places the components of every assembly
+    /// whose definitions changed by its mates, an assembly after the assemblies it places. A part whose rollback marker
+    /// stands at its end is regenerated in place, so that editing it goes on from its computed states; one with an
+    /// earlier marker is regenerated to its end on a copy, the editing state staying as it is.
     ///
     /// # Cost
     /// The regeneration of each changed part from its first uncomputed feature, in parallel; a mirror image the
-    /// copy and reflection of every body of its original.
+    /// copy and reflection of every body of its original; the solve of the mates of each changed assembly.
     pub fn regenerate(&mut self) {
         let stale: Vec<(DefinitionId, u64, Part)> = self
             .table
@@ -107,6 +108,7 @@ impl AssemblyDocument {
             };
             Arc::make_mut(&mut self.table)[at].built = Some(Arc::new(built));
         }
+        self.place_by_mates();
     }
 
     /// What the definition `id` built: for a part or the mirror image of a part, after a regeneration; none for an

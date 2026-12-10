@@ -11,7 +11,7 @@ use crate::tests::{along_x, block, face_reference, insert, round, turned};
 use crate::*;
 
 /// Mate `n` of `kind`, aligned as `alignment`.
-fn mate(n: u32, kind: MateKind, alignment: Option<Alignment>) -> Mate {
+pub(crate) fn mate(n: u32, kind: MateKind, alignment: Option<Alignment>) -> Mate {
     Mate {
         name: Name::numbered(None, Token::Mate, n),
         kind,
@@ -24,7 +24,7 @@ fn mate(n: u32, kind: MateKind, alignment: Option<Alignment>) -> Mate {
 
 /// Two poses within the constraint resolution of each other, compared by their images of the corners of a block of
 /// 20 mm: where a solve puts a component and where it belongs.
-fn assert_same_pose(a: &Pose, b: &Pose) {
+pub(crate) fn assert_same_pose(a: &Pose, b: &Pose) {
     for p in [
         Vec3::ZERO,
         Vec3::new(20.0, 0.0, 0.0),
@@ -39,13 +39,13 @@ fn assert_same_pose(a: &Pose, b: &Pose) {
 }
 
 /// The final state of the definition of `component`.
-fn state_of<'d>(document: &'d AssemblyDocument, component: &Name) -> &'d State {
+pub(crate) fn state_of<'d>(document: &'d AssemblyDocument, component: &Name) -> &'d State {
     let definition = document.component(component).expect("a component").definition;
     document.state(definition).expect("a part")
 }
 
 /// A reference to an object of `state` in the occurrence `occurrence`.
-fn on(occurrence: &Name, reference: Reference) -> MateReference {
+pub(crate) fn on(occurrence: &Name, reference: Reference) -> MateReference {
     MateReference::On(OccurrenceReference {
         path: OccurrencePath::top(occurrence.clone()),
         reference: Some(reference),
@@ -54,17 +54,17 @@ fn on(occurrence: &Name, reference: Reference) -> MateReference {
 
 /// The planar face of `component` whose normal is `normal`, in the occurrence `occurrence` (the component itself or
 /// a member derived from it).
-fn face_on(document: &AssemblyDocument, component: &Name, occurrence: &Name, normal: Vec3) -> MateReference {
+pub(crate) fn face_on(document: &AssemblyDocument, component: &Name, occurrence: &Name, normal: Vec3) -> MateReference {
     on(occurrence, face_reference(state_of(document, component), normal))
 }
 
 /// The planar face of the component `component` whose normal is `normal`.
-fn face(document: &AssemblyDocument, component: &Name, normal: Vec3) -> MateReference {
+pub(crate) fn face(document: &AssemblyDocument, component: &Name, normal: Vec3) -> MateReference {
     face_on(document, component, component, normal)
 }
 
 /// The cylindrical face of the component `component`.
-fn round_face(document: &AssemblyDocument, component: &Name) -> MateReference {
+pub(crate) fn round_face(document: &AssemblyDocument, component: &Name) -> MateReference {
     let state = state_of(document, component);
     let world = state.world();
     let name = world
@@ -77,7 +77,7 @@ fn round_face(document: &AssemblyDocument, component: &Name) -> MateReference {
 }
 
 /// The vertex of the component `component` at `point` of its definition.
-fn vertex(document: &AssemblyDocument, component: &Name, point: Vec3) -> MateReference {
+pub(crate) fn vertex(document: &AssemblyDocument, component: &Name, point: Vec3) -> MateReference {
     let state = state_of(document, component);
     let name = state
         .world()
@@ -90,12 +90,12 @@ fn vertex(document: &AssemblyDocument, component: &Name, point: Vec3) -> MateRef
 }
 
 /// Solves `mates` in the root of `document` from the stored poses.
-fn solve(document: &AssemblyDocument, mates: &[Mate]) -> MateSolution {
+pub(crate) fn solve(document: &AssemblyDocument, mates: &[Mate]) -> MateSolution {
     solve_from(document, mates, Anchor::Stored)
 }
 
 /// Solves `mates` in the root of `document` with `anchor`.
-fn solve_from(document: &AssemblyDocument, mates: &[Mate], anchor: Anchor<'_>) -> MateSolution {
+pub(crate) fn solve_from(document: &AssemblyDocument, mates: &[Mate], anchor: Anchor<'_>) -> MateSolution {
     document.solve_mates(
         document.root(),
         &SolveRequest {
@@ -107,12 +107,12 @@ fn solve_from(document: &AssemblyDocument, mates: &[Mate], anchor: Anchor<'_>) -
 }
 
 /// The new pose of `component`, none if it keeps its stored pose.
-fn pose(solution: &MateSolution, component: &Name) -> Option<Pose> {
+pub(crate) fn pose(solution: &MateSolution, component: &Name) -> Option<Pose> {
     solution.poses.iter().find(|(n, _)| n == component).map(|(_, p)| *p)
 }
 
 /// The state of `component`.
-fn component_state(solution: &MateSolution, component: &Name) -> ComponentState {
+pub(crate) fn component_state(solution: &MateSolution, component: &Name) -> ComponentState {
     solution
         .components
         .iter()
@@ -122,12 +122,12 @@ fn component_state(solution: &MateSolution, component: &Name) -> ComponentState 
 }
 
 /// The states of the mates, in their order.
-fn statuses(solution: &MateSolution) -> Vec<MateStatus> {
+pub(crate) fn statuses(solution: &MateSolution) -> Vec<MateStatus> {
     solution.mates.iter().map(|(_, s)| *s).collect()
 }
 
 /// A fixed block A of 20 × 10 × 5 at the origin and a free block B of 10 × 10 × 10 at `pose`.
-fn two_blocks(pose: Pose) -> (AssemblyDocument, Name, Name) {
+pub(crate) fn two_blocks(pose: Pose) -> (AssemblyDocument, Name, Name) {
     let mut document = AssemblyDocument::new("Top".into());
     let a = insert(&mut document, block(20.0, 10.0, 5.0), "A", Pose::IDENTITY);
     let b = insert(&mut document, block(10.0, 10.0, 10.0), "B", pose);
@@ -145,7 +145,7 @@ fn two_blocks(pose: Pose) -> (AssemblyDocument, Name, Name) {
 }
 
 /// B's bottom on A's top.
-fn on_top(document: &AssemblyDocument, a: &Name, b: &Name, n: u32) -> Mate {
+pub(crate) fn on_top(document: &AssemblyDocument, a: &Name, b: &Name, n: u32) -> Mate {
     let kind = MateKind::Coincident {
         a: face(document, b, -Vec3::Z),
         b: face(document, a, Vec3::Z),
@@ -154,7 +154,7 @@ fn on_top(document: &AssemblyDocument, a: &Name, b: &Name, n: u32) -> Mate {
 }
 
 /// B's face of the normal −X on A's face of the normal +X, and B's face −Y on A's face +Y.
-fn against_sides(document: &AssemblyDocument, a: &Name, b: &Name) -> [Mate; 2] {
+pub(crate) fn against_sides(document: &AssemblyDocument, a: &Name, b: &Name) -> [Mate; 2] {
     let side = |n: u32, normal: Vec3| {
         let kind = MateKind::Coincident {
             a: face(document, b, -normal),

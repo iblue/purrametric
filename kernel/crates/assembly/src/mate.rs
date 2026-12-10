@@ -204,6 +204,17 @@ impl MateKind {
         }
     }
 
+    /// The alignment of the kind where the directions at creation favour neither: anti-aligned for two planar faces
+    /// (`faces`) of a coincident, distance or tangent mate, which then touch face to face; aligned otherwise.
+    pub fn default_alignment(&self, faces: bool) -> Alignment {
+        match self {
+            MateKind::Coincident { .. } | MateKind::Distance { .. } | MateKind::Tangent { .. } if faces => {
+                Alignment::AntiAligned
+            }
+            _ => Alignment::Aligned,
+        }
+    }
+
     /// The name of the kind, without its data: what an error names.
     pub fn code(&self) -> MateCode {
         match self {

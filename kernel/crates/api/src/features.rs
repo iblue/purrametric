@@ -905,11 +905,7 @@ pub(crate) fn circular_view(direction: &KernelCircular) -> CircularDirection {
 pub(crate) fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
     match choice {
         KernelAxisChoice::Base(axis) => AxisChoice::Base {
-            axis: match axis {
-                KernelBaseAxis::X => BaseAxis::X,
-                KernelBaseAxis::Y => BaseAxis::Y,
-                KernelBaseAxis::Z => BaseAxis::Z,
-            },
+            axis: wire_base_axis(*axis),
         },
         KernelAxisChoice::On(reference) => AxisChoice::On {
             reference: names.id(reference.name()),
@@ -1851,6 +1847,15 @@ pub(crate) fn kernel_base_axis(axis: BaseAxis) -> KernelBaseAxis {
         BaseAxis::X => KernelBaseAxis::X,
         BaseAxis::Y => KernelBaseAxis::Y,
         BaseAxis::Z => KernelBaseAxis::Z,
+    }
+}
+
+/// The wire form of a base axis.
+pub(crate) fn wire_base_axis(axis: KernelBaseAxis) -> BaseAxis {
+    match axis {
+        KernelBaseAxis::X => BaseAxis::X,
+        KernelBaseAxis::Y => BaseAxis::Y,
+        KernelBaseAxis::Z => BaseAxis::Z,
     }
 }
 

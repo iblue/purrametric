@@ -39,6 +39,7 @@ const ASSEMBLY: AssemblyView = {
   occurrences: [],
   patterns: [],
   mirrors: [],
+  mates: [],
   explodes: [],
   exploded: null,
   problems: [],
@@ -765,6 +766,10 @@ describe('KernelClient', () => {
     expect(
       changesDocument({ type: 'assembly', request: { type: 'showExploded', view: null, quality: null } }, assembly),
     ).toBe(false);
+    const placed: ReplyBody = { type: 'placed', occurrences: [], mates: [] };
+    const ray = { path: [1], grab: [0, 0, 0], origin: [0, 0, 9], direction: [0, 0, -1] } as const;
+    expect(changesDocument({ type: 'assembly', request: { type: 'drag', ...ray } }, placed)).toBe(false);
+    expect(changesDocument({ type: 'assembly', request: { type: 'endDrag', quality: null } }, assembly)).toBe(true);
     expect(changesDocument({ type: 'undo', quality: null }, assembly)).toBe(true);
     expect(changesDocument({ type: 'refresh', quality: { chord: 1, angle: 1 } }, assembly)).toBe(false);
   });

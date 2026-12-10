@@ -240,7 +240,7 @@ fn instance_numbers_are_not_given_again_and_the_last_use_of_a_definition_takes_i
     let second = insert(&mut document, block(20.0, 10.0, 5.0), "Block", Pose::IDENTITY);
     let definition = document.component(&first).expect("there").definition;
     document
-        .delete_components(std::slice::from_ref(&first))
+        .delete_components(std::slice::from_ref(&first), false)
         .expect("deleted");
     let third = insert(&mut document, block(20.0, 10.0, 5.0), "Block", Pose::IDENTITY);
     assert_eq!(
@@ -250,7 +250,7 @@ fn instance_numbers_are_not_given_again_and_the_last_use_of_a_definition_takes_i
     );
     assert_eq!(document.component(&second).expect("there").instance, 2, "no rename");
     let before = document.clone();
-    document.delete_components(&[second, third]).expect("deleted");
+    document.delete_components(&[second, third], false).expect("deleted");
     assert!(
         document.find(definition).is_none(),
         "the last use took the definition with it"
@@ -260,7 +260,7 @@ fn instance_numbers_are_not_given_again_and_the_last_use_of_a_definition_takes_i
         "the step before, which undo returns to, still has it"
     );
     assert!(matches!(
-        document.delete_components(&[first]),
+        document.delete_components(&[first], false),
         Err(AssemblyError::UnknownName { .. })
     ));
 }
@@ -880,15 +880,12 @@ fn a_document_is_restored_only_when_its_definitions_meet_the_invariant() {
     let assembly = |definition: u32| {
         let mut counters = pm_naming::NameCounters::new();
         counters.raise(Token::Component, 2);
-        let assembly = Assembly::restore(
-            vec![component(definition)],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
+        let assembly = Assembly::restore(AssemblyObjects {
+            components: vec![component(definition)],
             counters,
-            vec![(DefinitionId(definition), 2)],
-        )
+            instances: vec![(DefinitionId(definition), 2)],
+            ..AssemblyObjects::default()
+        })
         .expect("valid");
         Definition::new(Content::Assembly(Box::new(assembly)), "A".into())
     };

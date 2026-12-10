@@ -410,7 +410,14 @@ describe('the codes of an assembly', () => {
       'Seeds',
       'Carriers',
       'MirrorPlaced',
+      'Mates',
     ].map((variant) => `Assembly.Malformed.${variant}`),
+    ...['Unsupported', 'SameOccurrence', 'RadiiDiffer', 'Conflict', 'Unsolved', 'LimitsUnsettled', 'Reference'].map(
+      (variant) => `Mate.${variant}`,
+    ),
+    ...['DistanceNegative', 'AngleOutOfRange', 'LimitsReversed', 'MateMalformed'].map(
+      (variant) => `Parameter.${variant}`,
+    ),
     'Assembly.UnknownName',
     'Assembly.PatternUnsupported',
     'Assembly.NotASeed',
@@ -453,6 +460,10 @@ describe('the codes of an assembly', () => {
     const context = { code: 'InContext.Lost.Reference.Lost', objects: [5, 2], numbers: [], position: null };
     expect(messageText(errorMessage('en', context, nameOf))).toBe(
       DICTIONARIES.en['error.InContext.Lost'].replace('{o0}', '#5').replace('{error}', lost),
+    );
+    const mate = { code: 'Mate.Reference.Reference.Lost', objects: [9, 3], numbers: [], position: null };
+    expect(messageText(errorMessage('en', mate, nameOf))).toBe(
+      DICTIONARIES.en['error.Mate.Reference'].replace('{o0}', '#9').replace('{error}', lost),
     );
   });
 });

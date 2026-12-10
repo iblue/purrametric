@@ -746,6 +746,30 @@ impl Vec3 {
         ((b * e - c * d) / determinant, (a * e - b * d) / determinant)
     }
 
+    /// The point of the straight line through `origin` along `direction` that lies nearest to `self`: the foot of the
+    /// perpendicular from `self`, e.g. where a ray of the pointer passes a point.
+    ///
+    /// # Preconditions
+    /// `direction` has length 1 ([`Vec3::is_unit`]).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// let foot = Vec3::new(3.0, 4.0, 5.0).nearest_on_line(Vec3::new(0.0, 0.0, 1.0), Vec3::X);
+    /// assert_eq!(foot, Vec3::new(3.0, 0.0, 1.0));
+    /// ```
+    pub fn nearest_on_line(self, origin: Vec3, direction: Vec3) -> Vec3 {
+        assert!(
+            direction.is_unit(),
+            "the direction of a line is a unit vector, got {direction:?}"
+        );
+        origin + direction * (self - origin).dot(direction)
+    }
+
     /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
     /// `self`: `self` × the coordinate axis along which `self` is smallest (the first of equals), normalized. That axis
     /// makes an angle of at least about 55° with `self`, so the cross product never comes close to zero. Deterministic,
@@ -1071,6 +1095,26 @@ mod tests {
         // Lines in a plane meet: the nearest points are their crossing.
         let (s, t) = Vec3::nearest_on_lines(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 0.0, 0.0), -Vec3::X);
         assert_eq!((s, t), (0.0, 4.0));
+    }
+
+    #[test]
+    fn the_nearest_point_of_a_line_is_the_foot_of_the_perpendicular_and_a_point_on_it_its_own() {
+        let (origin, direction) = (Vec3::new(1.0, -2.0, 0.5), Vec3::new(2.0, 1.0, -2.0) * (1.0 / 3.0));
+        let p = Vec3::new(4.0, 0.0, 7.0);
+        let foot = p.nearest_on_line(origin, direction);
+        assert!((p - foot).dot(direction).abs() < 1e-12);
+        assert!(
+            (foot - origin).cross(direction).length() < 1e-12,
+            "the foot lies on the line"
+        );
+        let on = origin + direction * 2.5;
+        assert!(on.nearest_on_line(origin, direction).dist(on) < 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "unit vector")]
+    fn the_nearest_point_of_a_line_needs_a_unit_direction() {
+        Vec3::ZERO.nearest_on_line(Vec3::ZERO, Vec3::X * 2.0);
     }
 
     #[test]

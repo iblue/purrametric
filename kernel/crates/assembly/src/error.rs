@@ -32,6 +32,8 @@ pub enum AssemblyError {
     },
     /// The data of a document or an assembly do not meet its invariants (a reader's check).
     Malformed(Malformed),
+    /// A mate is refused on add or edit: its parameters, its references or its pair of elements.
+    Mate(Box<MateError>),
     /// A name of an occurrence path is no component of the assembly at its level.
     ComponentLost {
         /// The path up to and including the missing name.
@@ -189,6 +191,33 @@ pub enum MateError {
     },
 }
 
+impl MateError {
+    /// The mates the error is about: the mate of an error of one mate, the mates of a block that did not solve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_assembly::MateError;
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let (a, b) = (Name::numbered(None, Token::Mate, 1), Name::numbered(None, Token::Mate, 2));
+    /// let conflict = MateError::Conflict { mates: vec![a.clone(), b.clone()], residual: 1.0 };
+    /// assert_eq!(conflict.mates(), &[a.clone(), b]);
+    /// assert_eq!(MateError::SameOccurrence { mate: a.clone() }.mates(), &[a]);
+    /// ```
+    pub fn mates(&self) -> &[Name] {
+        match self {
+            MateError::Unsupported { mate, .. }
+            | MateError::SameOccurrence { mate }
+            | MateError::RadiiDiffer { mate, .. }
+            | MateError::Reference { mate, .. }
+            | MateError::Parameter { mate, .. } => std::slice::from_ref(mate),
+            MateError::Conflict { mates, .. }
+            | MateError::Unsolved { mates }
+            | MateError::LimitsUnsettled { mates } => mates,
+        }
+    }
+}
+
 /// Which invariant of a document or an assembly the data break.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Malformed {
@@ -210,4 +239,7 @@ pub enum Malformed {
     Carriers,
     /// A component places a mirror image.
     MirrorPlaced,
+    /// A mate breaks its own invariant: a parameter out of its range, limits where it has none, a reference to an
+    /// occurrence as a whole where it relates objects.
+    Mates,
 }

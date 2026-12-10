@@ -16,7 +16,7 @@
 //! convention is written once and every error follows it.
 
 use pm_analysis::MeasureError;
-use pm_assembly::{AssemblyError, BuildFailure, Malformed, Moved};
+use pm_assembly::{AssemblyError, BuildFailure, Malformed, MateError, MateParameterError, Moved};
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
@@ -1574,7 +1574,11 @@ impl Coded for AssemblyError {
                     Malformed::Seeds => "Seeds",
                     Malformed::Carriers => "Carriers",
                     Malformed::MirrorPlaced => "MirrorPlaced",
+                    Malformed::Mates => "Mates",
                 });
+            }
+            AssemblyError::Mate(error) => {
+                error.describe(data);
             }
             AssemblyError::ComponentLost { path } => {
                 data.segment("Reference").segment("Lost");
@@ -1633,6 +1637,59 @@ impl Coded for AssemblyError {
                         MeasureError::MassProperties => "MassProperties",
                     })
                     .number(f64::from(definition.0));
+            }
+        }
+    }
+}
+
+impl Coded for MateError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            MateError::Unsupported { mate, .. } => {
+                data.segment("Mate").segment("Unsupported").objects([mate]);
+            }
+            MateError::SameOccurrence { mate } => {
+                data.segment("Mate").segment("SameOccurrence").objects([mate]);
+            }
+            MateError::RadiiDiffer { mate, ra, rb } => {
+                data.segment("Mate")
+                    .segment("RadiiDiffer")
+                    .objects([mate])
+                    .number(*ra)
+                    .number(*rb);
+            }
+            MateError::Conflict { mates, residual } => {
+                data.segment("Mate")
+                    .segment("Conflict")
+                    .objects(mates)
+                    .number(*residual);
+            }
+            MateError::Unsolved { mates } => {
+                data.segment("Mate").segment("Unsolved").objects(mates);
+            }
+            MateError::LimitsUnsettled { mates } => {
+                data.segment("Mate").segment("LimitsUnsettled").objects(mates);
+            }
+            MateError::Reference { mate, error } => {
+                data.segment("Mate").segment("Reference").objects([mate]);
+                error.describe(data);
+            }
+            MateError::Parameter { mate, error } => {
+                data.segment("Parameter");
+                match *error {
+                    MateParameterError::DistanceNegative { value } => {
+                        data.segment("DistanceNegative").objects([mate]).number(value);
+                    }
+                    MateParameterError::AngleOutOfRange { value } => {
+                        data.segment("AngleOutOfRange").objects([mate]).number(value);
+                    }
+                    MateParameterError::LimitsReversed { min, max } => {
+                        data.segment("LimitsReversed").objects([mate]).number(min).number(max);
+                    }
+                    MateParameterError::Malformed => {
+                        data.segment("MateMalformed").objects([mate]);
+                    }
+                }
             }
         }
     }
@@ -1981,6 +2038,60 @@ mod tests {
             (view.code.as_str(), view.numbers),
             ("Definition.Measure.Area", vec![2.0]),
             "a definition that cannot be measured is told apart from a body of the part"
+        );
+    }
+
+    #[test]
+    fn a_mate_error_names_its_mates_before_the_objects_and_numbers_of_its_cause() {
+        use pm_assembly::{ElementKind, MateCode, OccurrencePath};
+        let mut names = NameTable::new();
+        let (first, second) = (
+            Name::numbered(None, Token::Mate, 1),
+            Name::numbered(None, Token::Mate, 2),
+        );
+        let component = Name::numbered(None, Token::Component, 3);
+        let unsupported = MateError::Unsupported {
+            mate: first.clone(),
+            kind: MateCode::Coincident,
+            a: ElementKind::Point,
+            b: ElementKind::Plane,
+        };
+        let view = error_view(&AssemblyError::Mate(Box::new(unsupported)), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Mate.Unsupported", names.ids(std::slice::from_ref(&first)), vec![])
+        );
+        let conflict = MateError::Conflict {
+            mates: vec![first.clone(), second.clone()],
+            residual: 2.5,
+        };
+        let view = error_view(&conflict, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Mate.Conflict", names.ids(&[first.clone(), second]), vec![2.5]),
+            "every mate of a conflict is named"
+        );
+        let lost = MateError::Reference {
+            mate: first.clone(),
+            error: Box::new(AssemblyError::ComponentLost {
+                path: OccurrencePath::top(component.clone()),
+            }),
+        };
+        let view = error_view(&lost, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Mate.Reference.Reference.Lost", names.ids(&[first.clone(), component])),
+            "the mate, then the cause with its objects"
+        );
+        let reversed = MateError::Parameter {
+            mate: first.clone(),
+            error: MateParameterError::LimitsReversed { min: 3.0, max: 1.0 },
+        };
+        let view = error_view(&reversed, &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.objects, view.numbers),
+            ("Parameter.LimitsReversed", names.ids(&[first]), vec![3.0, 1.0]),
+            "a parameter of a mate is coded as a parameter of a feature"
         );
     }
 

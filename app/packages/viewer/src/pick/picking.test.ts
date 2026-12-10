@@ -476,11 +476,13 @@ describe('picking placements', () => {
   };
   const PLACEMENT: ReadonlySet<PickKind> = new Set(['face', 'placement']);
 
-  it('takes the face of the placement under the pointer, in the definition, with the point in the world', () => {
+  it('takes the face of the placement under the pointer, in the definition, with the point in both frames', () => {
     const units = placed([movedTo([0, 0, 0]), turnedAt([30, 0, 0])]);
     const hit = pick(null, [], null, PLACEMENT, camera(TOP), screen(TOP, [32, 3, 20]), true, null, units);
     expect(picked(hit)).toBe('placement 1 face 11');
     expect(hit?.point).toEqual(near([32, 3, 20]));
+    // The quarter turn takes the shift (2, 3) from the placement's origin to (3, -2) in its definition.
+    expect(hit?.kind === 'placement' ? hit.local : null).toEqual(near([3, -2, 20]));
     expect(picked(pick(null, [], null, PLACEMENT, camera(TOP), screen(TOP, [2, 3, 20]), true, null, units))).toBe(
       'placement 0 face 11',
     );

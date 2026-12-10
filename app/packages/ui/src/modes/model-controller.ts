@@ -1,12 +1,14 @@
 // The controllers of the model, of a feature's page and of a bug report: hovering emphasizes the object under the
 // pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
-// model), puts it into the page's active field, or marks it in the report. On a feature's page the marks of its lengths
+// model, where a press and a move on a component of an assembly drags it by its mates), puts it into the page's active
+// field, or marks it in the report. On a feature's page the marks of its lengths
 // and angles, the connectors of a loft and the markers of the page (e.g. of the instances of a pattern) come first:
 // their knobs are dragged, those of the marks stepped by the wheel, the markers clicked.
 import type { NameId } from '@purrametric/protocol';
 import type { App, BugReporter } from '@purrametric/store';
 import type { PickHit, PickKind } from '@purrametric/viewer/api';
 
+import { componentDrag } from '../assembly/drag';
 import { placedComponent } from '../assembly/shown';
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
 import { combinedHandles } from './handles';
@@ -73,22 +75,26 @@ function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: 
 
 /**
  * The model: a click selects the object under the pointer (a component of an assembly that is the model), with a
- * modifier it toggles it, on empty space it clears the selection.
+ * modifier it toggles it, on empty space it clears the selection. A press on a component of an assembly that is the
+ * model and a move drags it by its mates (see `componentDrag`).
  *
  * # Preconditions
  * None.
  */
 export function modelController(dependencies: ControllerDependencies): ModeController {
   const { app, viewer } = dependencies;
+  const hover = hoverController(dependencies, () =>
+    app.store.getState().assembly === null ? MODEL_PICKABLE : ASSEMBLY_PICKABLE,
+  );
+  const drag = componentDrag(app, viewer);
   return {
-    ...hoverController(dependencies, () =>
-      app.store.getState().assembly === null ? MODEL_PICKABLE : ASSEMBLY_PICKABLE,
-    ),
+    ...hover,
     pointerDown(input) {
       if (input.button !== PRIMARY_BUTTON) {
         return;
       }
-      const name = pickedName(app, viewer.pick(input.screen));
+      const hit = viewer.pick(input.screen);
+      const name = pickedName(app, hit);
       if (name === null) {
         if (!input.toggle) {
           app.actions.select([]);
@@ -98,6 +104,19 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
       } else {
         app.actions.select([name]);
       }
+      drag.press(input.toggle ? null : hit, input.screen);
+    },
+    pointerMove(input) {
+      if (!drag.move(input.screen)) {
+        hover.pointerMove(input);
+      }
+    },
+    pointerUp() {
+      drag.release();
+    },
+    pointerLeave() {
+      drag.release();
+      hover.pointerLeave();
     },
   };
 }

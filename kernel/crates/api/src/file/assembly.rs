@@ -12,9 +12,19 @@
 //! assembly:  { "names", "groups", "counters",           its own table of names, as a part file has one
 //!              "components": [{ "name", "definition", "instance", "pose": {"origin", "x", "y"},
 //!                               "fixed"?, "suppressed"?, "hidden"?, "appearance"? }],
-//!              "patterns"?, "mirrors"?, "explodes"?, "links"?,
+//!              "patterns"?, "mirrors"?, "mates"?, "explodes"?, "links"?,
 //!              "instances": [{definition, next}] }
+//!
+//! mate:      { "name", "kind", "a": side, "b": side, "distance"? | "angle"? | "relative"?: pose,
+//!              "alignment"?: "aligned" | "antiAligned", "side"?: "positive" | "negative",
+//!              "limits"?: [min, max], "suppressed"? }
+//! side:      { "path"?: [name, …], "reference"?, "base"?: {"type": "plane" | "axis" | "origin", …} }
 //! ```
+//!
+//! A side of a mate is an object of an occurrence (path and reference), an occurrence as a whole (path alone), a base
+//! object of an occurrence (path and base) or a base object of the assembly (base alone). A mate has the parameter
+//! of its kind and no other: a distance its distance in mm, an angle its angle in radians, a lock the relative pose
+//! of its occurrences.
 //!
 //! The definitions are one table for the whole document: a sub-assembly is an entry of it, not a file inside a file,
 //! and a part placed at several levels is stored once. A part definition's content is a complete part file, the same
@@ -25,18 +35,18 @@
 use std::sync::Arc;
 
 use pm_assembly::{
-    Assembly, AssemblyDocument, AssemblyError, Component, ComponentMirror, ComponentPattern, Content, Definition,
-    DefinitionId, ExplodeMotion, ExplodeStep, ExplodedView, InContextLink, MirrorPlane, Moved, OccurrencePath,
-    OccurrenceReference, Pose, Source,
+    Alignment, Assembly, AssemblyDocument, AssemblyError, AssemblyObjects, BaseGeometry, Component, ComponentMirror,
+    ComponentPattern, Content, Definition, DefinitionId, ExplodeMotion, ExplodeStep, ExplodedView, InContextLink, Mate,
+    MateKind, MateReference, MirrorPlane, Moved, OccurrencePath, OccurrenceReference, Pose, Side, Source,
 };
-use pm_features::{BasePlane, BugSink};
+use pm_features::BugSink;
 use pm_font::FontSource;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CounterFile, FILE_VERSION, GroupFile, LookFile, NameIndex, NameReader, NameWriter, NodeFile, PartFile,
+    AxisFile, CounterFile, FILE_VERSION, GroupFile, LookFile, NameIndex, NameReader, NameWriter, NodeFile, PartFile,
     PatternLayoutFile, PlaneFile, ReferenceFile, counter_files, counters, layout_file, open_part_file, part_file_of,
     reference_file,
 };
@@ -120,6 +130,8 @@ struct AssemblyFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mirrors: Vec<ComponentMirrorFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mates: Vec<MateFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     explodes: Vec<ExplodedViewFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     links: Vec<LinkFile>,
@@ -156,6 +168,127 @@ struct PoseFile {
     origin: [f64; 3],
     x: [f64; 3],
     y: [f64; 3],
+}
+
+impl PoseFile {
+    /// The file form of `pose`.
+    fn of(pose: &Pose) -> PoseFile {
+        PoseFile {
+            origin: pose.origin().into(),
+            x: pose.x_axis().into(),
+            y: pose.y_axis().into(),
+        }
+    }
+
+    /// The pose; none if it is not rigid and proper within the angular resolution ([`Pose::from_axes`]).
+    fn pose(&self) -> Option<Pose> {
+        Pose::from_axes(Vec3::from(self.origin), Vec3::from(self.x), Vec3::from(self.y))
+    }
+}
+
+/// A mate.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MateFile {
+    name: NameIndex,
+    kind: MateKindFile,
+    a: MateSideFile,
+    b: MateSideFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    distance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angle: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relative: Option<PoseFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alignment: Option<AlignmentFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side: Option<SideFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limits: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    suppressed: bool,
+}
+
+/// The kind of a mate.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum MateKindFile {
+    Coincident,
+    Concentric,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    Distance,
+    Angle,
+    Lock,
+}
+
+/// A side of a mate: an object of an occurrence (path and reference), an occurrence as a whole (path), a base object
+/// of an occurrence (path and base) or of the assembly (base).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MateSideFile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    path: Vec<NameIndex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<ReferenceFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<BaseFile>,
+}
+
+/// A base object: a base plane, a base axis or the origin.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum BaseFile {
+    Plane { plane: PlaneFile },
+    Axis { axis: AxisFile },
+    Origin,
+}
+
+impl BaseFile {
+    /// The file form of `base`.
+    fn of(base: BaseGeometry) -> BaseFile {
+        match base {
+            BaseGeometry::Plane(plane) => BaseFile::Plane {
+                plane: PlaneFile::of(plane),
+            },
+            BaseGeometry::Axis(axis) => BaseFile::Axis {
+                axis: AxisFile::of(axis),
+            },
+            BaseGeometry::Origin => BaseFile::Origin,
+        }
+    }
+
+    /// The base object.
+    fn base(self) -> BaseGeometry {
+        match self {
+            BaseFile::Plane { plane } => BaseGeometry::Plane(plane.plane()),
+            BaseFile::Axis { axis } => BaseGeometry::Axis(axis.axis()),
+            BaseFile::Origin => BaseGeometry::Origin,
+        }
+    }
+}
+
+/// The alignment of a mate.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum AlignmentFile {
+    Aligned,
+    AntiAligned,
+}
+
+/// The side of a mate.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SideFile {
+    Positive,
+    Negative,
 }
 
 /// A component pattern.
@@ -338,11 +471,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
             name: table.name(&c.name),
             definition: c.definition.0,
             instance: c.instance,
-            pose: PoseFile {
-                origin: c.pose.origin().into(),
-                x: c.pose.x_axis().into(),
-                y: c.pose.y_axis().into(),
-            },
+            pose: PoseFile::of(&c.pose),
             fixed: c.fixed,
             suppressed: c.suppressed,
             hidden: c.hidden,
@@ -372,11 +501,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
             seeds: m.seeds.iter().map(|s| table.name(s)).collect(),
             plane: match &m.plane {
                 MirrorPlane::Base(plane) => MirrorPlaneFile::Base {
-                    plane: match plane {
-                        BasePlane::Top => PlaneFile::Top,
-                        BasePlane::Front => PlaneFile::Front,
-                        BasePlane::Right => PlaneFile::Right,
-                    },
+                    plane: PlaneFile::of(*plane),
                 },
                 MirrorPlane::On(on) => MirrorPlaneFile::On {
                     path: path(&on.path, &mut table),
@@ -388,6 +513,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
             },
         })
         .collect();
+    let mates = assembly.mates().iter().map(|m| mate_file(m, &mut table)).collect();
     let explodes = assembly
         .explodes()
         .iter()
@@ -441,6 +567,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
         components,
         patterns,
         mirrors,
+        mates,
         explodes,
         links,
         instances: assembly
@@ -451,6 +578,62 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
                 next,
             })
             .collect(),
+    }
+}
+
+/// The file of the mate `mate`, its names written to `table`.
+fn mate_file(mate: &Mate, table: &mut NameWriter) -> MateFile {
+    let side = |r: &MateReference, table: &mut NameWriter| {
+        let path = |p: &OccurrencePath, table: &mut NameWriter| p.names().iter().map(|n| table.name(n)).collect();
+        match r {
+            MateReference::Assembly(base) => MateSideFile {
+                path: Vec::new(),
+                reference: None,
+                base: Some(BaseFile::of(*base)),
+            },
+            MateReference::Base { path: p, base } => MateSideFile {
+                path: path(p, table),
+                reference: None,
+                base: Some(BaseFile::of(*base)),
+            },
+            MateReference::On(on) => MateSideFile {
+                path: path(&on.path, table),
+                reference: on.reference.as_ref().map(|r| reference_file(r, table)),
+                base: None,
+            },
+        }
+    };
+    let name = table.name(&mate.name);
+    let [a, b] = mate.kind.references();
+    let (a, b) = (side(a, table), side(b, table));
+    let (kind, distance, angle, relative) = match &mate.kind {
+        MateKind::Coincident { .. } => (MateKindFile::Coincident, None, None, None),
+        MateKind::Concentric { .. } => (MateKindFile::Concentric, None, None, None),
+        MateKind::Parallel { .. } => (MateKindFile::Parallel, None, None, None),
+        MateKind::Perpendicular { .. } => (MateKindFile::Perpendicular, None, None, None),
+        MateKind::Tangent { .. } => (MateKindFile::Tangent, None, None, None),
+        MateKind::Distance { distance, .. } => (MateKindFile::Distance, Some(*distance), None, None),
+        MateKind::Angle { angle, .. } => (MateKindFile::Angle, None, Some(*angle), None),
+        MateKind::Lock { relative, .. } => (MateKindFile::Lock, None, None, Some(PoseFile::of(relative))),
+    };
+    MateFile {
+        name,
+        kind,
+        a,
+        b,
+        distance,
+        angle,
+        relative,
+        alignment: mate.alignment.map(|a| match a {
+            Alignment::Aligned => AlignmentFile::Aligned,
+            Alignment::AntiAligned => AlignmentFile::AntiAligned,
+        }),
+        side: mate.side.map(|s| match s {
+            Side::Positive => SideFile::Positive,
+            Side::Negative => SideFile::Negative,
+        }),
+        limits: mate.limits.map(|(min, max)| [min, max]),
+        suppressed: mate.suppressed,
     }
 }
 
@@ -530,7 +713,7 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
     let mut components = Vec::with_capacity(file.components.len());
     for c in &file.components {
         let name = reader.at(c.name)?;
-        let pose = Pose::from_axes(vector(c.pose.origin), vector(c.pose.x), vector(c.pose.y)).ok_or_else(|| {
+        let pose = c.pose.pose().ok_or_else(|| {
             Refusal::AssemblyFile(AssemblyFileError::PoseNotRigid {
                 component: name.clone(),
             })
@@ -566,16 +749,67 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
             name: reader.at(m.name)?,
             seeds: reader.all(&m.seeds)?,
             plane: match &m.plane {
-                MirrorPlaneFile::Base { plane } => MirrorPlane::Base(match plane {
-                    PlaneFile::Top => BasePlane::Top,
-                    PlaneFile::Front => BasePlane::Front,
-                    PlaneFile::Right => BasePlane::Right,
-                }),
+                MirrorPlaneFile::Base { plane } => MirrorPlane::Base(plane.plane()),
                 MirrorPlaneFile::On { path: on, reference } => MirrorPlane::On(OccurrenceReference {
                     path: path(on)?,
                     reference: Some(reader.reference(reference)?),
                 }),
             },
+        });
+    }
+    let mut mates = Vec::with_capacity(file.mates.len());
+    for m in &file.mates {
+        let side = |f: &MateSideFile| -> Result<MateReference, Refusal> {
+            match (f.path.is_empty(), &f.reference, f.base) {
+                (true, None, Some(base)) => Ok(MateReference::Assembly(base.base())),
+                (false, None, Some(base)) => Ok(MateReference::Base {
+                    path: path(&f.path)?,
+                    base: base.base(),
+                }),
+                (false, reference, None) => Ok(MateReference::On(OccurrenceReference {
+                    path: path(&f.path)?,
+                    reference: reference.as_ref().map(|r| reader.reference(r)).transpose()?,
+                })),
+                _ => Err(Refusal::BadRequest(
+                    "a side of a mate is no object, occurrence or base object".to_string(),
+                )),
+            }
+        };
+        let (a, b) = (side(&m.a)?, side(&m.b)?);
+        let kind = match (m.kind, m.distance, m.angle, &m.relative) {
+            (MateKindFile::Coincident, None, None, None) => MateKind::Coincident { a, b },
+            (MateKindFile::Concentric, None, None, None) => MateKind::Concentric { a, b },
+            (MateKindFile::Parallel, None, None, None) => MateKind::Parallel { a, b },
+            (MateKindFile::Perpendicular, None, None, None) => MateKind::Perpendicular { a, b },
+            (MateKindFile::Tangent, None, None, None) => MateKind::Tangent { a, b },
+            (MateKindFile::Distance, Some(distance), None, None) => MateKind::Distance { a, b, distance },
+            (MateKindFile::Angle, None, Some(angle), None) => MateKind::Angle { a, b, angle },
+            (MateKindFile::Lock, None, None, Some(relative)) => MateKind::Lock {
+                a,
+                b,
+                relative: relative
+                    .pose()
+                    .ok_or_else(|| Refusal::BadRequest("the relative pose of a lock is not rigid".to_string()))?,
+            },
+            _ => {
+                return Err(Refusal::BadRequest(
+                    "the parameters of a mate do not fit its kind".to_string(),
+                ));
+            }
+        };
+        mates.push(Mate {
+            name: reader.at(m.name)?,
+            kind,
+            alignment: m.alignment.map(|a| match a {
+                AlignmentFile::Aligned => Alignment::Aligned,
+                AlignmentFile::AntiAligned => Alignment::AntiAligned,
+            }),
+            side: m.side.map(|s| match s {
+                SideFile::Positive => Side::Positive,
+                SideFile::Negative => Side::Negative,
+            }),
+            limits: m.limits.map(|[min, max]| (min, max)),
+            suppressed: m.suppressed,
         });
     }
     let mut explodes = Vec::with_capacity(file.explodes.len());
@@ -635,15 +869,16 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
         .iter()
         .map(|i| (DefinitionId(i.definition), i.next))
         .collect();
-    Assembly::restore(
+    Assembly::restore(AssemblyObjects {
         components,
         patterns,
         mirrors,
+        mates,
         explodes,
         links,
-        counters(&file.counters)?,
+        counters: counters(&file.counters)?,
         instances,
-    )
+    })
     .map_err(|malformed| Refusal::BadRequest(format!("an assembly breaks its invariant: {malformed:?}")))
 }
 

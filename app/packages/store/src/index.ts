@@ -63,11 +63,16 @@ export {
   type InsertedSource,
   contentHash,
   definitionOf,
+  type MateDraft,
   modelAssembly,
   occurrenceAt,
+  type Placed,
+  placedOf,
   rootComponent,
   samePath,
+  shownOccurrences,
   topOccurrences,
+  withPlaced,
 } from './assembly';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {

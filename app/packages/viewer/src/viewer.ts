@@ -591,6 +591,11 @@ class ViewerImpl implements Viewer {
     return s === null ? null : addScaled(origin, direction, s);
   }
 
+  rayAt(at: ScreenPoint): { readonly origin: Vec3; readonly direction: Vec3 } {
+    const pose = this.currentPose();
+    return screenRay(pose, this.viewport, depthReach(pose, this.scene.sceneBounds()), at);
+  }
+
   viewDirection(): Vec3 {
     return scale(cameraBasis(this.currentPose()).back, -1);
   }

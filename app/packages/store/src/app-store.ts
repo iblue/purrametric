@@ -59,7 +59,14 @@ import {
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import { assemblyChange, type AssemblyDocument, type AssemblyPage, composeAssembly } from './assembly';
+import {
+  assemblyChange,
+  type AssemblyDocument,
+  type AssemblyPage,
+  composeAssembly,
+  placedOf,
+  withPlaced,
+} from './assembly';
 
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import {
@@ -359,6 +366,13 @@ export interface AppActions {
    */
   assemblyRequest(request: Revived<AssemblyRequest>): Promise<boolean>;
   /**
+   * Sends a request that places the assembly without a step (a frame of a drag, the preview of a mate) and shows the
+   * poses it answers until the next change of the assembly or until the open page closes. A request of the same
+   * `purpose` still queued is dropped for it: only the latest pointer position or page matters. Resolves whether the
+   * kernel answered it; a refusal is told the user.
+   */
+  placeRequest(request: Revived<AssemblyRequest>, purpose: 'drag' | 'previewMate'): Promise<boolean>;
+  /**
    * The bill of materials of the assembly in the structure `structure`: its rows, or none if the kernel refused (the
    * user is told why). Changes nothing.
    */
@@ -565,7 +579,10 @@ export interface AppActions {
    * The session holds an assembly that is not edited in context, and the mode is the model or a page of the assembly.
    */
   setAssemblyPage(page: AssemblyPage): void;
-  /** Closes the open page of the assembly, if one is open: the mode returns to the model. */
+  /**
+   * Closes the open page of the assembly, if one is open: the mode returns to the model, and the assembly shows its own
+   * poses again in place of a preview's.
+   */
   closeAssemblyPage(): void;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
@@ -904,13 +921,24 @@ export function createApp(dependencies: AppDependencies): App {
 
   /**
    * Takes the assembly a reply carries, if any (see `assemblyChange`), onto the one held, or onto none where the
-   * request replaced the document. A part that replaces the document drops the assembly. Outside an edit in context
-   * no part is open: an assembly reply drops the part and its views. The mode returns to the model when an edit in
-   * context begins or ends, since the selection and the pages belong to what was shown.
+   * request replaced the document; the poses of a drag or a preview (see `placedOf`) onto the one held, those of a
+   * preview only while the page of a mate is still open. A part that replaces the document drops the assembly.
+   * Outside an edit in context no part is open: an assembly reply drops the part and its views. The mode returns to the
+   * model when an edit in context begins or ends, since the selection and the pages belong to what was shown.
    */
   const applyAssembly = (request: Revived<RequestBody> | null, body: Revived<ReplyBody>) => {
     const replaced = request === null ? 'assembly' : replacedDocument(request);
     const change = assemblyChange(body);
+    const placed = placedOf(body);
+    if (placed !== null) {
+      const { assembly: current, mode } = store.getState();
+      const preview = request?.type === 'assembly' && request.request.type === 'previewMate';
+      const onMatePage = mode.kind === 'assembly' && mode.page.kind === 'mate';
+      if (current !== null && (!preview || onMatePage)) {
+        store.setState({ assembly: withPlaced(current, placed) });
+      }
+      return;
+    }
     if (change === null) {
       if (replaced === 'part') {
         store.setState({ assembly: null });
@@ -1581,6 +1609,11 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok';
     },
 
+    async placeRequest(request, purpose) {
+      const outcome = await send({ type: 'assembly', request }, { replace: purpose });
+      return outcome.kind === 'ok';
+    },
+
     async bom(structure) {
       const outcome = await send({ type: 'assembly', request: { type: 'bom', structure } });
       return outcome.kind === 'ok' && outcome.body.type === 'bom' ? outcome.body.rows : null;
@@ -1922,8 +1955,9 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     closeAssemblyPage() {
-      if (store.getState().mode.kind === 'assembly') {
-        store.setState({ mode: MODEL_MODE });
+      const { mode, assembly } = store.getState();
+      if (mode.kind === 'assembly') {
+        store.setState({ mode: MODEL_MODE, assembly: assembly === null ? null : withPlaced(assembly, null) });
       }
     },
 

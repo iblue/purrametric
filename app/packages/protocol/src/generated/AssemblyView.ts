@@ -5,6 +5,7 @@ import type { DefinitionView } from "./DefinitionView";
 import type { ErrorView } from "./ErrorView";
 import type { ExplodedViewView } from "./ExplodedViewView";
 import type { InContextView } from "./InContextView";
+import type { MateView } from "./MateView";
 import type { NameId } from "./NameId";
 import type { OccurrenceView } from "./OccurrenceView";
 
@@ -32,6 +33,10 @@ patterns: Array<ComponentPatternView>,
  * The component mirrors of the root.
  */
 mirrors: Array<ComponentMirrorView>, 
+/**
+ * The mates of the root, in their order.
+ */
+mates: Array<MateView>, 
 /**
  * The exploded views of the root.
  */
