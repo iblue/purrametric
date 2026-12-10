@@ -42,14 +42,14 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::ops::{Add, Mul, Sub};
 
-use pm_geometry::{Curve, CurveEval, Frame, Implicit, representative_in};
+use pm_geometry::{Curve, CurveEval, Frame, Implicit, covers_period, representative_in};
 use pm_numerics::{
     Comparison, Polynomial, Roots, TrigPolynomial, Vec3, classify, compare_exact, largest_exact, same_parameter,
     sin_cos,
 };
 
 use super::{Closed, Job};
-use crate::{Contact, CurveSurfacePoint, IntersectionError, PROJECTION_TARGET};
+use crate::{Contact, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionError, PROJECTION_TARGET};
 
 /// A coordinate of the curve in the frame of the surface as a function of its parameter, in which the critical
 /// polynomials are written once for a conic (a trigonometric polynomial) and a line (a polynomial over the range
@@ -318,13 +318,9 @@ impl Job<'_> {
             .map(|i| pieces.is_extremum(i) && pieces.within(i, self.tol))
             .collect();
         // Every candidate with its parameter: touches at the shallow extremes, crossings at the zeros of the pieces
-        // beside no shallow extremum, stops exactly on the surface where d does not turn, and an end of the range on
-        // the surface within the target of the root search (the root of its piece may lie a rounding beyond it).
-        let mut found: Vec<(f64, Contact)> = ends
-            .into_iter()
-            .filter(|&(_, d)| classify(d, PROJECTION_TARGET) == Comparison::Within)
-            .map(|(t, _)| (t, Contact::Transversal))
-            .collect();
+        // beside no shallow extremum, and stops exactly on the surface where d does not turn. An end of the range
+        // within the tolerance is decided with every closed form ([`Job::with_ends`]).
+        let mut found: Vec<(f64, Contact)> = Vec::new();
         for (i, (&t, &value)) in pieces.stops.iter().zip(&pieces.values).enumerate() {
             if shallow[i] {
                 found.push((t, Contact::Tangential));
@@ -344,6 +340,138 @@ impl Job<'_> {
         }
         let points = self.joined(pieces, found);
         Some(Ok(self.finish(points, Vec::new())))
+    }
+
+    /// The result `x` of a closed form with the ends of the range decided by the rule of the band
+    /// ([`pm_numerics::Band`]): an end where the curve ends within the tolerance of the surface bounds a part of the
+    /// band. That part is a crossing at the zero of the signed distance d where d changes its sign over it, a touch or
+    /// a lying part where it holds an extremum of d, a lying part where it covers the whole range, and otherwise (d
+    /// monotone over it and of one sign) a crossing at the end. The closed forms give the zeros, the extremes and the
+    /// lying parts in the range; this adds the crossing at an end of the last kind where `x` holds nothing in its part,
+    /// so that the zero of d beyond the end, by less than the part reaches or by a rounding, is that end. A value of d
+    /// at the end within the accuracy of the band ([`PROJECTION_TARGET`]) is a zero there, whichever its sign: the
+    /// crossing is the end. For a line or a conic over a range that covers no period against a surface with a signed
+    /// distance, the pairs whose general way is the band; every other pair keeps `x`, as its general way, the probes,
+    /// does.
+    ///
+    /// # Cost
+    /// One signed distance per end; where an end lies within the tolerance, the pieces of the curve ([`Job::pieces`])
+    /// and a signed distance at the other end, and a projection per point added.
+    pub(super) fn with_ends(&self, x: CurveSurfaceIntersection) -> CurveSurfaceIntersection {
+        let Some(implicit) = self.surface.implicit() else {
+            return x;
+        };
+        if self
+            .curve
+            .period()
+            .is_some_and(|p| covers_period(self.t0, self.t1, p))
+        {
+            return x;
+        }
+        let mut pieces: Option<Option<Pieces>> = None;
+        let mut added: Vec<CurveSurfacePoint> = Vec::new();
+        for from_start in [true, false] {
+            let end = if from_start { self.t0 } else { self.t1 };
+            let value = self.signed(implicit, end).0;
+            match classify(value, self.tol) {
+                Comparison::Within => {}
+                Comparison::Less | Comparison::Greater => continue,
+            }
+            let Some(pieces) = pieces.get_or_insert_with(|| self.pieces(implicit)) else {
+                return x;
+            };
+            if self.crossing_at_end(implicit, pieces, (from_start, value), &x)
+                && let Some(point) = self.located(end, Contact::Transversal)
+            {
+                added.push(point);
+            }
+        }
+        if added.is_empty() {
+            return x;
+        }
+        let mut points = x.points;
+        points.extend(added);
+        self.finish(points, x.sections)
+    }
+
+    /// Whether the part of the band that the end of the range bounds (the start where `from_start`), where d has the
+    /// value `value` within the tolerance, is a crossing at that end that `x` does not hold, see [`Job::with_ends`].
+    /// The part runs from the end over the stops in the range within the tolerance up to the first stop beyond it, or
+    /// up to the other end of the range; d is monotone between two stops, so it is monotone over the part where no
+    /// stop in it is an extremum, and leaves the band towards the side of that first stop (or of the other end). It
+    /// holds a point or an end of a section of `x` where d stays within the tolerance at every stop from there to the
+    /// end.
+    fn crossing_at_end(
+        &self,
+        implicit: Implicit<'_>,
+        pieces: &Pieces,
+        (from_start, value): (bool, f64),
+        x: &CurveSurfaceIntersection,
+    ) -> bool {
+        let period = self.curve.period();
+        let mut inside: Vec<(f64, usize)> = pieces
+            .stops
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &s)| representative_in(s, self.t0, self.t1, period).map(|t| (t, i)))
+            .collect();
+        inside.sort_by(|a, b| {
+            compare_exact(
+                a.0,
+                b.0,
+                "representatives of stops in one range, sorted exactly: a tolerance would not be transitive",
+            )
+        });
+        let (end, other) = if from_start {
+            (self.t0, self.t1)
+        } else {
+            inside.reverse();
+            (self.t1, self.t0)
+        };
+        let mut beyond = None;
+        for &(_, i) in &inside {
+            match classify(pieces.values[i], self.tol) {
+                Comparison::Within if pieces.is_extremum(i) => return false,
+                Comparison::Within => {}
+                side @ (Comparison::Less | Comparison::Greater) => {
+                    beyond = Some(side);
+                    break;
+                }
+            }
+        }
+        let side = match beyond {
+            Some(side) => side,
+            None => match classify(self.signed(implicit, other).0, self.tol) {
+                // The whole range lies in the band: a lying part, which the closed forms give.
+                Comparison::Within => return false,
+                side @ (Comparison::Less | Comparison::Greater) => side,
+            },
+        };
+        // d at the end towards the side where it leaves the band: below it by more than the accuracy, d changes its
+        // sign over the part, and the zero in the range is the crossing of the closed form.
+        let toward = match side {
+            Comparison::Greater => value,
+            Comparison::Less | Comparison::Within => -value,
+        };
+        match classify(toward, PROJECTION_TARGET) {
+            Comparison::Less => return false,
+            Comparison::Within | Comparison::Greater => {}
+        }
+        let stays_within = |t: f64| {
+            let (lo, hi) = if from_start { (end, t) } else { (t, end) };
+            inside.iter().all(|&(s, i)| {
+                let between = compare_exact(s, lo, "a representative of a stop against a place of the range")
+                    != Ordering::Less
+                    && compare_exact(s, hi, "a representative of a stop against a place of the range")
+                        != Ordering::Greater;
+                !between || pieces.within(i, self.tol)
+            })
+        };
+        !x.points
+            .iter()
+            .map(|p| p.t)
+            .chain(x.sections.iter().flat_map(|s| [s.t0, s.t1]))
+            .any(stays_within)
     }
 
     /// The largest absolute signed distance over the range if it stays within the tolerance there: at the ends of

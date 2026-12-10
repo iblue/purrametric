@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, sqrt};
 use pm_protocol::testing::TestOutcome;
-use pm_testing::{PartTest, SweepPoint, TestRunner, Timing, repository_parts};
+use pm_testing::{MASS_TARGET, PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
 /// The radii of the sweep of the rounds at the foot of the D-shaped boss on the rounded block: from a quarter of the
 /// radius of the bug report up to just below the height of the boss, 10, the largest radius a round of its foot can
@@ -64,9 +64,9 @@ enum Volume {
 fn assert_builds_following(points: &[SweepPoint], bodies: usize, volume: Volume) {
     let mut last: Option<f64> = None;
     for p in points {
-        assert_eq!(p.outcome, TestOutcome::Built, "r = {}", p.radius);
-        assert!(p.failures.is_empty(), "r = {}: {:?}", p.radius, p.failures);
-        assert_eq!(p.bodies.len(), bodies, "r = {}", p.radius);
+        assert_eq!(p.outcome, TestOutcome::Built, "r = {}", p.value);
+        assert!(p.failures.is_empty(), "r = {}: {:?}", p.value, p.failures);
+        assert_eq!(p.bodies.len(), bodies, "r = {}", p.value);
         let now: f64 = p.bodies.iter().map(|b| b.volume).sum();
         if let Some(before) = last {
             let follows = match volume {
@@ -76,7 +76,7 @@ fn assert_builds_following(points: &[SweepPoint], bodies: usize, volume: Volume)
             assert!(
                 follows,
                 "r = {}: the volume {now} does not follow {before} ({volume:?})",
-                p.radius
+                p.value
             );
         }
         last = Some(now);
@@ -90,11 +90,11 @@ fn assert_fails_cleanly(points: &[SweepPoint], bodies: usize, fillet: &str) {
         assert!(
             matches!(&p.outcome, TestOutcome::FeatureFailed { name, .. } if name == fillet),
             "r = {}: {:?}",
-            p.radius,
+            p.value,
             p.outcome
         );
-        assert!(p.failures.is_empty(), "r = {}: {:?}", p.radius, p.failures);
-        assert_eq!(p.bodies.len(), bodies, "r = {}: the body before the fillet", p.radius);
+        assert!(p.failures.is_empty(), "r = {}: {:?}", p.value, p.failures);
+        assert_eq!(p.bodies.len(), bodies, "r = {}: the body before the fillet", p.value);
     }
 }
 
@@ -102,7 +102,7 @@ fn assert_fails_cleanly(points: &[SweepPoint], bodies: usize, fillet: &str) {
 fn assert_faces(points: &[SweepPoint], faces: impl Fn(f64) -> u32) {
     for p in points {
         for body in &p.bodies {
-            assert_eq!(body.faces, faces(p.radius), "r = {}", p.radius);
+            assert_eq!(body.faces, faces(p.value), "r = {}", p.value);
         }
     }
 }
@@ -617,6 +617,111 @@ fn the_rounds_of_the_pocket_of_a_bowl_build_at_every_millimetre_up_to_its_wall()
         .sweep_fillet(&part_test(BOWL_TEST), "Fillet 2", &BOWL_RADII)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
+}
+
+/// The wall of the pocket of the bowl, 10, and the radius of its rounds at which the contact curve of the round of the
+/// mouth on the front runs along the outer edge of the front: the free rim of that round ends on the plane of the flank
+/// where the front meets it.
+const BOWL_WALL: f64 = 10.0;
+
+/// The amounts by which the sweeps of [`BOWL_WALL`] move the joint points of the sketch of the pocket, each on both
+/// sides and none: from the size of a rounding of their coordinates up to a tenth of the linear resolution, far below
+/// anything the model may decide by.
+const BOWL_SHIFTS: [f64; 19] = [
+    0.0, 1.4e-14, -1.4e-14, 1e-13, -1e-13, 1e-12, -1e-12, 1e-11, -1e-11, 1e-10, -1e-10, 1e-9, -1e-9, 1e-8, -1e-8, 1e-7,
+    -1e-7, 1e-6, -1e-6,
+];
+
+/// The directions in which the sweep of the points of the sketch of the pocket moves them, one per point in turn: each
+/// point by its own amount, so that the joints of neighbouring curves do not move together.
+const BOWL_POINT_DIRECTIONS: [[f64; 2]; 8] = [
+    [1.0, 0.0],
+    [0.0, -1.0],
+    [-1.0, 1.0],
+    [1.0, 1.0],
+    [0.0, 1.0],
+    [-1.0, 0.0],
+    [1.0, -1.0],
+    [-1.0, -1.0],
+];
+
+/// Asserts that every point of the sweep `points` of the bowl at [`BOWL_WALL`] built one valid body with the faces,
+/// edges and vertices of the first point, and a volume within `per_shift` times the shift of that of the first, beyond
+/// the accuracy of the two measurements ([`MASS_TARGET`] times the cube of the diagonal of the box): a result that does
+/// not hang on the last bits of the sketch.
+fn assert_builds_alike(points: &[SweepPoint], per_shift: f64) {
+    let first = &points[0].bodies[0];
+    let diagonal = sqrt((0..3).map(|k| (first.max[k] - first.min[k]).powi(2)).sum::<f64>());
+    let measured = 2.0 * MASS_TARGET * diagonal.powi(3);
+    for p in points {
+        assert_eq!(p.outcome, TestOutcome::Built, "shift {}", p.value);
+        assert!(p.failures.is_empty(), "shift {}: {:?}", p.value, p.failures);
+        assert_eq!(p.bodies.len(), 1, "shift {}", p.value);
+        let body = &p.bodies[0];
+        assert_eq!(
+            (body.faces, body.edges, body.vertices),
+            (first.faces, first.edges, first.vertices),
+            "shift {}",
+            p.value
+        );
+        assert!(
+            (body.volume - first.volume).abs() <= per_shift * p.value.abs() + measured,
+            "shift {}: the volume {} against {}",
+            p.value,
+            body.volume,
+            first.volume
+        );
+    }
+}
+
+/// The largest change of the volume of the bowl per unit of the shift of its wall or of the points of the sketch of
+/// its pocket, in mm³/mm: the area of the walls of the pocket that the shift moves, less than the 2 · 10⁴ mm² of their
+/// largest box.
+const BOWL_VOLUME_PER_SHIFT: f64 = 2e4;
+
+#[test]
+fn the_round_of_the_mouth_of_a_bowl_at_its_wall_builds_alike_with_the_wall_shifted_by_roundings() {
+    // The offset distance of the sketch of the pocket moves all its joint points together.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&part_test(BOWL_TEST), &BOWL_SHIFTS, |file, shift| {
+            file["features"][2]["sketch"]["derivations"][0]["kind"]["distance"] = (-(BOWL_WALL + shift)).into();
+            file["features"][4]["sets"][0]["radius"] = BOWL_WALL.into();
+        })
+        .expect("the edited part is read");
+    assert_builds_alike(&points, BOWL_VOLUME_PER_SHIFT);
+}
+
+#[test]
+fn the_round_of_the_mouth_of_a_bowl_at_its_wall_builds_alike_with_the_points_of_its_pocket_moved_by_roundings() {
+    // The sketch of the pocket as plain points, each moved by the shift in its own direction.
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&part_test(BOWL_TEST), &BOWL_SHIFTS, |file, shift| {
+            let sketch = &mut file["features"][2]["sketch"];
+            sketch["derivations"] = serde_json::Value::Array(Vec::new());
+            let points = sketch["points"].as_array_mut().expect("a sketch has points");
+            for (k, point) in points.iter_mut().enumerate() {
+                let [dx, dy] = BOWL_POINT_DIRECTIONS[k % BOWL_POINT_DIRECTIONS.len()];
+                let at = point["position"].as_array().expect("a point has a position");
+                let (x, y) = (at[0].as_f64().expect("a number"), at[1].as_f64().expect("a number"));
+                point["position"] = serde_json::json!([x + dx * shift, y + dy * shift]);
+                point.as_object_mut().expect("a point is an object").remove("derivation");
+            }
+            for entity in sketch["entities"].as_array_mut().expect("a sketch has entities") {
+                entity.as_object_mut().expect("an entity is an object").remove("derivation");
+            }
+            file["features"][4]["sets"][0]["radius"] = BOWL_WALL.into();
+        })
+        .expect("the edited part is read");
+    assert_builds_alike(&points, BOWL_VOLUME_PER_SHIFT);
+}
+
+#[test]
+fn a_sweep_of_a_part_file_edited_into_one_the_reader_refuses_is_refused() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let refused = runner.sweep_file(&part_test(BOWL_TEST), &[1.0], |file, _| {
+        file["features"] = serde_json::Value::Bool(true);
+    });
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 /// The radius of the rounds of the bowl beyond its wall of 10: the front is narrower than the radius.

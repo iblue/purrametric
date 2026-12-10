@@ -451,16 +451,58 @@ impl TestRunner {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
             opened.features[at] = Feature::Fillet(f.with_size(radius));
-            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock)?;
-            let (bodies, failures) = checked_bodies(regenerated.part.current());
-            points.push(SweepPoint {
-                radius,
-                outcome: outcome(&regenerated.result),
-                bodies,
-                failures,
-            });
+            points.push(self.swept(test, opened, radius)?);
         }
         Ok(points)
+    }
+
+    /// Regenerates the part of `test` once per value of `values` with its file edited by `edit` (the file as JSON, and
+    /// the value), and checks each result for what always holds (validity, see [`TestRunner::run`]): the sweep of any
+    /// parameter the file holds, e.g. the distance of an offset in a sketch or the points of a sketch moved by an
+    /// amount. Neither expectations nor snapshots: the test that sweeps judges the figures.
+    ///
+    /// # Errors
+    /// A text for the developer if the part cannot be read or is no JSON, or if the reader refuses the file as `edit`
+    /// left it.
+    ///
+    /// # Cost
+    /// Per value a copy of the file as JSON and its reading, one regeneration of the part, the full check and the mass
+    /// properties of every body.
+    pub fn sweep_file(
+        &self,
+        test: &PartTest,
+        values: &[f64],
+        edit: impl Fn(&mut serde_json::Value, f64),
+    ) -> Result<Vec<SweepPoint>, String> {
+        let PartSource::File(path) = &test.source;
+        let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let file: serde_json::Value =
+            serde_json::from_str(&content).map_err(|e| format!("{} is no JSON: {e}", path.display()))?;
+        let mut points = Vec::with_capacity(values.len());
+        for &value in values {
+            let mut edited = file.clone();
+            edit(&mut edited, value);
+            let opened = read_part(&edited.to_string(), &pm_font::NoFonts)
+                .map_err(|refusal| format!("the part file edited for {value} is refused: {refusal:?}"))?;
+            points.push(self.swept(test, opened, value)?);
+        }
+        Ok(points)
+    }
+
+    /// One point of a sweep: the part `opened`, the part of `test` with the parameter at `value`, regenerated from the
+    /// start with the trace off, its bodies checked for what always holds.
+    ///
+    /// # Errors
+    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
+    fn swept(&self, test: &PartTest, opened: OpenedPart, value: f64) -> Result<SweepPoint, String> {
+        let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock)?;
+        let (bodies, failures) = checked_bodies(regenerated.part.current());
+        Ok(SweepPoint {
+            value,
+            outcome: outcome(&regenerated.result),
+            bodies,
+            failures,
+        })
     }
 
     /// Regenerates the part of `content` from the start with the trace at `level`.
@@ -659,11 +701,11 @@ impl TestRunner {
     }
 }
 
-/// One result of a sweep (see [`TestRunner::sweep_fillet`]).
+/// One result of a sweep (see [`TestRunner::sweep_fillet`] and [`TestRunner::sweep_file`]).
 #[derive(Clone, Debug)]
 pub struct SweepPoint {
     /// The value of the parameter.
-    pub radius: f64,
+    pub value: f64,
     /// How the regeneration ended.
     pub outcome: TestOutcome,
     /// The figures of every body of the result, also where a feature failed (the state before it).

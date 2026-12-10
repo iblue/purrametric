@@ -753,29 +753,15 @@ mod tests {
                     let expected = if c > 0.0 { length } else { zero };
                     assert!((p.t - expected).abs() < 1e-9, "{name} {c}: {p:?} against {expected}");
                 }
-                // The closed forms give nothing where the line ends within τ above the surface without reaching it
-                // (0 < c ≤ τ), where the band gives the point at the end; elsewhere both give the same.
-                if c > 0.0 && c <= TOL {
-                    assert_eq!(summary(&closed), (Vec::new(), Vec::new()), "{name} {c}");
-                } else {
-                    let (band, form) = (summary(&banded), summary(&closed));
-                    assert_eq!(band.0.len(), form.0.len(), "{name} {c}: {band:?} {form:?}");
-                    for (x, y) in band.0.iter().zip(&form.0) {
-                        assert!((x.0 - y.0).abs() < 1e-9 && x.1 == y.1, "{name} {c}: {band:?} {form:?}");
-                    }
+                // The closed forms give what the band gives, also where the line ends within τ above the surface
+                // without reaching it.
+                let (band, form) = (summary(&banded), summary(&closed));
+                assert_eq!(band.0.len(), form.0.len(), "{name} {c}: {band:?} {form:?}");
+                for (x, y) in band.0.iter().zip(&form.0) {
+                    assert!((x.0 - y.0).abs() < 1e-9 && x.1 == y.1, "{name} {c}: {band:?} {form:?}");
                 }
             }
         }
-    }
-
-    /// What a closed form gives for a curve that ends within 2τ of a surface, against the rule of the band at the ends.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum AtTheEnd {
-        /// The result the rule asks for: one point `Transversal` where the end lies within τ, at the zero where the
-        /// curve reaches the surface, nothing beyond τ.
-        AsTheRule,
-        /// Nothing where the end lies within τ of the surface without the curve reaching it (0 < g ≤ τ at the end).
-        NothingWithinTheBand,
     }
 
     /// A curve of the closed forms over its range that ends with the signed distance `c` from its surface, with the
@@ -810,11 +796,12 @@ mod tests {
     #[test]
     fn the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band() {
         // The end of a curve swept from 2τ beyond the surface to 2τ before it, in steps of τ/8, through every closed
-        // form that decides an end. Where the curve reaches the surface or ends beyond τ the closed forms give what the
-        // band gives; where it ends within τ of the surface without reaching it, the band gives a point `Transversal`
-        // at the end, and the closed forms marked so give nothing. The values of c lie between the multiples of τ/8,
-        // so that none of them lies on ±τ or on 0, where the rounding of the construction would decide.
-        let cases: [(&str, Ending, AtTheEnd); 10] = [
+        // form that decides an end: one point `Transversal` where the end lies within τ, at the zero where the curve
+        // reaches the surface and at the end where it ends within τ above it, nothing beyond τ, as the band gives.
+        // The values of c lie between the multiples of τ/8, so that none of them lies on ±τ, where the rounding of
+        // the construction would decide; then the end swept across the surface by roundings, where a zero of the
+        // closed form a rounding beyond the end is that end.
+        let cases: [(&str, Ending); 10] = [
             (
                 "line × plane",
                 |c| {
@@ -822,7 +809,6 @@ mod tests {
                     let length = Vec3::new(3.0, 0.0, c - 5.0).length();
                     (curve, (0.0, length), Surface::Plane(Plane::new(axes())), wide())
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
             (
                 "circle × plane",
@@ -834,7 +820,6 @@ mod tests {
                     let curve = Curve::Circle(pm_geometry::Circle::new(frame, 5.0));
                     (curve, (start, 0.0), Surface::Plane(Plane::new(axes())), wide())
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
             (
                 "line × cylinder",
@@ -847,7 +832,6 @@ mod tests {
                         turn(),
                     )
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
             (
                 "circle × cylinder",
@@ -860,7 +844,6 @@ mod tests {
                         turn(),
                     )
                 },
-                AtTheEnd::AsTheRule,
             ),
             (
                 "line × sphere",
@@ -869,7 +852,6 @@ mod tests {
                     let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
                     (curve, range, sphere, sphere_range())
                 },
-                AtTheEnd::AsTheRule,
             ),
             (
                 "circle × sphere",
@@ -878,7 +860,6 @@ mod tests {
                     let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
                     (curve, range, sphere, sphere_range())
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
             (
                 "line × cone",
@@ -887,7 +868,6 @@ mod tests {
                     let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
                     (curve, range, cone, turn())
                 },
-                AtTheEnd::AsTheRule,
             ),
             (
                 "circle × cone",
@@ -896,7 +876,6 @@ mod tests {
                     let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
                     (curve, range, cone, turn())
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
             (
                 "line × torus",
@@ -905,7 +884,6 @@ mod tests {
                     let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
                     (curve, range, torus, torus_range())
                 },
-                AtTheEnd::AsTheRule,
             ),
             (
                 "circle × torus",
@@ -914,20 +892,16 @@ mod tests {
                     let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
                     (curve, range, torus, torus_range())
                 },
-                AtTheEnd::NothingWithinTheBand,
             ),
         ];
-        for (name, ending, expected) in cases {
+        let roundings = [-1e-11, -1e-13, -1e-15, 0.0, 1e-15, 1e-13, 1e-11];
+        for (name, ending) in cases {
             for k in -16..16 {
                 let c = (f64::from(k) + 0.5) * TOL / 8.0;
                 let (curve, (t0, t1), surface, uv) = ending(c);
                 let x = curve.intersect_surface(&surface, t0, t1, uv, TOL).expect("decided");
                 assert!(x.sections.is_empty(), "{name} {c}: {x:?}");
-                let point = match expected {
-                    AtTheEnd::AsTheRule => c <= TOL,
-                    AtTheEnd::NothingWithinTheBand => c <= 0.0,
-                };
-                if !point {
+                if c > TOL {
                     assert!(x.points.is_empty(), "{name} {c}: {x:?}");
                     continue;
                 }
@@ -941,6 +915,18 @@ mod tests {
                         "{name} {c}: {p:?} not at an end of [{t0}, {t1}]"
                     );
                 }
+            }
+            for c in roundings {
+                let (curve, (t0, t1), surface, uv) = ending(c);
+                let x = curve.intersect_surface(&surface, t0, t1, uv, TOL).expect("decided");
+                assert!(x.sections.is_empty(), "{name} {c}: {x:?}");
+                assert_eq!(x.points.len(), 1, "{name} {c}: {x:?}");
+                let p = x.points[0];
+                assert_eq!(p.contact, Contact::Transversal, "{name} {c}: {p:?}");
+                assert!(
+                    curve.eval(p.t).dist(curve.eval(t1)) < 1e-9 || curve.eval(p.t).dist(curve.eval(t0)) < 1e-9,
+                    "{name} {c}: {p:?} not at an end of [{t0}, {t1}]"
+                );
             }
         }
     }

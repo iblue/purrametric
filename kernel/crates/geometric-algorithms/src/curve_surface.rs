@@ -54,7 +54,7 @@
 //! tolerance, and a part whose every place is held on the rim keeps its point, the touch of the rim of a curve that
 //! passes it. The range of a closed curve has no end: a part reaching its seam goes on beyond it, a section on each
 //! side. A part that reaches the end of the range of an open curve keeps its point: the rule at an end of the range is
-//! that of the band, still open for the probes and the closed forms.
+//! that of the band, which the closed forms follow ([`Job::with_ends`]), still open for the probes.
 //!
 //! **Not clipped:** points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped
 //! to it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the
@@ -516,9 +516,16 @@ impl<'g> Job<'g> {
         x
     }
 
-    /// The closed form of the pair in its position, see the module; empty where the general way decides. Every pair
-    /// of types written out.
+    /// The closed form of the pair in its position, see the module, with the ends of the range decided by the rule of
+    /// the band ([`Job::with_ends`]); empty where the general way decides.
     fn closed_form(&self) -> Closed {
+        self.closed_form_in_range()
+            .map(|closed| closed.map(|x| self.with_ends(x)))
+    }
+
+    /// The closed form of the pair in its position over the range, see the module; empty where the general way
+    /// decides. Every pair of types written out.
+    fn closed_form_in_range(&self) -> Closed {
         match (self.curve, self.surface) {
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => self.plane(plane),
             (Curve::Line(line), Surface::Cylinder(cylinder)) => Some(self.line_cylinder(line, cylinder)),
