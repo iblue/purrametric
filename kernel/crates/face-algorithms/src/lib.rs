@@ -31,6 +31,7 @@ mod face_face;
 mod lanes;
 mod lower;
 mod section;
+mod sides;
 mod source;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -55,13 +56,14 @@ use pm_geometric_algorithms::{
     Orientation, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 use pm_geometry::{
-    Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, Surface,
-    SurfaceEval,
+    Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, SidePiece,
+    Surface, SurfaceEval,
 };
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{
-    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexId, VertexRef, World,
+    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LanePos, LoopSpec, ShellRef, VertexId, VertexRef,
+    World,
 };
 
 use crate::source::Against;
@@ -845,6 +847,62 @@ pub trait FaceAlgorithmsFaceRef {
     /// The intersection of the surface of the face with the plane, one intersection of an edge with the plane per
     /// edge, a classification per branch.
     fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError>;
+
+    /// The four sides of the face in its parameter plane, in the order round its loop, each a chain of pieces (the
+    /// curve of a lane over the range of its edge, run as the lane runs): of one loop cut at its four corners, a vertex
+    /// where the lane that arrives and the one that leaves do not join tangentially ([`FaceAlgorithmsVertexRef::joint`]),
+    /// the first side beginning at the first corner after the start of the loop; of two loops of one lane each (the
+    /// rings of a tube), the first ring, the segment of the parameter plane to the start of the second, the second ring
+    /// and the segment back. Empty for any other face. What SubD From Faces and the sides map of a Freeform take.
+    ///
+    /// # Returns
+    /// Four sides, or none.
+    ///
+    /// # Cost
+    /// A joint per vertex of the loop; a clone of every curve in the parameter plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane, Surface};
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // The square [0, 2]² of the plane z = 0 as a sheet of one face, its edges lines between its corners.
+    /// let mut world = World::new();
+    /// # let name = Name::numbered(None, Token::Extrude, 1);
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// # let body = world.add_body(BodyKind::Sheet, name.clone());
+    /// # let shell = world.add_shell(body);
+    /// # let vertices = corners.map(|p| world.add_vertex(p, None, None));
+    /// let lanes = (0..4)
+    ///     .map(|k| {
+    ///         let (a, b) = (corners[k], corners[(k + 1) % 4]);
+    ///         let line = Curve::Line(Line::new(a, (b - a).normalized().expect("apart")));
+    /// #       let edge = world.add_edge(line, 0.0, 2.0, Some(vertices[k]), Some(vertices[(k + 1) % 4]), None, None);
+    /// #       let (pcurve, _) = world.edge(edge).curve().on_plane(&plane, 0.0, 2.0);
+    ///         LaneSpec { edge, direction: Direction::Along, pcurve }
+    ///     })
+    ///     .collect();
+    /// let square = world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, vec![LoopSpec { lanes }]);
+    ///
+    /// // Four sides of one edge each, the lanes of the loop in its order.
+    /// let sides = world.face(square).sides();
+    /// assert_eq!(sides.len(), 4);
+    /// assert!(sides.iter().all(|side| side.len() == 1));
+    /// assert_eq!(world.face(square).side_lanes().concat().len(), 4);
+    /// ```
+    fn sides(self) -> Vec<Vec<SidePiece>>;
+
+    /// The lanes of the pieces of [`FaceAlgorithmsFaceRef::sides`] of a face of one loop cut at four corners, in the
+    /// same order. Empty for any other face, the tube included, whose segments are no lanes.
+    ///
+    /// # Cost
+    /// A joint per vertex of the loop.
+    fn side_lanes(self) -> Vec<Vec<LaneId>>;
 }
 
 /// The extension of [`VertexRef`].
@@ -1368,6 +1426,14 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError> {
         section::section(self, plane)
+    }
+
+    fn sides(self) -> Vec<Vec<SidePiece>> {
+        sides::face_sides(self)
+    }
+
+    fn side_lanes(self) -> Vec<Vec<LaneId>> {
+        sides::side_lanes(self)
     }
 }
 

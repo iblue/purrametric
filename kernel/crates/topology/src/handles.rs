@@ -1393,6 +1393,17 @@ impl<'w> FaceMut<'w> {
         self.world.faces.get_mut(self.id).surface = surface;
     }
 
+    /// Sets which way the face faces against the normal of its surface, with a new surface whose normal points the
+    /// other way than that of the old one ([`FaceMut::set_surface`]): the face's own normal, and with it the sense of its
+    /// loops, stays where it was.
+    ///
+    /// # Preconditions
+    /// The normal of the surface with `facing` points to the side the face pointed to before; the caller replaces the
+    /// surface in the same change. That it does is the caller's geometric decision, which the geometric check verifies.
+    pub fn set_facing(&mut self, facing: Facing) {
+        self.world.faces.get_mut(self.id).facing = facing;
+    }
+
     /// Sets or clears the kind of blend.
     pub fn set_blend(&mut self, blend: Option<BlendKind>) {
         self.world.faces.get_mut(self.id).blend = blend;
@@ -1495,13 +1506,16 @@ impl<'w> EdgeMut<'w> {
         e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
     }
 
-    /// Replaces the curve by `curve`, the same curve with more of it: the curve of the edge extended across an end of
-    /// its data, the geometry of an edge that grows there. The range, the vertices and the lanes stay as they are;
-    /// whoever replaces the curve gives the lanes their curves on it ([`LaneMut::set_pcurve`]).
+    /// Replaces the curve by `curve`, defined over the range of the edge at the same parameter: the same curve with more
+    /// of it (the geometry of an edge that grows across an end of its data), or another curve between the points of
+    /// its vertices (an edge that follows a face whose surface was replaced). The range and the vertices stay as they
+    /// are; whoever replaces the curve gives the lanes their curves on it ([`LaneMut::set_pcurve`]) and the vertices
+    /// the tolerances that cover the new ends.
     ///
     /// # Preconditions
-    /// `curve` is the curve of the edge over its range up to the rounding of its data, at the same parameter. That it
-    /// is, is the caller's geometric decision, which the geometric check verifies.
+    /// `curve` is defined over the range of the edge, and its ends lie within the tolerances of the vertices of the
+    /// edge, with every lane of the edge on it within the tolerance of the edge once the caller has set them. That it
+    /// does, is the caller's geometric decision, which the geometric check verifies.
     pub fn set_curve(&mut self, curve: Curve) {
         self.world.edges.get_mut(self.id).curve = curve;
     }
@@ -1551,6 +1565,16 @@ impl<'w> VertexMut<'w> {
         let bound = self.world.tolerance_bound();
         let v = self.world.vertices.get_mut(self.id);
         v.tol = local_tol(Some(tol), v.name.as_ref(), bound);
+    }
+
+    /// Moves the vertex to `point`, where the edges that end at it end once the caller has given them their curves
+    /// ([`EdgeMut::set_curve`]): a vertex of the boundary of a sheet whose face got another surface.
+    ///
+    /// # Preconditions
+    /// Every edge and lane at the vertex ends within the tolerance of the vertex of `point` once the change is done.
+    /// That it does is the caller's geometric decision, which the geometric check verifies.
+    pub fn set_point(&mut self, point: Vec3) {
+        self.world.vertices.get_mut(self.id).point = point;
     }
 
     /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is

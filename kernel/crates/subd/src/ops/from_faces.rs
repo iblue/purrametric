@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, Frame, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    ChainPiece, CurveChain, CurveEval, Frame, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, Surface, SurfaceEval,
+    coons_point,
+};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2, Vec3, classify, compare_parameters, larger_exact,
 };
@@ -16,23 +19,8 @@ use crate::ops::round::Blueprint;
 use crate::ops::{Outcome, count};
 use crate::source::GeometrySource;
 
-/// The number of sides of a Face the tool takes.
-pub const FROM_FACES_SIDES: usize = 4;
-
-/// A piece of a side of a Face: a range of a curve in the parameter plane of its Surface, run in a direction.
-///
-/// Invariant: `t0` < `t1`, both finite and in the domain of the curve. Checked by the tool, not the type.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SidePiece {
-    /// The curve in the parameter plane of the Surface.
-    pub curve: PCurve,
-    /// The start of its range.
-    pub t0: f64,
-    /// The end of its range.
-    pub t1: f64,
-    /// Whether the side runs through the curve from `t1` to `t0`.
-    pub reversed: bool,
-}
+/// The number of sides of a Face the tool takes: those of the square a Face is mapped from.
+pub const FROM_FACES_SIDES: usize = SQUARE_SIDES;
 
 /// A Face as the tool takes it: its Surface, the chains of curves of its four sides, and which way it faces.
 ///
@@ -73,9 +61,9 @@ pub struct FaceSource {
 /// # Examples
 /// ```
 /// use std::sync::Arc;
-/// use pm_geometry::{Frame, Line2, PCurve, Plane, Surface};
+/// use pm_geometry::{Frame, Line2, PCurve, Plane, SidePiece, Surface};
 /// use pm_numerics::Vec2;
-/// use pm_subd::{Cage, CageOp, FaceSource, FromFacesParameters, NoGeometry, SidePiece};
+/// use pm_subd::{Cage, CageOp, FaceSource, FromFacesParameters, NoGeometry};
 ///
 /// // The unit square of a plane as a Face: four lines in its parameter plane.
 /// let plane = Surface::Plane(Plane::new(Frame::new(pm_numerics::Vec3::ZERO, pm_numerics::Vec3::Z, pm_numerics::Vec3::X).expect("a frame")));
@@ -252,12 +240,8 @@ fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid,
             };
             *point = on_side.unwrap_or_else(|| {
                 let (u, v) = (c as f64 / a as f64, r as f64 / b as f64);
-                let blend =
-                    planar[0][c] * (1.0 - v) + planar[2][a - c] * v + planar[3][b - r] * (1.0 - u) + planar[1][r] * u
-                        - (corners[0] * ((1.0 - u) * (1.0 - v))
-                            + corners[1] * (u * (1.0 - v))
-                            + corners[2] * (u * v)
-                            + corners[3] * ((1.0 - u) * v));
+                let sides = [planar[0][c], planar[1][r], planar[2][a - c], planar[3][b - r]];
+                let blend = coons_point(u, v, sides, corners);
                 source.surface.eval(blend.x, blend.y)
             });
         }

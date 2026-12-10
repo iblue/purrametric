@@ -10,7 +10,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, Vec2, Vec3, VectorSpace, classify, compare_exact, larger_exact, parameter_resolution_at, same_parameter,
+    Comparison, Vec2, Vec3, VectorSpace, classify, compare_exact, compare_parameters, larger_exact,
+    parameter_resolution_at, part_bounds, same_parameter,
 };
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
@@ -988,6 +989,119 @@ impl KnotVector {
     pub fn check_weights(&self, weights: &[f64]) -> Result<(), NurbsError> {
         check_weights(weights, self.count())
     }
+
+    /// The clamped knot vector of `degree` over [0, 1] with `spans` knot intervals of equal width: the inner knots
+    /// k / `spans` ([`part_bounds`]) once each, the ends `degree` + 1 times.
+    ///
+    /// # Errors
+    /// As [`KnotVector::new`]: [`NurbsError::Multiplicity`] for inner knots of a degree below 3, which would not be C2
+    /// at them; [`NurbsError::Degree`] for a degree outside 1 to [`MAX_NURBS_DEGREE`].
+    ///
+    /// # Preconditions
+    /// `spans` ≥ 1.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// let knots = KnotVector::clamped_uniform(3, 4).expect("a cubic is C2 at simple knots");
+    /// assert_eq!(knots.knots(), [0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0]);
+    /// assert!(KnotVector::clamped_uniform(2, 2).is_err());
+    /// ```
+    pub fn clamped_uniform(degree: usize, spans: usize) -> Result<KnotVector, NurbsError> {
+        assert!(spans >= 1, "a knot vector has at least one span");
+        let mut knots = vec![0.0; degree];
+        knots.extend(part_bounds(0.0, 1.0, spans));
+        knots.extend(std::iter::repeat_n(1.0, degree));
+        KnotVector::new(degree, knots, false)
+    }
+
+    /// The support of the basis function `i`: from knot(i) to knot(i + degree + 1), outside of which it vanishes.
+    ///
+    /// # Preconditions
+    /// `i` is the index of a control point (below [`KnotVector::count`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// // A clamped cubic with the inner knot 1/2: the first function lives over [0, 1/2], the second over [0, 1].
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+    /// assert_eq!(knots.support(0), (0.0, 0.5));
+    /// assert_eq!(knots.support(1), (0.0, 1.0));
+    /// ```
+    pub fn support(&self, i: usize) -> (f64, f64) {
+        assert!(
+            i < self.count(),
+            "a basis function of {} control points, not {i}",
+            self.count()
+        );
+        (self.knot(i as isize), self.knot((i + self.degree + 1) as isize))
+    }
+
+    /// The lowest order of derivative at which the basis function `i` does not vanish at the parameter `x`: 0 inside
+    /// its support, where it is positive, and at a clamped end, where it is 1; at an end of its support where the knot
+    /// of `x` stands μ times among its own knots, p − μ + 1 (the function and its derivatives up to the order p − μ
+    /// vanish there, p the degree); none outside its support, where it vanishes with every derivative. Whether `x` is a
+    /// knot is decided by [`compare_parameters`] and [`same_parameter`]: a place within the parameter resolution of a
+    /// knot is that knot. Of a periodic vector `x` stands for every place a whole number of periods away
+    /// ([`KnotVector::reduce`]), and the lowest order of these places counts: a support that reaches over the end of the
+    /// period meets its start there.
+    ///
+    /// What binds a control point of a net to a held line of the grid: its function across the line binds the order k
+    /// if this order is at most k.
+    ///
+    /// # Parameters
+    /// - `i`: the index of the basis function.
+    /// - `x`: the parameter.
+    ///
+    /// # Returns
+    /// The lowest order whose derivative does not vanish at `x`; none outside the support.
+    ///
+    /// # Preconditions
+    /// `i` is the index of a control point.
+    ///
+    /// # Cost
+    /// O(degree).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// // A clamped cubic of two spans: at the start the first function is 1, the second starts with its slope, the third
+    /// // with its curvature, the fourth with its third derivative; the fifth lives only on the second span.
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+    /// let orders: Vec<Option<usize>> = (0..5).map(|i| knots.nonvanishing_order(i, 0.0)).collect();
+    /// assert_eq!(orders, [Some(0), Some(1), Some(2), Some(3), None]);
+    /// // Inside the support every function is positive.
+    /// assert_eq!(knots.nonvanishing_order(4, 0.75), Some(0));
+    /// ```
+    pub fn nonvanishing_order(&self, i: usize, x: f64) -> Option<usize> {
+        let order_at = |x: f64| {
+            let (start, end) = self.support(i);
+            match (compare_parameters(start, x), compare_parameters(x, end)) {
+                (Comparison::Greater, _) | (_, Comparison::Greater) => None,
+                (Comparison::Less, Comparison::Less) => Some(0),
+                _ => {
+                    let p = self.degree;
+                    let multiplicity = (i..=i + p + 1)
+                        .filter(|&k| same_parameter(self.knot(k as isize), x))
+                        .count();
+                    // All p + 2 knots at x: a function of an empty support, which a valid vector does not have.
+                    Some((p + 1).saturating_sub(multiplicity))
+                }
+            }
+        };
+        match self.period() {
+            // The support of a function lies within [k_0, k_0 + 2·period): it meets x or x + period of the reduced x, or
+            // x − period where x lies within the resolution below the end of the period, which is its start.
+            Some(period) => {
+                let x = self.reduce(x);
+                [x - period, x, x + period].into_iter().filter_map(order_at).min()
+            }
+            None => order_at(x),
+        }
+    }
 }
 
 /// The basis of the degree `W` − 1 at `t` with its derivatives up to `order`, of the 2p knots `around` the knot
@@ -1244,6 +1358,118 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2.5, 3, 4 over one period: four control points.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0], true).expect("valid knots")
+    }
+
+    /// The lowest order of the derivatives of the basis function `i` at `x` that does not vanish, from the polynomial
+    /// pieces on both sides of `x`: each piece's derivatives at the middle of its interval, carried to `x` by its Taylor
+    /// series (exact for a cubic). None if every derivative vanishes from both sides.
+    fn lowest_order_from_the_pieces(k: &KnotVector, i: usize, x: f64) -> Option<usize> {
+        assert_eq!(
+            k.degree(),
+            MAX_DERIVATIVE_ORDER,
+            "the Taylor series of a cubic ends at its third derivative"
+        );
+        let shifts: &[f64] = match k.period() {
+            Some(period) => &[-period, 0.0, period],
+            None => &[0.0],
+        };
+        let count = k.count() as isize;
+        let mut lowest = None::<usize>;
+        for &shift in shifts {
+            for (_, a, b) in k.intervals() {
+                let (a, b) = (a + shift, b + shift);
+                if x < a || b < x {
+                    continue;
+                }
+                let y = (a + b) / 2.0;
+                let basis = k.basis(k.reduce(y), MAX_DERIVATIVE_ORDER);
+                let Some(r) = (0..=k.degree()).find(|&r| (basis.first() + r as isize).rem_euclid(count) == i as isize)
+                else {
+                    continue;
+                };
+                let at_y: Vec<f64> = (0..=MAX_DERIVATIVE_ORDER).map(|m| basis.at(m, r)).collect();
+                let at_x = |order: usize| {
+                    let (mut sum, mut term) = (0.0, 1.0);
+                    for (m, d) in at_y.iter().enumerate().skip(order) {
+                        if m > order {
+                            term *= (x - y) / (m - order) as f64;
+                        }
+                        sum += d * term;
+                    }
+                    sum
+                };
+                if let Some(order) = (0..=MAX_DERIVATIVE_ORDER).find(|&order| at_x(order).abs() > 1e-9) {
+                    lowest = Some(lowest.map_or(order, |l| l.min(order)));
+                }
+            }
+        }
+        lowest
+    }
+
+    #[test]
+    fn the_lowest_order_that_does_not_vanish_is_that_of_the_pieces_beside_the_place() {
+        // The rule of the multiplicity against the derivatives of the polynomial pieces on both sides, at every knot
+        // (inner ones of multiplicity 1, ends clamped or continued over the period) and inside every interval.
+        for k in [open(), periodic()] {
+            let (lo, hi) = k.range();
+            let mut places: Vec<f64> = k.knots().iter().copied().filter(|&t| lo <= t && t <= hi).collect();
+            places.extend(k.intervals().map(|(_, a, b)| (a + b) / 2.0));
+            for &x in &places {
+                for i in 0..k.count() {
+                    assert_eq!(
+                        k.nonvanishing_order(i, x),
+                        lowest_order_from_the_pieces(&k, i, x),
+                        "function {i} at {x}, periodic: {}",
+                        k.is_periodic()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_within_the_resolution_of_a_knot_is_the_knot_and_the_end_of_a_period_is_its_start() {
+        let (k, p) = (open(), periodic());
+        let near = 1.0 + 0.1 * parameter_resolution_at(1.0);
+        for i in 0..k.count() {
+            assert_eq!(k.nonvanishing_order(i, near), k.nonvanishing_order(i, 1.0));
+        }
+        let below_end = 4.0 - 0.1 * parameter_resolution_at(4.0);
+        for i in 0..p.count() {
+            assert_eq!(p.nonvanishing_order(i, below_end), p.nonvanishing_order(i, 0.0));
+            assert_eq!(p.nonvanishing_order(i, 4.0), p.nonvanishing_order(i, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_clamped_uniform_vector_has_equal_spans_and_refuses_inner_knots_below_the_cubic() {
+        let quintic = KnotVector::clamped_uniform(5, 3).expect("C2 at simple knots");
+        assert_eq!(quintic.count(), 8);
+        let widths: Vec<f64> = quintic.intervals().map(|(_, a, b)| b - a).collect();
+        assert_eq!(widths.len(), 3);
+        assert!(widths.iter().all(|w| (w - 1.0 / 3.0).abs() < 1e-15));
+        // One span has no inner knot: every degree.
+        for degree in 1..=MAX_NURBS_DEGREE {
+            assert_eq!(
+                KnotVector::clamped_uniform(degree, 1).expect("a Bézier span").count(),
+                degree + 1
+            );
+        }
+        assert!(matches!(
+            KnotVector::clamped_uniform(2, 3),
+            Err(NurbsError::Multiplicity(..))
+        ));
+        assert_eq!(KnotVector::clamped_uniform(0, 1), Err(NurbsError::Degree(0)));
+    }
+
+    #[test]
+    fn a_support_runs_from_the_first_to_the_last_knot_of_its_function() {
+        let (k, p) = (open(), periodic());
+        assert_eq!(k.support(0), (0.0, 1.0));
+        assert_eq!(k.support(3), (0.0, 4.0));
+        assert_eq!(k.support(k.count() - 1), (3.0, 4.0));
+        // Of a periodic vector the last supports reach over the end of the period, continued by it.
+        assert_eq!(p.support(3), (3.0, 7.0));
     }
 
     #[test]

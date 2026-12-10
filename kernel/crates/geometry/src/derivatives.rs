@@ -616,6 +616,140 @@ impl SurfaceDerivatives {
         d
     }
 
+    /// The part along `normal` of the derivative of order `lower.len() + 1` of the curve on the surface through the
+    /// point that follows the derivatives `lower` in space as nearly as the surface allows: its rate in the parameter
+    /// plane is a′ = [`Self::parameters_of`] of `lower[0]`, its acceleration a″ = [`Self::acceleration_of`] of a′ and
+    /// `lower[1]` where `lower` has two derivatives and 0 otherwise, its higher derivatives 0, and its derivative in
+    /// space follows by [`Self::along_curve`]. Of one derivative w this is the second fundamental form II(w, w) in the
+    /// normal `normal`, the normal curvature along w times |w|²; of two, the term of the third order that a curve on the
+    /// surface with this tangent and second derivative has along `normal` (its tangential part a‴ does not reach the
+    /// normal). What the other side of an Edge asks of the normal part of the derivatives of order 2 and 3 across it.
+    ///
+    /// # Parameters
+    /// - `normal`: the unit vector the part is taken along: the surface's normal, or the common normal of two surfaces.
+    /// - `lower`: the first derivative of the curve in space, and the second for the order 3.
+    ///
+    /// # Returns
+    /// The normal part; nothing where S_u and S_v are parallel, which leaves no rate.
+    ///
+    /// # Preconditions
+    /// One or two derivatives in `lower`; the derivatives of the surface reach the order `lower.len() + 1`; `normal` is
+    /// a unit vector.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Around a cylinder of radius 2 about z the normal curvature is 1/2, along its axis 0.
+    /// let cylinder = Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let d = cylinder.derivatives(0.0, 0.0, 2);
+    /// let inward = -Vec3::X;
+    /// assert!((d.normal_term(inward, &[Vec3::Y]).expect("regular") - 0.5).abs() < 1e-15);
+    /// assert!(d.normal_term(inward, &[Vec3::Z]).expect("regular").abs() < 1e-15);
+    /// ```
+    pub fn normal_term(&self, normal: Vec3, lower: &[Vec3]) -> Option<f64> {
+        let order = lower.len() + 1;
+        assert!(
+            (2..=MAX_DERIVATIVE_ORDER).contains(&order),
+            "a normal term of the order 2 or 3, from one or two lower derivatives, got {} of them",
+            lower.len()
+        );
+        assert!(normal.is_unit(), "a part is taken along a unit vector, got {normal:?}");
+        let rate = self.parameters_of(lower[0])?;
+        let mut curve = PCurveDerivatives::new(order);
+        curve.set(1, rate);
+        if let [_, second] = lower {
+            curve.set(2, self.acceleration_of(rate, *second)?);
+        }
+        Some(self.along_curve(&curve).at(order).dot(normal))
+    }
+
+    /// The derivative of order `order` across an Edge, matched to what lies on the other side of it: `own` holds the
+    /// derivatives of the orders 1 to `order` across the Edge into the Face (those below `order` already matched), and
+    /// the result is the last of them with the condition of its order met, the rest of it kept.
+    ///
+    /// | Order | Result |
+    /// |---|---|
+    /// | 1 | `own[0]` turned about the tangent of the Edge into the plane normal to `normal`, onto the side of the Face (normal × tangent), keeping its length and its part along the tangent |
+    /// | 2 | `own[1]` with its part along `normal` set to the [`Self::normal_term`] of the other side along `own[0]` |
+    /// | 3 | `own[2]` with its part along `normal` set to the [`Self::normal_term`] of the other side along `own[0]` and `own[1]` |
+    ///
+    /// With two surfaces in `sides` (an Edge between two Faces that are both rebuilt) the term is the mean of their
+    /// terms, and `normal` their common normal; the order 1 reads no surface.
+    ///
+    /// # Parameters
+    /// - `order`: the order of the condition, 1 to 3.
+    /// - `own`: the derivatives of the orders 1 to `order` across the Edge, into the Face.
+    /// - `tangent`: the unit tangent of the Edge in the sense in which the Loop of the Face runs along it, the Face on
+    ///   its left seen from the outward normal.
+    /// - `normal`: the outward unit normal of the other side at the place.
+    /// - `sides`: the derivatives of the surfaces of the other side at the place, up to `order`.
+    ///
+    /// # Returns
+    /// The matched derivative of order `order`; nothing where a surface of the other side has no rate along `own[0]`
+    /// ([`Self::normal_term`]).
+    ///
+    /// # Preconditions
+    /// `order` is 1 to 3 and `own` has `order` derivatives; `normal` is a unit vector and `tangent` a unit vector not
+    /// parallel to it (the Edge lies on the other side, so its tangent lies in the tangent plane there within the
+    /// tolerance of the Edge); for the orders 2 and 3, one or two surfaces in `sides`.
+    ///
+    /// # Cost
+    /// O(1) per surface, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SurfaceDerivatives;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // An Edge along x on a floor facing up (+z): a derivative across that rises at 45° is laid flat into the floor,
+    /// // on the side of the Face (+y), at the same length.
+    /// let own = Vec3::new(0.0, 1.0, 1.0);
+    /// let matched = SurfaceDerivatives::matched_cross_derivative(1, &[own], Vec3::X, Vec3::Z, &[]).expect("order 1");
+    /// assert!(matched.dist(Vec3::new(0.0, std::f64::consts::SQRT_2, 0.0)) < 1e-15);
+    /// ```
+    pub fn matched_cross_derivative(
+        order: usize,
+        own: &[Vec3],
+        tangent: Vec3,
+        normal: Vec3,
+        sides: &[SurfaceDerivatives],
+    ) -> Option<Vec3> {
+        assert!(
+            (1..=MAX_DERIVATIVE_ORDER).contains(&order) && own.len() == order,
+            "a condition of the order 1 to {MAX_DERIVATIVE_ORDER} on as many derivatives, got the order {order} on {}",
+            own.len()
+        );
+        assert!(
+            normal.is_unit() && tangent.is_unit(),
+            "a match to unit directions, got {normal:?} and {tangent:?}"
+        );
+        if order == 1 {
+            let along = tangent
+                .perpendicular_to(normal)
+                .normalized()
+                .expect("the tangent of an Edge lies in the tangent plane of the other side, which it lies on");
+            let share = own[0].dot(along);
+            let across = (own[0] - along * share).length();
+            return Some(along * share + normal.cross(along) * across);
+        }
+        assert!(
+            (1..=2).contains(&sides.len()),
+            "the other side of an Edge is one surface or the mean of two, got {}",
+            sides.len()
+        );
+        let mut sum = 0.0;
+        for side in sides {
+            sum += side.normal_term(normal, &own[..order - 1])?;
+        }
+        let term = sum / sides.len() as f64;
+        Some(own[order - 1].perpendicular_to(normal) + normal * term)
+    }
+
     /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` U, v fixed)
     /// with the derivatives (k, 0), or the v line (`axis` V, u fixed) with (0, k).
     pub fn along(&self, axis: ParameterAxis) -> CurveDerivatives {
@@ -1814,5 +1948,108 @@ mod tests {
         let sphere = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
         let d = sphere.derivatives(0.0, 0.0, 2);
         assert!(d.normal_curvature_gap(&CurveDerivatives::new(2)).is_none());
+    }
+
+    /// A torus of the radii 5 and 2 about z: curved differently in its two directions, and with a third-order term.
+    fn torus() -> crate::Surface {
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0))
+    }
+
+    #[test]
+    fn a_normal_term_is_the_derivative_of_a_curve_on_the_surface_along_the_normal() {
+        // The general case: the curve on the surface with the rate and acceleration the term takes, differentiated by
+        // differences of its points, against the chain rule of the term.
+        let surface = torus();
+        let (u, v) = (0.4, 1.1);
+        let d = crate::SurfaceEval::derivatives(&surface, u, v, MAX_DERIVATIVE_ORDER);
+        let normal = d.normal().expect("regular");
+        let (rate, acceleration) = (Vec2::new(0.7, -0.3), Vec2::new(-0.2, 0.9));
+        let at = |t: f64| {
+            let p = Vec2::new(u, v) + rate * t + acceleration * (t * t / 2.0);
+            crate::SurfaceEval::eval(&surface, p.x, p.y)
+        };
+        let h = 1e-2;
+        let second = (at(h) - at(0.0) * 2.0 + at(-h)) * (1.0 / (h * h));
+        let third = (at(2.0 * h) - at(h) * 2.0 + at(-h) * 2.0 - at(-2.0 * h)) * (1.0 / (2.0 * h * h * h));
+        let first = d.image(rate);
+        let in_space = d.image(acceleration)
+            + d.at(2, 0) * (rate.x * rate.x)
+            + d.at(1, 1) * (2.0 * rate.x * rate.y)
+            + d.at(0, 2) * (rate.y * rate.y);
+        let of_two = d.normal_term(normal, &[first]).expect("regular");
+        let of_three = d.normal_term(normal, &[first, in_space]).expect("regular");
+        assert!(
+            (of_two - second.dot(normal)).abs() < 1e-3,
+            "{of_two} against {}",
+            second.dot(normal)
+        );
+        assert!(
+            (of_three - third.dot(normal)).abs() < 1e-3,
+            "{of_three} against {}",
+            third.dot(normal)
+        );
+        // Of one derivative it is the second fundamental form.
+        let forms = d.fundamental_forms().expect("regular");
+        assert!((of_two - forms.second(rate, rate)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_matched_first_derivative_lies_in_the_tangent_plane_on_the_side_of_the_face_at_its_length() {
+        let (tangent, normal) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.6, 0.8));
+        let own = Vec3::new(0.3, 1.0, -0.5);
+        let matched = SurfaceDerivatives::matched_cross_derivative(1, &[own], tangent, normal, &[]).expect("order 1");
+        assert!(matched.dot(normal).abs() < 1e-15);
+        assert!((matched.length() - own.length()).abs() < 1e-15);
+        assert!((matched.dot(tangent) - own.dot(tangent)).abs() < 1e-15);
+        assert!(matched.dot(normal.cross(tangent)) > 0.0);
+        // A derivative that leaves the Edge on the other side of the Face is turned round onto the side of the Face.
+        let back = SurfaceDerivatives::matched_cross_derivative(1, &[-own], tangent, normal, &[]).expect("order 1");
+        assert!(back.dot(normal.cross(tangent)) > 0.0);
+        // The special case: a derivative that meets the condition already is kept.
+        let kept = SurfaceDerivatives::matched_cross_derivative(1, &[matched], tangent, normal, &[]).expect("order 1");
+        assert!(kept.dist(matched) < 1e-15);
+    }
+
+    #[test]
+    fn a_matched_derivative_of_order_two_or_three_changes_only_its_normal_part() {
+        let d = crate::SurfaceEval::derivatives(&torus(), 0.4, 1.1, MAX_DERIVATIVE_ORDER);
+        let normal = d.normal().expect("regular");
+        let tangent = d.at(1, 0).normalized().expect("regular");
+        let first = d.image(Vec2::new(0.2, 0.9));
+        let (second, third) = (Vec3::new(0.4, -1.0, 2.0), Vec3::new(-3.0, 0.5, 1.0));
+        let own = [first, second, third];
+        for order in 2..=3 {
+            let matched = SurfaceDerivatives::matched_cross_derivative(order, &own[..order], tangent, normal, &[d])
+                .expect("regular");
+            let term = d.normal_term(normal, &own[..order - 1]).expect("regular");
+            assert!((matched.dot(normal) - term).abs() < 1e-12);
+            let kept = own[order - 1].perpendicular_to(normal);
+            assert!(matched.perpendicular_to(normal).dist(kept) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_match_to_two_surfaces_takes_the_mean_of_their_terms_and_a_flat_side_none() {
+        use crate::{Frame, Plane, SurfaceEval};
+        let d = SurfaceEval::derivatives(&torus(), 0.4, 1.1, MAX_DERIVATIVE_ORDER);
+        let normal = d.normal().expect("regular");
+        let tangent = d.at(1, 0).normalized().expect("regular");
+        let plane = Plane::new(Frame::new(Vec3::ZERO, normal, tangent).expect("not parallel"));
+        let flat = SurfaceEval::derivatives(&plane, 0.0, 0.0, MAX_DERIVATIVE_ORDER);
+        let own = [
+            d.image(Vec2::new(0.2, 0.9)),
+            Vec3::new(0.4, -1.0, 2.0),
+            Vec3::new(-3.0, 0.5, 1.0),
+        ];
+        for order in 2..=3 {
+            let match_to = |sides: &[SurfaceDerivatives]| {
+                SurfaceDerivatives::matched_cross_derivative(order, &own[..order], tangent, normal, sides)
+                    .expect("regular")
+                    .dot(normal)
+            };
+            assert!(match_to(&[flat]).abs() < 1e-12);
+            assert!((match_to(&[d, flat]) - match_to(&[d]) / 2.0).abs() < 1e-12);
+        }
     }
 }

@@ -59,7 +59,7 @@ pub const REBUILD_MIN_DEGREE: u32 = 2;
 /// the sum of the squared distances at the places stands for their integral over the length of the span: doubling the
 /// places moves the fit by less than a fifth of its deviation (or of the linear resolution, where the deviation is
 /// finer) on spans of every degree, and by less than a fortieth up to degree 6.
-const REBUILD_PLACES_PER_POINT: usize = 4;
+pub(crate) const REBUILD_PLACES_PER_POINT: usize = 4;
 
 /// The rounds of the parameter correction of every fit: 3, the number of rounds the curves of stored files were made
 /// with, so that a move of such a file acts on the base it was made on. Each round lowers the sum of the squared

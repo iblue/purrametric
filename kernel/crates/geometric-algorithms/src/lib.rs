@@ -49,6 +49,10 @@ mod draft_tests;
 mod enclosed_surface;
 mod flatten;
 mod flattening;
+mod freeform;
+mod freeform_edits;
+#[cfg(test)]
+mod freeform_tests;
 #[cfg(test)]
 mod imported_edge_tests;
 mod line_crossing;
@@ -102,6 +106,14 @@ pub use flattening::{
     FlatCrossing, FlatCurve, FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPiece, FlatPlace,
     Flattening, FlatteningError, JOIN_PARTS, LaidMesh, LargestChange, METRIC_FADE_SHARE, PROBE_DEPTH, PROBE_OFFSET,
     PartInReach, PiecesError, STRAIN_ACCURACY_SHARE, SWEEP_PARTS, Turns,
+};
+pub use freeform::{
+    FREEFORM_MAX_ORDER, FreeformBase, FreeformFitError, FreeformInput, FreeformPiece, NetSpace, OtherSide,
+    freeform_base, freeform_bound, freeform_places,
+};
+pub use freeform_edits::{
+    EditEntry, EditFrame, EntryReport, FreeformEditError, FreeformEdited, Mirror, entry_displacements, freeform_edited,
+    freeform_frames,
 };
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
