@@ -1,6 +1,6 @@
 # Interference detection: which bodies share volume
 
-Status: signed off, not built.
+Status: signed off. Built for the bodies of a part (row 19 of [fwpart-compatibility.md](fwpart-compatibility.md)); the occurrences of an assembly (row 22) are not built yet. The corrections the build made to this design are in the text, each marked *Corrected while building*.
 
 This document specifies interference detection: which pairs of solids of an assembly or of a multi-body part overlap, by how much volume and where, how touching is told apart from overlapping, what is reused of the Boolean, the broad phase, tolerances, costs, how the results are shown, and where the new behaviour differs from the earlier application's. Assemblies are in [assemblies.md](assemblies.md), mates in [mates.md](mates.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -15,6 +15,20 @@ The user asks which components (or bodies of a part) interfere, and gets the lis
 1. The decision is the Boolean's classification at its tolerances, the same that decides whether a union or a subtraction changes anything (`BooleanResult::overlaps`: "whether it shares volume"). There is no volume threshold: a large flat face contact is contact however large its area, and a real overlap is interference however thin, as long as it is thicker than the tolerance.
 2. The volume, the centroid and the region are measurements of the shared region, not part of the decision.
 3. The same function serves assemblies and parts: it takes bodies, each in its World, with a rigid motion into a common frame.
+4. *Corrected while building* (the draft named the kinds of contact, not the rule that picks one): a place where the boundaries meet and no piece of the shared region lies is a contact. The kind of a pair's contact is the largest dimension among those places (area, then curve, then point), its measure the sum over the places of that dimension. A place on the boundary of the region bounds it and is no contact: the circle where a pin pressed into a hole leaves the plate, the line where a cylinder touches the wall of a box from inside.
+
+### Contacts
+
+The candidates come from the Boolean's classification of the pair; the rule above decides among them.
+
+| Place where the boundaries meet | Source in the classification | A contact where |
+|---|---|---|
+| pieces of each lying on the other with opposite sense | the pieces of the first solid classified on the second with opposite sense | always: an area, which bounds no region (the materials lie on either side of it) |
+| a cut edge and its counterpart, imprinted | the pairs of edges the imprint made | no face at either edge is a piece of the region: a curve, its length that of the first edge |
+| a tangential cut piece that is not imprinted (a mere touch along a curve) | the pieces of the arrangement that the imprint did not take | no piece of the region carries its middle: a curve |
+| a group of points of the arrangement, or a point where two surfaces touch | the groups and the touches of the arrangement | no piece of the region carries it: a point |
+
+"Carries" is the test the Boolean's assembly uses for a point on a face: within the touch tolerance of its surface and not outside its boundary.
 
 ### Cases
 
@@ -28,11 +42,12 @@ The user asks which components (or bodies of a part) interfere, and gets the lis
 | Overlap | faces of each inside the other | interference: volume, centroid, region |
 | One inside the other | no intersection events; a point of one classifies inside the other | interference: the inner solid's volume |
 | Identical or overlapping coincident faces of the same sense (two copies at one place) | coincident faces of the same sense bound the region | interference: their volume |
-| Overlap and contact together (a press-fit pin against a shoulder) | both | interference, with the contacts listed beside it |
+| Overlap and contact together (a press-fit pin against a shoulder) | both | interference and contact: the pair is listed twice, once as each (*corrected while building*: the draft did not say how a pair of both kinds is listed) |
 | A screw modelled at its major diameter in a tapped hole | overlap in the annulus of the thread | interference, with its volume: the kernel knows the thread of the hole but none on the screw (section Not part of this design) |
 | A sheet with anything | — | not checked: only volume interferes. A sheet in the scope `All` is passed over; a selected sheet is refused with `Interference.NotSolid` |
 | A Boolean that fails on the pair | its error | undecided, with the error's code; never dropped and never counted as either |
-| Bodies of one occurrence (a multi-body part) | as any pair | listed only with "include multi-body parts" |
+| A measure of the region that does not converge | — | undecided, `Interference.Undecided.Measure` (*corrected while building*: the draft had no case for it) |
+| Bodies of one occurrence (a multi-body part) | as any pair | listed only with "include multi-body parts" (off in an assembly). In a part every pair of its bodies is checked, without an option: the check of a part is the check of its bodies |
 | Two occurrences of one rigid sub-assembly | as any pair | listed unless "treat sub-assemblies as components" is on |
 | Hidden or suppressed occurrences | — | excluded (hidden ones included with an option) |
 
@@ -56,29 +71,33 @@ InterferencePair
          | Undecided { error }
 ```
 
+A pair that shares volume and touches beside it comes twice, once with each kind. For a part the request is `Interference { bodies, contacts }` (no bodies: every solid of the part) and `InterferenceRegion { a, b, quality }` for the region of a pair; the answers are `BodyInterferenceView` and `InterferenceRegionView` (`pm-protocol`).
+
 ## Algorithm
 
 ### Function
 
 One function in `pm-operations` (both parts and assemblies use it, and it is the Boolean's machinery):
 
-`interference(items: &[Item { world: &World, body: BodyId, motion: Transform }], pairs to skip, options) -> Vec<InterferencePair>` with `motion` rigid. For a part all items share the part's World and the identity; for an assembly each item is a body of an occurrence's definition with the occurrence's pose. The assembly maps occurrences to items and results back to occurrences.
+`interference(solids: &[InterferenceSolid { world: &World, body: BodyId }], items: &[InterferenceItem { solid, motion: Transform, group: Option<usize> }], contacts: bool, cache: &mut InterferenceCache) -> Vec<InterferencePair>` with `motion` rigid. For a part all items share the part's World and the identity; for an assembly each item is a body of an occurrence's definition with the occurrence's pose. Two items of one group are not checked against each other: that is how the pairs to skip are named. The assembly maps occurrences to items and results back to occurrences. `pair_region` gives the region of one pair in the common frame, for display.
 
 ### Steps
 
-1. **Boxes.** Per body an `OrientedBox` in its own coordinates (cached per definition revision for assemblies), grown by the body's tolerance (the largest tolerance of its edges, at least `LINEAR_RESOLUTION`); per item its box moved by its motion (a new method of `OrientedBox` in `pm-numerics` that rotates its axes and shifts its ranges under a rigid motion).
-2. **Broad phase.** A `BoxTree` of the axis-aligned boxes of the moved oriented boxes; each item queries it; the pairs found are tested by the separating test of `OrientedBox` (`parts_from`, with the sum of the two tolerances). Pairs to skip (the same body; bodies of one occurrence without the multi-body option; occurrences inside one sub-assembly with that option) are dropped here.
-3. **The pair in one World.** The Boolean works on bodies of one World. For two bodies of one World with the same motion (a part), the World is cloned (O(1)) and used as it is. Otherwise the clone of A's World receives B by `World::copy_body_from` and `World::transform_body` with the relative motion M_A⁻¹ ∘ M_B: A stays exact in its own coordinates, and only B is moved, once.
-4. **Classification.** The Boolean's phases up to classification (candidates, events, cut curves, groups, imprint, classify) on the pair: which faces (and pieces of faces after imprinting) of each lie inside the other, which are coincident and with which sense, and which edges and vertices touch. A new entry point of the Boolean, public in `pm-operations`, returns this as a shared region instead of assembling a body: the faces of A inside B, the faces of B inside A, the coincident faces of the same sense (once), and the contacts (coincident faces of opposite sense, touching edges and vertices). It is the same code as the Boolean's, stopped after classification, not a second implementation. Assembling the intersection body is not needed for the decision or the volume, so a pair whose intersection would not be manifold (two regions touching in an edge, `NotManifold`) is still decided. Rejected: calling the intersecting Boolean and measuring its body. The answer would then depend on whether the shared region can be assembled into a manifold body, which has nothing to do with whether the solids share volume, and such a pair could only be reported as undecided.
+1. **Boxes.** Per body an `OrientedBox` in its own coordinates, grown by the body's tolerance (the largest tolerance of its edges, at least `LINEAR_RESOLUTION`); per item its box moved by its motion (`OrientedBox::moved` in `pm-numerics`, which rotates its axes and shifts its ranges under a rigid motion). *Corrected while building:* the boxes are computed per call, not cached per definition revision: the box of a body is linear in its faces, far below the classification of one pair, and a cache would need the revisions of the definitions as a key of its own.
+2. **Broad phase.** A `BoxTree` of the axis-aligned boxes of the moved oriented boxes; each item queries it; the pairs found are tested by the separating test of `OrientedBox` (`parts_from`). *Corrected while building:* each box is grown by its own body's tolerance and the test parts at a gap of 0, which is the same as the sum of the two tolerances. Pairs to skip (the same body; items of one group: bodies of one occurrence without the multi-body option, occurrences inside one sub-assembly with that option) are dropped here.
+3. **The pair in one World.** The Boolean works on bodies of one World. For two bodies of one World with the same motion (a part), the World is cloned (O(1)) and used as it is. Otherwise the clone of one World receives the other body by `World::copy_body_from` and `World::transform_body` with the relative motion: the body of the cloned World stays exact in its own coordinates, and only the other is moved, once. *Corrected while building:* the World cloned is the one with the larger bound of the local tolerances (A's on a tie), not always A's, so that the copied body keeps its tolerances.
+4. **Classification.** The Boolean's phases up to classification (candidates, events, cut curves, groups, imprint, classify) on the pair: which faces (and pieces of faces after imprinting) of each lie inside the other, which are coincident and with which sense, and which edges and vertices touch. A new entry point of the Boolean, public in `pm-operations` (`OperationsWorld::shared_region(a, b) -> SharedRegion { faces, contacts }`), returns this as a shared region instead of assembling a body: the faces of A inside B, the faces of B inside A, the coincident faces of the same sense (once), and the contacts (coincident faces of opposite sense, touching edges and vertices). It is the same code as the Boolean's, stopped after classification, not a second implementation. Assembling the intersection body is not needed for the decision or the volume, so a pair whose intersection would not be manifold (two regions touching in an edge, `NotManifold`) is still decided. Rejected: calling the intersecting Boolean and measuring its body. The answer would then depend on whether the shared region can be assembled into a manifold body, which has nothing to do with whether the solids share volume, and such a pair could only be reported as undecided.
 5. **Decision.** The region's boundary is not empty → interference; else contacts → contact; else apart.
-6. **Measurement.** Volume and centroid of the region by the divergence theorem over its boundary faces (each face's oriented integral, as `MassProperties` computes them for a body, over the region's faces with their senses), moved into the common frame for the centroid. Contact areas and lengths likewise by the measures of the faces and edges.
-7. **Region for display**, only for the selected pair and on request: the region's faces tessellated in the common frame and sent as a view of its own.
+6. **Measurement.** Volume and centroid of the region by the divergence theorem over its boundary faces (`AnalysisWorld::enclosed_mass_properties` in `pm-analysis`: each face's oriented integral, as `MassProperties` computes them for a body, over the region's faces with their senses, to `MEASURE_ACCURACY` times the cube of the diagonal of their box), moved into the common frame for the centroid. Contact areas and lengths likewise by the measures of the faces and of the curves over their ranges.
+7. **Region for display**, only for the selected pair and on request: the region's faces and the faces of its area contacts tessellated in the common frame, its contact curves as polylines and its contact points, sent as the answer of a request of its own.
 
 Pairs are independent: they run in parallel on the pool and are written in the order of the scope (a before b, pairs sorted by a then b), so the result does not depend on the threads.
 
 ### Cache
 
-Per pair the key is (the two definitions' revisions, the two bodies, the relative motion bit for bit). A pair whose key is unchanged returns its last result: the exact key gives exactly the result a recomputation would, so this is an optimization and is tested against recomputation. After a drag or a solve only the pairs of occurrences that moved relative to each other are computed again. Reusing results for relative motions that differ within a tolerance is not done: it would be a second decision beside the Boolean's.
+Per pair the key is (the two bodies, the relative motion bit for bit, whether contacts are asked for), and an entry holds the two Worlds it was computed from. A pair whose key is unchanged and whose two Worlds are the same versions (`World::same_version`) returns its last result: the exact key gives exactly the result a recomputation would, so this is an optimization and is tested against recomputation. After a drag or a solve only the pairs of occurrences that moved relative to each other are computed again. Reusing results for relative motions that differ within a tolerance is not done: it would be a second decision beside the Boolean's.
+
+*Corrected while building:* the draft keyed the cache by the revisions of the definitions. A World has no revision number of its own; a clone of it shares its storage, and `World::same_version` tells whether two Worlds are one version, so the entry keeps the clones (O(1) each) instead of a number that would have to be kept in step with every edit. The cache holds the pairs of the last call only, so that it does not grow with the history of the session. A common motion of two occurrences hits the cache only where the relative motion comes out the same bit for bit, which a composition of poses does not promise; such a pair is then computed again, which is correct and only costs time.
 
 ### Tolerances
 
@@ -92,7 +111,7 @@ No tolerance is added for interference: what the Boolean calls coincident is con
 
 ## Contracts
 
-Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.<the BooleanError path>`, e.g. `Interference.Undecided.IntersectionFailed`), the objects named in the error. For the request: `Interference.Unresolved { path }` (an occurrence of the scope that does not resolve), `Interference.NotSolid { body }` (a selected sheet). Preconditions: each item's motion is rigid; each body is a closed solid of its World (`OpenOperand` otherwise, which is a bug of the caller).
+Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.Operation.Boolean.<the BooleanError path>`, e.g. `Interference.Undecided.Operation.Boolean.IntersectionFailed.Tangential`: the code the Boolean has in a feature, wrapped, so that the UI words it with the same text), the objects named in the error; `Interference.Undecided.Measure` where a measure of the region does not converge. For the request: `Interference.Unresolved { path }` (an occurrence of the scope that does not resolve), `Interference.NotSolid { body }` (a selected sheet). Preconditions: each item's motion is rigid; each body is a solid of its World. *Corrected while building:* a solid that is not closed (`OpenOperand`) leaves the pair undecided instead of being a bug of the caller: whether a solid is closed is a property of the model, which the caller cannot promise for every body of a part.
 
 ## Costs
 
@@ -103,8 +122,10 @@ Memory per pair: the clone of A's World (O(1)), the copy of B (its faces and edg
 ## UI
 
 - **Command** Interference Detection on the tabs Assembly and Evaluate (for parts with several solids).
-- **Page:** the scope (all, or the selected components or bodies), the options, a button Calculate; the result list: per pair the two components (as in the tree, `Label<k>`) or bodies, the kind and the volume; contacts in their own group, undecided pairs with their error. Selecting a row shows the two occurrences, the rest translucent, and the region in the colour of interference (the kernel sends the region's mesh; the UI only draws it). The earlier application's dialog had the list of pairs and volumes.
-- **i18n keys** (the earlier application's `interf.*` keys are the source): `command.interference`; `interf.title`, `interf.calculate`, `interf.scope.all`, `interf.scope.selected`, `interf.option.contacts`, `interf.option.subAssemblies`, `interf.option.multiBody`, `interf.option.hidden`, `interf.none`, `interf.group.interferences`, `interf.group.contacts`, `interf.group.undecided`, `interf.volume`, `interf.contact.point`, `interf.contact.curve`, `interf.contact.area`, `interf.length`, `interf.area`; `error.Interference.<code>`.
+- **Page:** the scope (all, or the selected components or bodies), the options, a button Calculate; the result list: per pair the two components (as in the tree, `Label<k>`) or bodies, the kind and the volume; contacts in their own group, undecided pairs with their error. Selecting a row shows the two occurrences, the rest faded, and the region in the colour of interference (the kernel sends the region's mesh; the UI only draws it). The earlier application's dialog had the list of pairs and volumes.
+- **The page of a part** (built, `InterferencePanel` on the Evaluate tab): the scope (every solid of the applied part, or the bodies owning the selection), the option to list contacts, Calculate. The other options are an assembly's: in a part every pair of bodies is checked, and a part has no sub-assemblies and no hidden occurrences. The list is of the part as it was when asked; once the part changes it is gone until Calculate asks again. A chosen row asks for the region of its pair: the faces of what the two share as translucent red areas, seen faintly through the two solids that enclose them, where they touch in amber (areas, curves, points), and the rest of the model faded. *Corrected while building:* "translucent" became faded, as the 3D view shows what a page works on; the region inside the two solids is seen through them, which is what translucency was for.
+- **i18n keys** (the earlier application's `interf.*` keys are the source): `command.interference`, `tip.interference`; `interf.check`, `interf.scope`, `interf.scope.all`, `interf.scope.selected`, `interf.pickBodies`, `interf.option.contacts`, `interf.calculate`, `interf.pending`, `interf.unavailable`, `interf.none`, `interf.noContacts`, `interf.group.interferences`, `interf.group.contacts`, `interf.group.undecided`, `interf.pair`, `interf.volume`, `interf.contact.point`, `interf.contact.curve`, `interf.contact.area`, `interf.regionPending`; for the assembly `interf.option.subAssemblies`, `interf.option.multiBody`, `interf.option.hidden`; `error.Interference.<code>`, where `error.Interference.Undecided` wraps the Boolean's message. *Corrected while building:* `interf.title`, `interf.length` and `interf.area` were dropped (the title is the command's, the measures stand in the texts of the contacts).
+- **Icon** `interference`: two grey cubes of the isometric family overlapping, the block they share in the accent.
 
 ## Translation of old files
 
@@ -133,6 +154,24 @@ Nothing is left for a decision. What the draft asked is decided in the text: sol
 
 ## Links to add
 
-- README.md, list of features: Interference Detection under the entry for assemblies, and as a check for parts with several solids.
-- The module documentation of the Boolean (`pm-operations`): the classification entry point serves interference detection.
+- README.md, list of features: Interference Detection under the entry for assemblies (with row 22), and as a check for parts with several solids (added).
+- The module documentation of the Boolean (`pm-operations`): the classification entry point serves interference detection (added).
 - [assemblies.md](assemblies.md) and [mates.md](mates.md) link here (they do).
+
+## Measurements
+
+Measured on 2026-12-10 with a release build on a machine of 16 threads, the check of a part (`interference` over its solids at the identity, contacts not asked for), each time a new cache unless said otherwise:
+
+| Check | Time |
+|---|---|
+| two blocks overlapping in a box | 0.77 ms |
+| two cylinders of radius 10 crossing at right angles (curved walls meeting along two intersection curves) | 0.85 ms |
+| a pin pressed into the hole of a plate | 1.3 ms |
+| two balls overlapping | 4.8 ms |
+| 5 × 5 blocks, each overlapping its eight neighbours: 72 pairs | 6.6 ms; again from the cache 0.33 ms |
+| 10 × 10 blocks: 342 pairs | 28 ms; again from the cache 1.9 ms |
+| 20 × 20 blocks: 1,482 pairs | 118 ms; again from the cache 11 ms |
+
+A pair of blocks alone costs under a millisecond, as the costs section expects, and 0.08 ms of wall time per pair in the largest grid, whose pairs run in parallel; the curved pairs measured stay in the low milliseconds, below the tens of milliseconds the costs section allows for curved faces. A check served from the cache still computes the boxes and the broad phase and compares the versions of the Worlds; it costs about a tenth of the first.
+
+Not yet measured: a translated assembly of the earlier application of some 300 components (row 22).

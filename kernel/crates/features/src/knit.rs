@@ -11,7 +11,7 @@ use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::regeneration::{Regeneration, pair_names};
+use crate::regeneration::Regeneration;
 
 /// What a knit feature makes of its sheets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,7 +183,7 @@ pub(crate) fn knit_failure(world: &World, sheets: &[(Name, BodyId)], error: Knit
         KnitError::Crosses(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
         KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
         KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
-        KnitError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
+        KnitError::IntersectionFailed(pair, why) => (pair.names(world), Some(why.near())),
         KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
         KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
     };

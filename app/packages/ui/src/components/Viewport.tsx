@@ -224,9 +224,10 @@ function useViewerState(viewer: Viewer | null) {
     [hoverPlane, sketch, hover],
   );
   const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
-  // The objects a mode works on show as they are and the rest of the model fades: those of a page, and the Faces of an
-  // open Surface Sketch. What the field of a page offers is outlined.
+  // The objects a mode works on show as they are and the rest of the model fades: those of a page, the Faces of an
+  // open Surface Sketch, and in the model those an Evaluate tool looks at. What the field of a page offers is outlined.
   const offered = useUi((state) => state.offered);
+  const evaluateFocus = useUi((state) => state.evaluateFocus);
   const { faded, outlined } = useMemo(() => {
     const input = inputView({ mode, views });
     const focus =
@@ -234,12 +235,14 @@ function useViewerState(viewer: Viewer | null) {
         ? focusOf(mode.draft.spec)
         : mode.kind === 'sketch' && flat
           ? flat.laid.faces.map((face) => face.face)
-          : null;
+          : mode.kind === 'model'
+            ? evaluateFocus
+            : null;
     return {
       faded: focus === null ? [] : facesAndEdgesBesides(input, focus),
       outlined: mode.kind === 'editFeature' ? facesWithEdges(input, offered) : [],
     };
-  }, [mode, views, offered, flat]);
+  }, [mode, views, offered, flat, evaluateFocus]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
       { emphasis: 'faded', names: faded },

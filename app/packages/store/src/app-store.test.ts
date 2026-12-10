@@ -364,6 +364,8 @@ class FakeKernel {
       case 'comb':
       case 'curvatureMap':
       case 'curvatureAt':
+      case 'interference':
+      case 'interferenceRegion':
       case 'evaluate':
       case 'evaluateVariables':
         return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };

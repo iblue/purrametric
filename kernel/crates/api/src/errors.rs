@@ -32,7 +32,7 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -41,6 +41,7 @@ use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
 use crate::features::wire_parameter;
+use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
 
 /// The code and the data of an error while it is described.
@@ -1438,6 +1439,9 @@ pub enum Refusal {
     /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
     /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
     Variables(VariableRefusal),
+    /// A request of interference detection cannot be answered: a sheet asked for (`Interference.NotSolid` with the
+    /// body), or a pair whose region was asked for could not be classified (`Interference.Undecided.…`).
+    Interference(InterferenceRefusal),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1532,6 +1536,45 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Assembly(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Interference(refusal) => RequestError::Refused {
+            error: error_view(refusal, names),
+        },
+    }
+}
+
+/// `Interference.Undecided.Operation.Boolean.<the code of the boolean's failure>` with the objects and the place it
+/// names (the code of that failure in a feature, wrapped), or `Interference.Undecided.Measure` where a measure of the
+/// region did not converge.
+impl Coded for Undecided {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Interference").segment("Undecided");
+        match self {
+            Undecided::Classification {
+                error,
+                objects,
+                position,
+            } => {
+                data.segment("Operation").segment("Boolean");
+                error.describe(data);
+                data.objects(objects);
+                data.position = *position;
+            }
+            Undecided::Measure(_) => {
+                data.segment("Measure");
+            }
+        }
+    }
+}
+
+/// `Interference.NotSolid` with the body, or the code of the undecided pair.
+impl Coded for InterferenceRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            InterferenceRefusal::NotSolid(body) => {
+                data.segment("Interference").segment("NotSolid").objects([body]);
+            }
+            InterferenceRefusal::Undecided(undecided) => undecided.describe(data),
+        }
     }
 }
 

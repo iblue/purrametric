@@ -19,6 +19,7 @@ use pm_protocol::feature::{
     Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
     TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
+use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -10689,6 +10690,173 @@ fn a_measurement_refuses_what_is_no_body_and_a_density_that_is_none() {
     let nothing = mass_properties(&mut empty, Vec::new(), 1.0);
     assert!(nothing.bodies.is_empty() && nothing.solids.is_none());
     assert_eq!(nothing.area, 0.0);
+}
+
+/// The pairs the session answers for `bodies`, with `contacts` or without.
+fn interference(ui: &mut Ui, bodies: Vec<NameId>, contacts: bool) -> BodyInterferenceView {
+    match ui.send(RequestBody::Interference { bodies, contacts }) {
+        ReplyBody::Interference { interference } => interference,
+        other => panic!("not interference: {other:?}"),
+    }
+}
+
+/// The block 20 × 10 × 10, its mirror image in Right, which lies on its side x = 0, and its copy 15 along X, which
+/// shares 5 × 10 × 10 with it: the names of the three bodies.
+fn block_mirrored_and_shifted(ui: &mut Ui) -> [NameId; 3] {
+    let (_, _, views) = block(ui, 10.0);
+    let body = views[0].bodies[0].name;
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Mirror {
+                plane: PlaneChoice::Base {
+                    plane: BasePlane::Right,
+                },
+                seed: bodies_seed(vec![body], false),
+                propagate: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let along_x = LinearDirection {
+        direction: AxisChoice::Base { axis: BaseAxis::X },
+        flip: false,
+        spacing: 15.0,
+        count: 2,
+        up_to: None,
+        increment: 0.0,
+        vary_sketch: false,
+    };
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::LinearPattern {
+                seed: bodies_seed(vec![body], false),
+                first: along_x,
+                second: None,
+                seed_only: false,
+                skip: Vec::new(),
+                propagate: false,
+                vary: Vary::default(),
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let bodies: Vec<NameId> = views[0].bodies.iter().map(|b| b.name).collect();
+    assert_eq!(bodies.len(), 3);
+    [bodies[0], bodies[1], bodies[2]]
+}
+
+#[test]
+fn interference_lists_the_bodies_that_share_volume_and_on_request_those_that_touch() {
+    let mut ui = Ui::new();
+    let [block, image, copy] = block_mirrored_and_shifted(&mut ui);
+    let found = interference(&mut ui, Vec::new(), false);
+    assert_eq!(found.solids, vec![block, image, copy]);
+    let [pair] = found.pairs.as_slice() else {
+        panic!("one pair shares volume, got {:?}", found.pairs)
+    };
+    assert_eq!((pair.a, pair.b), (block, copy));
+    let MeetingView::Interference {
+        volume,
+        centroid,
+        min,
+        max,
+    } = pair.meeting
+    else {
+        panic!("interference, got {:?}", pair.meeting)
+    };
+    assert_numbers(&[volume], &[500.0]);
+    assert_numbers(&centroid, &[17.5, 5.0, 5.0]);
+    assert!(min[0] <= 15.0 + 1e-6 && max[0] >= 20.0 - 1e-6);
+    // With contacts, the mirror image lies on the side of the block over 10 × 10.
+    let with = interference(&mut ui, Vec::new(), true);
+    let kinds: Vec<(NameId, NameId)> = with.pairs.iter().map(|p| (p.a, p.b)).collect();
+    assert_eq!(kinds, vec![(block, image), (block, copy)]);
+    let MeetingView::Contact {
+        contact: ContactView::Area { area },
+    } = with.pairs[0].meeting
+    else {
+        panic!("an area, got {:?}", with.pairs[0].meeting)
+    };
+    assert_numbers(&[area], &[100.0]);
+    // The scope of two bodies apart has no pair.
+    let apart = interference(&mut ui, vec![copy, image], true);
+    assert_eq!(apart.solids, vec![image, copy]);
+    assert!(apart.pairs.is_empty());
+}
+
+#[test]
+fn the_region_of_a_pair_comes_as_meshes_where_both_share_volume() {
+    let mut ui = Ui::new();
+    let [block, image, copy] = block_mirrored_and_shifted(&mut ui);
+    let (reply, header, envelope) = ui.send_raw(RequestBody::InterferenceRegion {
+        a: block,
+        b: copy,
+        quality: None,
+    });
+    let ReplyResult::Ok {
+        body: ReplyBody::InterferenceRegion { region },
+    } = reply.result
+    else {
+        panic!("a region")
+    };
+    assert_eq!(region.shared.len(), 6, "the six faces of the box both share");
+    assert!(region.areas.is_empty() && region.curves.is_empty());
+    let shared = &header["result"]["body"]["region"]["shared"];
+    for k in 0..6 {
+        let positions = f32s(&envelope, &shared[k]["positions"]);
+        assert!(!positions.is_empty());
+        for p in positions.as_chunks::<3>().0 {
+            let inside = (15.0 - 1e-4..=20.0 + 1e-4).contains(&p[0])
+                && (-1e-4..=10.0 + 1e-4).contains(&p[1])
+                && (-1e-4..=10.0 + 1e-4).contains(&p[2]);
+            assert!(inside, "{p:?}");
+        }
+    }
+    // A pair that only touches has an area and no region.
+    let ReplyBody::InterferenceRegion { region } = ui.send(RequestBody::InterferenceRegion {
+        a: block,
+        b: image,
+        quality: None,
+    }) else {
+        panic!("a region")
+    };
+    assert!(region.shared.is_empty());
+    assert_eq!(region.areas.len(), 1);
+    // A body with itself is no pair.
+    assert!(matches!(
+        ui.refused(RequestBody::InterferenceRegion {
+            a: block,
+            b: block,
+            quality: None
+        }),
+        RequestError::BadRequest { .. }
+    ));
+}
+
+#[test]
+fn interference_passes_over_sheets_and_refuses_one_asked_for() {
+    let mut ui = Ui::new();
+    let sheets = box_of_sheets(&mut ui);
+    let all = interference(&mut ui, Vec::new(), true);
+    assert!(all.solids.is_empty() && all.pairs.is_empty());
+    let RequestError::Refused { error } = ui.refused(RequestBody::Interference {
+        bodies: vec![sheets[0]],
+        contacts: false,
+    }) else {
+        panic!("refused for a reason of the model")
+    };
+    assert_eq!(error.code, "Interference.NotSolid");
+    assert_eq!(error.objects, vec![sheets[0]]);
+    // A name the session never gave is a bad request, as for every request about bodies.
+    assert!(matches!(
+        ui.refused(RequestBody::Interference {
+            bodies: vec![NameId(9999), sheets[0]],
+            contacts: false
+        }),
+        RequestError::BadRequest { .. }
+    ));
 }
 
 /// The request of a STEP file of `bodies`.

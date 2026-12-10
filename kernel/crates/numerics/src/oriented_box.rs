@@ -7,9 +7,11 @@
 //! two boxes it suffices to try the axes of both and the cross products of an axis of each, fifteen directions.
 
 use crate::accuracy::{ANGULAR_RESOLUTION, MODEL_SPACING};
+use crate::boxes::Box3;
 use crate::compare::{Comparison, compare_with_tolerance};
 use crate::math::sqrt;
 use crate::range::Range;
+use crate::transform::Transform;
 use crate::vector::Vec3;
 
 /// A box along three orthonormal axes: the points p with `axes[i]` · p in `ranges[i]` for every i.
@@ -64,6 +66,113 @@ impl OrientedBox {
     /// The range along each axis, in the order of the axes.
     pub fn ranges(&self) -> [Range; 3] {
         self.ranges
+    }
+
+    /// The box `b` as an oriented box along the axes of space, x, y and z in this order, over its ranges: the same set
+    /// of points, e.g. the box of a body in its own coordinates before it is moved ([`OrientedBox::moved`]), or a box
+    /// to test against oriented boxes ([`OrientedBox::parts_from`]).
+    ///
+    /// # Parameters
+    /// - `b`: the box, in mm.
+    ///
+    /// # Returns
+    /// The oriented box with the axes x, y and z and the ranges of `b` along them.
+    ///
+    /// # Preconditions
+    /// `b` is not empty and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box3, OrientedBox, Vec3};
+    ///
+    /// let b = Box3::new(Vec3::new(0.0, 1.0, 2.0), Vec3::new(3.0, 4.0, 5.0));
+    /// let oriented = OrientedBox::from_box(&b);
+    /// assert_eq!(oriented.axes(), [Vec3::X, Vec3::Y, Vec3::Z]);
+    /// // Along y the box runs from 1 to 4.
+    /// assert_eq!(oriented.ranges()[1].ends(), (1.0, 4.0));
+    /// ```
+    pub fn from_box(b: &Box3) -> OrientedBox {
+        assert!(
+            !b.is_empty() && b.is_finite(),
+            "an oriented box is made of a box that is not empty and finite, got {b:?}"
+        );
+        OrientedBox::new(
+            [Vec3::X, Vec3::Y, Vec3::Z],
+            std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))),
+        )
+    }
+
+    /// The image of the box under the rigid motion `motion`: its axes turned by the motion, each range shifted by the
+    /// translation along the turned axis. With the image a′ = Q a of an axis a under the orthogonal part Q, a point
+    /// p moves to Q p + t, and a′ · (Q p + t) = a · p + a′ · t: the box holds the image of every point it holds,
+    /// exactly up to the rounding of the products. A range of the whole line stays the whole line.
+    ///
+    /// # Parameters
+    /// - `motion`: the rigid motion, e.g. from the coordinates of a body into those of its assembly.
+    ///
+    /// # Returns
+    /// The moved box, as tight as this one.
+    ///
+    /// # Preconditions
+    /// `motion` is rigid ([`Transform::is_rigid`]); a reflection is rigid and gives axes of the other handedness.
+    ///
+    /// # Cost
+    /// O(1): three directions and three dot products.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_numerics::{Box3, OrientedBox, Transform, Vec3};
+    ///
+    /// // A box from the origin to (2, 1, 1), turned a quarter about z and shifted by 10 along x, covers x from 9 to
+    /// // 10 and y from 0 to 2.
+    /// let b = OrientedBox::from_box(&Box3::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0)));
+    /// let motion = Transform::from_rotation(Vec3::Z, FRAC_PI_2).then(&Transform::from_translation(Vec3::X * 10.0));
+    /// let moved = b.moved(&motion).bounding_box();
+    /// assert!(moved.min.dist(Vec3::new(9.0, 0.0, 0.0)) < 1e-12 && moved.max.dist(Vec3::new(10.0, 2.0, 1.0)) < 1e-12);
+    /// ```
+    pub fn moved(&self, motion: &Transform) -> OrientedBox {
+        assert!(
+            motion.is_rigid(),
+            "an oriented box is moved by a rigid motion, got the scale {}",
+            motion.scale()
+        );
+        let axes = self.axes.map(|a| motion.apply_direction(a));
+        let shift = motion.translation();
+        let ranges = std::array::from_fn(|k| self.ranges[k].plus(Range::point(axes[k].dot(shift))));
+        OrientedBox::new(axes, ranges)
+    }
+
+    /// The box along the axes of space around this box: per axis of space its extent along it
+    /// ([`OrientedBox::extent_along`]), e.g. for a tree of boxes along the axes ([`crate::BoxTree`]) in front of the
+    /// tighter test of oriented boxes.
+    ///
+    /// # Returns
+    /// The smallest box along the axes of space that holds this box, up to the rounding of its extents; infinite
+    /// along an axis of space wherever a range of the whole line reaches it.
+    ///
+    /// # Cost
+    /// O(1): three extents.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_4;
+    ///
+    /// use pm_numerics::{Box3, OrientedBox, Transform, Vec3, sqrt};
+    ///
+    /// // The unit cube turned an eighth of a turn about z reaches √2 / 2 on either side of its axis along x.
+    /// let cube = OrientedBox::from_box(&Box3::new(Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 1.0)));
+    /// let around = cube.moved(&Transform::from_rotation(Vec3::Z, FRAC_PI_4)).bounding_box();
+    /// assert!((around.max.x - 0.5 * sqrt(2.0)).abs() < 1e-12);
+    /// assert!((around.max.z - 1.0).abs() < 1e-12);
+    /// ```
+    pub fn bounding_box(&self) -> Box3 {
+        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|d| self.extent_along(d));
+        Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi()))
     }
 
     /// The orthonormal frame of the quadrilateral with the corners `corners` = [p₀₀, p₁₀, p₀₁, p₁₁] (the first index
@@ -253,7 +362,6 @@ impl Centred {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boxes::Box3;
 
     fn boxed(centre: Vec3, axes: [Vec3; 3], halves: [f64; 3]) -> OrientedBox {
         let mut ranges = [Range::point(0.0); 3];
@@ -489,5 +597,109 @@ mod tests {
             .chain(&apart.axes())
             .all(|&d| edge_a.extent_along(d).overlap(apart.extent_along(d)).is_some());
         assert!(only_cross, "no axis of either box parts them");
+    }
+
+    /// The eight corners of an oriented box with finite ranges.
+    fn corners_of(o: &OrientedBox) -> [Vec3; 8] {
+        std::array::from_fn(|i| {
+            (0..3).fold(Vec3::ZERO, |p, k| {
+                let r = o.ranges()[k];
+                p + o.axes()[k] * if i & (1 << k) == 0 { r.lo() } else { r.hi() }
+            })
+        })
+    }
+
+    #[test]
+    fn a_box_along_the_axes_holds_the_points_of_its_box() {
+        let b = Box3::new(Vec3::new(-1.0, 2.0, 0.5), Vec3::new(3.0, 2.5, 7.0));
+        let oriented = OrientedBox::from_box(&b);
+        assert_eq!(oriented.axes(), [Vec3::X, Vec3::Y, Vec3::Z]);
+        assert_eq!(Box3::from_points(corners_of(&oriented)), b);
+        assert_eq!(oriented.bounding_box(), b, "the box around it is the box itself");
+    }
+
+    #[test]
+    #[should_panic(expected = "not empty and finite")]
+    fn an_empty_box_has_no_oriented_box() {
+        OrientedBox::from_box(&Box3::empty());
+    }
+
+    #[test]
+    fn a_moved_box_holds_the_images_of_its_corners() {
+        let mut random = Sequence(13);
+        for _ in 0..200 {
+            let b = random.oriented_box(5.0);
+            let axis = Vec3::new(random.between(-1.0, 1.0), random.between(-1.0, 1.0), 1.0);
+            let shift = Vec3::new(
+                random.between(-9.0, 9.0),
+                random.between(-9.0, 9.0),
+                random.between(-9.0, 9.0),
+            );
+            let turn = Transform::from_rotation(axis.normalized().expect("not zero"), random.between(-3.0, 3.0));
+            for motion in [
+                turn.then(&Transform::from_translation(shift)),
+                Transform::from_reflection(shift, Vec3::Y).then(&turn),
+            ] {
+                let moved = b.moved(&motion);
+                let images = corners_of(&b).map(|c| motion.apply_point(c));
+                let mut holds = images.to_vec();
+                holds.sort_by(|p, q| p.total_cmp(q));
+                let mut corners = corners_of(&moved).to_vec();
+                corners.sort_by(|p, q| p.total_cmp(q));
+                for (image, corner) in holds.iter().zip(&corners) {
+                    assert!(
+                        image.dist(*corner) < 1e-12,
+                        "the corners move with the box: {image:?} {corner:?}"
+                    );
+                }
+                // The box around the moved box is the box around the images of the corners.
+                let around = moved.bounding_box();
+                let expected = Box3::from_points(images);
+                assert!(around.min.dist(expected.min) < 1e-12 && around.max.dist(expected.max) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn moved_boxes_part_as_the_boxes_before_the_common_motion() {
+        let mut random = Sequence(17);
+        let motion = Transform::from_rotation(Vec3::new(1.0, 2.0, 3.0).normalized().expect("not zero"), 0.7)
+            .then(&Transform::from_translation(Vec3::new(40.0, -3.0, 12.0)));
+        let (mut apart, mut tried) = (0, 0);
+        for _ in 0..2000 {
+            let (a, b) = (random.oriented_box(4.0), random.oriented_box(4.0));
+            let before = a.parts_from(&b, 1e-3);
+            let after = a.moved(&motion).parts_from(&b.moved(&motion), 1e-3);
+            assert_eq!(before, after, "a common motion keeps whether boxes part: {a:?} {b:?}");
+            apart += usize::from(before);
+            tried += 1;
+        }
+        assert!(
+            apart > tried / 10 && apart < tried,
+            "both answers occur: {apart} of {tried}"
+        );
+    }
+
+    #[test]
+    fn a_range_of_the_whole_line_stays_the_whole_line_when_moved() {
+        let whole = OrientedBox::new(
+            [Vec3::X, Vec3::Y, Vec3::Z],
+            [
+                Range::new(0.0, 1.0),
+                Range::new(f64::NEG_INFINITY, f64::INFINITY),
+                Range::new(0.0, 1.0),
+            ],
+        );
+        let moved = whole.moved(&Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(moved.ranges()[0].ends(), (1.0, 2.0));
+        assert_eq!(moved.ranges()[1].ends(), (f64::NEG_INFINITY, f64::INFINITY));
+        let around = moved.bounding_box();
+        assert_eq!((around.min.y, around.max.y), (f64::NEG_INFINITY, f64::INFINITY));
+    }
+
+    #[test]
+    #[should_panic(expected = "rigid motion")]
+    fn a_box_is_not_scaled() {
+        OrientedBox::from_box(&Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))).moved(&Transform::from_scale(2.0));
     }
 }
