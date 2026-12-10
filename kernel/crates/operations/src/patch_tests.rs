@@ -12,7 +12,7 @@ use pm_naming::Name;
 use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sqrt};
 use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, VertexId, World};
 
-use crate::blend_tests::{chamfer, edge_between, fillet};
+use crate::blend_tests::{chamfer, chamfered_hole, edge_between, fillet, ring_at};
 use crate::boolean_tests::{block, column, cube, name_all, prism_at};
 use crate::prelude::*;
 use crate::tests::{faces_only, name, rectangle, sheet};
@@ -412,11 +412,11 @@ fn a_blind_hole_closes_with_its_floor_and_not_without_it() {
     world.boolean(solid, &[tool], BoolOp::Subtract).expect("the hole");
     let wall = faces_on(&world, solid, |s| matches!(s, Surface::Cylinder(_)));
     let floor = face_at(&world, solid, 2, 1.0);
-    // The wall alone leaves a band between the rim at the top and the floor: no shape the patch is built for.
+    // The wall alone leaves a band between the rim at the top and the floor, whose planes do not meet.
     let before = world.clone();
     assert_eq!(
         world.delete_and_patch_faces(&wall),
-        Err(PatchError::NotCovered(wall[0]))
+        Err(PatchError::DoesNotClose(wall[0]))
     );
     assert_unchanged(&world, &before);
     let patched = world
@@ -424,6 +424,36 @@ fn a_blind_hole_closes_with_its_floor_and_not_without_it() {
         .expect("the top closes over the hole");
     assert_eq!(counts(&world, patched[0]), (6, 12, 8));
     assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
+}
+
+#[test]
+fn a_band_between_two_rings_gives_the_sharp_ring_edge_back() {
+    // The chamfer 1 × 1 on the rim of the through hole of radius 5 in the block 40 × 40 × 20: the top and the wall meet
+    // again in the sharp ring at z = 20. Seven faces, the four sides, the top and the bottom with the wall between two
+    // rings: 14 edges, 8 vertices, and 32000 − 25π · 20.
+    let mut world = World::new();
+    let (_, band) = chamfered_hole(&mut world, 1.0);
+    let patched = world
+        .delete_and_patch_faces(&[band])
+        .expect("the top and the wall meet");
+    assert_eq!(counts(&world, patched[0]), (7, 14, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(32000.0 - 500.0 * PI));
+
+    // The concave round of radius 1 at the foot of a boss of radius 2 and height 3 on the block 10 × 10 × 4: the top of
+    // the block and the wall of the boss meet again in the sharp ring at z = 4: 8 faces, 14 edges, 8 vertices.
+    let mut world = World::new();
+    let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
+    let boss = column(&mut world, 2, 5.0, 5.0, 2.0, 4.0, 3.0);
+    world.boolean(solid, &[boss], BoolOp::Unite).expect("the boss");
+    let foot = ring_at(&world, solid, 4.0);
+    let round = fillet(&mut world, solid, &[(vec![foot], 1.0)]).expect("the round at the foot");
+    let patched = world
+        .delete_and_patch_faces(&round.faces)
+        .expect("the top and the wall of the boss meet");
+    assert_eq!(counts(&world, patched[0]), (8, 14, 8));
+    // The round met the top and the wall tangentially; the two meet in a sharp edge.
+    assert!(world.body(patched[0]).edges().all(|e| !e.is_smooth()));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0 + 12.0 * PI));
 }
 
 #[test]

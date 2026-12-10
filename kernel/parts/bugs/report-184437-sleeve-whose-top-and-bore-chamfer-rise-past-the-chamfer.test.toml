@@ -1,0 +1,23 @@
+description = "Bug report 2026-12-09-184437: a cup revolved with a sleeve revolved onto it, a pattern of ten pockets cut into its side; the top and the 45 degree chamfer of the bore of the sleeve moved out by 3. The report said Move Face fails incorrectly (Operation.Offset.LoopsPass). The chamfer, 0.8 wide, keeps no region once moved: its two rings pass each other, it drops out, and the raised top and the bore meet in one sharp ring edge."
+
+# Checked by hand against the part before the move (113 faces, 311 edges, 200 vertices, volume 10123.196090, area
+# 7790.967249, centroid z 24.305760): in the section of the revolved body the top z = 36.6 runs from the chamfer at
+# r = 9.05 out to the slanted outer wall r = 15.75 + 0.0125 (z − 24.6); the chamfer runs at 45 degrees down to the
+# bore r = 8.25 at z = 35.8. Raised by 3, the top lies at z = 39.6 and the moved chamfer would meet it at r = 7.807,
+# inside the bore: its rings have passed each other, and the chamfer drops out. The raised top meets the bore at
+# r = 8.25 and the extended outer wall at r = 15.9375 (the bounding box). By Pappus the strip between z = 36.6 and
+# 39.6 from the bore to the outer wall adds 1746.828108 and the triangle of the chamfer 17.123774: 11887.147973
+# against 11887.147981. The area changes by the top, the extended walls and the chamfer gone to 8273.770827 against
+# 8273.770828, and the centroid rises to z = 26.350402726 against 26.350402728. One face fewer (the chamfer), one
+# edge fewer (its two rings are one), the vertices as before; the ten pockets lie below and do not change.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 112
+edges = 310
+vertices = 200
+genus = 0
+volume = 11887.14798110666
+area = 8273.770827861732
+centroid = [-0.00000002008284796514685, -0.00000000000000007074033515003138, 26.350402727841775]

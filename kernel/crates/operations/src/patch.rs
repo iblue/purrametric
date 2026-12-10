@@ -10,8 +10,9 @@
 //! |---|---|---|
 //! | faces beyond inner loops of the faces around it (a hole, a pocket, a slot, a boss): every loop it borders lies on one face | each covers the disc of its loop on its own surface | the loops go ([`solid_offset::close_feet`]) |
 //! | a disk whose boundary has vertices and runs over several faces (a fillet, a chamfer, a face with corners) | they are drawn together at one node and meet there in one point, or in the points every three of them meet in with new edges between them | the skin of the body at distance 0 with the region as its gap ([`skin::patched`]) |
+//! | a band between two rings, each one edge without vertices with a different face across (the round at the foot of a boss, a fillet on the rim of a cylinder) | the two faces across are drawn together along one ring edge, the branch of the intersection of their surfaces near the band | likewise |
 //! | a region with an edge of the boundary of a sheet | the hole is open on one side | [`PatchError::OpenWound`] |
-//! | any other shape: a band between two rings (the round at the foot of a boss, a fillet on the rim of a cylinder), a region of several loops that are not inner loops | | not built: [`PatchError::NotCovered`] |
+//! | any other shape: a band whose rings have vertices, a region of several loops that are not inner loops | | not built: [`PatchError::NotCovered`] |
 //!
 //! The two ways to close follow from one rule, each face grows on its surface until it meets another: a loop on one
 //! face meets no other face, so the face covers it alone; a loop over several faces is closed where they meet.
@@ -35,14 +36,15 @@ use crate::solid_offset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatchError {
     /// The faces around the deleted face do not close the gap it leaves: they meet neither in one point nor in the
-    /// points every three of them meet in with edges between them (the top of a box, whose sides are parallel), or no
-    /// face of the body is left.
+    /// points every three of them meet in with edges between them (the top of a box, whose sides are parallel), the two
+    /// faces across a band between two rings do not meet in a ring (the wall of a blind hole, between the top and the
+    /// floor), or no face of the body is left.
     DoesNotClose(FaceId),
     /// The deleted face has an edge of the boundary of its sheet: the hole is open on one side.
     OpenWound(FaceId),
     /// The deleted faces that hang together with this one have a shape whose patch is not built: neither faces beyond
-    /// inner loops nor a disk whose boundary has vertices (a band between two rings, a fillet on the rim of a
-    /// cylinder).
+    /// inner loops, nor a disk whose boundary has vertices, nor a band between two rings of one edge each (a band whose
+    /// rings have vertices, a face of three loops).
     NotCovered(FaceId),
     /// Two faces of the patched body that share no edge and no vertex cut each other: a face that grew runs through
     /// another one. The faces of the body given.

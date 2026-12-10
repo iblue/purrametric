@@ -1,7 +1,8 @@
 description = "The through hole of diameter 10 with its wall moved 6 out of the material, past its axis: by the rule the hole closes; the skin fails cleanly at the wall."
 
-# By the rule the hole closes (a wall moved past its axis); the skin does not build a surface that ends, and the
-# feature fails at the wall. The body before it: 32000 − 25π · 20 = 30429.204.
+# By the rule the hole closes (a wall moved past its axis): the wall keeps no region and drops out, a band between
+# two rings, and the top and the bottom across them, which are parallel, do not meet; that each covers the disc of
+# its own ring is not built, and the feature fails at the wall. The body before it: 32000 − 25π · 20 = 30429.204.
 
 [fails]
 feature = "MoveFace 1"
