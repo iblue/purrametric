@@ -230,6 +230,19 @@ A profile names what it was made from in `SketchProfile::sources` (renamed from 
 
 The regions of a sketch and the walls are one algorithm on different curves: the arrangement (`Sketch::arrangement`, and `cut_curves`, which already takes any `NamedCurve`), the order at the nodes, the cycles, their orientation and nesting, the loops of an area, the joining into profiles. Today steps 6–12 of the regions and the joining of the profiles take the regions of the sketch itself. Before the wall is built they are rebuilt as functions of an arrangement of named curves, which the regions call with the curves of the entities and the walls with the curves of their loops; the names of the regions (step 12) stay with the regions. Two implementations of the arrangement would be an architectural error; this rebuild is part of the work.
 
+**A piece of the arrangement that lies on several curves carries the names of all of them.** Curves coincide over a stretch where two entities are drawn over each other (a line drawn twice, an arc on its circle), where two offsets run along each other (the walls of neighbouring contours, two results of Offset Entities), and where the extension of a chain runs back along one of its own segments (the Rib). The arrangement makes the stretch one edge and records every curve it lies on, as the arrangement of the Faces of a solid records every Face a coincident piece lies on. Whoever asks whether a piece belongs to a curve (the areas beside a contour, a piece of a Rib that touches its chain, the sources of a wall) asks whether that curve is among the names of the piece, never which name it carries first.
+
+State: the arrangement and the areas follow the rule. An edge records the curve of the smallest name and every other curve it lies on (`ArrangementEdge::others`), and an area has every one of them among its bounds, each with the side the area lies on (`Area::bounds`). So the areas beside a contour, and the sources of a wall, already take every name into account. The loops do not follow it: a segment of a loop (`SketchSegment::entity`) carries one name, that of the curve with the smallest name, and the edge of the sheet and the faces a feature sweeps from it carry that name alone (`Side(E)`, `StartEdge(E)`, `EndEdge(E)`). Regions on Faces follow the rule already: the side face of an Extrude of a Surface Sketch is `Side` of every entity on its edge (`SurfaceRegions::entities_on`). Until the planar loops follow it, which name a shared stretch carries comes from the order of names and not from a rule. For the numbered entities and points of a sketch an entity sorts before a point, so a stretch an extension shares with its chain carries the entity.
+
+Carrying the rule to the planar loops is a change of its own, not built yet:
+
+1. A segment of a loop carries every name of its edge, set where the cycles are traced; joining consecutive pieces of one curve joins their names.
+2. The naming of the swept cells names a face `Side` of all of them, as for the regions on Faces, and the start and end edges likewise.
+3. Whoever looks up a curve or a key by the name of a segment reads each name: the Loft, the projection of a derived sketch, the sources of the walls and the translator.
+4. The Rib asks whether a source of a `Side` face is an entity of its chain.
+
+The change renames the faces of every feature with a profile where two of its curves coincide over a stretch: `Side(a)` becomes `Side(a, b)`. References to `Side(a)` still find the face, because it contains the named object (`Name::relate`), but the snapshots of parts with such sketches change.
+
 ### Tolerances
 
 | Decision | Quantity | Helper and tolerance | `Within` |

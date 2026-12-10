@@ -655,3 +655,46 @@ fn a_line_along_a_face_of_the_body_fills_the_space_on_its_side_or_fails_within()
         ParameterError::RibWithin(names)
     );
 }
+
+/// A hook on the line y = 20 in the cavity of [`BOX`]: from x = 5 back to −5, up to y = 25, across to x = 10, down to
+/// y = 20 and back to x = 7. The extension at each end runs back along the segment at the other end, so the stretches
+/// x ∈ [−5, 5] and x ∈ [7, 10] of the line lie on a segment of the chain and on an extension at once.
+const HOOK: [(f64, f64); 6] = [
+    (5.0, 20.0),
+    (-5.0, 20.0),
+    (-5.0, 25.0),
+    (10.0, 25.0),
+    (10.0, 20.0),
+    (7.0, 20.0),
+];
+
+/// The area of the pocket the hook closes with the line y = 20, x ∈ [−5, 10] and y ∈ [20, 25], in mm².
+const HOOK_POCKET: f64 = 15.0 * 5.0;
+
+#[test]
+fn a_hook_whose_extensions_run_back_along_its_own_segments_gives_the_same_rib_drawn_either_way() {
+    // Behind the hook as drawn, in front of it drawn the other way, lies the cavity but the pocket. Its part above the
+    // line borders the outside of the hook; its part below borders the chain only along the stretches the extensions
+    // share with the end segments, and is part of the rib all the same.
+    let mut reversed = HOOK;
+    reversed.reverse();
+    for (case, points, flip, last_first) in [
+        ("as drawn", HOOK, true, false),
+        ("as drawn, the curves chosen last first", HOOK, true, true),
+        ("drawn the other way", reversed, false, false),
+    ] {
+        let mut part = frame(ExtrudeExtent::Symmetric(DEPTH));
+        let before = solid_volume(part.current());
+        let names = sketch_on(&mut part, BasePlane::Front, &polyline(&points));
+        let mut curves: Vec<Reference> = (points.len()..2 * points.len() - 1)
+            .map(|k| reference(&part, &names[k][0]))
+            .collect();
+        if last_first {
+            curves.reverse();
+        }
+        let at = rib(&mut part, curves, ThinWall::Symmetric(WALL), flip).expect(case);
+        let added = solid_volume(part.current()) - before;
+        assert_volume(added, (56.0 * 36.0 - HOOK_POCKET) * WALL, case);
+        assert!(part.warnings(at).is_empty(), "{case}");
+    }
+}
