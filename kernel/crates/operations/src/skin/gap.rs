@@ -1,35 +1,48 @@
-//! The gaps of a skin: the faces that keep no region on their offset, drawn together to nodes.
+//! The gaps of a skin: the faces that keep no region on their offset, drawn together to nodes and rings.
 //!
-//! A face that keeps no region on its offset vanishes, and the faces around it close the gap. The gap is drawn
-//! together to a vertex: the face goes with every edge of its loop, and the vertices of those edges are one, a
-//! **node**. Faces that vanish beside each other are one gap with one node. Every face around the gap keeps its other
-//! edges: in its loop the edge before the gap is followed by the edge after it, which is its corner at the node. The
-//! plan of the skin is made on that topology, and the rule of its vertices holds at the node: the faces around it meet
-//! in one point, or it splits into the points every three of them meet in, with new edges between them
-//! ([`super::split`]).
+//! A face that keeps no region on its image vanishes, and the faces beside it meet where their images cut: each grows
+//! over the gap on its image until it meets the others, and the gap is drawn together to where they meet. What it is
+//! drawn together to follows from its shape:
+//!
+//! - **A disk** (a face of one loop, or faces of one loop beside each other) is drawn together to a vertex: the face
+//!   goes with every edge of its loop, and the vertices of those edges are one, a **node**. Faces that vanish beside
+//!   each other are one gap with one node. Every face around the gap keeps its other edges: in its loop the edge before
+//!   the gap is followed by the edge after it, which is its corner at the node. The rule of the vertices of the skin
+//!   holds at the node: the faces around it meet in one point, or it splits into the points every three of them meet
+//!   in, with new edges between them ([`super::split`]).
+//! - **A band between two rings** (a face of two loops, each one edge without vertices, with a different face across
+//!   each) is drawn together to one edge: the two faces across become neighbours along the branch of the intersection
+//!   of their images where the band was. The ring of the lower ID stays, and the other is drawn into it: the lane of
+//!   the face across it becomes a lane of the ring that stays.
+//!
+//! The plan of the skin is made on that topology.
 //!
 //! | A face keeps no region | Told by |
 //! |---|---|
 //! | its surface is turned inside out everywhere by its distance (a round of a radius below the thickness) | the surface alone, before any point ([`GeometricAlgorithmsSurface::inverted_by`]) |
 //! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no corner of its new loop lies on its side of all its other edges ([`keeps_no_region`]) |
+//! | its loops have passed each other everywhere | once the plan is made: no point of a loop lies on the side of another it lay on before (`loop_sides` of the skin) |
 //!
 //! | The gap | Faces around it | The new geometry |
 //! |---|---|---|
 //! | a face with three neighbours | 3 | the point the three meet in |
 //! | a strip between two faces with two ends | 4 | the two faces become neighbours: a point at each end and the edge between them |
 //! | a face with k neighbours, or several faces that are a disk together | k | the split of a vertex with k faces |
+//! | a band between two rings | 2 | the edge between the two faces across the rings |
 //! | the faces around it do not meet so | | the failure that showed the gap |
 //!
-//! Not covered, and failing with what showed the gap: a face of several loops; a gap at the boundary of the faces of
-//! the skin or at a step; a gap that is no disk (a face around it loses every edge, or an edge outside it joins two
-//! of its vertices).
+//! Not covered, and failing with what showed the gap: a face of more than two loops, or of two loops that are not one
+//! ring edge each, or with the same face across both; a band whose faces across do not meet, which would close each
+//! ring on its own face (the wall of a through hole moved past its axis); a gap at the boundary of the faces of the
+//! skin or at a step; a gap that is no disk (a face around it loses every edge, or an edge outside it joins two of its
+//! vertices).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance};
-use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneRef, VertexId, VertexRef, World};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneRef, LoopRef, VertexId, VertexRef, World};
 
 use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, lanes_in};
 
@@ -42,17 +55,22 @@ const JUDGED_EDGES_MAX: usize = 5;
 /// lie on, and a loop of one or two edges has none.
 const JUDGED_EDGES_MIN: usize = 3;
 
-/// The gaps of a skin: the faces that vanish, the edges that go with them and the vertices they draw together.
+/// The gaps of a skin: the faces that vanish, the edges that go with them, the vertices they draw together and the
+/// rings they draw into one.
 ///
-/// Invariant: `edges` are the edges of the loops of `faces`, each with two vertices and its other face among the
-/// faces of the skin; `node` maps every vertex of those edges to the vertex of the lowest ID among those it is drawn
-/// together with, itself among them. Established by [`Gaps::with`].
+/// Invariant: every face of `faces` is a disk or a band. `edges` are the edges of the loops of the disks, each with two
+/// vertices and its other face among the faces of the skin; `node` maps every vertex of those edges to the vertex of
+/// the lowest ID among those it is drawn together with, itself among them. `rings` holds per band its two rings, each
+/// an edge without vertices whose other face is one of the skin and no gap, the two faces different: by the ring of
+/// the lower ID the one of the higher ID and the band; no ring is an edge of a disk, which has vertices. Established by
+/// [`Gaps::with`].
 #[derive(Clone, Debug, Default)]
 pub(super) struct Gaps {
     /// Per face that vanishes, the failure that showed it.
     faces: BTreeMap<FaceId, SkinError>,
     edges: BTreeSet<EdgeId>,
     node: BTreeMap<VertexId, VertexId>,
+    rings: BTreeMap<EdgeId, (EdgeId, FaceId)>,
 }
 
 impl Gaps {
@@ -61,9 +79,31 @@ impl Gaps {
         self.faces.contains_key(&face)
     }
 
-    /// Whether `edge` goes with a face that vanishes.
+    /// Whether `edge` goes with a face that vanishes: an edge of a disk. The rings of a band do not go; they are drawn
+    /// into one ([`Gaps::ring_of`]).
     pub(super) fn holds_edge(&self, edge: EdgeId) -> bool {
         self.edges.contains(&edge)
+    }
+
+    /// The edge whose image `edge` gets: the ring of the lower ID of a band for its other ring, else the edge itself.
+    ///
+    /// # Cost
+    /// O(bands).
+    pub(super) fn ring_of(&self, edge: EdgeId) -> EdgeId {
+        self.rings
+            .iter()
+            .find(|(_, (drawn, _))| *drawn == edge)
+            .map_or(edge, |(&ring, _)| ring)
+    }
+
+    /// The ring drawn into `edge`, for the ring of the lower ID of a band; none for any other edge.
+    pub(super) fn drawn_into(&self, edge: EdgeId) -> Option<EdgeId> {
+        self.rings.get(&edge).map(|&(drawn, _)| drawn)
+    }
+
+    /// The failure that showed the band whose rings are drawn into `edge`; none for an edge no ring is drawn into.
+    pub(super) fn ring_cause(&self, edge: EdgeId) -> Option<SkinError> {
+        self.rings.get(&edge).map(|(_, band)| self.faces[band])
     }
 
     /// The vertex that names the node of `vertex`: the one of the lowest ID among those it is drawn together with,
@@ -88,12 +128,13 @@ impl Gaps {
         Node { vertices }
     }
 
-    /// The gaps with `face` added, which `why` showed to keep no region. None where the rule does not cover it: it
-    /// vanishes already, has more than one loop, or an edge of it has no two vertices or no second face among the
-    /// faces of the skin (`index` by their IDs), the boundary of the skin.
+    /// The gaps with `face` added, which `why` showed to keep no region: as a disk where it has one loop, as a band
+    /// where it has two ([`Gaps::with_band`]). None where the rule does not cover it: it vanishes already, has more
+    /// than two loops, or as a disk an edge of it has no two vertices or no second face among the faces of the skin
+    /// (`index` by their IDs), the boundary of the skin.
     ///
     /// # Cost
-    /// O(lanes of the face + vertices of the gaps).
+    /// O(lanes of the face + vertices of the gaps + bands).
     pub(super) fn with(
         &self,
         world: &World,
@@ -105,8 +146,10 @@ impl Gaps {
             return None;
         }
         let mut loops = world.face(face).loops();
-        let (Some(only), None) = (loops.next(), loops.next()) else {
-            return None;
+        let only = match (loops.next(), loops.next(), loops.next()) {
+            (Some(only), None, _) => only,
+            (Some(first), Some(second), None) => return self.with_band(index, face, [first, second], why),
+            _ => return None,
         };
         let mut gaps = self.clone();
         gaps.faces.insert(face, why);
@@ -131,6 +174,48 @@ impl Gaps {
         for vertex in drawn {
             gaps.node.insert(vertex, name);
         }
+        Some(gaps)
+    }
+
+    /// The gaps with the band `face` of the two loops `loops` added, which `why` showed to keep no region: its two
+    /// rings are drawn into the one of the lower ID. None where it is no band between two rings: a loop is not one edge
+    /// without vertices, the edge has no second face among the faces of the skin (`index` by their IDs), or the faces
+    /// across the two are one face, the band itself or a gap.
+    ///
+    /// # Cost
+    /// O(lanes of the two edges + faces of the gaps).
+    fn with_band(
+        &self,
+        index: &BTreeMap<FaceId, usize>,
+        face: FaceId,
+        loops: [LoopRef<'_>; 2],
+        why: SkinError,
+    ) -> Option<Gaps> {
+        // The ring of a loop and the face across it.
+        let ring = |lane_loop: LoopRef<'_>| {
+            let mut lanes = lane_loop.lanes();
+            let (Some(lane), None) = (lanes.next(), lanes.next()) else {
+                return None;
+            };
+            let edge = lane.edge();
+            if edge.start().is_some() || edge.end().is_some() {
+                return None;
+            }
+            let [first, second] = lanes_in(edge, index)[..] else {
+                return None;
+            };
+            let across = if first.id() == lane.id() { second } else { first };
+            Some((edge.id(), across.face().id()))
+        };
+        let [(a, beyond_a), (b, beyond_b)] = [ring(loops[0])?, ring(loops[1])?];
+        let gone = |beyond: FaceId| beyond == face || self.holds_face(beyond);
+        if beyond_a == beyond_b || gone(beyond_a) || gone(beyond_b) {
+            return None;
+        }
+        let (kept, drawn) = if a < b { (a, b) } else { (b, a) };
+        let mut gaps = self.clone();
+        gaps.faces.insert(face, why);
+        gaps.rings.insert(kept, (drawn, face));
         Some(gaps)
     }
 
@@ -301,6 +386,7 @@ mod tests {
     use pm_topology::{EdgeRef, World};
 
     use super::*;
+    use crate::blend_tests::chamfered_hole;
     use crate::boolean_tests::block;
 
     /// The cube of edge 10 with all its faces as the faces of a skin, and its face whose lanes all run along z = 10.
@@ -434,6 +520,44 @@ mod tests {
         let name = *drawn.iter().next().expect("six vertices");
         assert!(drawn.iter().all(|&vertex| gaps.node_of(vertex) == name));
         assert_eq!(gaps.node(&world, name).vertices().len(), 6);
+    }
+
+    #[test]
+    fn a_band_between_two_rings_draws_them_into_the_one_of_the_lower_id() {
+        // The chamfer on the rim of a hole: a face of two loops, each one ring, the top across the one and the wall of
+        // the hole across the other. Its rings stay, drawn into one; the top of the block, of a loop of four edges and
+        // the ring, is no band.
+        let mut world = World::new();
+        let (body, band) = chamfered_hole(&mut world, 1.0);
+        let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+        let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &face)| (face, k)).collect();
+        let rings: Vec<EdgeId> = world.face(band).lanes().map(|lane| lane.edge().id()).collect();
+        let [low, high] = [rings[0].min(rings[1]), rings[0].max(rings[1])];
+        let none = Gaps::default();
+        assert_eq!(
+            (none.ring_of(high), none.drawn_into(low), none.ring_cause(low)),
+            (high, None, None)
+        );
+        let why = SkinError::LoopsPass(band);
+        let gaps = none.with(&world, &index, band, why).expect("a band between two rings");
+        assert!(gaps.holds_face(band));
+        assert!(!gaps.holds_edge(low) && !gaps.holds_edge(high));
+        assert_eq!((gaps.ring_of(high), gaps.ring_of(low)), (low, low));
+        assert_eq!((gaps.drawn_into(low), gaps.drawn_into(high)), (Some(high), None));
+        assert_eq!((gaps.ring_cause(low), gaps.ring_cause(high)), (Some(why), None));
+        assert_eq!(gaps.first_cause(), Some(why));
+        // The band vanishes once, and a face across it does not vanish beside it.
+        assert!(gaps.with(&world, &index, band, why).is_none());
+        let top = world
+            .edge(low)
+            .faces()
+            .chain(world.edge(high).faces())
+            .find(|face| face.id() != band && face.loops().count() == 2)
+            .expect("the top, of its outer loop and the ring");
+        assert!(
+            none.with(&world, &index, top.id(), why).is_none(),
+            "a loop of four edges is no ring"
+        );
     }
 
     #[test]

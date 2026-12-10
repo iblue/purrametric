@@ -4433,8 +4433,20 @@ pub(crate) fn chamfer(
     blend_sections(world, body, &[(edges, section)], BlendOptions::default())
 }
 
+/// The block 40 × 40 × 20 with a through hole of radius 5 about the vertical axis through (20, 20), whose rim at the
+/// top is chamfered by `width` × `width`: the body and the chamfer, a band between the ring on the top and the ring on
+/// the wall of the hole.
+pub(crate) fn chamfered_hole(world: &mut World, width: f64) -> (BodyId, FaceId) {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+    let tool = column(world, 2, 20.0, 20.0, 5.0, -1.0, 22.0);
+    let holed = world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole").bodies[0];
+    let rim = ring_at(world, holed, 20.0);
+    let made = chamfer(world, holed, vec![rim], width, width).expect("the chamfer of the rim");
+    (holed, made.faces[0])
+}
+
 /// The ring edge of `body` at the height `z`.
-fn ring_at(world: &World, body: BodyId, z: f64) -> EdgeId {
+pub(crate) fn ring_at(world: &World, body: BodyId, z: f64) -> EdgeId {
     world
         .body(body)
         .edges()
