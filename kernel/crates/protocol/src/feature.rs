@@ -1248,7 +1248,7 @@ pub enum EndCondition {
 
 /// What an extrusion, a revolution or a sweep builds from its profile: the dimension of what it sweeps decides the
 /// kind of its bodies.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ProfileResult {
@@ -1257,6 +1257,14 @@ pub enum ProfileResult {
     Solid {
         /// What happens to the solids.
         operation: ToolOperation,
+    },
+    /// Solids from the wall of the contours of the profile (its regions and its curves), and what happens to them. A
+    /// loft has no wall and fails with one.
+    Thin {
+        /// What happens to the solids.
+        operation: ToolOperation,
+        /// The thickness of the wall on each side of the contours.
+        wall: ThinWallSpec,
     },
     /// Sheets from the contours of the profile, each a new body: the boundaries of its regions, and its curves, which
     /// form chains where they share a point.
@@ -1277,10 +1285,40 @@ impl ProfileResult {
     /// ```
     pub fn scope(&self) -> &[NameId] {
         match self {
-            ProfileResult::Solid { operation } => operation.scope(),
+            ProfileResult::Solid { operation } | ProfileResult::Thin { operation, .. } => operation.scope(),
             ProfileResult::Surface => &[],
         }
     }
+}
+
+/// The thickness of a wall on each side of its contours, in millimetres, each above 0. The front of a contour lies
+/// right of it seen from the normal of its sketch: away from a region for the outline of a region.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ThinWallSpec {
+    /// The whole thickness in front of the contours.
+    Front {
+        /// The thickness.
+        thickness: f64,
+    },
+    /// The whole thickness behind the contours.
+    Back {
+        /// The thickness.
+        thickness: f64,
+    },
+    /// Half the thickness on each side.
+    Symmetric {
+        /// The whole thickness.
+        thickness: f64,
+    },
+    /// A thickness of its own on each side.
+    TwoSides {
+        /// The thickness in front.
+        front: f64,
+        /// The thickness behind.
+        back: f64,
+    },
 }
 
 /// What happens to the bodies an extrusion, a revolution, a sweep or a loft makes.
@@ -2327,8 +2365,11 @@ pub enum FeatureParameter {
         /// The direction or the arm.
         direction: OfTwo,
     },
-    /// The thickness of a thickened sheet or the walls of a hollowed solid.
+    /// The thickness of a thickened sheet or the walls of a hollowed solid; of the wall of a thin extrusion, revolution
+    /// or sweep its one thickness, or the thickness in front of two sides.
     Thickness,
+    /// The thickness behind the contours of the wall of two sides of a thin extrusion, revolution or sweep.
+    SecondThickness,
     /// The strength of the fairing of a meowNURBS sheet, a share.
     Strength,
     /// A coordinate of the vector of the translation of a transform.

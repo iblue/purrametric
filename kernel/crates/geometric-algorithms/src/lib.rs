@@ -37,6 +37,7 @@ mod blend_build;
 #[cfg(test)]
 mod blend_fixtures;
 mod branch_through;
+mod chain_offset;
 mod check;
 mod create;
 mod curve_curve;
@@ -88,6 +89,7 @@ pub use answers::IntersectionAnswers;
 pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
+pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
@@ -112,7 +114,6 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
-pub use spine::GeometricAlgorithmsChain;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
@@ -120,7 +121,7 @@ pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
+    BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve, CurveChain,
     CurveContinuation, CurveEval, DomainLimit, Frame, Frame2, Line, NormalSide, NurbsCurve, NurbsSurface, PCurve,
     Plane, Surface, SweepMotion,
 };
@@ -2302,6 +2303,94 @@ pub trait GeometricAlgorithmsPCurve {
     fn sample_measured_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 }
 
+/// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it
+/// ([`Self::spines`]), and the chain moved sideways in its plane ([`Self::offset_in`]).
+pub trait GeometricAlgorithmsChain {
+    /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
+    /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
+    /// along, for every sweep (of a profile, of a control cage). A piece whose curve is its own spine stays as it is; a
+    /// curve on a surface without its higher derivatives in closed form becomes its fit with its ends held, or a
+    /// periodic fit where it is the lone piece of a closed chain. The joints of the chain, decided by the points and
+    /// the tangents of the pieces there, are those of the chain given.
+    ///
+    /// # Returns
+    /// The chain of spines.
+    ///
+    /// # Errors
+    /// The position in the chain of the first piece whose fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A clone of every curve (a pointer for a NURBS curve and a curve on a surface); per piece that is fitted, the fit
+    /// of [`GeometricAlgorithmsCurve::spine`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line is its own spine: the chain stays as it is.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 2.0, false)], false);
+    /// assert_eq!(chain.spines().expect("a line"), chain);
+    /// ```
+    fn spines(&self) -> Result<CurveChain, usize>;
+
+    /// The offset of the chain in `plane` by `distance`: every piece moved sideways, to the left of the chain seen
+    /// from the side the normal of the plane points to for a positive distance and to its right for a negative one,
+    /// and the moved pieces joined again at the corners by `join`. At a corner where the moved ends coincide they
+    /// join there; elsewhere they join at the crossing of the moved neighbours, each continued naturally beyond its
+    /// ends (a line straight on, a circle as that circle, any other curve along the circle of its curvature at its
+    /// end), that lies nearest to the corner; with [`Join::Round`] the outer side of a corner is an arc about it
+    /// instead. At the ends of an open chain the moved pieces end on the normals of the chain. The whole rule with its
+    /// table of corners stands in the module [`chain_offset`](crate::Join).
+    ///
+    /// # Parameters
+    /// - `plane`: the plane the chain lies in.
+    /// - `distance`: the distance in mm, signed by the side.
+    /// - `join`: how the outer side of a corner is closed.
+    ///
+    /// # Returns
+    /// The moved pieces in the order and direction of the chain, each with the piece or the corner it comes from and
+    /// the points of its joints, which neighbours share ([`MovedPiece`]); a closed chain gives a closed offset, an open
+    /// one an open offset.
+    ///
+    /// # Preconditions
+    /// The chain lies in `plane` within the linear resolution and every piece is regular over its range; `distance`
+    /// is finite and not 0.
+    ///
+    /// # Errors
+    /// [`ChainOffsetError::NotRegular`] where a moved piece is not regular (the distance reaches a centre of
+    /// curvature on its side); [`ChainOffsetError::NoCrossing`] where the moved neighbours of a corner do not cross,
+    /// or cross in two points at the same distance from it; [`ChainOffsetError::Reverses`] where the chain runs back
+    /// the way it came at a corner; [`ChainOffsetError::Vanishes`] where the joints of a moved piece meet or pass each
+    /// other.
+    ///
+    /// # Cost
+    /// Per piece a moved curve between its joints, in closed form for a line and a circle (no evaluation of the
+    /// plane) and a fit otherwise; per corner that is no tangent the crossings of the moved neighbours, in closed form
+    /// where both are lines and circles, and a fit of each other piece there.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::Join;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Frame, Line, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // An open corner of two lines of length 10, offset by 2 to its inner side: both cut back by 2 at the corner.
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let along_x = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 10.0, false);
+    /// let along_y = ChainPiece::new(Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), Vec3::Y)), 0.0, 10.0, false);
+    /// let chain = CurveChain::new(vec![along_x, along_y], false);
+    /// let moved = chain.offset_in(&plane, 2.0, Join::Mitre).expect("an offset");
+    /// assert!(moved[0].end.dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-9);
+    /// // Both pieces share the point of their joint.
+    /// assert_eq!(moved[0].end, moved[1].start);
+    /// ```
+    fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>;
+}
+
 impl GeometricAlgorithmsCurve for Curve {
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
         create::extrude(self, vector, tol)
@@ -2800,6 +2889,16 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
     fn sample_measured_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_measured_on(self, surface, t0, t1, chord, angle)
+    }
+}
+
+impl GeometricAlgorithmsChain for CurveChain {
+    fn spines(&self) -> Result<CurveChain, usize> {
+        spine::spines(self)
+    }
+
+    fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError> {
+        chain_offset::offset_in(self, plane, distance, join)
     }
 }
 

@@ -36,7 +36,9 @@
 //! middle of the edge it resolved to (`edge`); every feature gets the block `located` with `faces` (per face name it
 //! names, the interior points of the faces of that name in the state before the feature, with their normals; no point
 //! where the old part has no such face, which the name then does not name), `sheets` (the same for the faces of the
-//! sheets it names by their keys), for a sketch its `frame` and its solved `points`, and `after` (the error of the
+//! sheets it names by their keys), for a sketch its `frame` and its solved `points`, for a thin extrude or revolve
+//! with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the middle of its
+//! first piece and the unit vector `front` towards its old front there, in space), and `after` (the error of the
 //! feature in the old regeneration and, for a plane, its frame). A face is then the face of this kernel at such a
 //! point, an edge the edge nearest to its point within [`locate::AT_REACH`] of the size of the part with as many faces
 //! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose

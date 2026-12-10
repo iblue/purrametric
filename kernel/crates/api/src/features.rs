@@ -25,7 +25,7 @@ use pm_features::{
     ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
     RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement,
     SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
     ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
     TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
     TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
@@ -48,8 +48,8 @@ use pm_protocol::feature::{
     MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
     ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
     ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SpringView,
-    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
@@ -969,7 +969,31 @@ fn result_view(result: &KernelResult, names: &mut NameTable) -> ProfileResult {
         KernelResult::Solid(operation) => ProfileResult::Solid {
             operation: operation_view(operation, names),
         },
+        KernelResult::Thin { operation, wall } => ProfileResult::Thin {
+            operation: operation_view(operation, names),
+            wall: wall_view(*wall),
+        },
         KernelResult::Surface => ProfileResult::Surface,
+    }
+}
+
+/// The wire form of the thickness of a wall.
+fn wall_view(wall: ThinWall) -> ThinWallSpec {
+    match wall {
+        ThinWall::Front(thickness) => ThinWallSpec::Front { thickness },
+        ThinWall::Back(thickness) => ThinWallSpec::Back { thickness },
+        ThinWall::Symmetric(thickness) => ThinWallSpec::Symmetric { thickness },
+        ThinWall::TwoSides { front, back } => ThinWallSpec::TwoSides { front, back },
+    }
+}
+
+/// The thickness of a wall from its wire form.
+fn kernel_wall(wall: ThinWallSpec) -> ThinWall {
+    match wall {
+        ThinWallSpec::Front { thickness } => ThinWall::Front(thickness),
+        ThinWallSpec::Back { thickness } => ThinWall::Back(thickness),
+        ThinWallSpec::Symmetric { thickness } => ThinWall::Symmetric(thickness),
+        ThinWallSpec::TwoSides { front, back } => ThinWall::TwoSides { front, back },
     }
 }
 
@@ -1917,13 +1941,18 @@ fn kernel_operation(
     })
 }
 
-/// What a feature builds from its profile, from its wire form: a solid with the references of its scope, or a surface.
+/// What a feature builds from its profile, from its wire form: a solid or a wall with the references of its scope, or
+/// a surface.
 ///
 /// # Errors
 /// Those of [`kernel_operation`].
 fn kernel_result(result: &ProfileResult, input: &mut Input<'_>, names: &NameTable) -> Result<KernelResult, Refusal> {
     Ok(match result {
         ProfileResult::Solid { operation } => KernelResult::Solid(kernel_operation(operation, input, names)?),
+        ProfileResult::Thin { operation, wall } => KernelResult::Thin {
+            operation: kernel_operation(operation, input, names)?,
+            wall: kernel_wall(*wall),
+        },
         ProfileResult::Surface => KernelResult::Surface,
     })
 }
@@ -2530,6 +2559,7 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
             direction: of_two(direction),
         },
         KernelParameter::Thickness => FeatureParameter::Thickness,
+        KernelParameter::SecondThickness => FeatureParameter::SecondThickness,
         KernelParameter::Strength => FeatureParameter::Strength,
         KernelParameter::Vector(axis) => FeatureParameter::Vector {
             axis: match axis {
@@ -2593,6 +2623,7 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
             KernelParameter::ModifiedPlace(set(entry), of_two(direction))
         }
         FeatureParameter::Thickness => KernelParameter::Thickness,
+        FeatureParameter::SecondThickness => KernelParameter::SecondThickness,
         FeatureParameter::Strength => KernelParameter::Strength,
         FeatureParameter::Vector { axis } => KernelParameter::Vector(match axis {
             Coordinate::X => KernelCoordinate::X,

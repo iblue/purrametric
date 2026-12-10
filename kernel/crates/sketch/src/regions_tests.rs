@@ -277,7 +277,7 @@ fn neighbouring_regions_merge_into_one_profile() {
     let names: Vec<Name> = s.regions().expect("regions").into_iter().map(|r| r.name).collect();
     let profiles = s.profiles(&names).expect("profiles");
     assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].regions, names);
+    assert_eq!(profiles[0].sources, names);
     assert_eq!(profiles[0].loops.len(), 1);
     let lane = &profiles[0].loops[0];
     assert_eq!(lane.segments.len(), 1);

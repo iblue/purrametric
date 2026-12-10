@@ -325,6 +325,9 @@ impl Coded for ParameterError {
             ParameterError::SectionsOpenAndClosed => {
                 data.segment("SectionsOpenAndClosed");
             }
+            ParameterError::ThinLoft => {
+                data.segment("ThinLoft");
+            }
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
             }
@@ -1165,6 +1168,15 @@ impl Coded for SketchError {
             }
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);
+            }
+            SketchError::WallTooThick(name) => {
+                data.segment("WallTooThick").objects([name]);
+            }
+            SketchError::WallCornerOpen(names) => {
+                data.segment("WallCornerOpen").objects(names);
+            }
+            SketchError::WallReverses(names) => {
+                data.segment("WallReverses").objects(names);
             }
             SketchError::KnotMultiplicity(name) => {
                 data.segment("KnotMultiplicity").objects([name]);

@@ -32,6 +32,8 @@ import {
   selectedProfile,
   tabResultKind,
   withResultKind,
+  resultNumbers,
+  ThinSection,
 } from './tool-body';
 import { axisChoiceField } from './pattern';
 
@@ -106,6 +108,7 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':
@@ -175,7 +178,7 @@ export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
   };
 }
 
-function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
+function SweepPage({ spec, awaiting, failure, change }: FeaturePageProps<'sweep'>) {
   const { app } = useUiContext();
   const props = { spec, awaiting, change };
   return (
@@ -197,20 +200,23 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
         />
         <SelectionBox field={DIRECTION} spec={spec} change={change} />
       </Section>
+      <ThinSection {...props} failure={failure} />
       <OperationSection {...props} scope={SCOPE} />
     </>
   );
 }
 
-/** The numbers of a sweep: its twist. */
-const SWEEP_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'twist' }];
+/** The numbers of a sweep: its twist, and the thicknesses of a wall (see `resultNumbers`). */
+function sweepNumbers(spec: SweepSpec): readonly Revived<FeatureParameter>[] {
+  return [{ type: 'twist' }, ...resultNumbers(spec.result)];
+}
 
 /** The sweep feature in the registry. */
 export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   kind: 'sweep',
   icon: 'sweep',
   label: 'token.Sweep',
-  numbers: () => SWEEP_NUMBERS,
+  numbers: sweepNumbers,
   fields: (spec) => [PROFILE[spec.result.type], PATH, DIRECTION, SCOPE],
   previewable: complete,
   previewModes: true,

@@ -263,6 +263,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':
@@ -318,6 +319,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'upToOffset':
       case 'modifiedPlace':
       case 'thickness':
+      case 'secondThickness':
       case 'strength':
       case 'vector':
       case 'factor':

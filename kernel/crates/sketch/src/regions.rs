@@ -1,8 +1,11 @@
 //! Regions: the connected areas of the plane that the entities of a sketch bound without one running through them.
 //!
-//! The usual method for an arrangement of curves: the curves cut at their intersections into a plane graph
-//! ([`crate::graph`], steps 1–5), the edges ordered at every node by their angle, and the boundaries of the areas
-//! traced as cycles, every area to the left of its boundary. Then:
+//! Steps 6 to 11 take only an arrangement of named curves, whatever the curves are: the areas of an arrangement
+//! ([`Area`], [`areas`]) are those of the entities for the regions and those of the loops of walls for the walls of
+//! thin features. Only the names of step 12 belong to the regions. The usual method for an arrangement of curves:
+//! the curves cut at their intersections into a plane graph ([`crate::graph`], steps 1–5), the edges ordered at every
+//! node by their angle, and the boundaries of the areas traced as cycles, every area to the left of its boundary.
+//! Then:
 //!
 //! 6. **Order at the nodes:** counterclockwise by the tangent leaving the node; on a tie within the angular
 //!    resolution by signed curvature; curves equal in both touch to second order: `IntersectionFailed`.
@@ -67,6 +70,35 @@ use crate::sketch::{Sketch, SketchSpace};
 /// a metre that is 6·10⁻⁵ mm wide, below the minimum size of a feature at the linear resolution.
 const INTERIOR_OFFSET_STEPS: u32 = 12;
 
+/// An area of an arrangement of named curves (steps 6 to 11 of the module): a connected area bounded by the curves,
+/// with its loops, the curves bounding it and the number of components around it. The regions are the areas of the
+/// arrangement of the entities, named; the walls of thin features take the areas of the arrangement of their loops.
+///
+/// Invariant: `loops[0]` is the outer contour, counterclockwise seen from +z; the further loops are the holes,
+/// clockwise; every loop has the area to its left. `bounds` is sorted like `Evidence::Bounded`. Established by
+/// [`areas`].
+#[derive(Clone, Debug)]
+pub(crate) struct Area {
+    /// The bounding curves with the side the area lies on, those of the holes included; sorted by curve, then side.
+    pub(crate) bounds: Vec<Bound>,
+    /// The boundary: the outer contour, then the holes. One segment per edge of the arrangement.
+    pub(crate) loops: Vec<SketchLoop>,
+    /// The box of the outer contour.
+    pub(crate) bounding_box: Box3,
+    /// The number of connected components of the arrangement whose areas surround this area's component (step 10).
+    pub(crate) nesting: usize,
+}
+
+impl Area {
+    /// Points inside the area, away from its loops, as [`Region::interior_points`].
+    ///
+    /// # Cost
+    /// Lazily, per point one evaluation and at most [`INTERIOR_OFFSET_STEPS`] tests whether the area contains it.
+    pub(crate) fn interior_points(&self) -> impl Iterator<Item = Vec3> + '_ {
+        interior_points(&self.loops, &self.bounding_box)
+    }
+}
+
 /// A region of a planar sketch: a connected area bounded by its entities.
 ///
 /// Invariant: `loops[0]` is the outer contour, counterclockwise seen from +z; the further loops are the holes,
@@ -119,15 +151,7 @@ impl Region {
     /// # Cost
     /// Per loop a ray against each of its segments.
     pub fn contains_point(&self, p: Vec3) -> Option<bool> {
-        let mut sum = 0;
-        for lane in &self.loops {
-            sum += winding(p, lane, &self.bounding_box)?;
-        }
-        match sum {
-            0 => Some(false),
-            1 => Some(true),
-            w => panic!("a point lies inside the loops of a region 0 or 1 times, got {w}"),
-        }
+        contains_point(&self.loops, &self.bounding_box, p)
     }
 
     /// Points inside the region, away from its loops: per point of its outer contour (in the order of the points of
@@ -142,27 +166,7 @@ impl Region {
     /// # Cost
     /// Lazily, per point one evaluation and at most [`INTERIOR_OFFSET_STEPS`] tests of [`Region::contains_point`].
     pub fn interior_points(&self) -> impl Iterator<Item = Vec3> + '_ {
-        let size = self.bounding_box.diagonal();
-        let lane = &self.loops[0];
-        (1..=CONTAINMENT_PROBE_DEPTH)
-            .flat_map(move |depth| {
-                let parts = 1_usize << depth;
-                lane.segments.iter().flat_map(move |segment| {
-                    (1..parts)
-                        .step_by(2)
-                        .map(move |i| (segment, part_bound(segment.t0, segment.t1, parts, i)))
-                })
-            })
-            .filter_map(move |(segment, t)| {
-                let along = segment.curve.derivative(t).normalized()?;
-                let along = if segment.reversed { -along } else { along };
-                // The region lies to the left of its loops.
-                let inward = Vec3::Z.cross(along);
-                let on = segment.curve.eval(t);
-                (1..=INTERIOR_OFFSET_STEPS)
-                    .map(|k| on + inward * (size / (4_u32.pow(k) as f64)))
-                    .find(|&p| self.contains_point(p) == Some(true))
-            })
+        interior_points(&self.loops, &self.bounding_box)
     }
 
     /// True if the region belongs to the profile of the sketch as a whole: by the even-odd rule, a region whose nesting
@@ -318,82 +322,21 @@ impl Sketch {
             SketchSpace::Spatial => return Ok(Vec::new()),
         }
         let arrangement = self.arrangement()?.without_bridges();
-        let cycles = cycles(&arrangement)?;
-        let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
-        // The positive cycle whose hole the negative cycle of a component is, by component; none for an outermost one.
-        let components = cycles.iter().map(|c| c.component + 1).max().unwrap_or(0);
-        let mut surrounding: Vec<Option<usize>> = vec![None; components];
-        // Only a positive cycle whose box meets the box of a negative one can contain it: a tree over the boxes of
-        // the positive cycles finds those, so that a sketch of thousands of holes does not test every pair.
-        let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].positive).collect();
-        let tree = BoxTree::new(positives.iter().map(|&c| cycles[c].bounding_box).collect());
-        for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| !c.positive) {
-            let mut container: Option<usize> = None;
-            for p in tree.query(&negative.bounding_box).into_iter().map(|i| positives[i]) {
-                let positive = &cycles[p];
-                if positive.component == negative.component || !contains(positive, negative) {
-                    continue;
-                }
-                if container.is_none_or(|c| {
-                    compare_exact(
-                        positive.area,
-                        cycles[c].area,
-                        "areas of cycles that contain the same one and so nest, the inner one smaller by the area \
-                         between them: the smallest is the container",
-                    ) == Ordering::Less
-                }) {
-                    container = Some(p);
-                }
-            }
-            if let Some(c) = container {
-                holes[c].push(n);
-                surrounding[negative.component] = Some(c);
-            }
-        }
-        let nesting = nestings(&cycles, &surrounding);
-        let mut regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3, usize)> = Vec::new();
-        for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.positive) {
-            let members: Vec<&Cycle> = std::iter::once(outer)
-                .chain(holes[p].iter().map(|&h| &cycles[h]))
-                .collect();
-            let mut bounds = Vec::new();
-            for cycle in &members {
-                for &d in &cycle.darts {
-                    let (edge, forward) = (&arrangement.edges[d / 2], d.is_multiple_of(2));
-                    let side = |along: bool| if along { RegionSide::Left } else { RegionSide::Right };
-                    bounds.push(Bound {
-                        entity: arrangement.curves[edge.curve].name.clone(),
-                        side: side(forward),
-                    });
-                    for &(other, same) in &edge.others {
-                        bounds.push(Bound {
-                            entity: arrangement.curves[other].name.clone(),
-                            side: side(forward == same),
-                        });
-                    }
-                }
-            }
-            let Evidence::Bounded(bounds) = Evidence::bounded(bounds) else {
-                unreachable!("Evidence::bounded builds bounds");
-            };
-            let loops = members.iter().map(|c| c.lane.clone()).collect();
-            regions.push((bounds, loops, outer.bounding_box, nesting[outer.component]));
-        }
-        Ok(self.named(regions))
+        Ok(self.named(areas(&arrangement)?))
     }
 
     /// Step 12: names the regions and sorts them by name.
-    fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3, usize)>) -> Vec<Region> {
-        let names = self.region_names(regions.iter().map(|r| (r.0.clone(), r.2)).collect());
-        let mut named: Vec<Region> = regions
+    fn named(&self, areas: Vec<Area>) -> Vec<Region> {
+        let names = self.region_names(areas.iter().map(|a| (a.bounds.clone(), a.bounding_box)).collect());
+        let mut named: Vec<Region> = areas
             .into_iter()
             .zip(names)
-            .map(|((bounds, loops, bounding_box, nesting), name)| Region {
+            .map(|(area, name)| Region {
                 name,
-                bounds,
-                loops,
-                bounding_box,
-                nesting,
+                bounds: area.bounds,
+                loops: area.loops,
+                bounding_box: area.bounding_box,
+                nesting: area.nesting,
             })
             .collect();
         named.sort_by(|a, b| a.name.cmp(&b.name));
@@ -434,6 +377,143 @@ impl Sketch {
             })
             .collect()
     }
+}
+
+/// Steps 6 to 11 of the module: the areas of `arrangement`, every positive cycle with its holes, the curves bounding
+/// it and its nesting, in the order of the cycles.
+///
+/// # Preconditions
+/// The arrangement is a plane graph (that of a planar sketch, without its bridges where the caller wants no slits).
+///
+/// # Errors
+/// [`SketchError::IntersectionFailed`] if two curves touch at a node to second order, or a cycle bounds no area wider
+/// than the sketch resolution (two of its curves lie on each other unrecognised).
+///
+/// # Cost
+/// See the module: the order at the nodes, the tracing, and per negative cycle a query of a tree over the boxes of
+/// the positive cycles and a ray per candidate.
+pub(crate) fn areas(arrangement: &Arrangement) -> Result<Vec<Area>, SketchError> {
+    let cycles = cycles(arrangement)?;
+    let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+    // The positive cycle whose hole the negative cycle of a component is, by component; none for an outermost one.
+    let components = cycles.iter().map(|c| c.component + 1).max().unwrap_or(0);
+    let mut surrounding: Vec<Option<usize>> = vec![None; components];
+    // Only a positive cycle whose box meets the box of a negative one can contain it: a tree over the boxes of the
+    // positive cycles finds those, so that a sketch of thousands of holes does not test every pair.
+    let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].positive).collect();
+    let tree = BoxTree::new(positives.iter().map(|&c| cycles[c].bounding_box).collect());
+    for (n, negative) in cycles.iter().enumerate().filter(|(_, c)| !c.positive) {
+        let mut container: Option<usize> = None;
+        for p in tree.query(&negative.bounding_box).into_iter().map(|i| positives[i]) {
+            let positive = &cycles[p];
+            if positive.component == negative.component || !contains(positive, negative) {
+                continue;
+            }
+            if container.is_none_or(|c| {
+                compare_exact(
+                    positive.area,
+                    cycles[c].area,
+                    "areas of cycles that contain the same one and so nest, the inner one smaller by the area \
+                     between them: the smallest is the container",
+                ) == Ordering::Less
+            }) {
+                container = Some(p);
+            }
+        }
+        if let Some(c) = container {
+            holes[c].push(n);
+            surrounding[negative.component] = Some(c);
+        }
+    }
+    let nesting = nestings(&cycles, &surrounding);
+    let mut areas = Vec::new();
+    for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.positive) {
+        let members: Vec<&Cycle> = std::iter::once(outer)
+            .chain(holes[p].iter().map(|&h| &cycles[h]))
+            .collect();
+        let mut bounds = Vec::new();
+        for cycle in &members {
+            for &d in &cycle.darts {
+                let (edge, forward) = (&arrangement.edges[d / 2], d.is_multiple_of(2));
+                let side = |along: bool| if along { RegionSide::Left } else { RegionSide::Right };
+                bounds.push(Bound {
+                    entity: arrangement.curves[edge.curve].name.clone(),
+                    side: side(forward),
+                });
+                for &(other, same) in &edge.others {
+                    bounds.push(Bound {
+                        entity: arrangement.curves[other].name.clone(),
+                        side: side(forward == same),
+                    });
+                }
+            }
+        }
+        let Evidence::Bounded(bounds) = Evidence::bounded(bounds) else {
+            unreachable!("Evidence::bounded builds bounds");
+        };
+        areas.push(Area {
+            bounds,
+            loops: members.iter().map(|c| c.lane.clone()).collect(),
+            bounding_box: outer.bounding_box,
+            nesting: nesting[outer.component],
+        });
+    }
+    Ok(areas)
+}
+
+/// Whether the point `p` lies inside the area bounded by `loops` within `bounding_box`, the box of its outer contour:
+/// inside the outer contour and outside the holes, by the rays of step 9 against every loop. Empty where a ray does
+/// not decide (it meets a node, touches or runs along an edge, or `p` lies within the linear resolution of a loop).
+///
+/// # Preconditions
+/// `loops` are the loops of an area of an arrangement ([`Area`]).
+///
+/// # Cost
+/// Per loop a ray against each of its segments.
+fn contains_point(loops: &[SketchLoop], bounding_box: &Box3, p: Vec3) -> Option<bool> {
+    let mut sum = 0;
+    for lane in loops {
+        sum += winding(p, lane, bounding_box)?;
+    }
+    match sum {
+        0 => Some(false),
+        1 => Some(true),
+        w => panic!("a point lies inside the loops of an area 0 or 1 times, got {w}"),
+    }
+}
+
+/// Points inside the area bounded by `loops` within `bounding_box`, away from its loops: per point of its outer
+/// contour (in the order of the points of step 9), the first point moved into the area perpendicular to the contour
+/// by a quarter of the diagonal of its box, or a sixteenth, and so on down to [`INTERIOR_OFFSET_STEPS`] steps, that
+/// the area contains ([`contains_point`]). None for an area thinner than the smallest step everywhere.
+///
+/// # Preconditions
+/// As [`contains_point`].
+///
+/// # Cost
+/// Lazily, per point one evaluation and at most [`INTERIOR_OFFSET_STEPS`] tests of [`contains_point`].
+fn interior_points<'a>(loops: &'a [SketchLoop], bounding_box: &'a Box3) -> impl Iterator<Item = Vec3> + 'a {
+    let size = bounding_box.diagonal();
+    let lane = &loops[0];
+    (1..=CONTAINMENT_PROBE_DEPTH)
+        .flat_map(move |depth| {
+            let parts = 1_usize << depth;
+            lane.segments.iter().flat_map(move |segment| {
+                (1..parts)
+                    .step_by(2)
+                    .map(move |i| (segment, part_bound(segment.t0, segment.t1, parts, i)))
+            })
+        })
+        .filter_map(move |(segment, t)| {
+            let along = segment.curve.derivative(t).normalized()?;
+            let along = if segment.reversed { -along } else { along };
+            // The area lies to the left of its loops.
+            let inward = Vec3::Z.cross(along);
+            let on = segment.curve.eval(t);
+            (1..=INTERIOR_OFFSET_STEPS)
+                .map(|k| on + inward * (size / (4_u32.pow(k) as f64)))
+                .find(|&p| contains_point(loops, bounding_box, p) == Some(true))
+        })
 }
 
 /// Step 10: the nesting of every component, by component: 0 if it lies in no other, else one more than the nesting of
@@ -641,7 +721,7 @@ fn pieces(lane: &SketchLoop) -> Vec<PlanarPiece<'_>> {
 /// The winding number of the loop `lane` within `bounding_box` around `p` from a ray towards +x; empty if the ray
 /// does not decide (it meets a node, touches or runs along an edge, or crosses one within the linear resolution of
 /// `p`); see [`PlanarLoop::winding`], which counts the crossings.
-fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
+pub(crate) fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
     let beyond = larger_exact(
         bounding_box.max.x - p.x,
         0.0,

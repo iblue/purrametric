@@ -43,9 +43,9 @@ use pm_features::{
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
     RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch,
-    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -431,6 +431,10 @@ enum FeatureFile {
         /// the start.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<AxisChoiceFile>,
+        /// The wall of a thin extrusion. Absent in files written before features could build walls, and not written
+        /// for a solid or a surface, as the start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thin: Option<ThinFile>,
     },
     Revolve {
         name: NameIndex,
@@ -445,6 +449,9 @@ enum FeatureFile {
         extent: RevolveExtentFile,
         flip: bool,
         operation: OperationFile,
+        /// The wall of a thin revolution, as for an extrusion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thin: Option<ThinFile>,
     },
     Sweep {
         name: NameIndex,
@@ -466,6 +473,9 @@ enum FeatureFile {
         /// twist.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<AxisChoiceFile>,
+        /// The wall of a thin sweep, as for an extrusion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thin: Option<ThinFile>,
     },
     Loft {
         name: NameIndex,
@@ -495,6 +505,9 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_point: Option<PointChoiceFile>,
         operation: OperationFile,
+        /// The wall of a loft, which fails with one but keeps it as the user chose it; as for an extrusion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thin: Option<ThinFile>,
     },
     Boolean {
         name: NameIndex,
@@ -1655,6 +1668,7 @@ enum ParameterFile {
     UpToOffset(OfTwoFile),
     ModifiedPlace(usize, OfTwoFile),
     Thickness,
+    SecondThickness,
     Strength,
     Vector(CoordinateFile),
     Factor,
@@ -1778,6 +1792,7 @@ impl ParameterFile {
                 ParameterFile::ModifiedPlace(entry, OfTwoFile::of(direction))
             }
             FeatureParameter::Thickness => ParameterFile::Thickness,
+            FeatureParameter::SecondThickness => ParameterFile::SecondThickness,
             FeatureParameter::Strength => ParameterFile::Strength,
             FeatureParameter::Vector(axis) => ParameterFile::Vector(match axis {
                 Coordinate::X => CoordinateFile::X,
@@ -1832,6 +1847,7 @@ impl ParameterFile {
             ParameterFile::UpToOffset(direction) => FeatureParameter::UpToOffset(direction.which()),
             ParameterFile::ModifiedPlace(entry, direction) => FeatureParameter::ModifiedPlace(entry, direction.which()),
             ParameterFile::Thickness => FeatureParameter::Thickness,
+            ParameterFile::SecondThickness => FeatureParameter::SecondThickness,
             ParameterFile::Strength => FeatureParameter::Strength,
             ParameterFile::Vector(axis) => FeatureParameter::Vector(match axis {
                 CoordinateFile::X => Coordinate::X,
@@ -2111,6 +2127,45 @@ impl DraftFile {
         Draft {
             angle: self.angle,
             outward: self.outward,
+        }
+    }
+}
+
+/// The thickness of the wall of a thin feature on each side of its contours, in mm.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum ThinFile {
+    /// The whole thickness in front of the contours.
+    Front(f64),
+    /// The whole thickness behind the contours.
+    Back(f64),
+    /// Half the thickness on each side.
+    Symmetric(f64),
+    /// A thickness of its own on each side.
+    TwoSides { front: f64, back: f64 },
+}
+
+impl ThinFile {
+    /// The file form of the wall of a feature: none for a solid or a surface.
+    fn of(result: &ProfileResult) -> Option<ThinFile> {
+        match result {
+            ProfileResult::Thin { wall, .. } => Some(match *wall {
+                ThinWall::Front(t) => ThinFile::Front(t),
+                ThinWall::Back(t) => ThinFile::Back(t),
+                ThinWall::Symmetric(t) => ThinFile::Symmetric(t),
+                ThinWall::TwoSides { front, back } => ThinFile::TwoSides { front, back },
+            }),
+            ProfileResult::Solid(_) | ProfileResult::Surface => None,
+        }
+    }
+
+    /// The wall this file form holds.
+    fn wall(self) -> ThinWall {
+        match self {
+            ThinFile::Front(t) => ThinWall::Front(t),
+            ThinFile::Back(t) => ThinWall::Back(t),
+            ThinFile::Symmetric(t) => ThinWall::Symmetric(t),
+            ThinFile::TwoSides { front, back } => ThinWall::TwoSides { front, back },
         }
     }
 }
@@ -3197,6 +3252,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 draft: f.draft().map(DraftFile::of),
                 second_draft: f.second_draft().map(DraftFile::of),
                 direction: f.direction().map(|d| axis_file(d, table)),
+                thin: ThinFile::of(f.result()),
             }
         }
         Feature::Revolve(f) => FeatureFile::Revolve {
@@ -3212,6 +3268,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             },
             flip: f.flip(),
             operation: result_file(f.result(), table),
+            thin: ThinFile::of(f.result()),
         },
         Feature::Sweep(f) => FeatureFile::Sweep {
             name: table.name(f.header().name()),
@@ -3222,6 +3279,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             twist: f.twist(),
             operation: result_file(f.result(), table),
             direction: f.direction().map(|d| axis_file(d, table)),
+            thin: ThinFile::of(f.result()),
         },
         Feature::Loft(f) => FeatureFile::Loft {
             name: table.name(f.header().name()),
@@ -3247,6 +3305,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             first_point: f.points().first.as_ref().map(|p| point_file(p, table)),
             last_point: f.points().last.as_ref().map(|p| point_file(p, table)),
             operation: result_file(f.result(), table),
+            thin: ThinFile::of(f.result()),
         },
         Feature::Boolean(f) => {
             let mut list = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect::<Vec<_>>();
@@ -4028,10 +4087,11 @@ fn seed_operation_file(seed: &Seed, table: &mut NameWriter) -> OperationFile {
     }
 }
 
-/// The file form of what a feature builds from its profile.
+/// The file form of what a feature builds from its profile: the operation of a solid or a wall, whose wall is written
+/// apart ([`ThinFile::of`]), or a surface.
 fn result_file(result: &ProfileResult, table: &mut NameWriter) -> OperationFile {
     match result {
-        ProfileResult::Solid(operation) => operation_file(operation, table),
+        ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => operation_file(operation, table),
         ProfileResult::Surface => OperationFile::Surface,
     }
 }
@@ -4955,19 +5015,25 @@ impl<'f> NameReader<'f> {
     /// the feature in a refusal, e.g. "an extrusion".
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] for a profile without a reference; those of the references.
+    /// [`Refusal::BadRequest`] for a profile without a reference, and for a wall with a surface as the operation;
+    /// those of the references.
     fn profile(
         &self,
         profile: &[ReferenceFile],
         operation: &OperationFile,
+        thin: Option<ThinFile>,
         feature: &str,
     ) -> Result<(Vec<Reference>, ProfileResult), Refusal> {
         if profile.is_empty() {
             return Err(Refusal::BadRequest(format!("{feature} without a profile")));
         }
-        let result = match operation {
-            OperationFile::Surface => ProfileResult::Surface,
-            solid => ProfileResult::Solid(self.operation(solid, feature)?),
+        let result = match (operation, thin) {
+            (OperationFile::Surface, None) => ProfileResult::Surface,
+            (solid, None) => ProfileResult::Solid(self.operation(solid, feature)?),
+            (solid, Some(thin)) => ProfileResult::Thin {
+                operation: self.operation(solid, feature)?,
+                wall: thin.wall(),
+            },
         };
         let profile = profile.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
         Ok((profile, result))
@@ -5064,9 +5130,10 @@ impl<'f> NameReader<'f> {
                 draft,
                 second_draft,
                 direction,
+                thin,
                 ..
             } => {
-                let (regions, result) = self.profile(regions, operation, "an extrusion")?;
+                let (regions, result) = self.profile(regions, operation, *thin, "an extrusion")?;
                 let extent = match extent {
                     ExtentFile::OneSide { end } => ExtrudeExtent::OneSide(self.end(end)?),
                     ExtentFile::TwoSides { first, second } => ExtrudeExtent::TwoSides {
@@ -5098,9 +5165,10 @@ impl<'f> NameReader<'f> {
                 extent,
                 flip,
                 operation,
+                thin,
                 ..
             } => {
-                let (regions, result) = self.profile(regions, operation, "a revolution")?;
+                let (regions, result) = self.profile(regions, operation, *thin, "a revolution")?;
                 let extent = match *extent {
                     RevolveExtentFile::OneSide { angle } => RevolveExtent::OneSide(angle),
                     RevolveExtentFile::TwoSides { first, second } => RevolveExtent::TwoSides { first, second },
@@ -5123,9 +5191,10 @@ impl<'f> NameReader<'f> {
                 twist,
                 operation,
                 direction,
+                thin,
                 ..
             } => {
-                let (regions, result) = self.profile(regions, operation, "a sweep")?;
+                let (regions, result) = self.profile(regions, operation, *thin, "a sweep")?;
                 if path.is_empty() {
                     return Err(Refusal::BadRequest("a sweep without a path".to_string()));
                 }
@@ -5143,9 +5212,10 @@ impl<'f> NameReader<'f> {
                 first_point,
                 last_point,
                 operation,
+                thin,
                 ..
             } => {
-                let (profile, result) = self.profile(regions, operation, "a loft")?;
+                let (profile, result) = self.profile(regions, operation, *thin, "a loft")?;
                 let start = start.as_ref().map(|r| self.reference(r)).transpose()?;
                 let connections = connections
                     .iter()

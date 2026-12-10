@@ -147,7 +147,7 @@ pub use surface_regions::{SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
-pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
+pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ThinWall, ToolOperation};
 pub use transform::{Motion, TransformFeature};
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
 
@@ -242,6 +242,8 @@ mod surface_tests;
 mod tests;
 #[cfg(test)]
 mod thicken_tests;
+#[cfg(test)]
+mod thin_tests;
 #[cfg(test)]
 mod tool_tests;
 #[cfg(test)]

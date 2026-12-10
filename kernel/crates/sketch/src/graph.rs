@@ -77,13 +77,13 @@ pub struct ArrangementEdge {
 /// pieces lying on each other one edge.
 ///
 /// Invariant: every curve of an edge and every node it names is in the lists; the edges of every curve follow each
-/// other along it. Established by [`Sketch::arrangement`].
+/// other along it. Established by [`Sketch::arranged`].
 ///
 /// # Cost
 /// A named curve per curve, a point per node, about 64 bytes per edge.
 #[derive(Clone, Debug)]
 pub struct Arrangement {
-    /// The curves, ascending by entity.
+    /// The curves, in the order given: those of the entities ascending by entity.
     pub curves: Vec<NamedCurve>,
     /// The position of every node.
     pub nodes: Vec<Vec3>,
@@ -213,6 +213,21 @@ impl Sketch {
                 curves.extend(self.entity_curves(id)?);
             }
         }
+        self.arranged(curves)
+    }
+
+    /// Steps 2 to 4 of the arrangement (see the module) for any named `curves`, without marks, the pieces lying on
+    /// each other one edge: the arrangement of the entities for the regions ([`Sketch::arrangement`]), of the loops of
+    /// walls for the walls of thin features. Curves without points of the sketch at their ends end at nodes of their
+    /// own, as the strokes of a text do.
+    ///
+    /// # Errors
+    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::Crowded`] for chains
+    /// of close points.
+    ///
+    /// # Cost
+    /// As [`Sketch::arrangement`], without the curves of the entities.
+    pub(crate) fn arranged(&self, curves: Vec<NamedCurve>) -> Result<Arrangement, SketchError> {
         let cuts = self.cut_curves(curves, &[])?;
         let edges = merge_overlapping(&cuts.curves, cuts.edges, &cuts.edges_of, &cuts.overlaps);
         Ok(Arrangement {
