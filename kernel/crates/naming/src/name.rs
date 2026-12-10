@@ -308,6 +308,70 @@ impl Name {
         }
     }
 
+    /// Every choice of one name from each of `places`, the names of a choice in the order of the places, the choices in
+    /// the order of the names of the places with the last place varying fastest. Where a place lies on several
+    /// objects at once (a stretch several entities share is a piece of each), whatever is named after one name per
+    /// place is named after each choice, e.g. the side face of a piece on the entities a and b swept along a segment q
+    /// after (a, q) and (b, q).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [a, b, q] = [1, 2, 3].map(|k| Name::numbered(None, Token::Line, k));
+    /// let choices = Name::one_of_each(&[&[a.clone(), b.clone()], &[q.clone()]]);
+    /// assert_eq!(choices, vec![vec![a, q.clone()], vec![b, q]]);
+    /// ```
+    ///
+    /// # Cost
+    /// One list per choice: the product of the numbers of names of the places, one where every place has one name;
+    /// none where a place has none, and one empty choice for no places.
+    pub fn one_of_each(places: &[&[Name]]) -> Vec<Vec<Name>> {
+        let mut all: Vec<Vec<Name>> = vec![Vec::with_capacity(places.len())];
+        for place in places {
+            all = all
+                .iter()
+                .flat_map(|sofar| {
+                    place.iter().map(move |name| {
+                        let mut next = sofar.clone();
+                        next.push(name.clone());
+                        next
+                    })
+                })
+                .collect();
+        }
+        all
+    }
+
+    /// Every choice of one name from each of `places` as a set, where a name stands for the set it is one of (the
+    /// sources of a face that is named after every curve of its contour): each choice sorted with each name once, and
+    /// each set once, sorted. [`Name::one_of_each`] where the order and repetitions of a choice do not count.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [a, b, c] = [1, 2, 3].map(|k| Name::numbered(None, Token::Line, k));
+    /// let choices = Name::one_of_each_as_sets(&[&[c.clone()], &[a.clone(), b.clone()], &[a.clone()]]);
+    /// assert_eq!(choices, vec![vec![a.clone(), b, c.clone()], vec![a, c]]);
+    /// ```
+    ///
+    /// # Cost
+    /// As [`Name::one_of_each`], and a sort of each choice and of the choices.
+    pub fn one_of_each_as_sets(places: &[&[Name]]) -> Vec<Vec<Name>> {
+        let mut all: Vec<Vec<Name>> = Name::one_of_each(places)
+            .into_iter()
+            .map(|mut choice| {
+                choice.sort();
+                choice.dedup();
+                choice
+            })
+            .collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     /// `base` with one more link.
     pub fn linked(base: Name, link: Link) -> Name {
         Name::from_body(NameBody::Linked { base, link })
@@ -1046,6 +1110,58 @@ mod tests {
         flat.sort();
         assert_eq!(nested.parts(), &flat[..], "merged twice");
         assert_eq!(a.parts(), &[a.clone()][..], "not merged");
+    }
+
+    #[test]
+    fn one_of_each_takes_every_choice_in_the_order_of_the_places() {
+        let [a, b, c, d] = [1, 2, 3, 4].map(|k| feature(Token::Extrude, k));
+        // Two places of two names each: four choices, the last place varying fastest.
+        assert_eq!(
+            Name::one_of_each(&[&[a.clone(), b.clone()], &[c.clone(), d.clone()]]),
+            vec![
+                vec![a.clone(), c.clone()],
+                vec![a.clone(), d.clone()],
+                vec![b.clone(), c.clone()],
+                vec![b.clone(), d.clone()]
+            ]
+        );
+        // One name per place, the general case of a place on one object: the one choice in the order of the places.
+        assert_eq!(
+            Name::one_of_each(&[std::slice::from_ref(&d), std::slice::from_ref(&a)]),
+            vec![vec![d.clone(), a.clone()]]
+        );
+        // The same name at two places is kept at both.
+        assert_eq!(
+            Name::one_of_each(&[std::slice::from_ref(&a), std::slice::from_ref(&a)]),
+            vec![vec![a.clone(), a.clone()]]
+        );
+        // No places: one empty choice; a place without names: no choice.
+        assert_eq!(Name::one_of_each(&[]), vec![Vec::<Name>::new()]);
+        assert!(Name::one_of_each(&[&[a], &[]]).is_empty());
+    }
+
+    #[test]
+    fn one_of_each_as_sets_counts_a_name_once_and_a_set_once() {
+        let [a, b, c] = [1, 2, 3].map(|k| feature(Token::Extrude, k));
+        // The general case: distinct names at places in sorted order are the choices of one_of_each.
+        let places: [&[Name]; 2] = [&[a.clone(), b.clone()], std::slice::from_ref(&c)];
+        assert_eq!(Name::one_of_each_as_sets(&places), Name::one_of_each(&places));
+        // A choice is sorted, a name chosen twice counts once.
+        assert_eq!(
+            Name::one_of_each_as_sets(&[
+                std::slice::from_ref(&c),
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&a)
+            ]),
+            vec![vec![a.clone(), c]]
+        );
+        // Two choices that are the same set are one.
+        assert_eq!(
+            Name::one_of_each_as_sets(&[&[a.clone(), b.clone()], &[b.clone(), a.clone()]]).len(),
+            3
+        );
+        assert_eq!(Name::one_of_each_as_sets(&[]), vec![Vec::<Name>::new()]);
+        assert!(Name::one_of_each_as_sets(&[&[a], &[]]).is_empty());
     }
 
     #[test]

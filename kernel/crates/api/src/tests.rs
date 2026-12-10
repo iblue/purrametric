@@ -37,6 +37,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
 mod evaluate;
+mod shared_stretches;
 mod subd;
 mod subd_codes;
 mod subd_frames;

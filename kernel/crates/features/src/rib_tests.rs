@@ -12,12 +12,12 @@ use pm_expression::Number;
 use pm_geometry::Frame;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Transform, Vec2, Vec3};
-use pm_sketch::{Sketch, SketchEdit};
+use pm_sketch::{Sketch, SketchEdit, SplitPlace};
 use pm_topology::BodyKind;
 
 use crate::surface_sketch_tests::{cylinder, line_edits, line_edits_after, middle_of, surface_sketch};
 use crate::surface_tests::polyline;
-use crate::tests::{circle, face_reference};
+use crate::tests::{circle, created, face_reference};
 use crate::thin_tests::{VOLUME_TOLERANCE, inserted, new_part, polygon, solid_volume};
 use crate::tool_tests::{reference, region, sketch_on};
 use crate::{
@@ -697,4 +697,35 @@ fn a_hook_whose_extensions_run_back_along_its_own_segments_gives_the_same_rib_dr
         assert_volume(added, (56.0 * 36.0 - HOOK_POCKET) * WALL, case);
         assert!(part.warnings(at).is_empty(), "{case}");
     }
+}
+
+#[test]
+fn a_hook_whose_extensions_sort_before_the_segments_they_run_along_gives_the_same_rib() {
+    // The hook of the test above with its end segments split: the names of the pieces sort after those of the end
+    // points, which name the extensions. The stretches an extension shares with the chain are faces of the slab named
+    // after both, and the part below the line borders the chain all the same, whichever name sorts first.
+    let mut part = frame(ExtrudeExtent::Symmetric(DEPTH));
+    let before = solid_volume(part.current());
+    let (first, last) = (HOOK.len(), 2 * HOOK.len() - 2);
+    let mut edits = polyline(&HOOK);
+    edits.extend([(first, 0.0), (last, 8.5)].map(|(segment, x)| SketchEdit::Split {
+        entity: created(segment),
+        at: SplitPlace::Nearest(Vec3::new(x, 20.0, 0.0)),
+    }));
+    let names = sketch_on(&mut part, BasePlane::Front, &edits);
+    let pieces: Vec<Name> = names[edits.len() - 2..]
+        .iter()
+        .flat_map(|created| created[..2].iter().cloned())
+        .collect();
+    let ends = [&names[0][0], &names[HOOK.len() - 1][0]];
+    assert!(
+        pieces.iter().all(|piece| ends.iter().all(|&end| end < piece)),
+        "the end points, which name the extensions, sort before the pieces they run along"
+    );
+    let between = names[first + 1..last].iter().map(|created| created[0].clone());
+    let curves: Vec<Reference> = between.chain(pieces).map(|n| reference(&part, &n)).collect();
+    let at = rib(&mut part, curves, ThinWall::Symmetric(WALL), true).expect("the rib is built");
+    let added = solid_volume(part.current()) - before;
+    assert_volume(added, (56.0 * 36.0 - HOOK_POCKET) * WALL, "split");
+    assert!(part.warnings(at).is_empty());
 }

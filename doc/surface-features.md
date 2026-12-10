@@ -69,6 +69,8 @@ The names depend only on what the feature creates. Side faces are named the same
 | side edge at the end of an open contour | does not occur | `SideEdge(sketch point[, path entity])` |
 | vertices | implicit | implicit (faces and boundary edges, as the namer already does) |
 
+An edge of the profile on a stretch several entities share (a line drawn onto another) is a piece of each: its side face is named once per entity, merged, `Merged(Side(a), Side(b))`, and along a path each part keeps the entity of the segment, `Merged(Side(a, q), Side(b, q))`; `StartEdge` and `EndEdge` likewise ([thin-features.md](thin-features.md#shared-with-the-regions-one-arrangement-for-entities-and-for-any-named-curves)). A stored reference to `Side(a)` relates to the merged face as `Contains` and holds; a stored reference to the merged face relates to `Side(a)` as `Inside` and holds when b is deleted. The side face of an Extrude of a region of a Surface Sketch along an Edge on which several entities lie is named the same way. It was `Side(a, b)` before, one name after all of them: a reference in that form, stored in a part file saved before, is lost.
+
 The tokens `StartEdge`, `EndEdge` and `SideEdge` already exist. The point of the sketch at the end of an open contour distinguishes the two side edges of a contour made of a single entity.
 
 ## Cases

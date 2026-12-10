@@ -409,4 +409,38 @@ impl Creator {
         let original = Name::created(self.feature.clone(), role, sources);
         self.copies.iter().fold(original, |n, copy| copy.copied(&n))
     }
+
+    /// The name of an object created in the role `role` from each of several choices of sources at once: the name
+    /// [`Creator::created`] gives for each choice, merged where there is more than one ([`Name::merged_or_single`]).
+    /// An object made of a place that lies on several sources (a stretch several entities share is a piece of each) is
+    /// named after every choice of one source per place ([`Name::one_of_each`]): the side face of an edge on the
+    /// entities a and b swept along the segment q of a path is `Merged(Side(a, q), Side(b, q))`, of an edge on a alone
+    /// `Side(a, q)`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::Creator;
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let extrude = Creator::of(Name::numbered(None, Token::Extrude, 1));
+    /// let [a, b] = [1, 2].map(|k| Name::numbered(None, Token::Line, k));
+    /// let side = extrude.created_for_each(Token::Side, Name::one_of_each(&[&[a.clone(), b.clone()]]));
+    /// let parts = vec![extrude.created(Token::Side, vec![a.clone()]), extrude.created(Token::Side, vec![b])];
+    /// assert_eq!(side, Name::merged(parts));
+    /// let one = extrude.created_for_each(Token::Side, Name::one_of_each(&[&[a.clone()]]));
+    /// assert_eq!(one, extrude.created(Token::Side, vec![a]));
+    /// ```
+    ///
+    /// # Preconditions
+    /// There is at least one choice.
+    ///
+    /// # Cost
+    /// One name per choice.
+    pub fn created_for_each(&self, role: Token, mut choices: Vec<Vec<Name>>) -> Name {
+        assert!(!choices.is_empty(), "a created name has at least one choice of sources");
+        if choices.len() == 1 {
+            return self.created(role, choices.remove(0));
+        }
+        Name::merged_or_single(choices.into_iter().map(|sources| self.created(role, sources)).collect())
+    }
 }

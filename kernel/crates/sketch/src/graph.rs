@@ -33,7 +33,8 @@
 //! 4. **Edges:** every curve is cut at the parameters of its nodes; each piece between consecutive nodes is an edge,
 //!    directed like the entity. A closed curve without nodes is one edge without nodes. For the regions, pieces lying
 //!    on each other are one edge with several entities; its direction and curve are those of the entity with the
-//!    smallest name.
+//!    smallest name, and it keeps every other piece with its range along its own curve and its direction: the edge is
+//!    a piece of each of the curves.
 //! 5. **Bridges:** for the regions, an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on
 //!    both its sides lies the same. All bridges go at once, which changes nothing for the other edges.
 
@@ -56,7 +57,11 @@ use crate::sketch::{Sketch, SketchSpace};
 /// An edge of the arrangement: a piece of a curve between two nodes, directed like its entity.
 ///
 /// Invariant: t0 < t1; `from` and `to` are both empty exactly for a closed curve without nodes; `others` holds the
-/// curves lying on the edge with whether they run in its direction. Established by [`Sketch::arrangement`].
+/// pieces of the other curves lying on the edge, each curve once. Established by [`Sketch::arrangement`].
+///
+/// # Cost
+/// 80 bytes, without an allocation where the edge lies on one curve; where it lies on several, one allocation of 32
+/// bytes per other curve.
 #[derive(Clone, Debug)]
 pub struct ArrangementEdge {
     /// The curve the edge lies on, the one of the smallest name among those lying on each other.
@@ -69,8 +74,28 @@ pub struct ArrangementEdge {
     pub from: Option<usize>,
     /// The node at t1.
     pub to: Option<usize>,
-    /// The other curves on the edge and whether each runs in the direction of the edge.
-    pub others: Vec<(usize, bool)>,
+    /// The pieces of the other curves on the edge, by curve.
+    pub others: Vec<OtherCurve>,
+}
+
+/// The piece of another curve that lies on an edge of the arrangement ([`ArrangementEdge::others`]): the edge is a
+/// piece of that curve as well, over this range of it.
+///
+/// Invariant: t0 < t1, the range of the piece of the curve between the nodes of the edge, as an edge of that curve
+/// has it (on a closed curve up to a multiple of the period). Established by [`Sketch::arrangement`].
+///
+/// # Cost
+/// 32 bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OtherCurve {
+    /// The index of the curve.
+    pub curve: usize,
+    /// Start of the range on that curve.
+    pub t0: f64,
+    /// End of the range on that curve.
+    pub t1: f64,
+    /// The curve runs in the direction of the edge.
+    pub same: bool,
 }
 
 /// The graph of the curves of a sketch (see the module, steps 1 to 4): its curves, its nodes and its edges, the
@@ -80,7 +105,7 @@ pub struct ArrangementEdge {
 /// other along it. Established by [`Sketch::arranged`].
 ///
 /// # Cost
-/// A named curve per curve, a point per node, about 64 bytes per edge.
+/// A named curve per curve, a point per node, 80 bytes per edge ([`ArrangementEdge`]).
 #[derive(Clone, Debug)]
 pub struct Arrangement {
     /// The curves, in the order given: those of the entities ascending by entity.
@@ -821,8 +846,8 @@ fn middle_in(edge: &ArrangementEdge, curve: &EntityCurve, lo: f64, hi: f64) -> f
     }
 }
 
-/// Step 4, the edges lying on each other: joined into one edge on the curve of the smallest name, which remembers the
-/// others with their direction. An edge lies in an overlap if its middle does, on both curves; on a closed second
+/// Step 4, the edges lying on each other: joined into one edge on the curve of the smallest name, which keeps the
+/// others with their ranges and their direction. An edge lies in an overlap if its middle does, on both curves; on a closed second
 /// curve the overlap is taken in its direction across the seam of the range ([`CurveOverlap::second_range`]), e.g.
 /// an arc of a circle that runs over the start of the circle drawn on top of it.
 fn merge_overlapping(
@@ -874,12 +899,17 @@ fn merge_overlapping(
             })
             .expect("a group has a member");
         let primary_flipped = sets.find_oriented(primary).1;
-        let others: Vec<(usize, bool)> = group
+        let others: Vec<OtherCurve> = group
             .iter()
             .filter(|&&e| e != primary)
             .map(|&e| {
-                let curve = taken[e].as_ref().expect("not taken yet").curve;
-                (curve, sets.find_oriented(e).1 == primary_flipped)
+                let other = taken[e].as_ref().expect("not taken yet");
+                OtherCurve {
+                    curve: other.curve,
+                    t0: other.t0,
+                    t1: other.t1,
+                    same: sets.find_oriented(e).1 == primary_flipped,
+                }
             })
             .collect();
         let mut edge = taken[primary].take().expect("not taken yet");

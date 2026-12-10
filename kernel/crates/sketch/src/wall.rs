@@ -281,7 +281,8 @@ impl SketchContour {
     }
 
     /// The side `side` of the wall at the distance `distance`: the contour moved by it with mitres, or the contour
-    /// itself at the distance 0, each piece named after its entity in the role of the side, created by `sketch`.
+    /// itself at the distance 0, each piece named after its entity in the role of the side, created by `sketch`: a new
+    /// curve, named after the entity of the segment's curve where the segment lies on several.
     ///
     /// # Errors
     /// As [`SketchContour::wall_loops`], for the offset.
@@ -297,10 +298,7 @@ impl SketchContour {
                     .segments
                     .iter()
                     .enumerate()
-                    .map(|(i, s)| SketchSegment {
-                        entity: name(i),
-                        ..s.clone()
-                    })
+                    .map(|(i, s)| SketchSegment::of(name(i), s.curve.clone(), s.t0, s.t1, s.reversed))
                     .collect());
             }
             Ordering::Greater => {}
@@ -322,13 +320,7 @@ impl SketchContour {
                 let MovedFrom::Piece(i) = m.from else {
                     panic!("an offset with mitres has no arcs at its corners")
                 };
-                SketchSegment {
-                    curve: m.piece.curve,
-                    t0: m.piece.t0,
-                    t1: m.piece.t1,
-                    reversed: m.piece.reversed,
-                    entity: name(i),
-                }
+                SketchSegment::of(name(i), m.piece.curve, m.piece.t0, m.piece.t1, m.piece.reversed)
             })
             .collect())
     }
@@ -373,13 +365,13 @@ fn cap(point: &Name, from: Vec3, to: Vec3) -> Result<SketchSegment, SketchError>
         .normalized()
         .filter(|_| !from.coincides(to, LINEAR_RESOLUTION))
         .ok_or_else(|| SketchError::BelowMinimumSize(vec![point.clone()]))?;
-    Ok(SketchSegment {
-        curve: Curve::Line(Line::new(from, direction)),
-        t0: 0.0,
-        t1: length,
-        reversed: false,
-        entity: point.clone(),
-    })
+    Ok(SketchSegment::of(
+        point.clone(),
+        Curve::Line(Line::new(from, direction)),
+        0.0,
+        length,
+        false,
+    ))
 }
 
 /// The wall loop of `segments`, joined end to end, which come from the entities and points `from`: the start of every

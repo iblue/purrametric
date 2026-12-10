@@ -3192,7 +3192,9 @@ impl Builder<'_> {
                 let named = if walls.is_empty() {
                     vec![entities]
                 } else {
-                    one_of_each(&walls)
+                    // A few choices: the entities of the query, each with the lines lying on it.
+                    let places: Vec<&[Name]> = walls.iter().map(Vec::as_slice).collect();
+                    Name::one_of_each_as_sets(&places)
                 };
                 // A cap the boolean took away names nothing, and the query then drops out of the union.
                 Ok(named
@@ -3398,9 +3400,9 @@ impl Builder<'_> {
         walls
     }
 
-    /// The entities, sorted and each once, whose names the pieces of the region boundaries of the sketch of `entity`
-    /// carry that lie on `entity` ([`SketchSegment::lies_on`]), which may be construction geometry, itself not among
-    /// them. Empty for what is no entity with a curve of a sketch.
+    /// The entities, sorted and each once, that the pieces of the region boundaries of the sketch of `entity` lie on
+    /// ([`SketchSegment::entities`]) where they lie on `entity` ([`SketchSegment::lies_on`]), which may be
+    /// construction geometry, itself not among them. Empty for what is no entity with a curve of a sketch.
     ///
     /// # Cost
     /// One measurement per segment of the loops of the regions of that sketch.
@@ -3416,8 +3418,8 @@ impl Builder<'_> {
             .iter()
             .flat_map(|region| &region.loops)
             .flat_map(|lane| &lane.segments)
-            .filter(|segment| segment.entity != *entity && segment.lies_on(&curve))
-            .map(|segment| segment.entity.clone())
+            .filter(|segment| segment.lies_on(&curve))
+            .flat_map(|segment| segment.entities().filter(|on| *on != entity).cloned())
             .collect();
         found.sort();
         found.dedup();
@@ -5073,7 +5075,7 @@ impl ImprintEdge {
         let mut unread = false;
         for lane in &region.loops {
             for (i, segment) in lane.segments.iter().enumerate() {
-                if !self.names(region, segment, sketch) {
+                if !self.names(segment, sketch) {
                     continue;
                 }
                 // Whether the direction in which side and ends are read runs against the segment's entity; none where
@@ -5133,7 +5135,7 @@ impl ImprintEdge {
         against: &impl Fn(&SketchSegment, &Name) -> Result<Reading, TranslationError>,
     ) -> Result<bool, TranslationError> {
         for segment in region.loops.iter().flat_map(|l| &l.segments) {
-            if self.names(region, segment, sketch) && against(segment, &self.entity)? == Reading::Unconstructed {
+            if self.names(segment, sketch) && against(segment, &self.entity)? == Reading::Unconstructed {
                 return Ok(true);
             }
         }
@@ -5147,10 +5149,10 @@ impl ImprintEdge {
     /// imprint makes the common piece an edge of the earlier.
     ///
     /// # Cost
-    /// The entities on the segment ([`Region::entities_on`]), each looked up in `sketch`.
-    fn names(&self, region: &Region, segment: &SketchSegment, sketch: &Sketch) -> bool {
+    /// The entities on the segment ([`SketchSegment::entities`]), each looked up in `sketch`.
+    fn names(&self, segment: &SketchSegment, sketch: &Sketch) -> bool {
         let projected = |name: &Name| matches!(sketch.object(name), Ok(SketchObject::Entity(e)) if sketch.entity(e).derivation.is_some());
-        let mut on = region.entities_on(segment, sketch);
+        let mut on = segment.entities();
         if projected(&self.entity) {
             return on.any(|entity| *entity == self.entity);
         }
@@ -6387,31 +6389,6 @@ fn swept(name: &Name, roles: &[Token]) -> bool {
             if roles.contains(role)
                 && matches!(creator.body(), NameBody::Numbered { kind: Token::Extrude | Token::Revolve, .. }))
     })
-}
-
-/// Every choice of one name from each of `choices`, sorted, each once.
-///
-/// # Cost The product of the lengths of `choices`, which a query keeps at a few: its entities, each with the lines
-/// lying on it.
-fn one_of_each(choices: &[Vec<Name>]) -> Vec<Vec<Name>> {
-    let mut all: Vec<Vec<Name>> = vec![Vec::new()];
-    for choice in choices {
-        all = all
-            .iter()
-            .flat_map(|sofar| {
-                choice.iter().map(move |name| {
-                    let mut next = sofar.clone();
-                    next.push(name.clone());
-                    next.sort();
-                    next.dedup();
-                    next
-                })
-            })
-            .collect();
-    }
-    all.sort();
-    all.dedup();
-    all
 }
 
 /// The entity `entity` itself and, for a projection of an edge into a sketch, the entities from which that edge's faces
@@ -8979,16 +8956,6 @@ pub(crate) mod tests {
             !criterion.matches(&side(31, 32, 33)),
             "a face of no section named is not named"
         );
-    }
-
-    #[test]
-    fn one_choice_from_each_list_of_names() {
-        let [a, b, c] = ["a", "b", "c"].map(|n| Name::numbered(None, Token::Extrude, u32::from(n.as_bytes()[0])));
-        let choices = one_of_each(&[vec![a.clone(), b.clone()], vec![c.clone()]]);
-        assert_eq!(choices, vec![vec![a.clone(), c.clone()], vec![b.clone(), c.clone()]]);
-        // A name chosen twice counts once, and a choice twice as well.
-        assert_eq!(one_of_each(&[vec![a.clone()], vec![a.clone()]]), vec![vec![a]]);
-        assert_eq!(one_of_each(&[]), vec![Vec::<Name>::new()]);
     }
 
     #[test]

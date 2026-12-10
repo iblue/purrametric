@@ -10,7 +10,7 @@ use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, R
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{
     CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, Sketch,
-    SketchEdit, SketchRef, ValueConstraint,
+    SketchEdit, SketchRef, SketchSpace, SplitPlace, ValueConstraint,
 };
 use pm_topology::BodyKind;
 use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
@@ -1106,6 +1106,26 @@ pub(crate) fn convert(sources: Vec<Reference>, construction: bool) -> SketchEdit
     }
 }
 
+/// A conversion of `sources` into a sketch on Top with what it yields in the state after `at`, as a session adds it:
+/// the sketch holds the yielded objects under their names, and a later regeneration brings them up to date.
+pub(crate) fn convert_now(part: &Part, at: usize, sources: Vec<Reference>) -> SketchEdit {
+    let state = part.state_after(at).expect("computed");
+    let hits: Vec<Located> = sources
+        .iter()
+        .flat_map(|r| r.resolve(state, Need::Many).expect("resolves").hits)
+        .collect();
+    let frame = BasePlane::Top.frame(false);
+    let derived = state
+        .derived(DerivationKind::Convert, &hits, &frame, SketchSpace::Planar, None)
+        .expect("the sources convert");
+    SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources,
+        construction: false,
+        derived,
+    }
+}
+
 /// The solved sketch of the sketch feature at `at`.
 pub(crate) fn solved_sketch(part: &Part, at: usize) -> Sketch {
     let state = part.state_after(at).expect("computed");
@@ -1121,6 +1141,87 @@ fn point_at(sketch: &Sketch, x: f64, y: f64) -> Name {
         .find(|(_, p)| p.position.dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
         .map(|(_, p)| p.name.clone())
         .expect("a point there")
+}
+
+/// The name of the entity of `sketch` a derivation yielded whose middle lies at (x, y).
+fn derived_at(sketch: &Sketch, x: f64, y: f64) -> Name {
+    let middle = |name: &Name| {
+        let curve = sketch.named_curve(name).expect("an entity").expect("a curve");
+        pm_geometry::CurveEval::eval(&curve.curve, 0.5 * (curve.t0 + curve.t1))
+    };
+    sketch
+        .entities()
+        .filter(|(_, e)| e.derivation.is_some())
+        .map(|(_, e)| e.name.clone())
+        .find(|name| middle(name).dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
+        .expect("a derived entity there")
+}
+
+#[test]
+fn the_images_of_the_pieces_of_an_entity_keep_their_ranks_when_a_line_of_an_earlier_name_is_drawn_onto_one() {
+    // The rectangle [0, 20] × [0, 10] with its lower line split at x = 10, whose pieces' names sort after those of new
+    // lines, and a line x = 15 across it: the right piece bounds both regions, its images of [10, 15] and [15, 20]
+    // ranked along it. Both regions are converted into a second sketch.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = rectangle(0.0, 0.0, 20.0, 10.0);
+    let split = edits.len();
+    edits.push(SketchEdit::Split {
+        entity: created(4),
+        at: SplitPlace::Nearest(Vec3::new(10.0, 0.0, 0.0)),
+    });
+    let across = edits.len();
+    edits.extend([
+        SketchEdit::AddPoint {
+            position: Vec3::new(15.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(15.0, 10.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(across),
+                end: created(across + 1),
+            }),
+            construction: false,
+        },
+    ]);
+    let (feature, sketch, names) = sketch_feature(&mut part, &edits);
+    let source = part.insert(feature);
+    part.regenerate(source).expect("the sketch regenerates");
+    let regions = (0..2).map(|r| region_reference(&part, source, r)).collect();
+    let conversion = convert_now(&part, source, regions);
+    let image = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[conversion]);
+    let before = solved_sketch(&part, image);
+    let ranked = [(12.5, 0.0), (17.5, 0.0)].map(|(x, y)| derived_at(&before, x, y));
+    assert_ne!(ranked[0], ranked[1]);
+    // A line drawn onto the stretch [15, 20] of the right piece: its name sorts first, so the stretch is a piece of
+    // the line before it is one of the right piece. It is a piece of both: the right piece keeps two pieces, and each
+    // image keeps its name and its rank.
+    let line = SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: SketchRef::Name(names[across][0].clone()),
+            end: SketchRef::Name(names[1][0].clone()),
+        }),
+        construction: false,
+    };
+    let (drawn, created) = sketch.edit(&[line]).expect("the sketch solves");
+    assert!(created[0][0] < names[split][1], "the line drawn sorts before the piece");
+    let first = part.features()[source].name().clone();
+    part.replace(
+        source,
+        Feature::Sketch(SketchFeature::new(
+            first,
+            PlaneChoice::Base(BasePlane::Top),
+            false,
+            drawn,
+        )),
+    );
+    part.regenerate(source).expect("every feature regenerates");
+    let after = solved_sketch(&part, image);
+    assert_eq!(
+        [(12.5, 0.0), (17.5, 0.0)].map(|(x, y)| derived_at(&after, x, y)),
+        ranked
+    );
 }
 
 #[test]
@@ -2516,5 +2617,52 @@ fn a_ring_whose_image_runs_out_and_back_converts_into_the_arc_it_covers() {
         let p = pm_geometry::CurveEval::eval(&*arc.curve, arc.t0 + (arc.t1 - arc.t0) * f64::from(k) / 40.0);
         assert!((p.length() - 5.0).abs() < 1e-4, "{p:?} is off the circle of the column");
         assert!(p.x > 0.5 - 1e-4 && p.x < 3.5 + 1e-4, "{p:?} lies beyond the folds");
+    }
+}
+
+#[test]
+fn the_side_of_a_stretch_two_lines_share_is_named_after_each() {
+    // The rectangle [0, 20] × [0, 10] drawn after a line a on its lower side, whose name sorts first: in the middle of
+    // it, over all of it, over its first half. The sides on y = 0 lie on one plane and are one face, named after a and
+    // after the lower side of the rectangle, merged, whichever stretch a covers.
+    for (a0, a1) in [(5.0, 15.0), (0.0, 20.0), (0.0, 10.0)] {
+        let mut edits: Vec<SketchEdit> = [(a0, 0.0), (a1, 0.0), (0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)]
+            .iter()
+            .map(|&(x, y)| SketchEdit::AddPoint {
+                position: Vec3::new(x, y, 0.0),
+            })
+            .collect();
+        for (start, end) in [(0, 1), (2, 3), (3, 4), (4, 5), (5, 2)] {
+            edits.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: created(start),
+                    end: created(end),
+                }),
+                construction: false,
+            });
+        }
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let (feature, _, names) = sketch_feature(&mut part, &edits);
+        let (a, lower) = (names[6][0].clone(), names[7][0].clone());
+        part.insert(feature);
+        part.regenerate(0).expect("the sketch regenerates");
+        let region = region_reference(&part, 0, 0);
+        let name = part.new_feature_name(Token::Extrude);
+        part.insert(extrude(name.clone(), vec![region], 5.0));
+        part.regenerate(1).expect("the extrusion regenerates");
+        let side = |entity: &Name| Name::created(name.clone(), Token::Side, vec![entity.clone()]);
+        let state = part.state_after(1).expect("computed");
+        let of_lower: Vec<Name> = state
+            .world()
+            .faces()
+            .iter()
+            .map(|(_, f)| f.name().clone())
+            .filter(|n| n.parts().contains(&side(&lower)))
+            .collect();
+        assert_eq!(
+            of_lower,
+            vec![Name::merged(vec![side(&a), side(&lower)])],
+            "a from {a0} to {a1}"
+        );
     }
 }
