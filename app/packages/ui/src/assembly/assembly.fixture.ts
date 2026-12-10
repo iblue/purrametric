@@ -1,8 +1,8 @@
 // An assembly for the tests of the assembly's UI: a root with a part placed twice (components 11 and 12, 12 fixed), a
 // part of the library placed once (13, hidden), a nested assembly (14) with a part inside (15), an instance of a linear
-// pattern of 11 (16), the mirror image of 11 (17) and an exploded view (30) with one step (31). The meshes are those of
-// the two parts and of the mirror image; the nested assembly is drawn by the part inside it. A kernel double answers
-// the requests of the assembly with it.
+// pattern of 11 (16), the mirror image of 11 (17), an exploded view (30) with one step (31) and a mate of 11 and 12
+// (40), which leaves 11 three degrees of freedom. The meshes are those of the two parts and of the mirror image; the
+// nested assembly is drawn by the part inside it. A kernel double answers the requests of the assembly with it.
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   type AssemblyView,
@@ -51,6 +51,9 @@ export const EXPLODE = 30;
 /** Its step. */
 export const STEP = 31;
 
+/** A coincident mate of a face of component 11 and the same face of component 12. */
+export const MATE = 40;
+
 /** The pose of a component moved to `origin`, not turned. */
 export function at(origin: [number, number, number]): PoseView {
   return { origin, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -61,7 +64,7 @@ function occurrence(
   path: NameId[],
   definition: number,
   origin: OccurrenceView['origin'],
-  flags: Partial<Pick<OccurrenceView, 'fixed' | 'suppressed' | 'hidden'>> = {},
+  flags: Partial<Pick<OccurrenceView, 'fixed' | 'state' | 'suppressed' | 'hidden'>> = {},
 ): OccurrenceView {
   return {
     path,
@@ -69,6 +72,7 @@ function occurrence(
     pose: at([path[0] ?? 0, 0, 0]),
     origin,
     fixed: flags.fixed ?? false,
+    state: flags.state ?? null,
     suppressed: flags.suppressed ?? false,
     hidden: flags.hidden ?? false,
     look: null,
@@ -88,8 +92,8 @@ export const VIEW: AssemblyView = {
     { id: BRACKET_IMAGE, label: 'Bracket', kind: { type: 'mirror', of: BRACKET }, source: null, failure: null },
   ],
   occurrences: [
-    occurrence([11], BRACKET, { type: 'component', instance: 1 }),
-    occurrence([12], BRACKET, { type: 'component', instance: 2 }, { fixed: true }),
+    occurrence([11], BRACKET, { type: 'component', instance: 1 }, { state: { type: 'free', freedom: 3 } }),
+    occurrence([12], BRACKET, { type: 'component', instance: 2 }, { fixed: true, state: { type: 'fixed' } }),
     occurrence([13], BOLT, { type: 'component', instance: 1 }, { hidden: true }),
     occurrence([14], SUB, { type: 'component', instance: 1 }),
     occurrence([14, 15], PIN, { type: 'component', instance: 1 }),
@@ -98,6 +102,22 @@ export const VIEW: AssemblyView = {
   ],
   patterns: [],
   mirrors: [{ name: MIRROR, spec: { seeds: [11], plane: { type: 'base', plane: 'Right' } } }],
+  mates: [
+    {
+      name: MATE,
+      spec: {
+        kind: { type: 'coincident' },
+        a: { type: 'on', source: { path: [11], reference: 7 } },
+        b: { type: 'on', source: { path: [12], reference: 7 } },
+        alignment: 'antiAligned',
+        side: null,
+        limits: null,
+      },
+      suppressed: false,
+      status: 'holds',
+      error: null,
+    },
+  ],
   explodes: [
     {
       name: EXPLODE,
@@ -127,6 +147,7 @@ export function assemblyDocument(view: Revived<AssemblyView> = VIEW): AssemblyDo
       [PIN, EMPTY_VIEW],
       [BRACKET_IMAGE, EMPTY_VIEW],
     ]),
+    placed: null,
   };
 }
 
@@ -167,10 +188,15 @@ export const BOM_ROWS: readonly BomRowView[] = [
 /** The content of the assembly file the kernel saves. */
 export const SAVED_ASSEMBLY = '{"format":"purrametric-assembly"}';
 
+/** The occurrences as a drag or the preview of a mate places them: component 11 moved 5 mm up, the others as placed. */
+export const PLACED: readonly OccurrenceView[] = VIEW.occurrences.map((placed) =>
+  placed.path[0] === 11 ? { ...placed, pose: at([11, 0, 5]) } : placed,
+);
+
 /**
  * How the kernel answers on the assembly: every request of the assembly with `VIEW` (Edit Part with the part of the
  * test part, `VIEW` around it edited at the path asked for), Save with `SAVED_ASSEMBLY`, the bill of materials with
- * `BOM_ROWS`; every other request as for the test part.
+ * `BOM_ROWS`, a drag and the preview of a mate with `PLACED`; every other request as for the test part.
  */
 export function assemblyAnswer(request: Request): ScriptedAnswer {
   const { body } = request;
@@ -183,6 +209,9 @@ export function assemblyAnswer(request: Request): ScriptedAnswer {
   }
   if (asked.type === 'bom') {
     return { kind: 'ok', body: { type: 'bom', rows: [...BOM_ROWS] } };
+  }
+  if (asked.type === 'drag' || asked.type === 'previewMate') {
+    return { kind: 'ok', body: { type: 'placed', occurrences: [...PLACED], mates: VIEW.mates } };
   }
   if (asked.type === 'editInContext') {
     const part = partAnswer({ ...request, body: { type: 'newPart', quality: null } });

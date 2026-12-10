@@ -1,0 +1,353 @@
+//! The analysis of the Jacobian of a solved system of constraints (a sketch, the mates of an assembly): the
+//! directions in which its unknowns can still move, how many independent motions a set of unknowns has, and the rows
+//! that depend on other rows.
+//!
+//! The Jacobian at the solution is decomposed by QR with column pivoting: the rank gives the degrees of freedom
+//! (unknowns minus rank), the null space which unknowns can still move, and the dependent rows (Householder in the
+//! order of the rows) the redundant constraints. The decomposition runs block by block ([`Matrix::blocks`]): the
+//! unknowns of a system couple only through shared constraints, so a system of many separate parts falls apart into
+//! small blocks, and a block with a few dozen unknowns costs microseconds where the whole matrix costs seconds. Rank,
+//! null space and dependent rows are those of the whole matrix: it is block diagonal after permuting rows and
+//! columns. The threshold of the rank stays relative to the largest pivot of the whole matrix
+//! ([`Matrix::largest_column_norm`]), so that a block counts the same pivots as zero as the whole decomposition.
+//!
+//! Comparisons with operators: none; components of directions are classified against [`ANALYSIS_RATIO`] times the
+//! largest component of their direction.
+
+use crate::accuracy::CONSTRAINT_RESOLUTION;
+use crate::compare::{Comparison, classify};
+use crate::linalg::{Matrix, Vector, max_abs};
+
+/// Relative size below which a pivot of the QR decomposition of the Jacobian of a system of constraints, or a
+/// component of a direction of its null space, counts as zero in the analysis.
+///
+/// The residuals are lengths and the unknowns are lengths (an angle times a lever where they turn), so the Jacobian is
+/// dimensionless. At a solved system the residuals are at most the constraint resolution, and rows that are dependent
+/// at the exact solution differ by about the residual per millimetre of lever; a smaller threshold would count
+/// redundant constraints as independent only because the solution is not exact. The constraint resolution per
+/// millimetre is that bound; genuine pivots of systems whose sizes lie between the minimum feature size and metres are
+/// orders of magnitude larger. Depends on the constraint resolution.
+pub const ANALYSIS_RATIO: f64 = CONSTRAINT_RESOLUTION;
+
+/// The directions in which the unknowns of a solved system can still move: a basis of the null space of its Jacobian,
+/// block by block.
+///
+/// Invariant: every column of the Jacobian lies in exactly one block, and `place[c]` names it and its position there;
+/// each direction of a block has the largest magnitude 1 among its components, and every component within
+/// [`ANALYSIS_RATIO`] of that is exactly 0. Established by [`Matrix::freedom`].
+///
+/// # Cost
+/// Per block its columns and a matrix of its directions times its columns; two words per column.
+#[derive(Clone, Debug)]
+pub struct Freedom {
+    blocks: Vec<FreeBlock>,
+    place: Vec<(usize, usize)>,
+}
+
+/// The free directions of one block: one row per direction, one column per column of the block.
+#[derive(Clone, Debug)]
+struct FreeBlock {
+    directions: Matrix,
+}
+
+impl Matrix {
+    /// The directions in which the unknowns of a solved system can still move, from its Jacobian (this matrix, one row
+    /// per equation and one column per unknown): per block ([`Matrix::blocks`]) a basis of its null space by QR with
+    /// the threshold [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix. Each direction is scaled so
+    /// that its largest component has the magnitude 1, and a component within [`ANALYSIS_RATIO`] of that counts as
+    /// zero: the unknown does not move along the direction. An unknown that no equation touches is a block of its own
+    /// and moves.
+    ///
+    /// # Cost
+    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR decomposition and O(nᵦ² · rᵦ) for its
+    /// null space.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x + y = 0 and z free: two directions, and every unknown moves.
+    /// let jacobian = Matrix::from_rows(1, 3, vec![1.0, 1.0, 0.0]);
+    /// let freedom = jacobian.freedom();
+    /// assert_eq!(freedom.directions(), 2);
+    /// assert!((0..3).all(|c| freedom.moves(c)));
+    /// assert_eq!(freedom.rank_of(&[0, 1]), 1);
+    /// ```
+    pub fn freedom(&self) -> Freedom {
+        let threshold = ANALYSIS_RATIO * self.largest_column_norm();
+        let mut place = vec![(0, 0); self.columns()];
+        let mut blocks = Vec::new();
+        for block in self.blocks() {
+            // One basis direction of the null space of the block per row.
+            let mut directions = self
+                .submatrix(&block.rows, &block.columns)
+                .qr()
+                .null_space(threshold)
+                .transposed();
+            for j in 0..directions.rows() {
+                let scale = max_abs(directions.row(j));
+                for k in 0..directions.columns() {
+                    let component = directions[(j, k)] / scale;
+                    directions[(j, k)] = match classify(component, ANALYSIS_RATIO) {
+                        Comparison::Less | Comparison::Greater => component,
+                        Comparison::Within => 0.0,
+                    };
+                }
+            }
+            for (k, &column) in block.columns.iter().enumerate() {
+                place[column] = (blocks.len(), k);
+            }
+            blocks.push(FreeBlock { directions });
+        }
+        Freedom { blocks, place }
+    }
+
+    /// The rows of a Jacobian that depend on earlier rows ([`Matrix::dependent_rows`]) with the threshold
+    /// [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, block by block, ascending: the redundant
+    /// equations of a system.
+    ///
+    /// # Cost
+    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x = 1 twice and y = 2: the second row repeats the first.
+    /// let jacobian = Matrix::from_rows(3, 2, vec![1.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    /// assert_eq!(jacobian.redundant_rows(), vec![1]);
+    /// ```
+    pub fn redundant_rows(&self) -> Vec<usize> {
+        let threshold = ANALYSIS_RATIO * self.largest_column_norm();
+        let mut rows: Vec<usize> = self
+            .blocks()
+            .into_iter()
+            .flat_map(|block| {
+                let dependent = self.submatrix(&block.rows, &block.columns).dependent_rows(threshold);
+                dependent.into_iter().map(move |row| block.rows[row])
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
+    /// Per group of rows of a Jacobian whether removing the group leaves the rank: the redundant constraints of a
+    /// system whose constraints have several rows each, whatever their order. With L an orthonormal basis of the left
+    /// null space (the dependencies among the rows, the trailing columns of Q), removing the rows S lowers the rank by
+    /// |S| − rank(L_S), so a group is removable where its rows of L have full rank: each of its rows is a combination
+    /// of the rows outside it. The rank of the Jacobian is decided with [`ANALYSIS_RATIO`] times its largest column
+    /// norm, as in [`Matrix::freedom`]; the rank of L_S, whose columns are unit vectors, with [`ANALYSIS_RATIO`].
+    ///
+    /// # Preconditions
+    /// Every row of a group is a row of the Jacobian.
+    ///
+    /// # Cost
+    /// O(m · n · min(m, n)) for the decomposition and O(m² · n) for the left null space; per group a decomposition
+    /// of its rows of L.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x = 1 twice and y = 2, three constraints of one row each: either x is removable, y is not.
+    /// let jacobian = Matrix::from_rows(3, 2, vec![1.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    /// assert_eq!(jacobian.removable_groups(&[vec![0], vec![1], vec![2]]), vec![true, true, false]);
+    /// ```
+    pub fn removable_groups(&self, groups: &[Vec<usize>]) -> Vec<bool> {
+        let qr = self.qr();
+        let rank = qr.rank(ANALYSIS_RATIO * self.largest_column_norm());
+        let dependencies: Vec<Vector> = (rank..self.rows()).map(|j| qr.q_column(j)).collect();
+        groups
+            .iter()
+            .map(|group| {
+                if group.len() > dependencies.len() {
+                    return false;
+                }
+                let values = group
+                    .iter()
+                    .flat_map(|&row| dependencies.iter().map(move |d| d[row]))
+                    .collect();
+                let rows_of_l = Matrix::from_rows(group.len(), dependencies.len(), values);
+                rows_of_l.qr().rank(ANALYSIS_RATIO) == group.len()
+            })
+            .collect()
+    }
+}
+
+impl Freedom {
+    /// The number of independent directions: the unknowns minus the rank of the Jacobian, the degrees of freedom of the
+    /// whole system.
+    ///
+    /// # Cost
+    /// O(blocks).
+    pub fn directions(&self) -> usize {
+        self.blocks.iter().map(|b| b.directions.rows()).sum()
+    }
+
+    /// True if some direction moves the unknown `column`.
+    ///
+    /// # Preconditions
+    /// `column` is a column of the Jacobian.
+    ///
+    /// # Cost
+    /// O(directions of its block).
+    pub fn moves(&self, column: usize) -> bool {
+        self.rank_of(&[column]) > 0
+    }
+
+    /// The number of independent motions of the unknowns `columns`, the others moving along as they must: the rank of
+    /// the directions restricted to these columns, e.g. the degrees of freedom of a rigid body whose six unknowns they
+    /// are. Directions of different blocks are independent, so the rank is the sum over the blocks; within a block a
+    /// pivot within [`ANALYSIS_RATIO`] of the largest counts as zero.
+    ///
+    /// # Preconditions
+    /// Every column is a column of the Jacobian, none twice.
+    ///
+    /// # Cost
+    /// Per block touched a QR decomposition of its directions times the columns chosen in it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x − y = 0 in a system of x, y and z: x and y move together, once; with z twice.
+    /// let freedom = Matrix::from_rows(1, 3, vec![1.0, -1.0, 0.0]).freedom();
+    /// assert_eq!(freedom.rank_of(&[0, 1]), 1);
+    /// assert_eq!(freedom.rank_of(&[0, 1, 2]), 2);
+    /// ```
+    pub fn rank_of(&self, columns: &[usize]) -> usize {
+        let mut chosen: Vec<(usize, usize)> = columns.iter().map(|&c| self.place[c]).collect();
+        chosen.sort_unstable();
+        assert!(
+            chosen.windows(2).all(|w| w[0] != w[1]),
+            "the columns of a rank are distinct"
+        );
+        let mut rank = 0;
+        let mut at = 0;
+        while at < chosen.len() {
+            let block = chosen[at].0;
+            let end = at + chosen[at..].partition_point(|&(b, _)| b == block);
+            let directions = &self.blocks[block].directions;
+            let positions: Vec<usize> = chosen[at..end].iter().map(|&(_, k)| k).collect();
+            let all: Vec<usize> = (0..directions.rows()).collect();
+            let restricted = directions.submatrix(&all, &positions);
+            let qr = restricted.qr();
+            rank += qr.rank(ANALYSIS_RATIO * qr.largest_pivot());
+            at = end;
+        }
+        rank
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A matrix of two blocks after permuting rows and columns: rows 0 and 2 on columns 0, 2 and 4 (one redundant
+    /// row of them), row 1 on columns 1 and 3, and column 5 touched by no row.
+    fn blocked() -> Matrix {
+        Matrix::from_rows(
+            4,
+            6,
+            vec![
+                1.0, 0.0, 2.0, 0.0, 0.0, 0.0, //
+                0.0, 1.0, 0.0, -1.0, 0.0, 0.0, //
+                2.0, 0.0, 4.0, 0.0, 0.0, 0.0, //
+                0.0, 0.0, 1.0, 0.0, 3.0, 0.0,
+            ],
+        )
+    }
+
+    /// The freedom from one dense decomposition of the whole matrix, as a basis and the unknowns it moves: the
+    /// general case.
+    fn dense(jacobian: &Matrix) -> (usize, Vec<bool>) {
+        let qr = jacobian.qr();
+        let directions = qr.null_space(ANALYSIS_RATIO * qr.largest_pivot()).transposed();
+        let mut moves = vec![false; jacobian.columns()];
+        for j in 0..directions.rows() {
+            let direction = directions.row(j);
+            let scale = max_abs(direction);
+            for (m, motion) in moves.iter_mut().zip(direction) {
+                *m |= motion.abs() > ANALYSIS_RATIO * scale;
+            }
+        }
+        (directions.rows(), moves)
+    }
+
+    #[test]
+    fn the_blocks_give_the_freedom_and_the_dependent_rows_of_the_whole_matrix() {
+        let jacobian = blocked();
+        assert!(jacobian.blocks().len() > 2, "the matrix falls apart into blocks");
+        let freedom = jacobian.freedom();
+        let (directions, moves) = dense(&jacobian);
+        assert_eq!(freedom.directions(), directions);
+        assert_eq!((0..6).map(|c| freedom.moves(c)).collect::<Vec<_>>(), moves);
+        let whole = jacobian.dependent_rows(ANALYSIS_RATIO * jacobian.qr().largest_pivot());
+        assert_eq!(jacobian.redundant_rows(), whole);
+        assert_eq!(whole, vec![2], "the doubled first row");
+    }
+
+    #[test]
+    fn a_group_of_rows_is_removable_where_the_other_rows_give_each_of_its_rows() {
+        // Two planes of three rows each, the same twice (both removable), and a plane across them that shares one
+        // turn with them (one dependent row, but the group not removable).
+        let plane = |normal: usize, turns: [usize; 2]| {
+            let mut rows = vec![0.0; 18];
+            rows[normal] = 1.0;
+            rows[6 + 3 + turns[0]] = 1.0;
+            rows[12 + 3 + turns[1]] = 1.0;
+            rows
+        };
+        let mut values = plane(2, [0, 1]);
+        values.extend(plane(2, [0, 1]));
+        values.extend(plane(0, [1, 2]));
+        let jacobian = Matrix::from_rows(9, 6, values);
+        let groups = [vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]];
+        assert_eq!(jacobian.removable_groups(&groups), vec![true, true, false]);
+        // Against the general case: the rank without the group.
+        let rank = |rows: &[usize]| {
+            let all: Vec<usize> = (0..6).collect();
+            6 - jacobian.submatrix(rows, &all).freedom().directions()
+        };
+        for (k, group) in groups.iter().enumerate() {
+            let others: Vec<usize> = (0..9).filter(|r| !group.contains(r)).collect();
+            assert_eq!(rank(&others) == rank(&(0..9).collect::<Vec<_>>()), k < 2);
+        }
+        // A group of more rows than there are dependencies is never removable; without rows always.
+        assert_eq!(
+            jacobian.removable_groups(&[vec![0, 1, 2, 6], vec![]]),
+            vec![false, true]
+        );
+    }
+
+    #[test]
+    fn a_rank_counts_the_independent_motions_of_its_columns() {
+        let freedom = blocked().freedom();
+        // Columns 0, 2, 4 are bound by two independent rows: one motion. Columns 1, 3 by one: one motion. Column 5
+        // is free.
+        assert_eq!(freedom.directions(), 3);
+        assert_eq!(freedom.rank_of(&[0, 2, 4]), 1);
+        assert_eq!(freedom.rank_of(&[1, 3]), 1);
+        assert_eq!(freedom.rank_of(&[5]), 1);
+        assert_eq!(freedom.rank_of(&[0, 1, 2, 3, 4, 5]), 3);
+        // A single column moves where its block's direction moves it: every column here.
+        assert!((0..6).all(|c| freedom.moves(c)));
+        assert_eq!(freedom.rank_of(&[]), 0);
+    }
+
+    #[test]
+    fn a_determined_unknown_does_not_move() {
+        // x = 0, y + z = 0: x is determined, y and z move together.
+        let freedom = Matrix::from_rows(2, 3, vec![1.0, 0.0, 0.0, 0.0, 1.0, 1.0]).freedom();
+        assert!(!freedom.moves(0));
+        assert!(freedom.moves(1) && freedom.moves(2));
+        assert_eq!(freedom.rank_of(&[0]), 0);
+        assert_eq!(freedom.rank_of(&[0, 1, 2]), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "distinct")]
+    fn a_rank_takes_each_column_once() {
+        let _ = blocked().freedom().rank_of(&[1, 1]);
+    }
+}

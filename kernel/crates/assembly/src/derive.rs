@@ -25,6 +25,9 @@ pub(crate) fn right_reflection() -> Transform {
     Transform::from_reflection(Vec3::ZERO, Vec3::X)
 }
 
+/// An instance of a pattern: its index and its motion.
+pub(crate) type InstanceMotion = ((u32, u32), Transform);
+
 /// How the first name of a path is looked up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum First {
@@ -132,6 +135,57 @@ impl AssemblyDocument {
         assembly: &Assembly,
         pattern: &ComponentPattern,
     ) -> Result<Vec<Member>, AssemblyError> {
+        let seeds: Vec<&Component> = pattern
+            .seeds
+            .iter()
+            .map(|s| assembly.component(s).expect("a seed is a component"))
+            .collect();
+        let mut members = Vec::new();
+        for (index, motion) in self.pattern_motions(id, assembly, pattern)? {
+            if index == SEED || pattern.skipped.contains(&index) {
+                continue;
+            }
+            let motion = Pose::new(motion);
+            let copy = CopyOf {
+                owner: pattern.name.clone(),
+                instance: Some(PatternFeature::instance_name(&pattern.name, index)),
+            };
+            for seed in &seeds {
+                let origin = Origin::PatternInstance {
+                    pattern: pattern.name.clone(),
+                    seed: seed.name.clone(),
+                    index,
+                };
+                let pose = seed.pose.then(&motion);
+                members.push(Member::derived(
+                    seed,
+                    copy.copied(&seed.name),
+                    seed.definition,
+                    pose,
+                    origin,
+                ));
+            }
+        }
+        Ok(members)
+    }
+
+    /// Every instance of `pattern` of the assembly `assembly`, the definition `id`, with its motion in the
+    /// coordinates of the assembly, the seed and the skipped ones included, in the order of their indices: the
+    /// motions of the layout ([`pm_features::PatternLayout::instances`]) with the directions or the axis resolved at
+    /// the stored poses.
+    ///
+    /// # Errors
+    /// [`AssemblyError::PatternUnsupported`]; [`AssemblyError::Pattern`] with the error of the layout or of the
+    /// resolution of a direction or the axis.
+    ///
+    /// # Cost
+    /// The resolution of the directions or the axis, the boxes of the seeds, O(instances log instances).
+    pub(crate) fn pattern_motions(
+        &self,
+        id: DefinitionId,
+        assembly: &Assembly,
+        pattern: &ComponentPattern,
+    ) -> Result<Vec<InstanceMotion>, AssemblyError> {
         let fail = |error| AssemblyError::Pattern {
             pattern: pattern.name.clone(),
             error,
@@ -163,45 +217,18 @@ impl AssemblyDocument {
             };
             axes.push(axis);
         }
-        let seeds: Vec<&Component> = pattern
+        let bounds = pattern
             .seeds
             .iter()
             .map(|s| assembly.component(s).expect("a seed is a component"))
-            .collect();
-        let bounds = seeds.iter().fold(Box3::empty(), |b, seed| {
-            b.union(&self.occurrence_box(seed.definition, seed.pose.motion()))
-        });
+            .fold(Box3::empty(), |b, seed| {
+                b.union(&self.occurrence_box(seed.definition, seed.pose.motion()))
+            });
         let (instances, _) = pattern
             .layout
             .instances(&axes, &bounds, &[], &Vary::default())
             .map_err(fail)?;
-        let mut members = Vec::new();
-        for (index, motion) in instances {
-            if index == SEED || pattern.skipped.contains(&index) {
-                continue;
-            }
-            let motion = Pose::new(motion);
-            let copy = CopyOf {
-                owner: pattern.name.clone(),
-                instance: Some(PatternFeature::instance_name(&pattern.name, index)),
-            };
-            for seed in &seeds {
-                let origin = Origin::PatternInstance {
-                    pattern: pattern.name.clone(),
-                    seed: seed.name.clone(),
-                    index,
-                };
-                let pose = seed.pose.then(&motion);
-                members.push(Member::derived(
-                    seed,
-                    copy.copied(&seed.name),
-                    seed.definition,
-                    pose,
-                    origin,
-                ));
-            }
-        }
-        Ok(members)
+        Ok(instances)
     }
 
     /// The mirrored components of `mirror` of the assembly `assembly`, the definition `id`.
@@ -234,7 +261,11 @@ impl AssemblyDocument {
     }
 
     /// The reflection across the plane of `mirror` of the assembly `id`, in its coordinates.
-    fn mirror_reflection(&self, id: DefinitionId, mirror: &ComponentMirror) -> Result<Transform, AssemblyError> {
+    pub(crate) fn mirror_reflection(
+        &self,
+        id: DefinitionId,
+        mirror: &ComponentMirror,
+    ) -> Result<Transform, AssemblyError> {
         let fail = |error| AssemblyError::MirrorPlane {
             mirror: mirror.name.clone(),
             error,

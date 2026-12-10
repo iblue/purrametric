@@ -220,8 +220,8 @@ pub(crate) fn condition(constraint: GeometricConstraint<SketchRef, SketchRef>) -
     }
 }
 
-/// How exactly a solved sketch meets its dimensions in these tests: the solver stops below the sketch target in every
-/// residual, which leaves the positions a few times that apart from the exact solution.
+/// How exactly a solved sketch meets its dimensions in these tests: the solver stops below the constraint target in
+/// every residual, which leaves the positions a few times that apart from the exact solution.
 pub(crate) const SOLVED: f64 = 1e-7;
 
 /// Applies a batch to an empty sketch.

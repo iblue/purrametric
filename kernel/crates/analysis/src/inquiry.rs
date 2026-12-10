@@ -40,6 +40,8 @@ pub enum Shape {
         centre: Vec3,
         /// The direction of the axis, towards where the cone widens.
         axis: Vec3,
+        /// The apex, where the cone's radius is 0.
+        apex: Vec3,
         /// The half opening angle, in rad.
         half_angle: f64,
     },
@@ -195,6 +197,7 @@ fn face_shape(face: FaceRef<'_>) -> Shape {
         Surface::Cone(cone) => Shape::Cone {
             centre: on_axis(cone.frame().origin(), cone.frame().z()),
             axis: cone.frame().z(),
+            apex: cone.apex(),
             half_angle: cone.half_angle(),
         },
         Surface::Sphere(sphere) => Shape::Sphere {

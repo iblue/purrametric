@@ -80,6 +80,8 @@ export interface PlacedHit {
   /** The hit in the coordinates of the unit's definition; its parameter is that along the ray in the world. */
   readonly hit: MeshHit<PickFace>;
   readonly placement: number;
+  /** The ray in the coordinates of the unit's definition, with the parameters of the ray in the world. */
+  readonly local: Ray;
 }
 
 /**
@@ -113,7 +115,7 @@ export function nearestPlacedHit(
       }
       const hit = nearestMeshHit(local, unit.geometry.faces, accept);
       if (hit !== null && (best === null || hit.t < best.hit.t)) {
-        best = { hit, placement };
+        best = { hit, placement, local };
       }
     }
   }
@@ -505,9 +507,16 @@ export function pick(
     surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, faceT) }, t: faceT };
   }
   if (placedHit !== null && placedT !== null && (surface === null || placedT < surface.t)) {
-    const { placement, hit } = placedHit;
+    const { placement, hit, local } = placedHit;
     const point = pointOnRay(ray, placedT);
-    surface = { hit: { kind: 'placement', placement, face: hit.mesh.name, point }, t: placedT };
+    const hitHere: PickHit = {
+      kind: 'placement',
+      placement,
+      face: hit.mesh.name,
+      point,
+      local: pointOnRay(local, placedT),
+    };
+    surface = { hit: hitHere, t: placedT };
   }
   if (region !== null && (surface === null || region.t <= surface.t + tolerance)) {
     surface = { hit: { kind: 'region', name: region.mesh.name, point: pointOnRay(ray, region.t) }, t: region.t };

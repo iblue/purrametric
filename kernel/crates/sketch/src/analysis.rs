@@ -1,27 +1,21 @@
 //! The analysis of a solved sketch: degrees of freedom, which points and entities are determined, and which
 //! constraints contradict the others.
 //!
-//! The Jacobian at the solution is decomposed by QR with column pivoting: the rank gives the degrees of freedom
-//! (unknowns minus rank), the null space which unknowns can still move, and the dependent rows (Householder in the
-//! order of the rows) the redundant constraints. A redundant constraint whose residual does not vanish contradicts
-//! the others.
+//! The Jacobian at the solution is analysed by the analysis every system of constraints shares ([`Matrix::freedom`],
+//! [`Matrix::redundant_rows`]): the rank gives the degrees of freedom (unknowns minus rank), the null space which
+//! unknowns can still move, and the dependent rows the redundant constraints. A redundant constraint whose residual
+//! does not vanish contradicts the others. Entities couple only through shared points and constraints, so a sketch of
+//! many separate profiles, holes or teeth falls apart into many small blocks, which that analysis decomposes one by
+//! one.
 //!
 //! The analysis runs after every structural change, not after dragging: rank, null space and redundancy depend on the
 //! structure, not on the values, and the dense QR costs O(m·n²), seconds at 2,000 unknowns.
-//!
-//! The Jacobian is decomposed block by block ([`Matrix::blocks`]): entities couple only through shared points and
-//! constraints, so a sketch of many separate profiles, holes or teeth falls apart into many small blocks, and a block
-//! with a few dozen unknowns costs microseconds where the whole matrix costs seconds. Rank, null space and
-//! dependent rows are those of the whole matrix: it is block diagonal after permuting rows and columns. The
-//! threshold of the rank stays relative to the largest pivot of the whole matrix ([`Matrix::largest_column_norm`]),
-//! so that a block counts the same pivots as zero as the whole decomposition.
 
 use pm_naming::Name;
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, Matrix, SKETCH_RESOLUTION, Vector, classify, compare_exact, max_abs};
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Matrix, Vector, classify, compare_exact};
 
-use crate::ANALYSIS_RATIO;
 use crate::entity::EntityGeometry;
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -51,7 +45,7 @@ impl SketchAnalysis {
 /// coordinates and radii, which need not meet the constraints.
 ///
 /// # Cost
-/// One evaluation of the system and [`free_unknowns`].
+/// One evaluation of the system and [`Matrix::freedom`].
 pub(crate) fn analyze_stored(sketch: &Sketch) -> SketchAnalysis {
     let system = System::new(sketch, sketch);
     let (_, jacobian) = system.evaluate(&system.start());
@@ -61,12 +55,16 @@ pub(crate) fn analyze_stored(sketch: &Sketch) -> SketchAnalysis {
 /// The analysis of `sketch` from the Jacobian of its system at the solution.
 ///
 /// # Cost
-/// See [`free_unknowns`].
+/// See [`Matrix::freedom`].
 pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> SketchAnalysis {
-    let n = system.unknowns();
-    let free = free_unknowns(jacobian, n);
-    let degrees_of_freedom = free.directions;
-    let determined_column = |c: usize| !free.moves[c];
+    assert_eq!(
+        jacobian.columns(),
+        system.unknowns(),
+        "the Jacobian has one column per unknown"
+    );
+    let free = jacobian.freedom();
+    let degrees_of_freedom = free.directions();
+    let determined_column = |c: usize| !free.moves(c);
     let determined_point = |c: usize| (c..c + system.dimension()).all(determined_column);
     let mut determined = Vec::new();
     for (id, column) in system.point_columns() {
@@ -104,58 +102,17 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
     }
 }
 
-/// The directions in which the unknowns can move: their number, and per unknown whether some direction moves it.
-struct Freedom {
-    directions: usize,
-    moves: Vec<bool>,
-}
-
-/// The null space of the Jacobian, block by block: an unknown moves if a basis direction of its block moves it by
-/// more than [`ANALYSIS_RATIO`] times the largest motion of that direction. An unknown that no equation touches is a
-/// block of its own and moves.
-///
-/// # Cost
-/// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR decomposition and O(nᵦ² · rᵦ) for its
-/// null space.
-fn free_unknowns(jacobian: &Matrix, n: usize) -> Freedom {
-    assert_eq!(jacobian.columns(), n, "the Jacobian has one column per unknown");
-    let threshold = ANALYSIS_RATIO * jacobian.largest_column_norm();
-    let mut moves = vec![false; n];
-    let mut directions = 0;
-    for block in jacobian.blocks() {
-        // One basis direction of the null space of the block per row.
-        let basis = jacobian
-            .submatrix(&block.rows, &block.columns)
-            .qr()
-            .null_space(threshold)
-            .transposed();
-        for j in 0..basis.rows() {
-            let direction = basis.row(j);
-            let scale = max_abs(direction);
-            for (&column, motion) in block.columns.iter().zip(direction) {
-                // A component within the analysis ratio of the largest one counts as zero: the unknown does not move
-                // along this direction.
-                match classify(*motion, ANALYSIS_RATIO * scale) {
-                    Comparison::Less | Comparison::Greater => moves[column] = true,
-                    Comparison::Within => {}
-                }
-            }
-        }
-        directions += basis.rows();
-    }
-    Freedom { directions, moves }
-}
-
 /// The constraints that contradict the others at a failed solve: the owners of the rows that depend on earlier rows
-/// and whose residual is above the sketch resolution. Sorted by name, without duplicates.
+/// and whose residual is above the constraint resolution. Sorted by name, without duplicates.
 ///
 /// # Cost
 /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
 pub(crate) fn conflicts(sketch: &Sketch, system: &System, residuals: &Vector, jacobian: &Matrix) -> Vec<Name> {
-    let mut names: Vec<Name> = dependent_rows(jacobian)
+    let mut names: Vec<Name> = jacobian
+        .redundant_rows()
         .into_iter()
-        // A residual within the sketch resolution is met: a solved sketch satisfies its constraints that closely.
-        .filter(|&row| match classify(residuals[row], SKETCH_RESOLUTION) {
+        // A residual within the constraint resolution is met: a solved sketch satisfies its constraints that closely.
+        .filter(|&row| match classify(residuals[row], CONSTRAINT_RESOLUTION) {
             Comparison::Less | Comparison::Greater => true,
             Comparison::Within => false,
         })
@@ -165,26 +122,6 @@ pub(crate) fn conflicts(sketch: &Sketch, system: &System, residuals: &Vector, ja
     names.sort();
     names.dedup();
     names
-}
-
-/// The rows of the Jacobian that depend on earlier rows ([`Matrix::dependent_rows`]), block by block, ascending.
-///
-/// # Cost
-/// See [`conflicts`].
-fn dependent_rows(jacobian: &Matrix) -> Vec<usize> {
-    let threshold = ANALYSIS_RATIO * jacobian.largest_column_norm();
-    let mut rows: Vec<usize> = jacobian
-        .blocks()
-        .into_iter()
-        .flat_map(|block| {
-            let dependent = jacobian
-                .submatrix(&block.rows, &block.columns)
-                .dependent_rows(threshold);
-            dependent.into_iter().map(move |row| block.rows[row])
-        })
-        .collect();
-    rows.sort_unstable();
-    rows
 }
 
 /// The constraint with the largest residual, the first on equal residuals; empty if no row belongs to a constraint.
@@ -216,8 +153,11 @@ mod tests {
     use crate::solve::{Diagnosis, solve};
     use crate::test_support::{arc, build, circle_edits, created, dimension, dimensioned_rectangle, point};
 
-    /// The freedom from one dense decomposition of the whole Jacobian: the general case.
-    fn dense_freedom(jacobian: &Matrix) -> Freedom {
+    use pm_numerics::{ANALYSIS_RATIO, max_abs};
+
+    /// The degrees of freedom and the unknowns that move, from one dense decomposition of the whole Jacobian: the
+    /// general case.
+    fn dense_freedom(jacobian: &Matrix) -> (usize, Vec<bool>) {
         let qr = jacobian.qr();
         let directions = qr.null_space(ANALYSIS_RATIO * qr.largest_pivot()).transposed();
         let mut moves = vec![false; jacobian.columns()];
@@ -228,10 +168,7 @@ mod tests {
                 *m |= motion.abs() > ANALYSIS_RATIO * scale;
             }
         }
-        Freedom {
-            directions: directions.rows(),
-            moves,
-        }
+        (directions.rows(), moves)
     }
 
     #[test]
@@ -256,12 +193,14 @@ mod tests {
         let solved = solve(&s, &s, &[], Diagnosis::Conflicts).expect("solves");
         let jacobian = &solved.jacobian;
         assert!(jacobian.blocks().len() > 2, "the sketch falls apart into blocks");
-        let (blocks, whole) = (free_unknowns(jacobian, jacobian.columns()), dense_freedom(jacobian));
-        assert_eq!(blocks.directions, whole.directions);
-        assert_eq!(blocks.moves, whole.moves);
-        assert!(blocks.moves.contains(&true) && blocks.moves.contains(&false));
+        let blocks = jacobian.freedom();
+        let moves: Vec<bool> = (0..jacobian.columns()).map(|c| blocks.moves(c)).collect();
+        let (directions, whole) = dense_freedom(jacobian);
+        assert_eq!(blocks.directions(), directions);
+        assert_eq!(moves, whole);
+        assert!(moves.contains(&true) && moves.contains(&false));
         let dense = jacobian.dependent_rows(ANALYSIS_RATIO * jacobian.qr().largest_pivot());
-        assert_eq!(dependent_rows(jacobian), dense);
+        assert_eq!(jacobian.redundant_rows(), dense);
         assert_eq!(dense.len(), 1, "the redundant dimension");
     }
 }

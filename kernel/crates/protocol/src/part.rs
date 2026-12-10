@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
-use crate::assembly::{AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes, InContextAround};
+use crate::assembly::{
+    AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes, InContextAround, MateView, OccurrenceView,
+};
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
@@ -883,6 +885,16 @@ pub enum ReplyBody {
         assembly: Box<AssemblyView>,
         /// The changes of the meshes of definitions whose geometry or quality changed.
         meshes: Vec<DefinitionMeshes>,
+    },
+    /// The answer to [`crate::assembly::AssemblyRequest::Drag`] and [`crate::assembly::AssemblyRequest::PreviewMate`]:
+    /// the occurrences of the root at the poses of the drag or the preview, and the mates as that solve finds them
+    /// (a mate previewed for adding last). The views show them in place of the assembly's until the next reply of the
+    /// assembly; the meshes are those sent.
+    Placed {
+        /// Every occurrence of the root, as in [`AssemblyView::occurrences`].
+        occurrences: Vec<OccurrenceView>,
+        /// The mates of the root.
+        mates: Vec<MateView>,
     },
     /// The assembly in the kernel's file format. The UI stores it as it is; only the kernel reads it.
     AssemblyFile {

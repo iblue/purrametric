@@ -88,6 +88,8 @@ export interface PlacementHit {
   readonly face: NameId;
   /** The point hit, in world coordinates. */
   readonly point: Vec3;
+  /** The point hit, in the coordinates of the placed definition. */
+  readonly local: Vec3;
 }
 
 /** The origin of the world under the pointer. */
@@ -878,6 +880,11 @@ export interface Viewer {
    * axis through the last point with it.
    */
   pointOnLine(at: ScreenPoint, origin: Vec3, direction: Vec3): Vec3 | null;
+  /**
+   * The ray through a screen position in world coordinates: a point on it in front of the scene and the unit
+   * direction the camera looks along. A drag of a component of an assembly sends it to the kernel.
+   */
+  rayAt(at: ScreenPoint): { readonly origin: Vec3; readonly direction: Vec3 };
   /** The unit direction the camera looks along, in world coordinates. */
   viewDirection(): Vec3;
   /**

@@ -170,6 +170,11 @@ const ASSEMBLY_CHANGES: ReadonlySet<AssemblyRequest['type']> = new Set([
   'addInContextPlane',
   'updateInContext',
   'updateFromLibrary',
+  'addMate',
+  'editMate',
+  'deleteMates',
+  'suppressMate',
+  'endDrag',
 ]);
 
 /**

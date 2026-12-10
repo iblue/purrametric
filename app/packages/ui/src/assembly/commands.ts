@@ -1,10 +1,11 @@
 // The commands of an assembly: those of the tab Assembly, of the menu of a component, of the pages of the assembly and
 // of a part edited in context. They act on the selection, which in an assembly that is the model holds names of the
-// root (its components, patterns, mirrors, exploded views and their steps), and send the assembly's requests through the
-// store; none talks to the kernel itself or computes a pose.
+// root (its components, mates, patterns, mirrors, exploded views and their steps), and send the assembly's requests
+// through the store; none talks to the kernel itself or computes a pose.
 import type {
   AssemblyRequest,
   AssemblyView,
+  MateView,
   NameId,
   OccurrenceReferenceView,
   OccurrenceView,
@@ -30,8 +31,10 @@ import type { UiState } from '../ui-store';
 import { definitionText, occurrenceText } from './labels';
 import {
   closeAssemblyPage,
+  mateDraft,
   newCircularPattern,
   newLinearPattern,
+  newMate,
   openAssemblyPage,
   pageComplete,
   pageRequest,
@@ -176,14 +179,33 @@ function deletedObjects(state: AppState): readonly NameId[] {
   return selected.filter((name) => !going.has(name));
 }
 
-/** Deletes the selected components, and then each selected pattern, mirror, exploded view or step. */
-async function deleteSelection({ app, state }: CommandContext): Promise<void> {
+/** The selected mates of the assembly that is the model. */
+function selectedMates(state: AppState): readonly Revived<MateView>[] {
+  const view = modelAssembly(state.assembly)?.view;
+  return view === undefined ? [] : view.mates.filter((mate) => state.selection.includes(mate.name));
+}
+
+/**
+ * Deletes the selected components, the mates that refer to them too if `withMates`, then the selected mates (those
+ * that went with their components no longer among them), and then each selected pattern, mirror, exploded view or
+ * step.
+ */
+async function deleteSelection({ app, state }: CommandContext, withMates: boolean): Promise<void> {
   const components = selectedComponents(state).map(memberName);
+  const mates = selectedMates(state).map((mate) => mate.name);
   const objects = deletedObjects(state);
   app.actions.select([]);
   if (
     components.length > 0 &&
-    !(await app.actions.assemblyRequest({ type: 'deleteComponents', components, quality: null }))
+    !(await app.actions.assemblyRequest({ type: 'deleteComponents', components, withMates, quality: null }))
+  ) {
+    return;
+  }
+  const left = new Set(app.store.getState().assembly?.view.mates.map((mate) => mate.name));
+  const deleted = mates.filter((mate) => left.has(mate));
+  if (
+    deleted.length > 0 &&
+    !(await app.actions.assemblyRequest({ type: 'deleteMates', mates: deleted, quality: null }))
   ) {
     return;
   }
@@ -197,12 +219,17 @@ async function deleteSelection({ app, state }: CommandContext): Promise<void> {
 }
 
 /**
- * Opens the page of the pattern, the mirror or the exploded view `name` of the assembly; whether it is one.
+ * Opens the page of the pattern, the mirror, the mate or the exploded view `name` of the assembly; whether it is one.
  *
  * # Preconditions
  * As `AppActions.setAssemblyPage`.
  */
 export function openObjectPage(app: App, ui: StoreApi<UiState>, view: Revived<AssemblyView>, name: NameId): boolean {
+  const mate = view.mates.find((candidate) => candidate.name === name);
+  if (mate !== undefined) {
+    openAssemblyPage(app, ui, { kind: 'mate', target: name, draft: mateDraft(mate.spec) });
+    return true;
+  }
   const pattern = view.patterns.find((candidate) => candidate.name === name);
   if (pattern !== undefined) {
     openAssemblyPage(app, ui, { kind: 'pattern', target: name, spec: pattern.spec });
@@ -220,27 +247,35 @@ export function openObjectPage(app: App, ui: StoreApi<UiState>, view: Revived<As
   return false;
 }
 
-/** Opens the page of the one selected pattern, mirror or exploded view; whether one was selected. */
+/** Opens the page of the one selected pattern, mirror, mate or exploded view; whether one was selected. */
 function editSelectedObject({ app, ui, state }: CommandContext): boolean {
   const view = modelAssembly(state.assembly)?.view;
-  const [name, ...more] = selectedObjects(state);
-  return view !== undefined && name !== undefined && more.length === 0 && openObjectPage(app, ui, view, name);
+  const name = editableObject(state);
+  return view !== undefined && name !== null && openObjectPage(app, ui, view, name);
 }
 
-/** Whether exactly one pattern, mirror or exploded view is selected, which Edit opens. */
-function oneEditableObject(state: AppState): boolean {
+/** The one selected pattern, mirror, mate or exploded view, which Edit opens; none unless exactly one is selected. */
+function editableObject(state: AppState): NameId | null {
   const view = modelAssembly(state.assembly)?.view;
-  const objects = selectedObjects(state);
-  return (
-    view !== undefined &&
-    objects.length === 1 &&
-    objects.every(
-      (name) =>
-        view.patterns.some((pattern) => pattern.name === name) ||
-        view.mirrors.some((mirror) => mirror.name === name) ||
-        view.explodes.some((explode) => explode.name === name),
-    )
+  const [name, ...more] = [...selectedObjects(state), ...selectedMates(state).map((mate) => mate.name)];
+  if (view === undefined || name === undefined || more.length > 0) {
+    return null;
+  }
+  const editable = [...view.patterns, ...view.mirrors, ...view.mates, ...view.explodes].some(
+    (object) => object.name === name,
   );
+  return editable ? name : null;
+}
+
+/** Sends a suppression of `suppressed` for every selected mate that does not have it, one after the other. */
+async function suppressMates({ app, state }: CommandContext, suppressed: boolean): Promise<void> {
+  for (const mate of selectedMates(state).filter((selected) => selected.suppressed !== suppressed)) {
+    // One after the other: each request is made on the assembly the one before left.
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    if (!(await app.actions.assemblyRequest({ type: 'suppressMate', mate: mate.name, suppressed, quality: null }))) {
+      return;
+    }
+  }
 }
 
 /** Adds an exploded view, shows it and opens its page. */
@@ -561,8 +596,32 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     icon: 'edit',
     label: 'command.editAssemblyObject',
     tip: 'tip.editAssemblyObject',
-    enabled: (context) => inAssembly(context) && oneEditableObject(context.state),
+    enabled: (context) => inAssembly(context) && editableObject(context.state) !== null,
     run: (context) => void editSelectedObject(context),
+  }),
+  command({
+    id: 'mate',
+    icon: 'coincident',
+    label: 'command.mate',
+    tip: 'tip.mate',
+    enabled: inAssembly,
+    run: ({ app, ui }) => openAssemblyPage(app, ui, { kind: 'mate', target: null, draft: newMate() }),
+  }),
+  command({
+    id: 'suppressMate',
+    icon: 'suppress',
+    label: 'asm.menu.suppress',
+    tip: 'tip.suppressMate',
+    enabled: (context) => inAssembly(context) && selectedMates(context.state).some((mate) => !mate.suppressed),
+    run: (context) => void suppressMates(context, true),
+  }),
+  command({
+    id: 'unsuppressMate',
+    icon: 'unsuppress',
+    label: 'asm.menu.unsuppress',
+    tip: 'tip.unsuppressMate',
+    enabled: (context) => inAssembly(context) && selectedMates(context.state).some((mate) => mate.suppressed),
+    run: (context) => void suppressMates(context, false),
   }),
   command({
     id: 'deleteAssemblySelection',
@@ -572,8 +631,18 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     shortcut: key(DELETE_KEY),
     enabled: (context) =>
       inAssembly(context) &&
-      (selectedComponents(context.state).length > 0 || selectedObjects(context.state).length > 0),
-    run: (context) => void deleteSelection(context),
+      (selectedComponents(context.state).length > 0 ||
+        selectedMates(context.state).length > 0 ||
+        selectedObjects(context.state).length > 0),
+    run: (context) => void deleteSelection(context, false),
+  }),
+  command({
+    id: 'deleteWithMates',
+    icon: 'trash',
+    label: 'asm.menu.deleteWithMates',
+    tip: 'tip.deleteWithMates',
+    enabled: (context) => inAssembly(context) && selectedComponents(context.state).length > 0,
+    run: (context) => void deleteSelection(context, true),
   }),
   command({
     id: 'applyAssemblyPage',
@@ -610,8 +679,8 @@ export const ASSEMBLY_TAB_PANELS: readonly CommandPanel[] = [
   panel({
     id: 'motion',
     label: 'panel.componentMotion',
-    sections: [['moveComponent', 'explodedView']],
-    promoted: ['moveComponent', 'explodedView'],
+    sections: [['mate', 'moveComponent', 'explodedView']],
+    promoted: ['mate', 'moveComponent', 'explodedView'],
   }),
   panel({ id: 'tools', label: 'panel.tools', sections: [['bom']], promoted: ['bom'] }),
 ];
@@ -635,10 +704,20 @@ export const COMPONENT_MENU: readonly string[] = [
   'updateFromLibrary',
   SEPARATOR,
   'deleteAssemblySelection',
+  'deleteWithMates',
 ];
 
 /** The menu of a pattern, a mirror or an exploded view in the tree, and of a step of an exploded view. */
 export const ASSEMBLY_OBJECT_MENU: readonly string[] = ['editAssemblyObject', SEPARATOR, 'deleteAssemblySelection'];
+
+/** The menu of a mate in the tree. */
+export const MATE_MENU: readonly string[] = [
+  'editAssemblyObject',
+  'suppressMate',
+  'unsuppressMate',
+  SEPARATOR,
+  'deleteAssemblySelection',
+];
 
 /** The menu of a face of another component in the 3D view while a part is edited in context. */
 export const CONTEXT_FACE_MENU: readonly string[] = ['inContextPlane'];

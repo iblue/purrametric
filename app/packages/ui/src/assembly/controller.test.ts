@@ -1,19 +1,22 @@
 // The 3D view on the pages of an assembly, on the kernel double and the viewer double, which sees one millimetre as one
-// pixel from above: a click puts a component into a page or places the component chosen to insert, the chosen one
-// follows the pointer, and a drag of a handle moves a component or adds a step to an exploded view once it ends.
+// pixel from above: a click puts a component, a face or a base plane into a page or places the component chosen to
+// insert, the chosen one follows the pointer, and a drag of a handle moves a component or adds a step to an exploded
+// view once it ends; in the model a drag of a component pulls it by its mates.
 import type { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import type { AssemblyRequest } from '@purrametric/protocol';
 import type { OverlayContext } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ViewerDouble } from '../components/shell.fixture';
+import { RAY_HEIGHT, ViewerDouble } from '../components/shell.fixture';
 import type { PointerInput } from '../modes/controller';
 import { ARC_RADIUS, HANDLE_LENGTH_PX, type ManipulatorFrame, WORLD_FRAME_AXES } from '../modes/manipulator';
-import { BOLT, EXPLODE, startedAssembly } from './assembly.fixture';
+import { modelController } from '../modes/model-controller';
+import { BOLT, EXPLODE, PLACED, startedAssembly } from './assembly.fixture';
 import { assemblyController } from './controller';
+import { DRAG_THRESHOLD, grabbedBy } from './drag';
 import { createGizmo } from './gizmo';
-import { closeAssemblyPage, openAssemblyPage, PLANE_FIELD, SEEDS_FIELD } from './pages';
+import { closeAssemblyPage, MATE_B_FIELD, newMate, openAssemblyPage, PLANE_FIELD, SEEDS_FIELD } from './pages';
 
 /** A press or a move of the primary button at a position of the screen. */
 const at = (x: number, y: number): PointerInput => ({
@@ -108,7 +111,7 @@ describe('the 3D view on a page of the assembly', () => {
     openAssemblyPage(app, ui, { kind: 'mirror', target: null, seeds: [], plane: null });
     expect(ui.getState().activeField).toBe(SEEDS_FIELD);
     expect(controller.pickable()).toEqual(['placement']);
-    viewer.hit = { kind: 'placement', placement: 2, face: 7, point: [0, 0, 0] };
+    viewer.hit = { kind: 'placement', placement: 2, face: 7, point: [0, 0, 0], local: [0, 0, 0] };
     controller.pointerDown(at(0, 0));
     expect(app.store.getState().mode).toMatchObject({ kind: 'assembly', page: { seeds: [14] } });
     ui.setState({ activeField: PLANE_FIELD });
@@ -120,7 +123,7 @@ describe('the 3D view on a page of the assembly', () => {
     const { app, ui, viewer } = context;
     const controller = assemblyController(context);
     openAssemblyPage(app, ui, { kind: 'mirror', target: null, seeds: [], plane: null });
-    viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [0, 0, 0] };
+    viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [0, 0, 0], local: [0, 0, 0] };
     controller.pointerMove(at(0, 0));
     expect(app.store.getState().hover).toBe(11);
     viewer.hit = { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] };
@@ -134,7 +137,7 @@ describe('the 3D view on a page of the assembly', () => {
     const controller = assemblyController(context);
     const source = { source: { type: 'existing', definition: BOLT }, label: 'Bolt' } as const;
     openAssemblyPage(app, ui, { kind: 'insert', source });
-    viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [4, 5, 6] };
+    viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [4, 5, 6], local: [4, 5, 6] };
     controller.pointerMove(at(4, -5));
     expect(ui.getState().placing).toEqual({ definition: BOLT, at: [4, 5, 6] });
     controller.pointerLeave();
@@ -187,5 +190,70 @@ describe('the 3D view on a page of the assembly', () => {
     );
     closeAssemblyPage(app, ui);
     expect([app.store.getState().mode.kind, ui.getState().activeField]).toEqual(['model', null]);
+  });
+
+  it('takes the next empty reference of a mate after a pick into the first', async () => {
+    const context = await startedAssembly();
+    const { app, ui, viewer } = context;
+    const controller = assemblyController(context);
+    openAssemblyPage(app, ui, { kind: 'mate', target: null, draft: newMate() });
+    viewer.hit = { kind: 'placement', placement: 0, face: 7, point: [0, 0, 0], local: [0, 0, 0] };
+    controller.pointerDown(at(0, 0));
+    expect(ui.getState().activeField).toBe(MATE_B_FIELD);
+    viewer.hit = { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] };
+    controller.pointerDown(at(0, 0));
+    expect(app.store.getState().mode).toMatchObject({
+      page: {
+        draft: {
+          a: { type: 'on', source: { path: [11], reference: 7 } },
+          b: { type: 'assembly', base: { type: 'plane', plane: 'Top' } },
+        },
+      },
+    });
+    expect(ui.getState().activeField).toBe(MATE_B_FIELD);
+  });
+});
+
+/** A press on the placement `placement` at the point (1, 2, 3) of its definition. */
+const onPlacement = (placement: number) =>
+  ({ kind: 'placement', placement, face: 7, point: [0, 0, 0], local: [1, 2, 3] }) as const;
+
+describe('dragging a component of the assembly that is the model', () => {
+  it('pulls the point grabbed along the ray under the pointer once it moved, and ends as one step', async () => {
+    const context = await startedAssembly();
+    const { app, viewer, transport } = context;
+    const controller = modelController(context);
+    viewer.hit = onPlacement(0);
+    controller.pointerDown(at(0, 0));
+    expect(app.store.getState().selection).toEqual([11]);
+    controller.pointerMove(at(DRAG_THRESHOLD - 1, 0));
+    expect(sent(transport, 'drag')).toEqual([]);
+    controller.pointerMove(at(20, 10));
+    await vi.waitFor(() => expect(app.store.getState().assembly?.placed?.occurrences).toEqual(PLACED));
+    expect(sent(transport, 'drag')).toEqual([
+      { type: 'drag', path: [11], grab: [1, 2, 3], origin: [20, -10, RAY_HEIGHT], direction: [0, 0, -1] },
+    ]);
+    controller.pointerUp(at(20, 10));
+    await vi.waitFor(() => expect(sent(transport, 'endDrag')).toHaveLength(1));
+    await vi.waitFor(() => expect(app.store.getState().assembly?.placed).toBeNull());
+  });
+
+  it('grabs a component placed by the user only, in its nested occurrence, and a click stays a click', async () => {
+    const context = await startedAssembly();
+    const { app, transport } = context;
+    expect(grabbedBy(app, onPlacement(2))).toEqual({ path: [14, 15], grab: [1, 2, 3] });
+    // Fixed, a pattern instance, a mirror image, a base plane: nothing to drag.
+    for (const hit of [onPlacement(1), onPlacement(3), onPlacement(4)]) {
+      expect(grabbedBy(app, hit)).toBeNull();
+    }
+    expect(grabbedBy(app, { kind: 'basePlane', plane: 'Top', point: [0, 0, 0] })).toBeNull();
+    const controller = modelController(context);
+    context.viewer.hit = onPlacement(0);
+    controller.pointerDown(at(0, 0));
+    controller.pointerUp(at(0, 0));
+    controller.pointerDown({ ...at(0, 0), toggle: true });
+    controller.pointerMove(at(20, 0));
+    controller.pointerLeave();
+    expect([sent(transport, 'drag'), sent(transport, 'endDrag')]).toEqual([[], []]);
   });
 });

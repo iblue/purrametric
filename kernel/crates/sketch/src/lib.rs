@@ -159,34 +159,14 @@ pub use sources::PointOnSource;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
 pub use wall::{ContourFoot, ContourSide};
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};
-
-/// Weight of the coordinates of a dragged point in the solver; every other unknown has the weight 1.
-///
-/// The solver seeks the solution closest to the anchors in the weighted norm, the dragged point at its target and
-/// every other unknown where it is, so a heavy unknown stays near its target and the rest of the sketch follows the
-/// dragged point instead of holding it back. 10⁴ leaves the dragged point behind its target by about 10⁻⁴ of how far
-/// a coordinate that follows it moves, below what a user sees, while the system stays well conditioned (the weights
-/// enter the matrix of the step as their inverses, so 10⁴ costs four of the sixteen digits of `f64`).
-pub const DRAG_WEIGHT: f64 = 1e4;
+use pm_numerics::{ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, classify};
 
 /// Guard added to every length that a residual or a derivative divides by, in mm, so that the division stays finite
 /// when points coincide.
 ///
-/// 10⁻⁴ times the sketch target: far below every length that matters for the solution, so it changes no residual
-/// noticeably (relative change below 10⁻⁸ for lengths above the linear resolution). Depends on the sketch target.
-pub const LENGTH_GUARD: f64 = 1e-4 * SKETCH_TARGET;
-
-/// Relative size below which a pivot of the QR decomposition of the Jacobian, or a component of a direction of its
-/// null space, counts as zero in the analysis.
-///
-/// The residuals are lengths and the unknowns are lengths, so the Jacobian is dimensionless. At a solved sketch the
-/// residuals are at most the sketch resolution, and rows that are dependent at the exact solution differ by about the
-/// residual per millimetre of lever; a smaller threshold would count redundant constraints as independent only
-/// because the solution is not exact. The sketch resolution per millimetre is that bound; genuine pivots of sketches
-/// whose sizes lie between the minimum feature size and metres are orders of magnitude larger. Depends on the sketch
-/// resolution.
-pub const ANALYSIS_RATIO: f64 = SKETCH_RESOLUTION;
+/// 10⁻⁴ times the constraint target: far below every length that matters for the solution, so it changes no residual
+/// noticeably (relative change below 10⁻⁸ for lengths above the linear resolution). Depends on the constraint target.
+pub const LENGTH_GUARD: f64 = 1e-4 * CONSTRAINT_TARGET;
 
 /// Sine of the angle below which two lines count as parallel for a dimension between them: their distance is offered,
 /// not their angle.
@@ -204,17 +184,17 @@ pub const PARALLEL_SINE: f64 = 1e-3;
 pub const CURVATURE_RESOLUTION: f64 = ANGULAR_RESOLUTION;
 
 /// The sense of the signed area `signed_area` in the plane of the sketch, spread over the extent `size`: its sign,
-/// `Within` where |signed_area| ≤ [`SKETCH_RESOLUTION`] · `size`, i.e. where the area is no wider than the sketch
+/// `Within` where |signed_area| ≤ [`CONSTRAINT_RESOLUTION`] · `size`, i.e. where the area is no wider than the sketch
 /// resolution across that extent and does not tell its sense.
 ///
 /// The rule for areas and quantities of the second order in the plane of the sketch (the sense of an arc by the
-/// triangle of its points, the orientation of a cycle of the regions or of a chain to offset): the sketch resolution
-/// times the size. The plane of the sketch is solved to the sketch resolution, finer than the linear resolution of the
-/// kernel, so that what is solved lies surely within the linear resolution; a decision about the solved positions
-/// themselves has that resolution. Where a quantity is handed to the kernel (a length against the minimum size of a
-/// feature), the linear resolution holds instead. E.g. an arc of radius 0.5 over a chord of 0.005 has a sagitta of
-/// 6.25 · 10⁻⁶, above the sketch resolution: a curve, which lies on its chord within the linear resolution and is one
-/// edge with it in the regions.
+/// triangle of its points, the orientation of a cycle of the regions or of a chain to offset): the constraint
+/// resolution times the size. The plane of the sketch is solved to the constraint resolution, finer than the linear
+/// resolution of the kernel, so that what is solved lies surely within the linear resolution; a decision about the
+/// solved positions themselves has that resolution. Where a quantity is handed to the kernel (a length against the
+/// minimum size of a feature), the linear resolution holds instead. E.g. an arc of radius 0.5 over a chord of 0.005 has
+/// a sagitta of 6.25 · 10⁻⁶, above the constraint resolution: a curve, which lies on its chord within the linear
+/// resolution and is one edge with it in the regions.
 ///
 /// # Preconditions
 /// `signed_area` is not NaN; `size` ≥ 0 and finite.
@@ -222,7 +202,7 @@ pub const CURVATURE_RESOLUTION: f64 = ANGULAR_RESOLUTION;
 /// # Cost
 /// O(1).
 pub(crate) fn area_sense(signed_area: f64, size: f64) -> Comparison {
-    classify(signed_area, SKETCH_RESOLUTION * size)
+    classify(signed_area, CONSTRAINT_RESOLUTION * size)
 }
 
 #[cfg(test)]
@@ -232,10 +212,16 @@ mod tests {
     #[test]
     fn an_area_no_wider_than_the_sketch_resolution_has_no_sense() {
         let size = 10.0;
-        assert_eq!(area_sense(2.0 * SKETCH_RESOLUTION * size, size), Comparison::Greater);
-        assert_eq!(area_sense(-2.0 * SKETCH_RESOLUTION * size, size), Comparison::Less);
-        assert_eq!(area_sense(SKETCH_RESOLUTION * size, size), Comparison::Within);
-        assert_eq!(area_sense(-0.5 * SKETCH_RESOLUTION * size, size), Comparison::Within);
+        assert_eq!(
+            area_sense(2.0 * CONSTRAINT_RESOLUTION * size, size),
+            Comparison::Greater
+        );
+        assert_eq!(area_sense(-2.0 * CONSTRAINT_RESOLUTION * size, size), Comparison::Less);
+        assert_eq!(area_sense(CONSTRAINT_RESOLUTION * size, size), Comparison::Within);
+        assert_eq!(
+            area_sense(-0.5 * CONSTRAINT_RESOLUTION * size, size),
+            Comparison::Within
+        );
         assert_eq!(area_sense(0.0, 0.0), Comparison::Within);
     }
 }
