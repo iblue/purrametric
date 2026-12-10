@@ -11,7 +11,10 @@
 //! 3. **Blocks.** The free components linked through mates form the blocks, each solved alone, in the order of their
 //!    first component. A mate without unknowns holds or is in conflict.
 //! 4. **Solve each block** with `GaussNewton` from the stored poses (x = 0) anchored there with weight 1: its
-//!    restoring phase finds a solution, its sliding phase the one nearest the anchor, the least motion.
+//!    restoring phase finds a solution, its sliding phase the one nearest the anchor, the least motion, and its
+//!    refinement takes the residuals from the target to the rounding of the model ([`MODEL_SPACING`]). The next solve
+//!    starts from the poses found: a coupling relates the motions from there, so what a solve leaves in its rows adds
+//!    up over the solves of a drag only at the rounding.
 //! 5. **Limits.** An active set around the solve: inactive limits whose measure lies beyond their range become active
 //!    at the bound crossed, active limits whose multiplier pulls their measure into the range are released, all at
 //!    once per round, until a round changes nothing. A set of active limits that comes back, or more rounds than twice
@@ -30,13 +33,12 @@ use std::collections::BTreeMap;
 
 use pm_analysis::MeasureError;
 use pm_features::{FeaturesReference, Located, Need};
-use pm_geometric_algorithms::PreparedCurve;
-use pm_geometry::{CurveChain, CurveEval};
+use pm_geometry::CurveChain;
 use pm_naming::Name;
 use pm_numerics::{
     CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, DisjointSets, GaussNewton, LINEAR_RESOLUTION,
-    Mat3, Matrix, Transform, Vec3, Vector, classify, compare_exact, compare_with_tolerance, larger_exact,
-    largest_exact, smaller_exact,
+    MODEL_SPACING, Mat3, Matrix, Transform, Vec3, Vector, classify, compare_exact, compare_with_tolerance,
+    larger_exact, largest_exact, smaller_exact,
 };
 use pm_sketch::SketchPath;
 
@@ -46,11 +48,12 @@ use crate::derive::{First, InstanceMotion, right_reflection};
 use crate::document::AssemblyDocument;
 use crate::element::{ElementForm, ElementKind, MateElement};
 use crate::error::{AssemblyError, MateError};
-use crate::mate::{Alignment, Mate, MateKind, MateParameterError, MateReference, Side};
+use crate::foot::{FaceChain, Feet, Follower, Follows, Foot, FootFailure, Place, Target, starts};
+use crate::mate::{Alignment, Mate, MateCode, MateKind, MateParameterError, MateReference, Side};
 use crate::motion::{Covector, Dependences, Derivation, Moved, OPERAND_DEPENDENCES, Placed, RIGID, TwistMap, Unknown};
 use crate::occurrence::{Member, Origin};
 use crate::pose::Pose;
-use crate::rows::{CompileError, Compiled, Feet, Hold, Measure, Operand, PathFoot, Term, compile, evaluate};
+use crate::rows::{CompileError, Compiled, Hold, Measure, Operand, Part, Term, compile, evaluate, has_axis};
 
 /// The lever of a definition without bodies, in mm: the unit of lengths of the model space, so that a turn of an
 /// occurrence without extent weighs as a shift of its centre by the angle in mm.
@@ -187,10 +190,10 @@ struct System {
     derivations: Vec<Derivation>,
     /// The prepared mates.
     prepared: Vec<Prepared>,
-    /// The scratch of feet and curves.
+    /// The scratch of feet.
     feet: Feet,
-    /// Per foot on a path its prepared mate and where it may start.
-    path_starts: Vec<(usize, PathStart)>,
+    /// Per foot its prepared mate and where it may start.
+    foot_starts: Vec<(usize, FootStart)>,
     /// Per unknown the component where the evaluation has it (at x = 0 outside the block being solved).
     moved: Vec<Moved>,
     /// Per unknown its first column in the block being solved, none outside it.
@@ -398,12 +401,8 @@ impl AssemblyDocument {
             names,
             derivations,
             prepared: Vec::new(),
-            feet: Feet {
-                surface: Vec::new(),
-                curves: Vec::new(),
-                paths: Vec::new(),
-            },
-            path_starts: Vec::new(),
+            feet: Feet::default(),
+            foot_starts: Vec::new(),
             moved,
             column,
         }
@@ -459,7 +458,7 @@ impl AssemblyDocument {
     /// [`MateError::Reference`] for a reference that does not resolve; [`MateError::SameOccurrence`] where every side
     /// lies in one member; [`MateError::Unsupported`] for an object that gives no element or an element its role does
     /// not take; [`MateError::SidesMixed`], [`MateError::NotAGroove`], [`MateError::NotPlanar`],
-    /// [`MateError::NotAChain`] for the further references of a side.
+    /// [`MateError::NotAChain`], [`MateError::NotASlot`] for the further references of a side.
     fn sides(&self, id: DefinitionId, members: &[Member], mate: &Mate) -> Result<Option<Sides>, MateError> {
         let name = &mate.name;
         let mut found: Vec<FoundSide> = Vec::new();
@@ -593,6 +592,56 @@ impl AssemblyDocument {
                     (b_in, start(&found[1], b_in)),
                 ]
             }
+            MateKind::Hinge { .. } => {
+                // A2 and A3 lie with A, B2 and B3 with B.
+                let with = |first: usize, further: &[usize]| {
+                    further
+                        .iter()
+                        .any(|&i| found.get(i).is_some_and(|f| f.member != found[first].member))
+                };
+                if with(0, &[2, 4]) || with(1, &[3, 5]) {
+                    return Err(MateError::SidesMixed { mate: name.clone() });
+                }
+                found.iter().map(|f| (f.member, element(f))).collect()
+            }
+            MateKind::Slot { .. } => {
+                if mixed(&found[1], &found[2..]) {
+                    return Err(MateError::SidesMixed { mate: name.clone() });
+                }
+                let slot = MateElement::slot(&element(&found[1]), &element(&found[2]), lever)
+                    .ok_or_else(|| MateError::NotASlot { mate: name.clone() })?;
+                vec![(found[0].member, element(&found[0])), (found[1].member, slot)]
+            }
+            MateKind::Cam { .. } => {
+                if let Some(f) = found[1..].iter().find(|f| kind_of(&f.element) != ElementKind::Surface) {
+                    return Err(unsupported(&found[0], f));
+                }
+                if mixed(&found[1], &found[2..]) {
+                    return Err(MateError::SidesMixed { mate: name.clone() });
+                }
+                let cam = MateElement::in_frame(
+                    ElementForm::Surface {
+                        faces: cam_faces(&found[1..]),
+                    },
+                    LINEAR_RESOLUTION,
+                );
+                vec![(found[0].member, element(&found[0])), (found[1].member, cam)]
+            }
+            MateKind::UniversalJoint { pins, .. } => {
+                // A shaft's pin through the point of its axis, from the coordinates of its occurrence's definition.
+                let pin = |f: &FoundSide, pin: Vec3| {
+                    let shaft = element(f);
+                    let along = f.inner.apply_direction(pin);
+                    MateElement::new(ElementForm::Line, shaft.origin, along, shaft.tolerance)
+                };
+                if !has_axis(kind_of(&found[0].element)) || !has_axis(kind_of(&found[1].element)) {
+                    return Err(unsupported(&found[0], &found[1]));
+                }
+                vec![
+                    (found[0].member, pin(&found[0], pins[0])),
+                    (found[1].member, pin(&found[1], pins[1])),
+                ]
+            }
             MateKind::Coincident { .. }
             | MateKind::Concentric { .. }
             | MateKind::Parallel { .. }
@@ -600,7 +649,10 @@ impl AssemblyDocument {
             | MateKind::Tangent { .. }
             | MateKind::Distance { .. }
             | MateKind::Angle { .. }
-            | MateKind::Symmetric { .. } => found.iter().map(|f| (f.member, element(f))).collect(),
+            | MateKind::Symmetric { .. }
+            | MateKind::Gear { .. }
+            | MateKind::RackPinion { .. }
+            | MateKind::Screw { .. } => found.iter().map(|f| (f.member, element(f))).collect(),
         };
         Ok(Some(Sides {
             sides,
@@ -635,6 +687,10 @@ impl AssemblyDocument {
             *relative = sides.poses[0].then(&sides.poses[1].inverse());
             return Ok(());
         }
+        if let MateKind::UniversalJoint { a, b, pins } = &mut mate.kind {
+            *pins = self.joint_pins(id, &members, [&*a, &*b], sides.lever, &mate.name)?;
+            return Ok(());
+        }
         let placed: Vec<MateElement> = sides
             .sides
             .iter()
@@ -652,16 +708,47 @@ impl AssemblyDocument {
                 CONSTRAINT_RESOLUTION,
             )
         };
+        // Where both choices are as near, the directions they pair decide, as for a parallel mate: the sign of their
+        // cosine; perpendicular directions take the kind's default.
+        let agreeing = |a: &MateElement, b: &MateElement, default: Alignment| match a.axis.side_within(
+            b.axis,
+            sides.lever,
+            LINEAR_RESOLUTION,
+        ) {
+            Comparison::Greater => Alignment::Aligned,
+            Comparison::Less => Alignment::AntiAligned,
+            Comparison::Within => default,
+        };
         if mate.alignment.is_none() {
             let aligned = compiled(mate, Some(Alignment::Aligned), mate.side, &elements, sides.lever)?;
             let anti = compiled(mate, Some(Alignment::AntiAligned), mate.side, &elements, sides.lever)?;
             if aligned != anti {
                 let planes = placed[..2].iter().all(|e| matches!(e.form, ElementForm::Plane));
+                let default = mate.kind.default_alignment(planes && sides.faces == [true, true]);
                 mate.alignment = Some(match compare(&aligned, &anti) {
                     Comparison::Less => Alignment::Aligned,
                     Comparison::Greater => Alignment::AntiAligned,
-                    Comparison::Within => mate.kind.default_alignment(planes && sides.faces == [true, true]),
+                    Comparison::Within => agreeing(&placed[0], &placed[1], default),
                 });
+            }
+        }
+        if let MateKind::Hinge { planes: None, .. } = mate.kind {
+            let with = |planes: Alignment| {
+                let mut kind = mate.kind.clone();
+                if let MateKind::Hinge { planes: p, .. } = &mut kind {
+                    *p = Some(planes);
+                }
+                let trial = Mate { kind, ..mate.clone() };
+                compiled(&trial, trial.alignment, trial.side, &elements, sides.lever)
+            };
+            let (aligned, anti) = (with(Alignment::Aligned)?, with(Alignment::AntiAligned)?);
+            let chosen = match compare(&aligned, &anti) {
+                Comparison::Less => Alignment::Aligned,
+                Comparison::Greater => Alignment::AntiAligned,
+                Comparison::Within => agreeing(&placed[2], &placed[3], Alignment::AntiAligned),
+            };
+            if let MateKind::Hinge { planes, .. } = &mut mate.kind {
+                *planes = Some(chosen);
             }
         }
         if mate.side.is_none() {
@@ -675,6 +762,76 @@ impl AssemblyDocument {
             }
         }
         Ok(())
+    }
+
+    /// The pins of the cross of a universal joint between the shafts `shafts` of the assembly `id` where they lie at
+    /// the stored poses: y_A across both shafts (d_A × d_B), y_B across B's shaft and y_A (d_B × y_A); where the
+    /// shafts are parallel within the linear resolution over `lever`, y_A is the axis of A's definition least parallel
+    /// to d_A, made perpendicular to it. Each in the coordinates of its occurrence's definition.
+    ///
+    /// # Errors
+    /// [`MateError::Reference`] for a shaft that does not resolve; [`MateError::Unsupported`] for one without an axis.
+    ///
+    /// # Preconditions
+    /// The shafts lie in no suppressed occurrence; `lever` > 0.
+    fn joint_pins(
+        &self,
+        id: DefinitionId,
+        members: &[Member],
+        shafts: [&MateReference; 2],
+        lever: f64,
+        mate: &Name,
+    ) -> Result<[Vec3; 2], MateError> {
+        let mut found = Vec::with_capacity(2);
+        for shaft in shafts {
+            let side = self
+                .side(id, members, shaft, Reduce::Element)
+                .map_err(|error| MateError::Reference {
+                    mate: mate.clone(),
+                    error: Box::new(error),
+                })?;
+            found.push(side);
+        }
+        let axis = |f: &FoundSide| {
+            let element = f.element.as_ref().filter(|e| has_axis(e.kind()))?;
+            Some(
+                f.member
+                    .map_or(element.axis, |m| members[m].pose.motion().apply_direction(element.axis)),
+            )
+        };
+        let (Some(da), Some(db)) = (axis(&found[0]), axis(&found[1])) else {
+            let kind = |f: &FoundSide| f.element.as_ref().map_or(ElementKind::Other, MateElement::kind);
+            return Err(MateError::Unsupported {
+                mate: mate.clone(),
+                kind: MateCode::UniversalJoint,
+                a: kind(&found[0]),
+                b: kind(&found[1]),
+            });
+        };
+        let across = |v: Vec3, d: Vec3| (v - d * v.dot(d)).normalized().expect("a direction not along the axis");
+        let ya = if da.is_parallel_within(db, lever, LINEAR_RESOLUTION) {
+            let frame = found[0].pose.motion();
+            let mut least = frame.apply_direction(Vec3::X);
+            for e in [Vec3::Y, Vec3::Z].map(|e| frame.apply_direction(e)) {
+                if compare_exact(
+                    e.dot(da).abs(),
+                    least.dot(da).abs(),
+                    "the cosines of the axes of a frame with one direction, the least of which is taken, the first of \
+                     equal",
+                ) == Ordering::Less
+                {
+                    least = e;
+                }
+            }
+            across(least, da)
+        } else {
+            across(da.cross(db), da)
+        };
+        let yb = across(db.cross(ya), db);
+        Ok([
+            found[0].pose.inverse().motion().apply_direction(ya),
+            found[1].pose.inverse().motion().apply_direction(yb),
+        ])
     }
 
     /// A side of a mate as its reference resolves in the assembly `id`, reduced as `reduce` says.
@@ -732,11 +889,10 @@ impl AssemblyDocument {
                         error: pm_features::ReferenceError::Lost,
                     };
                     let element = match reduce {
+                        Reduce::Face => MateElement::face_of(state, located),
                         Reduce::Piece => MateElement::piece_of(state, located)
                             .map_err(lost)?
-                            .map(|(curve, t0, t1)| {
-                                MateElement::in_frame(ElementForm::Curve { curve, range: (t0, t1) }, LINEAR_RESOLUTION)
-                            }),
+                            .map(|(curve, t0, t1)| MateElement::of_free_curve(curve, t0, t1, LINEAR_RESOLUTION)),
                         Reduce::Element | Reduce::Profile => MateElement::of_located(state, located).map_err(lost)?,
                         Reduce::Whole => unreachable!("an occurrence as a whole is handled above"),
                     };
@@ -824,6 +980,8 @@ enum Reduce {
     Profile,
     /// To its curve over its range, as a free curve: a piece of a path.
     Piece,
+    /// To its surface over the box of its parameters whatever its shape: a face of a cam.
+    Face,
 }
 
 /// The references of a mate of `kind` in the order of [`MateKind::references`], each with how it is reduced.
@@ -834,6 +992,7 @@ fn reductions(kind: &MateKind) -> Vec<(&MateReference, Reduce)> {
         MateKind::ProfileCentre { .. } => Reduce::Profile,
         MateKind::Path { .. } if i > 0 => Reduce::Piece,
         MateKind::LinearCoupler { .. } if i > 1 => Reduce::Whole,
+        MateKind::Cam { .. } if i > 0 => Reduce::Face,
         _ => Reduce::Element,
     };
     references
@@ -876,23 +1035,17 @@ fn path_chain(pieces: &[FoundSide], mate: &Name) -> Option<CurveChain> {
             .element
             .as_ref()
             .expect("every side has an element, checked by the caller");
-        let ElementForm::Curve { curve, range } = &element.form else {
+        let ElementForm::Curve { chain } = &element.form else {
             unreachable!("a piece of a path is reduced to its curve")
         };
         let frame = Transform::new(
             Mat3::from_columns(element.across[0], element.across[1], element.axis),
             element.origin,
         );
-        CurveChain::single(curve.clone(), range.0, range.1).transformed(&frame)
+        chain.transformed(&frame)
     };
     if let [one] = pieces {
-        let chain = chain_of(one);
-        let piece = &chain.pieces()[0];
-        let closed = piece
-            .curve
-            .eval(piece.t0)
-            .coincides(piece.curve.eval(piece.t1), LINEAR_RESOLUTION);
-        return Some(CurveChain::new(chain.pieces().to_vec(), closed));
+        return Some(chain_of(one));
     }
     let paths: Vec<SketchPath> = pieces
         .iter()
@@ -901,6 +1054,28 @@ fn path_chain(pieces: &[FoundSide], mate: &Name) -> Option<CurveChain> {
     SketchPath::joined(&paths, LINEAR_RESOLUTION)
         .ok()
         .map(|path| path.chain)
+}
+
+/// The faces of a cam, each a chain of its one face of its side in the member's coordinates, as one chain.
+fn cam_faces(faces: &[FoundSide]) -> FaceChain {
+    let faces = faces
+        .iter()
+        .flat_map(|f| {
+            let element = f
+                .element
+                .as_ref()
+                .expect("every side has an element, checked by the caller");
+            let ElementForm::Surface { faces } = &element.form else {
+                unreachable!("a face of a cam is reduced to its surface")
+            };
+            let frame = Transform::new(
+                Mat3::from_columns(element.across[0], element.across[1], element.axis),
+                element.origin,
+            );
+            faces.transformed(&frame).faces().to_vec()
+        })
+        .collect();
+    FaceChain::new(faces)
 }
 
 /// A side of a mate as its reference resolves.
@@ -967,23 +1142,12 @@ fn reflection_in(plane: &MateElement) -> Transform {
 /// how far their measures lie outside their ranges.
 ///
 /// # Cost
-/// O(terms); a foot on a free surface or curve its search from the middle of its range, a foot on a path its search
-/// from the nearest place.
+/// O(terms); a foot its starts ([`starts`]), followed from the nearest.
 fn residual_norm(compiled: &Compiled, placed: &[MateElement]) -> f64 {
     let mut compiled = compiled.clone();
-    let mut feet = Feet {
-        surface: Vec::new(),
-        curves: Vec::new(),
-        paths: Vec::new(),
-    };
-    let sides: Vec<PreparedSide> = placed
-        .iter()
-        .map(|e| PreparedSide {
-            member: None,
-            element: e.clone(),
-        })
-        .collect();
-    assign_feet(&mut feet, &mut compiled, &sides, placed);
+    let mut feet = Feet::default();
+    let lever = compiled.lever;
+    assign_feet(&mut feet, &mut compiled, placed, lever);
     let mut squares = 0.0;
     for term in &compiled.terms {
         let scale = if term.is_angular() { compiled.lever } else { 1.0 };
@@ -1034,92 +1198,103 @@ fn residual_norm(compiled: &Compiled, placed: &[MateElement]) -> f64 {
     pm_numerics::sqrt(squares)
 }
 
-/// Where the foot of a path mate may start: the slot of the foot, the side of the path, and the starts the poses the
-/// solve starts from give it ([`PathFoot::starts`]).
+/// Where a foot of a mate may start: the slot of the foot, the side of its target, and the starts the poses the solve
+/// starts from give it ([`starts`]).
 #[derive(Clone, Debug)]
-struct PathStart {
-    /// The slot of the foot among the feet on paths.
+pub(crate) struct FootStart {
+    /// The slot of the foot.
     slot: usize,
-    /// The side of the path.
+    /// The side of the target.
     side: usize,
-    /// The places the foot may start from, in the order of the pieces; the error the start gives instead.
-    starts: Result<Vec<(usize, f64)>, FootFailure>,
+    /// The places the foot may start from, the nearest first; the failure instead.
+    starts: Result<Vec<Place>, FootFailure>,
 }
 
-/// Why a foot on a path has no start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FootFailure {
-    /// No place of the path is nearest in isolation.
-    Ambiguous,
-    /// The lengths of the path cannot be measured.
-    Lost,
+/// The target of feet the element `element` is: its chain of curves or of faces.
+///
+/// # Preconditions
+/// The element is a path, a free curve or faces.
+fn target_of(element: &MateElement) -> Target<'_> {
+    match &element.form {
+        ElementForm::Path { chain } | ElementForm::Curve { chain } => Target::Curves(chain),
+        ElementForm::Surface { faces } => Target::Faces(faces),
+        _ => unreachable!("a foot is followed on a path, a free curve or faces"),
+    }
 }
 
-/// The chain of the side `side`, whose element is a path.
-fn path_of_side(side: &PreparedSide) -> &CurveChain {
-    let ElementForm::Path { chain } = &side.element.form else {
-        unreachable!("the side of a foot on a path is a path")
-    };
-    chain
-}
-
-/// Gives every term of `compiled` on a free surface its foot, every term on a free curve its prepared curve and the
-/// terms on a path of a mate their one foot on it, as new slots of `feet`; the feet on paths at the first place they
-/// may start from at the placed sides `placed`.
+/// Starts the terms of `compiled` at the placed sides `placed`: their turns and travels from there
+/// ([`Measure::started`]), and their feet: one per side of a target, shared by the terms on it, as a new slot of
+/// `feet`, at the nearest place its follower (the first operand of the first such term) has on the target there
+/// ([`starts`]).
 ///
 /// # Returns
-/// Per new foot on a path where it may start.
-fn assign_feet(
+/// Per new foot where it may start.
+///
+/// # Cost
+/// Per target the search of its starts.
+pub(crate) fn assign_feet(
     feet: &mut Feet,
     compiled: &mut Compiled,
-    sides: &[PreparedSide],
     placed: &[MateElement],
-) -> Vec<PathStart> {
-    let mut path_slot: Option<usize> = None;
-    let mut starts = Vec::new();
+    lever: f64,
+) -> Vec<FootStart> {
+    let mut slots: Vec<(usize, usize)> = Vec::new();
+    let mut found = Vec::new();
     for term in &mut compiled.terms {
-        let (first, second) = (term.part.first, term.part.second);
-        let side = &sides[second.side];
-        match (&mut term.part.measure, &side.element.form) {
-            (Measure::Surface { foot }, ElementForm::Surface { region, .. }) => {
-                *foot = feet.surface.len();
-                feet.surface.push(region.center());
-            }
-            (Measure::Curve { curve }, ElementForm::Curve { curve: c, range }) => {
-                *curve = feet.curves.len();
-                feet.curves.push(PreparedCurve::new(c, range.0, range.1));
-            }
-            (
-                Measure::Path { foot } | Measure::PathLength { foot, .. } | Measure::PathDepth { foot },
-                ElementForm::Path { chain },
-            ) => {
-                let slot = *path_slot.get_or_insert_with(|| {
-                    let point = placed[second.side].to_frame(operand_element(placed, first).origin);
-                    let found = match PathFoot::starts(chain, point) {
-                        Some(found) => Ok(found),
-                        None => Err(FootFailure::Ambiguous),
-                    };
-                    // Without an isolated start the foot is the nearest place, for the check of a mate that moves
-                    // nothing.
-                    let nearest = PathFoot::nearest(chain, point);
-                    let start = found.as_ref().map_or(nearest, |f| f[0]);
-                    let foot = PathFoot::new(chain, start);
-                    let found = if foot.lost { Err(FootFailure::Lost) } else { found };
-                    feet.paths.push(foot);
-                    let slot = feet.paths.len() - 1;
-                    starts.push(PathStart {
-                        slot,
-                        side: second.side,
-                        starts: found,
-                    });
-                    slot
-                });
-                *foot = slot;
-            }
-            _ => {}
+        // The turns and travels of a coupling from where its sides lie at the start.
+        let start = |part: &mut Part| {
+            let (first, second) = (
+                operand_element(placed, part.first),
+                operand_element(placed, part.second),
+            );
+            part.measure = part.measure.started(&first, &second, lever);
+        };
+        start(&mut term.part);
+        if let Some((_, coupled)) = &mut term.coupled {
+            start(coupled);
         }
+        let (first, second) = (term.part.first, term.part.second);
+        let (foot, follows) = match &mut term.part.measure {
+            Measure::Surface { foot, follows } => (foot, *follows),
+            Measure::Path { foot } | Measure::PathLength { foot, .. } | Measure::PathDepth { foot } => {
+                (foot, Follows::Point)
+            }
+            _ => continue,
+        };
+        if let Some(&(_, slot)) = slots.iter().find(|(side, _)| *side == second.side) {
+            *foot = slot;
+            continue;
+        }
+        let target_element = &placed[second.side];
+        let target = target_of(target_element);
+        let follower_element = operand_element(placed, first);
+        let origin = target_element.to_frame(follower_element.origin);
+        let follower = match follows {
+            Follows::Point => Follower::Point(origin),
+            Follows::Line => Follower::Line {
+                origin,
+                direction: target_element.direction_to_frame(follower_element.axis),
+            },
+        };
+        let offered = starts(target, follower, lever);
+        // Without an isolated start the foot is the nearest place, for the check of a mate that moves nothing.
+        let start = offered.found.as_ref().map_or(offered.nearest, |f| f[0]);
+        let at = Foot::at(target, start);
+        let starts = if at.is_lost() {
+            Err(FootFailure::Lost)
+        } else {
+            offered.found
+        };
+        let slot = feet.push(at);
+        slots.push((second.side, slot));
+        found.push(FootStart {
+            slot,
+            side: second.side,
+            starts,
+        });
+        *foot = slot;
     }
-    starts
+    found
 }
 
 /// The anchor of a solve in the unknowns.
@@ -1177,8 +1352,9 @@ impl System {
                 .iter()
                 .map(|side| place_side(side, &self.derivations, &self.moved).0)
                 .collect();
-            for start in assign_feet(&mut self.feet, &mut prepared.compiled, &prepared.sides, &placed) {
-                self.path_starts.push((p, start));
+            let lever = prepared.compiled.lever;
+            for start in assign_feet(&mut self.feet, &mut prepared.compiled, &placed, lever) {
+                self.foot_starts.push((p, start));
             }
         }
     }
@@ -1443,12 +1619,12 @@ impl System {
     }
 
     /// Solves the block `block`: the active set of its limits around the least-motion solve, then the analysis. Where
-    /// a foot on a path may start from several places, the block is solved from each combination of them, and the
+    /// a foot may start from several places, the block is solved from each combination of them, and the
     /// solution of least motion is taken; two of equal motion within the constraint resolution at poses that differ
     /// beyond it leave the start undecided ([`MateError::FootAmbiguous`]).
     ///
     /// # Cost
-    /// A solve per combination of the starts of its feet on paths, one where every foot has one start.
+    /// A solve per combination of the starts of its feet, one where every foot has one start.
     fn solve_block(&mut self, block: &Block, anchor: Option<&Anchored>, request: &[Mate]) -> Outcome {
         for (i, &u) in block.unknowns.iter().enumerate() {
             self.column[u] = Some(RIGID * i);
@@ -1461,10 +1637,10 @@ impl System {
         outcome
     }
 
-    /// The first foot on a path of the prepared mates `mates` that has no start: its prepared mate and the error;
+    /// The first foot of the prepared mates `mates` that has no start: its prepared mate and the error;
     /// none where each has one.
     fn foot_failure(&self, mates: &[usize], request: &[Mate]) -> Option<(usize, MateError)> {
-        self.path_starts
+        self.foot_starts
             .iter()
             .filter(|(p, _)| mates.contains(p))
             .find_map(|(p, start)| {
@@ -1491,21 +1667,21 @@ impl System {
         }
     }
 
-    /// The feet on paths of the prepared mates `mates` and the number of combinations of their starts.
+    /// The feet of the prepared mates `mates` and the number of combinations of their starts.
     ///
     /// # Preconditions
     /// Every foot of `mates` has a start ([`System::foot_failure`] none).
     fn feet_of(&self, mates: &[usize]) -> (Vec<usize>, usize) {
-        let feet: Vec<usize> = (0..self.path_starts.len())
-            .filter(|&i| mates.contains(&self.path_starts[i].0))
+        let feet: Vec<usize> = (0..self.foot_starts.len())
+            .filter(|&i| mates.contains(&self.foot_starts[i].0))
             .collect();
         let combinations = feet.iter().map(|&i| self.starts_of(i).len()).product();
         (feet, combinations)
     }
 
     /// The starts of the foot `i` of the path starts.
-    fn starts_of(&self, i: usize) -> &[(usize, f64)] {
-        self.path_starts[i]
+    fn starts_of(&self, i: usize) -> &[Place] {
+        self.foot_starts[i]
             .1
             .starts
             .as_ref()
@@ -1520,22 +1696,22 @@ impl System {
             let starts = self.starts_of(i);
             let start = starts[rest % starts.len()];
             rest /= starts.len();
-            let (p, PathStart { slot, side, .. }) = self.path_starts[i];
-            let foot = PathFoot::new(path_of_side(&self.prepared[p].sides[side]), start);
-            self.feet.paths[slot] = foot;
+            let (p, FootStart { slot, side, .. }) = self.foot_starts[i];
+            let foot = Foot::at(target_of(&self.prepared[p].sides[side].element), start);
+            self.feet.set(slot, foot);
         }
     }
 
-    /// The first prepared mate of `mates` whose foot on a path was lost during the last evaluation.
+    /// The first prepared mate of `mates` whose foot was lost during the last evaluation.
     fn lost_foot(&self, mates: &[usize]) -> Option<usize> {
-        self.path_starts
+        self.foot_starts
             .iter()
-            .find(|(p, start)| mates.contains(p) && self.feet.paths[start.slot].lost)
+            .find(|(p, start)| mates.contains(p) && self.feet.get(start.slot).is_lost())
             .map(|(p, _)| *p)
     }
 
     /// [`System::solve_block`] with the columns of the block set: solved from each combination of the starts of its
-    /// feet on paths. A combination that loses a foot or gives no solution is no branch; of the others the one of
+    /// feet. A combination that loses a foot or gives no solution is no branch; of the others the one of
     /// least weighted motion is taken.
     fn solve_branches(&mut self, block: &Block, anchor: Option<&Anchored>, request: &[Mate]) -> Outcome {
         if let Some((_, error)) = self.foot_failure(&block.mates, request) {
@@ -1588,7 +1764,7 @@ impl System {
         let name = |p: usize| request[self.prepared[p].mate].name.clone();
         match (best, lost, failed) {
             (Some(_), _, _) if tie => {
-                let p = self.path_starts[feet[0]].0;
+                let p = self.foot_starts[feet[0]].0;
                 self.kept(block, MateError::FootAmbiguous { mate: name(p) })
             }
             (Some(outcome), _, _) => outcome,
@@ -1847,26 +2023,32 @@ impl System {
         weights: &Vector,
     ) -> (Vector, Evaluated, bool) {
         let mut best: Option<(f64, Vector)> = None;
+        let mut residuals = |x: &Vector| {
+            let evaluated = self.evaluate_block(block, rows, anchor, x);
+            let size = evaluated.residuals.max_abs();
+            let better = best.as_ref().is_none_or(|(b, _)| {
+                compare_exact(size, *b, "the largest residuals of two iterates of one system") == Ordering::Less
+            });
+            if better {
+                best = Some((size, x.clone()));
+            }
+            (evaluated.residuals, evaluated.jacobian)
+        };
         let result = GaussNewton::solve(
-            |x: &Vector| {
-                let evaluated = self.evaluate_block(block, rows, anchor, x);
-                let size = evaluated.residuals.max_abs();
-                let better = best.as_ref().is_none_or(|(b, _)| {
-                    compare_exact(size, *b, "the largest residuals of two iterates of one system") == Ordering::Less
-                });
-                if better {
-                    best = Some((size, x.clone()));
-                }
-                (evaluated.residuals, evaluated.jacobian)
-            },
+            &mut residuals,
             start.clone(),
             target,
             weights,
             CONSTRAINT_TARGET,
             CONSTRAINT_RESOLUTION,
         );
+        // A solution is refined to the rounding of the model; where no step is left (J vanishes) it stays at the
+        // target.
         let (x, converged) = match result {
-            Ok(solution) => (solution.x, true),
+            Ok(solution) => match GaussNewton::refine(&mut residuals, solution.x.clone(), weights, MODEL_SPACING) {
+                Ok(refined) => (refined.x, true),
+                Err(_) => (solution.x, true),
+            },
             Err(_) => (best.expect("the solve evaluates its start").1, false),
         };
         let evaluated = self.evaluate_block(block, rows, anchor, &x);

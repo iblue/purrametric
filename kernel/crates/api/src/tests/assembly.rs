@@ -3,8 +3,8 @@
 //! context, and undo across all of it.
 
 use pm_protocol::assembly::{
-    AlignmentView, AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMotion,
-    ComponentPatternLayout, ComponentPatternSpec, ComponentSource, ComponentStateView, DefinitionKind,
+    AlignmentView, AssemblyRequest, AssemblyView, BaseGeometryView, BomRowView, BomStructureView, ComponentMirrorSpec,
+    ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentSource, ComponentStateView, DefinitionKind,
     DefinitionMeshes, ExplodeMotionView, MateKindCode, MateKindView, MateReferenceView, MateSpec, MateStatusView,
     MateView, MirrorPlaneSpec, MovedView, OccurrenceReferenceView, OccurrenceView, OriginView,
 };
@@ -266,6 +266,79 @@ fn a_deleted_component_takes_its_mates_along_or_leaves_them_failed() {
     ui.send(RequestBody::Undo { quality: None });
     let (taken, _) = assembly(assembly_request(&mut ui, delete(true)));
     assert!(taken.mates.is_empty());
+}
+
+#[test]
+fn a_hinge_with_stops_and_a_gear_go_through_the_session_with_their_further_roles_and_values() {
+    let (mut ui, tops) = two_blocks();
+    let path = |reference: &MateReferenceView| match reference {
+        MateReferenceView::On { source } => source.path.clone(),
+        other => panic!("a reference on a component: {other:?}"),
+    };
+    let (fixed, free) = (path(&tops[0]), path(&tops[1]));
+    let base = |path: &Vec<NameId>, base: BaseGeometryView| MateReferenceView::Base {
+        path: path.clone(),
+        base,
+    };
+    let z = BaseGeometryView::Axis { axis: BaseAxis::Z };
+    let front = BaseGeometryView::Plane {
+        plane: BasePlane::Front,
+    };
+    // The free block turns about the fixed one's z axis, its top on the fixed one's top, between their fronts.
+    let hinge = MateSpec {
+        kind: MateKindView::Hinge {
+            a2: tops[1].clone(),
+            b2: tops[0].clone(),
+            stops: Some([base(&free, front), base(&fixed, front)]),
+            planes: None,
+        },
+        a: base(&free, z),
+        b: base(&fixed, z),
+        alignment: None,
+        side: None,
+        limits: Some([0.0, 1.0]),
+    };
+    let (added, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: hinge.clone(),
+            quality: None,
+        },
+    ));
+    assert_eq!(added.mates[0].status, MateStatusView::Holds);
+    assert_eq!(
+        added.occurrences[1].state,
+        Some(ComponentStateView::Free { freedom: 1 })
+    );
+    let MateKindView::Hinge { stops, planes, .. } = &added.mates[0].spec.kind else {
+        panic!("a hinge: {:?}", added.mates[0].spec.kind);
+    };
+    assert_eq!(stops, &Some([base(&free, front), base(&fixed, front)]));
+    assert_eq!(*planes, Some(AlignmentView::Aligned), "the tops face the same way");
+    assert_eq!(added.mates[0].spec.limits, Some([0.0, 1.0]));
+    // A gear between the same axes: its ratio and its sense come back as they were sent.
+    let gear = MateSpec {
+        kind: MateKindView::Gear {
+            ratio: 2.5,
+            reverse: true,
+        },
+        limits: None,
+        ..hinge
+    };
+    let (geared, _) = assembly(assembly_request(
+        &mut ui,
+        AssemblyRequest::AddMate {
+            spec: gear,
+            quality: None,
+        },
+    ));
+    assert_eq!(
+        geared.mates[1].spec.kind,
+        MateKindView::Gear {
+            ratio: 2.5,
+            reverse: true
+        }
+    );
 }
 
 #[test]

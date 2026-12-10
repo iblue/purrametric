@@ -14,18 +14,17 @@
 //! gradient is the one-sided limit towards the first direction across of the second element, fixed in it.
 
 use std::cmp::Ordering;
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CurveFoot, PreparedCurve};
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, SurfaceEval, unroll};
+use pm_geometry::{CurveChain, unroll};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Mat3, Minimum, SolveError, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Mat3, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_with_tolerance,
 };
 
 use crate::element::{ElementForm, ElementKind, MateElement};
-use crate::mate::{Alignment, MateCode, MateKind, PathAlong, Side};
+use crate::foot::{ChainFoot, Feet, Follower, Follows};
+use crate::mate::{Alignment, Along, MateCode, MateKind, Side};
 use crate::motion::Covector;
 
 /// The offsets of a point from the point of another element along directions of its frame.
@@ -37,6 +36,30 @@ pub(crate) enum Offsets {
     Across,
     /// Along the axis: the signed distance from the plane across it (1 row).
     Along,
+    /// Along the first direction across (1 row).
+    First,
+    /// Along the second direction across (1 row).
+    Second,
+}
+
+/// The direction a turn is measured from: the kind's reference, decided at the start of a solve and kept through it
+/// ([`Measure::started`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Reference {
+    /// The line of centres of two axes: the common normal where they are not parallel, their offset where they are;
+    /// decided at the start into [`Reference::Normal`] or [`Reference::Offset`].
+    Centres,
+    /// The common normal a × b of the axes of the first and the second element.
+    Normal,
+    /// The offset of the second point from the first.
+    Offset,
+    /// The axis of the second element.
+    Axis,
+    /// The first direction across of the second element.
+    Across,
+    /// A direction fixed in the coordinates the elements lie in: the first direction across of the turning element
+    /// where it lay at the start, where the kind's reference has no direction across the axis there.
+    Fixed(Vec3),
 }
 
 /// A measure between a first element and a second, from their points (origins) and directions (axes).
@@ -71,19 +94,18 @@ pub(crate) enum Measure {
         /// The major radius.
         major: f64,
     },
-    /// The signed distance of the first point from the second free surface along its normal at the foot (1 row).
+    /// The signed distance of the first element's core (its point, or its axis at the common normal) from the second
+    /// chain of faces along the normal at its foot (1 row).
     Surface {
         /// The slot of the foot among the feet of the solve.
         foot: usize,
-    },
-    /// The offsets of the first point from the second free curve across its tangent at the foot (2 rows).
-    Curve {
-        /// The slot of the prepared curve among those of the solve.
-        curve: usize,
+        /// Whether the point or the axis of the first element follows the faces.
+        follows: Follows,
     },
     /// The turn of the frame of the first onto that of the second: the rotation vector of F₂ᵀ·F₁ (3 rows, angles).
     Frames,
-    /// The offsets of the first point from the second path across its tangent at the foot (2 rows).
+    /// The offsets of the first point from the second chain of curves (a path, a free curve) across its tangent at the
+    /// foot (2 rows).
     Path {
         /// The slot of the foot among the feet on paths of the solve.
         foot: usize,
@@ -95,6 +117,23 @@ pub(crate) enum Measure {
         foot: usize,
         /// The value is a share of the length of the path (0 to 1) instead of a length in mm.
         share: bool,
+    },
+    /// The turn of the first element about `sign` times its axis, from the direction `reference` to its first direction
+    /// across, less the turn `from` at the start of the solve, wrapped into (−π, π]: the change of the turn on the
+    /// branch nearest the start (1 row, an angle).
+    Spin {
+        /// +1 or −1.
+        sign: f64,
+        /// What the turn is measured from.
+        reference: Reference,
+        /// The turn at the start of the solve, in rad; 0 until the solve starts the measure.
+        from: f64,
+    },
+    /// The offset of the first point from the second along the second axis, less the offset `from` at the start of
+    /// the solve: the change of a travel (1 row).
+    Travel {
+        /// The offset at the start of the solve, in mm; 0 until the solve starts the measure.
+        from: f64,
     },
     /// The depth of the first point in the second, open path (1 row): the length of the path from its nearer end to
     /// the place of the point, that place extended beyond an end along the tangent there, so that it is negative
@@ -110,8 +149,10 @@ impl Measure {
     pub fn rows(&self) -> usize {
         match self {
             Measure::Offset(Offsets::Full) | Measure::Frames => 3,
-            Measure::Offset(Offsets::Across) | Measure::Turn { .. } | Measure::Curve { .. } | Measure::Path { .. } => 2,
-            Measure::Offset(Offsets::Along)
+            Measure::Offset(Offsets::Across) | Measure::Turn { .. } | Measure::Path { .. } => 2,
+            Measure::Offset(Offsets::Along | Offsets::First | Offsets::Second)
+            | Measure::Spin { .. }
+            | Measure::Travel { .. }
             | Measure::Radial
             | Measure::Distance
             | Measure::Angle { .. }
@@ -125,7 +166,51 @@ impl Measure {
 
     /// True for a measure of angles, whose residuals are angles times the lever.
     pub fn is_angular(&self) -> bool {
-        matches!(self, Measure::Turn { .. } | Measure::Angle { .. } | Measure::Frames)
+        matches!(
+            self,
+            Measure::Turn { .. } | Measure::Angle { .. } | Measure::Frames | Measure::Spin { .. }
+        )
+    }
+
+    /// The measure as a solve starts it between `first` and `second` where they lie at the start: a turn's reference
+    /// decided (the line of centres into the common normal of axes that are not parallel within the linear resolution
+    /// over `lever`, else their offset; any reference without a direction across the turning axis beyond the linear
+    /// resolution, over `lever` for a direction, into the turning element's first direction across held fixed), and
+    /// the turn or the travel there as its start. Every other measure as it is.
+    ///
+    /// # Preconditions
+    /// `lever` > 0.
+    pub fn started(self, first: &MateElement, second: &MateElement, lever: f64) -> Measure {
+        match self {
+            Measure::Spin { sign, reference, .. } => {
+                let reference = match reference {
+                    Reference::Centres => match first.axis.is_parallel_within(second.axis, lever, LINEAR_RESOLUTION) {
+                        true => Reference::Offset,
+                        false => Reference::Normal,
+                    },
+                    other => other,
+                };
+                let r = reference_of(reference, first, second);
+                let size = match reference {
+                    Reference::Offset => 1.0,
+                    _ => lever,
+                };
+                let across = (r - first.axis * r.dot(first.axis)).length() * size;
+                let reference = match classify(across, LINEAR_RESOLUTION) {
+                    Comparison::Greater => reference,
+                    Comparison::Within | Comparison::Less => Reference::Fixed(first.across[0]),
+                };
+                let mut from = 0.0;
+                spin(first, second, sign, reference, 0.0, lever, 0.0, &mut |r, _, _| {
+                    from = r / lever
+                });
+                Measure::Spin { sign, reference, from }
+            }
+            Measure::Travel { .. } => Measure::Travel {
+                from: (first.origin - second.origin).dot(second.axis),
+            },
+            other => other,
+        }
     }
 }
 
@@ -220,209 +305,6 @@ pub(crate) enum CompileError {
     AngleOutOfRange(f64),
 }
 
-/// The scratch of the evaluation of a solve: the feet on free surfaces, the prepared free curves and the feet on paths.
-pub(crate) struct Feet {
-    /// The (u, v) of each foot on a surface: the start of the next search.
-    pub surface: Vec<Vec2>,
-    /// The prepared curves.
-    pub curves: Vec<PreparedCurve>,
-    /// The feet on paths.
-    pub paths: Vec<PathFoot>,
-}
-
-/// The foot of a point on a path during a solve: where it is, and what its search keeps of the path.
-///
-/// Invariant: `piece` is a piece of the path and `t` lies in its range; `lengths` holds the length of the path up to
-/// the start of each piece and, last, its whole length. Established by [`PathFoot::new`], kept by [`PathFoot::follow`].
-#[derive(Clone, Debug)]
-pub(crate) struct PathFoot {
-    /// The piece of the foot.
-    pub piece: usize,
-    /// The parameter of its curve.
-    pub t: f64,
-    /// The lengths of the path up to the start of each piece, and its whole length.
-    lengths: Vec<f64>,
-    /// The local search did not converge at some evaluation: the foot is lost.
-    pub lost: bool,
-}
-
-impl PathFoot {
-    /// The feet the point `p` (in the coordinates of `chain`) may start from: per piece its nearest point and its two
-    /// ends, those whose distance lies within the linear resolution of the nearest, one per place (where a piece ends
-    /// and the next begins, once), in the order of the pieces. None where the nearest is no isolated minimum of the
-    /// distance along its piece: `p` lies within the linear resolution of its centre of curvature, as at the centre
-    /// of an arc, where every place nearby is as near ([`CurveFoot::convexity`]).
-    ///
-    /// # Cost
-    /// A projection onto every piece ([`GeometricAlgorithmsCurve::project`]); two allocations.
-    pub fn starts(chain: &CurveChain, p: Vec3) -> Option<Vec<(usize, f64)>> {
-        let found = places(chain, p);
-        let nearest = nearest_of(&found).3;
-        let mut feet: Vec<(usize, f64, Vec3)> = Vec::new();
-        for (i, t, q, d) in found {
-            let near = match compare_with_tolerance(d, nearest, LINEAR_RESOLUTION) {
-                Comparison::Within => true,
-                Comparison::Less | Comparison::Greater => false,
-            };
-            if near && !feet.iter().any(|f| f.2.coincides(q, LINEAR_RESOLUTION)) {
-                feet.push((i, t, q));
-            }
-        }
-        let (i, t, _) = feet[0];
-        let piece = &chain.pieces()[i];
-        match piece.curve.foot_near(p, piece.t0, piece.t1, t).convexity(p) {
-            Comparison::Greater | Comparison::Less => Some(feet.into_iter().map(|(i, t, _)| (i, t)).collect()),
-            Comparison::Within => None,
-        }
-    }
-
-    /// The nearest place of `chain` to the point `p` (in its coordinates): per piece its nearest point and its two
-    /// ends, the nearest of them, on equal distances the first.
-    ///
-    /// # Cost
-    /// As for [`PathFoot::starts`].
-    pub fn nearest(chain: &CurveChain, p: Vec3) -> (usize, f64) {
-        let (piece, t, _, _) = nearest_of(&places(chain, p));
-        (piece, t)
-    }
-
-    /// The foot at the place `start` (piece and parameter of its curve) of `chain`, with the lengths of its pieces;
-    /// lost from the start where the length of a piece does not converge.
-    ///
-    /// # Cost
-    /// The length of every piece; one allocation.
-    pub fn new(chain: &CurveChain, start: (usize, f64)) -> PathFoot {
-        let mut lengths = Vec::with_capacity(chain.pieces().len() + 1);
-        let mut sum = 0.0;
-        let mut lost = false;
-        lengths.push(sum);
-        for piece in chain.pieces() {
-            match piece.length() {
-                Ok(length) => sum += length,
-                Err(_) => lost = true,
-            }
-            lengths.push(sum);
-        }
-        PathFoot {
-            piece: start.0,
-            t: start.1,
-            lengths,
-            lost,
-        }
-    }
-
-    /// Follows the foot to the point `p` (in the coordinates of `chain`) from where it is: Newton on its piece
-    /// ([`GeometricAlgorithmsCurve::foot_near`]); where the foot stops at an end of its piece across which the chain
-    /// continues, on the neighbouring piece from its end there, until a piece holds the foot inside, the chain ends,
-    /// or the foot would go back to the piece it came from (a corner whose both sides end nearest at it).
-    ///
-    /// # Returns
-    /// The foot with the derivatives of its curve and the unit tangent there in the direction of travel.
-    ///
-    /// # Cost
-    /// A local projection per piece visited, usually one; no allocation.
-    pub fn follow(&mut self, chain: &CurveChain, p: Vec3) -> (CurveFoot, Vec3) {
-        let pieces = chain.pieces();
-        let mut came_from = None;
-        loop {
-            let piece = &pieces[self.piece];
-            let foot = piece.curve.foot_near(p, piece.t0, piece.t1, self.t);
-            self.t = foot.t;
-            let at = |end: f64| {
-                compare_exact(
-                    foot.t,
-                    end,
-                    "the foot as the projection returns it, which is the end itself where it clamps",
-                ) == Ordering::Equal
-            };
-            let next = if at(piece.end_parameter()) {
-                self.neighbour(chain, true).map(|n| (n, pieces[n].start_parameter()))
-            } else if at(piece.start_parameter()) {
-                self.neighbour(chain, false).map(|n| (n, pieces[n].end_parameter()))
-            } else {
-                None
-            };
-            match next {
-                Some((n, entry)) if came_from != Some(n) => {
-                    came_from = Some(self.piece);
-                    self.piece = n;
-                    self.t = entry;
-                }
-                Some(_) | None => return (foot, travel_tangent(piece, &foot)),
-            }
-        }
-    }
-
-    /// The piece after (`forward`) or before the foot's piece along the chain; none at an end of an open chain.
-    fn neighbour(&self, chain: &CurveChain, forward: bool) -> Option<usize> {
-        let n = chain.pieces().len();
-        match (forward, self.piece) {
-            (true, i) if i + 1 < n => Some(i + 1),
-            (false, i) if i > 0 => Some(i - 1),
-            (true, _) => chain.is_closed().then_some(0),
-            (false, _) => chain.is_closed().then_some(n - 1),
-        }
-    }
-
-    /// The length of the chain from its start to the foot.
-    ///
-    /// # Errors
-    /// [`SolveError::NotConverged`] where the length of the part of its piece does not converge.
-    pub fn length(&self, chain: &CurveChain) -> Result<f64, SolveError> {
-        let piece = &chain.pieces()[self.piece];
-        let (from, to) = (piece.start_parameter(), self.t);
-        let part = match compare_exact(from, to, "the start of a piece and a foot in its range, of one curve") {
-            Ordering::Greater => piece.curve.length(to, from)?,
-            Ordering::Less | Ordering::Equal => piece.curve.length(from, to)?,
-        };
-        Ok(self.lengths[self.piece] + part)
-    }
-
-    /// The length of the whole chain.
-    pub fn total(&self) -> f64 {
-        *self.lengths.last().expect("the lengths end with the whole length")
-    }
-}
-
-/// The places of `chain` a point `p` may have its foot at: per piece its nearest point and its two ends, each with the
-/// piece, the parameter of its curve, the point and the distance from `p`.
-fn places(chain: &CurveChain, p: Vec3) -> Vec<(usize, f64, Vec3, f64)> {
-    let mut found = Vec::with_capacity(3 * chain.pieces().len());
-    for (i, piece) in chain.pieces().iter().enumerate() {
-        let (t, d) = piece.curve.project(p, piece.t0, piece.t1);
-        found.push((i, t, piece.curve.eval(t), d));
-        for end in [piece.start_parameter(), piece.end_parameter()] {
-            let q = piece.curve.eval(end);
-            found.push((i, end, q, p.dist(q)));
-        }
-    }
-    found
-}
-
-/// The nearest of the places `found`, on equal distances the first.
-fn nearest_of(found: &[(usize, f64, Vec3, f64)]) -> (usize, f64, Vec3, f64) {
-    *found
-        .iter()
-        .reduce(|best, f| {
-            match compare_exact(
-                f.3,
-                best.3,
-                "the distances of the places of one point on one path, the nearest of which is taken, the first of equal",
-            ) {
-                Ordering::Less => f,
-                Ordering::Equal | Ordering::Greater => best,
-            }
-        })
-        .expect("a path has a piece")
-}
-
-/// The unit tangent of the piece `piece` at its foot `foot`, in the direction of travel; the derivative itself where it
-/// vanishes, which no regular piece has.
-fn travel_tangent(piece: &ChainPiece, foot: &CurveFoot) -> Vec3 {
-    let tangent = unit_or(foot.tangent, foot.tangent.length(), foot.tangent);
-    if piece.reversed { -tangent } else { tangent }
-}
-
 /// The kind of direction an element gives to the mates of directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Direction {
@@ -464,6 +346,7 @@ fn direction(kind: ElementKind) -> Option<Direction> {
         | ElementKind::Surface
         | ElementKind::Curve
         | ElementKind::Path
+        | ElementKind::Slot
         | ElementKind::Occurrence
         | ElementKind::Other => None,
     }
@@ -490,6 +373,7 @@ fn centre(kind: ElementKind) -> Option<Centre> {
         | ElementKind::Surface
         | ElementKind::Curve
         | ElementKind::Path
+        | ElementKind::Slot
         | ElementKind::Occurrence
         | ElementKind::Other => None,
     }
@@ -626,9 +510,9 @@ pub(crate) fn compile(
             };
             let mut terms = vec![on(Measure::Path { foot: 0 }, at0)];
             match along {
-                PathAlong::Free => {}
-                PathAlong::Distance(d) => terms.push(on(Measure::PathLength { foot: 0, share: false }, Hold::At(*d))),
-                PathAlong::Share(s) => terms.push(on(Measure::PathLength { foot: 0, share: true }, Hold::At(*s))),
+                Along::Free => {}
+                Along::Distance(d) => terms.push(on(Measure::PathLength { foot: 0, share: false }, Hold::At(*d))),
+                Along::Share(s) => terms.push(on(Measure::PathLength { foot: 0, share: true }, Hold::At(*s))),
             }
             if !chain.is_closed() {
                 // The ends of an open path: the point stays in it, as a limit inactive inside.
@@ -652,8 +536,203 @@ pub(crate) fn compile(
                 hold: at0,
             }]
         }
+        MateKind::Hinge { planes, .. } => {
+            let between = |i: usize, terms: Vec<PairTerm>| sided(terms, i, i + 1);
+            let mut terms = between(
+                0,
+                pair_terms(
+                    MateCode::Concentric,
+                    0.0,
+                    alignment,
+                    None,
+                    None,
+                    &sides[0],
+                    &sides[1],
+                    lever,
+                )?,
+            );
+            terms.extend(between(
+                2,
+                pair_terms(
+                    MateCode::Coincident,
+                    0.0,
+                    *planes,
+                    None,
+                    None,
+                    &sides[2],
+                    &sides[3],
+                    lever,
+                )?,
+            ));
+            if let (Some(range), [.., a3, b3]) = (limits, &sides[4..]) {
+                terms.extend(between(
+                    4,
+                    pair_terms(MateCode::Angle, 0.0, None, None, Some(range), a3, b3, lever)?,
+                ));
+            }
+            terms
+        }
+        MateKind::Slot { along, .. } => {
+            let ElementForm::Slot { length } = sides[1].form else {
+                unreachable!("the second side of a slot is the frame of the slot")
+            };
+            let in_slot = |measure: Measure, hold: Hold| Term {
+                part: Part {
+                    measure,
+                    first: Operand::side(0),
+                    second: Operand::side(1),
+                },
+                coupled: None,
+                hold,
+            };
+            let s = alignment.map_or(1.0, Alignment::sign);
+            let mut terms = match sides[0].kind() {
+                ElementKind::Line | ElementKind::Cylinder | ElementKind::Circle => vec![
+                    in_slot(Measure::Turn { sign: s }, at0),
+                    in_slot(Measure::Offset(Offsets::Second), at0),
+                ],
+                ElementKind::Point | ElementKind::Sphere => vec![in_slot(Measure::Offset(Offsets::Second), at0)],
+                other => return Err(CompileError::Unsupported(other, ElementKind::Slot)),
+            };
+            let position = Measure::Offset(Offsets::First);
+            terms.push(match along {
+                Along::Free => in_slot(position, Hold::Within(0.0, length)),
+                Along::Distance(d) => in_slot(position, Hold::At(*d)),
+                Along::Share(share) => in_slot(position, Hold::At(share * length)),
+            });
+            terms
+        }
+        MateKind::Cam { .. } => {
+            let follower = matches!(
+                sides[0].kind(),
+                ElementKind::Point | ElementKind::Sphere | ElementKind::Cylinder
+            );
+            if !follower || sides[1].kind() != ElementKind::Surface {
+                return Err(CompileError::Unsupported(sides[0].kind(), sides[1].kind()));
+            }
+            plain(pair(MateCode::Tangent, 0.0)?)
+        }
+        MateKind::Gear { ratio, reverse, .. } => {
+            axes(sides)?;
+            let s = alignment.map_or(1.0, Alignment::sign);
+            vec![coupling(
+                spin_of(0, 1, 1.0, Reference::Centres),
+                sense(*reverse) * ratio,
+                spin_of(1, 0, s, Reference::Centres),
+            )]
+        }
+        MateKind::RackPinion {
+            per_revolution,
+            reverse,
+            ..
+        } => {
+            axes(sides)?;
+            // The rack's travel from the pinion's axis along its direction is −Travel(pinion, rack): Δs = L · Δτ / 2π.
+            vec![coupling(
+                spin_of(0, 1, 1.0, Reference::Axis),
+                sense(*reverse) * TAU * lever / per_revolution,
+                travel_of(0, 1),
+            )]
+        }
+        MateKind::Screw { pitch, reverse, .. } => {
+            axes(sides)?;
+            // B's turn from A's direction across is −τ, A's turn relative to B about B's axis: Δs = p · Δτ / 2π.
+            vec![coupling(
+                travel_of(0, 1),
+                sense(*reverse) * pitch / (TAU * lever),
+                spin_of(1, 0, 1.0, Reference::Across),
+            )]
+        }
+        MateKind::UniversalJoint { .. } => {
+            if sides[0].kind() != ElementKind::Line || sides[1].kind() != ElementKind::Line {
+                return Err(CompileError::Unsupported(sides[0].kind(), sides[1].kind()));
+            }
+            vec![Term {
+                part: Part {
+                    measure: Measure::Angle {
+                        sign: 1.0,
+                        complement: false,
+                    },
+                    first: Operand::side(0),
+                    second: Operand::side(1),
+                },
+                coupled: None,
+                hold: Hold::At(FRAC_PI_2),
+            }]
+        }
     };
     Ok(Compiled { terms, lever })
+}
+
+/// The terms `terms` of the case tables of two references between the sides `first` and `second`.
+fn sided(terms: Vec<PairTerm>, first: usize, second: usize) -> Vec<Term> {
+    terms
+        .into_iter()
+        .map(|t| {
+            let (one, other) = if t.a_first { (first, second) } else { (second, first) };
+            Term {
+                part: Part {
+                    measure: t.measure,
+                    first: Operand::side(one),
+                    second: Operand::side(other),
+                },
+                coupled: None,
+                hold: t.hold,
+            }
+        })
+        .collect()
+}
+
+/// The coupling of `part` plus `factor` times `coupled`, held at 0.
+fn coupling(part: Part, factor: f64, coupled: Part) -> Term {
+    Term {
+        part,
+        coupled: Some((factor, coupled)),
+        hold: Hold::At(0.0),
+    }
+}
+
+/// The turn of the side `turning` about `sign` times its axis, measured from `reference` toward the side `other`.
+fn spin_of(turning: usize, other: usize, sign: f64, reference: Reference) -> Part {
+    Part {
+        measure: Measure::Spin {
+            sign,
+            reference,
+            from: 0.0,
+        },
+        first: Operand::side(turning),
+        second: Operand::side(other),
+    }
+}
+
+/// The travel of the side `moving` along the axis of the side `along`, from its point.
+fn travel_of(moving: usize, along: usize) -> Part {
+    Part {
+        measure: Measure::Travel { from: 0.0 },
+        first: Operand::side(moving),
+        second: Operand::side(along),
+    }
+}
+
+/// The sign of a coupling: +1, −1 with `reverse`.
+fn sense(reverse: bool) -> f64 {
+    if reverse { -1.0 } else { 1.0 }
+}
+
+/// Ok where the first two sides each have an axis (a line, an axis of a surface of revolution or a circle).
+///
+/// # Errors
+/// [`CompileError::Unsupported`] for a side without an axis.
+fn axes(sides: &[MateElement]) -> Result<(), CompileError> {
+    match has_axis(sides[0].kind()) && has_axis(sides[1].kind()) {
+        true => Ok(()),
+        false => Err(CompileError::Unsupported(sides[0].kind(), sides[1].kind())),
+    }
+}
+
+/// True for a kind of element with an axis: a line, a circle, a cylinder, a cone, a torus.
+pub(crate) fn has_axis(kind: ElementKind) -> bool {
+    direction(kind) == Some(Direction::Line)
 }
 
 /// The terms of a mate of the kind `code` between the two elements `a` and `b`, by the case tables of two references.
@@ -721,10 +800,17 @@ fn pair_terms(
                     terms.push(term(Measure::Spine { major }, first_a, Hold::At(minor)));
                 }
                 (ElementKind::Point, ElementKind::Surface) => {
-                    terms.push(term(Measure::Surface { foot: 0 }, first_a, at0));
+                    terms.push(term(
+                        Measure::Surface {
+                            foot: 0,
+                            follows: Follows::Point,
+                        },
+                        first_a,
+                        at0,
+                    ));
                 }
                 (ElementKind::Point, ElementKind::Curve) => {
-                    terms.push(term(Measure::Curve { curve: 0 }, first_a, at0));
+                    terms.push(term(Measure::Path { foot: 0 }, first_a, at0));
                 }
                 (ElementKind::Line, ElementKind::Line) => {
                     terms.push(term(Measure::Turn { sign: s }, true, at0));
@@ -988,11 +1074,22 @@ fn pair_terms(
                     terms.push(term(Measure::Radial, first_a, Hold::At(radius(second))));
                 }
                 (ElementKind::Point, ElementKind::Surface) => {
-                    terms.push(term(Measure::Surface { foot: 0 }, first_a, at0));
-                }
-                (ElementKind::Sphere, ElementKind::Surface) => {
                     terms.push(term(
-                        Measure::Surface { foot: 0 },
+                        Measure::Surface {
+                            foot: 0,
+                            follows: Follows::Point,
+                        },
+                        first_a,
+                        at0,
+                    ));
+                }
+                (ElementKind::Sphere | ElementKind::Cylinder, ElementKind::Surface) => {
+                    let follows = match first.kind() {
+                        ElementKind::Cylinder => Follows::Line,
+                        _ => Follows::Point,
+                    };
+                    terms.push(term(
+                        Measure::Surface { foot: 0, follows },
                         first_a,
                         Hold::At(sd * radius(first)),
                     ));
@@ -1005,7 +1102,18 @@ fn pair_terms(
             terms.push(term(Measure::Frames, true, at0));
             terms.push(term(Measure::Offset(Offsets::Full), true, at0));
         }
-        MateCode::Symmetric | MateCode::Width | MateCode::ProfileCentre | MateCode::Path | MateCode::LinearCoupler => {
+        MateCode::Symmetric
+        | MateCode::Width
+        | MateCode::ProfileCentre
+        | MateCode::Path
+        | MateCode::LinearCoupler
+        | MateCode::Hinge
+        | MateCode::Slot
+        | MateCode::Cam
+        | MateCode::Gear
+        | MateCode::RackPinion
+        | MateCode::Screw
+        | MateCode::UniversalJoint => {
             unreachable!("the kinds of more than the tables of two references are compiled by their own rows")
         }
     }
@@ -1125,6 +1233,8 @@ pub(crate) fn evaluate(
                 Offsets::Full => &[second.across[0], second.across[1], second.axis],
                 Offsets::Across => &second.across,
                 Offsets::Along => std::slice::from_ref(&second.axis),
+                Offsets::First => std::slice::from_ref(&second.across[0]),
+                Offsets::Second => std::slice::from_ref(&second.across[1]),
             };
             for &e in directions {
                 let (mut cf, mut cs) = (Covector::default(), Covector::default());
@@ -1200,45 +1310,36 @@ pub(crate) fn evaluate(
             cs.add_point(q + m * major, -u);
             out(delta - value, cf, cs);
         }
-        Measure::Surface { foot } => {
-            let ElementForm::Surface {
-                surface,
-                region,
-                facing,
-            } = &second.form
-            else {
-                unreachable!("a measure of a surface is compiled for an element of a free surface")
+        Measure::Surface { foot, follows } => {
+            let ElementForm::Surface { faces } = &second.form else {
+                unreachable!("a measure of a surface is compiled for an element of faces")
             };
-            let local = second.to_frame(p);
-            let start = feet.surface[foot];
-            // Where the search fails, the foot stays where it was: the distance along the normal there.
-            let uv = match surface.foot_within(local, start, *region, LINEAR_RESOLUTION) {
-                Ok(Minimum::Stationary(uv) | Minimum::OnBounds(uv)) => uv,
-                Err(_) => start,
+            let origin = second.to_frame(p);
+            let follower = match follows {
+                Follows::Point => Follower::Point(origin),
+                Follows::Line => Follower::Line {
+                    origin,
+                    direction: second.direction_to_frame(first.axis),
+                },
             };
-            feet.surface[foot] = uv;
-            let s = second.from_frame(surface.eval(uv.x, uv.y));
-            let n = second.direction_from_frame(surface.normal(uv.x, uv.y) * *facing);
+            let contact = feet.on_faces(foot).follow(faces, follower, lever);
+            let (q, s) = (second.from_frame(contact.point), second.from_frame(contact.at));
+            let n = second.direction_from_frame(contact.normal);
+            // The foot is stationary in the parameters of the faces and of the line: it moves the residual in the
+            // second order only.
             let (mut cf, mut cs) = (Covector::default(), Covector::default());
-            cf.add_point(p, n);
+            cf.add_point(q, n);
             cs.add_point(s, -n);
-            cs.add_direction(n, p - s);
-            out((p - s).dot(n) - value, cf, cs);
-        }
-        Measure::Curve { curve } => {
-            let ElementForm::Curve { curve: c, .. } = &second.form else {
-                unreachable!("a measure of a curve is compiled for an element of a free curve")
-            };
-            let (t, _) = feet.curves[curve].project(second.to_frame(p));
-            across_tangent(p, second, c.eval(t), c.derivative(t), value, out);
+            cs.add_direction(n, q - s);
+            out((q - s).dot(n) - value, cf, cs);
         }
         Measure::Path { foot } => {
             let chain = path_of(second);
-            let (at, tangent) = feet.paths[foot].follow(chain, second.to_frame(p));
+            let (at, tangent) = feet.on_curves(foot).follow(chain, second.to_frame(p));
             across_tangent(p, second, at.at, tangent, value, out);
         }
         Measure::PathLength { foot, share } => {
-            let (place, total, along) = path_place(p, second, &mut feet.paths[foot]);
+            let (place, total, along) = path_place(p, second, feet.on_curves(foot));
             let target = if share { value * total } else { value };
             let residual = match path_of(second).is_closed() {
                 true => unroll(place - target, 0.0, total),
@@ -1247,7 +1348,7 @@ pub(crate) fn evaluate(
             out(residual, along_covector(p, along, 1.0), along_covector(p, along, -1.0));
         }
         Measure::PathDepth { foot } => {
-            let (place, total, along) = path_place(p, second, &mut feet.paths[foot]);
+            let (place, total, along) = path_place(p, second, feet.on_curves(foot));
             // From the start in the first half, from the end in the second; at the middle both are the same depth.
             let (depth, sign) = match compare_exact(
                 place,
@@ -1264,19 +1365,92 @@ pub(crate) fn evaluate(
             );
         }
         Measure::Frames => frames(first, second, lever, out),
+        Measure::Spin { sign, reference, from } => spin(first, second, sign, reference, from, lever, value, out),
+        Measure::Travel { from } => {
+            let e = second.axis;
+            let (mut cf, mut cs) = (Covector::default(), Covector::default());
+            cf.add_point(p, e);
+            cs.add_point(q, -e);
+            cs.add_direction(e, p - q);
+            out((p - q).dot(e) - from - value, cf, cs);
+        }
     }
+}
+
+/// The vector a turn of `first` is measured from, for its reference `reference` and the second element `second`:
+/// not projected across the turning axis.
+fn reference_of(reference: Reference, first: &MateElement, second: &MateElement) -> Vec3 {
+    match reference {
+        Reference::Centres => unreachable!("the line of centres is decided when the solve starts the measure"),
+        Reference::Normal => first.axis.cross(second.axis),
+        Reference::Offset => second.origin - first.origin,
+        Reference::Axis => second.axis,
+        Reference::Across => second.across[0],
+        Reference::Fixed(direction) => direction,
+    }
+}
+
+/// The row of [`Measure::Spin`]: the turn τ = atan2(r · (f × u), r · f) of the first direction across f of `first`
+/// about u = `sign` · its axis from the reference r, which f ⊥ u lets stay unprojected; less `from`, wrapped into
+/// (−π, π], less `value`, times `lever`. Its gradient dτ = w · dr + ω₁ · (w × r) with w = (x · (f × u) − y · f) / ρ²,
+/// x = r · f, y = r · (f × u), ρ² = x² + y², and dr by the reference: fixed in the second (its axis, its direction
+/// across), the offset of the points, the common normal of both axes, or nothing for a fixed direction. Where ρ² is
+/// 0 (a reference along the axis) the row has no gradient.
+#[allow(clippy::too_many_arguments)]
+fn spin(
+    first: &MateElement,
+    second: &MateElement,
+    sign: f64,
+    reference: Reference,
+    from: f64,
+    lever: f64,
+    value: f64,
+    out: &mut impl FnMut(f64, Covector, Covector),
+) {
+    let (u, f) = (first.axis * sign, first.across[0]);
+    let r = reference_of(reference, first, second);
+    let fu = f.cross(u);
+    let (x, y) = (r.dot(f), r.dot(fu));
+    let rho2 = x * x + y * y;
+    let (mut cf, mut cs) = (Covector::default(), Covector::default());
+    match compare_exact(
+        rho2,
+        0.0,
+        "a sum of squares, 0 only where the reference lies along the axis",
+    ) {
+        Ordering::Greater => {
+            let w = (fu * x - f * y) * (lever / rho2);
+            cf.add_turn(w.cross(r));
+            match reference {
+                Reference::Axis | Reference::Across => cs.add_turn(r.cross(w)),
+                Reference::Offset => {
+                    cs.add_point(second.origin, w);
+                    cf.add_point(first.origin, -w);
+                }
+                Reference::Normal => {
+                    let (a, b) = (first.axis, second.axis);
+                    cf.add_turn(a.cross(b.cross(w)));
+                    cs.add_turn(b.cross(w.cross(a)));
+                }
+                Reference::Fixed(_) => {}
+                Reference::Centres => unreachable!("the line of centres is decided when the solve starts the measure"),
+            }
+        }
+        Ordering::Equal | Ordering::Less => {}
+    }
+    out(lever * (unroll(atan2(y, x) - from, 0.0, TAU) - value), cf, cs);
 }
 
 /// The place of the point `p` on the path `second` at its foot `found`, followed to it: the length of the path from its
 /// start to the foot, plus the offset of the point from the foot along the tangent there, which is 0 inside the path
 /// and the overshoot beyond an end, where the foot stays; with the whole length and the tangent in the direction of
 /// travel. A length that does not converge marks the foot lost and counts as the length up to its piece.
-fn path_place(p: Vec3, second: &MateElement, found: &mut PathFoot) -> (f64, f64, Vec3) {
+fn path_place(p: Vec3, second: &MateElement, found: &mut ChainFoot) -> (f64, f64, Vec3) {
     let chain = path_of(second);
     let (at, tangent) = found.follow(chain, second.to_frame(p));
     let length = found.length(chain).unwrap_or_else(|_| {
         found.lost = true;
-        found.lengths[found.piece]
+        found.length_to_piece()
     });
     let (at, along) = (second.from_frame(at.at), second.direction_from_frame(tangent));
     (length + (p - at).dot(along), found.total(), along)
@@ -1291,12 +1465,11 @@ fn along_covector(p: Vec3, along: Vec3, sign: f64) -> Covector {
     covector
 }
 
-/// The chain of the element of a path.
+/// The chain of curves of the element of a path or a free curve.
 fn path_of(element: &MateElement) -> &CurveChain {
-    let ElementForm::Path { chain } = &element.form else {
-        unreachable!("a measure of a path is compiled for the element of a path")
-    };
-    chain
+    element
+        .chain()
+        .expect("a measure of a chain of curves is compiled for the element of a path or a free curve")
 }
 
 /// The two rows of the offsets of the point `p` from the point `at` of a curve of `second` (in its frame's

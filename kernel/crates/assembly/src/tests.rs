@@ -13,7 +13,7 @@ use pm_features::{
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
-use pm_sketch::{CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
+use pm_sketch::{CircleEntity, EllipseEntity, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchRef};
 
 use crate::*;
 
@@ -61,6 +61,51 @@ pub(crate) fn round(radius: f64, height: f64) -> Part {
             geometry: EntityGeometry::Circle(CircleEntity {
                 center: SketchRef::Created { edit: 0, index: 0 },
                 radius,
+            }),
+            construction: false,
+        },
+    ];
+    extruded(&edits, 1, height)
+}
+
+/// Two round bars of one part: circles of radii `first` about the origin and `second` about (`apart`, 0) in the plane
+/// Top, each extruded by `height` as a body of its own; the ends of a slot.
+pub(crate) fn two_rounds(first: f64, second: f64, apart: f64, height: f64) -> Part {
+    let circle = |index: usize, radius: f64| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: SketchRef::Created { edit: index, index: 0 },
+            radius,
+        }),
+        construction: false,
+    };
+    let edits = [
+        SketchEdit::AddPoint { position: Vec3::ZERO },
+        SketchEdit::AddPoint {
+            position: Vec3::X * apart,
+        },
+        circle(0, first),
+        circle(1, second),
+    ];
+    extruded(&edits, 2, height)
+}
+
+/// A bar of elliptic section about the z axis from z = 0 to `height`, its semi-axes `major` along x and `minor` along
+/// y: its side is a face on a surface of no kind of its own, its rims curves of none.
+pub(crate) fn elliptic(major: f64, minor: f64, height: f64) -> Part {
+    let point = |edit: usize| SketchRef::Created { edit, index: 0 };
+    let edits = [
+        SketchEdit::AddPoint { position: Vec3::ZERO },
+        SketchEdit::AddPoint {
+            position: Vec3::X * major,
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::Y * minor,
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(EllipseEntity {
+                center: point(0),
+                major: point(1),
+                minor: point(2),
             }),
             construction: false,
         },

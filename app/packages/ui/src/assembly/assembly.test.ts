@@ -451,7 +451,8 @@ describe('the page of a mate', () => {
     expect(page.offered).toBeNull();
     expect(offeredMateKinds(page)).toEqual(PAGE_MATE_KINDS);
     // Coincident is supported: it stays, and the page offers the pair's kinds in its own order, with the kinds a further
-    // role decides (the plane of a symmetric mate, the groove of a width), which the kernel cannot answer for a pair.
+    // role decides (the plane of a symmetric mate, the groove of a width, the second end of a slot, the planes of a
+    // hinge), which the kernel cannot answer for a pair.
     const answered = withMateKinds(page, a, b, MATE_KINDS);
     expect(answered).toEqual({ ...page, offered: { a, b, kinds: MATE_KINDS.kinds } });
     expect(answered.kind === 'mate' && offeredMateKinds(answered)).toEqual([
@@ -461,6 +462,8 @@ describe('the page of a mate', () => {
       'distance',
       'symmetric',
       'width',
+      'slot',
+      'hinge',
     ]);
     // Such a kind stays whatever the pair supports.
     const symmetric = matePage(null, { ...withMateKind(newMate(), 'symmetric'), a, b });
