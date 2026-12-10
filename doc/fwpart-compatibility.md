@@ -52,6 +52,25 @@ Each row is built as one piece of work, by its document, and merged when the gat
 
 Later stages that the documents name and no old file needs (the apex of a variable fillet, sharp Edges inside the sets of a full round, tube Faces and Edges that follow in a Freeform, Translate and Rotate of Move Face, sheets in the local face operations) are not rows of this table.
 
+### Left open by the building
+
+What the building of the rows above left open, beyond what each row's document lists under its own state:
+
+1. **Rows not started:** 6 (Dome), 8 (Pipe Cut; row 7, which it waits for, is built), 10 (full round) and 12 (radius difference dimension).
+2. **A fillet whose result hangs on the last bits of its input** (the round of the bowl, `kernel/parts/bugs/rounds-of-the-mouth-and-the-pocket-edges-of-a-bowl-*`, which flips between built and `Operation.Blend.Unclosed` for shifts of its sketch far below the linear resolution). The cause is found: the exact formulas of a curve against a surface (line and circle against a plane, line against a cylinder, circle against a sphere, a cone and a torus) drop a crossing that lies a rounding past the end of the curve's range. A change that makes every exact formula decide the ends of its range by the rule of the general algorithm (a curve that ends within the tolerance of a surface meets it at its end) is on the branch `wip/curve-ends-on-surfaces`. It is verified only by the tests of `pm-geometric-algorithms` and needs the whole gate before it is taken: it adds a point wherever a line or a conic ends on a plane or a quadric.
+3. **Whether curves lie in a plane is still decided by more than one function:** the fit of the Sweep's profile and two duplicates remain beside the plane rule ([surface-features.md](surface-features.md), "Extrude: a profile of curves in space", As built).
+4. **Walkthroughs:** the rows 7, 13, 15, 16, 19 and 22 have none. The runner and the generator of the walkthroughs know their two catalogs by name; a runner that takes a catalog by one interface comes first.
+5. **The release build of the part-test runner** exceeds the memory limit of 6 GB; the binary of the test profile was used instead.
+6. **Translation:** besides what waits for the locator (prerequisite 1), the direction of an old surface extrusion translates for an axis, a line of a sketch and an Edge only ([surface-features.md](surface-features.md)).
+7. **Decided while building without the user, to be confirmed:**
+   - The rebuild of a curve corrects its parameters in three rounds, the number of the earlier application; the rounds bring a small part of what the correction could give, and carrying it to its end does not converge ([edit-curve.md](edit-curve.md), principle 2 and open point 2).
+   - The index of names has no limit above which an object is left out, and copies 1.43 times the leaves of its maps per feature ([names.md](names.md)).
+   - A side Face on a stretch of two curves is the merged side of both; a reference of the old form `Side(a, b)` on a region of a Face, saved before, is lost ([names.md](names.md)).
+   - The full check finds Lanes of a Face that cross, at about 6.4 to 7.0 % of the time of the features against 3.5 to 4.6 % before (the bottom-up construction).
+   - A coupling mate relates the motions from the poses its solve starts from and keeps no phase between solves ([mates.md](mates.md)).
+   - A surface Extrude of curves without a sketch plane takes a chosen direction as given ([surface-features.md](surface-features.md)).
+   - Not decided: a Freeform Face whose Edge held G1 meets an Edge held G0 at a corner misses the rule of continuity with few spans ([freeform.md](freeform.md), State of the implementation).
+
 ### Not yet designed
 
 Options of the earlier application without a counterpart and without a document yet: the vertex chamfer, Extrude from a face, sweep guides (modes scale, stretch, turn), loft start and end conditions, tangency per guide and centre line, the fairings of the old fill (thin plate, minimum variation, minimum curvature, tension), Extend Surface with the shapes linear, soft and reflective and up to a surface, the mutual trim, a knit with its own tolerance, a cutting thicken, Cut With Surface, the plane tangent to a surface, the axis feature, the curve, fill and sketch-driven patterns, Delete Body keeping the bodies named, a mirror of a sheet onto its own image, Insert Part into a part and mates between the bodies of a part, the planes and axes of an assembly, the physical material of a part with its density (mass in the bill of materials), drawings, and the materials `pom` and `nylon`. Features this kernel has and the translator does not map yet: Helix, Hole, rotating Transform, Scale, mirror of bodies, the second direction and skipped instances of a Linear Pattern, the remaining plane modes, appearance and material, names and visibility.
