@@ -93,10 +93,10 @@
         "IsolationParts": 2760,
         "LeafCopies": 14,
         "NewtonSolves": 144,
-        "NewtonSteps": 104,
+        "NewtonSteps": 24,
         "Projections": 265,
         "RootSteps": 48,
-        "SurfaceEvaluations": 2282,
+        "SurfaceEvaluations": 2450,
         "SurfaceIntersections": 40
       }
     },
@@ -104,14 +104,14 @@
       "feature": "Lip 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 2803,
+        "CurveEvaluations": 3023,
         "FaceIntersections": 8,
         "LeafCopies": 96,
         "NewtonSolves": 10,
-        "NewtonSteps": 7,
-        "Projections": 847,
+        "NewtonSteps": 2,
+        "Projections": 915,
         "QuadratureIntervals": 64,
-        "SurfaceEvaluations": 2516,
+        "SurfaceEvaluations": 2726,
         "SurfaceIntersections": 9
       }
     }

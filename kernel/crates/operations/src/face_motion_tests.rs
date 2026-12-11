@@ -278,3 +278,37 @@ fn a_surface_of_another_kind_moves_rigidly_and_has_no_image_under_a_scaling_of_i
     let scaled = moved(&mut world, body, &[wall], &Transform::from_scale(2.0), 0.0);
     assert_eq!(scaled, Err(MoveFacesError::NoImage(wall)));
 }
+
+#[test]
+fn a_plane_face_turned_parallel_to_its_neighbours_meets_them_no_more() {
+    // The side at x = 80 of a block of 80 x 70 x 40, turned about the vertical through its middle by the angle a:
+    // its plane runs through that axis, and it cuts the top view of the block to the part of x <= 80 - (y - 35) tan a.
+    // Up to the angle at which it runs through the far corner of the side at y = 70 that is half of the block either
+    // way, the area 80 * 70; beyond it the side at y = 70 is gone and the top view is the triangle between the sides
+    // at x = 0 and y = 0 and the plane. At a quarter turn the plane is parallel to the sides at y = 0 and y = 70:
+    // the edges towards it meet it nowhere, and the motion fails at once, whichever way and about whichever axis.
+    let turned = |axis: Vec3, degrees: f64| {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(80.0, 70.0, 40.0));
+        let side = facing(&world, body, Vec3::X);
+        let motion = Transform::from_rotation_about(Vec3::new(80.0, 35.0, 20.0), axis, degrees.to_radians());
+        let result = moved(&mut world, body, &[side], &motion, 0.0);
+        result.map(|made| volume_of_one(&world, &made))
+    };
+    assert!(near(turned(Vec3::Z, 60.0).expect("a solid"), 80.0 * 70.0 * 40.0));
+    for degrees in [70.0f64, 80.0, 89.0] {
+        let slope = tan(degrees.to_radians());
+        let area = 0.5 * (80.0 + 35.0 * slope) * (35.0 + 80.0 / slope);
+        let volume = turned(Vec3::Z, degrees).expect("a solid");
+        assert!((volume - area * 40.0).abs() < 1e-9 * area * 40.0, "{degrees}: {volume}");
+    }
+    for (axis, degrees) in [(Vec3::Z, 90.0), (Vec3::Z, -90.0), (Vec3::Y, 90.0), (Vec3::Y, -90.0)] {
+        assert!(
+            matches!(
+                turned(axis, degrees),
+                Err(MoveFacesError::Offset(LocalOperationError::Offset(_)))
+            ),
+            "{axis:?} {degrees}"
+        );
+    }
+}

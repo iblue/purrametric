@@ -66,21 +66,21 @@
         "FaceIntersections": 4,
         "LeafCopies": 8,
         "NewtonSolves": 96,
-        "NewtonSteps": 80,
+        "NewtonSteps": 20,
         "Projections": 96,
-        "SurfaceEvaluations": 1226,
+        "SurfaceEvaluations": 1274,
         "SurfaceIntersections": 16
       }
     },
     {
       "feature": "Lip 1",
       "counters": {
-        "CurveEvaluations": 1244,
+        "CurveEvaluations": 1480,
         "LeafCopies": 51,
         "NewtonSolves": 76,
-        "NewtonSteps": 68,
+        "NewtonSteps": 28,
         "Projections": 252,
-        "SurfaceEvaluations": 3544,
+        "SurfaceEvaluations": 3856,
         "SurfaceIntersections": 8
       }
     }

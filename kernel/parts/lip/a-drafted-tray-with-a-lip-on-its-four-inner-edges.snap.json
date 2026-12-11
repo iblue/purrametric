@@ -71,9 +71,9 @@
         "FaceIntersections": 4,
         "LeafCopies": 8,
         "NewtonSolves": 96,
-        "NewtonSteps": 84,
+        "NewtonSteps": 24,
         "Projections": 120,
-        "SurfaceEvaluations": 1254,
+        "SurfaceEvaluations": 1302,
         "SurfaceIntersections": 16
       }
     },
@@ -81,13 +81,14 @@
       "feature": "Lip 1",
       "counters": {
         "Classifications": 15,
-        "CurveEvaluations": 1804,
+        "CurveEvaluations": 1952,
         "FaceIntersections": 4,
         "LeafCopies": 54,
         "NewtonSolves": 40,
-        "NewtonSteps": 36,
+        "NewtonSteps": 16,
         "Projections": 380,
-        "SurfaceEvaluations": 3775,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 4107,
         "SurfaceIntersections": 8
       }
     }

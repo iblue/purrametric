@@ -15,8 +15,8 @@ use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Roots,
-    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Roots,
+    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, smaller_exact, solve_small,
 };
 
 use crate::PROJECTION_TARGET;
@@ -158,6 +158,77 @@ impl MeetingPoint {
             at[k] = foot;
         }
         Ok(MeetingPoint { position, feet: at })
+    }
+
+    /// The point at the distance of each of `sides` from its surface that lies beside their feet: sought from the
+    /// common point of the three tangent planes at the feet `near`, each moved by its distance.
+    ///
+    /// Each side names a point of its own, the one at its distance above its foot `near`, and around that point its
+    /// surface at the distance is its tangent plane there to first order. Where the three points lie apart (the
+    /// images of one place under surfaces that moved differently), the common point of the three planes is the point
+    /// sought to first order, and Newton starts from it ([`MeetingPoint::at_distances`]). A start at a point none of
+    /// the surfaces names, e.g. the place before the surfaces moved, may lie nearer to another common point of the
+    /// three: within a cylinder moved across by more than its radius, nearer to its far side.
+    ///
+    /// # Parameters
+    /// - `sides`: the three surfaces with the distance from each and (u, v) of the foot on each that the point is
+    ///   sought beside. A plane through a point with the distance 0 and its origin for its foot holds the point
+    ///   sought in that plane.
+    ///
+    /// # Returns
+    /// The point with its feet on the three surfaces.
+    ///
+    /// # Preconditions
+    /// Every distance is finite, and every `near` lies where its surface is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where a surface has no normal at its foot; [`SolveError::Singular`] where the three
+    /// normals at the feet lie in one plane, or all but: the common point of the tangent planes is none, or lies
+    /// outside the model space ([`Box3::model_space`]); those of [`MeetingPoint::at_distances`] from that point.
+    ///
+    /// # Cost
+    /// Three evaluations of first derivatives and a system of three equations, then
+    /// [`MeetingPoint::at_distances`]; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, MeetingPoint};
+    /// use pm_geometry::{Cylinder, Frame, Plane, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A cylinder of radius 2 about the x axis, the wall x = 0 and the plane y = 0 across both: they meet at the top
+    /// // (0, 0, 2) and at the bottom (0, 0, -2) of the circle in the wall. Beside the foot at the bottom of the
+    /// // cylinder the point is the bottom one.
+    /// let frame = |normal: Vec3, x: Vec3| Frame::new(Vec3::ZERO, normal, x).expect("a frame");
+    /// let wall = Surface::Plane(Plane::new(frame(Vec3::X, Vec3::Y)));
+    /// let across = Surface::Plane(Plane::new(frame(Vec3::Y, Vec3::Z)));
+    /// let round = Surface::Cylinder(Cylinder::new(frame(Vec3::X, Vec3::Y), 2.0));
+    /// let everywhere = round.domain(Box2::unbounded()).range;
+    /// let bottom = round.foot(Vec3::new(0.0, 0.0, -2.0), Vec2::ZERO, everywhere, 1e-12).expect("a foot");
+    /// let at = |surface, near| AtDistance { surface, distance: 0.0, near };
+    /// let found = MeetingPoint::beside_feet([at(&round, bottom), at(&wall, Vec2::ZERO), at(&across, Vec2::ZERO)])
+    ///     .expect("three surfaces across each other");
+    /// assert!(found.position.coincides(Vec3::new(0.0, 0.0, -2.0), 1e-9));
+    /// ```
+    pub fn beside_feet(sides: [AtDistance<'_>; 3]) -> Result<MeetingPoint, SolveError> {
+        assert!(
+            sides.iter().all(|side| side.distance.is_finite()),
+            "a point is sought at finite distances, got {sides:?}"
+        );
+        let mut normals = [[0.0; 3]; 3];
+        let mut levels = [0.0; 3];
+        for (k, side) in sides.iter().enumerate() {
+            let at = side.surface.derivatives(side.near.x, side.near.y, 1);
+            let normal = at.normal().ok_or(SolveError::Unheld)?;
+            normals[k] = [normal.x, normal.y, normal.z];
+            levels[k] = at.at(0, 0).dot(normal) + side.distance;
+        }
+        let [x, y, z] = solve_small(normals, levels).ok_or(SolveError::Singular)?;
+        let start = Vec3::new(x, y, z);
+        if !Box3::model_space().contains(start) {
+            return Err(SolveError::Singular);
+        }
+        MeetingPoint::at_distances(sides, start)
     }
 
     /// The point at the distances of three surfaces of which the first two touch: where the branch of the points at
@@ -360,14 +431,17 @@ impl LiftedCurve<'_> {
     /// lies where the surface of `side` is defined.
     ///
     /// # Errors
-    /// [`SolveError::Singular`] where the curve runs along the surface at the distance, with no part of its velocity
-    /// along the normal; [`SolveError::Unheld`] where the point at `start` has no foot; [`SolveError::NotConverged`]
-    /// where Newton does not reach [`CORRECTOR_TARGET`], also because the place would lie beyond an end of the curve;
-    /// those of [`LiftedCurve::first_reaching`] for the walk.
+    /// [`SolveError::Singular`] where the curve runs along the surface at the distance: with no part of its velocity
+    /// along the normal, or with so little that the place Newton reaches lies outside the model space
+    /// ([`Box3::model_space`]), where no point of a body lies; [`SolveError::Unheld`] where the point at `start` has
+    /// no foot; [`SolveError::NotConverged`] where Newton does not reach [`CORRECTOR_TARGET`], also because the place
+    /// would lie beyond an end of the curve; those of [`LiftedCurve::first_reaching`] for the walk.
     ///
     /// # Cost
     /// Per step of Newton one point of the lifted curve and one foot; the walk from `start` to the place Newton
-    /// reached, a step per miss of the distance covered ([`LiftedCurve::first_reaching`]). No allocation.
+    /// reached, a step per miss of the distance covered ([`LiftedCurve::first_reaching`]): for a curve that nears
+    /// the distance at the angle α, about 1/α steps per halving of the miss, bounded by the model space. No
+    /// allocation.
     ///
     /// # Examples
     /// ```
@@ -430,6 +504,11 @@ impl LiftedCurve<'_> {
             let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
             let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
             return Ok(LiftedPoint { t, position, foot });
+        }
+        // A place outside the model space is none: within the model the curve runs along the surface at the distance.
+        let (reached, _) = self.point(t).ok_or(SolveError::NotConverged)?;
+        if !Box3::model_space().contains(reached) {
+            return Err(SolveError::Singular);
         }
         // The place Newton reached lies within its target of the distance, where the walk stops at the latest.
         self.first_reaching(side, (start, t), CORRECTOR_TARGET)?
@@ -1032,6 +1111,65 @@ mod tests {
     }
 
     #[test]
+    fn the_point_beside_the_feet_is_the_common_point_nearest_the_points_the_sides_name() {
+        // A cylinder of radius 2 about the line along x through (0, 0, c), the wall x = 0 and the plane y = 0 across
+        // both: they meet at the top (0, 0, c + 2) and at the bottom (0, 0, c − 2). Beside the foot of the cylinder
+        // at its bottom the point is the bottom one for every c, also where the origin, which the two planes name,
+        // lies nearer the top; the general case from a start at the origin gives the nearer one of the two, the
+        // bottom only while the origin lies below the axis.
+        let wall = plane(Vec3::ZERO, Vec3::X);
+        let across = plane(Vec3::ZERO, Vec3::Y);
+        for c in [3.0, 1.5, 0.5, -0.5, -1.5, -3.0] {
+            let round = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, c), Vec3::X), 2.0));
+            let everywhere = round.domain(Box2::unbounded()).range;
+            let bottom = Vec3::new(0.0, 0.0, c - 2.0);
+            let foot = round
+                .foot(bottom, Vec2::ZERO, everywhere, PROJECTION_TARGET)
+                .expect("a foot");
+            let sides = [
+                at(&round, 0.0, foot),
+                at(&wall, 0.0, Vec2::ZERO),
+                at(&across, 0.0, Vec2::ZERO),
+            ];
+            let found = MeetingPoint::beside_feet(sides).expect("three surfaces across each other");
+            assert!(found.position.coincides(bottom, 1e-9), "{c}: {:?}", found.position);
+            let general = MeetingPoint::at_distances(sides, Vec3::ZERO).expect("three surfaces across each other");
+            let nearer = if c > 0.0 { bottom } else { Vec3::new(0.0, 0.0, c + 2.0) };
+            assert!(general.position.coincides(nearer, 1e-9), "{c}: {:?}", general.position);
+        }
+        // Lifted by a distance, the planes named apart from the origin: the common point of the tangent planes at the
+        // feet is the point itself for three planes, the same as the general case finds.
+        let floor = plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+        let sides = [
+            at(&floor, 2.0, Vec2::new(7.0, -3.0)),
+            at(&wall, 1.0, Vec2::new(5.0, 5.0)),
+            at(&across, -4.0, Vec2::ZERO),
+        ];
+        let found = MeetingPoint::beside_feet(sides).expect("three planes across each other");
+        assert!(found.position.coincides(Vec3::new(1.0, -4.0, 3.0), 1e-9));
+        assert_eq!(
+            found,
+            MeetingPoint::at_distances(sides, found.position).expect("three planes")
+        );
+        // Normals in one plane: no common point; and one outside the model space is none.
+        let other_wall = plane(Vec3::new(1.0, 0.0, 0.0), Vec3::X);
+        let parallel = [
+            at(&wall, 0.0, Vec2::ZERO),
+            at(&other_wall, 0.0, Vec2::ZERO),
+            at(&across, 0.0, Vec2::ZERO),
+        ];
+        assert_eq!(MeetingPoint::beside_feet(parallel), Err(SolveError::Singular));
+        let (s, c) = pm_numerics::sin_cos(1e-9);
+        let grazing = plane(Vec3::new(1.0, 0.0, 0.0), Vec3::new(c, 0.0, s));
+        let far = [
+            at(&wall, 0.0, Vec2::ZERO),
+            at(&grazing, 0.0, Vec2::ZERO),
+            at(&across, 0.0, Vec2::ZERO),
+        ];
+        assert_eq!(MeetingPoint::beside_feet(far), Err(SolveError::Singular));
+    }
+
+    #[test]
     fn a_lifted_curve_that_runs_along_the_surface_reaches_no_distance() {
         // A line on the plane z = 0, lifted to z = 1, against the plane z = 5: it never comes nearer.
         let floor = plane(Vec3::ZERO, Vec3::Z);
@@ -1045,6 +1183,44 @@ mod tests {
         };
         let side = at(&ceiling, 0.0, Vec2::ZERO);
         assert_eq!(lifted.reaching(side, 0.0), Err(SolveError::Singular));
+    }
+
+    #[test]
+    fn a_lifted_curve_that_reaches_the_distance_only_outside_the_model_space_runs_along_the_surface() {
+        // The same line against a plane through (0, 0, 5) tilted about y: the line reaches it at x = 4 / tan(tilt).
+        // Tilted so that this lies within the model space, the place is found, the same as the general case gives
+        // it; tilted by the rounding of a turn, the place lies about 10¹⁶ mm away, and the line runs along
+        // the plane, found without walking there.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            },
+            lift: 1.0,
+        };
+        let tilted = |tilt: f64| {
+            let (s, c) = pm_numerics::sin_cos(tilt);
+            plane(Vec3::new(0.0, 0.0, 5.0), Vec3::new(s, 0.0, c))
+        };
+        let within = tilted(1e-3);
+        let place = lifted
+            .reaching(at(&within, 0.0, Vec2::ZERO), 0.0)
+            .expect("it reaches the plane");
+        assert!((place.t - 4.0 / pm_numerics::tan(1e-3)).abs() < 1e-6);
+        assert!(Box3::model_space().contains(place.position));
+        let beyond = tilted(f64::EPSILON);
+        assert_eq!(
+            lifted.reaching(at(&beyond, 0.0, Vec2::ZERO), 0.0),
+            Err(SolveError::Singular)
+        );
+        // The last tilt whose place lies within the model space and the first whose place lies beyond it.
+        let edge = 4.0 / pm_numerics::MODEL_EXTENT;
+        assert!(lifted.reaching(at(&tilted(2.0 * edge), 0.0, Vec2::ZERO), 0.0).is_ok());
+        assert_eq!(
+            lifted.reaching(at(&tilted(0.5 * edge), 0.0, Vec2::ZERO), 0.0),
+            Err(SolveError::Singular)
+        );
     }
 
     #[test]

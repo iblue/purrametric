@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-164826: the side of a block turned by a quarter turn about an axis in it lies parallel to its neighbours. The Edges towards it meet it nowhere, and the feature fails at once (it never returned)."
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.EdgeLost"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 231830.01433540284
+area = 23552.97035150405
+centroid = [21.0, -39.89865071064717, 34.586146071150495]

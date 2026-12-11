@@ -1194,7 +1194,7 @@ struct Beside {
 
 /// The points of the new curve of the sharp edge `edge` beside its places: [`EDGE_PLACES`] parts with both ends, each
 /// the point at the distances of the faces `a` and `b` of its lanes `first` and `second` in the plane across the old
-/// edge there ([`MeetingPoint::at_distances`]). At a place whose images under the two faces agree, the point is that
+/// edge there, sought beside the images of the place under the two faces ([`MeetingPoint::beside_feet`]). At a place whose images under the two faces agree, the point is that
 /// image and nothing is sought there; it is a touch ([`Beside::tangent`]) where the normals of the two image surfaces
 /// agree there as well, over the room of the edge (where no image moves a place of the edge, the ring of a met pair
 /// between faces that keep their place, where the solid records the edge smooth), and otherwise an ordinary point of
@@ -1239,7 +1239,7 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
                 distance: 0.0,
                 near: Vec2::ZERO,
             };
-            let found = MeetingPoint::at_distances([a.side_at(uv[0]), b.side_at(uv[1]), in_plane], on.at(0)).ok()?;
+            let found = MeetingPoint::beside_feet([a.side_at(uv[0]), b.side_at(uv[1]), in_plane]).ok()?;
             Some(Beside {
                 position: found.position,
                 uv: [found.feet[0], found.feet[1]],

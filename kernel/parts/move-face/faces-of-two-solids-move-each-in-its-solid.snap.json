@@ -90,12 +90,13 @@
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CurveEvaluations": 944,
+        "Classifications": 3,
+        "CurveEvaluations": 1176,
         "LeafCopies": 50,
         "NewtonSolves": 96,
-        "NewtonSteps": 83,
+        "NewtonSteps": 28,
         "Projections": 55,
-        "SurfaceEvaluations": 1429,
+        "SurfaceEvaluations": 1747,
         "SurfaceIntersections": 11
       }
     }

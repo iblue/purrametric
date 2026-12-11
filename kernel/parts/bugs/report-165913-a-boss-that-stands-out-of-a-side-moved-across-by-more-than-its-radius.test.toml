@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-165913: a boss whose cylinder stands out of the side of a block by a sliver, with a round at its foot, moved across by more than its radius. The arc of its start below the side grows beyond half a turn and is followed around its own side of the circle (LoopsPass before)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 275390.49889599695
+area = 28353.61540166265
+centroid = [24.326883841151123, -39.34468586149479, 28.470692324067226]

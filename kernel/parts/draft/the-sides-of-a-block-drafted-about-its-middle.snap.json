@@ -49,19 +49,19 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 384,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Draft 1",
       "counters": {
-        "CurveEvaluations": 576,
-        "LeafCopies": 12,
+        "CurveEvaluations": 672,
+        "LeafCopies": 30,
         "NewtonSolves": 92,
-        "NewtonSteps": 72,
+        "NewtonSteps": 16,
         "Projections": 60,
-        "SurfaceEvaluations": 1784,
+        "SurfaceEvaluations": 1832,
         "SurfaceIntersections": 12
       }
     }
