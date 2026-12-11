@@ -162,11 +162,27 @@ struct Hit {
     grazing: bool,
 }
 
+/// A hit of a line that the caller of [`hits_along`] knows without the intersection: the point `position` at the
+/// parameters `uv` of `face`, inside it, at the parameter `t` of the line.
+#[derive(Clone, Copy, Debug)]
+struct KnownHit {
+    face: FaceId,
+    uv: Vec2,
+    t: f64,
+    position: Vec3,
+}
+
 /// The hits of `line` over `range` with the faces of `index`, each classified in its face (inside or on its boundary,
 /// with the tolerance of the place; points outside the face dropped) and as grazing or not, sorted by the parameter
 /// and then by face. The one source of the hits of a line for the point in body and for [`line_crossings`]: what each
-/// decides from them is its own. A point the intersection reports on `known` (a face and a point in space) within the
-/// linear resolution is left out unclassified: the caller knows that hit (the point in body its target).
+/// decides from them is its own. A hit grazes where the intersection reports its contact as tangential (two
+/// crossings of the surface nearer each other than it tells apart are one touch), or where the line runs within the
+/// angular resolution of the tangent plane (the angle itself, not its product with a length: the dot product of the
+/// unit direction and the unit normal is the sine of the angle between them).
+///
+/// `known` (the point in body its target) is a hit whose place in its face is known: it is among the hits, inside
+/// its face with the linear resolution as its tolerance, and grazes by the same rule as every other hit; a point the
+/// intersection reports on its face within the linear resolution of it is that hit, and only its contact is read.
 ///
 /// # Preconditions
 /// The direction of `line` is a unit vector, so that differences of parameters are lengths.
@@ -183,11 +199,15 @@ fn hits_along(
     index: &FaceIndex,
     line: &Line,
     range: Range,
-    known: Option<(FaceId, Vec3)>,
+    known: Option<KnownHit>,
 ) -> Result<Vec<Hit>, LineCrossingError> {
     let curve = Curve::Line(*line);
     let direction = line.direction();
+    let grazes =
+        |face: FaceRef<'_>, uv: Vec2| direction.is_perpendicular_within(face.normal(uv), 1.0, ANGULAR_RESOLUTION);
     let mut hits: Vec<Hit> = Vec::new();
+    // Whether the intersection reports the known hit as a touch.
+    let mut known_touches = false;
     for i in index.tree.query_segment(line.eval(range.lo()), line.eval(range.hi())) {
         let face = world.face(index.faces[i]);
         let x = curve
@@ -197,7 +217,9 @@ fn hits_along(
             return Err(LineCrossingError::InSurface(face.id()));
         }
         for point in &x.points {
-            if known.is_some_and(|(f, q)| f == face.id() && point.position.coincides(q, LINEAR_RESOLUTION)) {
+            let touches = point.contact == pm_geometric_algorithms::Contact::Tangential;
+            if known.is_some_and(|k| k.face == face.id() && point.position.coincides(k.position, LINEAR_RESOLUTION)) {
+                known_touches |= touches;
                 continue;
             }
             let (boundary, tol) = match classify_in_face(face, point.uv) {
@@ -205,17 +227,25 @@ fn hits_along(
                 Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
                 Containment::Outside => continue,
             };
-            let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential
-                || direction.is_perpendicular_within(face.normal(point.uv), 1.0, ANGULAR_RESOLUTION);
             hits.push(Hit {
                 t: point.t,
                 face: face.id(),
                 uv: point.uv,
                 tol,
                 boundary,
-                grazing,
+                grazing: touches || grazes(face, point.uv),
             });
         }
+    }
+    if let Some(known) = known {
+        hits.push(Hit {
+            t: known.t,
+            face: known.face,
+            uv: known.uv,
+            tol: LINEAR_RESOLUTION,
+            boundary: false,
+            grazing: known_touches || grazes(world.face(known.face), known.uv),
+        });
     }
     sort_hits(&mut hits);
     Ok(hits)
@@ -349,10 +379,8 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
 /// The decision by the segment from `p` to the inner point `uv` of `target`; empty if it is degenerate: its nearest
 /// hit lies on the boundary of a face, grazes a surface, or another hit lies as near within the sum of the tolerances.
 ///
-/// The hit at q itself is known: q lies inside `target` by construction, and the segment grazes there only if it runs
-/// within the angular resolution of the tangent plane (the angle itself, not its product with a length: the dot product
-/// of the unit direction and the unit normal is the sine of the angle between them). A hit the intersection reports
-/// within the linear resolution of q on the target is that hit.
+/// The hit at q itself is known ([`KnownHit`]): q lies inside `target` by construction, and whether the segment
+/// grazes there is decided as for every hit ([`hits_along`]).
 fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceIndex) -> Option<Containment3> {
     let q = target.point(uv);
     let length = p.dist(q);
@@ -362,17 +390,13 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
     }
     let direction = (q - p) * (1.0 / length);
     let line = Line::new(p, direction);
-    // The hit at q on the target is known (see above); the one the intersection reports there is the same hit.
-    let mut hits = hits_along(world, index, &line, Range::new(0.0, length), Some((target.id(), q))).ok()?;
-    hits.push(Hit {
-        t: length,
+    let known = KnownHit {
         face: target.id(),
         uv,
-        tol: LINEAR_RESOLUTION,
-        boundary: false,
-        grazing: direction.is_perpendicular_within(target.normal(uv), 1.0, ANGULAR_RESOLUTION),
-    });
-    sort_hits(&mut hits);
+        t: length,
+        position: q,
+    };
+    let hits = hits_along(world, index, &line, Range::new(0.0, length), Some(known)).ok()?;
     let nearest = hits[0];
     match classify_value(nearest.t, nearest.tol) {
         // The nearest hit lies within its tolerance of p: p lies on that face. The intersection reports hits on the

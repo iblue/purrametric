@@ -1298,6 +1298,42 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_ball_shrunk_away_from_a_column_with_a_rounded_end_leaves_the_column_with_its_round() {
+        // A thin column with a ball on its side and a round of 3 on the rim of its end, far from the ball. The round
+        // lies on a torus whose tube is wider than its ring (the column has a radius of 5). The ball shrunk by more
+        // than its radius is gone; the column stays, with its round. The segment that asks which way the shell of the
+        // solid points ran along the round and touched it, and the solid was taken for turned inside out, of which
+        // nothing is left.
+        let layout = Layout {
+            centre: Vec3::new(15.71119735351328, 36.812956667914435, -4.124194488172531),
+            radius: 12.825148708154295,
+            start: Vec3::new(5.161569545693851, -2.44776153174465, -14.529617623178272),
+            along: Vec3::new(0.006288373832423724, 0.9966801477234011, 0.08117351469908664),
+            seam: Vec3::new(-0.018057330485768113, -0.08104870507459282, 0.9965465569763712),
+            width: 5.032750590910562,
+            length: 81.84541700279817,
+        };
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Side, Part::End]], ROUND_RADIUS).expect("the round"));
+        let shell = world.body(bodies[0]).outer_shell().expect("a shell");
+        assert!(shell.points_outward(None), "the shell of a solid points out of it");
+        let outcome = run(&Case {
+            layout,
+            rounds: vec![[Part::Side, Part::End]],
+            radius: ROUND_RADIUS,
+            part: Part::Sphere,
+            distance: -29.742646817581818,
+        });
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+
+    #[test]
     fn a_failure_under_layers_of_blends_is_found_at_the_sharp_edges_the_working_copy_holds() {
         // A ball and a column that lies obliquely through it, every edge rounded: the fillets of the sphere lie a
         // layer above the rounds of the rims and are taken out first; taking the rounds of the rims out then replaces

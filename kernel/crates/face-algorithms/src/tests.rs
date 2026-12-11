@@ -3271,6 +3271,34 @@ fn an_outer_shell_points_outwards_and_a_reversed_one_inwards() {
     );
 }
 
+#[test]
+fn a_segment_that_touches_its_target_face_does_not_decide_a_point() {
+    // A point beside the mantle of a cylinder of radius 1, 0.5 from the inner point of the mantle along a line that
+    // dips into the cylinder by an angle of 1e-5 (or 1e-7) before it reaches that point: the segment crosses the
+    // mantle twice, 2e-5 apart and 5e-11 deep, which the intersection reports as one touch at the inner point. The
+    // normal there points along the segment, as it does where a segment leaves a solid it started in, and the angle
+    // is far above the angular resolution; the touch decides nothing, and the next face does: the point lies
+    // outside. With a dip that the intersection tells apart (0.1) the mantle itself decides the same.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world
+        .body(body)
+        .faces()
+        .find(|face| matches!(face.surface(), Surface::Cylinder(_)))
+        .expect("the mantle");
+    let uv = mantle.inner_point();
+    let (q, normal) = (mantle.point(uv), mantle.normal(uv));
+    let around = Vec3::Z.cross(normal);
+    for dip in [1e-5_f64, 1e-7, 0.1] {
+        let direction = around * cos(dip) + normal * sin(dip);
+        let p = q - direction * 0.5;
+        assert!(p.dist(Vec3::new(0.0, 0.0, p.z)) > 1.0, "{dip}: beside the cylinder");
+        assert_eq!(world.body(body).classify(p, None), Containment3::Outside, "{dip}");
+    }
+    // The orientation of the shell is asked by such a segment as well: from far outside its box.
+    assert!(world.body(body).outer_shell().expect("a shell").points_outward(None));
+}
+
 /// A sheet of one square face in the plane z = 0 from (0, 0) to (1, 1), its normal up (+z).
 fn square_sheet(world: &mut World) -> BodyId {
     let body = world.add_body(BodyKind::Sheet, name(7));
