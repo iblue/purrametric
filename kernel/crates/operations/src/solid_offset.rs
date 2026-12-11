@@ -989,22 +989,22 @@ fn lies_where(world: &mut World, piece: BodyId, body: BodyId, kind: FeatureKind)
     leaves_nothing(world, copy, tool, kind.misplaced()) == Some(true)
 }
 
-/// The pieces of a solid of several shells: its outer shell as a solid, and every inner shell as the solid of the
-/// cavity it bounds, turned around so that its normals point out of the cavity.
+/// The pieces of a solid of several shells: every shell whose normals point out of the region it encloses
+/// ([`FaceAlgorithmsShellRef::points_outward`]) as a solid of its own, a lump, and every other shell as the solid of
+/// the cavity it bounds, turned around so that its normals point out of the cavity. A solid made here without its
+/// features may be several lumps (two flanges without the neck between them); by its orientation, not by its place
+/// among the shells, a shell is the one or the other. The lumps first, then the cavities, each in the order of the
+/// shells.
 ///
 /// # Cost
-/// A copy of the body per shell, of which the faces of the other shells are removed.
-fn shell_pieces(world: &mut World, body: BodyId) -> (Piece, Vec<Piece>) {
-    let shells: Vec<Vec<FaceId>> = world
+/// The orientation of every shell, each usually one segment against the faces of its shell, and a copy of the body
+/// per shell, of which the faces of the other shells are removed.
+fn shell_pieces(world: &mut World, body: BodyId) -> (Vec<Piece>, Vec<Piece>) {
+    let shells: Vec<(Vec<FaceId>, bool)> = world
         .body(body)
         .shells()
-        .map(|shell| shell.faces().map(|f| f.id()).collect())
+        .map(|shell| (shell.faces().map(|f| f.id()).collect(), shell.points_outward(None)))
         .collect();
-    let outer = world
-        .body(body)
-        .outer_shell()
-        .map(|o| o.faces().map(|f| f.id()).collect::<Vec<_>>())
-        .expect("a solid has an outer shell");
     let piece = |world: &mut World, keep: &[FaceId], turned: bool| {
         let copy = world.copy_body_mapped(body);
         let mut sources = BTreeMap::new();
@@ -1028,13 +1028,15 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Piece, Vec<Piece>) {
             edges: copied_edges(&copy),
         }
     };
-    let outer_piece = piece(world, &outer, false);
-    let cavities = shells
-        .iter()
-        .filter(|faces| faces.first().is_some_and(|f| !outer.contains(f)))
-        .map(|faces| piece(world, faces, true))
-        .collect();
-    (outer_piece, cavities)
+    let mut pieces = |lump: bool| -> Vec<Piece> {
+        shells
+            .iter()
+            .filter(|&&(_, outward)| outward == lump)
+            .map(|(faces, _)| piece(world, faces, !lump))
+            .collect()
+    };
+    let lumps = pieces(true);
+    (lumps, pieces(false))
 }
 
 /// How the solid is read whose image is taken ([`image_of_solid`]).
@@ -1383,9 +1385,9 @@ fn crossed(world: &World, images: &BTreeMap<FaceId, FaceImage>, skin: &skin::Ski
 }
 
 /// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
-/// side on one surface merged ([`brought_together`]), where the skin holds and, for a solid read by its pieces
-/// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
-/// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
+/// side on one surface merged ([`brought_together`]) and its shells combined ([`shells_combined`]), where the skin
+/// holds and, for a solid read by its pieces (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces
+/// taken and combined ([`decomposed`]), each read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
 /// leaves nothing of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as
 /// a piece, none for a solid that is no piece. Read by its pieces ([`Reading::Pieces`]), a skin with a face whose
 /// loops cross ([`crossed`]) does not hold either; read by its boundary, where every face moves, the skin is not asked
@@ -1421,7 +1423,7 @@ fn regularized(
                 None => {
                     let edges = brought_together(world, &skin, images);
                     merge::merge_faces_along(world, &edges);
-                    return Ok(vec![skin.body]);
+                    return shells_combined(world, skin.body);
                 }
                 Some(failure) => {
                     world.remove_body(skin.body);
@@ -1434,8 +1436,46 @@ fn regularized(
     decomposed(world, body, caps, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
 }
 
-/// The image of `body` taken by its pieces: at its shells, the outer shell less the image of every cavity; or at its
-/// features, B₀ ([`without_features`]) united with the image of every protrusion and less that of every depression,
+/// The solid `body`, a skin as it is built, with its shells combined: itself where it has one shell. The skin keeps
+/// the topology of the solid, shell by shell, and checks only faces that cut each other: a shell of the image that
+/// has come to lie inside another, or on it, cuts none (a flange grown into the flange below it, of the same radius).
+/// So how the shells of the image lie to each other is asked of the boolean: the lumps united, less every cavity
+/// ([`shell_pieces`]). `body` is used up.
+///
+/// # Errors
+/// [`SolidOffsetError::Boolean`] where a boolean fails; the bodies made are removed then.
+///
+/// # Cost
+/// Nothing for a solid of one shell; else the orientation of every shell, a copy of the body per shell, and one
+/// boolean per shell after the first.
+fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, SolidOffsetError> {
+    if world.body(body).shells().count() == 1 {
+        return Ok(vec![body]);
+    }
+    let (lumps, cavities) = shell_pieces(world, body);
+    world.remove_body(body);
+    let pieces: Vec<(BodyId, BoolOp)> = lumps
+        .iter()
+        .map(|lump| (lump.body, BoolOp::Unite))
+        .chain(cavities.iter().map(|cavity| (cavity.body, BoolOp::Subtract)))
+        .collect();
+    let mut result: Vec<BodyId> = Vec::new();
+    for (k, &(piece, op)) in pieces.iter().enumerate() {
+        result = match combined(world, result, vec![piece], op) {
+            Ok(result) => result,
+            Err(error) => {
+                for &(left, _) in &pieces[k + 1..] {
+                    world.remove_body(left);
+                }
+                return Err(error);
+            }
+        };
+    }
+    Ok(result)
+}
+
+/// The image of `body` taken by its pieces: at its shells, the images of its lumps united less the image of every
+/// cavity ([`shell_pieces`]); or at its features, B₀ ([`without_features`]) united with the image of every protrusion and less that of every depression,
 /// each feature closed as [`feature_piece`] closes it. Each piece gets the images of the faces it comes from, along the
 /// other normal where it is turned; the caps of a feature keep their place where what B₀ hides of the feature stays
 /// hidden under the image of B₀ ([`keeps_hidden`]), and take the image of their foot face otherwise (the feature
@@ -1505,27 +1545,30 @@ fn decomposed(
         }
     };
     if world.body(body).shells().count() > 1 {
-        let (outer, cavities) = shell_pieces(world, body);
-        let mut result = match image_of(world, &outer, None, &[]) {
-            Ok(Some(result)) => result,
-            failed => {
-                remove_all(world, &cavities.iter().map(|c| c.body).collect::<Vec<_>>());
-                return failed;
-            }
-        };
-        for (k, cavity) in cavities.iter().enumerate() {
-            let parts = match image_of(world, cavity, None, &[]) {
+        let (lumps, cavities) = shell_pieces(world, body);
+        // The lumps united, then every cavity taken away.
+        let pieces: Vec<(&Piece, BoolOp)> = lumps
+            .iter()
+            .map(|lump| (lump, BoolOp::Unite))
+            .chain(cavities.iter().map(|cavity| (cavity, BoolOp::Subtract)))
+            .collect();
+        let mut result: Vec<BodyId> = Vec::new();
+        for (k, &(piece, op)) in pieces.iter().enumerate() {
+            let left = |world: &mut World| {
+                remove_all(world, &pieces[k + 1..].iter().map(|(p, _)| p.body).collect::<Vec<_>>());
+            };
+            let parts = match image_of(world, piece, None, &[]) {
                 Ok(Some(parts)) => parts,
                 failed => {
-                    remove_all(world, &cavities[k + 1..].iter().map(|c| c.body).collect::<Vec<_>>());
+                    left(world);
                     remove_all(world, &result);
                     return failed;
                 }
             };
-            result = match combined(world, result, parts, BoolOp::Subtract) {
+            result = match combined(world, result, parts, op) {
                 Ok(result) => result,
                 Err(error) => {
-                    remove_all(world, &cavities[k + 1..].iter().map(|c| c.body).collect::<Vec<_>>());
+                    left(world);
                     return Err(error);
                 }
             };

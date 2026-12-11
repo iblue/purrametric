@@ -787,13 +787,31 @@ fn a_cavity_that_grows_into_the_offset_of_a_wall_is_cut_from_it() {
         "{}",
         volume(&world, offset[0])
     );
-    // By 1 the cavity stays inside: the offset has both shells.
-    let inner = solid_offset(&mut world, hollow, |_| -1.0);
+    // By 0.5 the cavity stays inside, 1 from the wall: the offset has both shells.
+    let inner = solid_offset(&mut world, hollow, |_| -0.5);
     assert_eq!(world.body(inner).shells().count(), 2);
     assert!(
-        near(volume(&world, inner), 18.0 * 18.0 * 18.0 - 6.0 * 6.0 * 6.0),
+        near(volume(&world, inner), 19.0 * 19.0 * 19.0 - 5.0 * 5.0 * 5.0),
         "{}",
         volume(&world, inner)
+    );
+    // By 1 the cavity reaches the wall at x = 19 and lies on it with its own wall there: no face of the one cuts a
+    // face of the other, and the raw offset holds with both shells, a wall of no thickness between them. The boolean
+    // that combines the shells opens the cavity into the wall: one shell, the two faces that lay on each other gone
+    // where they did, the wall with a window.
+    raw_skin(&mut world, hollow, -1.0).expect("the raw offset holds");
+    let touching = regular_offset(&mut world, hollow, |_| -1.0);
+    assert_eq!(touching.len(), 1);
+    assert_eq!(
+        world.body(touching[0]).shells().count(),
+        1,
+        "the cavity opened into the wall"
+    );
+    assert_eq!(world.body(touching[0]).faces().count(), 11);
+    assert!(
+        near(volume(&world, touching[0]), 18.0 * 18.0 * 18.0 - 6.0 * 6.0 * 6.0),
+        "{}",
+        volume(&world, touching[0])
     );
 }
 

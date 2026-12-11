@@ -1,0 +1,15 @@
+description = "Bug report 2026-12-11-123747: the end of the column standing in the ball moved 60 into the material, exactly the length of the column: the end lies on the start, the column encloses nothing, and the ball is left alone"
+
+# Checked by hand: the ball of radius 29.194826693148226 about (-29.194826693148226, 0, 0) alone, volume 4/3 pi r^3 =
+# 104233.2583, area 4 pi r^2 = 10710.7940, one Face without Edges. The same solid as with the end moved in by 60.1.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 0
+volume = 104233.25829881942
+area = 10710.794010976133
+centroid = [-29.194826693148226, 0.0000000000000015234145288918603, -0.00000000000000038085363222296507]

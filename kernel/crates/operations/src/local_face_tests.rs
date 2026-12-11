@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
-use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
+use crate::boolean_tests::{ball, block, column, extruded, extruded_from, name_all};
 use crate::local_sweep_tests::{Case, Outcome, Part, ROUND_RADIUS, keep, layouts, orientations, round_sets, run};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
@@ -461,6 +461,10 @@ fn a_primitive_or_a_piece_of_which_nothing_is_left_is_left_out() {
         ("through", Part::Start, -23.0),
         ("through", Part::End, -64.0),
         // The column whose start lies inside the ball, its end moved in past where it enters: the ball alone.
+        // The end of the column in the ball moved in by the length of the column, onto its start, and the start onto
+        // the end: the column encloses nothing, and the ball is left alone.
+        ("report", Part::End, -60.0),
+        ("report", Part::Start, -60.0),
         ("start-inside", Part::End, -31.0),
         ("start-inside", Part::End, -64.0),
     ] {
@@ -1339,4 +1343,101 @@ fn a_patch_whose_face_would_bound_no_region_fails() {
         matches!(failed, Some(crate::patch::PatchError::Skin(SkinError::LoopsPass(_)))),
         "{failed:?}"
     );
+}
+
+#[test]
+fn a_column_or_a_tube_whose_top_moves_onto_its_bottom_is_gone_as_past_it() {
+    // The column of radius 5 and height 10: its top moved down by its height lies on its bottom, facing the other
+    // side. The side keeps no region, and the two enclose nothing between them: nothing is left, as where the top
+    // has passed the bottom (by 10.1); by 9.9 a disc 0.1 thick is left. The same from the bottom, and for a tube,
+    // whose bore vanishes with its side.
+    let mut world = World::new();
+    let lone = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+    let outer = column(&mut world, 2, 100.0, 0.0, 5.0, 0.0, 10.0);
+    let bore = column(&mut world, 3, 100.0, 0.0, 2.0, -1.0, 12.0);
+    let tube = world.boolean(outer, &[bore], BoolOp::Subtract).expect("a tube").bodies[0];
+    for (body, area) in [(lone, 25.0 * PI), (tube, 21.0 * PI)] {
+        for normal in [Vec3::Z, -Vec3::Z] {
+            let end = facing(&world, body, normal);
+            let thin = moved(&mut world, body, &[end], -9.9).expect("a thin disc");
+            assert!(near(volume_of_one(&world, &thin), 0.1 * area));
+            for distance in [-10.0, -10.1] {
+                let gone = moved(&mut world, body, &[end], distance).expect("nothing is left");
+                assert!(gone.is_empty(), "{normal:?} {distance}: {:?}", census(&world, &gone));
+            }
+        }
+    }
+}
+
+/// The volume of the spool of [`a_flange_grown_into_the_flange_below_it_is_one_solid_with_it`] whose upper flange, of
+/// the radius `radius`, begins at the height `under`: the lower flange, the upper one down to its top where it
+/// reaches below that, the neck between them where it does not, and what the upper flange covers beside and below the
+/// lower one.
+fn spool_volume(radius: f64, under: f64) -> f64 {
+    let (lower, upper) = (100.0 * PI * 5.0, radius * radius * PI * (13.0 - under.max(5.0)));
+    let neck = 9.0 * PI * (under - 5.0).max(0.0);
+    let beside = (radius * radius - 100.0).max(0.0) * PI * (5.0 - under.clamp(0.0, 5.0));
+    let below = radius * radius * PI * (-under).max(0.0);
+    lower + upper + neck + beside + below
+}
+
+#[test]
+fn a_flange_grown_into_the_flange_below_it_is_one_solid_with_it() {
+    // A spool about the z axis: a flange of radius 10 from 0 to 5, a neck of radius 3 up to 8 and a flange from 8 to
+    // 13, of the radius of the lower one, a smaller and a larger one. The underside of the upper flange moved out of
+    // the material comes down: by less than 3 the neck is shorter; by 3 it lies on the top of the lower flange,
+    // facing it, and by more inside it or below it. The neck keeps no region, and without it the two flanges are two
+    // shells that run into each other; where the radii are equal no face of the one cuts a face of the other. The
+    // general case is the union of the lower flange with the upper one grown: one solid of one shell, of the volume
+    // of the union.
+    for radius in [10.0, 8.0, 12.0] {
+        let mut world = World::new();
+        let lower = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 5.0);
+        let neck = column(&mut world, 2, 0.0, 0.0, 3.0, 5.0, 3.0);
+        let upper = column(&mut world, 3, 0.0, 0.0, radius, 8.0, 5.0);
+        let spool = world
+            .boolean(lower, &[neck, upper], BoolOp::Unite)
+            .expect("a spool")
+            .bodies[0];
+        let under = world
+            .body(spool)
+            .faces()
+            .find(|f| f.normal(f.inner_point()).coincides(-Vec3::Z, 1e-9) && f.loops().count() == 2)
+            .expect("the underside of the upper flange")
+            .id();
+        for distance in [-2.0, 2.9, 3.0, 3.1, 5.0, 9.0] {
+            let made = moved(&mut world, spool, &[under], distance).expect("a spool or a column");
+            assert_eq!(made.len(), 1, "{radius} {distance}: {:?}", census(&world, &made));
+            assert_eq!(world.body(made[0]).shells().count(), 1, "{radius} {distance}");
+            let (volume, expected) = (volume_of_one(&world, &made), spool_volume(radius, 8.0 - distance));
+            assert!(near(volume, expected), "{radius} {distance}: {volume} for {expected}");
+        }
+    }
+}
+
+#[test]
+fn a_solid_with_a_cavity_keeps_it_beside_a_moved_face_and_opens_it_where_the_face_cuts_it() {
+    // The block 40 × 40 × 40 with a ball of radius 5 about its middle taken out of it: a solid of two shells. Its top
+    // raised by 5, the cavity stays: the skin holds, and the boolean that combines its shells finds the cavity inside
+    // the block as it was. Lowered by 18 to z = 22 the top cuts the cavity, whose cap above it, 3 high, is gone: the
+    // block less what is left of the ball.
+    let mut world = World::new();
+    let outer = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 40.0));
+    let hollow = ball(&mut world, 2, Vec3::new(20.0, 20.0, 20.0), 5.0);
+    let body = world
+        .boolean(outer, &[hollow], BoolOp::Subtract)
+        .expect("a cavity")
+        .bodies[0];
+    assert_eq!(world.body(body).shells().count(), 2);
+    let top = facing(&world, body, Vec3::Z);
+    let ball_volume = 4.0 / 3.0 * PI * 125.0;
+    let raised = moved(&mut world, body, &[top], 5.0).expect("a higher block");
+    assert_eq!(raised.len(), 1);
+    assert_eq!(world.body(raised[0]).shells().count(), 2);
+    assert!(near(volume_of_one(&world, &raised), 72000.0 - ball_volume));
+    let cap = PI * 9.0 * (15.0 - 3.0) / 3.0;
+    let opened = moved(&mut world, body, &[top], -18.0).expect("an opened cavity");
+    assert_eq!(opened.len(), 1);
+    assert_eq!(world.body(opened[0]).shells().count(), 1);
+    assert!(near(volume_of_one(&world, &opened), 35200.0 - (ball_volume - cap)));
 }

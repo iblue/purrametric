@@ -48,7 +48,8 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, BranchGuess, Contact, Hints, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
+    AtDistance, BranchEnds, BranchGuess, Contact, Hints, LiftedCurve, MeetingPoint, Orientation, PROJECTION_TARGET,
+    SearchRegion,
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
@@ -1289,9 +1290,12 @@ impl DrawnReach {
 /// ([`DrawnReach`], [`face_plan`]) are intersected over those regions and the space both reach
 /// ([`GeometricAlgorithmsSurface::intersect`]), to the tolerance of the rings and the deviation of the offsets. True
 /// where the intersection has a point, or a branch with one of its places ([`EDGE_PLACES`] parts with both ends), that
-/// lies beyond both rings ([`beyond_ring`]), or a region where they lie on each other; false where it has nothing else
-/// or the two reach no common space. None where that is not known: an offset fails over its reach, the intersection
-/// fails, or it leaves a region undecided and finds nothing that meets.
+/// lies beyond both rings ([`beyond_ring`]), or a region where they lie on each other facing the same side: there they
+/// go on as one face across the rings. False where it has nothing else or the two reach no common space. A region
+/// where they lie on each other facing opposite sides is nothing else: the rings have come to lie on each other, and
+/// the two faces enclose nothing between them there, as where they have passed each other. None where that is not
+/// known: an offset fails over its reach, the intersection fails, or it leaves a region undecided and finds nothing
+/// that meets.
 ///
 /// # Cost
 /// That of [`DrawnReach::of`], the offset of each base surface over its reach, one intersection of two surfaces, and
@@ -1324,7 +1328,15 @@ fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<bool> {
             beyond_both(branch.pcurve_a.eval(t), branch.pcurve_b.eval(t))
         })
     });
-    if at_point || on_branch || !found.regions.is_empty() {
+    // The normals of the two offsets point the same way where the faces face the same side of them, or both the
+    // other.
+    let alike = if a.facing == b.facing {
+        Orientation::Same
+    } else {
+        Orientation::Opposite
+    };
+    let as_one = found.regions.iter().any(|region| region.orientation == alike);
+    if at_point || on_branch || as_one {
         return Some(true);
     }
     found.uncertain.is_empty().then_some(false)
