@@ -220,6 +220,8 @@ mod meownurbs_tests;
 #[cfg(test)]
 mod mirror_tests;
 #[cfg(test)]
+mod move_face_sweep_tests;
+#[cfg(test)]
 mod move_face_tests;
 #[cfg(test)]
 mod offset_surface_tests;
