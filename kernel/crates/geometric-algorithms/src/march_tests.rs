@@ -2027,3 +2027,67 @@ fn evaluating_a_part_of_a_closed_branch_beyond_its_range_is_a_violated_precondit
         .expect("regular");
     let _ = CurveEval::eval(&data.curve, t1 + BEYOND_THE_PART);
 }
+
+#[test]
+fn a_branch_that_passes_a_pole_of_a_sphere_closely_runs_on_in_its_parameter_plane_from_node_to_node() {
+    // A sphere of radius 30 and a cylinder of radius 16 whose axis passes 6.7 from its centre meet in a loop that comes
+    // within 1.5 of the north pole, where u of the sphere turns by about a quarter turn per step: the prediction of a
+    // step there and the end the corrector finds may lie a period away from the node. Followed from this place, a
+    // guide that kept such an end would hold pieces between nodes a period apart, which meet no accuracy.
+    use crate::{BranchEnds, BranchGuess, SearchRegion};
+    use pm_numerics::Box3;
+    let v = Vec3::new;
+    let sphere = Surface::Sphere(Sphere::new(
+        Frame::from_axes(v(-20.0, -10.0, -20.0), Vec3::X, Vec3::Y, Vec3::Z),
+        30.0,
+    ));
+    let third = 1.0 / 3.0;
+    let cylinder = Surface::Cylinder(Cylinder::new(
+        Frame::from_axes(
+            v(-15.333333333333334, -0.666666666666667, -20.333333333333332),
+            v(2.0 * third, third, 2.0 * third),
+            v(-2.0 * third, 2.0 * third, third),
+            v(-third, -2.0 * third, 2.0 * third),
+        ),
+        16.0,
+    ));
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(3.3110477351427567, -FRAC_PI_2),
+            Vec2::new(9.594233042322344, FRAC_PI_2),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(-3.0867418342401156, 23.772440273961003),
+            Vec2::new(3.1964434729394706, 64.00001),
+        ),
+        space: Box3::new(
+            v(-50.00001, -40.00001, -16.410745697358212),
+            v(-8.17252542600732, -4.589254302641788, 10.00001),
+        ),
+    };
+    let guess = BranchGuess {
+        point: v(-36.80750648003079, -31.384422591548788, -7.342425336945673),
+        along: v(-0.7068966837323398, 0.6769519184634483, 0.20501994687560768),
+        uv_a: Vec2::new(4.046261890809677, 0.4355610731437414),
+        uv_b: Vec2::new(3.256349729848684, 36.29716699641233),
+    };
+    let found = sphere
+        .branch_near(&cylinder, &region, &guess, &[], LINEAR_RESOLUTION)
+        .expect("a transversal cut")
+        .expect("the loop through the guess");
+    let branch = &found.branch;
+    assert_eq!(branch.ends, BranchEnds::Closed);
+    assert!(
+        branch.deviation <= LINEAR_RESOLUTION,
+        "the curves of the branch hold to {}",
+        branch.deviation
+    );
+    // The curve on the sphere takes the points of the curve in space all around, also beside the pole.
+    const SAMPLES: usize = 400;
+    for i in 0..=SAMPLES {
+        let t = through(branch.t0, branch.t1, i, SAMPLES);
+        let uv = PCurveEval::eval(&branch.pcurve_a, t);
+        let off = sphere.eval(uv.x, uv.y).dist(CurveEval::eval(&branch.curve, t));
+        assert!(off <= 2.0 * FIT_ACCURACY, "at {t}: {off}");
+    }
+}

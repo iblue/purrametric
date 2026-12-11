@@ -154,46 +154,47 @@ impl Sphere {
 
     /// The change of u over one turn of `circle`, which lies on the sphere, in the direction of its parameter: ±2π
     /// where the circle separates the poles, so that its points run once around the axis of the sphere, + where they
-    /// run the way u grows; 0 where both poles lie on one side of its plane.
+    /// run the way u grows; 0 where both poles lie on one side of its plane. None where the circle runs through a
+    /// pole (its plane holds a pole within the [`LINEAR_RESOLUTION`]): no curve in the parameter plane follows it
+    /// there, since u jumps at the pole.
     ///
     /// The winding of the curve in the parameter plane of a circle on the sphere about an axis other than
     /// its own, e.g. the contact curve of a ring blend between two spheres along the circle where they meet.
     ///
     /// # Preconditions
-    /// The circle lies on the sphere and passes through neither pole: its plane keeps both farther than the
-    /// [`LINEAR_RESOLUTION`].
+    /// The circle lies on the sphere.
     ///
     /// # Cost
     /// O(1).
-    pub fn winding_of(&self, circle: &Circle) -> f64 {
+    pub fn winding_of(&self, circle: &Circle) -> Option<f64> {
         let f = circle.frame();
         let normal = f.x().cross(f.y());
         let pole = self.frame.z() * self.radius;
         let side = |p: Vec3| (p - f.origin()).dot(normal);
         // The distances of the poles from the plane of the circle, against the linear resolution: a pole within it
-        // lies on the circle, which the precondition excludes.
+        // lies on the circle.
         let (north, south) = (
             classify(side(self.frame.origin() + pole), LINEAR_RESOLUTION),
             classify(side(self.frame.origin() - pole), LINEAR_RESOLUTION),
         );
         match (north, south) {
-            (Comparison::Within, _) | (_, Comparison::Within) => {
-                panic!("a circle on a sphere whose winding is asked passes through no pole")
-            }
-            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => return 0.0,
+            (Comparison::Within, _) | (_, Comparison::Within) => return None,
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => return Some(0.0),
             (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => {}
         }
         let about = self.frame.x().cross(self.frame.y());
         // The poles lie on opposite sides of the plane, each beyond the resolution: their distances differ by
         // 2·radius·(normal · axis), so its sign is far from the rounding.
-        match compare_exact(
-            normal.dot(about),
-            0.0,
-            "the sign of the normal against the axis where the plane separates the poles beyond the resolution",
-        ) {
-            Ordering::Greater => TAU,
-            Ordering::Less | Ordering::Equal => -TAU,
-        }
+        Some(
+            match compare_exact(
+                normal.dot(about),
+                0.0,
+                "the sign of the normal against the axis where the plane separates the poles beyond the resolution",
+            ) {
+                Ordering::Greater => TAU,
+                Ordering::Less | Ordering::Equal => -TAU,
+            },
+        )
     }
 
     /// True if the point o + radius·e lies in the image of `region`, e a unit vector in local coordinates.
@@ -590,8 +591,8 @@ mod tests {
             Circle::new(Frame::from_axes(o + z * h, x, y, x.cross(y)), rho)
         };
         let (x, y) = (s.frame().x(), s.frame().y());
-        assert_eq!(s.winding_of(&latitude(0.4, x, y)), TAU);
-        assert_eq!(s.winding_of(&latitude(-0.4, y, x)), -TAU, "against u");
+        assert_eq!(s.winding_of(&latitude(0.4, x, y)), Some(TAU));
+        assert_eq!(s.winding_of(&latitude(-0.4, y, x)), Some(-TAU), "against u");
         // Tilted by less than its angular radius from the pole it still encloses the pole; by more it does not.
         let tilted = |angle: f64, alpha: f64| {
             let axis = z * cos(angle) + other * sin(angle);
@@ -602,9 +603,12 @@ mod tests {
                 r * sin(alpha),
             )
         };
-        assert_eq!(s.winding_of(&tilted(0.3, 0.5)).abs(), TAU);
-        assert_eq!(s.winding_of(&tilted(0.7, 0.5)), 0.0);
-        assert_eq!(s.winding_of(&tilted(PI - 0.7, 0.5)), 0.0, "near the other pole");
+        assert_eq!(s.winding_of(&tilted(0.3, 0.5)).map(f64::abs), Some(TAU));
+        assert_eq!(s.winding_of(&tilted(0.7, 0.5)), Some(0.0));
+        assert_eq!(s.winding_of(&tilted(PI - 0.7, 0.5)), Some(0.0), "near the other pole");
+        // Tilted by its angular radius exactly it runs through the pole: no curve of the parameter plane follows it.
+        assert_eq!(s.winding_of(&tilted(0.5, 0.5)), None);
+        assert_eq!(s.winding_of(&tilted(PI - 0.5, 0.5)), None, "through the other pole");
     }
 
     #[test]

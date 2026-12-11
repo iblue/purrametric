@@ -3206,7 +3206,9 @@ impl Blended {
     /// The blend is folded, and the side has no pole ([`Blended::pole`]).
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] where the fit on a sphere about another axis does not converge.
+    /// [`BlendSurfaceError::NoSection`] where the fit on a sphere about another axis does not converge, or the contact
+    /// circle runs through a pole of that sphere, where no curve of its parameter plane follows it
+    /// ([`Sphere::winding_of`]).
     ///
     /// # Cost
     /// O(1), or the fit on a sphere about another axis.
@@ -3257,7 +3259,7 @@ impl Blended {
                     unreachable!("a contact curve about an axis is a circle")
                 };
                 // u runs about the axis of the sphere: from the contact point on, by the winding per turn.
-                let winding = sphere.winding_of(circle);
+                let winding = sphere.winding_of(circle).ok_or(BlendSurfaceError::NoSection(u0))?;
                 let near = |t: f64| Vec2::new(point.uv.x + winding * (t - self.t_ref) / TAU, point.uv.y);
                 let exact = |t: f64| support.uv_of(circle.eval(t), near(t)).ok_or(SolveError::NotConverged);
                 let (pcurve, error) = support

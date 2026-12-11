@@ -1754,7 +1754,7 @@ impl SurfacePair {
                             "a distance against the bound of the march for a jump, with its margin",
                         ) != Ordering::Greater
                     })
-                    .filter(|q| self.stays_on_sheet(node, q))
+                    .and_then(|q| self.on_sheet(node, q))
                     .map(|q| (q, None)),
             };
             let at = next.map(|(q, limit)| (q, limit, self.node(q, node.t)));
@@ -1783,22 +1783,28 @@ impl SurfacePair {
         Step::Singular(self.singular_end(node, sign, h0))
     }
 
-    /// True if the step from `node` to `to` keeps to the sheet of each surface: (u, v) moved by at most
-    /// [`MARCH_JUMP_SPANS`], with `to` unrolled to `node` on the periodic surfaces ([`Self::unrolled`]).
+    /// The end `to` of a step from `node` as the guide goes on with it: unrolled to `node` on the periodic surfaces
+    /// ([`Self::unrolled`]), where the step keeps to the sheet of each surface, (u, v) moved by at most
+    /// [`MARCH_JUMP_SPANS`]; empty where it does not. The curves of the guide in the parameter planes so run on from
+    /// node to node, as the step was judged, whatever period the corrector returned: near a pole, where u turns fast,
+    /// the prediction and with it the corrector may lie a period away from the node.
     ///
     /// A step onto the bound of a surface is not asked: it is bounded by its reach ([`step_reach`]), and at a pole,
     /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet.
     ///
     /// # Cost
     /// The span widths of each surface at `node`.
-    fn stays_on_sheet(&self, node: &GuideNode, to: &GuidePoint) -> bool {
-        let to = self.unrolled(*to, &node.point());
-        [Side::A, Side::B].into_iter().all(|side| {
-            let uv = node.point().uv(side);
-            self.surface(side)
-                .span_window(uv, MARCH_JUMP_SPANS)
-                .contains(to.uv(side))
-        })
+    fn on_sheet(&self, node: &GuideNode, to: GuidePoint) -> Option<GuidePoint> {
+        let to = self.unrolled(to, &node.point());
+        [Side::A, Side::B]
+            .into_iter()
+            .all(|side| {
+                let uv = node.point().uv(side);
+                self.surface(side)
+                    .span_window(uv, MARCH_JUMP_SPANS)
+                    .contains(to.uv(side))
+            })
+            .then_some(to)
     }
 
     /// The last node where tracing ran into a singular point: the critical point of the distance near `node`, ahead
