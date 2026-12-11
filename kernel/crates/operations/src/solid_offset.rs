@@ -133,16 +133,20 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 ///
 /// 1. the edges of all its feet are of one kind, concave or convex ([`kind_of`]);
 /// 2. no feature taken runs along the ring of edges of one of its feet ([`ring_of`]): the two sides of one loop of
-///    edges are two candidates for one cut, of which the first that holds is taken;
+///    edges are two candidates for one cut, of which the first that holds is taken. A loop along the ring of a cap
+///    (`caps`: the faces of `body` that closed it where it was cut off as a piece) is no cut at all: that cut is
+///    taken already, and `body` is what lies beyond it;
 /// 3. it fits beside every feature taken ([`Feature::fits_beside`]): no shared face, no foot on a face of another. A
 ///    feature that holds the cut of another is no candidate ([`walked`]): of a boss on a boss the upper is the feature,
 ///    and the lower is one of B₀, found where the image of B₀ fails in turn;
 /// 4. its discs lie apart from each other and from those of the features taken ([`discs_apart`]);
-/// 5. its piece ([`feature_piece`]) has fewer faces than the solid, so that taking every piece by the same rule ends;
-///    and the piece of a depression is bounded: turned, its normals point out of the region it encloses
-///    ([`FaceAlgorithmsShellRef::points_outward`]).
+/// 5. the piece of a depression ([`feature_piece`]) is bounded: turned, its normals point out of the region it
+///    encloses ([`FaceAlgorithmsShellRef::points_outward`]).
 ///
-/// Then B = B₀ ∪ M for a protrusion and B = B₀ − M for a depression as sets of points, and both are solids.
+/// Then B = B₀ ∪ M for a protrusion and B = B₀ − M for a depression as sets of points, and both are solids. Each
+/// holds fewer faces that are no caps than `body`: the face of a foot is no cap (a cap has the one loop it was cut
+/// at) and no face of the feature, so M lacks it, and B₀ lacks the faces of the feature. So taking every piece by the
+/// same rule ends.
 ///
 /// # Cost
 /// Per face the loops that bound discs, with the sign of the area of every loop that does not wind; per such loop the
@@ -150,13 +154,23 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 /// boolean; per candidate a walk over its faces, per pair of its discs with those after it and those taken a copy of
 /// the body each and, where their boxes meet, two booleans, and its piece; the candidates joined ([`joined`]). Only
 /// where the skin of the solid fails.
-fn features(world: &mut World, body: BodyId, same_image: &dyn Fn(FaceId, FaceId) -> bool) -> Vec<(Feature, Piece)> {
+fn features(
+    world: &mut World,
+    body: BodyId,
+    caps: &BTreeSet<FaceId>,
+    same_image: &dyn Fn(FaceId, FaceId) -> bool,
+) -> Vec<(Feature, Piece)> {
     let faces_of_body: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let cut_already: BTreeSet<Vec<EdgeId>> = caps
+        .iter()
+        .flat_map(|&cap| (0..world.face(cap).loops().count()).map(move |index| (cap, index)))
+        .map(|(cap, index)| ring_of(world, cap, index))
+        .collect();
     let mut cuts: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
     for &face in &faces_of_body {
         let mut kept = Vec::new();
         for index in world.face(face).disc_loops() {
-            if is_cut(world, body, (face, index)) {
+            if !cut_already.contains(&ring_of(world, face, index)) && is_cut(world, body, (face, index)) {
                 kept.push(index);
             }
         }
@@ -203,10 +217,9 @@ fn features(world: &mut World, body: BodyId, same_image: &dyn Fn(FaceId, FaceId)
             Some(piece) => piece,
             None => feature_piece(world, body, &feature),
         };
-        let smaller = world.body(piece.body).faces().count() < faces_of_body.len();
         let bounded = feature.kind == FeatureKind::Protrusion
             || world.body(piece.body).shells().all(|shell| shell.points_outward(None));
-        if !(smaller && bounded) {
+        if !bounded {
             world.remove_body(piece.body);
             continue;
         }
@@ -472,6 +485,18 @@ struct Piece {
 }
 
 impl Piece {
+    /// The caps of the piece: its faces that come from a cap of the solid it was taken from (`caps`), and, for the
+    /// piece of `feature`, those that close it at its feet, which come from no face of the feature.
+    fn caps(&self, caps: &BTreeSet<FaceId>, feature: Option<&Feature>) -> BTreeSet<FaceId> {
+        self.sources
+            .iter()
+            .filter(|(_, (old, _))| {
+                caps.contains(old) || feature.is_some_and(|feature| feature.faces.binary_search(old).is_err())
+            })
+            .map(|(&new, _)| new)
+            .collect()
+    }
+
     /// The cell of the skin of the solid the piece was taken from that the cell `cell` of the skin of the piece stands
     /// for: a face and a step edge of the piece as the face and the edge of the solid they come from, so that a caller
     /// of the offset of the solid names the cells of every piece by its own objects.
@@ -999,7 +1024,7 @@ pub(crate) fn image_of_solid(
         !images.values().all(FaceImage::is_identity),
         "a local operation moves a face of the solid: not every image is the identity"
     );
-    regularized(world, body, &images, &name, reading)
+    regularized(world, body, &BTreeSet::new(), &images, &name, reading)
 }
 
 /// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
@@ -1274,7 +1299,8 @@ fn uncovered(
 /// side on one surface merged ([`brought_together`]), where the skin holds and, for a solid read by its pieces
 /// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
 /// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
-/// leaves nothing of it ([`skin::solid_skin`]).
+/// leaves nothing of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as
+/// a piece, none for a solid that is no piece.
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
@@ -1283,6 +1309,7 @@ fn uncovered(
 fn regularized(
     world: &mut World,
     body: BodyId,
+    caps: &BTreeSet<FaceId>,
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
     reading: Reading,
@@ -1309,15 +1336,18 @@ fn regularized(
         },
         Err(error) => error,
     };
-    decomposed(world, body, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
+    decomposed(world, body, caps, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
 }
 
 /// The image of `body` taken by its pieces: at its shells, the outer shell less the image of every cavity; or at its
 /// features, B₀ ([`without_features`]) united with the image of every protrusion and less that of every depression,
 /// each feature closed as [`feature_piece`] closes it. Each piece gets the images of the faces it comes from, along the
-/// other normal where it is turned, and is taken by the same rule ([`regularized`]); a piece of which nothing is left
-/// is left out of the union or the difference ([`combined`]). None where `body` has no pieces, or the image of a piece
-/// fails with the failure of its skin: no piece helps, and the pieces made are removed.
+/// other normal where it is turned; the caps of a feature keep their place where what B₀ hides of the feature stays
+/// hidden under the image of B₀ ([`keeps_hidden`]), and take the image of their foot face otherwise (the feature
+/// continued on its surfaces to the image of the foot). Each piece is taken by the same rule ([`regularized`]), with
+/// its caps and those of `body` (`caps`) as the cuts taken already; a piece of which nothing is left is left out of
+/// the union or the difference ([`combined`]). None where `body` has no pieces, or the image of a piece fails with the
+/// failure of its skin: no piece helps, and the pieces made are removed.
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails; the bodies made are
@@ -1325,31 +1355,45 @@ fn regularized(
 ///
 /// # Cost
 /// Per piece a copy of the body and the image of the piece; per feature its closure ([`feature_piece`]) and one
-/// boolean that combines it.
+/// boolean that combines it; where a feature has a cap whose foot face moves, a copy of B₀ and one boolean per kind of
+/// such features.
 fn decomposed(
     world: &mut World,
     body: BodyId,
+    caps: &BTreeSet<FaceId>,
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
     reading: Reading,
 ) -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
-    // A face of a piece takes the image of the face it comes from, along the other normal where it is turned.
-    let moved = |piece: &Piece| -> BTreeMap<FaceId, FaceImage> {
+    // A face of a piece takes the image of the face it comes from, along the other normal where it is turned; a face
+    // that comes from one of `kept` keeps its place.
+    let moved = |piece: &Piece, kept: &[FaceId]| -> BTreeMap<FaceId, FaceImage> {
         piece
             .sources
             .iter()
             .map(|(&new, &(old, flipped))| {
                 let image = &images[&old];
-                (new, if flipped { image.reversed() } else { image.clone() })
+                let image = match (kept.contains(&old), flipped) {
+                    (true, _) => FaceImage::identity(),
+                    (false, true) => image.reversed(),
+                    (false, false) => image.clone(),
+                };
+                (new, image)
             })
             .collect()
     };
-    // The image of a piece, which is removed; none where its skin fails and no piece of it helps.
-    let image_of = |world: &mut World, piece: &Piece| -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
+    // The image of a piece, which is removed, its faces from `kept` in their places; none where its skin fails and
+    // no piece of it helps.
+    let image_of = |world: &mut World,
+                    piece: &Piece,
+                    feature: Option<&Feature>,
+                    kept: &[FaceId]|
+     -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
         let offset = regularized(
             world,
             piece.body,
-            &moved(piece),
+            &piece.caps(caps, feature),
+            &moved(piece, kept),
             &|cell| name(piece.source_of(cell)),
             reading,
         );
@@ -1367,7 +1411,7 @@ fn decomposed(
     };
     if world.body(body).shells().count() > 1 {
         let (outer, cavities) = shell_pieces(world, body);
-        let mut result = match image_of(world, &outer) {
+        let mut result = match image_of(world, &outer, None, &[]) {
             Ok(Some(result)) => result,
             failed => {
                 remove_all(world, &cavities.iter().map(|c| c.body).collect::<Vec<_>>());
@@ -1375,7 +1419,7 @@ fn decomposed(
             }
         };
         for (k, cavity) in cavities.iter().enumerate() {
-            let parts = match image_of(world, cavity) {
+            let parts = match image_of(world, cavity, None, &[]) {
                 Ok(Some(parts)) => parts,
                 failed => {
                     remove_all(world, &cavities[k + 1..].iter().map(|c| c.body).collect::<Vec<_>>());
@@ -1393,7 +1437,7 @@ fn decomposed(
         }
         return Ok(Some(result));
     }
-    let mut found = features(world, body, &|a, b| images[&a].is_same_as(&images[&b]));
+    let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
     if found.is_empty() {
         return Ok(None);
     }
@@ -1402,15 +1446,42 @@ fn decomposed(
     let taken: Vec<Feature> = found.iter().map(|(feature, _)| feature.clone()).collect();
     let pieces: Vec<BodyId> = found.iter().map(|(_, piece)| piece.body).collect();
     let base = without_features(world, body, &taken);
-    let mut result = match image_of(world, &base) {
+    // B₀ as it is, for the features with a cap whose foot face moves: where their caps lie is asked of it.
+    let capped = |feature: &Feature, piece: &Piece| {
+        let foot = |face: &FaceId| feature.feet.iter().any(|(of, _)| of == face);
+        piece
+            .sources
+            .values()
+            .any(|(old, _)| foot(old) && !images[old].is_identity())
+    };
+    let asked = found.iter().any(|(feature, piece)| capped(feature, piece));
+    let before = asked.then(|| world.copy_body(base.body));
+    let mut result = match image_of(world, &base, None, &[]) {
         Ok(Some(result)) => result,
         failed => {
             remove_all(world, &pieces);
+            remove_all(world, &before.into_iter().collect::<Vec<_>>());
             return failed;
         }
     };
+    // Per kind of feature whether what B₀ hides of such a feature stays hidden ([`keeps_hidden`]): its caps stay.
+    let hidden: Vec<(FeatureKind, bool)> = match before {
+        None => Vec::new(),
+        Some(before) => {
+            let kinds = [FeatureKind::Protrusion, FeatureKind::Depression];
+            let asked = kinds.map(|kind| {
+                let has = found.iter().any(|(f, piece)| f.kind == kind && capped(f, piece));
+                (kind, has && keeps_hidden(world, before, &result, kind))
+            });
+            world.remove_body(before);
+            asked.to_vec()
+        }
+    };
     for (k, (feature, piece)) in found.iter().enumerate() {
-        let parts = match image_of(world, piece) {
+        let stays = hidden.iter().any(|&(kind, keeps)| kind == feature.kind && keeps);
+        let feet: Vec<FaceId> = feature.feet.iter().map(|&(face, _)| face).collect();
+        let kept: &[FaceId] = if stays { &feet } else { &[] };
+        let parts = match image_of(world, piece, Some(feature), kept) {
             Ok(Some(parts)) => parts,
             failed => {
                 remove_all(world, &pieces[k + 1..]);
@@ -1431,6 +1502,27 @@ fn decomposed(
         };
     }
     Ok(Some(result))
+}
+
+/// Whether the part of a feature of the kind `kind` that B₀ hides stays hidden under the image of B₀: for a
+/// protrusion, whose hidden part lies within B₀, where the image holds B₀ (nothing of `before`, B₀ as it was, is left
+/// once `image` is taken away); for a depression, whose hidden part lies outside B₀, where B₀ holds its image. Then
+/// the feature less B₀ is the feature cut off at its feet as they were, whatever the image of the foot faces, and
+/// its caps keep their place. False where the image is not one solid or the boolean fails: that it stays hidden is
+/// not known. `before` and `image` stay as they are.
+///
+/// # Cost
+/// A copy of both bodies and one boolean.
+fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: FeatureKind) -> bool {
+    let [image] = image[..] else {
+        return false;
+    };
+    let (inner, outer) = match kind {
+        FeatureKind::Protrusion => (before, image),
+        FeatureKind::Depression => (image, before),
+    };
+    let (target, tool) = (world.copy_body(inner), world.copy_body(outer));
+    leaves_nothing(world, target, tool, BoolOp::Subtract) == Some(true)
 }
 
 /// The result of a piece `body` every face of which keeps its place: a copy of it, with the names the skin would give
@@ -1563,7 +1655,7 @@ mod tests {
             .expect("the sphere")
             .id();
         assert_eq!(world.face(sphere).outer_loop(), None);
-        let found = features(&mut world, body, &|_, _| true);
+        let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1596,7 +1688,7 @@ mod tests {
         for (thickness, faces) in [(12.0, 1), (4.0, 2)] {
             let mut world = World::new();
             let body = dome_on_plate(&mut world, thickness, false, false);
-            let found = features(&mut world, body, &|_, _| true);
+            let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
             let [(feature, piece)] = found.as_slice() else {
                 panic!("one feature, got {}", found.len());
             };
@@ -1636,7 +1728,7 @@ mod tests {
             let alone = column(&mut world, 3, 0.0, 0.0, 5.0, -40.0, 80.0);
             world.body(alone).mass_properties(1e-6).expect("converges").volume
         };
-        let found = features(&mut world, body, &|_, _| true);
+        let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1647,7 +1739,7 @@ mod tests {
         let volume = made.mass_properties(1e-6).expect("converges").volume;
         assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
         // The sides under different images: two features, each the stub closed by its cap.
-        let found = features(&mut world, body, &|a, b| a == b);
+        let found = features(&mut world, body, &BTreeSet::new(), &|a, b| a == b);
         assert_eq!(found.len(), 2);
         for (feature, piece) in &found {
             assert_eq!(feature.feet.len(), 1);
@@ -1669,7 +1761,7 @@ mod tests {
         for &sphere in &spheres {
             assert_eq!(world.face(sphere).disc_loops(), vec![0]);
         }
-        let found = features(&mut world, united, &|_, _| true);
+        let found = features(&mut world, united, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1985,17 +2077,113 @@ mod tests {
     }
 
     #[test]
-    fn a_half_ball_has_no_features_because_its_one_piece_would_be_no_smaller() {
+    fn a_half_ball_is_the_ball_less_its_other_half_whose_cut_is_no_cut_again() {
         // The disc of the sphere, the lower half of it, lies outside the half ball at convex edges: a cut, beyond which
-        // the flat face is a depression. Its piece, the lower half ball, has as many faces as the half ball: taking it
-        // would not end, so the half ball has no features.
+        // the flat face is a depression. Its piece is the lower half ball: the flat face turned, closed by a cap, the
+        // lower half of the sphere. Seen by itself that piece is a half ball again, with the same cut; with its cap
+        // named, the cut is taken already and the piece has no features, so that taking the pieces ends.
         let mut world = World::new();
         let half = half_ball(&mut world, Vec3::ZERO, 10.0);
         let sphere = sphere_of(&world, half);
         assert!(is_cut(&mut world, half, (sphere, 0)));
         let bodies = world.bodies().iter().count();
-        assert!(features(&mut world, half, &|_, _| true).is_empty());
+        let found = features(&mut world, half, &BTreeSet::new(), &|_, _| true);
+        let [(feature, piece)] = found.as_slice() else {
+            panic!("one feature, got {}", found.len());
+        };
+        assert_eq!(feature.kind, FeatureKind::Depression);
+        assert_eq!(feature.feet, vec![(sphere, 0)]);
+        assert_eq!(world.body(piece.body).faces().count(), 2);
+        let volume = world.body(piece.body).mass_properties(1e-6).expect("converges").volume;
+        let other_half = 2.0 / 3.0 * PI * 1000.0;
+        assert!((volume - other_half).abs() < 1e-6 * other_half, "{volume}");
+        let caps = piece.caps(&BTreeSet::new(), Some(feature));
+        let cap: Vec<FaceId> = caps.iter().copied().collect();
+        assert_eq!(cap.len(), 1, "the lower half of the sphere");
+        assert_eq!(piece.sources[&cap[0]].0, sphere);
+        assert!(features(&mut world, piece.body, &caps, &|_, _| true).is_empty());
+        let again = features(&mut world, piece.body, &BTreeSet::new(), &|_, _| true);
+        assert_eq!(
+            again.len(),
+            1,
+            "without its cap named the piece is cut where it was cut off"
+        );
+        // The base keeps the caps of the solid it is taken from, a feature piece adds its own.
+        let base = without_features(&mut world, half, std::slice::from_ref(feature));
+        assert!(base.caps(&BTreeSet::new(), None).is_empty());
+        let inherited = base.caps(&BTreeSet::from([sphere]), None);
+        assert_eq!(inherited.len(), 1);
+        for made in [piece.body, again[0].1.body, base.body] {
+            world.remove_body(made);
+        }
         assert_eq!(world.bodies().iter().count(), bodies, "every copy removed");
+    }
+
+    #[test]
+    fn what_the_base_hides_stays_hidden_where_its_image_holds_it() {
+        // A ball of radius 10 and its images: the larger ball holds it, the smaller does not; for a depression, whose
+        // hidden part lies outside the base, the other way around. A ball beside it, several solids or none: not known.
+        let mut world = World::new();
+        let before = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let larger = crate::boolean_tests::ball(&mut world, 2, Vec3::ZERO, 12.0);
+        let smaller = crate::boolean_tests::ball(&mut world, 3, Vec3::ZERO, 8.0);
+        let beside = crate::boolean_tests::ball(&mut world, 4, Vec3::new(15.0, 0.0, 0.0), 10.0);
+        let bodies = world.bodies().iter().count();
+        assert!(keeps_hidden(&mut world, before, &[larger], FeatureKind::Protrusion));
+        assert!(!keeps_hidden(&mut world, before, &[smaller], FeatureKind::Protrusion));
+        assert!(!keeps_hidden(&mut world, before, &[larger], FeatureKind::Depression));
+        assert!(keeps_hidden(&mut world, before, &[smaller], FeatureKind::Depression));
+        for kind in [FeatureKind::Protrusion, FeatureKind::Depression] {
+            assert!(!keeps_hidden(&mut world, before, &[beside], kind));
+            assert!(!keeps_hidden(&mut world, before, &[larger, beside], kind));
+            assert!(!keeps_hidden(&mut world, before, &[], kind));
+        }
+        assert_eq!(
+            world.bodies().iter().count(),
+            bodies,
+            "the solids asked stay, every copy is removed"
+        );
+        // A block against itself, and against the block with one face moved out or in: every other face lies on
+        // itself.
+        let mut world = World::new();
+        let [plate, thicker, thinner] = [10.0, 13.0, 7.0]
+            .map(|height| crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, height)));
+        for kind in [FeatureKind::Protrusion, FeatureKind::Depression] {
+            assert!(keeps_hidden(&mut world, plate, &[plate], kind));
+        }
+        assert!(keeps_hidden(&mut world, plate, &[thicker], FeatureKind::Protrusion));
+        assert!(!keeps_hidden(&mut world, plate, &[thinner], FeatureKind::Protrusion));
+        assert!(keeps_hidden(&mut world, plate, &[thinner], FeatureKind::Depression));
+        assert!(!keeps_hidden(&mut world, plate, &[thicker], FeatureKind::Depression));
+    }
+
+    #[test]
+    fn the_caps_of_a_feature_stay_where_the_base_holds_what_it_hid_and_move_where_it_gives_way() {
+        // The column that starts inside the ball (the layout of the sweep): the solid is the ball united with the stub
+        // outside it, closed by a cap on the sphere. The ball grown past the end of the column, or over the whole
+        // column: the stub as it was, united with the larger ball. The ball shrunk: the stub runs on along its side to
+        // the smaller ball. Each against the two primitives built with the face moved and united.
+        use crate::local_sweep_tests::{Case, Outcome, Part, layouts, run};
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "start-inside")
+            .expect("a layout of the sweep")
+            .1;
+        for distance in [12.0, 23.0, 31.0, -4.0, -8.0] {
+            let outcome = run(&Case {
+                layout,
+                rounds: Vec::new(),
+                radius: 0.0,
+                part: Part::Sphere,
+                distance,
+            });
+            assert!(
+                matches!(outcome, Outcome::Same),
+                "the ball by {distance}: {} {}",
+                outcome.kind(),
+                outcome.detail()
+            );
+        }
     }
 
     #[test]
@@ -2008,7 +2196,7 @@ mod tests {
             let mut world = World::new();
             let body = dimpled_block(&mut world, ball_first);
             let sphere = sphere_of(&world, body);
-            let found = features(&mut world, body, &|_, _| true);
+            let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
             let [(feature, piece)] = found.as_slice() else {
                 panic!("{ball_first}: one feature, got {}", found.len());
             };
@@ -2035,7 +2223,7 @@ mod tests {
         let upper = block(&mut world, 3, Vec3::new(15.0, 15.0, 20.0), Vec3::new(25.0, 25.0, 30.0));
         let body = world.boolean(b, &[lower, upper], BoolOp::Unite).expect("united").bodies[0];
         let volume = |world: &World, body: BodyId| world.body(body).mass_properties(1e-6).expect("converges").volume;
-        let found = features(&mut world, body, &|_, _| true);
+        let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -2044,7 +2232,7 @@ mod tests {
         assert!((volume(&world, piece.body) - 1000.0).abs() < 1e-6 * 1000.0);
         let base = without_features(&mut world, body, std::slice::from_ref(feature));
         assert!((volume(&world, base.body) - 20000.0).abs() < 1e-6 * 20000.0);
-        let inner = features(&mut world, base.body, &|_, _| true);
+        let inner = features(&mut world, base.body, &BTreeSet::new(), &|_, _| true);
         let [(lower_boss, lower_piece)] = inner.as_slice() else {
             panic!("one feature of B₀, got {}", inner.len());
         };

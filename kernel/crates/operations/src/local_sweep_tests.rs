@@ -4,7 +4,9 @@
 //! the column apart, the face moved on its own primitive (the radius of the ball, the radius of the column, its start
 //! or its end), the two united, and every edge between the same two faces rounded with the same radius where such an
 //! edge exists. A case passes where the operation gives the solids of the general case (their number and, solid by
-//! solid, volume and area, each passing the full check), or fails where the general case cannot be built. Where the
+//! solid, volume and area, each passing the full check), or fails where the general case cannot be built. Volume,
+//! area and counts do not depend on how the solid lies: where the general case does not build as the case lies and
+//! the operation gives solids, they are compared with the general case built in another orientation. Where the
 //! general case shows a face that the solid before the move does not have (the start of a column that lies inside
 //! the ball), the solid does not determine the result: the operation cannot know that face, and a failure or any
 //! solid that passes the full check is right.
@@ -280,7 +282,8 @@ pub(crate) struct Case {
 pub(crate) enum Outcome {
     /// The solid has no such face, or cannot be built before the move: no case.
     NoCase(String),
-    /// The operation gives the solids of the general case.
+    /// The operation gives the solids of the general case: of the solid built with the face moved as the case lies
+    /// or, where that does not build, as it lies turned.
     Same,
     /// The operation gives the solids of the general case in volume and area, with other faces, edges or vertices.
     OtherCounts(Vec<Measure>, Vec<Measure>),
@@ -288,7 +291,8 @@ pub(crate) enum Outcome {
     BothFail(String, String),
     /// The operation fails where the general case builds.
     Fails(String, Vec<Measure>),
-    /// The operation builds where the general case does not: what it gives, the failure of the general case.
+    /// The operation builds where the general case does not, in no orientation of the sweep: what it gives, the
+    /// failure of the general case.
     OnlyMoved(Result<Vec<Measure>, String>, String),
     /// The operation gives other solids than the general case, or solids that fail the full check.
     Differs(Result<Vec<Measure>, String>, Vec<Measure>),
@@ -457,23 +461,41 @@ pub(crate) fn run(case: &Case) -> Outcome {
         Ok(general) => general,
         Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
     };
-    match (moved, general) {
-        (Ok(moved), Ok(general)) if same_solids(&moved, &general) => {
-            if moved.iter().zip(&general).all(|(a, b)| a.counts == b.counts) {
-                Outcome::Same
-            } else {
-                Outcome::OtherCounts(moved, general)
-            }
+    // The solids the operation gave against those of the general case.
+    let compared = |moved: Vec<Measure>, general: Vec<Measure>| {
+        if !same_solids(&moved, &general) {
+            Outcome::Differs(Ok(moved), general)
+        } else if moved.iter().zip(&general).all(|(a, b)| a.counts == b.counts) {
+            Outcome::Same
+        } else {
+            Outcome::OtherCounts(moved, general)
         }
-        (moved, Ok(general)) => match moved {
-            Err(error) if !error.starts_with("the full check") && !error.starts_with("volume") => {
-                Outcome::Fails(error, general)
-            }
-            moved => Outcome::Differs(moved, general),
-        },
+    };
+    match (moved, general) {
+        (Ok(moved), Ok(general)) => compared(moved, general),
+        (Err(error), Ok(general)) if checked(&Err(error.clone())) => Outcome::Fails(error, general),
+        (moved, Ok(general)) => Outcome::Differs(moved, general),
         (Err(error), Err(general)) if !error.starts_with("the full check") => Outcome::BothFail(error, general),
+        // The operation gave solids the general case does not build here: against the general case built in another
+        // orientation, where there is one.
+        (Ok(moved), Err(general)) => match general_turned(case) {
+            Some(turned) => compared(moved, turned),
+            None => Outcome::OnlyMoved(Ok(moved), general),
+        },
         (moved, Err(general)) => Outcome::OnlyMoved(moved, general),
     }
+}
+
+/// The general case of `case` in the first other orientation of the sweep in which it builds: the same solids, turned,
+/// whose volume, area and counts are those of the general case of `case`. None where it builds in none.
+fn general_turned(case: &Case) -> Option<Vec<Measure>> {
+    orientations().into_iter().find_map(|(_, axes)| {
+        let turned = Case {
+            layout: case.layout.turned(axes),
+            ..case.clone()
+        };
+        catch_unwind(AssertUnwindSafe(|| general(&turned))).ok()?.ok()
+    })
 }
 
 /// The layouts of the sweep, by name.

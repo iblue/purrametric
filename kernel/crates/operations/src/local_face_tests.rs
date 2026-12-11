@@ -866,9 +866,9 @@ fn one_solid_of(got: &[Census], counts: (usize, usize, usize), volume: f64, what
 fn a_dome_on_a_plate_with_the_top_moved_is_the_same_solid_however_it_was_built() {
     // The top moved by 3 cuts the dome at 3 above its foot. Moved by 11 it passes the top of the dome, which it
     // swallows: the plate of 12 is the dome, held in the ball the sphere closes into, and the plate 23 thick; in the
-    // plate of 4 the ball pokes out below, the dome is closed by a cap on the top, and that half ball with its flat face
-    // moved past its top has no image: the skin of the solid fails. Whichever face comes first, and whichever body was
-    // the target of the union, the same.
+    // plate of 4 the ball pokes out below, the dome is closed by a cap on the top, and the thicker plate holds the
+    // plate as it was, so the cap stays and the half ball lies within the plate 15 thick. Whichever face comes first,
+    // and whichever body was the target of the union, the same.
     for thickness in [4.0, 12.0] {
         for (ball_first, dome_target) in [(false, false), (false, true), (true, false), (true, true)] {
             let what = format!("plate of {thickness}, ball first {ball_first}, dome the target {dome_target}");
@@ -887,24 +887,17 @@ fn a_dome_on_a_plate_with_the_top_moved_is_the_same_solid_however_it_was_built()
             let mut world = World::new();
             let body = dome_on_plate(&mut world, thickness, ball_first, dome_target);
             let top = facing_where(&world, body, Vec3::Z, |p| p.z > thickness - 1e-6);
-            let swallowed = moved(&mut world, body, &[top], 11.0);
-            if thickness > DOME_RADIUS {
-                let plate = swallowed.expect("the thicker plate");
-                one_solid_of(&census(&world, &plate), (6, 12, 8), 1600.0 * (thickness + 11.0), &what);
-            } else {
-                assert!(
-                    matches!(swallowed, Err(SolidOffsetError::Skin(_))),
-                    "{what}: {swallowed:?}"
-                );
-            }
+            let plate = moved(&mut world, body, &[top], 11.0).expect("the thicker plate");
+            one_solid_of(&census(&world, &plate), (6, 12, 8), 1600.0 * (thickness + 11.0), &what);
         }
     }
 }
 
 #[test]
 fn a_half_ball_with_its_flat_face_moved_past_its_top_fails_and_short_of_it_is_cut() {
-    // The flat face moved up by 3 cuts the half ball 3 above its centre. Moved up by 11, past the top: the half ball has
-    // no piece that has fewer faces than it, and the skin of the solid fails.
+    // The flat face moved up by 3 cuts the half ball 3 above its centre. Moved up by 11, past the top: the half ball
+    // is the ball less its other half, whose flat face moved past the top of the ball has no image either, and the
+    // skin of the solid fails.
     let mut world = World::new();
     let half = half_ball(&mut world, Vec3::ZERO, DOME_RADIUS);
     let flat = facing(&world, half, -Vec3::Z);
@@ -986,14 +979,24 @@ fn a_thin_plate_standing_on_a_block_and_through_its_dome_moves_as_the_solid_buil
         };
         one_solid_of(&census(&world, &result), (*f, *e, *v), *volume, which);
     }
-    // The top moved past the top of the dome: the skin of the solid fails. The plate, which stands on the top and on
-    // the sphere, is no feature; the dome and the plate together are one, standing on the top, closed by a cap there,
-    // whose piece with the cap moved past the dome has no image either.
+    // The top moved past the top of the dome. The plate, which stands on the top and on the sphere, is no feature; the
+    // dome and the plate together are one, standing on the top, closed by a cap there. The thicker block holds the
+    // block as it was, so the cap stays: the block 21 high united with the dome and the plate as they were, of which
+    // the plate pokes out.
     let mut world = World::new();
     let body = plate_on_a_dome(&mut world, 10.0, 19.0, 25.0);
     let top = facing_where(&world, body, Vec3::Z, |p| p.z < 10.0 + 1e-6);
-    let failed = moved(&mut world, body, &[top], 11.0);
-    assert!(matches!(failed, Err(SolidOffsetError::Skin(_))), "{failed:?}");
+    let swallowed = moved(&mut world, body, &[top], 11.0).expect("the dome swallowed");
+    let expected = general(21.0, 19.0, 25.0);
+    let [(f, e, v, volume)] = expected.as_slice() else {
+        panic!("one solid built, got {expected:?}");
+    };
+    one_solid_of(
+        &census(&world, &swallowed),
+        (*f, *e, *v),
+        *volume,
+        "the top past the dome",
+    );
 }
 
 /// The block 40 × 40 × 20 with the pocket [10, 30]² from z = 10 up, and in the middle of its floor the dimple of the
@@ -1012,7 +1015,7 @@ pub(crate) fn pocket_with_a_dimple(world: &mut World) -> BodyId {
 fn a_pocket_with_a_dimple_in_its_floor_moves_its_top_and_its_floor() {
     // The top moved by ±3: the block and the pocket 3 higher or lower, the dimple as it is. The floor raised by 3: the
     // dimple is the ball below 3 above its centre. The top moved down past the floor: nothing of the pocket is left,
-    // which the skin does not build.
+    // and the dimple, which the block 9 high holds as far as it reaches, is the ball below 1 under its centre.
     let dimple = ball_slab(5.0, -5.0, 0.0);
     let cases = [
         ("top", 3.0, 1600.0 * 23.0 - 400.0 * 13.0 - dimple),
@@ -1037,10 +1040,12 @@ fn a_pocket_with_a_dimple_in_its_floor_moves_its_top_and_its_floor() {
     let mut world = World::new();
     let body = pocket_with_a_dimple(&mut world);
     let top = facing_where(&world, body, Vec3::Z, |p| p.z > 20.0 - 1e-6);
-    let failed = moved(&mut world, body, &[top], -11.0);
-    assert!(
-        matches!(failed, Err(SolidOffsetError::Skin(SkinError::Collapses(_)))),
-        "{failed:?}"
+    let lowered = moved(&mut world, body, &[top], -11.0).expect("the top below the floor");
+    one_solid_of(
+        &census(&world, &lowered),
+        (7, 13, 8),
+        1600.0 * 9.0 - ball_slab(5.0, -5.0, -1.0),
+        "the top below the floor",
     );
 }
 
