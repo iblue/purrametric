@@ -333,6 +333,55 @@ fn a_boss_whose_top_moves_below_its_foot_is_gone() {
 }
 
 #[test]
+fn two_rounds_that_meet_where_one_touches_the_side_of_the_other_share_one_vertex_there() {
+    // The rounds of radius 3 on the edges of the sphere with the side and with the end of a column, where the sphere
+    // has grown over the rim of the end: the round of the sphere and the end (a torus) is cut with the side of the
+    // column, and that cut meets the round of the sphere and the side where that round touches the side, along its
+    // contact curve. There the touch is no crossing: the cut meets the round where the contact curve crosses it, one
+    // vertex of the torus, the side and the other round. A crossing found within the zone of the touch, a few
+    // ten-thousandths of a millimetre away, made a second vertex and a lens of the torus between them, which read as
+    // the whole torus less the lens. Each case against the general case, which passes the full check: the same solid.
+    use crate::local_sweep_tests::{Case, Outcome, Part, ROUND_RADIUS, layouts, orientations, round_sets, run};
+    let layout = |name: &str| {
+        layouts()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("a layout of the sweep")
+            .1
+    };
+    let rounds = round_sets()
+        .into_iter()
+        .find(|(n, _)| *n == "sphere-column")
+        .expect("a round set of the sweep")
+        .1;
+    let turn = |name: &str| {
+        orientations()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("an orientation of the sweep")
+            .1
+    };
+    // The ball on the rim of the end grown by 17 (the general case built directly had the lens), and the ball beside
+    // the column grown by 19 (the operation had it).
+    for (name, orientation, distance) in [("ball-on-rim", "y", 17.0), ("off-centre", "z", 19.0)] {
+        let case = Case {
+            layout: layout(name).turned(turn(orientation)),
+            rounds: rounds.clone(),
+            radius: ROUND_RADIUS,
+            part: Part::Sphere,
+            distance,
+        };
+        let outcome = run(&case);
+        assert!(
+            matches!(outcome, Outcome::Same | Outcome::OtherCounts(..)),
+            "{name} {orientation} Sphere {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+}
+
+#[test]
 fn the_column_through_a_ball_is_one_feature_whatever_moves() {
     // The column of width 10 through the ball of radius 30 (the layout `through` of the sweep), each case against the
     // general case: the ball and the column built apart with the face moved, united. Its two stubs are one feature,
