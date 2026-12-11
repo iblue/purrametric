@@ -1,7 +1,7 @@
-//! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges, the geometry within
-//! the tolerances and the loops of every face, which neither lie on each other nor cross, over whole bodies or
-//! repeated only for what changed since an earlier version of the world; and apart from it, for the tests, faces that
-//! fold their surface.
+//! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges, the range of edges on
+//! closed curves, the geometry within the tolerances and the loops of every face, which neither lie on each other nor
+//! cross, over whole bodies or repeated only for what changed since an earlier version of the world; and apart from
+//! it, for the tests, faces that fold their surface.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -15,8 +15,8 @@ use pm_geometric_algorithms::{Contact, DistanceCheck, IntersectionError};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact, same_parameter, smaller_exact,
-    total_order_key,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact, same_parameter,
+    smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -50,6 +50,19 @@ pub enum DeepCheckError {
         deviation: f64,
         /// The tolerance of the edge.
         tol: f64,
+    },
+    /// An edge on a closed curve (one with a period, [`CurveEval::period`]) runs over more than one period of it: its
+    /// range is longer than the period beyond the parameter resolution. It covers a part of its curve twice, so that
+    /// the loops of its faces run over themselves along it, which the check of two lanes does not see (two lanes of
+    /// one edge are one curve). A ring, or an edge that starts and ends at one vertex, runs over one period; any other
+    /// edge over less.
+    EdgeBeyondPeriod {
+        /// The edge.
+        edge: EdgeId,
+        /// The length of its range, t1 − t0.
+        span: f64,
+        /// The period of its curve.
+        period: f64,
     },
     /// The point of a vertex lies farther than its tolerance from an end of a curve of its edges or lanes.
     VertexOffTolerance {
@@ -853,7 +866,7 @@ fn same_edge_check(world: &World, previous: &World, e: EdgeId) -> bool {
             .all(|(a, b)| a.pcurve() == b.pcurve() && a.face().surface() == b.face().surface())
 }
 
-/// The minimum size and the deviation of the lanes of an edge.
+/// The minimum size, the deviation of the lanes and the range against the period of the curve of an edge.
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
     if let Some(length) = too_short(edge, MIN_FEATURE_FACTOR * edge.largest_tolerance()) {
@@ -866,6 +879,23 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
             deviation,
             tol: edge.tolerance(),
         });
+    }
+    if let Some((span, period)) = beyond_period(edge) {
+        errors.push(DeepCheckError::EdgeBeyondPeriod { edge: e, span, period });
+    }
+}
+
+/// The length of the range of `edge` and the period of its curve where the curve is closed and the range is longer
+/// than one period beyond the parameter resolution ([`DeepCheckError::EdgeBeyondPeriod`]); empty otherwise, also for
+/// a ring over exactly one period.
+///
+/// # Cost
+/// O(1): the period of the curve and one comparison.
+fn beyond_period(edge: EdgeRef<'_>) -> Option<(f64, f64)> {
+    let period = edge.curve().period()?;
+    match compare_parameters(edge.t1(), edge.t0() + period) {
+        Comparison::Greater => Some((edge.t1() - edge.t0(), period)),
+        Comparison::Less | Comparison::Within => None,
     }
 }
 

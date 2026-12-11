@@ -763,6 +763,25 @@ fn square_with_a_hole_at(world: &mut World, centre: Vec2) -> FaceId {
 /// The square [0, 4]² in the plane z = 0 as a sheet with a hole of radius 1 about each of `centres`, each a ring of
 /// one edge without a vertex; its edges are the four sides from the corner (0, 0) counterclockwise, then the holes.
 fn square_with_holes_at(world: &mut World, centres: &[Vec2]) -> FaceId {
+    let rings = centres
+        .iter()
+        .map(|&centre| {
+            let around = Frame::new(Vec3::new(centre.x, centre.y, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+            let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(
+                pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+                1.0,
+            ));
+            (Curve::Circle(Circle::new(around, 1.0)), pcurve, (0.0, TAU), false)
+        })
+        .collect();
+    square_with_rings(world, rings)
+}
+
+/// The square [0, 4]² in the plane z = 0 as a sheet with a hole bounded by each of `rings`: one edge of its curve over
+/// its range, its lane against it on its curve of the plane (x, y); without a vertex (a ring), or, where the flag is
+/// set, closed at one vertex at the point of the curve at its start. Its edges are the four sides from the corner
+/// (0, 0) counterclockwise, then the holes.
+fn square_with_rings(world: &mut World, rings: Vec<(Curve, PCurve, (f64, f64), bool)>) -> FaceId {
     let shell = sheet(world, 5);
     let corners = [
         Vec3::ZERO,
@@ -791,24 +810,13 @@ fn square_with_holes_at(world: &mut World, centres: &[Vec2]) -> FaceId {
         });
     }
     let mut loops = vec![LoopSpec { lanes: outer }];
-    for &centre in centres {
-        let around = Frame::new(Vec3::new(centre.x, centre.y, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
-        let hole = world.add_edge(
-            Curve::Circle(Circle::new(around, 1.0)),
-            0.0,
-            TAU,
-            None,
-            None,
-            None,
-            None,
-        );
+    for (curve, pcurve, (t0, t1), at_vertex) in rings {
+        let vertex = at_vertex.then(|| world.add_vertex(curve.eval(t0), None, None));
+        let hole = world.add_edge(curve, t0, t1, vertex, vertex, None, None);
         let lanes = vec![LaneSpec {
             edge: hole,
             direction: Direction::Against,
-            pcurve: PCurve::Circle2(pm_geometry::Circle2::new(
-                pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
-                1.0,
-            )),
+            pcurve,
         }];
         loops.push(LoopSpec { lanes });
     }
@@ -3500,4 +3508,92 @@ fn the_extent_of_a_body_is_the_box_of_its_points() {
             "{e:?} beyond {conservative:?}"
         );
     }
+}
+
+/// The lengths of range and the periods the full check finds beyond the period ([`DeepCheckError::EdgeBeyondPeriod`])
+/// in the square with one hole bounded by an edge of `curve` over `range` closed at one vertex, its lane on `pcurve`.
+/// A ring over more than its period is a seamed ring, which the topology finds before the geometry is asked; and an
+/// edge closed at one vertex closes only over a whole number of periods: the edges beyond the period here run twice
+/// around.
+fn beyond_period(curve: Curve, pcurve: PCurve, range: (f64, f64)) -> Vec<(f64, f64)> {
+    let mut world = World::new();
+    square_with_rings(&mut world, vec![(curve, pcurve, range, true)]);
+    world
+        .deep_check(None)
+        .into_iter()
+        .filter_map(|found| match found {
+            DeepCheckError::EdgeBeyondPeriod { span, period, .. } => Some((span, period)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The axes of the plane z = 0 about (2, 2), in space and in its parameter plane (x, y).
+fn about_the_middle() -> (Frame, pm_geometry::Frame2) {
+    (
+        Frame::new(Vec3::new(2.0, 2.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+        pm_geometry::Frame2::new(Vec2::new(2.0, 2.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+    )
+}
+
+#[test]
+fn an_edge_of_a_circle_closed_over_two_turns_is_beyond_its_period() {
+    let (axes, axes2) = about_the_middle();
+    let ring = |range| {
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(axes2, 1.0));
+        beyond_period(Curve::Circle(Circle::new(axes, 1.0)), pcurve, range)
+    };
+    assert_eq!(ring((0.0, TAU)), Vec::new());
+    assert_eq!(ring((-1.0, TAU - 1.0)), Vec::new());
+    assert_eq!(ring((0.0, 2.0 * TAU)), vec![(2.0 * TAU, TAU)]);
+}
+
+#[test]
+fn an_edge_of_an_ellipse_closed_over_two_turns_is_beyond_its_period() {
+    let (axes, axes2) = about_the_middle();
+    let ring = |range| {
+        let pcurve = PCurve::Ellipse2(pm_geometry::Ellipse2::new(axes2, 1.5, 1.0));
+        beyond_period(Curve::Ellipse(Ellipse::new(axes, 1.5, 1.0)), pcurve, range)
+    };
+    assert_eq!(ring((0.0, TAU)), Vec::new());
+    assert_eq!(ring((1.0, 1.0 + 2.0 * TAU)), vec![(2.0 * TAU, TAU)]);
+}
+
+#[test]
+fn an_edge_of_a_periodic_nurbs_closed_over_twice_its_knots_is_beyond_its_period() {
+    // A periodic cubic over the knots 0 to 4 around (2, 2): its period is 4.
+    let knots = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots"));
+    let around = [(3.0, 2.0), (2.0, 3.0), (1.0, 2.0), (2.0, 1.0)];
+    let curve = pm_geometry::NurbsCurve::new(
+        Arc::clone(&knots),
+        around.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect(),
+        Vec::new(),
+    )
+    .expect("regular");
+    let pcurve = pm_geometry::NurbsCurve2::new(
+        knots,
+        around.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+        Vec::new(),
+    )
+    .expect("regular");
+    let ring = |range| {
+        beyond_period(
+            Curve::Nurbs(Arc::new(curve.clone())),
+            PCurve::Nurbs2(Arc::new(pcurve.clone())),
+            range,
+        )
+    };
+    assert_eq!(ring((0.0, 4.0)), Vec::new());
+    assert_eq!(ring((0.0, 8.0)), vec![(8.0, 4.0)]);
+}
+
+#[test]
+fn an_edge_of_a_curve_on_a_surface_closed_over_two_turns_is_beyond_its_period() {
+    // The circle of the plane as the curve of a surface: the period of its curve in the parameter plane.
+    let (_, axes2) = about_the_middle();
+    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(axes2, 1.0));
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, pcurve.clone())));
+    assert_eq!(beyond_period(on.clone(), pcurve.clone(), (0.0, TAU)), Vec::new());
+    assert_eq!(beyond_period(on, pcurve, (0.0, 2.0 * TAU)), vec![(2.0 * TAU, TAU)]);
 }
