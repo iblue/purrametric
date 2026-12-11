@@ -2091,3 +2091,34 @@ fn a_branch_that_passes_a_pole_of_a_sphere_closely_runs_on_in_its_parameter_plan
         assert!(off <= 2.0 * FIT_ACCURACY, "at {t}: {off}");
     }
 }
+
+#[test]
+fn a_loop_that_returns_to_its_seed_beside_a_pole_closes_once_around() {
+    // A ball about the origin and a column along z whose side passes beside the axis of the ball: its upper loop on
+    // the ball runs beside the pole, where u of the ball turns fast, and the seed lies there. The step that returns to
+    // the seed moves u by more than half a span, as every step near the pole may, and is judged as one. With half a
+    // span for the return, these loops closed only after 4 and 10 laps.
+    for (radius, width, gap) in [(60.0, 15.0, 0.8), (40.0, 10.0, 0.5)] {
+        let ball = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let column = Frame::new(Vec3::new(width + gap, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let pair = SurfacePair::new(
+            Surface::Sphere(Sphere::new(ball, radius)),
+            Surface::Cylinder(Cylinder::new(column, width)),
+            Some(Side::A),
+        );
+        let start = seed(&pair, Vec3::new(gap, 0.0, sqrt(radius * radius - gap * gap)));
+        let curve = TracedBranch::new(pair, start, true);
+        let period = curve.period().expect("a closed branch");
+        let turns = (uv_on(&curve, Side::B, period) - uv_on(&curve, Side::B, 0.0)).x / TAU;
+        assert!(
+            (turns.abs() - 1.0).abs() < 1e-9,
+            "{radius}: {turns} turns around the column"
+        );
+        // Once around: longer than the circle of the column, which the loop rises and falls along, and less than twice.
+        let circle = TAU * width;
+        assert!(
+            period > circle && period < 2.0 * circle,
+            "{radius}: {period} against {circle}"
+        );
+    }
+}

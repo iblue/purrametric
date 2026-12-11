@@ -22,12 +22,12 @@
 //! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node from which the next step
 //! reaches the seed: the seed no further along its tangent than the next step width and within the reach of that step;
 //! after the branch had been further than two step widths away, with a tangent within [`MARCH_MAX_ANGLE`] of that at
-//! the seed, the seed ahead of it in the direction of travel, and within a step of the seed in both parameter planes):
-//! a closed branch
-//! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
-//! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
-//! the zone ([`TouchZone::end`]). The branch ends where its exact points end: where the exact point within a piece
-//! between two nodes cannot be found, at the node before it ([`DomainLimit::Singular`]), however far the guide runs on.
+//! the seed, the seed ahead of it in the direction of travel, and the step to it on the sheet of both surfaces as every
+//! step is, by [`MARCH_JUMP_SPANS`]): a closed branch then ends exactly on the seed at t = period, an open one with
+//! [`DomainLimit::Loop`]. Where the creator fixed the end of a zone of touch, the branch ends there with
+//! [`DomainLimit::Singular`] also where tracing passes it within the zone ([`TouchZone::end`]). The branch ends where
+//! its exact points end: where the exact point within a piece between two nodes cannot be found, at the node before it
+//! ([`DomainLimit::Singular`]), however far the guide runs on.
 //!
 //! **The pieces.** Between two nodes the curve and both curves in the parameter planes are one quintic polynomial
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
@@ -1790,7 +1790,9 @@ impl SurfacePair {
     /// the prediction and with it the corrector may lie a period away from the node.
     ///
     /// A step onto the bound of a surface is not asked: it is bounded by its reach ([`step_reach`]), and at a pole,
-    /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet.
+    /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet. The step
+    /// that returns a guide to its seed is asked as well as its nearness in space: a surface whose range reaches past
+    /// a period of what it follows without being periodic covers the same points at parameters a period apart.
     ///
     /// # Cost
     /// The span widths of each surface at `node`.
@@ -1848,21 +1850,6 @@ impl SurfacePair {
             out = out.with_uv(side, uv);
         }
         out
-    }
-
-    /// True if one step of tracing from `from` can reach `to` in the parameter planes: (u, v) of `to` on each surface
-    /// lies within [`Surface::search_window`] about that of `from`, as far as a step moves the parameters at most
-    /// ([`Self::step_width`]). `to` is unrolled to `from` on the periodic surfaces ([`Self::unrolled`]). The return of
-    /// a guide to its seed asks this as well as the nearness in space: a surface whose range reaches past a period of
-    /// what it follows without being periodic covers the same points at parameters a period apart.
-    ///
-    /// # Cost
-    /// The span widths of each surface at `from`.
-    fn within_step(&self, from: &GuidePoint, to: &GuidePoint) -> bool {
-        [Side::A, Side::B].into_iter().all(|side| {
-            let window = self.surface(side).search_window(from.uv(side));
-            window.contains(to.uv(side))
-        })
     }
 }
 
@@ -2440,8 +2427,9 @@ impl TracedBranch {
                     MARCH_MAX_ANGLE,
                     "a turn against the bound of the march",
                 ) == Ordering::Less;
-            let seed = near.then(|| pair.unrolled(back.point(), &before.point()));
-            if let Some(seed) = seed.filter(|seed| pair.within_step(&next.point(), seed)) {
+            // The closing step is a step: in the parameter planes it keeps to the sheet of each surface as every step
+            // of the march does ([`SurfacePair::on_sheet`]), the seed unrolled to the node it starts from.
+            if let Some(seed) = near.then(|| pair.on_sheet(&before, back.point())).flatten() {
                 if !gives_way {
                     nodes.push(next);
                 }
