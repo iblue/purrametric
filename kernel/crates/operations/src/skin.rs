@@ -3638,6 +3638,17 @@ fn new_range(
         ends.1 = ends.0 + (plan.at[1] - plan.at[0]);
     }
     let (lo, hi) = if plan.reversed { (ends.1, ends.0) } else { ends };
+    // On a branch that closes while the edge does not, the edge runs less than one turn. The turns of its ends are
+    // those in which the old edge reaches them from the known point it was followed from ([`EdgePlan::in_turn`]);
+    // where the new edge no longer runs through that point (it keeps a short part of the old one, beside the point),
+    // its ends lie whole turns too far apart, and its end is taken back by those turns.
+    let hi = match (plan.span, plan.around) {
+        (Some((t0, t1)), Some(_)) if compare_parameters(lo, hi) == Comparison::Less => {
+            let period = t1 - t0;
+            hi - period * ((hi - lo) / period).floor()
+        }
+        _ => hi,
+    };
     match compare_parameters(lo, hi) {
         Comparison::Less => {}
         Comparison::Within | Comparison::Greater => return Err(SkinError::Collapses(edge.id())),
@@ -4504,6 +4515,30 @@ mod tests {
             assert_eq!(world.body(skin.body).shells().count(), 2);
             assert_eq!(turned_shells(&world, hollow, &skin), Shells::Kept, "{distance}");
         }
+    }
+
+    #[test]
+    fn a_face_grows_over_the_face_across_its_lane_to_a_point_off_its_own_side() {
+        // The top of the chamfered hole lies outside its ring of radius 6 about (20, 20) at z = 20, raised by 3. From
+        // the image of the place (26, 20) of the ring, a point towards the hole is one the top grows to, one on the
+        // ring within the tolerance as well; one outside, over the top itself, is not.
+        let mut world = World::new();
+        let (_, band) = crate::blend_tests::chamfered_hole(&mut world, 1.0);
+        let lane = across_band(&world, band)
+            .into_iter()
+            .find(|lane| matches!(lane.face().surface(), Surface::Plane(_)))
+            .expect("the top across the band");
+        let moving = Moving::of(lane.face(), &FaceImage::offset(3.0));
+        let edge = lane.edge();
+        let t = edge
+            .curve()
+            .project(Vec3::new(26.0, 20.0, 20.0), edge.t0(), edge.t1())
+            .0;
+        let uv = lane.pcurve().eval(t);
+        let grows = |p: Vec3| grows_to(lane, &moving, t, uv, p, LINEAR_RESOLUTION);
+        assert!(grows(Vec3::new(25.0, 20.0, 23.0)), "towards the hole");
+        assert!(grows(Vec3::new(26.0, 20.0, 23.0)), "on the ring");
+        assert!(!grows(Vec3::new(27.0, 20.0, 23.0)), "over the top");
     }
 
     #[test]
