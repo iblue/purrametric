@@ -106,7 +106,7 @@ There is no choice among branches, because only the one arises.
 | at the boundary of the faces (one face) | none | its image |
 | smooth, different distances (step) | none | two images and the step surface |
 | sharp, open | five | the branch through the one near the middle |
-| sharp, closed (ring) | five | the branch through it, which must close, otherwise `EdgeLost` |
+| sharp, closed (ring) | five | the branch through it, which must close and wind around each image as the old ring winds around its Face (`Surface::turns_between`): it continues the old ring, and a branch that closes another way (an oval on the side of a column where the ring went around it) is no continuation; otherwise `EdgeLost` |
 | sharp, offsets with closed form (two planes, common axis) | five | from the closed form the branch through it |
 | sharp, one of the faces with distance 0 (boundary of an opening) | five | the branch through it |
 | sharp, no point between the ends (the offsets do not meet next to the edge) | none | `EdgeLost` |

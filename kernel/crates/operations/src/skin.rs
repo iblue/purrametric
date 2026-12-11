@@ -51,8 +51,8 @@ use pm_geometric_algorithms::{
     AtDistance, BranchEnds, BranchGuess, Hints, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
 };
 use pm_geometry::{
-    Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve,
-    SurfaceEval, covers_period,
+    Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
+    SurfaceCurve, SurfaceEval, covers_period,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -268,6 +268,18 @@ impl FaceImage {
         self.base.is_none()
             && self.carry.0.is_none()
             && compare_exact(self.distance, 0.0, "a distance as given: exactly zero moves nothing") == Ordering::Equal
+    }
+
+    /// Whether this image and `other` are one image: the same base surface, the same map and the same distance. Two
+    /// faces of one surface under one image are one face of the image where they are made one.
+    pub(crate) fn is_same_as(&self, other: &FaceImage) -> bool {
+        self.base == other.base
+            && self.carry.0 == other.carry.0
+            && equal_exact(
+                &self.distance,
+                &other.distance,
+                "distances given by the caller per face: one image is one value",
+            )
     }
 
     /// The image of the face turned around, whose normal is the opposite one: the same surface and map, the distance
@@ -1322,9 +1334,19 @@ fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<bool> {
 /// # Cost
 /// An evaluation of the surface of the face and a projection onto the curve of the ring.
 fn beyond_ring(lane: LaneRef<'_>, plan: &FacePlan, uv: Vec2, tol: f64) -> bool {
-    let face = lane.face();
     let at = plan.carry.frame().local(uv - plan.shift);
-    let point = face.surface().eval(at.x, at.y);
+    let point = lane.face().surface().eval(at.x, at.y);
+    side_of_ring(lane, point, tol) != Ordering::Greater
+}
+
+/// On which side of the ring of `lane`, the one lane of a loop of its face, the point `point` of the surface of the
+/// face (of the tolerance `tol`) lies ([`side_of`]): Greater on the side of the face, Less on the side away from it,
+/// Equal on the ring within the tolerances.
+///
+/// # Cost
+/// A projection onto the curve of the ring and a normal of the surface.
+fn side_of_ring(lane: LaneRef<'_>, point: Vec3, tol: f64) -> Ordering {
+    let face = lane.face();
     let edge = lane.edge();
     let ring = SideLane {
         curve: edge.curve(),
@@ -1333,7 +1355,7 @@ fn beyond_ring(lane: LaneRef<'_>, plan: &FacePlan, uv: Vec2, tol: f64) -> bool {
         along: lane.direction() == Direction::Along,
         tol: edge.tolerance(),
     };
-    side_of(&[ring], face.surface(), facing_sign(face), point, tol) != Ordering::Greater
+    side_of(&[ring], face.surface(), facing_sign(face), point, tol)
 }
 
 /// The reach of the face `face` around a gap: the image of its box in the parameter plane of its base surface, with
@@ -1924,6 +1946,26 @@ fn edge_plan(
     }
     // The curves of the intersection, laid where the moved curves of the lanes lie on periodic surfaces.
     let laid = |plan: &FacePlan, pcurve: &PCurve, near: Vec2| plan.surface.unrolled_pcurve(pcurve, at_start, near);
+    // Once around as the old edge went: on each face the curve of the branch winds around the image as the carried
+    // curve of the old lane does, along every direction that no pole of the image closes (along one that a pole
+    // closes, a ring that passes over the pole winds otherwise and is still the same ring). A branch that closes
+    // another way is not the continuation of the edge.
+    if closes {
+        let sides = [
+            (first, a, &branch.pcurve_a, guess.uv_a),
+            (second, b, &branch.pcurve_b, guess.uv_b),
+        ];
+        for (lane, plan, pcurve, near) in sides {
+            let old = plan.carry.pcurve(lane.pcurve());
+            let new = laid(plan, pcurve, near);
+            let was = plan.surface.turns_between(old.eval(edge.t0()), old.eval(edge.t1()));
+            let now = plan.surface.turns_between(new.eval(ends[0]), new.eval(ends[1]));
+            let kept = |axis: ParameterAxis, was: i32, now: i32| plan.surface.is_closed_by_pole(axis) || was == now;
+            if !(kept(ParameterAxis::U, was.0, now.0) && kept(ParameterAxis::V, was.1, now.1)) {
+                return Err(lost);
+            }
+        }
+    }
     let mut plan = EdgePlan {
         curve: branch.curve.clone(),
         at: ends,
@@ -2802,7 +2844,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             if kept.is_empty() {
                 return Ok(Plan::nothing(gaps));
             }
-            match planned_around(world, &kept, &at, &gaps) {
+            match planned_around(world, &kept, &at, &gaps.closed_together(world)?) {
                 Ok(plan) => return Ok(plan),
                 Err(Stop::Fails(error)) => return Err(error),
                 Err(Stop::Parted(band)) => {
@@ -2875,7 +2917,8 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
         if kept.is_empty() {
             return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
         }
-        match planned_around(world, &kept, &vec![FaceImage::identity(); kept.len()], &gaps) {
+        let together = gaps.closed_together(world).map_err(Unpatched::Fails)?;
+        match planned_around(world, &kept, &vec![FaceImage::identity(); kept.len()], &together) {
             Ok(plan) => return Ok(plan),
             Err(Stop::Parted(band)) => {
                 let why = gaps.why(band).expect("a band that parts is a gap");
@@ -3070,6 +3113,18 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             Ok(face_plans)
         })
         .map_err(Stop::Fails)?;
+        // Faces made one over the band their open rings bound together are one face of the image as well: on one image
+        // surface, facing one side. Where their images differ, the gap is not closed.
+        for &(id, ref plan) in &face_plans {
+            if let Some(keeper) = gaps.merged_into(id) {
+                let kept = &face_plans[index[&keeper]].1;
+                if !(plan.surface == kept.surface && plan.facing == kept.facing) {
+                    return Err(Stop::Fails(
+                        gaps.open_cause(id).expect("a face made one has an open ring"),
+                    ));
+                }
+            }
+        }
         // 3. The new edges, through their known points.
         let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
             let mut edge_plans = Vec::with_capacity(edge_ids.len());
@@ -3980,11 +4035,11 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 }
             }
         }
-        let mut made = Vec::with_capacity(plan.faces.len());
+        // Per face its loops on the image and the side of a blend on each of their lanes.
+        let mut loops_of: BTreeMap<FaceId, (Vec<LoopSpec>, Vec<Option<BlendSide>>)> = BTreeMap::new();
         for (id, face) in &plan.faces {
             let old = world.face(*id);
-            let (facing, source) = (face.facing, old.name().clone());
-            let blend = if face.identity { old.blend().cloned() } else { None };
+            let blend = if face.identity { old.blend() } else { None };
             // A blend face that keeps its place keeps the side of the blend on each lane along a contact curve whose
             // edge joins it to its support as before; every other lane records none.
             let mut sides: Vec<Option<BlendSide>> = Vec::new();
@@ -4012,12 +4067,27 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                         }
                     }
                     LoopSpec {
-                        lanes: chained(world, &face.surface, facing, lanes),
+                        lanes: chained(world, &face.surface, face.facing, lanes),
                     }
                 })
                 // A loop of a ring that closes on the face is gone: the face covers the side beyond it.
                 .filter(|spec| !spec.lanes.is_empty())
                 .collect();
+            // Faces made one over the band their open rings bound together are the face of the lowest ID among them,
+            // with all their loops.
+            let entry = loops_of.entry(plan.gaps.merged_into(*id).unwrap_or(*id)).or_default();
+            entry.0.extend(loops);
+            entry.1.extend(sides);
+        }
+        let mut made = Vec::with_capacity(plan.faces.len());
+        let mut new_of: BTreeMap<FaceId, FaceId> = BTreeMap::new();
+        for (id, face) in &plan.faces {
+            let Some((loops, sides)) = loops_of.remove(id) else {
+                continue;
+            };
+            let old = world.face(*id);
+            let (facing, source) = (face.facing, old.name().clone());
+            let blend = if face.identity { old.blend().cloned() } else { None };
             let new = world.add_face(
                 shell,
                 face.surface.clone(),
@@ -4027,6 +4097,10 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 loops,
             );
             world.face_mut(new).set_blend_sides(&sides);
+            new_of.insert(*id, new);
+        }
+        for (id, _) in &plan.faces {
+            let new = new_of[&plan.gaps.merged_into(*id).unwrap_or(*id)];
             made.push((*id, new));
         }
         let mut steps = Vec::with_capacity(plan.steps.len());

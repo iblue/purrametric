@@ -333,6 +333,59 @@ fn a_boss_whose_top_moves_below_its_foot_is_gone() {
 }
 
 #[test]
+fn the_column_through_a_ball_is_one_feature_whatever_moves() {
+    // The column of width 10 through the ball of radius 30 (the layout `through` of the sweep), each case against the
+    // general case: the ball and the column built apart with the face moved, united. Its two stubs are one feature,
+    // closed by the side made one through the ball; the rest is the ball. The ball shrunk inside the column, or
+    // gone: the column. The side grown over the ball: the column alone. The start or the end moved in past the ball.
+    use crate::local_sweep_tests::{Case, Outcome, Part, layouts, run};
+    let layout = |name: &str| {
+        layouts()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .expect("a layout of the sweep")
+            .1
+    };
+    let case = |name: &str, part: Part, distance: f64| Case {
+        layout: layout(name),
+        rounds: Vec::new(),
+        radius: 0.0,
+        part,
+        distance,
+    };
+    for (part, distance) in [
+        (Part::Sphere, -64.0),
+        (Part::Sphere, -23.0),
+        (Part::Sphere, -17.0),
+        (Part::Sphere, 17.0),
+        (Part::Side, 17.0),
+        (Part::Side, 31.0),
+        (Part::Start, -19.0),
+        (Part::End, -17.0),
+    ] {
+        let outcome = run(&case("through", part, distance));
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "through {part:?} {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+    // The column that starts inside the ball, the ball shrunk past its start: the solid does not hold the start, and
+    // the ring where the side enters the sphere has no continuation that goes around the side. A clean failure, no
+    // solid.
+    for distance in [-23.0, -19.0, -17.0] {
+        let outcome = run(&case("start-inside", Part::Sphere, distance));
+        assert!(
+            matches!(outcome, Outcome::Fails(..)),
+            "start-inside Sphere {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+}
+
+#[test]
 fn a_primitive_or_a_piece_of_which_nothing_is_left_is_left_out() {
     // A ball united with a column, each case against the general case: the ball and the column built apart with the
     // face moved, one whose face moved through it left out, the two united (the sweep of the local operation).

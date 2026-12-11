@@ -314,6 +314,34 @@ impl SurfaceEval for Surface {
 }
 
 impl Surface {
+    /// How often a path in the parameter plane from `start` to `end` winds around the surface per periodic direction:
+    /// the difference divided by the period, rounded to the nearest whole number ([`periods_between`]); 0 in a
+    /// direction that is not periodic. The winding of a loop or of a curve that closes is that of its run from its
+    /// start to its end.
+    ///
+    /// # Preconditions
+    /// Both points are finite.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn turns_between(&self, start: Vec2, end: Vec2) -> (i32, i32) {
+        let (pu, pv) = self.periods();
+        let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0, |p| periods_between(from, to, p) as i32);
+        (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
+    }
+
+    /// True if a pole of the surface ([`SurfaceEval::poles`]) contracts its parameter lines along `axis` to a point (the
+    /// u lines at the poles of a sphere, at the apex of a cone). How often a closed curve winds along `axis`
+    /// ([`Surface::turns_between`]) then says nothing of where it lies on the surface: a curve that passes over the
+    /// pole winds once less or once more. Along a direction that no pole closes (around a cylinder, either way around
+    /// a ring torus) a closed curve that moves without leaving the surface keeps its turns.
+    ///
+    /// # Cost
+    /// The poles of the surface: none for a closed form without them, a list for one with them.
+    pub fn is_closed_by_pole(&self, axis: ParameterAxis) -> bool {
+        self.poles().iter().any(|pole| pole.axis == axis)
+    }
+
     /// The change of u and of v that covers `reach` in space around `points`: `reach` over the smallest length of a
     /// unit step at the points ([`parameter_step`]), at most the width of the surface as it is defined
     /// ([`Surface::defined_widths`]) or, on a surface narrower than `reach`, the change that covers `reach` at the
@@ -2554,6 +2582,55 @@ mod tests {
 
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn a_path_winds_by_the_whole_periods_it_crosses_and_not_along_a_direction_without_a_period() {
+        let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
+        // Once around the axis, the height changing on the way: one turn in u, none along v, which has no period.
+        assert_eq!(
+            cylinder.turns_between(Vec2::new(0.3, 1.0), Vec2::new(0.3 + TAU, -4.0)),
+            (1, 0)
+        );
+        // Back the other way, and a path short of half a turn, which winds none.
+        assert_eq!(
+            cylinder.turns_between(Vec2::new(TAU, 0.0), Vec2::new(0.0, 0.0)),
+            (-1, 0)
+        );
+        assert_eq!(
+            cylinder.turns_between(Vec2::new(0.0, 0.0), Vec2::new(0.4 * PI, 0.0)),
+            (0, 0)
+        );
+        // A plane has no period: nothing winds.
+        let plane = Surface::Plane(Plane::new(axes()));
+        assert_eq!(
+            plane.turns_between(Vec2::new(0.0, 0.0), Vec2::new(100.0, -100.0)),
+            (0, 0)
+        );
+        // A ring torus winds both ways.
+        let torus = Surface::Torus(Torus::new(axes(), 3.0, 1.0));
+        assert_eq!(torus.turns_between(Vec2::new(0.0, 0.0), Vec2::new(TAU, -TAU)), (1, -1));
+    }
+
+    #[test]
+    fn a_pole_closes_the_direction_whose_lines_it_contracts() {
+        // The poles of a sphere and the apex of a cone contract the u lines; a cylinder and a ring torus have none.
+        let sphere = Surface::Sphere(Sphere::new(axes(), 1.0));
+        assert!(sphere.is_closed_by_pole(ParameterAxis::U));
+        assert!(!sphere.is_closed_by_pole(ParameterAxis::V));
+        let cone = Surface::Cone(Cone::new(axes(), 2.0, 0.5));
+        assert!(cone.is_closed_by_pole(ParameterAxis::U));
+        for surface in [
+            Surface::Cylinder(Cylinder::new(axes(), 2.0)),
+            Surface::Torus(Torus::new(axes(), 3.0, 1.0)),
+            Surface::Plane(Plane::new(axes())),
+        ] {
+            assert!(!surface.is_closed_by_pole(ParameterAxis::U));
+            assert!(!surface.is_closed_by_pole(ParameterAxis::V));
+        }
+        // On the sphere a circle of latitude winds once around in u; moved over the pole it is a circle about a
+        // point off the pole, which winds none: the same curve on the surface, other turns.
+        assert_eq!(sphere.turns_between(Vec2::new(0.0, 1.2), Vec2::new(TAU, 1.2)), (1, 0));
     }
 
     /// `frame` turned by `angle` about its z axis and moved by `along` along it and by `beside` along its x.
