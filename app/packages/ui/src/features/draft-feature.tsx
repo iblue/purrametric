@@ -113,6 +113,7 @@ export const DRAFT_FEATURE: FeatureModule<'draft'> = {
   Page: DraftPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'draft',

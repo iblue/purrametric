@@ -186,6 +186,7 @@ fn the_distance_of_a_moved_face_follows_the_table_and_survives_the_file() {
                 faces: vec![lid],
                 distance: 1.0,
                 flip: false,
+                motion: FaceMotion::NEUTRAL,
             },
             expressions: typed(FeatureParameter::Distance, "=h/5"),
         },
@@ -198,7 +199,8 @@ fn the_distance_of_a_moved_face_follows_the_table_and_survives_the_file() {
         FeatureSpec::MoveFace {
             faces: vec![lid],
             distance: 2.0,
-            flip: false
+            flip: false,
+            motion: FaceMotion::NEUTRAL,
         }
     );
     assert_size(&views, [20.0, 15.0, 12.0]);

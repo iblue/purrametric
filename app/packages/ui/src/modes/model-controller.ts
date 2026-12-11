@@ -2,8 +2,9 @@
 // pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
 // model, where a press and a move on a component of an assembly drags it by its mates), puts it into the page's active
 // field, or marks it in the report. On a feature's page the marks of its lengths and angles, the connectors of a loft,
-// the control points of an Edit Curve and the markers of the page (e.g. of the instances of a pattern) come first:
-// their knobs are dragged, those of the marks stepped by the wheel, the markers clicked.
+// the control points of an Edit Curve, the markers of the page (e.g. of the instances of a pattern) and the manipulator
+// of its motion come first: their knobs and handles are dragged, those of the marks stepped by the wheel, the markers
+// clicked.
 import type { NameId } from '@purrametric/protocol';
 import type { App, BugReporter } from '@purrametric/store';
 import type { PickHit, PickKind } from '@purrametric/viewer/api';
@@ -16,6 +17,7 @@ import { freeformNetsController } from './freeform-nets';
 import { combinedHandles } from './handles';
 import { connectorsController } from './loft-connectors';
 import { marksController } from './parameter-marks';
+import { manipulatorController } from './page-manipulator';
 import { markersController } from './page-markers';
 import {
   type ControllerDependencies,
@@ -129,8 +131,10 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  * control point of an Edit Curve or on an arrow of its axes drags it (see `controlPointsController`); a press on a
  * control point of the net of a Freeform picks it and drags the picked ones (see `freeformNetsController`); a press on
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
- * `markersController`); elsewhere a click puts the object under the pointer into the active selection field, or takes
- * it out. While a handle has the pointer, the hovered object is the one it stands for, if any.
+ * `markersController`); a press on a handle of the manipulator of a motion drags it (see `manipulatorController`), after
+ * the knobs, which are smaller and lie in front of it; elsewhere a click puts the object under the pointer into the
+ * active selection field, or takes it out. While a handle has the pointer, the hovered object is the one it stands for,
+ * if any.
  *
  * # Preconditions
  * The mode is `editFeature`.
@@ -144,6 +148,7 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
     controlPointsController(dependencies),
     freeformNetsController(dependencies),
     markersController(dependencies),
+    manipulatorController(dependencies),
   ]);
   return {
     ...hover,

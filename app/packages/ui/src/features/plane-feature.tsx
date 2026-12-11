@@ -716,6 +716,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   Page: PlanePage,
   measures: PLANE_MEASURES,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'plane',

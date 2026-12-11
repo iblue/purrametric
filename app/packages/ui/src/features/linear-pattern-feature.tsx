@@ -474,6 +474,7 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   Page: LinearPatternPage,
   measures: null,
   markers: instanceMarkers,
+  manipulator: null,
   commands: [
     command({
       id: 'linearPattern',

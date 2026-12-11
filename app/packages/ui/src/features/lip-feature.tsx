@@ -130,6 +130,7 @@ export const LIP_FEATURE: FeatureModule<'lip'> = {
   Page: LipPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'lip',

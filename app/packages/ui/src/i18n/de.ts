@@ -301,7 +301,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.hollow':
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.moveFace':
-    'Flächen eines Volumenkörpers entlang ihrer Normalen um einen Abstand verschieben; die Flächen um sie folgen.',
+    'Flächen eines Volumenkörpers bearbeiten: mit den Griffen verschieben, drehen oder skalieren oder entlang ihrer Normalen um einen Abstand versetzen; die Flächen um sie folgen.',
   'tip.lip':
     'Ein Band von Randflächen entlang einer Kette ihrer Kanten anheben (Lippe) oder absenken (Nut), damit zwei Gehäusehälften ineinandergreifen.',
   'tip.draft':
@@ -1069,9 +1069,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hollow.side': 'Wände',
   'hollow.side.inside': 'Innen',
   'hollow.side.outside': 'Außen',
-  'moveFace.section': 'Fläche verschieben',
-  'moveFace.faces': 'Zu verschiebende Flächen',
+  'moveFace.section': 'Fläche bearbeiten',
+  'moveFace.faces': 'Zu bearbeitende Flächen',
   'moveFace.facesHint': 'Flächen von Volumenkörpern wählen.',
+  'moveFace.motionSection': 'Bewegung',
+  'moveFace.space': 'Achsen',
+  'moveFace.space.face': 'Der ersten Fläche',
+  'moveFace.space.world': 'Der Welt',
+  'moveFace.dx': 'ΔX',
+  'moveFace.dy': 'ΔY',
+  'moveFace.dz': 'ΔZ',
+  'moveFace.axis': 'Drehen um',
+  'moveFace.angle': 'Winkel',
+  'moveFace.factor': 'Faktor',
+  'moveFace.offsetSection': 'Entlang der Normalen',
   'moveFace.distance': 'Abstand',
   'moveFace.reverse': 'Ins Material',
   'moveFace.reverseHint':
@@ -1592,7 +1603,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Draft': 'Formschräge',
   'token.Lip': 'Lippe/Nut',
   'token.OffsetFace': 'Fläche versetzen',
-  'token.MoveFace': 'Fläche verschieben',
+  'token.MoveFace': 'Fläche bearbeiten',
   'token.DeleteFace': 'Fläche löschen',
   'token.Knit': 'Zusammenfügen',
   'token.MergeFaces': 'Flächen vereinigen',
@@ -1771,6 +1782,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} gibt keine Drehachse. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches oder eine Zylinder-, Kegel- oder Torusfläche wählen.',
   'error.Parameter.InstanceCountZero': 'Jede Richtung braucht mindestens eine Instanz.',
   'error.Parameter.MotionUndetermined': 'Eine Zahl der Bewegung ist keine endliche Zahl.',
+  'error.Parameter.NoPivot':
+    'Die Mitte der gewählten Flächen lässt sich nicht bestimmen ({o0}). Andere Flächen wählen.',
   'error.Parameter.DirectionsParallel':
     'Die beiden Richtungen sind parallel. Eine zweite Richtung quer zur ersten wählen.',
   'error.Parameter.SkipSeed': 'Die Originalkörper können nicht ausgelassen werden.',

@@ -123,6 +123,7 @@ function previewing(
           fillet: controls === null ? null : { controls, springs },
           curve: null,
           freeform: null,
+          manipulator: null,
           changedObjects: [],
         },
       },

@@ -88,6 +88,7 @@ export const SUBD_FEATURE: FeatureModule<'subd'> = {
   Page: SubdPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'editSubd',

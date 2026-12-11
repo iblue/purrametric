@@ -383,6 +383,12 @@ pub enum ParameterError {
         /// The faces.
         faces: Vec<Name>,
     },
+    /// Move Face with a motion: the middle of the faces chosen, about which the motion turns and scales, is not
+    /// found: the area of this face has no quadrature.
+    NoPivot {
+        /// The face.
+        face: Name,
+    },
     /// Draft: the rulings of the face do not meet the neutral plane (a plane parallel to it, a cone whose apex lies in
     /// it), so there is nothing to tilt the face about.
     NoNeutralCurve {

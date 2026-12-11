@@ -324,6 +324,23 @@ fn a_mantle_is_a_cylinder_centred_on_its_axis_level_with_its_middle() {
 }
 
 #[test]
+fn the_centroid_of_a_square_is_its_middle_and_that_of_a_mantle_lies_on_its_axis() {
+    let mut world = World::new();
+    let face = square(&mut world, 3.0, -1.0, 2.0, 10.0, 1);
+    let (area, centroid) = world.face(face).area_centroid().expect("converges");
+    assert!(
+        (area - world.face(face).area().expect("converges")).abs() < 1e-9,
+        "{area}"
+    );
+    assert!(centroid.dist(Vec3::new(8.0, 4.0, 2.0)) < 1e-9, "{centroid:?}");
+    // The middle of a whole mantle is no point of it: on the axis, level with its middle.
+    let cylinder = mantle(&mut world, 1.5, 4.0);
+    let (area, centroid) = world.face(cylinder).area_centroid().expect("converges");
+    assert!((area - TAU * 1.5 * 4.0).abs() < 1e-6, "{area}");
+    assert!(centroid.dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-6, "{centroid:?}");
+}
+
+#[test]
 fn two_parallel_planes_measure_their_normal_distance_and_no_angle() {
     let mut world = World::new();
     let low = square(&mut world, 0.0, 0.0, 0.0, 10.0, 1);

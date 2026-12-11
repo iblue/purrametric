@@ -109,6 +109,7 @@ export const POINT_FEATURE: FeatureModule<'point'> = {
   Page: PointPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'constructionPoint',

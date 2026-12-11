@@ -233,6 +233,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   Page: SweepPage,
   measures: SWEEP_MEASURES,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'sweep',

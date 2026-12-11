@@ -80,6 +80,7 @@ export const PLANAR_SURFACE_FEATURE: FeatureModule<'planarSurface'> = {
   Page: PlanarSurfacePage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'planarSurface',

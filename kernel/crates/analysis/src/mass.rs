@@ -621,6 +621,24 @@ pub(crate) fn single_face_area(face: FaceRef<'_>) -> Result<f64, SolveError> {
     })
 }
 
+/// See [`crate::AnalysisFaceRef::area_centroid`]. The place of a point is integrated from the centre of the box of
+/// the face in units of its diagonal, so that the area and the three moments are numbers of one unit (mm²) and meet
+/// one target.
+pub(crate) fn single_face_centroid(face: FaceRef<'_>) -> Result<(f64, Vec3), SolveError> {
+    let extent = extent_of(face.edges(), std::iter::once(face));
+    let (size, centre) = (extent.diagonal(), extent.center());
+    let target = QuadratureTarget::absolute(MEASURE_ACCURACY * size * size);
+    with_region(face, size, &|face, region| {
+        let surface = face.surface();
+        let [area, x, y, z] = face_density_integral(face, region, target, &|uv: Vec2| {
+            let density = surface.area_density(uv.x, uv.y);
+            let from = (surface.eval(uv.x, uv.y) - centre) * (density / size);
+            [density, from.x, from.y, from.z]
+        })?;
+        Ok((area, centre + Vec3::new(x, y, z) * (size / area)))
+    })
+}
+
 /// The integral of `g` over one face: its triangles and the corrections of its sides on lanes (see the module
 /// documentation), the target shared equally by them.
 fn face_integral<T: Integrand>(

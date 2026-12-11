@@ -461,23 +461,19 @@ fn a_moved_face_takes_the_magnitude_of_the_old_distance_and_the_side_of_its_sign
 }
 
 #[test]
-fn a_moved_face_of_no_distance_fails_as_it_failed_there_and_one_without_faces_is_not_translated() {
+fn a_moved_face_of_no_distance_moves_nothing_and_one_without_faces_is_not_translated() {
+    // The old application failed a distance of 0 and left the solid as it was; here the feature moves nothing.
     let mut features = block();
     features.push(json!({
         "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": 0, "located": top_located()
     }));
     let translation = translate(features).expect("translated");
-    assert!(
-        matches!(
-            &translation.result,
-            Err(failure) if matches!(
-                failure.error,
-                pm_features::FeatureError::Parameter(pm_features::ParameterError::LengthNotPositive { .. })
-            )
-        ),
-        "{:?}",
-        translation.result
-    );
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::MoveFace(moved) = &translation.part.features()[2] else {
+        panic!("a move face");
+    };
+    assert_eq!((moved.distance(), moved.flip()), (0.0, false));
+    assert_volumes(&translation, &[1000.0]);
     let mut features = block();
     features.push(json!({"id": "F3", "type": "moveFace", "faces": [], "distance": 2}));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));

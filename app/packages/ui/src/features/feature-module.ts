@@ -1,7 +1,8 @@
 // What a feature consists of in the UI: its definition (icon, label, the parameters of a new one), the page of the
 // feature settings, the selection fields that take picks from the 3D view, the lengths and angles the 3D view shows as
-// marks to drag, the markers it shows to click, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
-// one opens. The frame knows no single feature, only the registry.
+// marks to drag, the markers it shows to click, the manipulator whose handles move it, when it can be previewed, its
+// commands, how it is placed on an object of the model and how an existing one opens. The frame knows no single
+// feature, only the registry.
 import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import {
   inputView,
@@ -21,6 +22,7 @@ import type { Command } from '../commands/command';
 import type { ExpressionUnit, ValueRange } from './expression';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
+import type { AxisIndex, Handle, Vec } from '../modes/manipulator';
 import type { FeatureTab, UiState } from '../ui-store';
 
 /** The kinds of features. */
@@ -123,6 +125,42 @@ export interface FeatureMarker<S> {
   readonly object: NameId | null;
   /** The parameters after a click on the marker. */
   readonly clicked: S;
+}
+
+/**
+ * The manipulator a feature's page shows in the 3D view, on parameters of type `S`: arrows and squares that shift, arcs
+ * that turn and boxes that scale, standing at the frame the kernel reports with the preview. A drag of a handle changes
+ * the parameters as they were when the drag began; what the motion does to the model the kernel decides.
+ */
+export interface FeatureManipulator<S> {
+  /**
+   * The numbers of the parameters a drag of `handle` changes, as `FeatureModule.numbers` names them, or none if the
+   * manipulator of these parameters does not have the handle. A handle one of whose numbers follows an expression of
+   * variables is not shown either: a drag does not move such a number.
+   */
+  numbers(spec: S, handle: Handle): readonly Revived<FeatureParameter>[] | null;
+  /**
+   * The parameters after a drag of an arrow or a square by `shift`, in mm along each axis of the manipulator's frame.
+   *
+   * # Preconditions
+   * `spec` has the arrow or the square (see `numbers`); the components of `shift` along the other axes are 0.
+   */
+  shifted(spec: S, shift: Vec): S;
+  /**
+   * The parameters after a drag of the arc about the axis `axis` of the manipulator's frame by `angle` radians,
+   * counter-clockwise looking against the axis.
+   *
+   * # Preconditions
+   * `spec` has the arc (see `numbers`).
+   */
+  turned(spec: S, axis: AxisIndex, angle: number): S;
+  /**
+   * The parameters after a drag of the box at the centre by the factor `factor`, above 0.
+   *
+   * # Preconditions
+   * `spec` has the box (see `numbers`).
+   */
+  scaled(spec: S, factor: number): S;
 }
 
 /** A selection field of a page of features of kind `K`. */
@@ -252,6 +290,8 @@ export interface FeatureModule<K extends FeatureKind> {
    * none (see `FeatureMarker`).
    */
   readonly markers: ((state: AppState, spec: SpecOf<K>) => readonly FeatureMarker<SpecOf<K>>[]) | null;
+  /** The manipulator its page shows in the 3D view, or none if it has no motion to drag (see `FeatureManipulator`). */
+  readonly manipulator: FeatureManipulator<SpecOf<K>> | null;
   /** Its commands: those that create a feature of the kind, and those that act on one (e.g. hide a sketch). */
   readonly commands: readonly Command[];
   /**

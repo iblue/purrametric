@@ -305,6 +305,7 @@ function previewing(shown: boolean): AppState {
               fillet: null,
               curve: null,
               freeform: null,
+              manipulator: null,
             }
           : { status: 'pending', previous: null },
       },

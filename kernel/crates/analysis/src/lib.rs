@@ -124,6 +124,22 @@ pub trait AnalysisFaceRef {
     /// [`AnalysisBodyRef::area`].
     fn area(self) -> Result<f64, SolveError>;
 
+    /// The area of the face and the centroid of that area, ∫ p dA / ∫ dA: the middle of the face, which need not lie
+    /// on it (that of a whole cylinder lies on its axis, that of a plane face in its plane). Both to the accuracy of
+    /// a measurement relative to the box of the face ([`pm_numerics::MEASURE_ACCURACY`] times L² for the area and
+    /// for each moment in units of L, L the diagonal of the box of its edges), integrated as
+    /// [`AnalysisFaceRef::area`] integrates the area.
+    ///
+    /// # Preconditions
+    /// The face is valid (its loops are closed) and has an area.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature does not reach the accuracy.
+    ///
+    /// # Cost
+    /// That of [`AnalysisFaceRef::area`], with four numbers per node of the quadrature instead of one.
+    fn area_centroid(self) -> Result<(f64, Vec3), SolveError>;
+
     /// The principal curvatures of the face at (u, v) with their directions, signed for the face: positive where it
     /// bulges out of its material (a sphere seen from outside +1/r). Where the surface has no curvature at (u, v) (a
     /// pole), that of a point moved towards the middle of the range of the face by [`CURVATURE_POLE_STEP`] of the way,
@@ -843,6 +859,10 @@ impl AnalysisFaceRef for FaceRef<'_> {
 
     fn area(self) -> Result<f64, SolveError> {
         mass::single_face_area(self)
+    }
+
+    fn area_centroid(self) -> Result<(f64, Vec3), SolveError> {
+        mass::single_face_centroid(self)
     }
 
     fn curvature_at(self, uv: Vec2) -> Option<PointCurvature> {

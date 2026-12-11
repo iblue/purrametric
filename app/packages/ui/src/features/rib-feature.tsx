@@ -113,6 +113,7 @@ export const RIB_FEATURE: FeatureModule<'rib'> = {
   Page: RibPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'rib',

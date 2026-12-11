@@ -256,6 +256,7 @@ class FakeKernel {
             fillet: null,
             curve: null,
             freeform: null,
+            manipulator: null,
           },
         };
       }

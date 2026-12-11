@@ -12,16 +12,17 @@ use pm_features::{
     CircularSecond as KernelSecond, ControlMove as KernelControlMove, ControlPlace as KernelControlPlace,
     Coordinate as KernelCoordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
     Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature,
-    ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceScope, Feature, FeatureError,
-    FeatureFailure, FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame as KernelFreeformFrame, HelixFeature,
-    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind,
-    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance as KernelModified, Motion as KernelMotion, MoveFaceFeature, MoveFrame as KernelMoveFrame,
-    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
+    FaceScope, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl,
+    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
+    FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
+    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
+    LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary,
+    MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion,
+    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo,
+    OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
+    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
     ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
@@ -44,20 +45,21 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView, ControlMove,
     ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView, CurveRebuild, DeleteFaceOption,
-    DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart,
+    DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion,
     FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
     FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec,
     FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, HelixSize,
     HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
     LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
-    ModifiedInstance, Motion, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow, ParameterGeometryView,
-    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
-    Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin,
+    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
+use pm_protocol::sketch::FrameView;
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
 use pm_subd::{Cage, SubdFaces};
 use pm_topology::FaceId;
@@ -613,6 +615,19 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
             distance: f.distance(),
             flip: f.flip(),
+            motion: {
+                let motion = f.motion();
+                FaceMotion {
+                    space: match motion.space {
+                        KernelMotionSpace::World => MotionSpace::World,
+                        KernelMotionSpace::Face => MotionSpace::Face,
+                    },
+                    shift: motion.shift.into(),
+                    axis: wire_coordinate(motion.axis),
+                    angle: motion.angle,
+                    factor: motion.factor,
+                }
+            },
         },
         Feature::Lip(f) => FeatureSpec::Lip {
             kind: match f.kind() {
@@ -1847,9 +1862,26 @@ pub fn build_feature(
                 name, faces, bodies, *thickness, side,
             )))
         }
-        FeatureSpec::MoveFace { faces, distance, flip } => {
+        FeatureSpec::MoveFace {
+            faces,
+            distance,
+            flip,
+            motion,
+        } => {
             let faces = references(faces, "a move face feature moves at least one face", input, names)?;
-            Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
+            let motion = KernelFaceMotion {
+                space: match motion.space {
+                    MotionSpace::World => KernelMotionSpace::World,
+                    MotionSpace::Face => KernelMotionSpace::Face,
+                },
+                shift: Vec3::from(motion.shift),
+                axis: kernel_coordinate(motion.axis),
+                angle: motion.angle,
+                factor: motion.factor,
+            };
+            Ok(Feature::MoveFace(
+                MoveFaceFeature::new(name, faces, *distance, *flip).with_motion(motion),
+            ))
         }
         FeatureSpec::Lip {
             kind,
@@ -2609,6 +2641,21 @@ pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Ve
         .and_then(|(feature, input)| feature.parameter_locations(input).ok())
         .unwrap_or_default();
     locations.iter().map(parameter_view).collect()
+}
+
+/// Where the manipulator of the motion of the feature stands that `edit` inserts or replaces in `part` (the part with
+/// the edit applied and regenerated), in the state before it ([`Feature::manipulator`]), for the reply to a preview.
+/// None for other edits and for features without such a motion, if the state before the feature is not computed, and
+/// if the frame is not found (a reference does not resolve, the middle of the faces has no quadrature): the status of
+/// the feature tells the user why then.
+///
+/// # Cost
+/// That of [`Feature::manipulator`]; finding a replaced feature is O(features).
+pub fn manipulator_view(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<FrameView> {
+    let at = edited_at(part, edit, names)?;
+    let input = part.state_before(at)?;
+    let frame = part.features()[at].manipulator(input).ok()??;
+    Some(crate::sketch::frame_view(&frame))
 }
 
 /// The connectors of the loft that `edit` inserts or replaces in `part` (the part with the edit applied and

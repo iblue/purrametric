@@ -127,7 +127,7 @@ pub use loft_feature::{
 };
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
-pub use move_face::MoveFaceFeature;
+pub use move_face::{FaceMotion, MotionSpace, MoveFaceFeature};
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};

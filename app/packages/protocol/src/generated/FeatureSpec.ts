@@ -10,6 +10,7 @@ import type { DeleteFaceOption } from "./DeleteFaceOption";
 import type { Draft } from "./Draft";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
+import type { FaceMotion } from "./FaceMotion";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
 import type { FilletSizeKind } from "./FilletSizeKind";
@@ -570,13 +571,18 @@ side: HollowSide, } | { "type": "moveFace",
  */
 faces: Array<NameId>, 
 /**
- * How far, in mm; above 0.
+ * How far along the normals, in mm; at least 0.
  */
 distance: number, 
 /**
- * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+ * Whether the faces move by the distance into the material (the solid shrinks) instead of out of it (it
+ * grows).
  */
-flip: boolean, } | { "type": "lip", 
+flip: boolean, 
+/**
+ * The motion of the faces before they move by the distance.
+ */
+motion: FaceMotion, } | { "type": "lip", 
 /**
  * Whether the band rises or sinks.
  */

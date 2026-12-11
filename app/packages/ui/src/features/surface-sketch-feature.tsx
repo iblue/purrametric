@@ -187,6 +187,7 @@ export const SURFACE_SKETCH_FEATURE: FeatureModule<'surfaceSketch'> = {
   Page: SurfaceSketchPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'surfaceSketch',

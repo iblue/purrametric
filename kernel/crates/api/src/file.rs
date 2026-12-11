@@ -36,17 +36,17 @@ use pm_features::{
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
     ControlMove, ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
     EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
-    FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature,
     HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LipFeature,
     LipKind, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance, Motion, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
-    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
-    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part,
+    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense,
+    RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature,
+    SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool,
+    UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -831,6 +831,10 @@ enum FeatureFile {
         /// Into the material; not written where the faces move out of it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flip: bool,
+        /// The motion of the faces before they move by the distance. Absent in files written before a move of faces
+        /// had one, and not written where it moves nothing in the frame of the face.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        motion: Option<FaceMotionFile>,
     },
     Lip {
         name: NameIndex,
@@ -1981,7 +1985,7 @@ impl OfTwoFile {
 }
 
 /// A coordinate axis of the world.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum CoordinateFile {
     X,
@@ -2005,6 +2009,56 @@ impl CoordinateFile {
             CoordinateFile::X => Coordinate::X,
             CoordinateFile::Y => Coordinate::Y,
             CoordinateFile::Z => Coordinate::Z,
+        }
+    }
+}
+
+/// The frame of the motion of a move of faces, in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum MotionSpaceFile {
+    World,
+    Face,
+}
+
+/// The motion of a move of faces, in the file: its frame, the shift along the axes of the frame in mm, the axis and
+/// the angle of the turn in rad, and the factor of the scaling.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FaceMotionFile {
+    space: MotionSpaceFile,
+    shift: [f64; 3],
+    axis: CoordinateFile,
+    angle: f64,
+    factor: f64,
+}
+
+impl FaceMotionFile {
+    /// The file form of a motion.
+    fn of(motion: &FaceMotion) -> FaceMotionFile {
+        FaceMotionFile {
+            space: match motion.space {
+                MotionSpace::World => MotionSpaceFile::World,
+                MotionSpace::Face => MotionSpaceFile::Face,
+            },
+            shift: motion.shift.into(),
+            axis: CoordinateFile::of(motion.axis),
+            angle: motion.angle,
+            factor: motion.factor,
+        }
+    }
+
+    /// The kernel's form.
+    fn motion(&self) -> FaceMotion {
+        FaceMotion {
+            space: match self.space {
+                MotionSpaceFile::World => MotionSpace::World,
+                MotionSpaceFile::Face => MotionSpace::Face,
+            },
+            shift: Vec3::from(self.shift),
+            axis: self.axis.coordinate(),
+            angle: self.angle,
+            factor: self.factor,
         }
     }
 }
@@ -4040,6 +4094,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
             flip: f.flip(),
+            motion: (*f.motion() != FaceMotion::NEUTRAL).then(|| FaceMotionFile::of(f.motion())),
         },
         Feature::Lip(f) => FeatureFile::Lip {
             name: table.name(f.header().name()),
@@ -6268,13 +6323,15 @@ impl<'f> NameReader<'f> {
                 faces,
                 distance,
                 flip,
+                motion,
                 ..
             } => {
                 if faces.is_empty() {
                     return Err(Refusal::BadRequest("a move face feature without a face".to_string()));
                 }
                 let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
-                Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip))
+                let motion = motion.as_ref().map_or(FaceMotion::NEUTRAL, FaceMotionFile::motion);
+                Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip).with_motion(motion))
             }
             FeatureFile::Lip {
                 name,

@@ -883,6 +883,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   Page: FilletPage,
   measures: FILLET_MEASURES,
   markers: filletMarkers,
+  manipulator: null,
   commands: [
     command({
       id: 'fillet',

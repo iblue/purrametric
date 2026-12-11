@@ -73,6 +73,7 @@ function previewing(curve: Revived<CurvePreviewView> | null): { readonly mode: M
           fillet: null,
           curve,
           freeform: null,
+          manipulator: null,
           changedObjects: [],
         },
       },

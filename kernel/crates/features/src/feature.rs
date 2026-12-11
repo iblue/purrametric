@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use pm_expression::{Expression, Number, NumberKind};
+use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
 
@@ -1023,6 +1024,26 @@ impl Feature {
             | Feature::Subd(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
+    }
+
+    /// Where a manipulator of the motion of the feature stands in `input`, the state before the feature, so that an
+    /// application can draw its handles and let the user drag them: the frame of the motion of a move of faces
+    /// ([`MoveFaceFeature::manipulator`]); none for the other kinds. The references resolve as in
+    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards; the
+    /// feature's result does not count, so a feature that fails still tells where its manipulator stands.
+    ///
+    /// # Errors
+    /// Those of [`MoveFaceFeature::manipulator`].
+    ///
+    /// # Cost
+    /// That of [`MoveFaceFeature::manipulator`]; the context clones `input` in O(1).
+    pub fn manipulator(&self, input: &State) -> Result<Option<Frame>, FeatureError> {
+        let Feature::MoveFace(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &[], &operation);
+        f.manipulator(&mut ctx).map(Some)
     }
 
     /// The connectors of a loft and the outlines of its sections in `input`, the state before the feature, sampled at

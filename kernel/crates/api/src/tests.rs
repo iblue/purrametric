@@ -10,14 +10,14 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
-    DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl,
-    FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame, HelixSize,
-    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind,
-    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
+    FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame,
+    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense,
+    PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec,
+    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -7538,11 +7538,16 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     let (_, _, views) = block(&mut ui, 10.0);
     let (body, faces) = (views[0].bodies[0].name, views[0].bodies[0].faces.clone());
     let lid = face_named(&ui, &views[0], "· End(");
-    let moved = |faces: Vec<NameId>, distance: f64, flip: bool| FeatureSpec::MoveFace { faces, distance, flip };
+    let moved = |faces: Vec<NameId>, distance: f64, flip: bool| FeatureSpec::MoveFace {
+        faces,
+        distance,
+        flip,
+        motion: FaceMotion::NEUTRAL,
+    };
 
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
-            spec: moved(vec![lid], 0.0, false),
+            spec: moved(vec![lid], -1.0, false),
             expressions: Vec::new(),
         },
         quality: None,
@@ -7550,7 +7555,16 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     let FeatureStatus::Failed { error } = &failed.features[2].status else {
         panic!("{:?}", failed.features[2].status);
     };
-    assert_eq!(error.code, "Parameter.LengthNotPositive");
+    assert_eq!(error.code, "Parameter.DistanceNegative");
+    // A distance of 0 without a motion moves nothing and fails nothing.
+    let (still, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: moved(vec![lid], 0.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(still.features[2].status, FeatureStatus::Ok);
 
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -7593,11 +7607,105 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
         };
         assert!(content.contains(r#""type":"moveFace""#));
         assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
+        assert!(
+            !content.contains(r#""motion""#),
+            "a motion that moves nothing is not written"
+        );
         let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(reopened.features.len(), 3);
         assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
         assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     }
+}
+
+#[test]
+fn the_motion_of_moved_faces_survives_the_file_and_its_manipulator_comes_with_the_preview() {
+    // The block 20 × 10 × 10, whose lid has its middle at (10, 5, 10). Shifted by (1, 2, 3) along the axes of the
+    // world, turned by 0.1 about x and scaled by 1.5, the lid rises by 3 and tilts along y; the scaling of a plane
+    // about a point of it moves nothing. The preview tells where the manipulator stands, at the middle moved by the
+    // shift, with the axes of the world; a feature of another kind has none. The motion is written to the file and
+    // read back.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let spec = FeatureSpec::MoveFace {
+        faces: vec![lid],
+        distance: 0.0,
+        flip: false,
+        motion: FaceMotion {
+            space: MotionSpace::World,
+            shift: [1.0, 2.0, 3.0],
+            axis: Coordinate::X,
+            angle: 0.1,
+            factor: 1.5,
+        },
+    };
+    let ReplyBody::Previewed {
+        part: shown,
+        manipulator,
+        ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview")
+    };
+    assert_eq!(shown.features[2].status, FeatureStatus::Ok);
+    let frame = *manipulator.expect("a move of faces has a manipulator");
+    for (got, expected) in frame.origin.iter().zip([11.0, 7.0, 13.0]) {
+        assert!((got - expected).abs() < 1e-9, "{:?}", frame.origin);
+    }
+    assert_eq!(
+        (frame.x, frame.y, frame.z),
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+    );
+
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    // The lid lies in the plane through (·, 7, 13), the middle moved by the shift, tilted by 0.1 about x: at y = 10,
+    // its highest edge, 13 + 3 · tan 0.1.
+    let top = views[0]
+        .faces
+        .iter()
+        .flat_map(|face| face.edges.iter().map(|e| e.middle[2]))
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!((top - (13.0 + 3.0 * pm_numerics::tan(0.1))).abs() < 1e-9, "{top}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        content.contains(r#""motion":{"space":"world","shift":[1.0,2.0,3.0],"axis":"x","angle":0.1,"factor":1.5}"#),
+        "{content}"
+    );
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[2].spec, spec);
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    // The extrusion has no manipulator.
+    let extrude = reopened.features[1].clone();
+    let ReplyBody::Previewed { manipulator, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude.name,
+            spec: extrude.spec,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    assert_eq!(manipulator, None);
 }
 
 #[test]

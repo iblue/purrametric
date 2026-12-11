@@ -78,7 +78,7 @@ fn near(a: f64, b: f64) -> bool {
 
 /// The block 40 × 40 × 20 with the hole of radius 5 about the vertical axis through (x, y), from the top down to
 /// `bottom` (below 0: through).
-fn holed(world: &mut World, x: f64, y: f64, bottom: f64) -> (BodyId, FaceId) {
+pub(crate) fn holed(world: &mut World, x: f64, y: f64, bottom: f64) -> (BodyId, FaceId) {
     let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
     let tool = column(world, 2, x, y, 5.0, bottom, 21.0 - bottom);
     let holed = world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole").bodies[0];

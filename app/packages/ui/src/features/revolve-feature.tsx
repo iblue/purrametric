@@ -358,6 +358,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   Page: RevolvePage,
   measures: REVOLVE_MEASURES,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'revolve',

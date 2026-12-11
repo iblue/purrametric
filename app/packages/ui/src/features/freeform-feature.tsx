@@ -708,6 +708,7 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
   // The offsets are dragged at the control points of the net in the 3D view, from the kernel's report.
   measures: null,
   markers: (state, spec) => edgeTags(state, spec),
+  manipulator: null,
   commands: [
     command({
       id: 'freeform',

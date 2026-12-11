@@ -759,6 +759,7 @@ export const HOLE_FEATURE: FeatureModule<'hole'> = {
   Page: HolePage,
   measures: HOLE_MEASURES,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'hole',

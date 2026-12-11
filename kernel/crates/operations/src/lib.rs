@@ -33,6 +33,7 @@ mod delete;
 mod draft;
 mod drafted;
 mod extend;
+mod face_motion;
 mod freeform;
 mod import;
 mod imprint;
@@ -68,6 +69,7 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
+pub use face_motion::MoveFacesError;
 pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, FreeformSpec, NoChartReason};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -2213,6 +2215,79 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, DraftError>;
 
+    /// Moves the faces `faces` of the solid `body` by the similarity `motion` and offsets them by `distance`: each is
+    /// replaced by the image of its surface under `motion`, taken as a set
+    /// ([`Surface::set_image`](pm_geometry::Surface::set_image) about the inner point of the face), at `distance`
+    /// along the normal of the image. Every other face stays where it is. A face moves by what `motion` does to its
+    /// surface: where the image moves no point of the box of the face by more than the linear resolution (a shift in a
+    /// plane, a turn of a cylinder about its axis), the face stays on its surface, offset by `distance` alone. The
+    /// local operation ([`OperationsWorld::local_operation`]) with those images decides every edge and vertex: the
+    /// faces around the moved ones grow or shrink to meet them, a face that the moved ones close over vanishes, and a
+    /// round or a chamfer on a moved face is taken out and built again. A face of `faces` that is a blend has no image
+    /// of its own: it is taken out and built again as well.
+    ///
+    /// # Parameters
+    /// - `body`: the solid.
+    /// - `faces`: the faces to move, of `body`.
+    /// - `motion`: the similarity, no reflection.
+    /// - `distance`: how far each face is offset, in mm, positive out of the material.
+    /// - `name`: the names of the new bodies, faces and step faces, as for [`OperationsWorld::offset_solid`].
+    ///
+    /// # Returns
+    /// The new solids, as [`OperationsWorld::offset_solid`] gives them; `body` stays. None where no face of `faces`
+    /// moves and none is a blend: nothing changes.
+    ///
+    /// # Preconditions
+    /// `body` is a solid of this world; every face of `faces` is one of its faces; `motion` is no reflection;
+    /// `distance` is finite.
+    ///
+    /// # Errors
+    /// [`MoveFacesError::NoImage`] with the first face whose surface has no image, before anything changes;
+    /// [`MoveFacesError::Offset`] with the error of the local operation (among them
+    /// [`LocalOperationError::OnlyBlends`] where every face of `faces` is a blend). The world is unchanged then.
+    ///
+    /// # Cost
+    /// Per face its image, O(1) for an analytic surface, then that of [`OperationsWorld::local_operation`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Transform, Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A plate of 10 × 10 × 3 standing on z = 0.
+    /// let name = |n: u32| Name::numbered(None, Token::MoveFace, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let plate = world.thicken(sheet, 3.0, 0.0, |_| name(3)).expect("a flat sheet").body;
+    /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
+    /// // Shifted in its plane the top stays where it is: nothing changes.
+    /// let slide = Transform::from_translation(Vec3::new(4.0, -2.0, 0.0));
+    /// assert_eq!(world.move_faces(plate, &[top], &slide, 0.0, |_| name(4)), Ok(None));
+    /// // Shifted askew it moves by the part along its normal: the plate is 5 high.
+    /// let lift = Transform::from_translation(Vec3::new(4.0, -2.0, 2.0));
+    /// let moved = world.move_faces(plate, &[top], &lift, 0.0, |_| name(4)).expect("a plate").expect("it moves");
+    /// let volume = world.body(moved[0]).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 500.0).abs() < 1e-6);
+    /// ```
+    fn move_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        motion: &Transform,
+        distance: f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Option<Vec<BodyId>>, MoveFacesError>;
+
     /// The solid `outer` without the solid `inner`, where `inner` lies in it and their boundaries meet only where a face
     /// of `inner` lies in the interior of one of `outer`, on its surface with its facing: built from the faces of both,
     /// without cutting any. The special case of [`OperationsWorld::boolean`] with [`BoolOp::Subtract`] in which nothing
@@ -3075,6 +3150,17 @@ impl OperationsWorld for World {
         draft::draft_faces(self, body, faces, draft, name)
     }
 
+    fn move_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        motion: &Transform,
+        distance: f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Option<Vec<BodyId>>, MoveFacesError> {
+        face_motion::move_faces(self, body, faces, motion, distance, name)
+    }
+
     fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool {
         nested::subtract_nested(self, outer, inner)
     }
@@ -3216,6 +3302,8 @@ mod draft_tests;
 mod drafted_tests;
 #[cfg(test)]
 mod extend_tests;
+#[cfg(test)]
+mod face_motion_tests;
 #[cfg(test)]
 mod freeform_tests;
 #[cfg(test)]

@@ -104,6 +104,7 @@ export const HOLLOW_FEATURE: FeatureModule<'hollow'> = {
   Page: HollowPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'hollow',

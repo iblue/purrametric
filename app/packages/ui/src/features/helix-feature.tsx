@@ -328,6 +328,7 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
   Page: HelixPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'helix',

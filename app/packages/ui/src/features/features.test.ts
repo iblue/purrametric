@@ -42,7 +42,8 @@ import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
-import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
+import type { Handle } from '../modes/manipulator';
+import { DEFAULT_MOVE_DISTANCE, MOVE_FACE_MANIPULATOR, NEUTRAL_MOTION, newMoveFace } from './move-face-feature';
 import { newDraft } from './draft-feature';
 import { newRib } from './rib-feature';
 import { PLANAR_CURVE, PLANAR_SKETCH, stateWithSketches } from './testing';
@@ -2282,15 +2283,17 @@ describe('the hollow feature', () => {
 
 describe('the move face feature', () => {
   // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11.
-  const moved = { type: 'moveFace' as const, faces: [1], distance: 3, flip: true };
+  const moved = { type: 'moveFace' as const, faces: [1], distance: 3, flip: true, motion: NEUTRAL_MOTION };
 
-  it('moves the selected faces of solids by the default distance out of the material', () => {
-    expect(DEFAULT_MOVE_DISTANCE).toBe(1);
+  it('starts with the selected faces of solids and moves nothing until a handle is dragged', () => {
+    expect(DEFAULT_MOVE_DISTANCE).toBe(0);
+    expect(NEUTRAL_MOTION).toEqual({ space: 'face', shift: [0, 0, 0], axis: 'z', angle: 0, factor: 1 });
     expect(newMoveFace(stateWithFaces([1, 3, 7], true))).toEqual({
       type: 'moveFace',
       faces: [1],
       distance: DEFAULT_MOVE_DISTANCE,
       flip: false,
+      motion: NEUTRAL_MOTION,
     });
   });
 
@@ -2317,8 +2320,53 @@ describe('the move face feature', () => {
     expect(SPEC_NAMES.renamed(moved, (name) => name + 100)).toEqual({ ...moved, faces: [101] });
   });
 
-  it('has one number, its distance, which its field enters', () => {
-    expect(SPEC_NUMBERS(moved)).toEqual([{ type: 'distance' }]);
+  it('has six numbers, which its fields enter: the distance, the shift, the angle and the factor', () => {
+    expect(SPEC_NUMBERS(moved)).toEqual([
+      { type: 'distance' },
+      { type: 'vector', axis: 'x' },
+      { type: 'vector', axis: 'y' },
+      { type: 'vector', axis: 'z' },
+      { type: 'angle' },
+      { type: 'factor' },
+    ]);
+  });
+
+  it('has a manipulator whose arrows and squares change the shift, whose box the factor, whose arcs the one turn', () => {
+    const numbers = (spec: typeof moved, handle: Handle) => MOVE_FACE_MANIPULATOR.numbers(spec, handle);
+    expect(numbers(moved, { kind: 'move', axis: 1 })).toEqual([{ type: 'vector', axis: 'y' }]);
+    expect(numbers(moved, { kind: 'plane', axes: [2, 0] })).toEqual([
+      { type: 'vector', axis: 'z' },
+      { type: 'vector', axis: 'x' },
+    ]);
+    expect(numbers(moved, { kind: 'scaleAll' })).toEqual([{ type: 'factor' }]);
+    expect(numbers(moved, { kind: 'scale', axis: 0 })).toBeNull();
+    // Without a turn every arc can begin one; with one, only the arc about its axis is there.
+    expect(numbers(moved, { kind: 'turn', axis: 0 })).toEqual([{ type: 'angle' }]);
+    const turning = { ...moved, motion: { ...NEUTRAL_MOTION, axis: 'y' as const, angle: 0.5 } };
+    expect(numbers(turning, { kind: 'turn', axis: 1 })).toEqual([{ type: 'angle' }]);
+    expect(numbers(turning, { kind: 'turn', axis: 0 })).toBeNull();
+    expect(numbers(turning, { kind: 'turn', axis: 2 })).toBeNull();
+  });
+
+  it('adds a drag to the numbers it changes, on whole steps, and leaves the others as they are', () => {
+    const manipulator = MOVE_FACE_MANIPULATOR;
+    const start = { ...moved, motion: { ...NEUTRAL_MOTION, shift: [0.25, 1, 2] as [number, number, number] } };
+    expect(manipulator.shifted(start, [0, 2.6, -0.7]).motion.shift).toEqual([0.25, 4, 1]);
+    expect(manipulator.shifted(start, [0, 2.6, -0.7])).toMatchObject({ faces: [1], distance: 3, flip: true });
+    // An arc of another axis begins the turn about it; the arc of the axis of the turn adds to its angle.
+    const degree = Math.PI / 180;
+    const about = manipulator.turned(start, 0, 30.4 * degree).motion;
+    expect(about.axis).toBe('x');
+    expect(about.angle).toBeCloseTo(30 * degree);
+    const further = manipulator.turned({ ...start, motion: about }, 0, -50 * degree).motion;
+    expect(further.axis).toBe('x');
+    expect(further.angle).toBeCloseTo(-20 * degree);
+    expect(further.shift).toEqual([0.25, 1, 2]);
+    // The factor multiplies, in tenths, and stays above 0.
+    expect(manipulator.scaled(start, 1.52).motion.factor).toBeCloseTo(1.5);
+    const doubled = { ...start, motion: { ...start.motion, factor: 2 } };
+    expect(manipulator.scaled(doubled, 0.5).motion.factor).toBeCloseTo(1);
+    expect(manipulator.scaled(start, 0.01).motion.factor).toBeCloseTo(0.1);
   });
 });
 

@@ -569,6 +569,7 @@ export const EDIT_CURVE_FEATURE: FeatureModule<'editCurve'> = {
   // The offsets are dragged at the control points by the handles of the page, from the kernel's report.
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'editCurve',

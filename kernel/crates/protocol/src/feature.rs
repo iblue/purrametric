@@ -407,16 +407,21 @@ pub enum FeatureSpec {
         /// On which side of the faces of the solids the walls lie.
         side: HollowSide,
     },
-    /// Faces of solids moved along their normals by a distance; the faces around them grow or are cut back to meet
-    /// them, and a step face joins a moved face to a tangent neighbour that stays. Every face keeps its name, every
+    /// Faces of solids moved by a motion (a shift, a turn, a scaling) and along their normals by a distance; the faces
+    /// around them grow or are cut back to meet them, and a step face joins a moved face to a tangent neighbour that
+    /// stays. A face moves by what the motion does to its surface: where the motion slides the surface along itself
+    /// (a shift in a plane, a turn of a cylinder about its axis), the face stays. Every face keeps its name, every
     /// solid its name.
     MoveFace {
         /// The faces to move, of solids; at least one.
         faces: Vec<NameId>,
-        /// How far, in mm; above 0.
+        /// How far along the normals, in mm; at least 0.
         distance: f64,
-        /// Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+        /// Whether the faces move by the distance into the material (the solid shrinks) instead of out of it (it
+        /// grows).
         flip: bool,
+        /// The motion of the faces before they move by the distance.
+        motion: FaceMotion,
     },
     /// A band of rim faces of solids along a chain of their edges raised (a lip) or sunk (a groove): the band at the
     /// width from the chain is split off the rim faces and moved along its normal by the height, every other face
@@ -2578,6 +2583,48 @@ pub enum Coordinate {
     Y,
     /// z.
     Z,
+}
+
+/// The frame the motion of a move of faces is given in; its origin is the middle of the faces in either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MotionSpace {
+    /// The axes of the world.
+    World,
+    /// The axes of the first face at a point inside it: z its normal out of the material, x the direction of the
+    /// first parameter of its surface, y = z × x.
+    Face,
+}
+
+/// The motion of the faces of a move of faces: a turn about one axis of its frame through the middle of the faces, a
+/// scaling about that middle, and a shift along the axes of the frame. The motion that moves nothing has no shift,
+/// the angle 0 and the factor 1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FaceMotion {
+    /// The frame.
+    pub space: MotionSpace,
+    /// The shift along the x, y and z axis of the frame, in mm.
+    pub shift: [f64; 3],
+    /// The axis of the frame the turn is about.
+    pub axis: Coordinate,
+    /// The angle of the turn, in rad, right-handed about the axis.
+    pub angle: f64,
+    /// The factor of every length; above 0, 1 scales nothing.
+    pub factor: f64,
+}
+
+impl FaceMotion {
+    /// The motion that moves nothing, in the frame of the first face: what a new move of faces has.
+    pub const NEUTRAL: FaceMotion = FaceMotion {
+        space: MotionSpace::Face,
+        shift: [0.0; 3],
+        axis: Coordinate::Z,
+        angle: 0.0,
+        factor: 1.0,
+    };
 }
 
 /// A number of a feature: one the feature takes by value, as the user types it into a field; which number a

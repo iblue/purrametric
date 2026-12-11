@@ -563,6 +563,9 @@ impl Coded for ParameterError {
             ParameterError::OnlyBlends { faces } => {
                 data.segment("OnlyBlends").objects(faces);
             }
+            ParameterError::NoPivot { face } => {
+                data.segment("NoPivot").objects([face]);
+            }
             ParameterError::NoNeutralCurve { face } => {
                 data.segment("NoNeutralCurve").objects([face]);
             }

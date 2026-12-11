@@ -176,6 +176,7 @@ export const TRIM_SURFACE_FEATURE: FeatureModule<'trimSurface'> = {
   Page: TrimSurfacePage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'trimSurface',

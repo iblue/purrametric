@@ -96,6 +96,7 @@ export const SPLIT_LINE_FEATURE: FeatureModule<'splitLine'> = {
   Page: SplitLinePage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'splitLine',

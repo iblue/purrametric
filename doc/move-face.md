@@ -57,6 +57,73 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 
 **Distance and side.** The distance is positive; `flip` moves into the material. The earlier application took a signed distance and a flip; the translation folds both into the side (section "Translation of old files").
 
+## The motion: Edit Face
+
+Status: drafted and signed off on 2026-12-11 by delegation of the user (the request: Move Face extended to an Edit Face command with the manipulator of the SubD mode, to translate, rotate and scale a Face, where some directions do nothing). The command shows as Edit Face ("Fläche bearbeiten"); the feature keeps its kind `moveFace`, its token and its module, so that every file and every name stays valid.
+
+**Rule: every chosen Face is replaced by the image of its Surface under one similarity A, taken as a set, and that image offset by the distance d along its normal; every other Face keeps its Surface. A Face moves by what A does to its Surface as a set: the part of A that slides the Surface along itself moves nothing.** With A the identity this is the rule above. The result is again the local operation with these images, so every case of the table above holds for a moved Face as for an offset one.
+
+**The motion** A is given as the manipulator gives it, in a frame F at a pivot c: a turn by the angle θ about one axis of F through c, a scaling by the factor k about c, and a shift t along the axes of F: A(p) = c + k · R(p − c) + t. The three commute as far as the handles go: the turn and the scaling keep c, so the manipulator stands at c + t, and a drag of an arrow, of an arc about the axis of the turn or of the centre box changes exactly its own number. It is a similarity because under a similarity every Surface keeps its kind (`SurfaceEval::similar`); a scaling along one axis makes Surfaces the kernel does not represent of all but Planes and is no part of it.
+
+- **The pivot** c is the centroid of the area of the chosen Faces, in the state before the feature (`AnalysisFaceRef::area_centroid`, weighted by the areas): the middle of what is chosen, as the manipulator of the SubD mode stands at the middle of the selection. For one Plane Face it lies in the Plane, so a scaling does nothing to it; for a whole Cylinder or Sphere it lies on the axis or at the centre, so a scaling changes the radius; for several Faces (the four sides of a block) a scaling moves them apart about their common middle.
+- **The frame** F is that of the world (`World`), or that of the first chosen Face (`Face`: z the normal of the Face out of the material at its inner point, x the direction of u of its Surface there, y = z × x), so that the blue arrow moves the Face along its normal.
+- **One turn.** The feature holds one axis and one angle. A turn about a second axis is a second feature: two turns compose to a turn about an axis that is none of the frame, which no handle of the manipulator stands for.
+
+**The image of a Surface as a set.** Each kind is defined by a few elements (a point and a normal; an axis and a radius), and its image is the kind built from the images of those elements, with the parameters of the Face (μ is the identity: a place (u, v) of the Face goes to the place (u, v) of the image). What A does beyond that slides the Surface along itself and is left out. The frame of the image is the frame of the Surface carried by the rigid motion G: the smallest turn Q that takes the direction of the Surface to its image, about the place p₀ of the Face (its inner point), and the shift that takes the elements onto their images, less its part along the directions in which the image slides.
+
+| Surface | Its elements and their images | Slides along itself (left out) | The image |
+|---|---|---|---|
+| Plane | a point o ↦ A(o), the normal n ↦ R n | every shift in it, the turn about its normal, every scaling about a point of it | the Plane turned by Q about p₀ and shifted along R n onto A(o) |
+| Cylinder | the axis ℓ ↦ A(ℓ), the radius r ↦ k r | the shift along the axis, the turn about it, the scaling along it | the Cylinder of radius k r whose frame is turned by Q about p₀ and shifted across R a onto A(ℓ) |
+| Cone | the apex ↦ its image, the axis direction a ↦ R a; the half angle stays | the turn about the axis, the scaling about the apex | the Cone turned by Q and shifted so that its apex lies at the image of the apex |
+| Sphere | the centre m ↦ A(m), the radius r ↦ k r | every turn about the centre | the Sphere of radius k r shifted to A(m), its frame not turned |
+| Torus | the centre m ↦ A(m), the axis direction a ↦ R a, both radii times k | the turn about the axis | the Torus of the radii k R and k r, turned by Q and shifted to A(m) |
+| every other kind (NURBS, extrusion, sweep, loft, offset) | – | nothing known | `similar(A)` where it keeps the parameters (a rigid motion, or a scaling of a Surface no parameter of which is a length); otherwise none |
+| a blend (a round, a chamfer, a corner of blends) | – | – | none of its own: taken out and built again (rule 2 of the rounds) |
+
+Known limit: an extrusion Surface slides along its direction and is not in the table of the kinds that do; a shift along that direction moves its points along it. At sharp Edges the result is the same solid; a neighbour tangent to it gets a step.
+
+**What a Face does under the image.**
+
+| Situation | Result |
+|---|---|
+| the image is the Surface itself and d = 0: G moves no point of the box of the Face by more than the linear resolution, and no radius changes by more (a shift in a Plane or along a Cylinder, a turn about the normal of a Plane, about the axis of a Cylinder, a Cone or a Torus, about the centre of a Sphere, a scaling about a point of a Plane) | the Face does not move: `FaceImage::identity()` |
+| every chosen Face of a solid so | the solid stays as it is; no failure, and no solid is replaced |
+| the image is another Surface, or d > 0 | the Face on the image at the distance d: `FaceImage::onto(image, identity)` at d along the normal of the image, out of the material, into it with `flip` |
+| the Surface has no image (the last row but one of the table above) | `Operation.Image.Surface` with the Face, as a Transform of a body fails for it |
+| the image runs through the solid so that the Faces around no longer close it (a Face turned by a right angle) | the failure of the local operation, as for an offset too far |
+
+**Parameters** (beside those below; `distance` may now be 0):
+
+| Parameter | Type | Meaning | Valid |
+|---|---|---|---|
+| `motion.space` | `World` or `Face` | the frame F | – |
+| `motion.shift` | three lengths, mm | t in the axes of F | finite (`Parameter.MotionUndetermined`) |
+| `motion.axis` | `X`, `Y` or `Z` | the axis of F the turn is about | – |
+| `motion.angle` | rad | θ, right-handed about the axis | finite (`Parameter.MotionUndetermined`) |
+| `motion.factor` | a number | k | finite, above 0 (`Parameter.ScaleNotPositive`) |
+
+The numbers are those a Transform has (`FeatureParameter::Vector`, `Angle`, `Factor`) beside `Distance`, so each takes an expression of variables. A new feature moves nothing: `distance` 0, the neutral motion in the frame `Face`.
+
+**The manipulator.** With the preview the kernel tells where the manipulator stands (`MoveFaceFeature::manipulator`: the frame F at c + t, in the state before the feature; with the reply as `manipulator`), as it tells where a number lies. The 3D view draws the handles of a similarity there (the arrows, the squares, the arcs and the centre box of the manipulator of the SubD mode; the boxes that scale along one axis are left out) and turns a drag into its amount on the screen, as in the SubD mode; the module turns the amount into the parameters:
+
+| Handle | Amount | Parameters |
+|---|---|---|
+| an arrow, a square | a shift in the axes of F | `shift` at the start of the drag plus the shift |
+| an arc, while the angle is 0 | an angle | `axis` that of the arc, `angle` the angle |
+| the arc about the axis of the turn, while the angle is not 0 | an angle | `angle` at the start plus the angle |
+| the centre box | a factor | `factor` at the start times the factor |
+
+While the motion turns, the arcs about the two other axes are not shown: the feature has one turn, and a drag of another arc would have to drop it; the axis of a turn is changed in the page. A number a drag changes goes to the nearest step (1 mm, 1°, a tenth of the factor), the others stay as typed. A handle that would change a number that follows an expression is not shown. The mark of the distance stays, on the normal of the image of the first chosen Face.
+
+**Contracts** (beside those below): `Parameter.DistanceNegative` for a distance below 0 or not finite (it replaces `Parameter.LengthNotPositive`: 0 is valid now); `Parameter.MotionUndetermined`; `Parameter.ScaleNotPositive`; `Operation.Image.Surface` with the Face.
+
+**Costs.** Per chosen Face the quadrature of its area for the pivot (as `AnalysisFaceRef::area`, once per regeneration and once per preview for the manipulator) and O(1) for its image; then the local operation.
+
+**Tests.** The image of each kind against the motion applied to points of the Surface (every point of the image of the set lies on the image; a slide gives the Surface itself); operation tests against solids built directly: the top of a block shifted along z (the offset), shifted in its plane (unchanged), turned about an axis in it (the wedge, volume by hand), turned about its normal (unchanged); a hole wall scaled (the radius) and shifted across (the hole moved); a ball scaled and shifted; the four sides of a block scaled about their middle; a turned side beside a round (the round built again); feature tests of the pivot, the frame, the numbers and the manipulator; UI tests of the amounts.
+
+**Not built.** A scaling along one axis (the boxes of the manipulator on the axes); a pivot or an axis picked by the user (a Face turned about one of its Edges); several turns in one feature; the slide of an extrusion Surface (above).
+
 ## Feature definition
 
 **Parameters.**
@@ -64,14 +131,15 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | Parameter | Type | Meaning | Valid |
 |---|---|---|---|
 | `faces` | `Vec<Reference>` | the Faces to move | at least one (precondition of the constructor); each resolves (`Need::Many`) to Faces of solids |
-| `distance` | `f64`, mm | how far | finite, above 0 |
+| `distance` | `f64`, mm | how far along the normals, after the motion | finite, at least 0 |
 | `flip` | `bool` | into the material instead of out of it | – |
+| `motion` | `FaceMotion` | the similarity before the offset (section "The motion: Edit Face") | there |
 
-A new feature on the page: the Faces of solids in the selection, `distance` = `DEFAULT_MOVE_DISTANCE` (1 mm, the default of the earlier application), `flip` off.
+A new feature on the page: the Faces of solids in the selection, `distance` = `DEFAULT_MOVE_DISTANCE` (0), `flip` off, the motion that moves nothing (`NEUTRAL_MOTION`): it changes nothing until a handle is dragged or a number typed.
 
 **Header and token.** `MoveFaceFeature` in `pm-features`, module `move_face`, with a `FeatureHeader` (name `MoveFace n` from `Part::new_feature_name(Token::MoveFace)`; the token exists, value 19, unused so far) and `Feature::MoveFace`. The token `OffsetFace` (18), which also exists unused, stays unused: Offset is a type of Move Face, and the types Translate and Rotate join it under the one feature (open point 3).
 
-**Regeneration.** Resolve the Faces; group them by Body; per Body `offset_solid(body, |f| if chosen(f) { FaceImage::offset(±distance) } else { FaceImage::identity() }, name)`, where the sign is that of the side; plan all Bodies, then each result replaces its Body under its name. An empty result fails with `NothingLeft`.
+**Regeneration.** Check the numbers; resolve the Faces; the frame F at the pivot (`MoveFaceFeature::frame`) and from it the similarity A; group the Faces by Body; per Body `OperationsWorld::move_faces(body, faces, A, ±distance, name)`, where the sign is that of the side; plan all Bodies, then each result replaces its Body under its name. A Body none of whose chosen Faces moves (`None`) stays as it is; an empty result fails with `NothingLeft`.
 
 **Names.** Every Face keeps its name (`SkinCell::Face(source)` gives `source`), a step Face is `Side(Edge)` (`SkinCell::Step`), the result carries the name of the Body (`SkinCell::Body`); new Edges and Vertices get their names from the namer.
 
@@ -79,25 +147,30 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 **As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): its Faces follow rules 2 and 3 there, a reflection reverses nothing (the distance is a magnitude along the normal of a Face), and like a Fillet it is patterned only together with the feature that makes its Faces.
 
-**Protocol and file.** `FeatureSpec::MoveFace { faces, distance, flip }` in `pm-protocol`; `FeatureFile::MoveFace { name, suppressed, faces, distance, flip }` in `pm-api`, `flip` written only when true.
+**Protocol and file.** `FeatureSpec::MoveFace { faces, distance, flip, motion }` in `pm-protocol`, with `FaceMotion { space, shift, axis, angle, factor }`; the reply to a preview carries `manipulator`, the frame of the manipulator, for a feature that has one (`Feature::manipulator`), none for every other kind and where the frame is not found. `FeatureFile::MoveFace { name, suppressed, faces, distance, flip, motion }` in `pm-api`, `flip` written only when true and `motion` only when it is not the neutral one, so a file without a motion reads and writes as before.
 
 ## Algorithm
 
 1. Resolve the Faces; a Face of a sheet fails with `NotSolid`.
-2. Per Body the images: `FaceImage::offset(s · distance)` on the chosen Faces with s = +1 out of the material and −1 with `flip`, measured along the normal the Face faces; `FaceImage::identity()` elsewhere.
-3. Per Body `local_operation` with the chosen Faces of the Body ([local-face-operations.md](local-face-operations.md#new-or-changed), change 9); an empty list of solids is `NothingLeft`.
-4. Every result replaces its Body under its name, after all Bodies are planned.
+2. The pivot c, the area centroid of the chosen Faces (`Parameter.NoPivot` where they have no area to weigh), the frame F and the similarity A.
+3. Per Body the images (`move_faces`): on a chosen Face the image of its Surface under A as a set (`Surface::set_image`), at the distance s · distance with s = +1 out of the material and −1 with `flip`, measured along the normal the Face faces; `FaceImage::identity()` where the image is the Surface itself and the distance 0, and on every other Face. With A the identity this is `FaceImage::offset(s · distance)`.
+4. Per Body `local_operation` with the chosen Faces of the Body that move ([local-face-operations.md](local-face-operations.md#new-or-changed), change 9); none moves: the Body stays; an empty list of solids is `NothingLeft`.
+5. Every result replaces its Body under its name, after all Bodies are planned.
 
-**New functions.** None in the operations of its own: Move Face is a caller of `local_operation`, as Draft is. In `pm-features`: `MoveFaceFeature`, its failures through the mapping it shares with Draft and Hollow (`local_face`), `ParameterError::NothingLeft { body }` and `ParameterError::OnlyBlends { faces }`, and `MoveFaceFeature::parameter_locations` for the drag handle.
+**New functions.** In the operations `OperationsWorld::move_faces`, which forms the images and calls `local_operation`, as Draft forms its own; in the geometry `Surface::set_image`; in the analysis `AnalysisFaceRef::area_centroid`. In `pm-features`: `MoveFaceFeature`, its failures through the mapping it shares with Draft and Hollow (`local_face`), `ParameterError::NothingLeft { body }` and `ParameterError::OnlyBlends { faces }`, and `MoveFaceFeature::parameter_locations` for the drag handle.
 
-**Tolerances.** The distance is a parameter as given: finite and above 0 by `ParameterError::check_length`, the one check of a length as given that Hollow, Thicken, Offset Surface and Extend Surface share (`LengthNotPositive`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
+**Tolerances.** The distance is a parameter as given: finite and at least 0 (`DistanceNegative`, as the distance of a Transform along a direction); exactly 0 offsets nothing. Whether the image of a Surface is the Surface itself is measured against the linear resolution over the box of the Face (`Surface::set_image`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
 
 ## Contracts
 
 | Error | Data | When |
 |---|---|---|
 | `Reference` | the index | a Face does not resolve |
-| `Parameter.LengthNotPositive` | the distance | not above 0 or not finite |
+| `Parameter.DistanceNegative` | the distance | below 0 or not finite |
+| `Parameter.MotionUndetermined` | – | a component of the shift or the angle is not finite |
+| `Parameter.ScaleNotPositive` | the factor | not above 0 or not finite |
+| `Parameter.NoPivot` (new) | the first chosen Face | the chosen Faces have no area to weigh their middle by |
+| `Operation.Image.Surface` | the Face | the Surface of a chosen Face has no image under the motion |
 | `Parameter.NotSolid` | the Body | a Face of a sheet |
 | `Parameter.NothingLeft` (new) | the Body | the operation returns no solid |
 | `Parameter.OnlyBlends` (new) | the chosen Faces of the Body | every chosen Face of a Body is a blend |
@@ -112,28 +185,39 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 ## UI
 
 - **Module** `app/packages/ui/src/features/move-face-feature.tsx`, `MOVE_FACE_FEATURE`, registered in `features/registry.ts`; group `modify`, on the features tab.
-- **Page** (section `moveFace.section`): the Faces to move (`SelectionBox`, kind `face`, only Faces of solids, hint `moveFace.facesHint`); the distance (`MeasureField`, unit length, `moveFace.distance`, marked invalid on `Parameter.LengthNotPositive`); the reversal (`DirectionToggle`, `moveFace.reverse`, in front of the distance) with the hint `moveFace.reverseHint` as its tooltip.
+- **Command** Edit Face (`token.MoveFace`, "Fläche bearbeiten"), id `moveFace`.
+- **Page**, three sections. `moveFace.section`: the Faces to edit (`SelectionBox`, kind `face`, only Faces of solids, hint `moveFace.facesHint`). `moveFace.motionSection`: the frame (`ChoiceField`, `moveFace.space`: of the first Face or of the world), the three components of the shift (`MeasureField`, lengths of any sign, `moveFace.dx`, `.dy`, `.dz`), the axis of the turn (`ChoiceField`, `moveFace.axis`) and its angle (`moveFace.angle`, of any sign), the factor (`moveFace.factor`, above 0). `moveFace.offsetSection`: the distance (`MeasureField`, a length that is not negative, `moveFace.distance`) with the reversal in front of it (`DirectionToggle`, `moveFace.reverse`, hint `moveFace.reverseHint`). The numbers are marked invalid on `Parameter.DistanceNegative`, `Parameter.MotionUndetermined` and `Parameter.ScaleNotPositive`.
 - **Preview:** the ghost preview with its modes (`ghostPreview`), as Hollow.
-- **Drag handle** of the distance, as Extrude has for its length: the kernel places it (`MoveFaceFeature::parameter_locations`), the module reads and writes the number (`MOVE_FACE_MEASURES`, a length above 0). **Rule:** one handle, on the line from the inner point of the first chosen Face (the first hit of the first reference, the Face the user picked first) along its normal out of the material, against it with `flip`. The value 0 lies on the Face, and the knob at the distance is where that point of the Face moves to, so the knob rides on the moved Face. Only the first Face carries it: the feature has one distance, which every chosen Face moves by.
+- **Manipulator** (`FeatureModule.manipulator`, `MOVE_FACE_MANIPULATOR`; the controller `modes/page-manipulator.ts`, one of the handles of a feature's page beside the marks and the markers): the handles of the shared manipulator (`modes/manipulator.ts`, which the SubD mode and the assembly use) at the frame the preview reports. The controller reads a drag on the screen (`shiftOf`, `turnAbout`, `scaleAbout`), in the frame the drag began at, and asks the module for the parameters after it, from those the drag began with; it sends a step only when the parameters change, and tells the store that a drag lasts, which previews coarse meanwhile. The frame knows no feature: any module can have a manipulator.
+- **Drag handle** of the distance, as Extrude has for its length: the kernel places it (`MoveFaceFeature::parameter_locations`), the module reads and writes the number (`MOVE_FACE_MEASURES`, a length that is not negative). **Rule:** one handle, on the line from the inner point of the first chosen Face (the first hit of the first reference, the Face the user picked first) along its normal out of the material, against it with `flip`. The value 0 lies on the Face, and the knob at the distance is where that point of the Face moves to, so the knob rides on the moved Face. Only the first Face carries it: the feature has one distance, which every chosen Face moves by.
 - **Complete** when at least one Face is chosen.
 
 **i18n keys** (the English texts; the German dictionary gets its entries when the feature is built):
 
 | Key | Text |
 |---|---|
-| `tip.moveFace` | Move faces of a solid along their normals by a distance; the faces around them follow. |
-| `moveFace.section` | Move face |
-| `moveFace.faces` | Faces to move |
+| `tip.moveFace` | Edit faces of a solid: shift, turn or scale them with the handles, or move them along their normals by a distance; the faces around them follow. |
+| `token.MoveFace` | Edit face |
+| `moveFace.section` | Edit face |
+| `moveFace.faces` | Faces to edit |
 | `moveFace.facesHint` | Pick faces of solids. |
+| `moveFace.motionSection` | Motion |
+| `moveFace.space`, `.space.face`, `.space.world` | Axes; Of the first face; Of the world |
+| `moveFace.dx`, `.dy`, `.dz` | ΔX, ΔY, ΔZ |
+| `moveFace.axis` | Turn about |
+| `moveFace.angle` | Angle |
+| `moveFace.factor` | Factor |
+| `moveFace.offsetSection` | Along the normals |
 | `moveFace.distance` | Distance |
 | `moveFace.reverse` | Into the material |
 | `moveFace.reverseHint` | Off: the faces move outward and add material. On: they move inward and remove it. |
 | `error.Parameter.NothingLeft` | Nothing of {o0} is left. |
+| `error.Parameter.NoPivot` | The middle of the chosen faces cannot be found ({o0}). Choose other faces. |
 | `error.Parameter.OnlyBlends` (shared with Draft) | {objects} are rounds or chamfers, which follow the faces they stand on and are not moved or drafted themselves. Choose the faces beside them, or change the size in the fillet or chamfer. |
 | `error.Operation.Offset.BlendInTheWay` (shared) | {o0} cannot yet be taken out and built again on the changed faces, so they are not changed. |
 | `error.Operation.Offset.Blend` (shared) | {objects} cannot be built again on the changed faces: they no longer fit there. |
 
-`token.MoveFace` exists.
+The German dictionary has every key.
 
 ## Translation of old files
 
@@ -146,7 +230,7 @@ The translator of old part files (today `pm-testing`, module `fwpart`) gets `"mo
 | `distance` | mm, signed, default 0; positive adds material | `distance` = \|distance\|; an expression is refused, as the translator refuses every expression until [variables.md](variables.md) is built (the sign of an expression is then that of its value at translation) |
 | `flip` | negates the distance | `flip` = old `flip` XOR (old distance below 0) |
 
-An old distance of 0 failed there (`InvalidValue`); the translator writes the feature with the distance 0, which fails with `Parameter.LengthNotPositive` as it failed there, and a failed feature that others follow is suppressed as every failed one.
+An old distance of 0 failed there (`InvalidValue`); the translator writes the feature with the distance 0, which moves nothing here. An old feature has no motion.
 
 **Old errors.** A feature the old regeneration failed is suppressed by the translator when features follow it. For comparison:
 
@@ -154,7 +238,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 |---|---|
 | `NoFaces` | precondition of the constructor; no feature written |
 | `MissingReference` | `Reference` |
-| `InvalidValue` | `Parameter.LengthNotPositive` |
+| `InvalidValue` | `Parameter.DistanceNegative` for a distance that is not finite; a distance of 0 moves nothing |
 | `OffsetUnsupported` | `Operation.Offset.SurfaceEnds`, or built (the skin offsets every Surface kind with an offset) |
 | `MoveFaceFailed` (among others a tangent neighbour not chosen) | built by the rule (a step Face), or `Operation.Offset.*` |
 
@@ -209,7 +293,7 @@ None. Decided at the sign-off:
 
 1. **A step at a tangent neighbour is built** where the neighbour is no blend (the Cylinder of an arc of the profile). The earlier application refused it and asked for the tangent neighbours to be chosen. A round a Fillet made is no such neighbour: it follows the moved Face.
 2. **Holes that close, Faces passed over and plates that vanish** (M3, M6) are defined by the rule and not built by the skin; they fail cleanly and are left to the skin ([local-face-operations.md](local-face-operations.md#open-points), item 2).
-3. **Translate and Rotate** (M5) are a later stage: a parameter `kind` (`Offset`, `Translate { vector }`, `Rotate { axis, angle }`); the file then writes `kind` only when it is not `Offset`, so files of this stage load unchanged.
+3. **Translate, Rotate and Scale** are built as one motion of the feature beside its distance (section "The motion: Edit Face"); the file writes `motion` only when it is not neutral, so files of the stage before load unchanged.
 4. **One distance per feature,**; the operation takes one per Face, and the feature gets several when a part needs it.
 5. **Faces of sheets** are a later stage ([local-face-operations.md](local-face-operations.md#open-points), item 3).
 

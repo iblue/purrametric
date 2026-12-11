@@ -309,6 +309,7 @@ export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
   Page: MeowNurbsPage,
   measures: null,
   markers: continuityTags,
+  manipulator: null,
   commands: [
     command({
       id: 'meowNurbs',

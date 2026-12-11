@@ -106,6 +106,7 @@ export const THICKEN_FEATURE: FeatureModule<'thicken'> = {
   Page: ThickenPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'thicken',

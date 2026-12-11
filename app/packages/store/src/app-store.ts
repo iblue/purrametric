@@ -1544,6 +1544,7 @@ export function createApp(dependencies: AppDependencies): App {
         fillet,
         curve,
         freeform,
+        manipulator,
         changedObjects,
         views,
       } = outcome.body;
@@ -1561,6 +1562,7 @@ export function createApp(dependencies: AppDependencies): App {
           fillet,
           curve,
           freeform,
+          manipulator,
           changedObjects,
         },
       });

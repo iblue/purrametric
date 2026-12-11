@@ -361,7 +361,7 @@ fn a_round_drafted_alone_moves_away_from_its_side_and_loses_their_edge() {
 
 /// The profile of a wall: the rectangle [0, 30] × [0, 20] whose top runs as a cubic spline from (30, 20) to (0, 20)
 /// over a bump, leaving both ends horizontally.
-fn spline_wall(world: &mut World, height: f64) -> BodyId {
+pub(crate) fn spline_wall(world: &mut World, height: f64) -> BodyId {
     let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![
         Vec3::new(30.0, 20.0, 0.0),

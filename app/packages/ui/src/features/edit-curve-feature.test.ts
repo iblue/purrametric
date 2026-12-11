@@ -118,6 +118,7 @@ function previewing(spec: EditCurveSpec, curve: Revived<CurvePreviewView> | null
           fillet: null,
           curve,
           freeform: null,
+          manipulator: null,
           changedObjects: [],
         },
       },

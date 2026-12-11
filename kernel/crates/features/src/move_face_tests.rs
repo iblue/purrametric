@@ -1,7 +1,8 @@
 //! Tests of the move face feature over the part: the block 20 × 10 × 5 with its top or a side moved out of the material
 //! and into it, a side beside a round that follows it, a side tangent to a curved side with the step faces it gets,
 //! faces of two solids, a solid of which nothing is left, the failures a user can cause, the distance as a number of
-//! the feature that an expression can drive, and where it lies for a mark to drag.
+//! the feature that an expression can drive, and where it lies for a mark to drag; the motion of the faces (a shift, a
+//! turn, a scaling in the frame of the first face or of the world), its numbers, and where its manipulator stands.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use pm_expression::{Expression, Number, NumberKind, Variable, VariableTable};
 use pm_face_algorithms::prelude::*;
 use pm_geometry::Surface;
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchRef};
 use pm_topology::{BlendKind, BodyKind};
@@ -23,8 +24,9 @@ use crate::tests::{
 };
 use crate::tool_tests::reference;
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
-    MoveFaceFeature, ParameterError, ParameterGeometry, Part, PlaneChoice, State, ToolOperation,
+    BasePlane, Coordinate, EndCondition, ExtrudeExtent, FaceMotion, Feature, FeatureError, FeatureParameter,
+    FilletFeature, FilletSet, MotionSpace, MoveFaceFeature, ParameterError, ParameterGeometry, Part, PlaneChoice,
+    State, ToolOperation,
 };
 
 /// Inserts a move face feature moving the faces named `faces` by `distance` (into the material with `flip`) and
@@ -34,6 +36,37 @@ fn move_faces(part: &mut Part, faces: &[Name], distance: f64, flip: bool) -> Res
     let name = part.new_feature_name(Token::MoveFace);
     let at = part.insert(Feature::MoveFace(MoveFaceFeature::new(name, faces, distance, flip)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// Inserts a move face feature moving the faces named `faces` by `motion` and then out of the material by `distance`,
+/// and regenerates it; its index or the error.
+fn edit_faces(part: &mut Part, faces: &[Name], distance: f64, motion: FaceMotion) -> Result<usize, FeatureError> {
+    let faces: Vec<Reference> = faces.iter().map(|name| reference(part, name)).collect();
+    let name = part.new_feature_name(Token::MoveFace);
+    let feature = MoveFaceFeature::new(name, faces, distance, false).with_motion(motion);
+    let at = part.insert(Feature::MoveFace(feature));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The motion that shifts by `shift` along the axes of `space` and does nothing else.
+fn shift_in(space: MotionSpace, shift: Vec3) -> FaceMotion {
+    FaceMotion {
+        space,
+        shift,
+        ..FaceMotion::NEUTRAL
+    }
+}
+
+/// The lowest and the highest z of the vertices of the body `k` of `state`.
+fn heights(state: &State, k: usize) -> (f64, f64) {
+    let world = state.world();
+    world
+        .body(state.bodies()[k])
+        .vertices()
+        .map(|v| v.point().z)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), z| {
+            (low.min(z), high.max(z))
+        })
 }
 
 /// The name of the face of the body `k` of `state` whose normal at its inner point is `normal`.
@@ -388,19 +421,25 @@ fn a_ring_whose_outside_moves_into_its_hole_leaves_nothing() {
 }
 
 #[test]
-fn a_distance_that_is_not_positive_and_a_face_of_a_sheet_are_refused() {
-    for distance in [0.0, -2.0, f64::INFINITY, f64::NAN] {
+fn a_distance_below_0_or_not_finite_and_a_face_of_a_sheet_are_refused_and_a_distance_of_0_moves_nothing() {
+    for distance in [-2.0, f64::INFINITY, f64::NAN] {
         let mut part = block().part;
         let top = face_facing(last(&part), 0, Vec3::Z);
         let failed = move_faces(&mut part, &[top], distance, false);
         assert!(
             matches!(
                 failed,
-                Err(FeatureError::Parameter(ParameterError::LengthNotPositive { .. }))
+                Err(FeatureError::Parameter(ParameterError::DistanceNegative { .. }))
             ),
             "{distance}: {failed:?}"
         );
     }
+    // A distance of 0 without a motion moves nothing: the solid stays as it is, the same body.
+    let mut part = block().part;
+    let before = last(&part).clone();
+    let top = face_facing(&before, 0, Vec3::Z);
+    let at = move_faces(&mut part, &[top], 0.0, false).expect("nothing moves, and nothing fails");
+    assert_eq!(part.state_after(at).expect("computed").bodies(), before.bodies());
     let mut sheets = box_walls();
     let state = last(&sheets).clone();
     let wall = state
@@ -447,17 +486,36 @@ fn distance_table(expression: &str) -> VariableTable {
 }
 
 #[test]
-fn the_distance_is_a_length_and_a_driven_distance_not_above_0_fails_at_regeneration() {
-    // The distance is the one number of the feature, a length. Driven by `d`, it takes the value of `d`; a table that
-    // makes it 0 is accepted, as a distance of 0 typed into the feature is, and the feature fails at regeneration
-    // with the check of a length as given.
+fn the_distance_is_a_length_and_a_driven_distance_of_0_moves_nothing() {
+    // The distance is the first number of the feature, a length, before those of the motion. Driven by `d`, it takes
+    // the value of `d`; a table that makes it 0 is accepted, as a distance of 0 typed into the feature is, and the
+    // feature then moves nothing.
     let mut part = block().part;
     let top = face_facing(last(&part), 0, Vec3::Z);
     let at = move_faces(&mut part, &[top], 5.0, false).expect("the top moves");
     let moved = &part.features()[at];
     assert_eq!(
         moved.parameters(),
-        [(FeatureParameter::Distance, NumberKind::Length, Number::Real(5.0))]
+        [
+            (FeatureParameter::Distance, NumberKind::Length, Number::Real(5.0)),
+            (
+                FeatureParameter::Vector(Coordinate::X),
+                NumberKind::Length,
+                Number::Real(0.0)
+            ),
+            (
+                FeatureParameter::Vector(Coordinate::Y),
+                NumberKind::Length,
+                Number::Real(0.0)
+            ),
+            (
+                FeatureParameter::Vector(Coordinate::Z),
+                NumberKind::Length,
+                Number::Real(0.0)
+            ),
+            (FeatureParameter::Angle, NumberKind::Angle, Number::Real(0.0)),
+            (FeatureParameter::Factor, NumberKind::Plain, Number::Real(1.0)),
+        ]
     );
     let farther = moved.with_number(FeatureParameter::Distance, Number::Real(8.0));
     let Feature::MoveFace(farther) = farther else {
@@ -484,10 +542,288 @@ fn the_distance_is_a_length_and_a_driven_distance_not_above_0_fails_at_regenerat
         part.features()[at].number(FeatureParameter::Distance),
         Some(Number::Real(0.0))
     );
-    let failure = part.regenerate(0).expect_err("a distance of 0");
-    assert_eq!(failure.feature, at);
-    assert!(matches!(
-        failure.error,
-        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == 0.0
-    ));
+    part.regenerate(0).expect("a distance of 0 moves nothing");
+    let state = part.state_after(at).expect("computed");
+    assert!((volume(state, 0) - 1000.0).abs() < 1e-6, "{}", volume(state, 0));
+}
+
+#[test]
+fn a_shift_moves_a_face_by_its_part_along_the_normal_in_either_frame_and_with_the_distance() {
+    // The block 20 × 10 × 5. In the frame of the face z is its normal out of the material: the top shifted by 2
+    // along z rises by 2; shifted in its plane it lies where it lay, and the solid stays the same body; shifted by
+    // (3, 4, 2) it rises by 2. In the frame of the world the side x = 20 shifted by 2 along x moves out by 2 and
+    // shifted along z stays. The distance comes on top: the top shifted by 2 and moved by 1 rises by 3.
+    for (normal, space, shift, distance, expected) in [
+        (Vec3::Z, MotionSpace::Face, Vec3::new(0.0, 0.0, 2.0), 0.0, Some(1400.0)),
+        (Vec3::Z, MotionSpace::Face, Vec3::new(3.0, 4.0, 0.0), 0.0, None),
+        (Vec3::Z, MotionSpace::Face, Vec3::new(3.0, 4.0, 2.0), 0.0, Some(1400.0)),
+        (Vec3::Z, MotionSpace::Face, Vec3::new(0.0, 0.0, -2.0), 0.0, Some(600.0)),
+        (Vec3::X, MotionSpace::World, Vec3::new(2.0, 0.0, 0.0), 0.0, Some(1100.0)),
+        (Vec3::X, MotionSpace::World, Vec3::new(0.0, 0.0, 3.0), 0.0, None),
+        (Vec3::Z, MotionSpace::Face, Vec3::new(0.0, 0.0, 2.0), 1.0, Some(1600.0)),
+        (Vec3::Z, MotionSpace::Face, Vec3::new(3.0, 4.0, 0.0), 1.0, Some(1200.0)),
+    ] {
+        let mut part = block().part;
+        let before = last(&part).clone();
+        let face = face_facing(&before, 0, normal);
+        let at = edit_faces(&mut part, &[face], distance, shift_in(space, shift)).expect("the face moves or stays");
+        let state = part.state_after(at).expect("computed");
+        assert_eq!(
+            face_names(state, 0),
+            face_names(&before, 0),
+            "every face keeps its name"
+        );
+        match expected {
+            Some(expected) => assert!(
+                (volume(state, 0) - expected).abs() < 1e-6,
+                "{normal:?} {shift:?} {distance}: {}",
+                volume(state, 0)
+            ),
+            None => assert_eq!(state.bodies(), before.bodies(), "{normal:?} {shift:?}: the solid stays"),
+        }
+    }
+}
+
+#[test]
+fn a_turn_tilts_a_face_about_an_axis_through_its_middle_and_one_about_its_normal_leaves_it() {
+    // The top of the block 20 × 10 × 5, whose middle is (10, 5, 5). Turned by 0.1 about the x axis of the world
+    // through it, the top tilts along y: its corners lie 5 · tan 0.1 below and above 5, and the volume stays, as the
+    // middle keeps its height. About y it tilts along x, 10 · tan 0.1. About z, its normal, the plane turns in
+    // itself: the solid stays the same body. In the frame of the face z is the normal as well.
+    let angle = 0.1;
+    for (space, axis, reach) in [
+        (MotionSpace::World, Coordinate::X, Some(5.0)),
+        (MotionSpace::World, Coordinate::Y, Some(10.0)),
+        (MotionSpace::World, Coordinate::Z, None),
+        (MotionSpace::Face, Coordinate::Z, None),
+    ] {
+        let mut part = block().part;
+        let before = last(&part).clone();
+        let top = face_facing(&before, 0, Vec3::Z);
+        let motion = FaceMotion {
+            space,
+            axis,
+            angle,
+            ..FaceMotion::NEUTRAL
+        };
+        let at = edit_faces(&mut part, &[top], 0.0, motion).expect("the top tilts or stays");
+        let state = part.state_after(at).expect("computed");
+        match reach {
+            Some(reach) => {
+                assert!(
+                    (volume(state, 0) - 1000.0).abs() < 1e-6,
+                    "{axis:?}: {}",
+                    volume(state, 0)
+                );
+                let (_, high) = heights(state, 0);
+                assert!((high - (5.0 + reach * tan(angle))).abs() < 1e-9, "{axis:?}: {high}");
+            }
+            None => assert_eq!(state.bodies(), before.bodies(), "{space:?} {axis:?}: the solid stays"),
+        }
+    }
+    // In the frame of the face the x and the y axis lie in the top: a turn about either tilts it, the one along the
+    // short side, the other along the long one.
+    let mut reaches = Vec::new();
+    for axis in [Coordinate::X, Coordinate::Y] {
+        let mut part = block().part;
+        let top = face_facing(last(&part), 0, Vec3::Z);
+        let motion = FaceMotion {
+            axis,
+            angle,
+            ..FaceMotion::NEUTRAL
+        };
+        let at = edit_faces(&mut part, &[top], 0.0, motion).expect("the top tilts");
+        let state = part.state_after(at).expect("computed");
+        assert!(
+            (volume(state, 0) - 1000.0).abs() < 1e-6,
+            "{axis:?}: {}",
+            volume(state, 0)
+        );
+        reaches.push((heights(state, 0).1 - 5.0) / tan(angle));
+    }
+    reaches.sort_by(f64::total_cmp);
+    assert!(
+        (reaches[0] - 5.0).abs() < 1e-9 && (reaches[1] - 10.0).abs() < 1e-9,
+        "{reaches:?}"
+    );
+}
+
+#[test]
+fn a_factor_scales_the_faces_about_their_common_middle_and_a_plane_through_it_stays() {
+    // The four sides of the block 20 × 10 × 5, whose common middle is (10, 5, 2.5): scaled by 1.5 about it they lie
+    // at x = −5 and 25, y = −2.5 and 12.5, a block 30 × 15 × 5. The top alone scaled about its own middle is its own
+    // image: the solid stays the same body.
+    let mut part = block().part;
+    let before = last(&part).clone();
+    let sides: Vec<Name> = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y]
+        .into_iter()
+        .map(|normal| face_facing(&before, 0, normal))
+        .collect();
+    let grow = FaceMotion {
+        factor: 1.5,
+        ..FaceMotion::NEUTRAL
+    };
+    let at = edit_faces(&mut part, &sides, 0.0, grow).expect("the sides move apart");
+    let state = part.state_after(at).expect("computed");
+    assert!((volume(state, 0) - 2250.0).abs() < 1e-6, "{}", volume(state, 0));
+    let mut part = block().part;
+    let before = last(&part).clone();
+    let top = face_facing(&before, 0, Vec3::Z);
+    let at = edit_faces(&mut part, &[top], 0.0, grow).expect("the top stays");
+    assert_eq!(part.state_after(at).expect("computed").bodies(), before.bodies());
+}
+
+#[test]
+fn numbers_of_the_motion_that_give_none_are_refused() {
+    let top = |part: &Part| face_facing(last(part), 0, Vec3::Z);
+    for factor in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let mut part = block().part;
+        let face = top(&part);
+        let motion = FaceMotion {
+            factor,
+            ..FaceMotion::NEUTRAL
+        };
+        let failed = edit_faces(&mut part, &[face], 1.0, motion);
+        assert!(
+            matches!(
+                failed,
+                Err(FeatureError::Parameter(ParameterError::ScaleNotPositive { .. }))
+            ),
+            "{factor}: {failed:?}"
+        );
+    }
+    for motion in [
+        shift_in(MotionSpace::Face, Vec3::new(0.0, f64::NAN, 0.0)),
+        FaceMotion {
+            angle: f64::INFINITY,
+            ..FaceMotion::NEUTRAL
+        },
+    ] {
+        let mut part = block().part;
+        let face = top(&part);
+        let failed = edit_faces(&mut part, &[face], 1.0, motion);
+        assert!(
+            matches!(failed, Err(FeatureError::Parameter(ParameterError::MotionUndetermined))),
+            "{motion:?}: {failed:?}"
+        );
+    }
+}
+
+#[test]
+fn the_numbers_of_the_motion_are_numbers_of_the_feature_and_an_expression_drives_them() {
+    // The top shifted by 2 along its normal, with the angle 0 and the factor 1: each is read under its parameter,
+    // and the shift along z driven by an expression follows it.
+    let mut part = block().part;
+    let top = face_facing(last(&part), 0, Vec3::Z);
+    let at = edit_faces(
+        &mut part,
+        &[top],
+        0.0,
+        shift_in(MotionSpace::Face, Vec3::new(0.0, 0.0, 2.0)),
+    )
+    .expect("the top rises");
+    let feature = &part.features()[at];
+    for (parameter, value) in [
+        (FeatureParameter::Distance, 0.0),
+        (FeatureParameter::Vector(Coordinate::X), 0.0),
+        (FeatureParameter::Vector(Coordinate::Y), 0.0),
+        (FeatureParameter::Vector(Coordinate::Z), 2.0),
+        (FeatureParameter::Angle, 0.0),
+        (FeatureParameter::Factor, 1.0),
+    ] {
+        assert_eq!(feature.number(parameter), Some(Number::Real(value)), "{parameter:?}");
+    }
+    let mut driven = feature.clone();
+    part.set_variables(distance_table("2"), &[]).expect("a valid table");
+    driven.set_drivers(vec![(
+        FeatureParameter::Vector(Coordinate::Z),
+        Expression::parse("d").expect("an expression"),
+    )]);
+    part.replace(at, driven);
+    part.regenerate(0).expect("the top rises by d");
+    part.set_variables(distance_table("3"), &[]).expect("a length of 3 mm");
+    part.regenerate(0).expect("the top rises by the new d");
+    let state = part.state_after(at).expect("computed");
+    assert!((volume(state, 0) - 1600.0).abs() < 1e-6, "{}", volume(state, 0));
+}
+
+#[test]
+fn the_manipulator_stands_at_the_middle_of_the_faces_moved_by_the_shift_with_the_axes_of_the_frame() {
+    // The top of the block 20 × 10 × 5, whose middle is (10, 5, 5). In the frame of the world, shifted by (1, 2, 3):
+    // the manipulator stands at (11, 7, 8) with the axes of the world. In the frame of the face its z axis is the
+    // normal of the top and its x and y axes lie in the top; a shift of 2 along z lifts it to (10, 5, 7). The top and
+    // the bottom together have their middle in the middle of the block. A feature of another kind has none.
+    let mut part = block().part;
+    let before = last(&part).clone();
+    let (top, bottom) = (face_facing(&before, 0, Vec3::Z), face_facing(&before, 0, -Vec3::Z));
+    let frame_of = |part: &Part, at: usize| {
+        let input = part.state_before(at).expect("the input is computed");
+        part.features()[at]
+            .manipulator(input)
+            .expect("the references resolve")
+            .expect("a move of faces has a manipulator")
+    };
+    let at = edit_faces(
+        &mut part,
+        std::slice::from_ref(&top),
+        0.0,
+        shift_in(MotionSpace::World, Vec3::new(1.0, 2.0, 3.0)),
+    )
+    .expect("the top rises");
+    let frame = frame_of(&part, at);
+    assert!(
+        frame.origin().coincides(Vec3::new(11.0, 7.0, 8.0), 1e-9),
+        "{:?}",
+        frame.origin()
+    );
+    assert!(frame.x().coincides(Vec3::X, 1e-12) && frame.y().coincides(Vec3::Y, 1e-12));
+    assert!(frame.z().coincides(Vec3::Z, 1e-12));
+    let input = part.state_before(1).expect("the input is computed");
+    assert_eq!(part.features()[1].manipulator(input).expect("no reference"), None);
+
+    let mut part = block().part;
+    let at = edit_faces(
+        &mut part,
+        std::slice::from_ref(&top),
+        0.0,
+        shift_in(MotionSpace::Face, Vec3::new(0.0, 0.0, 2.0)),
+    )
+    .expect("the top rises");
+    let frame = frame_of(&part, at);
+    assert!(
+        frame.origin().coincides(Vec3::new(10.0, 5.0, 7.0), 1e-9),
+        "{:?}",
+        frame.origin()
+    );
+    assert!(frame.z().coincides(Vec3::Z, 1e-12));
+    assert!(frame.x().dot(Vec3::Z).abs() < 1e-12 && frame.y().coincides(Vec3::Z.cross(frame.x()), 1e-12));
+
+    let mut part = block().part;
+    let at = edit_faces(&mut part, &[top, bottom], 1.0, FaceMotion::NEUTRAL).expect("both move out");
+    let frame = frame_of(&part, at);
+    assert!(
+        frame.origin().coincides(Vec3::new(10.0, 5.0, 2.5), 1e-9),
+        "{:?}",
+        frame.origin()
+    );
+}
+
+#[test]
+fn the_distance_lies_on_the_normal_of_the_moved_face() {
+    // The top of the block shifted by 2 along its normal and moved by 1: the distance lies on the line from a point
+    // of the top where the shift takes it, at z = 7, along +z, and the point at 1 lies on the result, at z = 8.
+    let mut part = block().part;
+    let top = face_facing(last(&part), 0, Vec3::Z);
+    let at = edit_faces(
+        &mut part,
+        &[top],
+        1.0,
+        shift_in(MotionSpace::Face, Vec3::new(0.0, 0.0, 2.0)),
+    )
+    .expect("the top rises");
+    let locations = locations_at(&part, at);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].parameter, FeatureParameter::Distance);
+    assert!((locations[0].geometry.point(0.0).z - 7.0).abs() < 1e-9);
+    assert!((locations[0].geometry.point(1.0).z - 8.0).abs() < 1e-9);
 }

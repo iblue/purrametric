@@ -131,6 +131,7 @@ describe('the instances to vary', () => {
           fillet: null,
           curve: null,
           freeform: null,
+          manipulator: null,
           changedObjects: [],
         },
       },

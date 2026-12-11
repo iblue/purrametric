@@ -1,0 +1,280 @@
+//! Tests of faces of solids moved by a similarity ([`crate::OperationsWorld::move_faces`]), with the volumes by hand:
+//! a face moves by what the motion does to its surface as a set, and stays where the motion slides the surface along
+//! itself.
+
+use std::f64::consts::PI;
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::Surface;
+use pm_naming::{Name, Token};
+use pm_numerics::{Transform, Vec3, cos, sin, tan};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BlendKind, BodyId, BodyKind, FaceId, World};
+
+use crate::boolean_tests::{ball, block, name_all};
+use crate::draft_tests::spline_wall;
+use crate::local::tests::rounded_block;
+use crate::local_face_tests::holed;
+use crate::prelude::*;
+use crate::{LocalOperationError, MoveFacesError, SkinCell};
+
+fn name(token: Token, n: u32) -> Name {
+    Name::numbered(None, token, n)
+}
+
+/// The face of `body` whose normal at its inner point is `normal`.
+fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+        .expect("a face of that normal")
+        .id()
+}
+
+/// The faces `chosen` of the solid `body` moved by `motion` and offset by `distance`; each result checked. Every face
+/// keeps its name, a step face is named `Side`.
+fn moved(
+    world: &mut World,
+    body: BodyId,
+    chosen: &[FaceId],
+    motion: &Transform,
+    distance: f64,
+) -> Result<Option<Vec<BodyId>>, MoveFacesError> {
+    name_all(world);
+    let result = world.move_faces(body, chosen, motion, distance, |cell| match cell {
+        SkinCell::Body => name(Token::Body, 9),
+        SkinCell::Face(_, source) => source.clone(),
+        SkinCell::Step(_, source) => Name::created(
+            name(Token::MoveFace, 9),
+            Token::Side,
+            source.into_iter().cloned().collect(),
+        ),
+    })?;
+    name_all(world);
+    for &made in result.iter().flatten() {
+        assert_eq!(world.body(made).kind(), BodyKind::Solid);
+        assert_eq!(world.deep_check(Some(made)), vec![], "the full check");
+    }
+    Ok(result)
+}
+
+/// The volume of the one solid a motion made.
+fn volume_of_one(world: &World, bodies: &Option<Vec<BodyId>>) -> f64 {
+    let Some([one]) = bodies.as_deref() else {
+        panic!("one solid, got {bodies:?}");
+    };
+    world.body(*one).mass_properties(1e-9).expect("converges").volume
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+fn shift(x: f64, y: f64, z: f64) -> Transform {
+    Transform::from_translation(Vec3::new(x, y, z))
+}
+
+#[test]
+fn a_plane_face_moves_by_the_part_of_a_shift_along_its_normal_and_by_its_offset() {
+    // The block 20 × 10 × 10. Its top shifted askew moves by the 5 along its normal: 20 × 10 × 15. Shifted down by 5
+    // and offset by 2 it lies at 7. Shifted in its plane and offset by 5 it stays on its surface, at 15.
+    for (motion, distance, expected) in [
+        (shift(3.0, -2.0, 5.0), 0.0, 3000.0),
+        (shift(3.0, -2.0, -5.0), 2.0, 1400.0),
+        (shift(3.0, -2.0, 0.0), 5.0, 3000.0),
+    ] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        let top = facing(&world, body, Vec3::Z);
+        let result = moved(&mut world, body, &[top], &motion, distance).expect("a block has the move");
+        let volume = volume_of_one(&world, &result);
+        assert!(near(volume, expected), "{motion:?}: {volume}");
+        assert_eq!(world.body(result.expect("it moves")[0]).faces().count(), 6);
+    }
+}
+
+#[test]
+fn a_motion_that_slides_the_surface_of_a_face_along_itself_changes_nothing() {
+    // The top of a block: a shift in its plane, a turn about its normal through a point beside it, a scaling about a
+    // point of its plane.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let top = facing(&world, body, Vec3::Z);
+    let slide = shift(3.0, -2.0, 0.0)
+        .then(&Transform::from_rotation_about(
+            Vec3::new(40.0, 1.0, 10.0),
+            Vec3::Z,
+            0.8,
+        ))
+        .then(&Transform::from_scale_about(Vec3::new(-7.0, 3.0, 10.0), 2.5));
+    assert_eq!(moved(&mut world, body, &[top], &slide, 0.0), Ok(None));
+    // The wall of a hole about the vertical axis through (20, 20): a shift along the axis and a turn about it.
+    let mut world = World::new();
+    let (body, wall) = holed(&mut world, 20.0, 20.0, -1.0);
+    let slide = shift(0.0, 0.0, 7.0).then(&Transform::from_rotation_about(
+        Vec3::new(20.0, 20.0, 0.0),
+        Vec3::Z,
+        1.1,
+    ));
+    assert_eq!(moved(&mut world, body, &[wall], &slide, 0.0), Ok(None));
+    // A ball: a turn about an axis through its centre.
+    let mut world = World::new();
+    let centre = Vec3::new(1.0, 2.0, 3.0);
+    let body = ball(&mut world, 1, centre, 10.0);
+    let face = world.body(body).faces().next().expect("the sphere").id();
+    let slide = Transform::from_rotation_about(centre, Vec3::new(1.0, -1.0, 0.5), 0.9);
+    assert_eq!(moved(&mut world, body, &[face], &slide, 0.0), Ok(None));
+}
+
+#[test]
+fn a_plane_face_turned_about_an_axis_in_it_tilts_about_that_axis() {
+    // The top of the block 20 × 10 × 10 turned by θ about the line along y through its middle (10, 5, 10): the plane
+    // z = 10 − tan θ · (x − 10), under which the block keeps its volume 2000; its highest edge lies at x = 0, at
+    // 10 + 10 · tan θ.
+    let angle = 0.2;
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let top = facing(&world, body, Vec3::Z);
+    let turn = Transform::from_rotation_about(Vec3::new(10.0, 5.0, 10.0), Vec3::Y, angle);
+    let result = moved(&mut world, body, &[top], &turn, 0.0).expect("a wedge on a block");
+    assert!(near(volume_of_one(&world, &result), 2000.0));
+    let made = result.expect("it moves")[0];
+    assert_eq!(world.body(made).faces().count(), 6);
+    let tilted = facing(&world, made, Vec3::new(sin(angle), 0.0, cos(angle)));
+    let highest = world
+        .face(tilted)
+        .edges()
+        .flat_map(|edge| edge.vertices())
+        .map(|vertex| vertex.point().z)
+        .fold(0.0, f64::max);
+    assert!(near(highest, 10.0 + 10.0 * tan(angle)), "{highest}");
+    // The same turn about a point above the block: the plane also moves along its normal, by what the turn lifts the
+    // middle of the top.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let top = facing(&world, body, Vec3::Z);
+    let turn = Transform::from_rotation_about(Vec3::new(10.0, 5.0, 13.0), Vec3::Y, angle);
+    let result = moved(&mut world, body, &[top], &turn, 0.0).expect("a wedge on a block");
+    // The middle (10, 5, 10) goes to (10 − 3 sin θ, 5, 13 − 3 cos θ); the plane through it is at x = 10 at the height
+    // 13 − 3 cos θ − 3 sin θ tan θ = 13 − 3 / cos θ.
+    assert!(near(volume_of_one(&world, &result), 200.0 * (13.0 - 3.0 / cos(angle))));
+}
+
+#[test]
+fn the_wall_of_a_hole_scaled_about_a_point_of_its_axis_changes_its_radius_and_shifted_across_moves() {
+    // The block 40 × 40 × 20 with a through hole of radius 5 about the vertical axis through (20, 20). Scaled by 0.8
+    // about a point of the axis the wall has the radius 4: 32000 − 320π.
+    let mut world = World::new();
+    let (body, wall) = holed(&mut world, 20.0, 20.0, -1.0);
+    let scale = Transform::from_scale_about(Vec3::new(20.0, 20.0, 3.0), 0.8);
+    let result = moved(&mut world, body, &[wall], &scale, 0.0).expect("a narrower hole");
+    assert!(near(volume_of_one(&world, &result), 32000.0 - 320.0 * PI));
+    // Shifted by (3, 0, 7) the hole stands about the axis through (23, 20), as wide as before.
+    let mut world = World::new();
+    let (body, wall) = holed(&mut world, 20.0, 20.0, -1.0);
+    let wall_name = world.face(wall).name().clone();
+    let result = moved(&mut world, body, &[wall], &shift(3.0, 0.0, 7.0), 0.0).expect("the hole moved");
+    assert!(near(volume_of_one(&world, &result), 32000.0 - 500.0 * PI));
+    let made = result.expect("it moves")[0];
+    let moved_wall = world
+        .body(made)
+        .faces()
+        .find(|f| *f.name() == wall_name)
+        .expect("the wall");
+    let Surface::Cylinder(cylinder) = moved_wall.surface() else {
+        panic!("the wall stays a cylinder");
+    };
+    let origin = cylinder.frame().origin();
+    assert!(near(origin.x, 23.0) && near(origin.y, 20.0) && near(cylinder.radius(), 5.0));
+}
+
+#[test]
+fn a_ball_scaled_about_its_centre_grows_and_shifted_moves() {
+    let centre = Vec3::new(1.0, 2.0, 3.0);
+    let mut world = World::new();
+    let body = ball(&mut world, 1, centre, 10.0);
+    let face = world.body(body).faces().next().expect("the sphere").id();
+    let scale = Transform::from_scale_about(centre, 1.5);
+    let result = moved(&mut world, body, &[face], &scale, 0.0).expect("a larger ball");
+    assert!(near(volume_of_one(&world, &result), 4.0 / 3.0 * PI * 3375.0));
+    let mut world = World::new();
+    let body = ball(&mut world, 1, centre, 10.0);
+    let face = world.body(body).faces().next().expect("the sphere").id();
+    let result = moved(&mut world, body, &[face], &shift(5.0, 0.0, 0.0), 0.0).expect("the ball moved");
+    assert!(near(volume_of_one(&world, &result), 4.0 / 3.0 * PI * 1000.0));
+    let made = result.expect("it moves")[0];
+    let Surface::Sphere(sphere) = world.body(made).faces().next().expect("the sphere").surface() else {
+        panic!("the ball stays a ball");
+    };
+    assert!(sphere.frame().origin().dist(Vec3::new(6.0, 2.0, 3.0)) < 1e-9);
+}
+
+#[test]
+fn the_sides_of_a_block_scaled_about_their_middle_move_apart() {
+    // The four sides of the block 20 × 10 × 10 scaled by 1.5 about its middle: 30 × 15 × 10.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let sides = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y].map(|normal| facing(&world, body, normal));
+    let scale = Transform::from_scale_about(Vec3::new(10.0, 5.0, 5.0), 1.5);
+    let result = moved(&mut world, body, &sides, &scale, 0.0).expect("a wider block");
+    assert!(near(volume_of_one(&world, &result), 4500.0));
+}
+
+#[test]
+fn a_round_beside_a_moved_face_is_built_again_and_alone_changes_nothing() {
+    // The block 40 × 40 × 20 whose vertical edge at (40, 40) a blend rounds by 5. A side beside the round shifted by 1
+    // along its normal (and by more in its plane, which moves nothing): the block is 41 wide there, and the round is
+    // built again with its radius, 25 (1 − π/4) · 20 less than the sharp block.
+    let mut world = World::new();
+    let (body, round, side) = rounded_block(&mut world);
+    let round_name = world.face(round).name().clone();
+    let normal = world.face(side).normal(world.face(side).inner_point());
+    let along = Transform::from_translation(normal + Vec3::Z * 4.0);
+    let result = moved(&mut world, body, &[side], &along, 0.0).expect("the round follows");
+    assert!(near(volume_of_one(&world, &result), 32800.0 - 500.0 * (1.0 - PI / 4.0)));
+    let made = result.expect("it moves")[0];
+    let rebuilt = world
+        .body(made)
+        .faces()
+        .find(|f| *f.name() == round_name)
+        .expect("the round under its name");
+    let Some(BlendKind::Section(section, _)) = rebuilt.blend() else {
+        panic!("the round is a blend: {:?}", rebuilt.blend());
+    };
+    assert_eq!(section.constant_size(), Some(5.0));
+    // The round alone has no image of its own; it follows the faces it stands on, none of which is chosen.
+    let mut world = World::new();
+    let (body, round, _) = rounded_block(&mut world);
+    let alone = moved(&mut world, body, &[round], &shift(1.0, 1.0, 0.0), 0.0);
+    assert_eq!(alone, Err(MoveFacesError::Offset(LocalOperationError::OnlyBlends)));
+}
+
+#[test]
+fn a_surface_of_another_kind_moves_rigidly_and_has_no_image_under_a_scaling_of_its_lengths() {
+    // The wall over a spline, extruded 15 up, shifted by 2 across: the profile gains 30 × 2.
+    let height = 15.0;
+    let mut world = World::new();
+    let body = spline_wall(&mut world, height);
+    let before = world.body(body).mass_properties(1e-9).expect("converges").volume;
+    let wall = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
+        .expect("the spline wall")
+        .id();
+    let result = moved(&mut world, body, &[wall], &shift(0.0, 2.0, 0.0), 0.0).expect("the wall moved");
+    assert!(near(volume_of_one(&world, &result), before + 60.0 * height));
+    // Scaled, the length along its direction would be another parameter: no image.
+    let mut world = World::new();
+    let body = spline_wall(&mut world, height);
+    let wall = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
+        .expect("the spline wall")
+        .id();
+    let scaled = moved(&mut world, body, &[wall], &Transform::from_scale(2.0), 0.0);
+    assert_eq!(scaled, Err(MoveFacesError::NoImage(wall)));
+}

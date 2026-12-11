@@ -235,6 +235,7 @@ export const PROJECT_CURVE_FEATURE: FeatureModule<'projectCurve'> = {
   Page: ProjectCurvePage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'projectCurve',

@@ -95,6 +95,7 @@ export const KNIT_FEATURE: FeatureModule<'knit'> = {
   Page: KnitPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'knit',

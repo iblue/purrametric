@@ -297,6 +297,7 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   Page: CircularPatternPage,
   measures: null,
   markers: instanceMarkers,
+  manipulator: null,
   commands: [
     command({
       id: 'circularPattern',

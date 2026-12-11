@@ -88,6 +88,7 @@ function previewing(spec: FreeformSpec, freeform: FreeformReport | null): { read
           fillet: null,
           curve: null,
           freeform,
+          manipulator: null,
           changedObjects: [],
         },
       },

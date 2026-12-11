@@ -233,6 +233,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   Page: LoftPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'loft',

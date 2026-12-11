@@ -389,6 +389,7 @@ describe('activeView', () => {
     fillet: null,
     curve: null,
     freeform: null,
+    manipulator: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -430,6 +431,7 @@ describe('shownAnswer', () => {
     fillet: null,
     curve: null,
     freeform: null,
+    manipulator: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };

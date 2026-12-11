@@ -135,6 +135,7 @@ describe('markedErrors', () => {
       fillet: null,
       curve: null,
       freeform: null,
+      manipulator: null,
     };
     expect(markedErrors({ mode: editing(shown), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
     // The answer stays in view while the next preview is pending, and its error with it.
@@ -162,6 +163,7 @@ describe('markedErrors', () => {
       fillet: null,
       curve: null,
       freeform: null,
+      manipulator: null,
     };
     const unsupported: PreviewState = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
     for (const preview of [built, unsupported, { status: 'none' } as const]) {

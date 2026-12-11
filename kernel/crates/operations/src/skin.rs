@@ -144,7 +144,9 @@ pub enum SkinFace {
 /// |---|---|---|---|
 /// | the identity ([`FaceImage::identity`]) | S | the identity | 0 |
 /// | an offset ([`FaceImage::offset`]) | S | the identity | d |
-/// | onto another surface ([`FaceImage::onto`]): a drafted face, a face moved rigidly | given | given | 0 |
+/// | onto another surface ([`FaceImage::onto`]): a drafted face | given | given | 0 |
+/// | onto the surface of the face moved ([`FaceImage::moved`]): a face moved by a similarity | given | the identity | 0 |
+/// | any of them at a distance ([`FaceImage::at_distance`]) | as it was | as it was | d |
 ///
 /// The image of the face on S′ faces the side the face faces on S where μ keeps the sense of the plane, the other
 /// side where μ mirrors it: S′ ∘ μ has the orientation of S.
@@ -164,6 +166,9 @@ pub struct FaceImage {
     carry: Carry,
     /// d, along the normal of S′ on the side the face faces.
     distance: f64,
+    /// Whether S′ is the surface of the face under a similarity, with its parameters ([`FaceImage::moved`]): then it
+    /// is regular wherever the surface of the face is.
+    similar: bool,
 }
 
 impl FaceImage {
@@ -207,6 +212,7 @@ impl FaceImage {
             base: None,
             carry: Carry(None),
             distance,
+            similar: false,
         }
     }
 
@@ -250,7 +256,72 @@ impl FaceImage {
             base: Some(surface),
             carry: Carry(Some(map)),
             distance: 0.0,
+            similar: false,
         }
+    }
+
+    /// The image on the surface `surface`, which is the surface of the face moved by a similarity, with the
+    /// parameters of the face: the point S(u, v) of the face goes to `surface`(u, v), at the distance 0. Such a
+    /// surface has the shape of the surface of the face, so it is regular wherever that one is (also at a pole the
+    /// face holds), and the skin asks no proof of it as it does of a surface given with [`FaceImage::onto`].
+    ///
+    /// # Parameters
+    /// - `surface`: S′, e.g. the image of the surface of the face as a set
+    ///   ([`Surface::set_image`](pm_geometry::Surface::set_image)).
+    ///
+    /// # Preconditions
+    /// `surface` is of the kind of the surface of the face, and the map (u, v) ↦ `surface`(u, v) is the surface of
+    /// the face followed by a similarity, up to a change of its radii by one factor.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::FaceImage;
+    ///
+    /// // A ball of radius 10 grown to 15 about its centre.
+    /// let grown = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 15.0));
+    /// let image = FaceImage::moved(grown);
+    /// assert!(!image.is_identity() && image.base().is_some());
+    /// assert_eq!(image.distance(), 0.0);
+    /// ```
+    pub fn moved(surface: Surface) -> FaceImage {
+        FaceImage {
+            base: Some(surface),
+            carry: Carry(Some(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y))),
+            distance: 0.0,
+            similar: true,
+        }
+    }
+
+    /// This image at the distance `distance` along the normal of its surface instead of its own distance: every
+    /// point of the face first goes where this image takes it, then along the normal of S′ there.
+    ///
+    /// # Parameters
+    /// - `distance`: how far, in mm, positive towards the side the face faces.
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Frame2, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::FaceImage;
+    ///
+    /// let lifted = Surface::Plane(Plane::new(Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("a frame")));
+    /// let image = FaceImage::onto(lifted, Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y)).at_distance(2.0);
+    /// assert!(image.base().is_some());
+    /// assert_eq!(image.distance(), 2.0);
+    /// // The identity at a distance is the offset by it.
+    /// assert_eq!(FaceImage::identity().at_distance(2.0).distance(), FaceImage::offset(2.0).distance());
+    /// ```
+    pub fn at_distance(self, distance: f64) -> FaceImage {
+        assert!(
+            distance.is_finite(),
+            "a face is offset by a finite distance, got {distance}"
+        );
+        FaceImage { distance, ..self }
     }
 
     /// S′; none where the image lies on the surface of the face itself.
@@ -839,6 +910,9 @@ struct Moving {
     original: Surface,
     /// Whether the base surface is the surface of the face, with its parameters.
     on_own: bool,
+    /// Whether the base surface is regular wherever the surface of the face is: that surface itself, or its image
+    /// under a similarity with its parameters ([`FaceImage::moved`]).
+    regular_as_own: bool,
     /// μ.
     carry: Carry,
     /// The distance along the normal of the face, as given.
@@ -867,6 +941,7 @@ impl Moving {
             surface: base.straight_beyond(own),
             original: face.surface().clone(),
             on_own: image.base.is_none() && image.carry.0.is_none(),
+            regular_as_own: image.similar || (image.base.is_none() && image.carry.0.is_none()),
             carry: image.carry,
             distance: image.distance,
             signed: image.distance * sign_of(facing),
@@ -1735,7 +1810,8 @@ impl Needed {
 /// A base surface the face does not lie on (an image onto another surface, [`FaceImage::onto`]) is regular only where
 /// that is proven ([`Surface::is_proven_regular_over`]): over the box of what is held, else the face fails, and with the
 /// room where it is proven over that as well. The surface of the face itself is regular where the face lies, by its
-/// creator, and runs on as far as its domain does.
+/// creator, and runs on as far as its domain does; so does its image under a similarity ([`FaceImage::moved`]), which
+/// has its shape.
 ///
 /// # Errors
 /// [`SkinError::SurfaceEnds`] where its base surface has no offset over the box of what is held, or is not proven
@@ -1743,7 +1819,7 @@ impl Needed {
 fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, SkinError> {
     let wanted = needed.widened(&moving.surface, 0.0);
     let room = needed.widened(&moving.surface, needed.room);
-    let (held, around) = if moving.on_own {
+    let (held, around) = if moving.regular_as_own {
         // What of that the surface has: beyond an end of the surface there is nothing to offset.
         let within = |region: Box2| moving.surface.domain(region).range;
         (within(wanted), within(room))

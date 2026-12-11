@@ -192,6 +192,7 @@ describe('the marks of the open page', () => {
         fillet: null,
         curve: null,
         freeform: null,
+        manipulator: null,
         changedObjects: [],
       },
     },

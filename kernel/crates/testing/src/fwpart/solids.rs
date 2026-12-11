@@ -1362,7 +1362,7 @@ impl Builder {
     /// An old `moveFace`: the faces named moved along their normals, as a Move Face. The old distance is signed and
     /// `flip` negates it; the kernel's is its magnitude, and `flip` (into the material) where the two together point
     /// into it. An expression of the old distance drives the distance, composed as `-(…)` where the kernel's distance
-    /// is the old one negated. An old distance of 0 is translated as it is and fails as it failed there.
+    /// is the old one negated. An old distance of 0, which failed there, is translated as it is and moves nothing.
     pub(super) fn move_face(&mut self, f: &OldFeature<'_>) -> Step {
         let mut faces = Vec::new();
         for name in f.strings("faces") {

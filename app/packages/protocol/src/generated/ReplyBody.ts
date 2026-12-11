@@ -138,6 +138,15 @@ views: Array<ModelView>,
  */
 parameters: Array<ParameterView>, 
 /**
+ * Where the manipulator of the motion of a changed or inserted move of faces stands in the state before it:
+ * the frame of the motion at the middle of the faces, moved by the shift. A drag along one of its axes
+ * changes that coordinate of the shift, a turn about one the angle about that axis, a scaling about its
+ * origin the factor. None for other changes and other features, and where the state before the feature is
+ * not computed, its faces do not resolve or their middle is not found. Boxed, because it is larger than the
+ * rest of a reply needs to be for the many replies without it.
+ */
+manipulator: FrameView | null, 
+/**
  * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
  * matching; none for other changes and other features, and where the state before the loft is not computed or
  * its sections cannot be matched.

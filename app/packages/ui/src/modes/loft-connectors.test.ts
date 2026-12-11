@@ -292,6 +292,7 @@ describe('the connectors of the open page', () => {
         fillet: null,
         curve: null,
         freeform: null,
+        manipulator: null,
         changedObjects: [],
       },
     },

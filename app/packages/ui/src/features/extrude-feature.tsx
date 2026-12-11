@@ -1010,6 +1010,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   Page: ExtrudePage,
   measures: EXTRUDE_MEASURES,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'extrude',

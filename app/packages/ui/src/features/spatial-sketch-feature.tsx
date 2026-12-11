@@ -26,6 +26,7 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   Page: SpatialSketchPage,
   measures: null,
   markers: null,
+  manipulator: null,
   commands: [
     command({
       id: 'spatialSketch',
