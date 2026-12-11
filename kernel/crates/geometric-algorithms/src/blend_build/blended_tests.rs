@@ -203,7 +203,7 @@ fn the_isoline_on_a_sphere_about_the_axis_of_the_ring_is_its_fit() {
             unreachable!("a contact curve about an axis is a circle")
         };
         let start = contact.on_support.eval(0.0);
-        let winding = sphere.winding_of(circle);
+        let winding = sphere.winding_of(circle).expect("the contact circle passes no pole");
         let (fit, error) = supports[i]
             .fit_pcurve(vec![0.0, TAU], Some(Vec2::new(winding, 0.0)), |t| {
                 let near = Vec2::new(start.x + winding * t / TAU, start.y);

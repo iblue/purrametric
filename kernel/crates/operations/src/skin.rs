@@ -56,9 +56,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Transform, Vec2, Vec3,
-    classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
-    part_bound, same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
+    compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance, part_bound,
+    same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -102,15 +102,17 @@ pub enum SkinError {
     /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
     /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a
     /// vertex of its boundary that splits in both skins, whose new edges would have to be joined by faces between them.
+    /// Or a point of the vertex, or an edge between its points, would need a tolerance above the bound of the world.
     VertexSplits(VertexId),
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so
     /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): a face of two
     /// loops that are not rings.
     LoopsPass(FaceId),
-    /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found, or a
-    /// curve the edge has to run on along ends before its new vertex or leaves the domain of the surface of a face of
-    /// it on the way (a meridian of a sphere run on past its pole).
+    /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found or holds
+    /// only to more than the bound of the tolerances of the world, or a curve the edge has to run on along ends
+    /// before its new vertex or leaves the domain of the surface of a face of it on the way (a meridian of a sphere
+    /// run on past its pole).
     EdgeLost(EdgeId),
     /// The face is deleted ([`patched`]), and the faces around the gap it leaves do not close it: they meet neither in
     /// one point nor in the points every three of them meet in with edges between them, the faces across a face
@@ -577,9 +579,9 @@ struct StepPlan {
 /// The plan of a skin: the new geometry of every object, in the order of [`Skin`], with the range of every new edge
 /// between its new vertices in the direction of its new curve.
 ///
-/// Invariant: a plan that exists can be built: every edge keeps a length, and every curve is defined over its
-/// range. A plan without faces has no edges, vertices or steps either, and at least one gap. Established by
-/// [`planned`].
+/// Invariant: a plan that exists can be built: every edge keeps a length, every curve is defined over its range, and
+/// every tolerance of an edge and of a point of a vertex is within the bound of the world. A plan without faces has
+/// no edges, vertices or steps either, and at least one gap. Established by [`planned`].
 pub(crate) struct Plan {
     faces: Vec<(FaceId, FacePlan)>,
     edges: Vec<(Image, EdgePlan)>,
@@ -3198,11 +3200,10 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             }
             // An image runs on along its curves beyond the old ends of its edge: there its tolerance covers how far the
             // curve of each lane lies from its curve, as it covers that over the old range.
-            for ((image, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
+            for ((_, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
                 if plan.span.is_none() {
                     let surface_of = |lane: LaneId| &face_plans[index[&world.lane(lane).face().id()]].1.surface;
-                    plan.tol = run_on_tolerance(plan, range, surface_of)
-                        .ok_or(Stop::Fails(SkinError::EdgeLost(image.edge())))?;
+                    plan.tol = run_on_tolerance(plan, range, surface_of);
                 }
             }
             // The images of a step and the corners of its face lie on it within its deviation.
@@ -3221,6 +3222,25 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                         .fold(0.0, |most, s| larger_tolerance(most, s.deviation));
                     corner.tol = floored_tolerance(larger_tolerance(corner.tol, deviation));
                 }
+            }
+            // A plan holds only tolerances the world can store: an edge or a point of a vertex that would need more
+            // than its bound is not where the plan put it.
+            let bound = world.tolerance_bound();
+            let stored = |tol: f64| {
+                compare_exact(
+                    tol,
+                    bound,
+                    "a tolerance against the bound of the world, which it holds exactly: a tolerance at it is kept",
+                ) != Ordering::Greater
+            };
+            if let Some((image, _)) = edge_plans.iter().find(|(_, plan)| !stored(plan.tol)) {
+                return Err(Stop::Fails(SkinError::EdgeLost(image.edge())));
+            }
+            if let Some((id, _)) = vertex_plans.iter().find(|(_, vertex)| {
+                !(vertex.points.iter().all(|&(_, tol)| stored(tol))
+                    && vertex.corners.iter().all(|corner| stored(corner.tol)))
+            }) {
+                return Err(Stop::Fails(at_node(*id, SkinError::VertexSplits(*id))));
             }
             let plan = Plan {
                 faces: face_plans,
@@ -3646,8 +3666,8 @@ fn new_range(
 /// The tolerance of the new edge `plan`, an image, over its new range `range`: its own, raised to how far the curve of
 /// each lane, on the surface `surface_of` gives for the lane, lies from the new curve where the range reaches beyond
 /// the old ends of the edge (`at`). Over the old range the plan holds its curves within its tolerance already; beyond,
-/// a curve run on (a fitted curve of the parameter plane past its data) may part from the curve in space. None where
-/// that needs more than the largest local tolerance ([`MAX_LOCAL_TOL`]): the curves run on apart.
+/// a curve run on (a fitted curve of the parameter plane past its data) may part from the curve in space. Whether the
+/// world can store it is decided with every tolerance of the plan.
 ///
 /// # Preconditions
 /// `plan` is an image, no branch: `at` is the old range of the edge, in the direction of the new curve.
@@ -3655,11 +3675,7 @@ fn new_range(
 /// # Cost
 /// Nothing where the range stays within the old one; else per lane and end it reaches beyond one measure of the
 /// deviation ([`GeometricAlgorithmsCurve::deviation_on_surface`]).
-fn run_on_tolerance<'a>(
-    plan: &EdgePlan,
-    (lo, hi): (f64, f64),
-    surface_of: impl Fn(LaneId) -> &'a Surface,
-) -> Option<f64> {
+fn run_on_tolerance<'a>(plan: &EdgePlan, (lo, hi): (f64, f64), surface_of: impl Fn(LaneId) -> &'a Surface) -> f64 {
     let [t0, t1] = plan.at;
     let beyond = [(lo, t0), (t1, hi)]
         .into_iter()
@@ -3670,12 +3686,7 @@ fn run_on_tolerance<'a>(
             tol = larger_tolerance(tol, plan.curve.deviation_on_surface(surface_of(*lane), pcurve, a, b));
         }
     }
-    (compare_exact(
-        tol,
-        MAX_LOCAL_TOL,
-        "a stored tolerance against the bound of every local tolerance, which the world holds exactly",
-    ) != Ordering::Greater)
-        .then_some(tol)
+    tol
 }
 
 /// See [`crate::OperationsWorld::offset_faces`].
