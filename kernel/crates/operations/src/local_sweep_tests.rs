@@ -4,7 +4,13 @@
 //! the column apart, the face moved on its own primitive (the radius of the ball, the radius of the column, its start
 //! or its end), the two united, and every edge between the same two faces rounded with the same radius where such an
 //! edge exists. A case passes where the operation gives the solids of the general case (their number and, solid by
-//! solid, volume and area, each passing the full check), or fails where the general case cannot be built.
+//! solid, volume and area, each passing the full check), or fails where the general case cannot be built. Where the
+//! general case shows a face that the solid before the move does not have (the start of a column that lies inside
+//! the ball), the solid does not determine the result: the operation cannot know that face, and a failure or any
+//! solid that passes the full check is right.
+//!
+//! [`explore`] runs the whole sweep, chosen by the environment, and prints it. The tests of this module run a
+//! bounded part of it with every build: the layouts whose cases all pass, over [`GATE_DISTANCES`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -288,6 +294,9 @@ pub(crate) enum Outcome {
     Differs(Result<Vec<Measure>, String>, Vec<Measure>),
     /// The operation or the general case aborts.
     Aborts(String),
+    /// The general case shows the face `.0`, which the solid before the move does not have: the solid does not
+    /// determine the result. What the operation gives, a failure or solids that pass the full check.
+    Undetermined(Part, Result<Vec<Measure>, String>),
 }
 
 impl Outcome {
@@ -313,12 +322,17 @@ impl Outcome {
             Outcome::OnlyMoved(moved, general) => format!("{} | the general case: {general}", given(moved)),
             Outcome::Differs(moved, general) => format!("{} against {}", given(moved), solids(general)),
             Outcome::Aborts(text) => text.clone(),
+            Outcome::Undetermined(part, moved) => format!("{} | the general case shows {part:?}", given(moved)),
         }
     }
 
-    /// Whether the operation did what the general case does: the same solids, or a failure where it fails.
+    /// Whether the operation did what the general case does: the same solids, or a failure where it fails; or
+    /// whatever it did where the solid does not determine the result.
     pub(crate) fn passes(&self) -> bool {
-        matches!(self, Outcome::Same | Outcome::OtherCounts(..) | Outcome::BothFail(..))
+        matches!(
+            self,
+            Outcome::Same | Outcome::OtherCounts(..) | Outcome::BothFail(..) | Outcome::Undetermined(..)
+        )
     }
 
     /// A short word for the kind of the outcome.
@@ -332,6 +346,7 @@ impl Outcome {
             Outcome::OnlyMoved(..) => "ONLY-MOVED",
             Outcome::Differs(..) => "DIFFERS",
             Outcome::Aborts(_) => "ABORTS",
+            Outcome::Undetermined(..) => "undetermined",
         }
     }
 }
@@ -358,6 +373,23 @@ fn general(case: &Case) -> Result<Vec<Measure>, String> {
     let bodies = layout.united(&mut world)?;
     rounded(&mut world, layout, &bodies, &rounds, case.radius)?;
     measures(&mut world, &bodies)
+}
+
+/// The face of the general case of `case` that the solid before the move does not have, if there is one: a part of
+/// the ball or the column that is hidden in the solid before the move and shows in the sharp solid built with the
+/// face moved.
+fn brought_to_light(case: &Case) -> Result<Option<Part>, String> {
+    let mut before = World::new();
+    let old = case.layout.united(&mut before)?;
+    let layout = case.layout.moved(case.part, case.distance);
+    let mut after = World::new();
+    let new = layout.united(&mut after)?;
+    let shows = |layout: Layout, world: &World, bodies: &[BodyId], part| {
+        bodies.iter().any(|&b| !layout.faces(world, b, part).is_empty())
+    };
+    Ok([Part::Sphere, Part::Side, Part::Start, Part::End]
+        .into_iter()
+        .find(|&part| !shows(case.layout, &before, &old, part) && shows(layout, &after, &new, part)))
 }
 
 /// The operation of `case`: the solid built, rounded, and the face moved. The outer error is that of building the
@@ -414,6 +446,13 @@ pub(crate) fn run(case: &Case) -> Outcome {
         Ok(Err(none)) => return Outcome::NoCase(none),
         Err(payload) => return Outcome::Aborts(format!("the operation: {}", abort_text(payload))),
     };
+    let checked = |moved: &Result<Vec<Measure>, String>| match moved {
+        Ok(_) => true,
+        Err(error) => !error.starts_with("the full check") && !error.starts_with("volume"),
+    };
+    if let (true, Ok(Some(part))) = (checked(&moved), brought_to_light(case)) {
+        return Outcome::Undetermined(part, moved);
+    }
     let general = match catch_unwind(AssertUnwindSafe(|| general(case))) {
         Ok(general) => general,
         Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
@@ -551,6 +590,10 @@ pub(crate) const DISTANCES: [f64; 24] = [
     19.0, 23.0, 31.0, 42.0, 50.0, 64.0,
 ];
 
+/// The distances of the part of the sweep that runs with every build: to either side one within the radius of the
+/// rounds, one between that and the radius of the column, and one beyond the radius of the ball, of [`DISTANCES`].
+pub(crate) const GATE_DISTANCES: [f64; 6] = [-31.0, -12.0, -1.0, 1.0, 12.0, 31.0];
+
 /// Runs every case of `cases` on `threads` threads; the outcome and the seconds of each, in their order.
 pub(crate) fn run_all(cases: &[Case], threads: usize) -> Vec<(Outcome, f64)> {
     let next = AtomicUsize::new(0);
@@ -632,4 +675,97 @@ fn explore() {
     }
     let passed = results.iter().filter(|(outcome, _)| outcome.passes()).count();
     println!("SWEEP passed {passed} of {}", results.len());
+}
+
+/// Runs the cases of the layout `layout_name` in the orientations `turns` with the sets of rounds `rounds`, every
+/// face over [`GATE_DISTANCES`], and asserts that each that is a case passes ([`Outcome::passes`]).
+fn assert_sweep_passes(layout_name: &str, turns: &[&str], rounds: &[&str]) {
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == layout_name)
+        .expect("a layout of the sweep")
+        .1;
+    let mut failed = Vec::new();
+    for (turn_name, axes) in orientations().into_iter().filter(|(name, _)| turns.contains(name)) {
+        for (rounds_name, pairs) in round_sets().into_iter().filter(|(name, _)| rounds.contains(name)) {
+            for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
+                for distance in GATE_DISTANCES {
+                    let outcome = run(&Case {
+                        layout: layout.turned(axes),
+                        rounds: pairs.clone(),
+                        radius: ROUND_RADIUS,
+                        part,
+                        distance,
+                    });
+                    if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
+                        let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+                        failed.push(format!(
+                            "{layout_name} {turn_name} {rounds_name} {part:?} {distance}: {} {detail}",
+                            outcome.kind()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Every orientation of the sweep.
+const ALL_TURNS: [&str; 4] = ["y", "x", "z", "oblique"];
+
+/// Every set of rounds of the sweep that rounds an edge.
+const ALL_ROUNDS: [&str; 7] = [
+    "sphere-side",
+    "sphere-start",
+    "sphere-end",
+    "side-start",
+    "side-end",
+    "sphere-column",
+    "all",
+];
+
+#[test]
+fn the_sharp_ball_and_column_of_the_reports_pass_in_every_orientation() {
+    assert_sweep_passes("report", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_sharp_ball_and_column_off_centre_pass_in_every_orientation() {
+    assert_sweep_passes("off-centre", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_sharp_ball_and_wide_column_pass_in_every_orientation() {
+    assert_sweep_passes("wide", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_sharp_column_through_the_ball_passes_in_every_orientation() {
+    assert_sweep_passes("through", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_sharp_ball_on_the_side_of_the_column_passes_in_every_orientation() {
+    assert_sweep_passes("ball-on-side", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_sharp_ball_on_the_rim_of_the_column_passes_in_every_orientation() {
+    assert_sweep_passes("ball-on-rim", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
+fn the_rounded_column_through_the_ball_passes() {
+    assert_sweep_passes("through", &["y"], &ALL_ROUNDS);
+}
+
+#[test]
+fn the_rounded_ball_and_wide_column_pass() {
+    assert_sweep_passes("wide", &["y"], &ALL_ROUNDS);
+}
+
+#[test]
+fn the_rounded_ball_on_the_side_of_the_column_passes() {
+    assert_sweep_passes("ball-on-side", &["y"], &ALL_ROUNDS);
 }
