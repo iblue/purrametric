@@ -177,12 +177,13 @@ impl World {
         for (&f, (surface, _)) in faces.iter().zip(surfaces) {
             let face = self.faces.get_mut(f);
             face.surface = surface;
-            if let Some(BlendKind::Section(section)) = &face.blend {
-                // The reflection exchanges the sides of a chamfer with the orientation, below.
+            if let Some(BlendKind::Section(section, edge)) = &face.blend {
+                // The reflection exchanges the sides of a chamfer and of the faces of its edge with the orientation,
+                // below.
                 let image = BlendSection::similar(section, factor, false);
                 // A circle under the factor 1 has no sides and stays the shared object it is.
                 if !Arc::ptr_eq(&image, section) {
-                    face.blend = Some(BlendKind::Section(image));
+                    face.blend = Some(BlendKind::Section(image, edge.clone()));
                 }
             }
         }

@@ -44,7 +44,8 @@ use pm_naming::Name;
 use pm_numerics::{Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, LoopSpec, VertexId, World,
+    BlendEdge, BlendKind, BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, LoopSpec, VertexId,
+    World,
 };
 
 use crate::boolean::{BoolOp, BooleanError};
@@ -454,7 +455,7 @@ fn kind_under_a_blend(lane: LaneRef<'_>, t: f64) -> Option<FeatureKind> {
     let band = edge
         .lanes()
         .find(|other| other.id() != lane.id())
-        .filter(|other| matches!(other.face().blend(), Some(BlendKind::Section(_))))?;
+        .filter(|other| matches!(other.face().blend(), Some(BlendKind::Section(_, _))))?;
     let bends = band.normal_curvature_across(t)? - lane.normal_curvature_across(t)?;
     let extent = band.face().space_box().diagonal();
     match touch_zone(extent, bends, floored_tolerance(edge.tolerance())) {
@@ -1638,10 +1639,16 @@ fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: Featu
 fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Name) -> BodyId {
     let copy = world.copy_body_mapped(body);
     world.body_mut(copy.body).set_name(name(SkinCell::Body));
+    let mut names: Vec<(Name, Name)> = Vec::with_capacity(copy.faces.len());
     for &(old, new) in &copy.faces {
-        let renamed = name(SkinCell::Face(old, world.face(new).name()));
+        let source = world.face(new).name().clone();
+        let renamed = name(SkinCell::Face(old, &source));
+        names.push((source, renamed.clone()));
         world.face_mut(new).set_name(renamed);
     }
+    // A blend records the faces of its edge by the names they had.
+    let faces: Vec<FaceId> = copy.faces.iter().map(|&(_, new)| new).collect();
+    world.rename_blend_edges(&faces, BlendEdge::renaming(&names));
     let edges: Vec<EdgeId> = world.body(copy.body).edges().map(|e| e.id()).collect();
     for edge in edges {
         world.edge_mut(edge).clear_name();

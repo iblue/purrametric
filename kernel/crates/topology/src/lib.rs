@@ -60,7 +60,8 @@ pub use handles::{
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 pub use objects::{
-    BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex,
+    BlendEdge, BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell,
+    Vertex,
 };
 pub use spec::{LanePos, LaneSpec, LoopSpec};
 pub use transform::ImageError;

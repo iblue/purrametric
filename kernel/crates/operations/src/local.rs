@@ -958,7 +958,7 @@ pub(crate) fn taken_out(
 /// # Cost
 /// O(lanes of the face).
 fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
-    if !matches!(face.blend(), Some(BlendKind::Section(_))) {
+    if !matches!(face.blend(), Some(BlendKind::Section(_, _))) {
         return Vec::new();
     }
     let recorded = |side| face.lanes().any(|l| l.blend_side() == Some(side));
@@ -977,7 +977,7 @@ fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
 /// and whether the ends of the bands a corner or end face joins have a sharp vertex, is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
-        Some(BlendKind::Section(section)) => section
+        Some(BlendKind::Section(section, _)) => section
             .laws()
             .into_iter()
             .flatten()
@@ -1380,7 +1380,7 @@ pub(crate) mod tests {
         let rounds: Vec<FaceId> = world
             .body(body)
             .faces()
-            .filter(|face| matches!(face.blend(), Some(BlendKind::Section(_))))
+            .filter(|face| matches!(face.blend(), Some(BlendKind::Section(_, _))))
             .map(|face| face.id())
             .collect();
         assert_eq!(rounds.len(), 1, "one round");
@@ -1901,7 +1901,7 @@ pub(crate) mod tests {
             .faces()
             .find(|f| f.name() == world.face(round).name())
             .expect("the round, by its name");
-        assert_eq!(again.blend(), world.face(round).blend());
+        assert_eq!(again.blend().map(either_way), world.face(round).blend().map(either_way));
         assert_eq!(world.body(result[0]).faces().count(), 7, "no step face");
         let unchanged = world.body(body).mass_properties(1e-9).expect("converges").volume;
         assert!((unchanged - before).abs() < 1e-9, "the given solid stays");
@@ -2052,7 +2052,7 @@ pub(crate) mod tests {
     /// The offset of the chamfer face `face` at its support named `support`, as the face records it: the offset of its
     /// section on the side whose lanes have that support across.
     fn offset_at(world: &World, face: FaceId, support: &Name) -> f64 {
-        let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+        let Some(BlendKind::Section(section, _)) = world.face(face).blend() else {
             panic!("a blend of a cross section");
         };
         let [left, right] = section.constant_offsets().expect("constant offsets");
@@ -2177,7 +2177,7 @@ pub(crate) mod tests {
             .faces()
             .find(|f| f.name() == world.face(conic).name())
             .expect("the conic, by its name");
-        assert_eq!(again.blend(), world.face(conic).blend());
+        assert_eq!(again.blend().map(either_way), world.face(conic).blend().map(either_way));
 
         let mut general = World::new();
         let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
@@ -2233,7 +2233,7 @@ pub(crate) mod tests {
         let faces = blended_with(&mut world, body, &[vertical], section(), &courses);
         assert_eq!(faces.len(), 2, "the round is split at the middle control");
         let recorded = |world: &World, face: FaceId| -> Vec<(f64, f64)> {
-            let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+            let Some(BlendKind::Section(section, _)) = world.face(face).blend() else {
                 panic!("a round");
             };
             let [Some(size), None] = section.laws() else {
@@ -2674,12 +2674,26 @@ pub(crate) mod tests {
         (body, lower, upper)
     }
 
-    /// The names and kinds of the blend faces of `body`, ascending.
+    /// The record `blend` read the way in which the face of its edge on its left has the lower name: a blend reads
+    /// along its edge, which a build again may run the other way, and read the other way its section and the faces of
+    /// its edge exchange their sides ([`BlendKind::swapped`]); two records of one blend are then equal.
+    pub(crate) fn either_way(blend: &BlendKind) -> BlendKind {
+        match blend {
+            BlendKind::Section(_, Some(edge))
+                if edge.face(pm_topology::BlendSide::Left) > edge.face(pm_topology::BlendSide::Right) =>
+            {
+                blend.swapped()
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// The names and kinds of the blend faces of `body`, ascending, each record read one way ([`either_way`]).
     pub(crate) fn blend_names(world: &World, body: BodyId) -> Vec<(Name, BlendKind)> {
         let mut names: Vec<(Name, BlendKind)> = world
             .body(body)
             .faces()
-            .filter_map(|f| Some((f.name().clone(), f.blend()?.clone())))
+            .filter_map(|f| Some((f.name().clone(), either_way(f.blend()?))))
             .collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names

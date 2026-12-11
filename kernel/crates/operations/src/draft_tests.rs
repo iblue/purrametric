@@ -285,7 +285,7 @@ fn a_blend_on_drafted_sides_is_built_again_with_its_radius_and_alone_changes_not
         .faces()
         .find(|f| *f.name() == round_name)
         .expect("the round under its name");
-    let Some(BlendKind::Section(section)) = rebuilt.blend() else {
+    let Some(BlendKind::Section(section, _)) = rebuilt.blend() else {
         panic!("the round is a blend: {:?}", rebuilt.blend());
     };
     assert!(section.is_ball_arc() && section.constant_size() == Some(5.0));
@@ -313,7 +313,7 @@ fn a_round_of_a_chord_width_on_drafted_sides_is_built_again_with_its_width() {
     let vertical = edge(&world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
     let round = blended(&mut world, body, &[vertical], width())[0];
     let recorded = |world: &World, face: FaceId| match world.face(face).blend() {
-        Some(BlendKind::Section(section)) => section.as_ref().clone(),
+        Some(BlendKind::Section(section, _)) => section.as_ref().clone(),
         other => panic!("a blend of a cross section, not {other:?}"),
     };
     assert_eq!(recorded(&world, round), width(), "the face records the width as given");

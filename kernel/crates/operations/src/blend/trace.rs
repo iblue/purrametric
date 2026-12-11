@@ -83,8 +83,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, VertexRef,
-    World,
+    BlendEdge, BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId,
+    VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -2888,7 +2888,7 @@ fn inherited_corner(
                 && !e.is_smooth()
                 && e.faces().count() == 2
                 && e.faces()
-                    .all(|f| matches!(f.blend(), Some(BlendKind::Section(section)) if section == own))
+                    .all(|f| matches!(f.blend(), Some(BlendKind::Section(section, _)) if section == own))
         })
         .collect();
     let [mitre] = candidates.as_slice() else {
@@ -2992,7 +2992,7 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
         .edge(edge)
         .faces()
         .filter(|f| {
-            matches!(f.blend(), Some(BlendKind::Section(section)) if section == own)
+            matches!(f.blend(), Some(BlendKind::Section(section, _)) if section == own)
                 && round_is_convex(*f, radius) == Some(chain.convex)
         })
         .map(|f| f.id())
@@ -10163,7 +10163,7 @@ impl<'w> Builder<'w> {
             } else {
                 Facing::Inward
             },
-            blend: BlendKind::Section(chain.recorded[&piece.edge].clone()),
+            blend: self.record(piece),
             loops,
             contacts,
         })
@@ -12153,7 +12153,7 @@ impl<'w> Builder<'w> {
             cell: BlendCell::Blend(piece.edge),
             surface: piece.blended.surface.clone(),
             facing,
-            blend: BlendKind::Section(chain.recorded[&piece.edge].clone()),
+            blend: self.record(piece),
             loops: vec![align_uses(&piece.blended.surface, &uses, &self.curves, facing)],
             contacts,
         })
@@ -12176,6 +12176,23 @@ impl<'w> Builder<'w> {
         } else {
             BlendSide::Right
         }
+    }
+
+    /// The record of the blend face of `piece` ([`BlendKind::Section`]): its own section as given
+    /// ([`Chain::recorded`]) and the two faces of its blended edge by their names on the sides of the blend
+    /// ([`BlendEdge`], [`Self::blend_side`]), the faces of the edge whatever faces the ball touches on the way.
+    ///
+    /// # Cost
+    /// O(log edges of the chain).
+    fn record(&self, piece: &TracedPiece) -> BlendKind {
+        let chain = &self.chains[piece.chain];
+        let lanes = support_lanes(self.world.edge(piece.edge), piece.convex);
+        let named = |side: usize| lanes[side].face().name().clone();
+        let edge = match self.blend_side(piece, 0) {
+            BlendSide::Left => BlendEdge::new(named(0), named(1)),
+            BlendSide::Right => BlendEdge::new(named(1), named(0)),
+        };
+        BlendKind::Section(chain.recorded[&piece.edge].clone(), Some(Arc::new(edge)))
     }
     /// The use of a segment of a contact curve in the loop of its piece, forwards, adding its curve: the contact curve
     /// itself over the segment, or the edge it lies on with the curve of the contact on the blend mapped to the

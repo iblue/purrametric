@@ -7497,6 +7497,12 @@ fn a_chamfer_records_on_its_contact_lanes_the_support_each_offset_belongs_to_and
     };
     assert!((area(left) - 80.0).abs() < 1e-9, "{}", area(left));
     assert!((area(right) - 90.0).abs() < 1e-9, "{}", area(right));
+    // The face records the faces of its edge on the same sides, by their names.
+    let Some(BlendKind::Section(_, Some(record))) = world.face(chamfer).blend() else {
+        panic!("the faces of the edge recorded");
+    };
+    assert_eq!(record.face(BlendSide::Left), world.face(left).name());
+    assert_eq!(record.face(BlendSide::Right), world.face(right).name());
     assert_eq!(
         world.face(chamfer).lanes().filter(|l| l.blend_side().is_none()).count(),
         2,
@@ -7532,10 +7538,14 @@ fn the_bands_at_a_corner_record_their_supports_and_the_corner_records_none() {
             recorded(&world, face, Some(BlendSide::Right)),
         ];
         match world.face(face).blend() {
-            Some(BlendKind::Section(_)) => {
+            Some(BlendKind::Section(_, record)) => {
                 let [[left], [right]] = [&read[0][..], &read[1][..]] else {
                     panic!("one support per side");
                 };
+                // The faces of its edge, recorded on the sides of its lanes.
+                let record = record.as_ref().expect("the faces of the edge recorded");
+                assert_eq!(record.face(BlendSide::Left), world.face(*left).name());
+                assert_eq!(record.face(BlendSide::Right), world.face(*right).name());
                 let mut pair = vec![world.face(*left).name().clone(), world.face(*right).name().clone()];
                 pair.sort();
                 assert!(

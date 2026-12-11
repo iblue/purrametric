@@ -552,6 +552,54 @@ impl World {
         edge
     }
 
+    /// Renames the faces each blend face among `faces` records as the faces of its edge ([`BlendEdge::renamed`]) by
+    /// `rename`, the new name of the face of each old name: what an operation that gives the faces of a body new names
+    /// does with the records of its blends. A record whose faces `rename` has no one new name for is dropped, and its
+    /// band is read from its lanes alone.
+    ///
+    /// # Preconditions
+    /// Every face of `faces` is in the world.
+    ///
+    /// # Cost
+    /// Per blend face with a record two calls of `rename`.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Frame, Law, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BlendEdge, BlendKind, BlendSide, BodyKind, Facing, World};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// let shell = world.add_shell(body);
+    /// let named = |n| Name::numbered(None, Token::Side, n);
+    /// let section = Arc::new(BlendSection::circular(Law::Constant(1.0)));
+    /// let record = Arc::new(BlendEdge::new(named(1), named(2)));
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let blend = Some(BlendKind::Section(section, Some(record)));
+    /// let face = world.add_face(shell, plane, Facing::Outward, named(3), blend, vec![]);
+    /// // The faces 1 and 2 become 11 and 12.
+    /// let rename = |old: &Name| [(1, 11), (2, 12)].into_iter().find(|&(o, _)| old == &named(o)).map(|(_, n)| named(n));
+    /// world.rename_blend_edges(&[face], rename);
+    /// let Some(BlendKind::Section(_, Some(edge))) = world.face(face).blend() else { panic!("a record") };
+    /// assert_eq!(edge.face(BlendSide::Right), &named(12));
+    /// // A face without one new name drops the record.
+    /// world.rename_blend_edges(&[face], |_| None);
+    /// assert!(matches!(world.face(face).blend(), Some(BlendKind::Section(_, None))));
+    /// ```
+    pub fn rename_blend_edges(&mut self, faces: &[FaceId], rename: impl Fn(&Name) -> Option<Name>) {
+        for &face in faces {
+            let f = self.faces.get_mut(face);
+            if let Some(BlendKind::Section(section, Some(edge))) = &f.blend {
+                let renamed = edge.renamed(&rename).map(Arc::new);
+                f.blend = Some(BlendKind::Section(section.clone(), renamed));
+            }
+        }
+    }
+
     /// A new face in `shell` with its loops and lanes; every lane is entered into the lanes of its edge. A face is
     /// created with its loops in one step, because a face without loops means another region (the whole surface) and
     /// a lane cannot exist without a loop. `blend` is empty unless the operation creates a blend face.
