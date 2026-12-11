@@ -272,15 +272,9 @@ impl Build<'_> {
             start: RunOutStart::Section(at, [Vec2::new(seed.x[0], seed.x[1]), Vec2::new(seed.x[2], seed.x[3])]),
             ends: run_outs.ends,
         });
-        Ok(BlendDefinition::new(
-            definition.left().clone(),
-            definition.right().clone(),
-            definition.section().clone(),
-            definition.edge().clone(),
-            (t0, t1),
-            start,
-        )?
-        .guided_by_spine(Curve::Nurbs(Arc::new(spine))))
+        Ok(definition
+            .restarted(start)?
+            .guided_by_spine(Curve::Nurbs(Arc::new(spine))))
     }
 
     /// The nodes of the spine from the seed at `at` towards `end` (see the module, step 3) from the march `marched`

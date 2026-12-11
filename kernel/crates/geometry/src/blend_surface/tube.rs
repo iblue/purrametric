@@ -125,8 +125,8 @@ impl BlendSurface {
     /// changes from a face to the next across a smooth edge, and the round of the edge beyond. A circle is symmetric,
     /// so the order of the supports does not matter.
     ///
-    /// The definitions are compared, as the equality of surfaces compares them: the blends of one chain
-    /// share the surfaces of their supports and the cross section. Whether both curves of centres lie on one branch is
+    /// The supports are compared as their callers gave them, whatever frame the solver took for each: the blends of one
+    /// chain share the surfaces of their supports and the cross section. Whether both curves of centres lie on one branch is
     /// not asked here: two rounds between the same surfaces at different places may roll the same ball on different
     /// branches, which follows from the topology that only the caller knows.
     ///
@@ -148,8 +148,8 @@ impl BlendSurface {
                 &other.placement,
                 "a placement compared as a part of a definition",
             )
-            && ((self.definition.left == other.definition.left && self.definition.right == other.definition.right)
-                || (self.definition.left == other.definition.right && self.definition.right == other.definition.left))
+            && ((self.left() == other.left() && self.right() == other.right())
+                || (self.left() == other.right() && self.right() == other.left()))
     }
 
     /// σ·(|p − M(u*)| − r) and its gradient σ·(p − M(u*)) / |p − M(u*)|, a unit vector: the distance of `p` from the

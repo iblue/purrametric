@@ -29,7 +29,7 @@ use pm_numerics::Vec3;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 
-use crate::boolean_tests::{ball, column_on, name_all};
+use crate::boolean_tests::{ball_in, column_on, name_all};
 use crate::prelude::*;
 use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, FaceImage, Propagation, SectionCourses, SkinCell};
 
@@ -108,7 +108,16 @@ impl Layout {
     /// The ball and the column united, each where it is there ([`Layout::has_ball`], [`Layout::has_column`]): one
     /// solid, two where they lie apart, none where neither is there. The ball is named after 1, the column after 2.
     pub(crate) fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
-        let ball = self.has_ball().then(|| ball(world, 1, self.centre, self.radius));
+        self.united_about(world, Vec3::Z, Vec3::X)
+    }
+
+    /// [`Layout::united`] with the sphere of the ball in the frame about `axis` from `x`: its poles on that axis
+    /// through the centre.
+    pub(crate) fn united_about(self, world: &mut World, axis: Vec3, x: Vec3) -> Result<Vec<BodyId>, String> {
+        let ball = self.has_ball().then(|| {
+            let frame = Frame::new(self.centre, axis, x).expect("the axis of the ball is not parallel to its x");
+            ball_in(world, 1, frame, self.radius)
+        });
         let column = self.has_column().then(|| {
             let frame = Frame::new(self.start, self.along, self.seam).expect("the seam is not parallel to the axis");
             column_on(world, 2, frame, self.width, self.length)
@@ -811,6 +820,60 @@ fn the_rounded_ball_on_the_rim_of_the_column_passes() {
 #[test]
 fn the_rounded_ball_on_the_side_of_the_column_passes() {
     assert_sweep_passes("ball-on-side", &["y"], &ALL_ROUNDS);
+}
+
+/// The solids of the ball on the side of the column, the ball in the frame about `axis` from `x`, with the round
+/// between the sphere and the side.
+fn ball_on_side_rounded(layout: Layout, axis: Vec3, x: Vec3) -> Vec<Measure> {
+    let mut world = World::new();
+    let bodies = layout.united_about(&mut world, axis, x).expect("united");
+    let pairs = [[Part::Sphere, Part::Side]];
+    assert_eq!(rounded(&mut world, layout, &bodies, &pairs, ROUND_RADIUS), Ok(true));
+    measures(&mut world, &bodies).expect("solids that pass the full check")
+}
+
+#[test]
+fn the_round_between_the_ball_and_the_side_of_the_column_is_the_same_in_every_orientation() {
+    // In the orientation z the axis of the sphere is parallel to that of the column, and both of its poles lie 2.1 from
+    // the edge, in the band between the edge and the contact curve on the sphere.
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == "ball-on-side")
+        .expect("a layout of the sweep")
+        .1;
+    let all: Vec<Vec<Measure>> = orientations()
+        .into_iter()
+        .map(|(_, axes)| ball_on_side_rounded(layout.turned(axes), Vec3::Z, Vec3::X))
+        .collect();
+    for (k, other) in all.iter().enumerate().skip(1) {
+        assert!(
+            same_solids(&all[0], other),
+            "orientation {k}: {other:?} against {:?}",
+            all[0]
+        );
+    }
+}
+
+#[test]
+fn the_round_by_the_poles_of_the_ball_is_the_round_of_the_ball_in_another_frame() {
+    let (_, axes) = orientations()
+        .into_iter()
+        .find(|(name, _)| *name == "z")
+        .expect("an orientation of the sweep");
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == "ball-on-side")
+        .expect("a layout of the sweep")
+        .1
+        .turned(axes);
+    // About z both poles lie in the band of the round; about x, across the axis of the column, both lie far from it.
+    let by_the_poles = ball_on_side_rounded(layout, Vec3::Z, Vec3::X);
+    let elsewhere = ball_on_side_rounded(layout, Vec3::X, Vec3::Y);
+    assert!(
+        same_solids(&by_the_poles, &elsewhere),
+        "{by_the_poles:?} against {elsewhere:?}"
+    );
+    assert_eq!(by_the_poles[0].counts, elsewhere[0].counts);
 }
 
 /// A stream of numbers in [0, 1) that a seed determines: a linear congruential generator over 2⁶⁴, of which the

@@ -813,14 +813,22 @@ pub enum BlendGuide {
 /// [`BlendDefinition::new`]; a spine guides only a circle of constant radius between two surfaces along an open edge,
 /// with a start at a cross section, established by [`BlendDefinition::guided_by_spine`].
 ///
+/// The supports are held as the solver of the cross sections parametrizes them. Where it parametrizes a support in a
+/// frame of its own ([`BlendDefinition::solved_in`]: a sphere with a pole of its given frame near the piece), the
+/// support as its caller gave it is kept beside it, and what the surface hands back on that support is in the
+/// parameters of the given one ([`BlendDefinition::given_place`]). Its start is in the parameters of the solver.
+///
 /// # Cost
-/// 576 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
-/// supports by value (136 bytes each: a support surface is held, not shared); the cross section and the spine are
-/// shared.
+/// 592 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
+/// supports by value (136 bytes each: a support surface is held, not shared); the cross section, the spine and a
+/// support as given are shared.
 #[derive(Clone)]
 pub struct BlendDefinition {
     left: BlendSupport,
     right: BlendSupport,
+    /// Per side the support as its caller gave it, where the solver parametrizes it in a frame of its own (`left` or
+    /// `right` holds that one); empty where the solver takes the support as given.
+    given: [Option<Arc<GivenSupport>>; 2],
     section: Arc<BlendSection>,
     edge: Curve,
     t0: f64,
@@ -925,6 +933,7 @@ impl BlendDefinition {
         Ok(BlendDefinition {
             left,
             right,
+            given: [None, None],
             section,
             edge,
             t0,
@@ -935,6 +944,23 @@ impl BlendDefinition {
             offset_scale,
         })
     }
+}
+
+/// A support of a blend as its caller gave it, where the solver of the cross sections parametrizes it in a frame of its
+/// own ([`BlendDefinition::solved_in`]).
+///
+/// Invariant: `support` is a sphere, the solver's support of its side as a set of points with the same normal and the
+/// same side of the centre, in another frame; `reference` is a place on it, that of the start of the blend as its
+/// caller gave it. Established by [`BlendDefinition::solved_in`].
+///
+/// # Cost
+/// 152 bytes, held behind a shared pointer by the definition.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GivenSupport {
+    /// The support as given.
+    pub(crate) support: BlendSupport,
+    /// The place on it next to which every place handed back is unrolled.
+    pub(crate) reference: Vec2,
 }
 
 /// What a blend surface holds of its definition, built from it and never changed: the chunks of the fit, the limits
@@ -983,7 +1009,7 @@ pub struct BlendData {
 /// [`BlendSurface::with_chunks`].
 ///
 /// # Cost
-/// 1936 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
+/// 1952 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
 /// data by value, the placement and a pointer to the values in place. The fit, built with the surface and shared by
 /// its extensions, holds per span of a chunk the six points of a quintic of the 13 coordinates of the fit (104 bytes
 /// each) and of the 9 of the shape (72 bytes each) and a break of each, 1072 bytes, so about 37 KB for a chunk of 35
@@ -1194,22 +1220,20 @@ impl BlendSurface {
         self.data.run_outs[k].is_some()
     }
 
-    /// The left support.
+    /// The left support, as its caller gave it ([`BlendDefinition::given_support`]): the places on it that the surface
+    /// hands back are in its parameters.
     pub fn left(&self) -> &BlendSupport {
-        &self.definition.left
+        self.definition.given_support(0)
     }
 
-    /// The right support.
+    /// The right support, as its caller gave it ([`BlendDefinition::given_support`]).
     pub fn right(&self) -> &BlendSupport {
-        &self.definition.right
+        self.definition.given_support(1)
     }
 
-    /// The support of `side`.
+    /// The support of `side`, as its caller gave it ([`BlendDefinition::given_support`]).
     pub fn support(&self, side: SupportSide) -> &BlendSupport {
-        match side {
-            SupportSide::Left => &self.definition.left,
-            SupportSide::Right => &self.definition.right,
-        }
+        self.definition.given_support(side.index())
     }
 
     /// The cross section, shared with the face.
@@ -3462,10 +3486,12 @@ impl SurfaceEval for BlendSurface {
 }
 
 impl PartialEq for BlendDefinition {
-    /// The same supports, cross section, edge, range, start and guide; the derived values follow from these.
+    /// The same supports as the solver takes them and as they were given, cross section, edge, range, start and guide;
+    /// the derived values follow from these.
     fn eq(&self, o: &BlendDefinition) -> bool {
         self.left == o.left
             && self.right == o.right
+            && self.given == o.given
             && self.section == o.section
             && self.edge == o.edge
             && compare_exact(
@@ -3502,6 +3528,7 @@ impl fmt::Debug for BlendSurface {
         f.debug_struct("BlendSurface")
             .field("left", &d.left)
             .field("right", &d.right)
+            .field("given", &d.given)
             .field("section", &d.section)
             .field("edge", &d.edge)
             .field("guide", &d.guide)
@@ -3778,7 +3805,7 @@ mod tests {
                 size_of::<[Option<RunOutSection>; 2]>(),
                 size_of::<BlendSurface>()
             ),
-            (576, 136, 1256, 1232, 1936)
+            (592, 136, 1256, 1232, 1952)
         );
         assert_eq!(
             (
@@ -3786,7 +3813,7 @@ mod tests {
                 size_of::<RunOutSection>(),
                 size_of::<SectionSolution>()
             ),
-            (1832, 608, 240)
+            (1848, 608, 240)
         );
         assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }
