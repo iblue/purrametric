@@ -420,13 +420,13 @@ fn the_column_through_a_ball_is_one_feature_whatever_moves() {
             outcome.detail()
         );
     }
-    // The column that starts inside the ball, the ball shrunk past its start: the solid does not hold the start, and
-    // the ring where the side enters the sphere has no continuation that goes around the side. A clean failure, no
-    // solid.
+    // The column that starts inside the ball, the ball shrunk past its start: the solid does not hold the start, so it
+    // does not determine the result, and the ring where the side enters the sphere has no continuation that goes
+    // around the side. A clean failure, no solid.
     for distance in [-23.0, -19.0, -17.0] {
         let outcome = run(&case("start-inside", Part::Sphere, distance));
         assert!(
-            matches!(outcome, Outcome::Fails(..)),
+            matches!(outcome, Outcome::Undetermined(Part::Start, Err(_))),
             "start-inside Sphere {distance}: {} {}",
             outcome.kind(),
             outcome.detail()
