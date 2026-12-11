@@ -145,14 +145,19 @@ pub(crate) fn patched_beside(world: &mut World, faces: &[FaceId]) -> Result<Patc
 }
 
 /// Whether the patched body `made` holds no two faces that cut each other: a face that grew may run through another
-/// face of its body, which no plan sees.
+/// face of its body, which no plan sees. Before that, whether every face winds around its surface as it did
+/// ([`skin::unwound`]).
 ///
 /// # Errors
-/// [`PatchError::Crosses`] with the two faces of the body given that the faces that cut each other come from.
+/// [`PatchError::Skin`] with [`SkinError::LoopsPass`] for a face whose image winds otherwise; [`PatchError::Crosses`]
+/// with the two faces of the body given that the faces that cut each other come from.
 ///
 /// # Cost
 /// That of [`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`] over the patched body.
 fn checked(world: &World, made: &Patched) -> Result<(), PatchError> {
+    if let Some(face) = skin::unwound(world, made.faces.iter().map(|(&new, &old)| (old, new))) {
+        return Err(PatchError::Skin(SkinError::LoopsPass(face)));
+    }
     match world.body(made.body).crossing_faces() {
         Some((a, b)) => {
             let source = |new: FaceId| {

@@ -59,6 +59,23 @@ use crate::boundary::Boundaries;
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
+    /// The findings of the full check ([`AnalysisWorld::deep_check`]) that compare the lanes of the face with each
+    /// other: a loop that lies on another loop of it ([`DeepCheckError::LoopsCoincide`]), and two lanes that cross in
+    /// it ([`DeepCheckError::LoopsCross`]) or whose crossing is not decided ([`DeepCheckError::CrossingUndecided`]); at
+    /// most one of the first and one of the others. Empty for a face whose loops bound a region. The check of an
+    /// operation that built the loops of a face from places along them and has not looked between the places, before
+    /// the feature checks the whole body.
+    ///
+    /// # Preconditions
+    /// The topology of the face is consistent ([`World::check_topology`]).
+    ///
+    /// # Cost
+    /// A sweep of the lanes of the face by the boxes of their edges, O(lanes · log lanes); per pair of different
+    /// loops whose boxes meet the distance of the two edges, and per pair of edges whose boxes meet an intersection
+    /// of their curves, which the cones of their tangents spare the pairs that follow each other in a loop. Nothing
+    /// beyond the sweep on a face whose edges lie apart.
+    fn loop_crossings(self) -> Vec<DeepCheckError>;
+
     /// A conservative box of the face in `frame`: its box in space ([`OrientedFaceRef::space_box`]), the eight
     /// corners transformed by `frame` and enclosed. It need not be tight.
     ///
@@ -799,6 +816,10 @@ pub trait AnalysisWorld {
 impl AnalysisFaceRef for FaceRef<'_> {
     fn bounding_box(self, frame: &Transform) -> Box3 {
         self.space_box().transformed(frame)
+    }
+
+    fn loop_crossings(self) -> Vec<DeepCheckError> {
+        check::loop_crossings(self)
     }
 
     fn mesh(self, quality: MeshQuality) -> FaceMesh {
