@@ -11,7 +11,8 @@
 //! the ball), the solid does not determine the result: the operation cannot know that face, and a failure or any
 //! solid that passes the full check is right.
 //!
-//! [`explore`] runs the whole sweep, chosen by the environment, and prints it. The tests of this module run a
+//! [`explore`] runs the whole sweep, chosen by the environment, and prints it; [`fuzz`] draws layouts from a seed (any
+//! ball, any column, any direction) and runs every face of each over random distances. The tests of this module run a
 //! bounded part of it with every build: the layouts whose cases all pass, over [`GATE_DISTANCES`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -810,4 +811,157 @@ fn the_rounded_ball_on_the_rim_of_the_column_passes() {
 #[test]
 fn the_rounded_ball_on_the_side_of_the_column_passes() {
     assert_sweep_passes("ball-on-side", &["y"], &ALL_ROUNDS);
+}
+
+/// A stream of numbers in [0, 1) that a seed determines: a linear congruential generator over 2⁶⁴, of which the
+/// upper bits are taken. The same seed gives the same layouts on every machine.
+struct Stream(u64);
+
+impl Stream {
+    /// The multiplier and the increment of the generator: those of Knuth's MMIX, which give the full period of 2⁶⁴.
+    const MULTIPLIER: u64 = 6_364_136_223_846_793_005;
+    const INCREMENT: u64 = 1_442_695_040_888_963_407;
+    /// The bits of a number of the stream: those of the mantissa of an `f64`.
+    const BITS: u32 = 53;
+
+    /// The next number, in [0, 1).
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(Self::MULTIPLIER).wrapping_add(Self::INCREMENT);
+        (self.0 >> (u64::BITS - Self::BITS)) as f64 / (1u64 << Self::BITS) as f64
+    }
+
+    /// The next number, in [`lo`, `hi`).
+    fn between(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.next()
+    }
+
+    /// The next direction: a unit vector, uniform over the sphere (a point of the cube within the ball, scaled).
+    fn direction(&mut self) -> Vec3 {
+        loop {
+            let v = Vec3::new(
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+            );
+            let length = v.length();
+            if length > 0.1 && length <= 1.0 {
+                return v * (1.0 / length);
+            }
+        }
+    }
+
+    /// The next direction perpendicular to `along`, a unit vector.
+    fn across(&mut self, along: Vec3) -> Vec3 {
+        loop {
+            let across = along.cross(self.direction());
+            if across.length() > 0.1 {
+                return across * (1.0 / across.length());
+            }
+        }
+    }
+
+    /// The next layout: a ball of a radius between 8 and 30 and a column of a radius between 4 and 25 and a length
+    /// between 30 and 90, in any direction, the centre of the ball anywhere from before the start of the column to
+    /// beyond its end and from its axis to where the two only just meet or lie apart.
+    fn layout(&mut self) -> Layout {
+        let along = self.direction();
+        let seam = self.across(along);
+        let (radius, width, length) = (
+            self.between(8.0, 30.0),
+            self.between(4.0, 25.0),
+            self.between(30.0, 90.0),
+        );
+        let start = Vec3::new(
+            self.between(-20.0, 20.0),
+            self.between(-20.0, 20.0),
+            self.between(-20.0, 20.0),
+        );
+        let aside = self.across(along);
+        let centre =
+            start + along * (length * self.between(-0.3, 1.3)) + aside * self.between(0.0, 1.1 * (radius + width));
+        Layout {
+            centre,
+            radius,
+            start,
+            along,
+            seam,
+            width,
+            length,
+        }
+    }
+}
+
+/// The layouts [`fuzz`] draws where the environment names no number.
+const FUZZ_LAYOUTS: usize = 200;
+
+/// The distances [`fuzz`] draws per face of a layout.
+const FUZZ_DISTANCES: usize = 3;
+
+/// The largest distance [`fuzz`] moves a face by, to either side: beyond the largest radius of a ball, so that a
+/// primitive can vanish and a face can pass the other primitive.
+const FUZZ_REACH: f64 = 45.0;
+
+/// Draws layouts from a seed and runs every face of each over random distances, sharp and with one random set of
+/// rounds, each against its general case, and prints one line per case: not a test of its own. The environment
+/// chooses: `FUZZ_SEED` the seed (1 where unset), `FUZZ_LAYOUTS` the number of layouts, `FUZZ_ONLY` the number of the
+/// one layout to run, `SWEEP_THREADS` the threads. A line names the layout by its number; the layouts of the cases
+/// that do not pass are printed at the end.
+#[test]
+#[ignore = "an exploration that prints, chosen by the environment"]
+fn fuzz() {
+    let number = |key: &str, default: usize| std::env::var(key).map_or(default, |v| v.parse().expect("a number"));
+    let seed = number("FUZZ_SEED", 1) as u64;
+    let only: Option<usize> = std::env::var("FUZZ_ONLY").ok().map(|v| v.parse().expect("a number"));
+    let threads = number("SWEEP_THREADS", THREADS);
+    let sets = round_sets();
+    let mut stream = Stream(seed);
+    let mut cases = Vec::new();
+    let mut told = Vec::new();
+    for index in 0..number("FUZZ_LAYOUTS", FUZZ_LAYOUTS) {
+        let layout = stream.layout();
+        let rounded = 1 + (stream.next() * (sets.len() - 1) as f64) as usize;
+        for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
+            for _ in 0..FUZZ_DISTANCES {
+                let distance = stream.between(-FUZZ_REACH, FUZZ_REACH);
+                for set in [0, rounded] {
+                    if only.is_some_and(|only| only != index) {
+                        continue;
+                    }
+                    cases.push(Case {
+                        layout,
+                        rounds: sets[set].1.clone(),
+                        radius: ROUND_RADIUS,
+                        part,
+                        distance,
+                    });
+                    told.push((index, sets[set].0));
+                }
+            }
+        }
+    }
+    let results = run_all(&cases, threads);
+    let mut failing: Vec<usize> = Vec::new();
+    for ((case, (index, rounds)), (outcome, seconds)) in cases.iter().zip(&told).zip(&results) {
+        let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+        println!(
+            "FUZZ {:<14} {seconds:>6.2}s {seed}/{index} {rounds} {:?} {:.3} | {detail}",
+            outcome.kind(),
+            case.part,
+            case.distance,
+        );
+        if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) && !failing.contains(index) {
+            failing.push(*index);
+        }
+    }
+    for index in failing {
+        let case = cases
+            .iter()
+            .zip(&told)
+            .find(|(_, (of, _))| *of == index)
+            .expect("a case of the layout")
+            .0;
+        println!("FUZZ layout {seed}/{index}: {:?}", case.layout);
+    }
+    let passed = results.iter().filter(|(outcome, _)| outcome.passes()).count();
+    println!("FUZZ passed {passed} of {}", results.len());
 }
