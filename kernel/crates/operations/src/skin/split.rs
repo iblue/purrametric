@@ -27,15 +27,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchGuess, MeetingPoint, PROJECTION_TARGET};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometric_algorithms::{BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
+use pm_geometry::{Carrier, Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_tolerance,
 };
-use pm_topology::{FaceId, LaneRef};
+use pm_topology::{EdgeId, FaceId, LaneRef, VertexId};
 
 use super::{
-    Corner, CornerPlan, CornerPoint, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
+    Corner, CornerPlan, CornerPoint, EdgeKind, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
     VertexPoints, at_point, corners_at, lane_end, lanes_of_new_edge, own_end, passes, place, search_region,
 };
 
@@ -174,6 +174,66 @@ pub(super) fn triples(
     found
 }
 
+/// Gives the points `triples` of the closed fan at `vertex` their parameters on the sides of the fan that keep an
+/// image (`kinds`): a point of three faces of which two are neighbours in the fan lies on the new edge between them,
+/// and on an image its parameter is that of its foot on the image ([`LiftedCurve::foot_of`], sought from the end of
+/// the edge at the vertex). A point farther from the image than the tolerance of the vertex lies on another crossing
+/// of the three faces and gets none. Points that have the parameter from their corner keep it.
+///
+/// # Preconditions
+/// `triples` are points of the fan at `vertex` ([`triples`]), those that are kept.
+///
+/// # Cost
+/// Per point and side of the fan between two of its faces that keeps an image, one foot on the image: Newton with a
+/// point of the image per step.
+pub(super) fn placed_on_images(
+    triples: &mut Triples,
+    vertex: &Node<'_>,
+    gaps: &Gaps,
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    kinds: &BTreeMap<EdgeId, EdgeKind>,
+) {
+    let Some((fan, true)) = fan(vertex, index, gaps) else {
+        return;
+    };
+    let k = fan.len();
+    let of = |i: usize| &moving[index[&fan[i].face]];
+    for (&[a, b, c], triple) in triples.iter_mut() {
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            let first = if (i + 1) % k == j {
+                i
+            } else if (j + 1) % k == i {
+                j
+            } else {
+                continue;
+            };
+            let next = (first + 1) % k;
+            let pair = (first.min(next), first.max(next));
+            let lane = fan[first].out;
+            if kinds[&gaps.kept_of(lane.edge().id())] != EdgeKind::Image
+                || triple.at.iter().any(|(side, _)| *side == pair)
+            {
+                continue;
+            }
+            let edge = lane.edge();
+            let image = LiftedCurve {
+                carrier: Carrier {
+                    surface: &of(first).surface,
+                    pcurve: of(first).carry.pcurve(lane.pcurve()),
+                },
+                lift: of(first).signed,
+            };
+            let from = [edge.t0(), edge.t1()][own_end(lane, false)];
+            if let Ok((t, foot)) = image.foot_of(triple.position, from)
+                && foot.coincides(triple.position, vertex.tolerance())
+            {
+                triple.at.push((pair, t));
+            }
+        }
+    }
+}
+
 /// The new points of `vertex` where its corners end at different points ([`VertexPlan`]), by the rule of the module,
 /// with the points its corners end at and those every three faces of a closed fan meet in (`at`), the faces of the skin
 /// `faces` (`index` by their IDs) and their new edges `edges`.
@@ -215,7 +275,7 @@ pub(super) fn split_vertex_plan(
                 .map(|(i, corner)| {
                     let key = ends(corner).1;
                     let next = &corners[(i + 1) % corners.len()];
-                    side(key, edges, corner.out, next.into)
+                    side(key, edges, corner.out, next.into, vertex, gaps)
                 })
                 .collect::<Option<_>>()
                 .ok_or(splits)?,
@@ -339,12 +399,18 @@ struct Side<'e> {
     /// The end of the edge at the vertex.
     key: (Image, usize),
     edge: &'e EdgePlan,
+    /// The node of the other end of the edge; none for an edge that ends at the vertex with both ends.
+    far: Option<VertexId>,
 }
 
 impl Side<'_> {
-    /// The part of the curve of the edge from the place of its other end to the parameter `to`, its end at the vertex.
+    /// The part of the curve of the edge from the place of its other end to the parameter `to`, its end at the vertex;
+    /// from its middle for an edge that ends at the vertex with both ends, of which each end has its half.
     fn part(&self, to: f64) -> (f64, f64) {
-        let from = self.edge.at[1 - self.key.1];
+        let from = match self.far {
+            Some(_) => self.edge.at[1 - self.key.1],
+            None => (self.edge.at[0] + self.edge.at[1]) / 2.0,
+        };
         match compare_parameters(from, to) {
             Comparison::Less | Comparison::Within => (from, to),
             Comparison::Greater => (to, from),
@@ -352,18 +418,24 @@ impl Side<'_> {
     }
 }
 
-/// The side of the edge end `key` between the lane `out` of a face and the lane `into` of the next: none where the new
-/// edge has no curve on the offset of one of them.
+/// The side of the edge end `key` at `vertex` between the lane `out` of a face and the lane `into` of the next: none
+/// where the new edge has no curve on the offset of one of them.
 fn side<'e>(
     key: (Image, usize),
     edges: &BTreeMap<Image, &'e EdgePlan>,
     out: LaneRef<'_>,
     into: LaneRef<'_>,
+    vertex: &Node<'_>,
+    gaps: &Gaps,
 ) -> Option<Side<'e>> {
     let edge = edges[&key.0];
     lane_curve(edge, out)?;
     lane_curve(edge, into)?;
-    Some(Side { key, edge })
+    let old = out.edge().world().edge(key.0.edge());
+    let far = [old.start(), old.end()][1 - key.1]
+        .map(|other| gaps.node_of(other.id()))
+        .filter(|&other| !vertex.holds(other));
+    Some(Side { key, edge, far })
 }
 
 /// A new edge between two faces apart in a closed fan.
@@ -658,8 +730,9 @@ impl ClosedFan<'_> {
     }
 
     /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it, the
-    /// new edges `kept` of the face and its edge that leaves. Two pieces that follow each other share a point; any other
-    /// two that meet cross.
+    /// new edges `kept` of the face and its edge that leaves. Two pieces that follow each other share a point, and so
+    /// do the edge that arrives and the one that leaves where both come from one other vertex; any other two that meet
+    /// cross.
     fn turned_over(&self, i: usize, ends: &[f64], kept: &Kept, diagonals: &BTreeMap<(usize, usize), Diagonal>) -> bool {
         let k = self.corners.len();
         let before = (i + k - 1) % k;
@@ -678,8 +751,13 @@ impl ClosedFan<'_> {
             }
         }
         path.push(of_side(i));
+        // The two edges of a face with one other vertex follow each other there: the path is the whole loop.
+        let closes = self.sides[before].far.is_some() && self.sides[before].far == self.sides[i].far;
         (0..path.len()).any(|m| {
             (m + 2..path.len()).any(|n| {
+                if closes && m == 0 && n + 1 == path.len() {
+                    return false;
+                }
                 let ((a, over_a, tol_a), (b, over_b, tol_b)) = (path[m], path[n]);
                 !matches!(a.closest_approach(over_a, b, over_b, tol_a + tol_b), Ok(None))
             })

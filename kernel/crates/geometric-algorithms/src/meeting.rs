@@ -515,6 +515,79 @@ impl LiftedCurve<'_> {
             .ok_or(SolveError::NotConverged)
     }
 
+    /// The place of the lifted curve nearest `point`, sought by Newton from `start`: its parameter and its point, the
+    /// foot of `point` on the lifted curve. E.g. the parameter of a point three offsets meet in on the image of an
+    /// edge between two of them, which runs through it.
+    ///
+    /// # Parameters
+    /// - `point`: the point whose foot is sought.
+    /// - `start`: the parameter Newton starts from.
+    ///
+    /// # Preconditions
+    /// `start` and the lift are finite; the curve in the parameter plane is defined at `start`.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where the curve in the parameter plane has no domain; those of Newton
+    /// ([`Newton::solve_held`]) where it does not reach [`CORRECTOR_TARGET`], also because the foot would lie beyond
+    /// an end of the curve, the surface has no normal at a place of the search or the lifted curve stands still
+    /// there.
+    ///
+    /// # Cost
+    /// Per step of Newton one point of the lifted curve; the step is the part of the miss along the curve over its
+    /// speed, exact for a point on the curve and a contraction near a foot off it. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometric_algorithms::LiftedCurve;
+    /// use pm_geometry::{Carrier, Cylinder, Frame, Line2, PCurve, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The circle at the height 3 around a cylinder of radius 5, lifted by 2: the circle of radius 7 at that height.
+    /// // The point (0, 7, 3) lies on it at a quarter turn, and a point beside it has its foot there as well.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
+    /// let around = PCurve::Line2(Line2::new(Vec2::new(0.0, 3.0), Vec2::new(1.0, 0.0)));
+    /// let lifted = LiftedCurve { carrier: Carrier { surface: &cylinder, pcurve: around }, lift: 2.0 };
+    /// for point in [Vec3::new(0.0, 7.0, 3.0), Vec3::new(0.0, 9.0, 4.0)] {
+    ///     let (t, foot) = lifted.foot_of(point, 1.0).expect("the circle turns towards the point");
+    ///     assert!((t - FRAC_PI_2).abs() < 1e-6);
+    ///     assert!(foot.coincides(Vec3::new(0.0, 7.0, 3.0), 1e-6));
+    /// }
+    /// ```
+    pub fn foot_of(&self, point: Vec3, start: f64) -> Result<(f64, Vec3), SolveError> {
+        assert!(
+            start.is_finite() && self.lift.is_finite(),
+            "the foot on a lifted curve is sought from a finite start at a finite lift, got {start} and {}",
+            self.lift
+        );
+        let defined = self
+            .carrier
+            .pcurve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .ok_or(SolveError::Unheld)?;
+        let system = |t: &[f64; 1]| {
+            let along = self
+                .point(t[0])
+                .and_then(|(position, velocity)| Some((position, velocity.normalized()?, velocity.length())));
+            match along {
+                Some((position, direction, speed)) => ([(position - point).dot(direction)], [[speed]], true),
+                None => ([0.0], [[0.0]], false),
+            }
+        };
+        let t = Newton::solve_held(
+            system,
+            [start],
+            ([defined.lo()], [defined.hi()]),
+            CORRECTOR_TARGET,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )?[0];
+        let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
+        Ok((t, position))
+    }
+
     /// How far the lifted curve at `t` misses the distance of `side` from its surface: the signed distance of its point
     /// along the normal at its foot (sought from `side.near`), less the distance asked. Positive where the point lies
     /// farther along the normal than asked.
@@ -776,10 +849,13 @@ impl Walked {
 mod tests {
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Line2, NurbsSurface, PCurve, Sphere, Torus};
+    use std::f64::consts::FRAC_PI_2;
+
+    use pm_geometry::{Curve, CurveEval, Cylinder, Line, Line2, NurbsSurface, PCurve, Sphere, Torus};
     use pm_numerics::sqrt;
 
     use super::*;
+    use crate::prelude::*;
     use crate::surface_test_support::{frame, plane};
 
     /// How near a point of the tests lies to where it is expected: far above the target of Newton, far below any
@@ -1183,6 +1259,51 @@ mod tests {
         };
         let side = at(&ceiling, 0.0, Vec2::ZERO);
         assert_eq!(lifted.reaching(side, 0.0), Err(SolveError::Singular));
+    }
+
+    #[test]
+    fn the_foot_on_a_lifted_curve_is_the_foot_on_the_curve_it_is() {
+        // The line y = 2 on the floor lifted by 1 is the line y = 2, z = 1 with the parameter x: the general case is
+        // the projection onto that line. A point on it is its own foot, a point beside it has the foot below it, from
+        // a start near and far; the start itself is found where the point lies there.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, 2.0), Vec2::new(1.0, 0.0))),
+            },
+            lift: 1.0,
+        };
+        let line = Curve::Line(Line::new(Vec3::new(0.0, 2.0, 1.0), Vec3::X));
+        for point in [
+            Vec3::new(7.0, 2.0, 1.0),
+            Vec3::new(-3.0, 5.0, 4.0),
+            Vec3::new(0.5, 2.0, 1.0),
+        ] {
+            let (general, _) = line.project(point, -100.0, 100.0);
+            for start in [0.5, -40.0] {
+                let (t, foot) = lifted.foot_of(point, start).expect("a line has a foot of every point");
+                assert!((t - general).abs() < 1e-9, "{point:?} from {start}: {t}");
+                assert!(foot.coincides(line.eval(general), 1e-9));
+            }
+        }
+        // On a circle the foot is sought from the start and lies on the same turn: the circle of radius 7 at the
+        // height 3 (a cylinder of radius 5 lifted by 2), a point at the angle 2 seen from the axis, started a quarter
+        // turn away.
+        let round = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 5.0));
+        let around = LiftedCurve {
+            carrier: Carrier {
+                surface: &round,
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, 3.0), Vec2::new(1.0, 0.0))),
+            },
+            lift: 2.0,
+        };
+        let (on_it, _) = around.point(2.0).expect("a cylinder has a normal everywhere");
+        let (t, foot) = around
+            .foot_of(on_it, 2.0 - FRAC_PI_2)
+            .expect("the circle turns towards the point");
+        assert!((t - 2.0).abs() < 1e-9, "{t}");
+        assert!(foot.coincides(on_it, 1e-9));
     }
 
     #[test]

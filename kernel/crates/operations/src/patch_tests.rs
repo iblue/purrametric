@@ -380,6 +380,67 @@ fn the_three_fillets_and_the_corner_of_a_vertex_blend_do_not_close() {
     assert_unchanged(&world, &before);
 }
 
+/// A prism 10 high over the trapezoid (0, 0), (1, 0), (6, 10), (0, 10) with the edge between its bottom and its
+/// slanted wall rounded with the radius 2: the body and the faces of the round. The front, y = 0, is 1 wide at the
+/// bottom, less than the round is wide there, so the end of the round runs over the corner at the origin: the front
+/// and the side x = 0 both cap it, and the edge between the bottom and the front is gone.
+fn prism_with_a_round_over_a_corner(world: &mut World) -> (BodyId, Vec<FaceId>) {
+    let body = prism_at(world, 1, &[(0.0, 0.0), (1.0, 0.0), (6.0, 10.0), (0.0, 10.0)], 0.0, 10.0);
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(1.0, 0.0, 0.0), Vec3::new(6.0, 10.0, 0.0));
+    let blend = fillet(world, body, &[(vec![edge], 2.0)]).expect("the round runs over the corner");
+    (body, blend.faces)
+}
+
+#[test]
+fn a_round_whose_end_ran_over_a_corner_gives_the_edge_it_swallowed_back() {
+    // Five faces lie around the round: the bottom, the side, the front, the wall and the back. They close in three
+    // points with two edges between them: the sharp edge of the round, from the back to the front, and the edge between
+    // the bottom and the front, from there to the corner at the origin. The point at the front is that of the bottom,
+    // the front and the wall, which do not follow each other around the round: it lies where the edge between the
+    // front and the wall, which keeps its place, reaches the bottom. The bottom has its two edges at the round from one
+    // other vertex, (0, 10, 0), where they meet without crossing.
+    let mut world = World::new();
+    let (body, round) = prism_with_a_round_over_a_corner(&mut world);
+    assert_eq!(
+        counts(&world, body).0,
+        7,
+        "one face of the round, capped by the front and the side"
+    );
+    let front = face_at(&world, body, 1, 0.0);
+    let side = face_at(&world, body, 0, 0.0);
+    for cap in [front, side] {
+        assert!(
+            world.face(round[0]).edges().any(|e| e.faces().any(|f| f.id() == cap)),
+            "the front and the side both cap the round"
+        );
+    }
+    let names = face_names(&world, body);
+    let patched = world
+        .delete_and_patch_faces(&round)
+        .expect("the faces around the round close");
+    let prism = patched[0];
+    assert_eq!(counts(&world, prism), (6, 12, 8));
+    for corner in [Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(6.0, 10.0, 0.0)] {
+        assert_eq!(
+            world
+                .body(prism)
+                .vertices()
+                .filter(|v| v.point().coincides(corner, 1e-9))
+                .count(),
+            1,
+            "{corner:?}"
+        );
+    }
+    let kept: Vec<Name> = names
+        .into_iter()
+        .filter(|n| face_names(&world, prism).contains(n))
+        .collect();
+    assert_eq!(kept.len(), 6, "every face but the round keeps its name");
+    // The trapezoid of the parallel sides 1 and 6, 10 apart, 10 high.
+    assert_valid(&mut world, prism, BodyKind::Solid, Some(350.0));
+}
+
 #[test]
 fn a_through_hole_closes_over_both_ends() {
     // A plate of 10 × 10 × 2 less a cylinder of radius 2 through it: top and bottom cover the discs of their inner

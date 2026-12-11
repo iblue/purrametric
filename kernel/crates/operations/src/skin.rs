@@ -2431,6 +2431,7 @@ fn vertex_points<'w>(
         split::Triples::new()
     };
     triples.retain(|_, triple| reached(triple.feet()));
+    split::placed_on_images(&mut triples, node, gaps, index, moving, kinds);
     VertexPoints {
         image: None,
         corners,
