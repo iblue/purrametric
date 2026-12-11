@@ -13,7 +13,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_exact, larger_tolerance,
@@ -572,7 +572,7 @@ impl<'w> LoopRef<'w> {
             let middle = before.pcurve().eval((t0 + t1) / 2.0);
             let chained = match surface.pole_move(end, start, middle, tol, left) {
                 Some((k, step)) => same_parameter(start.component(k) - end.component(k), step),
-                None => winding(surface, end, start) == (0, 0),
+                None => surface.turns_between(end, start) == (0, 0),
             };
             if !chained {
                 return false;
@@ -734,16 +734,7 @@ fn chain_winding<'a>(surface: &Surface, facing: Facing, mut lanes: impl Iterator
             None => break,
         }
     }
-    winding(surface, Vec2::ZERO, moved)
-}
-
-/// The winding number per periodic direction of `surface` of a chain of curves in its parameter plane from `start` to
-/// `end`: the difference divided by the period, rounded; 0 in a direction that is not periodic. Shared by created and
-/// planned loops.
-pub(crate) fn winding(surface: &Surface, start: Vec2, end: Vec2) -> (i32, i32) {
-    let (pu, pv) = surface.periods();
-    let turns = |from: f64, to: f64, p: Option<f64>| p.map_or(0, |p| periods_between(from, to, p) as i32);
-    (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
+    surface.turns_between(Vec2::ZERO, moved)
 }
 
 /// Reading handle of a lane.

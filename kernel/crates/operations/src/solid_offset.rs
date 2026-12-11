@@ -39,7 +39,7 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
-use pm_numerics::MAX_LOCAL_TOL;
+use pm_numerics::{DisjointSets, MAX_LOCAL_TOL};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LoopSpec, VertexId, World};
 
@@ -124,12 +124,13 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 /// The features of `body` with their pieces: the parts of the solid (protrusions) or of the space outside it
 /// (depressions) that discs cut off. A cut is a loop of a face that bounds a disc of the surface of the face on the side
 /// away from it, which lies inside the solid where the edges of the loop are concave and outside it where they are
-/// convex ([`is_cut`]). The candidates are the cuts in the order of the faces and their loops ([`walked`]). A candidate
-/// is a feature where:
+/// convex ([`is_cut`]). The candidates are the walks from the cuts in the order of the faces and their loops
+/// ([`walked`]), with those continued into each other through the solid made one candidate, closed together, where
+/// that closes ([`joined`]; `same_image` tells whether two faces have one image). A candidate is a feature where:
 ///
 /// 1. the edges of all its feet are of one kind, concave or convex ([`kind_of`]);
-/// 2. no feature taken runs along the same ring of edges ([`ring_of`]): the two sides of one loop of edges are two
-///    candidates for one cut, of which the first that holds is taken;
+/// 2. no feature taken runs along the ring of edges of one of its feet ([`ring_of`]): the two sides of one loop of
+///    edges are two candidates for one cut, of which the first that holds is taken;
 /// 3. it fits beside every feature taken ([`Feature::fits_beside`]): no shared face, no foot on a face of another. A
 ///    feature that holds the cut of another is no candidate ([`walked`]): of a boss on a boss the upper is the feature,
 ///    and the lower is one of B₀, found where the image of B₀ fails in turn;
@@ -144,8 +145,9 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 /// Per face the loops that bound discs, with the sign of the area of every loop that does not wind; per such loop the
 /// convexity of its edges and, where they are of one kind, a copy of the body for its disc, one for the solid and one
 /// boolean; per candidate a walk over its faces, per pair of its discs with those after it and those taken a copy of
-/// the body each and, where their boxes meet, two booleans, and its piece. Only where the skin of the solid fails.
-fn features(world: &mut World, body: BodyId) -> Vec<(Feature, Piece)> {
+/// the body each and, where their boxes meet, two booleans, and its piece; the candidates joined ([`joined`]). Only
+/// where the skin of the solid fails.
+fn features(world: &mut World, body: BodyId, same_image: &dyn Fn(FaceId, FaceId) -> bool) -> Vec<(Feature, Piece)> {
     let faces_of_body: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let mut cuts: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
     for &face in &faces_of_body {
@@ -158,41 +160,148 @@ fn features(world: &mut World, body: BodyId) -> Vec<(Feature, Piece)> {
         cuts.insert(face, kept);
     }
     let is_foot = |face: FaceId, index: usize| cuts[&face].contains(&index);
-    let mut found: Vec<(Feature, Piece)> = Vec::new();
-    let mut rings: BTreeSet<Vec<EdgeId>> = BTreeSet::new();
+    // The candidates in the order of the cuts they start from, each once.
+    let mut walks: Vec<Feature> = Vec::new();
     for &face in &faces_of_body {
         for &index in &cuts[&face] {
-            if rings.contains(&ring_of(world, face, index)) {
-                continue;
+            if let Some(feature) = walked(world, face, index, &is_foot)
+                && !walks.contains(&feature)
+            {
+                walks.push(feature);
             }
-            let Some(feature) = walked(world, face, index, &is_foot) else {
-                continue;
-            };
-            if !found.iter().all(|(other, _)| other.fits_beside(&feature)) {
-                continue;
-            }
-            // Each disc of the candidate against those after it and those of the features taken.
-            let taken: Vec<(FaceId, usize)> = found.iter().flat_map(|(other, _)| other.feet.clone()).collect();
-            let crossing = feature.feet.iter().enumerate().any(|(k, &foot)| {
-                let others: Vec<_> = feature.feet[k + 1..].iter().chain(&taken).copied().collect();
-                others.into_iter().any(|other| !discs_apart(world, body, foot, other))
-            });
-            if crossing {
-                continue;
-            }
-            let piece = feature_piece(world, body, &feature);
-            let smaller = world.body(piece.body).faces().count() < faces_of_body.len();
-            let bounded = feature.kind == FeatureKind::Protrusion
-                || world.body(piece.body).shells().all(|shell| shell.points_outward(None));
-            if !(smaller && bounded) {
-                world.remove_body(piece.body);
-                continue;
-            }
-            rings.extend(feature.feet.iter().map(|&(f, k)| ring_of(world, f, k)));
-            found.push((feature, piece));
         }
     }
+    let candidates = joined(world, body, walks, same_image);
+    let mut found: Vec<(Feature, Piece)> = Vec::new();
+    let mut rings: BTreeSet<Vec<EdgeId>> = BTreeSet::new();
+    for (feature, closed) in candidates {
+        let discard = |world: &mut World, closed: Option<Piece>| {
+            if let Some(piece) = closed {
+                world.remove_body(piece.body);
+            }
+        };
+        if feature.feet.iter().any(|&(f, k)| rings.contains(&ring_of(world, f, k)))
+            || !found.iter().all(|(other, _)| other.fits_beside(&feature))
+        {
+            discard(world, closed);
+            continue;
+        }
+        // Each disc of the candidate against those after it and those of the features taken.
+        let taken: Vec<(FaceId, usize)> = found.iter().flat_map(|(other, _)| other.feet.clone()).collect();
+        let crossing = feature.feet.iter().enumerate().any(|(k, &foot)| {
+            let others: Vec<_> = feature.feet[k + 1..].iter().chain(&taken).copied().collect();
+            others.into_iter().any(|other| !discs_apart(world, body, foot, other))
+        });
+        if crossing {
+            discard(world, closed);
+            continue;
+        }
+        let piece = match closed {
+            Some(piece) => piece,
+            None => feature_piece(world, body, &feature),
+        };
+        let smaller = world.body(piece.body).faces().count() < faces_of_body.len();
+        let bounded = feature.kind == FeatureKind::Protrusion
+            || world.body(piece.body).shells().all(|shell| shell.points_outward(None));
+        if !(smaller && bounded) {
+            world.remove_body(piece.body);
+            continue;
+        }
+        rings.extend(feature.feet.iter().map(|&(f, k)| ring_of(world, f, k)));
+        found.push((feature, piece));
+    }
     found
+}
+
+/// The candidates `walks` of `body` ([`walked`]) with those continued into each other through the solid made one
+/// feature, closed together: two candidates of one kind that fit beside each other ([`Feature::fits_beside`]: not the
+/// two sides of one cut) are continued into each other where a face of each across a foot of it that is one ring lies
+/// on the same surface as the other, facing the same side, with the same image (`same_image`). Such candidates, and those continued into them in turn, are one feature where its faces close it
+/// by themselves ([`closed_by_own_faces`]): the patch of all its caps makes those faces one face over the band of
+/// their surface their rings bound together, and the solid closed lies in the solid. Then it stands in the place of
+/// the first of them, with its piece; otherwise they are candidates each alone in its own place, closed later
+/// ([`feature_piece`]).
+///
+/// # Cost
+/// Per pair of candidates the surfaces of the faces across their feet; per group of more than one candidate a copy of
+/// the body for its caps, their patch and one boolean ([`closed_by_own_faces`]).
+fn joined(
+    world: &mut World,
+    body: BodyId,
+    walks: Vec<Feature>,
+    same_image: &dyn Fn(FaceId, FaceId) -> bool,
+) -> Vec<(Feature, Option<Piece>)> {
+    // Per candidate the faces of it across a foot that is one ring.
+    let across_rings = |feature: &Feature| -> Vec<FaceId> {
+        feature
+            .feet
+            .iter()
+            .filter_map(|&(face, index)| {
+                let foot = world
+                    .face(face)
+                    .loops()
+                    .nth(index)
+                    .expect("a foot is a loop of its face");
+                let mut lanes = foot.lanes();
+                let (Some(lane), None) = (lanes.next(), lanes.next()) else {
+                    return None;
+                };
+                let ring = lane.edge();
+                if ring.start().is_some() || ring.end().is_some() {
+                    return None;
+                }
+                ring.lanes()
+                    .find(|other| other.id() != lane.id())
+                    .map(|other| other.face().id())
+            })
+            .filter(|face| feature.faces.binary_search(face).is_ok())
+            .collect()
+    };
+    let rings: Vec<Vec<FaceId>> = walks.iter().map(across_rings).collect();
+    let continued = |a: usize, b: usize| {
+        walks[a].kind == walks[b].kind
+            && walks[a].fits_beside(&walks[b])
+            && rings[a].iter().any(|&p| {
+                rings[b].iter().any(|&q| {
+                    let (fp, fq) = (world.face(p), world.face(q));
+                    fp.surface() == fq.surface() && fp.facing() == fq.facing() && same_image(p, q)
+                })
+            })
+    };
+    let mut sets = DisjointSets::new(walks.len());
+    for a in 0..walks.len() {
+        for b in a + 1..walks.len() {
+            if continued(a, b) {
+                sets.union(a, b);
+            }
+        }
+    }
+    let order: Vec<usize> = (0..walks.len()).collect();
+    // Each candidate at the place of the first walk it holds.
+    let mut placed: Vec<(usize, Feature, Option<Piece>)> = Vec::with_capacity(walks.len());
+    for group in sets.groups_of(&order) {
+        let first = *group.iter().min().expect("a group has a member");
+        if group.len() > 1 {
+            let mut faces: Vec<FaceId> = group.iter().flat_map(|&k| walks[k].faces.iter().copied()).collect();
+            faces.sort_unstable();
+            faces.dedup();
+            let together = Feature {
+                faces,
+                feet: group.iter().flat_map(|&k| walks[k].feet.iter().copied()).collect(),
+                kind: walks[first].kind,
+            };
+            let capped = feature_solid(world, body, &together);
+            let closed = closed_by_own_faces(world, body, &capped, &together);
+            world.remove_body(capped.body);
+            if let Some(piece) = closed {
+                placed.push((first, together, Some(piece)));
+                continue;
+            }
+        }
+        placed.extend(group.iter().map(|&k| (k, walks[k].clone(), None)));
+    }
+    placed.sort_by_key(|&(at, _, _)| at);
+    placed.into_iter().map(|(_, feature, piece)| (feature, piece)).collect()
 }
 
 /// The candidate feature beyond the cut at the place `index` among the loops of `face` ([`features`]): the faces across
@@ -1187,7 +1296,7 @@ fn decomposed(
         }
         return Ok(Some(result));
     }
-    let mut found = features(world, body);
+    let mut found = features(world, body, &|a, b| images[&a].is_same_as(&images[&b]));
     if found.is_empty() {
         return Ok(None);
     }
@@ -1335,7 +1444,7 @@ mod tests {
 
     use super::*;
     use crate::blend_tests::ball_and_column;
-    use crate::boolean_tests::{ball, block, name_all};
+    use crate::boolean_tests::{ball, block, column, name_all};
     use crate::local::tests::keep;
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
     use crate::local_sweep_tests::{Layout, Part};
@@ -1357,7 +1466,7 @@ mod tests {
             .expect("the sphere")
             .id();
         assert_eq!(world.face(sphere).outer_loop(), None);
-        let found = features(&mut world, body);
+        let found = features(&mut world, body, &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1390,7 +1499,7 @@ mod tests {
         for (thickness, faces) in [(12.0, 1), (4.0, 2)] {
             let mut world = World::new();
             let body = dome_on_plate(&mut world, thickness, false, false);
-            let found = features(&mut world, body);
+            let found = features(&mut world, body, &|_, _| true);
             let [(feature, piece)] = found.as_slice() else {
                 panic!("one feature, got {}", found.len());
             };
@@ -1402,6 +1511,51 @@ mod tests {
             let ball_volume = 4.0 / 3.0 * PI * 1000.0;
             let expected = if faces == 1 { ball_volume } else { ball_volume / 2.0 };
             assert!((volume - expected).abs() < 1e-6 * expected, "{thickness}: {volume}");
+        }
+    }
+
+    #[test]
+    fn the_two_stubs_of_a_column_through_a_ball_are_one_feature_closed_together() {
+        // The column of radius 5 along the z axis from −40 to 40 through the ball of radius 20 about the origin: its
+        // side is two faces on one cylinder, each standing in one ring on the sphere. Continued on the cylinder through
+        // the ball, they meet: one feature with both rings as its feet, closed by the side made one between the start
+        // and the end. Against the general case, the whole column built directly. With the two sides under different
+        // images they are not one feature, and each stub is closed by its cap.
+        let mut world = World::new();
+        let sphere = ball(&mut world, 1, Vec3::ZERO, 20.0);
+        let tool = column(&mut world, 2, 0.0, 0.0, 5.0, -40.0, 80.0);
+        let body = world
+            .boolean(sphere, &[tool], BoolOp::Unite)
+            .expect("the column through the ball")
+            .bodies[0];
+        let sides: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(sides.len(), 2, "the two stubs of the side");
+        let whole = {
+            let alone = column(&mut world, 3, 0.0, 0.0, 5.0, -40.0, 80.0);
+            world.body(alone).mass_properties(1e-6).expect("converges").volume
+        };
+        let found = features(&mut world, body, &|_, _| true);
+        let [(feature, piece)] = found.as_slice() else {
+            panic!("one feature, got {}", found.len());
+        };
+        assert_eq!(feature.kind, FeatureKind::Protrusion);
+        assert_eq!(feature.feet.len(), 2, "both rings");
+        let made = world.body(piece.body);
+        assert_eq!(made.faces().count(), 3, "the side, the start and the end");
+        let volume = made.mass_properties(1e-6).expect("converges").volume;
+        assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
+        // The sides under different images: two features, each the stub closed by its cap.
+        let found = features(&mut world, body, &|a, b| a == b);
+        assert_eq!(found.len(), 2);
+        for (feature, piece) in &found {
+            assert_eq!(feature.feet.len(), 1);
+            let volume = world.body(piece.body).mass_properties(1e-6).expect("converges").volume;
+            assert!(volume < whole / 2.0, "a stub: {volume}");
         }
     }
 
@@ -1418,7 +1572,7 @@ mod tests {
         for &sphere in &spheres {
             assert_eq!(world.face(sphere).disc_loops(), vec![0]);
         }
-        let found = features(&mut world, united);
+        let found = features(&mut world, united, &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1619,7 +1773,7 @@ mod tests {
         let sphere = sphere_of(&world, half);
         assert!(is_cut(&mut world, half, (sphere, 0)));
         let bodies = world.bodies().iter().count();
-        assert!(features(&mut world, half).is_empty());
+        assert!(features(&mut world, half, &|_, _| true).is_empty());
         assert_eq!(world.bodies().iter().count(), bodies, "every copy removed");
     }
 
@@ -1633,7 +1787,7 @@ mod tests {
             let mut world = World::new();
             let body = dimpled_block(&mut world, ball_first);
             let sphere = sphere_of(&world, body);
-            let found = features(&mut world, body);
+            let found = features(&mut world, body, &|_, _| true);
             let [(feature, piece)] = found.as_slice() else {
                 panic!("{ball_first}: one feature, got {}", found.len());
             };
@@ -1660,7 +1814,7 @@ mod tests {
         let upper = block(&mut world, 3, Vec3::new(15.0, 15.0, 20.0), Vec3::new(25.0, 25.0, 30.0));
         let body = world.boolean(b, &[lower, upper], BoolOp::Unite).expect("united").bodies[0];
         let volume = |world: &World, body: BodyId| world.body(body).mass_properties(1e-6).expect("converges").volume;
-        let found = features(&mut world, body);
+        let found = features(&mut world, body, &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
         };
@@ -1669,7 +1823,7 @@ mod tests {
         assert!((volume(&world, piece.body) - 1000.0).abs() < 1e-6 * 1000.0);
         let base = without_features(&mut world, body, std::slice::from_ref(feature));
         assert!((volume(&world, base.body) - 20000.0).abs() < 1e-6 * 20000.0);
-        let inner = features(&mut world, base.body);
+        let inner = features(&mut world, base.body, &|_, _| true);
         let [(lower_boss, lower_piece)] = inner.as_slice() else {
             panic!("one feature of B₀, got {}", inner.len());
         };
