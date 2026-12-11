@@ -1245,3 +1245,98 @@ fn an_edge_that_keeps_a_short_part_of_a_closed_branch_runs_less_than_a_turn() {
         );
     }
 }
+
+/// Layouts of the fuzz of the sweep (`local_sweep_tests::fuzz`), by seed and number: a thin column whose end rim the
+/// ball crosses (1/16), a column whose end and side the ball pokes out through (1/13), a column that starts in the
+/// ball (2/182), a thin column on a ball that it leaves where its side moves in far enough (1/98).
+fn fuzz_layout(name: &str) -> crate::local_sweep_tests::Layout {
+    let v = Vec3::new;
+    let (centre, radius, start, along, seam, width, length) = match name {
+        "1/16" => (
+            v(-12.08404603262626, 71.20280439695388, -24.534215321292933),
+            15.407265303090902,
+            v(10.777914067408311, -9.81312166790758, 14.195440035520505),
+            v(-0.3457628566551622, 0.8298000104728536, -0.4380410820652714),
+            v(-0.8045873319050423, -0.502391636520581, -0.31660996334938313),
+            4.66114084398799,
+            82.47160694650614,
+        ),
+        "1/13" => (
+            v(-3.7604274797860286, -31.37809363288467, -13.586929546530774),
+            21.21381591626849,
+            v(7.915018545866754, -3.94541039631531, -5.872517777400933),
+            v(-0.47431071363560745, -0.8529269947154103, 0.21804790440685126),
+            v(-0.19782951787762654, -0.1380828140761782, -0.9704620643348764),
+            16.86448128009365,
+            41.899862308865615,
+        ),
+        "2/182" => (
+            v(-21.778236761175208, 9.639433267942598, -17.884862070159166),
+            23.5528356593263,
+            v(-10.213237146828774, 7.435898861178419, -19.277388761470426),
+            v(-0.7557099019914973, 0.14106671108605914, -0.6395332102833782),
+            v(-0.5177727335636183, 0.4692574393860151, 0.7153382779908668),
+            7.472224390442694,
+            31.296333670543767,
+        ),
+        _ => panic!("a layout of the fuzz named here"),
+    };
+    crate::local_sweep_tests::Layout {
+        centre,
+        radius,
+        start,
+        along,
+        seam,
+        width,
+        length,
+    }
+}
+
+#[test]
+fn the_edge_drawn_between_the_faces_around_a_lens_runs_along_their_branch_between_its_vertices() {
+    // The lens of the ball where it covers a part of the rim of the end of a column: where a decomposition takes the
+    // ball away and closes the column by its own faces, the two edges of the lens are drawn into one between the end
+    // and the side, the hidden arc of the rim, 200° of the circle and far beyond the boxes of the lens. Each case
+    // gives the solids of its general case.
+    for (layout, part, distance) in [
+        ("1/16", Part::Side, 5.431),
+        ("1/16", Part::Sphere, 16.433),
+        ("1/16", Part::End, 25.807),
+        ("1/13", Part::End, 8.596),
+    ] {
+        let outcome = run(&Case {
+            layout: fuzz_layout(layout),
+            rounds: Vec::new(),
+            radius: 0.0,
+            part,
+            distance,
+        });
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{layout} {part:?} {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+}
+
+#[test]
+fn a_patch_whose_face_would_bound_no_region_fails() {
+    // The column of 2/182 starts in the ball: taken away, the ball leaves the side of the column open below. The edge
+    // drawn between the end and the side over the lens of the ball closes the rim of the end, and the side would wind
+    // around its cylinder down to no end: the patch fails, as no patch closes the column by its own faces.
+    let layout = fuzz_layout("2/182");
+    let mut world = World::new();
+    let body = layout.united(&mut world).expect("the ball and the column unite")[0];
+    let ball: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| matches!(f.surface(), pm_geometry::Surface::Sphere(_)))
+        .map(|f| f.id())
+        .collect();
+    let failed = crate::patch::patched_beside(&mut world, &ball).err();
+    assert!(
+        matches!(failed, Some(crate::patch::PatchError::Skin(SkinError::LoopsPass(_)))),
+        "{failed:?}"
+    );
+}

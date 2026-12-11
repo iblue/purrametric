@@ -56,9 +56,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
-    compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance, part_bound,
-    same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Range, Transform, Vec2,
+    Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
+    part_bound, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -107,7 +107,9 @@ pub enum SkinError {
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so
     /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): a face of two
-    /// loops that are not rings.
+    /// loops that are not rings. Or the face does not bound its region as before ([`unwound`]): its loops wind around
+    /// its surface otherwise along a direction no pole closes (the side of a column whose start lies in a ball, left
+    /// open below where the ball is taken away), or another number of them turns counterclockwise.
     LoopsPass(FaceId),
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found or holds
     /// only to more than the bound of the tolerances of the world, or a curve the edge has to run on along ends
@@ -1856,7 +1858,12 @@ fn edge_plan(
     let lost = SkinError::EdgeLost(edge.id());
     let (first, second) = (lanes[0], lanes[1]);
     let (a, b) = (plan_of(first.face().id()), plan_of(second.face().id()));
-    let region = search_region(a, b).ok_or(lost)?;
+    let region = if drawn.is_empty() {
+        search_region(a, b)
+    } else {
+        drawn_region(a, b)
+    }
+    .ok_or(lost)?;
     let tol = floored_tolerance(larger_tolerance(
         edge.tolerance(),
         larger_tolerance(a.deviation, b.deviation),
@@ -1990,6 +1997,32 @@ fn edge_plan(
         }
     }
     Ok(vec![(Image::Of(edge.id()), plan)])
+}
+
+/// Where the offsets `a` and `b` meet along the edge a face of two edges that vanishes draws its edges into: that edge
+/// runs along the branch of their intersection between the two vertices of the face, wherever the branch goes in
+/// between, which the places beside the two edges do not bound (the hidden arc of the rim of a column whose end a ball
+/// covers runs far beside the lens of the ball). Where both offsets are analytic, so that each is its surface wherever
+/// that has points, their whole surfaces within the model space: the domain of each, a parameter without an end
+/// (a length along a plane or an axis, measured from the origin of its frame within the model space) within twice the
+/// extent of the model space; otherwise where they can meet as for any edge ([`search_region`]).
+fn drawn_region(a: &FacePlan, b: &FacePlan) -> Option<SearchRegion> {
+    if !(a.surface.is_analytic() && b.surface.is_analytic()) {
+        return search_region(a, b);
+    }
+    let reach = Vec2::new(2.0 * MODEL_EXTENT, 2.0 * MODEL_EXTENT);
+    let within = |plan: &FacePlan| {
+        plan.surface
+            .domain(Box2::unbounded())
+            .range
+            .intersection(&Box2::new(-reach, reach))
+    };
+    let extent = Vec3::new(MODEL_EXTENT, MODEL_EXTENT, MODEL_EXTENT);
+    Some(SearchRegion {
+        uv_a: within(a),
+        uv_b: within(b),
+        space: Box3::new(-extent, extent),
+    })
 }
 
 /// Where the offsets `a` and `b` can meet: their regions, in the space where both have points; none where that is empty.
@@ -2493,13 +2526,16 @@ fn step_vertex_plan(
 }
 
 /// The new place of `vertex` ([`VertexPlan`]) from the points its corners end at (`at`, [`vertex_points`]) and its new
-/// edges. Where every face of the skin at it moves by one distance and their images of it agree, its image. Where a
+/// edges. Where every face of the skin at it moves by one distance and their images of it agree, its image, through
+/// which every new edge runs: an image with the parameter of the old end, a branch at the foot of the image. Where a
 /// step edge ends at it, the rule of steps ([`step_vertex_plan`]). Where every corner that has a point ends at one
 /// point, that point, through which every new edge of the vertex runs within its tolerance ([`one_point`]). Otherwise
 /// the vertex splits ([`split_vertex_plan`]).
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; those of [`step_vertex_plan`].
+/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; [`SkinError::EdgeLost`] where the
+/// branch of a new edge does not run through the image of the vertex (it ends before it); those of
+/// [`step_vertex_plan`].
 ///
 /// # Cost
 /// Per end of a new edge at the vertex its parameter at the point: a projection onto a branch.
@@ -2526,11 +2562,27 @@ fn vertex_plan(
         return step_vertex_plan(vertex, at, index, faces, edges, steps, gaps);
     }
     if let Some(image) = at.image {
-        // Every curve at the vertex is an image, with the parameter of the old one, or a branch through the image.
+        // Every curve at the vertex is an image, with the parameter of the old one, or a branch, which has to run
+        // through the image: there the foot of the image, within the tolerances of both.
         let mut on = BTreeMap::new();
         for corner in &at.corners {
             for key in ends_of(corner) {
-                on.entry(key).or_insert((0, edges[&key.0].at[key.1]));
+                if on.contains_key(&key) {
+                    continue;
+                }
+                let plan = edges[&key.0];
+                let t = match plan.span {
+                    None => plan.at[key.1],
+                    Some(_) => {
+                        let lost = SkinError::EdgeLost(key.0.edge());
+                        let (t, off) = at_point(plan, key.1, image, None).ok_or(lost)?;
+                        if !passes(plan, off, vertex.tolerance()) {
+                            return Err(lost);
+                        }
+                        t
+                    }
+                };
+                on.insert(key, (0, t));
             }
         }
         return Ok(VertexPlan {
@@ -3821,6 +3873,10 @@ pub(crate) fn solid_skin(
         world.remove_body(skin.body);
         return Err(error);
     }
+    if let Some(face) = unwound(world, skin.faces.iter().copied()) {
+        world.remove_body(skin.body);
+        return Err(SkinError::LoopsPass(face));
+    }
     // A shell turns or falls apart only through a face that keeps no region: without a gap every face lies on its
     // image facing the side it faced, joined to its neighbours as before, and the shells are those of the solid.
     let shells = match plan.gaps.first_cause() {
@@ -3841,6 +3897,104 @@ pub(crate) fn solid_skin(
                 .expect("the shells are asked only where a face vanishes"))
         }
     }
+}
+
+/// The first face given whose image does not bound its region as the face did: of the pairs `faces` (a face and its
+/// image in `world`; faces made one share their image), an image
+/// - whose loops wind in sum otherwise along a direction that no pole of its surface closes
+///   ([`Surface::is_closed_by_pole`]) than the loops of the faces it is the image of: along such a direction a closed
+///   curve keeps its turns while it moves on the surface, so loops that bound a region of it as before wind as before
+///   (the side of a column whose start lies in a ball, left open below where the ball is taken away, winds around
+///   its surface); along a direction a pole closes the turns say nothing, as a loop that passes over the pole winds
+///   once more or once less;
+/// - or with more outer loops, more holes or more loops that enclose nothing than those faces: an outer loop turns
+///   around what it encloses
+///   ([`turn_of`]) counterclockwise seen from the side the face faces (counterclockwise in the parameter plane for a
+///   face facing outward, clockwise for one facing inward), so that the face lies inside it, a hole the other way. A
+///   loop keeps the region of the face on its left, so a loop that turns the other way bounds what was not the face
+///   (the end of a column that vanishes, its loop drawn to the circle where it cuts the ball, bounding the disc of the
+///   plane inside the ball from the other side): an outer loop that became a hole. A loop may close and vanish, and
+///   none is new, so no kind grows. A loop that does not wind around the surface and turns neither way encloses
+///   nothing (its two edges along one arc): it bounds no region. Loops that wind around the surface turn neither way
+///   and are none of these. On a surface with a
+///   pole the turn says as little as the winding: a hole around one pole is the outer loop of the face around the
+///   other.
+///
+/// The windings counted the other way where the image faces the other side. None where every image bounds its region
+/// as the face did. The checks of a plan see only loops that keep their lanes ([`loop_sides`]); this one sees the loops as
+/// they are built, also where edges of a gap are drawn together.
+///
+/// # Preconditions
+/// The faces and their images exist in `world`; the loops of the images are aligned ([`LoopRef::is_aligned`]).
+///
+/// # Cost
+/// Per face and image, per loop its winding ([`LoopRef::winding`]) and its turn: a few evaluations of the curve of
+/// each lane in the parameter plane.
+pub(crate) fn unwound(world: &World, faces: impl IntoIterator<Item = (FaceId, FaceId)>) -> Option<FaceId> {
+    let mut sources: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
+    for (face, image) in faces {
+        sources.entry(image).or_default().push(face);
+    }
+    // Per face the sum of the windings of its loops, and the numbers of its outer loops, of its holes and of its loops
+    // that enclose nothing.
+    let bounds = |face: FaceRef<'_>| {
+        let outer = match face.facing() {
+            Facing::Outward => Ordering::Greater,
+            Facing::Inward => Ordering::Less,
+        };
+        face.loops()
+            .fold(((0, 0), [0, 0, 0]), |((u, v), [outer_loops, holes, flat]), l| {
+                let (du, dv) = l.winding();
+                let lanes: Vec<SideLane<'_>> = l
+                    .lanes()
+                    .map(|lane| {
+                        let edge = lane.edge();
+                        SideLane {
+                            curve: edge.curve(),
+                            pcurve: lane.pcurve(),
+                            range: (edge.t0(), edge.t1()),
+                            along: lane.direction() == Direction::Along,
+                            tol: edge.tolerance(),
+                        }
+                    })
+                    .collect();
+                let turn = turn_of(&lanes, face.surface());
+                let (is_outer, is_hole) = (turn == Some(outer), turn == Some(outer.reverse()));
+                let is_flat = turn.is_none() && (du, dv) == (0, 0);
+                (
+                    (u + du, v + dv),
+                    [
+                        outer_loops + usize::from(is_outer),
+                        holes + usize::from(is_hole),
+                        flat + usize::from(is_flat),
+                    ],
+                )
+            })
+    };
+    sources.into_iter().find_map(|(image, faces)| {
+        let image = world.face(image);
+        let (now, kinds) = bounds(image);
+        let (mut was, mut kinds_were) = ((0, 0), [0, 0, 0]);
+        for &face in &faces {
+            let face = world.face(face);
+            let ((du, dv), kinds) = bounds(face);
+            for (sum, kind) in kinds_were.iter_mut().zip(kinds) {
+                *sum += kind;
+            }
+            // Seen from the other side every loop winds the other way.
+            was = if face.facing() == image.facing() {
+                (was.0 + du, was.1 + dv)
+            } else {
+                (was.0 - du, was.1 - dv)
+            };
+        }
+        let surface = image.surface();
+        let kept = |axis: ParameterAxis, was: i32, now: i32| surface.is_closed_by_pole(axis) || was == now;
+        let wound = kept(ParameterAxis::U, was.0, now.0) && kept(ParameterAxis::V, was.1, now.1);
+        let poles = surface.is_closed_by_pole(ParameterAxis::U) || surface.is_closed_by_pole(ParameterAxis::V);
+        let bounded = poles || kinds.iter().zip(&kinds_were).all(|(now, was)| now <= was);
+        (!(wound && bounded)).then(|| faces[0])
+    })
 }
 
 /// How the shells of the image of a solid lie against the shells of the solid ([`turned_shells`]).
