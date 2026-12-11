@@ -247,8 +247,10 @@ When a face keeps no region:
 | The points of the Loops on the image | The Face |
 |---|---|
 | each on the side of every other Loop it lay on before | keeps its region |
-| none on that side: each on the other side, or on the other Loop within the tolerances (`Within`: a band of no width is no region) | keeps no region: it drops out |
-| some on that side and some not | its Loops cross: it keeps a region they do not bound. `LoopsPass` with the Face, as before |
+| none on that side: each on the other side, or on the other Loop within the tolerances (`Within`: a band of no width is no region), and the Loops do not cross between the points | keeps no region: it drops out |
+| some on that side and some not; or none on that side while the Loops cross between the points | its Loops cross: it keeps a region they do not bound. `LoopsPass` with the Face, as before |
+
+**"None" is confirmed by the curves.** The points are the start and the middle of every Lane, so "none on that side" says that the Loops have passed each other at those places; between them they may still cross, and a Face dropped there would take a piece of the solid with it without an error: the start of a column that ends in a ball, moved in until it crosses the ring in which the side leaves the sphere, leaves a sliver of the column outside the ball, while the start and the middle of both rings of the side have passed each other (random layout 2/26; the ball alone was returned). So before a Face drops out by this row, the new curves of the Lanes of its different Loops are intersected within the sum of their tolerances (`skin::lanes_cross`): a point where two cross is a crossing of the Loops, a touch or a stretch along which they lie on each other is not (there the Loops lie on each other within the tolerances), and an intersection that fails counts as a crossing, since the Loops are then not known to have passed. Cost: one intersection of two curves per pair of Lanes of different Loops, only for a Face none of whose points kept its side, which is a Face about to vanish. "Each on its side" is not confirmed here: a crossing between the points of Loops that are kept is found on the Face once it is built, where the offset reads the solid by its pieces ([local-face-operations.md](local-face-operations.md#the-solid-taken-by-its-features), "A skin holds only where the Loops of each of its Faces bound a region").
 
 The sense of the loop is no good for this: a face that shrinks through a point comes out again point-mirrored, with the same sense and every edge backward.
 

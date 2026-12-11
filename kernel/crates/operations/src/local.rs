@@ -1584,6 +1584,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stub_whose_start_moves_across_the_ring_of_its_foot_is_not_gone() {
+        // A column that ends in a ball; its start, outside, moved in by 8.9 comes to cross the ring in which its side
+        // leaves the sphere: a sliver of the column stays outside the ball. At the start and the middle of each of
+        // the two rings of the side, each has passed the other, and the side was judged gone and the ball returned
+        // alone. The rings cross: the side keeps a region its loops do not bound as they are, and the operation gives
+        // the solid of the general case or fails with the side, never the ball alone.
+        let case = Case {
+            layout: Layout {
+                centre: Vec3::new(-30.005712506690696, 2.784724052018274, -17.047600975033525),
+                radius: 20.640564414630738,
+                start: Vec3::new(-16.060520018669706, 18.762325177571647, -5.68631451810516),
+                along: Vec3::new(-0.5444316597398184, -0.6550089155614172, -0.5239823359694514),
+                seam: Vec3::new(-0.4256901061802832, 0.7540111203760922, -0.5002550987740249),
+                width: 12.6724914821717,
+                length: 37.787781652332,
+            },
+            rounds: Vec::new(),
+            radius: ROUND_RADIUS,
+            part: Part::Start,
+            distance: -8.936750840527914,
+        };
+        let outcome = run(&case);
+        assert!(
+            matches!(outcome, Outcome::Same) || outcome.detail().starts_with("Offset(Skin(LoopsPass("),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+        // Moved in a little further the start lies in the ball, and the ball alone is the solid.
+        let within = Case {
+            distance: -12.0,
+            ..case
+        };
+        let outcome = run(&within);
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+
+    #[test]
     fn a_failure_under_layers_of_blends_is_found_at_the_sharp_edges_the_working_copy_holds() {
         // A ball and a column that lies obliquely through it, every edge rounded: the fillets of the sphere lie a
         // layer above the rounds of the rims and are taken out first; taking the rounds of the rims out then replaces
