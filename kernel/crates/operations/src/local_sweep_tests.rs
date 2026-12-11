@@ -134,7 +134,7 @@ impl Layout {
     }
 
     /// The edges of `body` between a face that is `a` and one that is `b`.
-    fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
+    pub(crate) fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
         let (a, b) = (self.faces(world, body, a), self.faces(world, body, b));
         world
             .body(body)
