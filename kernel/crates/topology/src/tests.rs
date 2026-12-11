@@ -3764,6 +3764,33 @@ fn sphere_between_meridians(world: &mut World, up: f64, down: f64, facing: Facin
 }
 
 #[test]
+fn a_vertex_lies_on_a_pole_where_a_lane_at_it_ends_at_a_pole_of_its_surface() {
+    // The two meridians of a hemisphere meet at both poles of the sphere; a vertex that splits one of them at the
+    // equator lies on no pole.
+    let mut world = World::new();
+    let face = sphere_between_meridians(&mut world, 1.5 * PI, 0.5 * PI, Facing::Outward);
+    let meridian = world
+        .face(face)
+        .loops()
+        .next()
+        .expect("a loop")
+        .lanes()
+        .next()
+        .expect("a lane")
+        .edge()
+        .id();
+    let (south, north) = {
+        let e = world.edge(meridian);
+        (e.start().expect("a vertex").id(), e.end().expect("a vertex").id())
+    };
+    assert!(world.vertex(south).lies_on_a_pole() && world.vertex(north).lies_on_a_pole());
+    let equator = world.add_vertex(Vec3::new(0.0, -1.0, 0.0), None, None);
+    world.split_edge(meridian, 0.0, equator);
+    assert!(!world.vertex(equator).lies_on_a_pole());
+    assert!(world.vertex(south).lies_on_a_pole() && world.vertex(north).lies_on_a_pole());
+}
+
+#[test]
 fn a_loop_runs_along_a_pole_with_its_face_on_its_side_and_so_does_not_wind_around_it() {
     // Two meridians half a turn apart bound a hemisphere. Facing outwards, the face lies left of the meridian up at
     // 3π/2, at u < 3π/2: the loop runs back along the north pole to the meridian down at π/2, aligned so, and

@@ -105,7 +105,7 @@ There is no choice among branches, because only the one arises.
 | between faces with the same image (smooth, or both distance 0) | none | its image |
 | at the boundary of the faces (one face) | none | its image |
 | smooth, different distances (step) | none | two images and the step surface |
-| sharp, open | five | the branch through the one near the middle |
+| sharp, open | five | the branch through the one near the middle; on a branch that closes, the Edge runs from its new start to its new end in its direction less than one turn: the turn of each end is the one in which the old Edge reaches it from that point (`EdgePlan::in_turn`), and where the new Edge keeps only a short part of the old one beside the point (a ball grown over most of the curve where it cuts a round), its ends lie whole turns too far apart and its end is taken back by them (`new_range`); vertices that pass each other still collapse it |
 | sharp, closed (ring) | five | the branch through it, which must close and wind around each image as the old ring winds around its Face (`Surface::turns_between`): it continues the old ring, and a branch that closes another way (an oval on the side of a column where the ring went around it) is no continuation; otherwise `EdgeLost` |
 | sharp, offsets with closed form (two planes, common axis) | five | from the closed form the branch through it |
 | sharp, one of the faces with distance 0 (boundary of an opening) | five | the branch through it |

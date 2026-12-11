@@ -1166,3 +1166,28 @@ fn the_circle_of_a_start_moved_off_the_poles_of_a_ball_is_one_edge_again() {
         as_general("wide", "y", Part::Start, distance);
     }
 }
+
+#[test]
+fn an_edge_that_keeps_a_short_part_of_a_closed_branch_runs_less_than_a_turn() {
+    // A round left in the solid meets the ball in edges on the closed curve where the ball cuts its torus. Grown by
+    // 12, the ball takes most of that curve: each edge keeps a short part of the old one, beside the place it was
+    // followed from, and runs from its new start to its new end less than a turn, not once around and on. The other
+    // cases have edges of the same kind, on the rounds of the side, the start or the end left in.
+    let cases = [
+        ("off-centre", "z", "side-start", Part::Sphere, 12.0),
+        ("off-centre", "z", "side-start", Part::Sphere, 17.0),
+        ("off-centre", "z", "sphere-start", Part::Side, 12.0),
+        ("wide", "z", "sphere-side", Part::Start, -8.0),
+        ("ball-on-rim", "z", "sphere-end", Part::Side, -8.0),
+        ("ball-on-rim", "y", "sphere-side", Part::End, -12.0),
+    ];
+    for (layout, turn, rounds, part, distance) in cases {
+        let outcome = rounded_outcome(layout, turn, rounds, part, distance);
+        assert!(
+            outcome.passes() && !matches!(outcome, Outcome::BothFail(..)),
+            "{layout} {turn} {rounds} {part:?} {distance}: {} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+}
