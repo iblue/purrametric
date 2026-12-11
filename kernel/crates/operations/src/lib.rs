@@ -3303,6 +3303,8 @@ mod drafted_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
+mod face_motion_sweep_tests;
+#[cfg(test)]
 mod face_motion_tests;
 #[cfg(test)]
 mod freeform_tests;

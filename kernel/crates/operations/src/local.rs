@@ -1090,7 +1090,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::blend_tests::{D_HALF_ANGLE, D_RADIUS, d_prism, spandrel, spandrel_centroid};
     use crate::boolean_tests::{block, column, name_all};
-    use crate::local_sweep_tests::{Case, Layout, Outcome, Part, ROUND_RADIUS, layouts, round_sets, rounded, run};
+    use crate::local_sweep_tests::{
+        Assembled, Case, Layout, Outcome, Part, ROUND_RADIUS, layouts, round_sets, rounded, run,
+    };
     use crate::prelude::*;
     use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, SectionCourses};
 

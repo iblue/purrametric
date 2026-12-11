@@ -150,9 +150,22 @@ impl Layout {
             .map(|f| f.id())
             .collect()
     }
+}
+
+/// A ball and a column as a sweep builds them: the solid united, and its faces told apart by what they are ([`Part`]).
+/// A layout of this sweep ([`Layout`]) is one; the sweep of Edit Face has a column cut by planes at any angle.
+pub(crate) trait Assembled: Copy {
+    /// The ball and the column united: one solid, two where they lie apart, none where neither is there.
+    ///
+    /// # Errors
+    /// The failure of the Boolean, as text.
+    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String>;
+
+    /// The faces of `body` that are `part` and no blend.
+    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId>;
 
     /// The edges of `body` between a face that is `a` and one that is `b`.
-    pub(crate) fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
+    fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
         let (a, b) = (self.faces(world, body, a), self.faces(world, body, b));
         world
             .body(body)
@@ -160,6 +173,16 @@ impl Layout {
             .filter(|e| e.faces().any(|f| a.contains(&f.id())) && e.faces().any(|f| b.contains(&f.id())))
             .map(|e| e.id())
             .collect()
+    }
+}
+
+impl Assembled for Layout {
+    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
+        Layout::united(self, world)
+    }
+
+    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
+        Layout::faces(self, world, body, part)
     }
 }
 
@@ -185,7 +208,7 @@ pub(crate) fn keep(cell: SkinCell<'_>) -> Name {
 /// its supports, and does not go on along an edge that continues them tangentially. Whether any edge was rounded.
 pub(crate) fn rounded(
     world: &mut World,
-    layout: Layout,
+    layout: impl Assembled,
     bodies: &[BodyId],
     pairs: &[[Part; 2]],
     radius: f64,
@@ -245,7 +268,7 @@ const MEASURE_TARGET: f64 = 1e-9;
 const SAME: f64 = 1e-6;
 
 /// The measures of `bodies`, each passing the full check, ordered by the volume.
-fn measures(world: &mut World, bodies: &[BodyId]) -> Result<Vec<Measure>, String> {
+pub(crate) fn measures(world: &mut World, bodies: &[BodyId]) -> Result<Vec<Measure>, String> {
     name_all(world);
     let mut all = Vec::new();
     for &b in bodies {
@@ -365,45 +388,78 @@ impl Outcome {
     }
 }
 
-/// The general case of `case`: the solid built with the face moved, rounded alike.
-fn general(case: &Case) -> Result<Vec<Measure>, String> {
-    // A pair of faces is rounded where the solid before the move has an edge between them: a round is the round of
-    // an edge that was there, and an edge the move brings about has none.
-    let rounds: Vec<[Part; 2]> = {
-        let mut before = World::new();
-        let bodies = case.layout.united(&mut before)?;
-        case.rounds
-            .iter()
-            .copied()
-            .filter(|&pair| {
-                bodies
-                    .iter()
-                    .any(|&body| !case.layout.edges_between(&before, body, pair).is_empty())
-            })
-            .collect()
-    };
-    let layout = case.layout.moved(case.part, case.distance);
+/// The pairs of `pairs` that `before`, the solid before an operation, has an edge between: a round is the round of an
+/// edge that was there, and an edge the operation brings about has none.
+///
+/// # Errors
+/// The failure to build `before`.
+pub(crate) fn rounded_pairs(before: impl Assembled, pairs: &[[Part; 2]]) -> Result<Vec<[Part; 2]>, String> {
     let mut world = World::new();
-    let bodies = layout.united(&mut world)?;
-    rounded(&mut world, layout, &bodies, &rounds, case.radius)?;
+    let bodies = before.united(&mut world)?;
+    Ok(pairs
+        .iter()
+        .copied()
+        .filter(|&pair| {
+            bodies
+                .iter()
+                .any(|&body| !before.edges_between(&world, body, pair).is_empty())
+        })
+        .collect())
+}
+
+/// The general case of an operation on `before`: the solid `after`, built with the face already where the operation
+/// takes it, rounded as `before` is with `pairs` of the radius `radius` ([`rounded_pairs`]); the measures of its
+/// solids.
+///
+/// # Errors
+/// The failure to build either solid or the rounds, or of the full check.
+pub(crate) fn general_of(
+    before: impl Assembled,
+    after: impl Assembled,
+    pairs: &[[Part; 2]],
+    radius: f64,
+) -> Result<Vec<Measure>, String> {
+    let rounds = rounded_pairs(before, pairs)?;
+    let mut world = World::new();
+    let bodies = after.united(&mut world)?;
+    rounded(&mut world, after, &bodies, &rounds, radius)?;
     measures(&mut world, &bodies)
 }
 
-/// The face of the general case of `case` that the solid before the move does not have, if there is one: a part of
-/// the ball or the column that is hidden in the solid before the move and shows in the sharp solid built with the
-/// face moved.
-fn brought_to_light(case: &Case) -> Result<Option<Part>, String> {
-    let mut before = World::new();
-    let old = case.layout.united(&mut before)?;
-    let layout = case.layout.moved(case.part, case.distance);
-    let mut after = World::new();
-    let new = layout.united(&mut after)?;
-    let shows = |layout: Layout, world: &World, bodies: &[BodyId], part| {
-        bodies.iter().any(|&b| !layout.faces(world, b, part).is_empty())
-    };
+/// The general case of `case`: the solid built with the face moved, rounded alike.
+fn general(case: &Case) -> Result<Vec<Measure>, String> {
+    general_of(
+        case.layout,
+        case.layout.moved(case.part, case.distance),
+        &case.rounds,
+        case.radius,
+    )
+}
+
+/// The face of the sharp solid `after` that the sharp solid `before` does not have, if there is one: a part of the ball
+/// or the column that is hidden before the operation and shows in the solid built with the face where the operation
+/// takes it. The operation cannot know such a face, and the solid does not determine its result.
+///
+/// # Errors
+/// The failure to build either solid.
+pub(crate) fn shown_anew(before: impl Assembled, after: impl Assembled) -> Result<Option<Part>, String> {
+    let mut world_before = World::new();
+    let old = before.united(&mut world_before)?;
+    let mut world_after = World::new();
+    let new = after.united(&mut world_after)?;
     Ok([Part::Sphere, Part::Side, Part::Start, Part::End]
         .into_iter()
-        .find(|&part| !shows(case.layout, &before, &old, part) && shows(layout, &after, &new, part)))
+        .find(|&part| {
+            let shown_before = old.iter().any(|&b| !before.faces(&world_before, b, part).is_empty());
+            let shown_after = new.iter().any(|&b| !after.faces(&world_after, b, part).is_empty());
+            !shown_before && shown_after
+        }))
+}
+
+/// The face of the general case of `case` that the solid before the move does not have, if there is one
+/// ([`shown_anew`]).
+fn brought_to_light(case: &Case) -> Result<Option<Part>, String> {
+    shown_anew(case.layout, case.layout.moved(case.part, case.distance))
 }
 
 /// The operation of `case`: the solid built, rounded, and the face moved. The outer error is that of building the
@@ -445,7 +501,7 @@ fn abort_text(payload: Box<dyn std::any::Any + Send>) -> String {
 }
 
 /// Whether two lists of measures are the same solids in volume and area.
-fn same_solids(a: &[Measure], b: &[Measure]) -> bool {
+pub(crate) fn same_solids(a: &[Measure], b: &[Measure]) -> bool {
     let near = |x: f64, y: f64| (x - y).abs() <= SAME * y.abs();
     a.len() == b.len()
         && a.iter()
@@ -455,7 +511,26 @@ fn same_solids(a: &[Measure], b: &[Measure]) -> bool {
 
 /// Runs `case` against its general case.
 pub(crate) fn run(case: &Case) -> Outcome {
-    let moved = match catch_unwind(AssertUnwindSafe(|| operated(case))) {
+    judged(
+        || operated(case),
+        || brought_to_light(case),
+        || general(case),
+        || general_turned(case),
+    )
+}
+
+/// Judges an operation against its general case: `operated` gives what the operation gave (the outer error where the
+/// solid before it cannot be built: no case), `shown` the face the general case shows that the solid before does not
+/// have ([`shown_anew`]), `general` the general case, `turned` the general case built in another orientation, where it
+/// builds there. The operation and the general case are each run so that an abort is an outcome
+/// ([`Outcome::Aborts`]).
+pub(crate) fn judged(
+    operated: impl FnOnce() -> Result<Result<Vec<Measure>, String>, String>,
+    shown: impl FnOnce() -> Result<Option<Part>, String>,
+    general: impl FnOnce() -> Result<Vec<Measure>, String>,
+    turned: impl FnOnce() -> Option<Vec<Measure>>,
+) -> Outcome {
+    let moved = match catch_unwind(AssertUnwindSafe(operated)) {
         Ok(Ok(moved)) => moved,
         Ok(Err(none)) => return Outcome::NoCase(none),
         Err(payload) => return Outcome::Aborts(format!("the operation: {}", abort_text(payload))),
@@ -464,10 +539,16 @@ pub(crate) fn run(case: &Case) -> Outcome {
         Ok(_) => true,
         Err(error) => !error.starts_with("the full check") && !error.starts_with("volume"),
     };
-    if let (true, Ok(Some(part))) = (checked(&moved), brought_to_light(case)) {
-        return Outcome::Undetermined(part, moved);
+    if checked(&moved) {
+        let shown = match catch_unwind(AssertUnwindSafe(shown)) {
+            Ok(shown) => shown,
+            Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
+        };
+        if let Ok(Some(part)) = shown {
+            return Outcome::Undetermined(part, moved);
+        }
     }
-    let general = match catch_unwind(AssertUnwindSafe(|| general(case))) {
+    let general = match catch_unwind(AssertUnwindSafe(general)) {
         Ok(general) => general,
         Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
     };
@@ -488,7 +569,7 @@ pub(crate) fn run(case: &Case) -> Outcome {
         (Err(error), Err(general)) if !error.starts_with("the full check") => Outcome::BothFail(error, general),
         // The operation gave solids the general case does not build here: against the general case built in another
         // orientation, where there is one.
-        (Ok(moved), Err(general)) => match general_turned(case) {
+        (Ok(moved), Err(general)) => match turned() {
             Some(turned) => compared(moved, turned),
             None => Outcome::OnlyMoved(Ok(moved), general),
         },
@@ -626,8 +707,8 @@ pub(crate) const DISTANCES: [f64; 24] = [
 /// rounds, one between that and the radius of the column, and one beyond the radius of the ball, of [`DISTANCES`].
 pub(crate) const GATE_DISTANCES: [f64; 6] = [-31.0, -12.0, -1.0, 1.0, 12.0, 31.0];
 
-/// Runs every case of `cases` on `threads` threads; the outcome and the seconds of each, in their order.
-pub(crate) fn run_all(cases: &[Case], threads: usize) -> Vec<(Outcome, f64)> {
+/// Runs every case of `cases` by `run` on `threads` threads; the outcome and the seconds of each, in their order.
+pub(crate) fn run_all<T: Sync>(cases: &[T], threads: usize, run: impl Fn(&T) -> Outcome + Sync) -> Vec<(Outcome, f64)> {
     let next = AtomicUsize::new(0);
     let mut results: Vec<Option<(Outcome, f64)>> = vec![None; cases.len()];
     let slots = std::sync::Mutex::new(&mut results);
@@ -700,7 +781,7 @@ fn explore() {
         }
     }
     std::panic::set_hook(Box::new(|_| {}));
-    let results = run_all(&cases, threads);
+    let results = run_all(&cases, threads, run);
     for (label, (outcome, seconds)) in labels.iter().zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
         println!("SWEEP {:12} {seconds:7.2}s {label} | {detail}", outcome.kind());
@@ -1097,7 +1178,7 @@ fn fuzz() {
         .filter(|(index, _, _)| only.is_none_or(|only| only == *index))
         .map(|(index, rounds, case)| ((index, rounds), case))
         .unzip();
-    let results = run_all(&cases, threads);
+    let results = run_all(&cases, threads, run);
     let mut failing: Vec<usize> = Vec::new();
     for ((case, (index, rounds)), (outcome, seconds)) in cases.iter().zip(&told).zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
