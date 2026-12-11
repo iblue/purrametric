@@ -620,6 +620,38 @@ fn the_side_scaled_or_slid_along_itself_gives_the_general_case() {
     assert_motions_pass(&ALL_LAYOUTS, &[Part::Side], &["scale", "slide"]);
 }
 
+/// The case of the sweep with the layout `layout_name` in the orientation `turn_name`, the rounds `rounds_name`, the
+/// face `part` and the motion labelled `label` ([`motions`]).
+fn the_case(layout_name: &str, turn_name: &str, rounds_name: &str, part: Part, label: &str) -> MotionCase {
+    let layout = layouts()
+        .into_iter()
+        .find(|(name, _)| *name == layout_name)
+        .expect("a layout")
+        .1;
+    let axes = orientations()
+        .into_iter()
+        .find(|(name, _)| *name == turn_name)
+        .expect("an orientation")
+        .1;
+    let rounds = round_sets()
+        .into_iter()
+        .find(|(name, _)| *name == rounds_name)
+        .expect("a set of rounds")
+        .1;
+    cases_of(layout.turned(axes), &rounds, ROUND_RADIUS, part)
+        .into_iter()
+        .find(|(_, l, _)| l == label)
+        .expect("a motion of the sweep")
+        .2
+}
+
+/// Asserts that the case `case` passes ([`Outcome::passes`]): the solids of its general case, or a failure where the
+/// general case fails.
+fn assert_case_passes(case: &MotionCase) {
+    let outcome = run(case);
+    assert!(outcome.passes(), "{}: {}", outcome.kind(), outcome.detail());
+}
+
 #[test]
 fn a_column_between_planes_across_its_axis_is_the_column_of_its_layout() {
     // The special case against the general one: each layout of the sweep built as a layout and as a long column cut
@@ -707,4 +739,44 @@ fn a_part_moved_as_a_set_moves_its_elements() {
             .as_layout()
             .is_some()
     );
+}
+
+#[test]
+#[ignore = "open: building the rounds again aborts in the blend (stitch::sew, add_region: the lanes of a loop are not \
+            chained); the general case builds"]
+fn the_ball_scaled_and_shifted_beside_the_rounded_wide_column() {
+    let label = "scale@middle 0.8, shift axis 12";
+    assert_case_passes(&the_case("wide", "y", "sphere-column", Part::Sphere, label));
+}
+
+#[test]
+#[ignore = "open: building the rounds again aborts in the blend (stitch::sew, check_sheet: a rim curve lies off its \
+            piece); the general case fails cleanly with CannotExtend"]
+fn the_start_of_the_rounded_column_through_the_ball_turned_by_60_degrees() {
+    assert_case_passes(&the_case(
+        "through",
+        "x",
+        "sphere-side",
+        Part::Start,
+        "turn seam@middle 60",
+    ));
+}
+
+#[test]
+#[ignore = "open: building the rounds again aborts in the blend (stitch::sew, imprint_supports: the curves of the \
+            lanes of a loop are no chain in (u, v)); the general case builds"]
+fn the_end_of_the_rounded_column_on_the_rim_of_the_ball_turned_by_5_degrees() {
+    assert_case_passes(&the_case("ball-on-rim", "y", "all", Part::End, "turn across@middle 5"));
+}
+
+#[test]
+#[ignore = "open: the loop of the moved sphere is not chained (the full check); the general case builds"]
+fn the_ball_shifted_along_the_rounded_column_lying_obliquely() {
+    assert_case_passes(&the_case(
+        "report",
+        "oblique",
+        "side-end",
+        Part::Sphere,
+        "shift axis 40",
+    ));
 }
