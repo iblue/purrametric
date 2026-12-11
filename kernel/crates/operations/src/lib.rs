@@ -2130,7 +2130,7 @@ pub trait OperationsWorld {
     /// let volume = result.mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - (1300.0 - (4.0 - PI) * 10.0)).abs() < 1e-6);
     /// let again = result.faces().find(|f| f.name() == world.face(round).name()).expect("the round, by its name");
-    /// assert!(matches!(again.blend(), Some(BlendKind::Section(_))));
+    /// assert!(matches!(again.blend(), Some(BlendKind::Section(..))));
     ///
     /// // The round alone has no shape of its own to move.
     /// assert_eq!(world.local_operation(body, &[round], up, keep), Err(LocalOperationError::OnlyBlends));

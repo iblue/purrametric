@@ -1,6 +1,8 @@
 //! Rearranging shells and faces: moving them between bodies and shells, regrouping the shells of a body from the
 //! connectivity of its faces, choosing the outer shell, and reversing a shell.
 
+use std::sync::Arc;
+
 use pm_numerics::DisjointSets;
 
 use pm_geometry::BlendSection;
@@ -168,8 +170,9 @@ impl World {
         for &face in faces {
             let f = self.faces.get_mut(face);
             f.facing = f.facing.reversed();
-            if let Some(BlendKind::Section(section)) = &f.blend {
-                f.blend = Some(BlendKind::Section(BlendSection::swapped(section)));
+            if let Some(BlendKind::Section(section, edge)) = &f.blend {
+                let edge = edge.as_ref().map(|e| Arc::new(e.swapped()));
+                f.blend = Some(BlendKind::Section(BlendSection::swapped(section), edge));
             }
             let loops = f.loops.clone();
             for r#loop in loops.iter() {

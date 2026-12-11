@@ -83,13 +83,107 @@ impl Direction {
 /// without recognizing them geometrically.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendKind {
-    /// A round or chamfer along an edge, with its cross section and its courses, shared.
-    Section(Arc<BlendSection>),
+    /// A round or chamfer along an edge, with its cross section and its courses, shared, and the two faces of the edge
+    /// it was built for ([`BlendEdge`]) where the operation that built it recorded them: none on a face built without
+    /// them, whose supports are read from its lanes alone.
+    Section(Arc<BlendSection>, Option<Arc<BlendEdge>>),
     /// A corner face where three or more blends meet.
     Corner,
     /// A planar face that closes a blend across its cross section at the end of its chain, where no face of the body
     /// caps it.
     End,
+}
+
+/// The two faces of the edge a blend was built for, by their names, on the sides of the blend on which they lie
+/// ([`BlendSide`]): what a band is the blend of, whatever faces its ball touched on the way (it may run over a smooth
+/// edge onto a face its edge never reaches, roll along a cliff edge, or be cut along its length by a third face). Set by
+/// the operation that builds the blend; a renaming of the faces of a body renames the record with them
+/// ([`BlendEdge::renamed`]).
+///
+/// Invariant: two names, one per side. Established by [`BlendEdge::new`].
+///
+/// # Cost
+/// Two names, shared by the faces of one record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendEdge {
+    /// The face on the left and the one on the right of the direction in which the section of the blend reads.
+    faces: [Name; 2],
+}
+
+impl BlendEdge {
+    /// The record of the faces `left` and `right` of the edge of a blend, on its left and its right side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BlendEdge, BlendSide};
+    ///
+    /// let (top, side) = (Name::numbered(None, Token::Side, 1), Name::numbered(None, Token::Side, 2));
+    /// let edge = BlendEdge::new(top.clone(), side.clone());
+    /// assert_eq!((edge.face(BlendSide::Left), edge.face(BlendSide::Right)), (&top, &side));
+    /// ```
+    pub fn new(left: Name, right: Name) -> BlendEdge {
+        BlendEdge { faces: [left, right] }
+    }
+
+    /// The name of the face of the edge on `side`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn face(&self, side: BlendSide) -> &Name {
+        match side {
+            BlendSide::Left => &self.faces[0],
+            BlendSide::Right => &self.faces[1],
+        }
+    }
+
+    /// The same record with its sides exchanged: what a reversal of the orientation of the blend face makes of it, as
+    /// it exchanges left and right ([`BlendSide::other`]).
+    ///
+    /// # Cost
+    /// O(1), two names shared.
+    pub fn swapped(&self) -> BlendEdge {
+        let [left, right] = self.faces.clone();
+        BlendEdge::new(right, left)
+    }
+
+    /// The record with each face renamed by `rename`, the new name of the face of each name; empty where `rename` has
+    /// no one new name for a face of the record (a name that became two, or a face that has none): the record cannot
+    /// follow, and the band is read from its lanes alone.
+    ///
+    /// # Cost
+    /// Two calls of `rename`.
+    pub fn renamed(&self, rename: impl Fn(&Name) -> Option<Name>) -> Option<BlendEdge> {
+        Some(BlendEdge::new(rename(&self.faces[0])?, rename(&self.faces[1])?))
+    }
+
+    /// The renaming that `renamed` gives per face, (old name, new name), as a function of the old name: the new name
+    /// of every face of that name where they all have one, none where faces of one name got different names or no
+    /// face of it was renamed. For an operation that names each face of its result on its own
+    /// ([`BlendEdge::renamed`]).
+    ///
+    /// # Cost
+    /// O(`renamed`) per call.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::BlendEdge;
+    ///
+    /// let named = |n| Name::numbered(None, Token::Side, n);
+    /// let pairs = [(named(1), named(11)), (named(2), named(12)), (named(2), named(13))];
+    /// let rename = BlendEdge::renaming(&pairs);
+    /// assert_eq!(rename(&named(1)), Some(named(11)));
+    /// // Two pieces of one name got two names; a name no face had has none.
+    /// assert_eq!((rename(&named(2)), rename(&named(3))), (None, None));
+    /// ```
+    pub fn renaming(renamed: &[(Name, Name)]) -> impl Fn(&Name) -> Option<Name> + '_ {
+        move |old: &Name| {
+            let mut new = renamed.iter().filter(|(o, _)| o == old).map(|(_, n)| n);
+            let first = new.next()?;
+            new.all(|n| n == first).then(|| first.clone())
+        }
+    }
 }
 
 /// The side of a blend on which the support across one of its contact curves lies, as the lane of the blend face
@@ -179,8 +273,8 @@ impl Shell {
 /// `World::add_face` and kept by every method.
 ///
 /// # Cost
-/// About 176 bytes: the surface 128, the name 8, two loops inline 24, shell, facing and the blend in the padding (16
-/// bytes more once the blend along an edge carries its shared cross section).
+/// About 192 bytes: the surface 128, the name 8, two loops inline 24, shell, facing and the blend, which carries the
+/// shared cross section of a blend along an edge and the shared record of the faces of its edge.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     pub(crate) shell: ShellId,

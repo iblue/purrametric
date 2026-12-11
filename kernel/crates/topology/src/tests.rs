@@ -1580,7 +1580,7 @@ fn a_sheet_with_a_boundary_satisfies_the_formula() {
 #[test]
 fn the_objects_stay_within_their_estimated_sizes() {
     use std::mem::size_of;
-    assert!(size_of::<Face>() <= 184, "face {}", size_of::<Face>());
+    assert!(size_of::<Face>() <= 192, "face {}", size_of::<Face>());
     assert!(size_of::<Loop>() <= 48, "loop {}", size_of::<Loop>());
     assert!(size_of::<Lane>() <= 88, "lane {}", size_of::<Lane>());
     assert!(size_of::<Edge>() <= 192, "edge {}", size_of::<Edge>());
@@ -4066,34 +4066,42 @@ fn a_reflection_moves_a_body_and_reverses_every_face() {
 }
 
 #[test]
-fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_keeps_a_round() {
+fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_the_faces_of_its_edge_and_keeps_a_round() {
     use pm_geometry::{BlendSection, Law};
     let mut world = World::new();
     let body = solid_cylinder(&mut world, 1);
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
     let round = Arc::new(BlendSection::circular(Law::Constant(3.0)));
-    world
-        .face_mut(faces[0])
-        .set_blend(Some(BlendKind::Section(chamfer.clone())));
+    world.face_mut(faces[0]).set_blend(Some(BlendKind::Section(
+        chamfer.clone(),
+        Some(Arc::new(BlendEdge::new(name(1), name(2)))),
+    )));
     world
         .face_mut(faces[1])
-        .set_blend(Some(BlendKind::Section(round.clone())));
+        .set_blend(Some(BlendKind::Section(round.clone(), None)));
     world.face_mut(faces[2]).set_blend(Some(BlendKind::Corner));
     let offsets = |world: &World, f: FaceId| match world.face(f).blend() {
-        Some(BlendKind::Section(section)) => section.constant_offsets(),
+        Some(BlendKind::Section(section, _)) => section.constant_offsets(),
         _ => None,
+    };
+    // The faces of its edge go with the sides.
+    let left = |world: &World| match world.face(faces[0]).blend() {
+        Some(BlendKind::Section(_, Some(edge))) => edge.face(BlendSide::Left).clone(),
+        other => panic!("a record, got {other:?}"),
     };
     // A rotation keeps left and right.
     world
         .transform_body(body, &pm_numerics::Transform::from_rotation(Vec3::X, 1.0))
         .expect("a rigid motion has an image of every body");
     assert_eq!(offsets(&world, faces[0]), Some([1.0, 2.0]));
+    assert_eq!(left(&world), name(1));
     world
         .transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X))
         .expect("a rigid motion has an image of every body");
     assert_eq!(offsets(&world, faces[0]), Some([2.0, 1.0]));
-    let Some(BlendKind::Section(kept)) = world.face(faces[1]).blend() else {
+    assert_eq!(left(&world), name(2));
+    let Some(BlendKind::Section(kept, _)) = world.face(faces[1]).blend() else {
         panic!("the round stays a round");
     };
     assert!(
@@ -4397,7 +4405,7 @@ fn cube_with_a_recorded_side(world: &mut World) -> (BodyId, FaceId, LaneId, Lane
     let body = cube(world, 1);
     let face = world.body(body).faces().next().expect("faces").id();
     let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
-    world.face_mut(face).set_blend(Some(BlendKind::Section(chamfer)));
+    world.face_mut(face).set_blend(Some(BlendKind::Section(chamfer, None)));
     let lane = world.face(face).lanes().next().expect("lanes").id();
     let across = world.lane(lane).partner().expect("a closed cube").id();
     world.lane_mut(lane).set_blend_side(Some(BlendSide::Left));
@@ -4475,7 +4483,7 @@ fn a_reversal_exchanges_the_side_of_every_lane_with_the_offsets_of_a_chamfer() {
     let mut world = World::new();
     let (body, face, lane, _) = cube_with_a_recorded_side(&mut world);
     let offsets = |world: &World| match world.face(face).blend() {
-        Some(BlendKind::Section(section)) => section.constant_offsets(),
+        Some(BlendKind::Section(section, _)) => section.constant_offsets(),
         _ => None,
     };
     let shell = world.body(body).shells().next().expect("a shell").id();
@@ -4549,4 +4557,21 @@ fn a_turned_face_and_a_moved_vertex_are_what_was_set_and_change_their_body_only(
     moved.vertex_mut(vertex).set_point(point);
     assert_eq!(moved.vertex(vertex).point(), point);
     assert_eq!(moved.changed_bodies(&original), only(first));
+}
+
+#[test]
+fn the_faces_of_the_edge_of_a_blend_are_renamed_with_the_faces_or_dropped() {
+    let edge = BlendEdge::new(name(1), name(2));
+    assert_eq!(edge.swapped(), BlendEdge::new(name(2), name(1)));
+    assert_eq!(edge.swapped().swapped(), edge);
+    // Every name renamed: the record follows.
+    let renamed = edge.renamed(|old| Some(if old == &name(1) { name(11) } else { name(12) }));
+    assert_eq!(renamed, Some(BlendEdge::new(name(11), name(12))));
+    // A face without one new name: the record cannot follow, the general case of a renaming per face.
+    let pairs = [(name(1), name(11)), (name(2), name(12)), (name(2), name(13))];
+    assert_eq!(edge.renamed(BlendEdge::renaming(&pairs)), None);
+    assert_eq!(
+        edge.renamed(BlendEdge::renaming(&pairs[..2])),
+        Some(BlendEdge::new(name(11), name(12)))
+    );
 }

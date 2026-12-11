@@ -863,7 +863,7 @@ pub(crate) fn taken_out(
 /// # Cost
 /// O(lanes of the face).
 fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
-    if !matches!(face.blend(), Some(BlendKind::Section(_))) {
+    if !matches!(face.blend(), Some(BlendKind::Section(_, _))) {
         return Vec::new();
     }
     let recorded = |side| face.lanes().any(|l| l.blend_side() == Some(side));
@@ -882,7 +882,7 @@ fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
 /// and whether the ends of the bands a corner or end face joins have a sharp vertex, is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
-        Some(BlendKind::Section(section)) => section
+        Some(BlendKind::Section(section, _)) => section
             .laws()
             .into_iter()
             .flatten()
@@ -1281,7 +1281,7 @@ pub(crate) mod tests {
         let rounds: Vec<FaceId> = world
             .body(body)
             .faces()
-            .filter(|face| matches!(face.blend(), Some(BlendKind::Section(_))))
+            .filter(|face| matches!(face.blend(), Some(BlendKind::Section(_, _))))
             .map(|face| face.id())
             .collect();
         assert_eq!(rounds.len(), 1, "one round");
@@ -1766,7 +1766,7 @@ pub(crate) mod tests {
     /// The offset of the chamfer face `face` at its support named `support`, as the face records it: the offset of its
     /// section on the side whose lanes have that support across.
     fn offset_at(world: &World, face: FaceId, support: &Name) -> f64 {
-        let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+        let Some(BlendKind::Section(section, _)) = world.face(face).blend() else {
             panic!("a blend of a cross section");
         };
         let [left, right] = section.constant_offsets().expect("constant offsets");
@@ -1947,7 +1947,7 @@ pub(crate) mod tests {
         let faces = blended_with(&mut world, body, &[vertical], section(), &courses);
         assert_eq!(faces.len(), 2, "the round is split at the middle control");
         let recorded = |world: &World, face: FaceId| -> Vec<(f64, f64)> {
-            let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+            let Some(BlendKind::Section(section, _)) = world.face(face).blend() else {
                 panic!("a round");
             };
             let [Some(size), None] = section.laws() else {

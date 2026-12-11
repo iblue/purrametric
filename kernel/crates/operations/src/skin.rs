@@ -62,8 +62,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec,
-    LoopSpec, ShellId, VertexId, VertexRef, World,
+    BlendEdge, BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef,
+    LaneSpec, LoopSpec, ShellId, VertexId, VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -4266,6 +4266,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         }
         let mut made = Vec::with_capacity(plan.faces.len());
         let mut new_of: BTreeMap<FaceId, FaceId> = BTreeMap::new();
+        let mut renamed: Vec<(Name, Name)> = Vec::with_capacity(plan.faces.len());
         for (id, face) in &plan.faces {
             let Some((loops, sides)) = loops_of.remove(id) else {
                 continue;
@@ -4273,17 +4274,15 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             let old = world.face(*id);
             let (facing, source) = (face.facing, old.name().clone());
             let blend = if face.identity { old.blend().cloned() } else { None };
-            let new = world.add_face(
-                shell,
-                face.surface.clone(),
-                facing,
-                name(SkinCell::Face(*id, &source)),
-                blend,
-                loops,
-            );
+            let new_name = name(SkinCell::Face(*id, &source));
+            renamed.push((source, new_name.clone()));
+            let new = world.add_face(shell, face.surface.clone(), facing, new_name, blend, loops);
             world.face_mut(new).set_blend_sides(&sides);
             new_of.insert(*id, new);
         }
+        // A blend kept records the faces of its edge by the names they had.
+        let kept: Vec<FaceId> = new_of.values().copied().collect();
+        world.rename_blend_edges(&kept, BlendEdge::renaming(&renamed));
         for (id, _) in &plan.faces {
             let new = new_of[&plan.gaps.merged_into(*id).unwrap_or(*id)];
             made.push((*id, new));

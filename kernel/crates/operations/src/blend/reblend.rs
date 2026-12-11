@@ -412,7 +412,7 @@ fn is_joint(world: &World, f: FaceId) -> bool {
 /// The constant radius of the round `f`, if it is a round of a constant circular section.
 fn radius_of(world: &World, f: FaceId) -> Option<f64> {
     match world.face(f).blend()? {
-        BlendKind::Section(section) => section.constant_size(),
+        BlendKind::Section(section, _) => section.constant_size(),
         BlendKind::Corner | BlendKind::End => None,
     }
 }
@@ -600,7 +600,7 @@ fn slot(side: BlendSide) -> usize {
 /// O(lanes of the face).
 fn read_round(world: &World, out: &BTreeSet<FaceId>, f: FaceId) -> Option<Round> {
     let face = world.face(f);
-    let Some(BlendKind::Section(section)) = face.blend() else {
+    let Some(BlendKind::Section(section, _)) = face.blend() else {
         return None;
     };
     let mut across: [Option<FaceId>; 2] = [None, None];
@@ -1992,7 +1992,7 @@ fn run_anchor(world: &World, round: &Round) -> Option<(Vec3, f64)> {
         let Surface::Blend(surface) = face.surface() else {
             return None;
         };
-        let Some(BlendKind::Section(section)) = face.blend() else {
+        let Some(BlendKind::Section(section, _)) = face.blend() else {
             return None;
         };
         let (_, start, _) = section.laws().into_iter().flatten().find_map(|law| law.of_run())?;

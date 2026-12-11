@@ -47,10 +47,11 @@ pub(crate) fn image(
     world.body_mut(image).set_name(name);
     let faces: Vec<FaceId> = world.body(image).faces().map(|f| f.id()).collect();
     let (edges, vertices) = world.edges_and_vertices(&faces);
-    for face in faces {
+    for &face in &faces {
         let name = copy_of(world.face(face).name());
         world.face_mut(face).set_name(name);
     }
+    world.rename_blend_edges(&faces, |old| Some(copy_of(old)));
     // A name that follows from the faces around is formed again from their new names; a prescribed one is carried
     // over.
     let prescribed = |original: Option<&Name>| original.filter(|n| !n.is_implicit()).map(copy_of);
@@ -148,11 +149,12 @@ impl State {
                 copy.copied(name.expect("every edge and vertex of the state after a feature has a name"))
             };
             let mut entries = Vec::with_capacity(faces.len() + edges.len() + vertices.len());
-            for face in faces {
+            for &face in &faces {
                 let name = copy.copied(world.face(face).name());
                 world.face_mut(face).set_name(name.clone());
                 entries.push((name, IndexEntry::Face(face)));
             }
+            world.rename_blend_edges(&faces, |old| Some(copy.copied(old)));
             for edge in edges {
                 let name = named(world.edge(edge).name());
                 world.edge_mut(edge).set_name(name.clone());

@@ -190,7 +190,7 @@ fn a_side_beside_a_round_moves_and_the_round_follows_it_under_its_name() {
         .faces()
         .find(|f| *f.name() == round)
         .expect("the round, under its name");
-    assert!(matches!(again.blend(), Some(BlendKind::Section(_))));
+    assert!(matches!(again.blend(), Some(BlendKind::Section(..))));
 }
 
 #[test]
