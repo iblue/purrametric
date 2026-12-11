@@ -55,8 +55,8 @@ pub use chains::EdgeChain;
 pub use check::{CheckError, CheckScope};
 pub use copy::BodyCopy;
 pub use handles::{
-    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, GenusError, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
-    VertexRef,
+    BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, FacesByName, GenusError, LaneMut, LaneRef, LoopRef, ShellRef,
+    VertexMut, VertexRef,
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 pub use objects::{

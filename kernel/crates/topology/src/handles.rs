@@ -110,6 +110,31 @@ impl<'w> BodyRef<'w> {
         ids.into_iter().map(move |e| world.edge(e))
     }
 
+    /// The faces of the body by their names ([`FacesByName`]): e.g. the faces the record of a blend names as the faces
+    /// of its edge ([`crate::BlendEdge`]).
+    ///
+    /// # Cost
+    /// As [`BodyRef::faces`], plus O(faces · log faces) name comparisons to sort them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BodyKind, World};
+    ///
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// let named = world.body(body).faces_by_name();
+    /// assert_eq!(named.named(&Name::numbered(None, Token::Side, 1)), &[]);
+    /// ```
+    pub fn faces_by_name(self) -> FacesByName<'w> {
+        let mut faces: Vec<(&'w Name, FaceId)> = self.faces().map(|f| (f.name(), f.id())).collect();
+        faces.sort_unstable();
+        FacesByName {
+            names: faces.iter().map(|&(name, _)| name).collect(),
+            faces: faces.into_iter().map(|(_, face)| face).collect(),
+        }
+    }
+
     /// The vertices of the edges of the body, each once, in the order of their IDs.
     ///
     /// # Cost
@@ -128,6 +153,32 @@ impl<'w> BodyRef<'w> {
     /// As [`BodyRef::edges`].
     pub fn largest_tolerance(self) -> f64 {
         largest_tolerance(self.edges().map(|e| e.largest_tolerance()))
+    }
+}
+
+/// The faces of a body by their names, to find the faces of a name ([`BodyRef::faces_by_name`]). A name may stand for
+/// several faces (the pieces of a face that an operation split).
+///
+/// Invariant: `names` and `faces` have one entry per face of the body, the face and its name at the same place, in the
+/// order of the names and of the IDs under one name. Established by [`BodyRef::faces_by_name`].
+///
+/// # Cost
+/// A reference and an ID per face.
+#[derive(Clone, Debug)]
+pub struct FacesByName<'w> {
+    names: Vec<&'w Name>,
+    faces: Vec<FaceId>,
+}
+
+impl FacesByName<'_> {
+    /// The faces of the name `name`, in the order of their IDs; empty where no face has it.
+    ///
+    /// # Cost
+    /// O(log faces) name comparisons.
+    pub fn named(&self, name: &Name) -> &[FaceId] {
+        let start = self.names.partition_point(|&n| n < name);
+        let end = self.names.partition_point(|&n| n <= name);
+        &self.faces[start..end]
     }
 }
 

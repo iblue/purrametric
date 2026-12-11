@@ -831,8 +831,13 @@ fn chain_path(world: &World, body: BodyId, pairs: &[[Name; 2]], closed: bool) ->
 /// layer: units that stand on each other in a ring and the units that stand on those.
 ///
 /// # Cost
-/// O(lanes of the faces of T) for the units and what they stand on; O(units²) to order them.
+/// O(lanes of the faces of T) for the units and what they stand on, with the faces of the body by name
+/// ([`pm_topology::BodyRef::faces_by_name`]); O(units²) to order them.
 fn layers(world: &World, taken: &[FaceId]) -> Result<Vec<Vec<FaceId>>, FaceId> {
+    let Some(&first) = taken.first() else {
+        return Ok(Vec::new());
+    };
+    let named = world.face(first).shell().body().faces_by_name();
     let index: BTreeMap<FaceId, usize> = taken.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     // The units, as the lowest index of the faces joined to each.
     let mut unit: Vec<usize> = (0..taken.len()).collect();
@@ -857,7 +862,7 @@ fn layers(world: &World, taken: &[FaceId]) -> Result<Vec<Vec<FaceId>>, FaceId> {
     let units: Vec<usize> = (0..taken.len()).map(|i| root(&unit, i)).collect();
     let mut stands_on: BTreeMap<usize, BTreeSet<usize>> = units.iter().map(|&u| (u, BTreeSet::new())).collect();
     for (i, &f) in taken.iter().enumerate() {
-        for support in supports(world.face(f)) {
+        for support in supports(world.face(f), &named) {
             let Some(&j) = index.get(&support) else { continue };
             if units[j] == units[i] {
                 return Err(f);
@@ -914,8 +919,8 @@ pub(crate) enum Touched {
 /// [`Touched::All`], every blend of the solid. `chosen` says whether a face is one the operation changes.
 ///
 /// # Cost
-/// O(lanes of the blend faces of the body), with [`Touched::Meeting`] times the faces at the vertices of each; no
-/// geometry.
+/// O(lanes of the blend faces of the body), with [`Touched::Meeting`] times the faces at the vertices of each, and the
+/// faces of the body by name ([`pm_topology::BodyRef::faces_by_name`]); no geometry.
 pub(crate) fn taken_out(
     world: &World,
     body: BodyId,
@@ -923,13 +928,14 @@ pub(crate) fn taken_out(
     touched: Touched,
 ) -> Vec<FaceId> {
     let mut taken: BTreeSet<FaceId> = BTreeSet::new();
+    let named = world.body(body).faces_by_name();
     for face in world.body(body).faces().filter(|f| f.blend().is_some()) {
         let reached = match touched {
             Touched::Standing => false,
             Touched::Meeting => meets(face, chosen),
             Touched::All => true,
         };
-        if reached || chosen(face.id()) || supports(face).into_iter().any(chosen) {
+        if reached || chosen(face.id()) || supports(face, &named).into_iter().any(chosen) {
             taken.insert(face.id());
         }
     }
@@ -946,29 +952,37 @@ pub(crate) fn taken_out(
     taken.into_iter().collect()
 }
 
-/// The supports of the blend face `face`, the faces it was built between, as its face records them: the faces across
-/// its lanes along contact curves ([`pm_topology::BlendSide`]); a face that caps it, a mitre and the next blend of its
-/// chain are none. Where the face records no side on the left or none on the right, what it was built between is not
-/// known, and every face across any of its edges stands for its supports, so that it is in T wherever a support could
-/// move. A corner face and an end face stand on blends, not on supports: they come into T with their blends.
+/// The supports of the blend face `face`, the faces it stands on, as its face records them: the two faces of the edge
+/// it was built for, by their names ([`pm_topology::BlendEdge`], every face of the body `named` gives for each), and
+/// the faces its ball touches, across its lanes along contact curves ([`pm_topology::BlendSide`]); a face that caps
+/// it, a mitre and the next blend of its chain are none. A face without the record of its edge that records no side on
+/// the left or none on the right does not say what it was built between, and every face across any of its edges
+/// stands for its supports, so that it is in T wherever a support could move. A corner face and an end face stand on
+/// blends, not on supports: they come into T with their blends.
 ///
 /// # Returns
-/// The supports, a face once per lane across from it; none for a face that is no blend.
+/// The supports, a face once per lane across from it and once per record that names it; none for a face that is no
+/// blend.
 ///
 /// # Cost
-/// O(lanes of the face).
-fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
-    if !matches!(face.blend(), Some(BlendKind::Section(_, _))) {
+/// O(lanes of the face) and two lookups in `named`.
+fn supports(face: FaceRef<'_>, named: &pm_topology::FacesByName<'_>) -> Vec<FaceId> {
+    let Some(BlendKind::Section(_, record)) = face.blend() else {
         return Vec::new();
-    }
+    };
     let recorded = |side| face.lanes().any(|l| l.blend_side() == Some(side));
-    let read = recorded(BlendSide::Left) && recorded(BlendSide::Right);
-    face.lanes()
-        .filter(|l| !read || l.blend_side().is_some())
+    let known = record.is_some() || (recorded(BlendSide::Left) && recorded(BlendSide::Right));
+    let of_edge: Vec<FaceId> = record
+        .iter()
+        .flat_map(|edge| [BlendSide::Left, BlendSide::Right].map(|side| edge.face(side)))
+        .flat_map(|name| named.named(name).iter().copied())
+        .collect();
+    let touched = face
+        .lanes()
+        .filter(|l| !known || l.blend_side().is_some())
         .filter_map(|l| l.partner())
-        .map(|p| p.face().id())
-        .filter(|&g| g != face.id())
-        .collect()
+        .map(|p| p.face().id());
+    of_edge.into_iter().chain(touched).filter(|&g| g != face.id()).collect()
 }
 
 /// Whether this stage takes the blend face `face` out: a band whose every course is constant or a part of the course of
@@ -1949,6 +1963,63 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_band_stands_on_the_faces_of_its_edge_and_on_those_its_ball_touches() {
+        // The round of one top edge of a block, with both sides recorded: it stands on the two faces of its edge, which
+        // its ball touches, with the record of its edge and without it. With the sides of its right contact curve
+        // cleared, as where a ball rolls along an edge, it still stands on the two faces of its edge where it records
+        // them, and on every face around it where it does not: the caps as well.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 20.0, 10.0));
+        let e = edge(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(40.0, 0.0, 10.0));
+        let [face] = blended(&mut world, body, &[e], BlendSection::circular(Law::Constant(2.0)))[..] else {
+            panic!("one round");
+        };
+        let read = |world: &World| {
+            let mut faces = supports(world.face(face), &world.body(body).faces_by_name());
+            faces.sort_unstable();
+            faces.dedup();
+            faces
+        };
+        let mut touched: Vec<FaceId> = world
+            .face(face)
+            .lanes()
+            .filter(|l| l.blend_side().is_some())
+            .filter_map(|l| Some(l.partner()?.face().id()))
+            .collect();
+        touched.sort_unstable();
+        touched.dedup();
+        assert_eq!(touched.len(), 2, "the top and the side");
+        assert_eq!(read(&world), touched);
+        let Some(BlendKind::Section(section, Some(_))) = world.face(face).blend().cloned() else {
+            panic!("the round records the faces of its edge");
+        };
+        let without_record = |world: &World| {
+            let mut copy = world.clone();
+            copy.face_mut(face)
+                .set_blend(Some(BlendKind::Section(section.clone(), None)));
+            read(&copy)
+        };
+        assert_eq!(without_record(&world), touched);
+        let left_only: Vec<Option<BlendSide>> = world
+            .face(face)
+            .lanes()
+            .map(|l| l.blend_side().filter(|&s| s == BlendSide::Left))
+            .collect();
+        world.face_mut(face).set_blend_sides(&left_only);
+        assert_eq!(read(&world), touched);
+        let mut around: Vec<FaceId> = world
+            .face(face)
+            .edges()
+            .flat_map(|e| e.faces().map(|f| f.id()))
+            .collect();
+        around.retain(|&f| f != face);
+        around.sort_unstable();
+        around.dedup();
+        assert_eq!(around.len(), 4, "the top, the side and the two caps");
+        assert_eq!(without_record(&world), around);
+    }
+
+    #[test]
     fn rounds_that_meet_one_taken_out_are_taken_out_with_it_and_the_others_stay() {
         // The plate 40 × 20 × 10 with the four edges of its top rounded by 2, which meet each other at the corners,
         // and a bottom edge rounded by 1. The side x = 40 moves out by 3: the round on its top edge is taken out
@@ -2732,15 +2803,20 @@ pub(crate) mod tests {
 
     #[test]
     fn blends_that_stand_on_each_other_in_a_ring_are_in_the_way() {
-        // The round of 5 under the round of 2 with no side recorded on its lanes: what it stands on is not known, and
-        // every face around it stands for its supports, the round of 2 that stands on it among them. The two stand on
-        // each other in a ring and have no layer; the side moved beside them is refused.
+        // The round of 5 under the round of 2 with no side recorded on its lanes and no record of the faces of its
+        // edge: what it stands on is not known, and every face around it stands for its supports, the round of 2 that
+        // stands on it among them. The two stand on each other in a ring and have no layer; the side moved beside them
+        // is refused.
         let mut world = World::new();
         let (body, lower, upper) = rounded_twice(&mut world, 40.0);
         let lanes: Vec<_> = world.face(lower).lanes().map(|l| l.id()).collect();
         for lane in lanes {
             world.lane_mut(lane).set_blend_side(None);
         }
+        let Some(BlendKind::Section(section, Some(_))) = world.face(lower).blend().cloned() else {
+            panic!("the round of 5 records the faces of its edge");
+        };
+        world.face_mut(lower).set_blend(Some(BlendKind::Section(section, None)));
         let side = facing(&world, body, Vec3::X);
         let taken = taken_out(&world, body, &|f| f == side, Touched::Standing);
         let lowest = *upper.iter().min().expect("the round of 2");

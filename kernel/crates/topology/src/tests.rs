@@ -4575,3 +4575,21 @@ fn the_faces_of_the_edge_of_a_blend_are_renamed_with_the_faces_or_dropped() {
         Some(BlendEdge::new(name(11), name(12)))
     );
 }
+
+#[test]
+fn the_faces_of_a_body_by_name_hold_every_face_of_a_name() {
+    // The six faces of a cube under one name each; two of them given one name stand together under it.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    for (k, &face) in faces.iter().enumerate() {
+        world.face_mut(face).set_name(name(10 + k as u32));
+    }
+    let named = world.body(body).faces_by_name();
+    assert!(faces.iter().all(|&f| named.named(world.face(f).name()) == [f]));
+    assert_eq!(named.named(&name(9)), &[]);
+    world.face_mut(faces[1]).set_name(name(10));
+    let named = world.body(body).faces_by_name();
+    assert_eq!(named.named(&name(10)), &[faces[0], faces[1]]);
+    assert_eq!(named.named(&name(11)), &[]);
+}
