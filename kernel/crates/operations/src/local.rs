@@ -140,17 +140,10 @@ pub(crate) fn local_operation(
         if tried.as_ref() == Some(&taken) {
             continue;
         }
-        let beside = beside_blends_left(world, body, &taken, &name);
         match without_blends(world, body, &taken, &image_of, &name) {
-            Ok(result) => {
-                if blends_left_hold(world, &result, &beside) {
-                    return Ok(result);
-                }
-                // A blend left in the solid is no longer the blend of its edge: more blends are taken out.
-                for &made in &result {
-                    world.remove_body(made);
-                }
-            }
+            Ok(Some(result)) => return Ok(result),
+            // A blend left in the solid is no longer the blend of its edge: more blends are taken out.
+            Ok(None) => {}
             Err(failure) => {
                 // The solid with the blends left in it has no image: more of them are taken out.
                 let widens = matches!(
@@ -252,6 +245,11 @@ enum Stage {
 /// The local operation on `body` with the blends `taken` taken out and built again ([`local_operation`]): the faces of
 /// the solid without them under their images (`image_of`), named by `name`.
 ///
+/// # Returns
+/// The solids of the result; none where a blend left in the solid has a face beside it that was not beside it
+/// ([`blends_left_hold`]), in the image of the solid or once the blends are built again on it: the operation with
+/// these blends taken out is not that of the solid without its blends. The world is as it was then.
+///
 /// # Preconditions
 /// `taken` are blend faces of `body`, closed under sharing an edge ([`taken_out`]); `image_of` gives an image other
 /// than the identity for a face that is no blend.
@@ -268,13 +266,21 @@ fn without_blends(
     taken: &[FaceId],
     image_of: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
-) -> Result<Vec<BodyId>, (Stage, LocalOperationError)> {
+) -> Result<Option<Vec<BodyId>>, (Stage, LocalOperationError)> {
     let image = |world: &mut World| {
         solid_offset::image_of_solid(world, body, image_of, name, Reading::Pieces)
             .map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))
     };
+    let beside = beside_blends_left(world, body, taken, name);
     if taken.is_empty() {
-        return image(world);
+        let result = image(world)?;
+        if blends_left_hold(world, &result, &beside) {
+            return Ok(Some(result));
+        }
+        for &made in &result {
+            world.remove_body(made);
+        }
+        return Ok(None);
     }
     let in_the_way = |f: FaceId| (Stage::TakenOut, LocalOperationError::Rebuild(RebuildError::InTheWay(f)));
     if let Some(&blocked) = taken.iter().find(|&&f| !can_be_taken_out(world.face(f))) {
@@ -315,14 +321,26 @@ fn without_blends(
         out.push((unblended, bands));
     }
     let offset = image(&mut work)?;
-    // Built again from the lowest layer up, each on the result of the one before.
-    for (unblended, bands) in out.iter().rev() {
-        built_again(world, &mut work, &offset, unblended, bands, name).map_err(|error| (Stage::BuiltAgain, error))?;
+    // What has come to lie beside a blend left in the solid has cut the edge of that blend, and the blends built
+    // again would end at a blend that is not what it was.
+    if !blends_left_hold(&work, &offset, &beside) {
+        return Ok(None);
     }
-    Ok(offset
-        .into_iter()
-        .map(|b| world.copy_body_from(&work, b).body)
-        .collect())
+    // Built again from the lowest layer up, each on the result of the one before.
+    let mut created = BTreeMap::new();
+    for (unblended, bands) in out.iter().rev() {
+        built_again(world, &mut work, &offset, unblended, bands, &mut created, name)
+            .map_err(|error| (Stage::BuiltAgain, error))?;
+    }
+    if !blends_left_hold(&work, &offset, &beside) {
+        return Ok(None);
+    }
+    Ok(Some(
+        offset
+            .into_iter()
+            .map(|b| world.copy_body_from(&work, b).body)
+            .collect(),
+    ))
 }
 
 /// What a local operation knows of the bands of one layer it took out, per band by its face ([`Spine::round`]).
@@ -404,7 +422,10 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
 /// result for a band that is the blend of all its supports share, and those on the one path of its chain otherwise. A
 /// band whose supports share no edge is gone with its edge. Each blend is built on its edges with its cross section,
 /// its name and the names of its corner faces and end faces (`name` gives the name of a face of the result after the
-/// face taken out and its name).
+/// face taken out and its name). The layers built again are the rounds of one blend: a blend goes on from its edges
+/// along the tangential edges that the layers below it created on its result (`created`, per result the edges of the
+/// faces built so far, which this layer adds its own to), as a later round of a blend goes on over the edges the
+/// rounds before it created.
 ///
 /// # Errors
 /// [`RebuildError::InTheWay`] with the first band of a chain that has no one path in a result while a band of it
@@ -420,6 +441,7 @@ fn built_again(
     offset: &[BodyId],
     unblended: &Unblended,
     bands: &Bands,
+    created: &mut BTreeMap<BodyId, BTreeSet<EdgeId>>,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<(), LocalOperationError> {
     let in_the_way = |f: FaceId| LocalOperationError::Rebuild(RebuildError::InTheWay(f));
@@ -463,12 +485,19 @@ fn built_again(
         let joints = joint_names(work, spines, &unblended.joints, |face, old| {
             name(SkinCell::Face(face, old))
         });
-        blend_again(work, result, spines, &joints).map_err(|error| {
+        let below = created.entry(result).or_default();
+        let built = blend_again(work, result, spines, &joints, below).map_err(|error| {
             LocalOperationError::Rebuild(RebuildError::Fails(
                 spines.iter().map(|s| s.round).collect(),
                 Box::new(error),
             ))
         })?;
+        below.extend(
+            built
+                .faces
+                .iter()
+                .flat_map(|&face| work.face(face).edges().map(|e| e.id()).collect::<Vec<_>>()),
+        );
     }
     Ok(())
 }
@@ -1024,8 +1053,8 @@ pub(crate) mod tests {
                 FaceImage::identity()
             }
         };
-        let cut =
-            without_blends(&mut world, body, &[], &image_of, &keep).expect("the solid with the round has an image");
+        let cut = solid_offset::image_of_solid(&mut world, body, image_of, keep, Reading::Pieces)
+            .expect("the solid with the round has an image");
         let beside_the_round: Vec<Name> = world
             .body(cut[0])
             .faces()
@@ -1039,6 +1068,10 @@ pub(crate) mod tests {
             .collect();
         assert!(beside_the_round.contains(&name_of(&world, Part::Sphere)));
         assert!(!blends_left_hold(&world, &cut, &beside));
+        // The run with the round left in gives no result, and leaves the world as it was.
+        let bodies = world.bodies().iter().count();
+        assert_eq!(without_blends(&mut world, body, &[], &image_of, &keep), Ok(None));
+        assert_eq!(world.bodies().iter().count(), bodies);
         // The operation takes the round out and builds it again on what the ball has left of the rim.
         assert_layout_as_built_anew(layout, &[[Part::Side, Part::End]], Part::Sphere, 23.0);
         // The ball grown by 12 does not reach the round, which stays as it is.
@@ -1049,7 +1082,9 @@ pub(crate) mod tests {
                 FaceImage::identity()
             }
         };
-        let kept = without_blends(&mut world, body, &[], &near, &keep).expect("the solid with the round has an image");
+        let kept = without_blends(&mut world, body, &[], &near, &keep)
+            .expect("the solid with the round has an image")
+            .expect("the round is as it was");
         assert!(blends_left_hold(&world, &kept, &beside));
         assert_layout_as_built_anew(layout, &[[Part::Side, Part::End]], Part::Sphere, 12.0);
     }
@@ -1074,29 +1109,139 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failure_is_that_of_the_reach_that_got_furthest() {
-        // Every edge of the ball and the column rounded, the end moved into the ball. The solid with its rounds has
-        // no image (the loops of the side pass), the sharp solid has one, and the rounds do not fit it where the
-        // round of the end, now an arc, meets the round of the loop of the sphere: the failure names the rounds, not
-        // the side.
-        let layout = ball_and_column();
+        // A wide column in the ball, the edge between the sphere and the side rounded, the start moved into the
+        // column by 19. The start caps the round: with the round left in the solid the solid has no image, and with
+        // the round taken out the sharp solid has one, on which the round finds no cap. The failure names the
+        // round, not the skin.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "wide")
+            .expect("the layout of a wide column")
+            .1;
         let mut world = World::new();
         let bodies = layout.united(&mut world).expect("the union");
         let body = bodies[0];
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Sphere, Part::Side]], ROUND_RADIUS).expect("the round"));
+        let start = layout.faces(&world, body, Part::Start);
+        let image_of = |f: FaceId| {
+            if start.contains(&f) {
+                FaceImage::offset(-19.0)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let left_in = without_blends(&mut world, body, &[], &image_of, &keep);
+        assert!(
+            matches!(
+                left_in,
+                Err((Stage::Image, LocalOperationError::Offset(SolidOffsetError::Skin(_))))
+            ),
+            "{left_in:?}"
+        );
+        let error = world
+            .local_operation(body, &start, |_| FaceImage::offset(-19.0), keep)
+            .expect_err("the round does not fit");
+        assert!(
+            matches!(error, LocalOperationError::Rebuild(RebuildError::Fails(..))),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_layers_built_again_are_the_rounds_of_one_blend() {
+        // Every edge of the ball and the column rounded, the end moved into the ball by 42. The fillets of the
+        // sphere lie a layer above the rounds of the rims, since at the start they run over the round of its rim.
+        // The end brings the fillet between sphere and side to the round of the rim of the end, where it runs on
+        // as it does built in one blend.
         let all = [
             [Part::Sphere, Part::Side],
             [Part::Sphere, Part::Start],
             [Part::Side, Part::Start],
             [Part::Side, Part::End],
         ];
-        assert!(rounded(&mut world, layout, &bodies, &all, ROUND_RADIUS).expect("the rounds"));
-        let end = layout.faces(&world, body, Part::End);
-        let error = world
-            .local_operation(body, &end, |_| FaceImage::offset(-42.0), keep)
-            .expect_err("the rounds do not fit");
+        let case = Case {
+            layout: ball_and_column(),
+            rounds: all.to_vec(),
+            radius: ROUND_RADIUS,
+            part: Part::End,
+            distance: -42.0,
+        };
+        let outcome = run(&case);
         assert!(
-            matches!(error, LocalOperationError::Rebuild(RebuildError::Fails(..))),
-            "{error:?}"
+            matches!(outcome, Outcome::Same | Outcome::OtherCounts(..)),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
         );
+        // The ball grown by 42 reaches the round of the rim of the end, which no support of it is: left in the
+        // solid, the round would stand in the way of the fillet built again. It is taken out before that.
+        let case = Case {
+            part: Part::Sphere,
+            distance: 42.0,
+            ..case
+        };
+        let outcome = run(&case);
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
+        );
+    }
+
+    #[test]
+    fn a_blend_built_again_goes_on_along_the_edges_the_blends_before_it_created() {
+        // The sharp ball and column with the end of the column moved into the ball by 42: the rim of the end is an
+        // arc from the sphere to the sphere. Its round is built first; the fillet between the sphere and the side
+        // ends where the side ends at that round.
+        let layout = ball_and_column().moved(Part::End, -42.0);
+        let mut world = World::new();
+        let body = layout.united(&mut world).expect("the union")[0];
+        name_all(&mut world);
+        let spine = |world: &World, pair: [Part; 2], n: u32| Spine {
+            round: layout.faces(world, body, pair[0])[0],
+            edges: layout.edges_between(world, body, pair),
+            section: Arc::new(BlendSection::circular(Law::Constant(ROUND_RADIUS))),
+            supports: pair.map(|part| layout.faces(world, body, part)[0]),
+            name: Some(named(Token::Fillet, n)),
+            courses: [None, None],
+            parts: Vec::new(),
+        };
+        let none = BTreeSet::new();
+        let rim = spine(&world, [Part::Side, Part::End], 1);
+        let built = blend_again(&mut world, body, &[rim], &JointNames::default(), &none).expect("the round of the rim");
+        let created: BTreeSet<EdgeId> = built
+            .faces
+            .iter()
+            .flat_map(|&f| world.face(f).edges().map(|e| e.id()).collect::<Vec<_>>())
+            .collect();
+        let fillet = spine(&world, [Part::Sphere, Part::Side], 2);
+        // Along its own edges only, the fillet finds no cap at the round of the rim.
+        let alone = blend_again(
+            &mut world.clone(),
+            body,
+            std::slice::from_ref(&fillet),
+            &JointNames::default(),
+            &none,
+        );
+        assert!(matches!(alone, Err(BlendError::NoCap(_))), "{alone:?}");
+        // With the edges the round created, it runs on between the sphere and that round, under its own name.
+        let fillet_name = fillet.name.clone().expect("named above");
+        let sphere = fillet.supports[0];
+        blend_again(&mut world, body, &[fillet], &JointNames::default(), &created).expect("the fillet runs on");
+        let round_of_the_rim = named(Token::Fillet, 1);
+        let beside = |face: FaceRef<'_>, name: &Name| face.edges().any(|e| e.faces().any(|g| g.name() == name));
+        let sphere_name = world.face(sphere).name().clone();
+        assert!(
+            world
+                .body(body)
+                .faces()
+                .any(|f| *f.name() == fillet_name && beside(f, &round_of_the_rim) && beside(f, &sphere_name)),
+            "a face of the fillet between the sphere and the round of the rim"
+        );
+        name_all(&mut world);
+        let found = world.deep_check(Some(body));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     /// The name of every new solid and face of a local operation, as Move Face names them: a face keeps the name of
@@ -1677,7 +1822,7 @@ pub(crate) mod tests {
                 }
             })
             .collect();
-        blend_again(&mut work, sharp[0], &spines, &JointNames::default()).expect("the round of 6");
+        blend_again(&mut work, sharp[0], &spines, &JointNames::default(), &BTreeSet::new()).expect("the round of 6");
         let general = work.body(sharp[0]).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - general).abs() < 1e-6, "{volume} against {general}");
     }

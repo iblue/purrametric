@@ -104,7 +104,7 @@ mod trace;
 mod wall;
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
@@ -1038,7 +1038,8 @@ fn re_blend(
         world,
         body,
         &unblended.spines,
-        options.propagation.kink(),
+        // The rounds of the call come first here: an older round follows what they created by its lineage.
+        (&BTreeSet::new(), options.propagation.kink()),
         &mut splits,
         &mut order,
     )
@@ -1089,15 +1090,17 @@ fn re_blend(
 
 /// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
 /// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
-/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges),
-/// with its section as that chain takes it ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run
+/// them), every spine a chain of its own along its edges and, beyond them, along the edges of `created` that
+/// continue it tangentially (over kinks up to `kink`, which also holds for the joints of its own edges), with its
+/// section as that chain takes it ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run
 /// becomes a ring again first where it can ([`reblend::Spine::close_into_ring`]).
 /// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
 /// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
 ///
 /// # Returns
-/// Per edge of the chains (the edges of the spines, or their pieces after the splits) the index of its spine in
-/// `spines`: what names a face of the blend of that edge.
+/// Per edge of the chains (the edges of the spines, or their pieces after the splits, and the edges of `created` a
+/// chain goes on along) the index of its spine in `spines`: what names a face of the blend of that edge. An edge of
+/// `created` has the spine of the edge of its chain nearest before it in the order of the chain, or else after it.
 ///
 /// # Errors
 /// Those of phase A ([`definition::chains`]), e.g. [`BlendError::SmoothEdge`] for an edge of a spine along which its
@@ -1109,7 +1112,7 @@ fn spine_rounds(
     world: &mut World,
     body: BodyId,
     spines: &[reblend::Spine],
-    kink: f64,
+    (created, kink): (&BTreeSet<EdgeId>, f64),
     splits: &mut Vec<EdgePieces>,
     order: &mut Vec<Vec<Chain>>,
 ) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
@@ -1141,9 +1144,9 @@ fn spine_rounds(
                 courses: s.section_courses(world),
             })
             .collect();
-        let alone = (|_| false, kink);
+        let along_created = (|e: EdgeId| created.contains(&e), kink);
         let before = splits.len();
-        order.push(definition::chains(world, body, &spec, alone, splits)?);
+        let chains = definition::chains(world, body, &spec, along_created, splits)?;
         for split in &splits[before..] {
             if let Some(&k) = spine_of.get(&split.edge) {
                 for &piece in &split.pieces {
@@ -1151,6 +1154,22 @@ fn spine_rounds(
                 }
             }
         }
+        for chain in &chains {
+            let known = |e: &EdgeId| spine_of.get(e).copied();
+            let continued: Vec<(EdgeId, usize)> = chain
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !spine_of.contains_key(e))
+                .filter_map(|(at, &e)| {
+                    let before = chain.edges[..at].iter().rev().find_map(known);
+                    let k = before.or_else(|| chain.edges[at..].iter().find_map(known))?;
+                    Some((e, k))
+                })
+                .collect();
+            spine_of.extend(continued);
+        }
+        order.push(chains);
     }
     Ok(spine_of)
 }
@@ -1172,8 +1191,10 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 
 /// Builds the blends `spines` again on `body`, which no longer has them: the blends a local operation took out
 /// ([`reblend::unblend`]) on the sharp edges between their supports in its result. One round per cross section, in the
-/// order of `spines` ([`spine_rounds`]), each blend along its own edges only, with the corners and ends the features
-/// build: where the blends of one round meet at a vertex whose edges they all are, the corner face the blend makes
+/// order of `spines` ([`spine_rounds`]), each blend along its own edges and, like a later round of one blend, on
+/// along the tangential edges that the blends built before it for the same solid created (`created`), with the
+/// corners and ends the features build: where the blends of one round meet at a vertex whose edges they all are, the
+/// corner face the blend makes
 /// there, and an end face where nothing caps a blend. Every face of the blend of a spine carries the name of the
 /// spine: the face along its edges, and a corner face or an end face where none was taken out; a face of the run of a
 /// course the name of the face of the old run at its place ([`reblend::name_parts`]); a corner face or an end face in
@@ -1184,6 +1205,8 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 /// - `body`: the solid.
 /// - `spines`: the blends to build, each on its edges of `body`, the larger first.
 /// - `joints`: the names of the corner faces and end faces taken out, at the vertices of `body` where they were.
+/// - `created`: the edges of the faces that earlier calls built on `body` for the same blends taken out, those of the
+///   layers below: the edges those rounds created, which no spine could name.
 ///
 /// # Returns
 /// The new faces of the blend ([`BlendResult`]).
@@ -1201,6 +1224,7 @@ pub(crate) fn blend_again(
     body: BodyId,
     spines: &[reblend::Spine],
     joints: &JointNames,
+    created: &BTreeSet<EdgeId>,
 ) -> Result<BlendResult, BlendError> {
     let options = BlendOptions {
         propagation: Propagation::None,
@@ -1211,7 +1235,8 @@ pub(crate) fn blend_again(
         let input = world.clone();
         let mut splits = Vec::new();
         let mut order = Vec::new();
-        let spine_of = spine_rounds(world, body, spines, options.propagation.kink(), &mut splits, &mut order)?;
+        let along = (created, options.propagation.kink());
+        let spine_of = spine_rounds(world, body, spines, along, &mut splits, &mut order)?;
         let bare = world.clone();
         // A corner lies among blended edges only, each of a spine or a piece of one.
         let mut named = |at: &World, cell: BlendCell| match cell {
