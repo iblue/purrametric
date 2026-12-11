@@ -252,12 +252,14 @@ fn offset_round(
     let Some(radius) = blend.section().constant_size() else {
         return Ok(None);
     };
+    // The supports as the solver parametrizes them, the parameters of the contact points of the cross sections.
+    let definition = blend.definition();
     let (BlendSupport::Surface(left, left_side), BlendSupport::Surface(right, right_side)) =
-        (blend.left(), blend.right())
+        (definition.left(), definition.right())
     else {
         return Ok(None);
     };
-    if matches!(blend.definition().start(), BlendStart::RunOuts(_)) {
+    if matches!(definition.start(), BlendStart::RunOuts(_)) {
         return Ok(None);
     }
     whole_over(surface, region)?;

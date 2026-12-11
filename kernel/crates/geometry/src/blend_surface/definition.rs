@@ -7,15 +7,17 @@ use std::sync::Arc;
 use pm_numerics::{Vec2, Vec3};
 
 use super::{
-    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, RunOutStart, SectionCircle, SectionPoint, SectionShape,
-    chunk_end_of,
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurfaceError, GivenSupport, RunOutEnd, RunOutStart,
+    SectionCircle, SectionPoint, SectionShape, chunk_end_of,
 };
 use crate::blend::{BlendSection, BlendSupport, ContactPoint};
 use crate::curve::Curve;
 use crate::eval::{CurveEval, SurfaceEval};
+use crate::sphere::Sphere;
+use crate::surface::Surface;
 
 impl BlendDefinition {
-    /// The left support, at negative place on the cross section.
+    /// The left support, at negative place on the cross section, as the solver of the cross sections parametrizes it.
     ///
     /// # Cost
     /// O(1).
@@ -23,12 +25,168 @@ impl BlendDefinition {
         &self.left
     }
 
-    /// The right support, at positive place on the cross section.
+    /// The right support, at positive place on the cross section, as the solver of the cross sections parametrizes it.
     ///
     /// # Cost
     /// O(1).
     pub fn right(&self) -> &BlendSupport {
         &self.right
+    }
+
+    /// The same definition with the solver of the cross sections parametrizing the sphere support of each side that
+    /// `frames` gives a sphere for in the frame of that sphere: the support taken as that sphere and the places of the
+    /// start on it taken into its parameters ([`Sphere::place_from`]), the one place where places come into the
+    /// solver's frame; the support as given kept beside it, with the place of the start on it, next to which every
+    /// place handed back is unrolled ([`BlendDefinition::given_place`]). A side without a sphere stays as it is.
+    ///
+    /// # Parameters
+    /// - `frames`: per side (left, right) the sphere of the support in the frame of the solver, or none.
+    ///
+    /// # Returns
+    /// The definition, the same surface as a set of points.
+    ///
+    /// # Preconditions
+    /// Where `frames` gives a sphere, the support of that side is a sphere as given
+    /// ([`BlendDefinition::given_support`]), with the centre and the radius of the one given, each within the linear
+    /// resolution, and with the same handedness of its frame, so that its normal keeps its direction.
+    ///
+    /// # Cost
+    /// Per sphere given an inversion per place of the start on its side, and a shared copy of the support as given.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendDefinition, BlendSection, BlendStart, BlendSupport, Circle, Curve, Frame, Law};
+    /// use pm_geometry::{NormalSide, Plane, Sphere, Surface, SurfaceEval};
+    /// use pm_numerics::{Vec2, Vec3, asin};
+    ///
+    /// // A ball on a plate: the edge is the circle of radius 4 around the pole of the sphere about z.
+    /// let ball = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 5.0);
+    /// let top = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame");
+    /// let seed = Vec2::new(0.0, asin(0.6));
+    /// let given = BlendDefinition::new(
+    ///     BlendSupport::Surface(Surface::Sphere(ball), NormalSide::Positive),
+    ///     BlendSupport::Surface(Surface::Plane(Plane::new(top)), NormalSide::Positive),
+    ///     Arc::new(BlendSection::circular(Law::Constant(1.0))),
+    ///     Curve::Circle(Circle::new(top, 4.0)),
+    ///     (0.0, 1.0),
+    ///     BlendStart::Edge([seed, Vec2::new(4.0, 0.0)]),
+    /// )
+    /// .expect("a ball");
+    /// // The solver takes the sphere about x; the start comes along, the given sphere stays.
+    /// let about_x = Sphere::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"), 5.0);
+    /// let solved = given.clone().solved_in([Some(about_x), None]);
+    /// assert_eq!(solved.given_support(0), given.left());
+    /// assert!(solved.reframes(0) && !solved.reframes(1));
+    /// assert_eq!(solved.left(), &BlendSupport::Surface(Surface::Sphere(about_x), NormalSide::Positive));
+    /// let BlendStart::Edge([place, _]) = *solved.start() else { panic!("the start stays a start at the edge") };
+    /// assert!(about_x.eval(place.x, place.y).coincides(ball.eval(seed.x, seed.y), 1e-12));
+    /// // A place handed back by the solver is one of the sphere as given.
+    /// assert!(solved.given_place(0, place).coincides(seed, 1e-12));
+    /// ```
+    pub fn solved_in(mut self, frames: [Option<Sphere>; 2]) -> BlendDefinition {
+        for (side, frame) in frames.into_iter().enumerate() {
+            let Some(frame) = frame else {
+                continue;
+            };
+            let given = self.given_support(side).clone();
+            let BlendSupport::Surface(Surface::Sphere(sphere), normal) = &given else {
+                panic!("the solver takes a frame of its own for a sphere support, got {given:?}");
+            };
+            assert!(
+                sphere.frame().is_mirrored() == frame.frame().is_mirrored(),
+                "the frame of the solver keeps the handedness of the sphere as given, so that its normal stays"
+            );
+            let reference = start_places(&self.start)[side];
+            self.start = start_mapped(&self.start, side, |place| frame.place_from(sphere, place, Vec2::ZERO));
+            let solver = BlendSupport::Surface(Surface::Sphere(frame), *normal);
+            match side {
+                0 => self.left = solver,
+                _ => self.right = solver,
+            }
+            self.given[side] = Some(Arc::new(GivenSupport {
+                support: given,
+                reference,
+            }));
+        }
+        self
+    }
+
+    /// The support of `side` (0 left, 1 right) as its caller gave it: the one the solver parametrizes in a frame of its
+    /// own ([`BlendDefinition::solved_in`]), otherwise the support itself ([`BlendDefinition::support_at`]). The places
+    /// on it that the surface hands back are in its parameters ([`BlendDefinition::given_place`]).
+    ///
+    /// # Preconditions
+    /// `side` is 0 or 1.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn given_support(&self, side: usize) -> &BlendSupport {
+        match &self.given[side] {
+            Some(given) => &given.support,
+            None => self.support_at(side),
+        }
+    }
+
+    /// Whether the solver of the cross sections parametrizes the support of `side` (0 left, 1 right) in a frame of its
+    /// own ([`BlendDefinition::solved_in`]): the places it carries on that support are then not those of the support
+    /// as given.
+    ///
+    /// # Preconditions
+    /// `side` is 0 or 1.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn reframes(&self, side: usize) -> bool {
+        self.given[side].is_some()
+    }
+
+    /// The place on the support of `side` (0 left, 1 right) as its caller gave it of the place `place` of the solver:
+    /// the one place where places go back from the solver's frame to the given one, u unrolled next to the place of
+    /// the start as given ([`Sphere::place_from`]); `place` itself where the solver takes the support as given.
+    ///
+    /// # Preconditions
+    /// `side` is 0 or 1; `place` lies in the domain of the support of the solver.
+    ///
+    /// # Cost
+    /// O(1): an evaluation and an inversion of a sphere where the solver has a frame of its own.
+    pub fn given_place(&self, side: usize, place: Vec2) -> Vec2 {
+        let Some(given) = &self.given[side] else {
+            return place;
+        };
+        match (&given.support, self.support_at(side)) {
+            (BlendSupport::Surface(Surface::Sphere(to), _), BlendSupport::Surface(Surface::Sphere(from), _)) => {
+                to.place_from(from, place, given.reference)
+            }
+            _ => unreachable!("only a sphere support is parametrized in a frame of the solver's own"),
+        }
+    }
+
+    /// The same definition started at `start` instead, a start in the parameters of the solver: the supports, the
+    /// supports as given, the cross section, the edge and the range stay, and the edge guides the cross sections
+    /// ([`BlendGuide::Edge`]). For a definition of the same blend over its spine
+    /// ([`BlendDefinition::guided_by_spine`]).
+    ///
+    /// # Preconditions
+    /// As for [`BlendDefinition::new`] with this range and `start`.
+    ///
+    /// # Errors
+    /// As for [`BlendDefinition::new`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn restarted(&self, start: BlendStart) -> Result<BlendDefinition, BlendSurfaceError> {
+        let mut restarted = BlendDefinition::new(
+            self.left.clone(),
+            self.right.clone(),
+            self.section.clone(),
+            self.edge.clone(),
+            (self.t0, self.t1),
+            start,
+        )?;
+        restarted.given = self.given.clone();
+        Ok(restarted)
     }
 
     /// The cross section, shared with the face.
@@ -147,7 +305,7 @@ impl BlendDefinition {
         self.section_line(&p.shape())
     }
 
-    /// A support, 0 left, 1 right.
+    /// A support, 0 left, 1 right, as the solver of the cross sections parametrizes it.
     ///
     /// # Preconditions
     /// `side` is 0 or 1.
@@ -228,6 +386,49 @@ impl BlendDefinition {
     }
 }
 
+/// The places of the start of a blend on the left and the right support where its first cross section is sought.
+///
+/// # Cost
+/// O(1).
+fn start_places(start: &BlendStart) -> [Vec2; 2] {
+    match *start {
+        BlendStart::Edge(places)
+        | BlendStart::Section(_, places)
+        | BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Grown(_, places) | RunOutStart::Section(_, places),
+            ..
+        }) => places,
+    }
+}
+
+/// The start `start` with every place on the support `side` (0 left, 1 right) mapped by `map`: those of its first cross
+/// section and those where the supports touch at an end that runs out.
+///
+/// # Cost
+/// O(1) and a call of `map` per place.
+fn start_mapped(start: &BlendStart, side: usize, map: impl Fn(Vec2) -> Vec2) -> BlendStart {
+    let mapped = |mut places: [Vec2; 2]| {
+        places[side] = map(places[side]);
+        places
+    };
+    match *start {
+        BlendStart::Edge(places) => BlendStart::Edge(mapped(places)),
+        BlendStart::Section(u, places) => BlendStart::Section(u, mapped(places)),
+        BlendStart::RunOuts(r) => BlendStart::RunOuts(BlendRunOuts {
+            start: match r.start {
+                RunOutStart::Grown(u, places) => RunOutStart::Grown(u, mapped(places)),
+                RunOutStart::Section(u, places) => RunOutStart::Section(u, mapped(places)),
+            },
+            ends: r.ends.map(|end| {
+                end.map(|end| match end {
+                    RunOutEnd::Tangent(places) => RunOutEnd::Tangent(mapped(places)),
+                    RunOutEnd::Meets => RunOutEnd::Meets,
+                })
+            }),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
@@ -238,6 +439,7 @@ mod tests {
     use crate::blend::{Law, NormalSide, Sample};
     use crate::blend_surface::{BlendRunOuts, BlendSurfaceError, RunOutEnd, RunOutStart};
     use crate::circle::Circle;
+    use crate::eval::AnalyticSurface;
     use crate::frame::Frame;
     use crate::line::Line;
     use crate::surface::Surface;
@@ -395,6 +597,122 @@ mod tests {
     fn a_spine_of_a_blend_started_at_its_edge_is_a_violated_precondition() {
         let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let _ = d.guided_by_spine(Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X)));
+    }
+
+    /// A ball of radius 5 about the origin on a plate z = 3, its sphere in the frame about `axis`, the round of radius
+    /// 1 along the circle where they meet, started as `start` with the places of the sphere on the left.
+    fn ball_on_plate(axis: Vec3, start: impl Fn([Vec2; 2]) -> BlendStart) -> BlendDefinition {
+        let ball = Sphere::new(
+            Frame::new(Vec3::ZERO, axis, axis.any_perpendicular()).expect("a frame"),
+            5.0,
+        );
+        let top = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame");
+        let edge = Circle::new(top, 4.0);
+        let at = |t: f64| {
+            let p = edge.eval(t);
+            [ball.uv_of(p, Vec2::ZERO), Vec2::new(p.x, p.y)]
+        };
+        BlendDefinition::new(
+            BlendSupport::Surface(Surface::Sphere(ball), NormalSide::Positive),
+            BlendSupport::Surface(plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), NormalSide::Positive),
+            Arc::new(BlendSection::circular(Law::Constant(1.0))),
+            Curve::Circle(edge),
+            (0.0, 2.0),
+            start(at(1.0)),
+        )
+        .expect("a circle")
+    }
+
+    /// The ball of [`ball_on_plate`] about x: another frame of the same sphere.
+    fn about_x() -> Sphere {
+        Sphere::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"), 5.0)
+    }
+
+    #[test]
+    fn a_definition_solved_in_a_frame_of_its_own_takes_every_place_of_its_start_there_and_keeps_the_given_support() {
+        let run_outs = |places: [Vec2; 2]| {
+            BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Grown(1.0, places),
+                ends: [Some(RunOutEnd::Tangent(places)), Some(RunOutEnd::Meets)],
+            })
+        };
+        let given = ball_on_plate(Vec3::Z, run_outs);
+        let solved = given.clone().solved_in([Some(about_x()), None]);
+        assert!(solved.reframes(0) && !solved.reframes(1));
+        assert_eq!(solved.given_support(0), given.left());
+        assert_eq!(solved.given_support(1), given.right());
+        assert_eq!(solved.right(), given.right());
+        assert_eq!(solved.left().surface(), &Surface::Sphere(about_x()));
+        let BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Grown(_, [from, plate]),
+            ends: [Some(RunOutEnd::Tangent([touch, _])), Some(RunOutEnd::Meets)],
+        }) = *solved.start()
+        else {
+            panic!("the start keeps its kind: {:?}", solved.start());
+        };
+        let BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Grown(_, [seed, given_plate]),
+            ..
+        }) = *given.start()
+        else {
+            unreachable!("started so");
+        };
+        // Every place on the sphere is the same point in the solver's frame, the plate stays.
+        let ball = given.left().surface();
+        for place in [from, touch] {
+            assert!(
+                about_x().eval(place.x, place.y).dist(ball.eval(seed.x, seed.y)) < 1e-12,
+                "{place:?}"
+            );
+        }
+        assert_eq!(plate, given_plate);
+        // And back: the place of the start as given.
+        assert!(solved.given_place(0, from).coincides(seed, 1e-12));
+        assert_eq!(solved.given_place(1, plate), plate);
+    }
+
+    #[test]
+    fn a_definition_solved_in_no_frame_is_the_definition_and_hands_back_the_places_of_the_solver() {
+        let given = ball_on_plate(Vec3::Z, BlendStart::Edge);
+        let solved = given.clone().solved_in([None, None]);
+        assert!(solved == given);
+        assert!(!solved.reframes(0) && !solved.reframes(1));
+        assert!(std::ptr::eq(solved.given_support(0), solved.left()));
+        let place = Vec2::new(0.3, 0.2);
+        assert_eq!(solved.given_place(0, place), place);
+        // The general case gives the same point: the sphere in its own frame.
+        let Surface::Sphere(ball) = solved.left().surface() else {
+            unreachable!("a ball");
+        };
+        let same = solved.clone().solved_in([Some(*ball), None]);
+        assert!(same != solved, "the solver's frame is part of the definition");
+        assert!(same.given_place(0, place).coincides(place, 1e-12));
+    }
+
+    #[test]
+    fn a_definition_restarted_keeps_its_supports_as_given_and_the_frame_of_its_solver() {
+        let solved = ball_on_plate(Vec3::Z, BlendStart::Edge).solved_in([Some(about_x()), None]);
+        let start = BlendStart::Section(0.0, [Vec2::new(0.1, 0.2), Vec2::new(4.0, 0.0)]);
+        let restarted = solved.restarted(start).expect("a circle");
+        assert_eq!(restarted.start(), &start);
+        assert!(restarted.reframes(0));
+        assert_eq!(restarted.given_support(0), solved.given_support(0));
+        assert_eq!(restarted.left(), solved.left());
+        assert_eq!((restarted.t0(), restarted.t1()), (solved.t0(), solved.t1()));
+    }
+
+    #[test]
+    #[should_panic(expected = "the solver takes a frame of its own for a sphere support")]
+    fn a_frame_of_the_solver_for_a_support_that_is_no_sphere_is_a_violated_precondition() {
+        let _ = ball_on_plate(Vec3::Z, BlendStart::Edge).solved_in([None, Some(about_x())]);
+    }
+
+    #[test]
+    #[should_panic(expected = "keeps the handedness of the sphere as given")]
+    fn a_frame_of_the_solver_of_the_other_handedness_is_a_violated_precondition() {
+        let x = Vec3::Y;
+        let mirrored = Sphere::new(Frame::from_axes(Vec3::ZERO, x, Vec3::Z, -x.cross(Vec3::Z)), 5.0);
+        let _ = ball_on_plate(Vec3::Z, BlendStart::Edge).solved_in([Some(mirrored), None]);
     }
 
     #[test]

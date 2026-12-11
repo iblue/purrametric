@@ -3045,15 +3045,20 @@ impl Blended {
     }
 
     /// The blend that does not fold on `surface`, with `c` as its reference: not reversed, without symmetry, its
-    /// reference the cross section at the start of the edge.
+    /// reference the cross section at the start of the edge, its contact points on the supports as their callers gave
+    /// them ([`BlendDefinition::given_place`](crate::BlendDefinition::given_place)).
     ///
     /// # Preconditions
-    /// `c` is the exact cross section of `surface` at the start t0 of its range, in the space of its definition (the
-    /// build of the surface solves it; `Blended::new` of the build is the general way).
+    /// `c` is the exact cross section of `surface` at the start t0 of its range, in the space of its definition and in
+    /// the parameters of its solver (the build of the surface solves it; `Blended::new` of the build is the general
+    /// way).
     ///
     /// # Cost
     /// O(1), and a copy of both support surfaces.
-    pub fn with_reference(surface: BlendSurface, c: CrossSection) -> Blended {
+    pub fn with_reference(surface: BlendSurface, mut c: CrossSection) -> Blended {
+        for (side, contact) in c.contacts.iter_mut().enumerate() {
+            contact.uv = surface.definition().given_place(side, contact.uv);
+        }
         let (t0, _) = surface.range();
         let supports = [SupportSide::Left, SupportSide::Right].map(|side| {
             let s = surface.support(side).surface();

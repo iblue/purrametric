@@ -45,6 +45,7 @@ use pm_numerics::{
 mod blended;
 mod chunks;
 mod contact;
+mod frames;
 mod guide;
 mod run_out;
 mod section;
@@ -176,7 +177,8 @@ fn built(mut build: BlendBuild) -> Result<BlendSurface, BlendSurfaceError> {
 /// The surface of `definition` along an edge that `continuation` continues beyond the ends of the data of its curve
 /// ([`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued)): a definition guided by its edge
 /// runs over its spine where the rule of the spine asks for one ([`guide::spine_guides`]); a definition guided by a
-/// spine already, that of the blend it continues on other supports, runs over that spine.
+/// spine already, that of the blend it continues on other supports, runs over that spine. A sphere support with a pole
+/// near the piece is solved in a frame of its own ([`frames::framed`]).
 ///
 /// # Errors
 /// As for [`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued).
@@ -187,6 +189,7 @@ pub(crate) fn defined(
     definition: BlendDefinition,
     continuation: Option<Arc<dyn Continuation>>,
 ) -> Result<BlendSurface, BlendSurfaceError> {
+    let definition = frames::framed(definition);
     let (t0, t1) = (definition.t0(), definition.t1());
     let start = *definition.start();
     let build = BlendBuild::new(definition, continuation.clone())?;
@@ -438,8 +441,9 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// quarter of [t0, t1]; a copy of the pointers to the chunks. O(1) where the window asks nothing beyond the data.
     fn extended(&self, w0: f64, w1: f64) -> BlendSurface;
 
-    /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points; beyond an
-    /// end of the data where the window ends ([`DomainLimit::EndOfData`]), marched from the cross section at that end
+    /// The exact cross section at u, in the space of the definition, its contact points on the supports in the
+    /// parameters of the solver ([`pm_geometry::BlendDefinition::left`]): Newton from the fitted contact points; beyond
+    /// an end of the data where the window ends ([`DomainLimit::EndOfData`]), marched from the cross section at that end
     /// through the breaks of the edge, as the fit of an extension would march, without fitting. None where the blended
     /// edge is not defined at u ([`CurveEval::domain`](pm_geometry::CurveEval::domain)): the system of the cross
     /// section holds the point of the edge at u; none beyond an end of the data with another limit, where the cross
@@ -461,7 +465,8 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
     fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError>;
 
-    /// The contact point with a support at u: in space (with the placement), on the support and on the blend.
+    /// The contact point with a support at u: in space (with the placement), on the support as its caller gave it
+    /// ([`pm_geometry::BlendDefinition::given_place`]) and on the blend.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
@@ -476,13 +481,17 @@ pub trait GeometricAlgorithmsBlendSurface {
 
     /// The contact curve with the support `side` in the parameter plane of the blend over [u0, u1], and on the support,
     /// with their deviation ([`BlendSurface::contact_pcurves_with`]), fitted through the exact contact points of
-    /// [`Self::contact`] where the fit of the cross sections does not carry them accurately enough.
+    /// [`Self::contact`] where the fit of the cross sections does not carry them accurately enough. On the support as
+    /// its caller gave it ([`BlendSurface::support`]): where the solver parametrizes it in a frame of its own
+    /// ([`pm_geometry::BlendDefinition::reframes`]), the curve on the support of the solver taken into the parameter
+    /// plane of the given one, the one place where a curve goes back from the solver's frame, its deviation added.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
     ///
     /// # Cost
-    /// As for [`BlendSurface::contact_pcurves_with`].
+    /// As for [`BlendSurface::contact_pcurves_with`]; where the solver has a frame of its own, the curve on the given
+    /// support as [`GeometricAlgorithmsCurve::pcurve_on`](crate::GeometricAlgorithmsCurve::pcurve_on) fits it.
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError>;
 }
 
@@ -503,12 +512,36 @@ fn grown_section<T>(
     (u, seeds): (f64, [Vec2; 2]),
     read: impl FnOnce(&Build<'_>, &SectionSolution) -> Result<T, SolveError>,
 ) -> Result<T, BlendSurfaceError> {
-    let definition = BlendDefinition::new(left, right, section, edge, range, BlendStart::Edge(seeds))?;
+    let definition = frames::framed(BlendDefinition::new(
+        left,
+        right,
+        section,
+        edge,
+        range,
+        BlendStart::Edge(seeds),
+    )?);
     let build = BlendBuild::new(definition, None)?;
     let at = Build::of(&build);
     at.grown_at(u, seeds, &mut Vec::new())
         .and_then(|s| read(&at, &s))
         .map_err(|_| BlendSurfaceError::NoSection(u))
+}
+
+/// The contact point of `surface` with the support `side` at u, of its exact cross section
+/// ([`GeometricAlgorithmsBlendSurface::section_at`]): in space with the placement, on the support in the parameters of
+/// the solver, and on the blend.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
+///
+/// # Cost
+/// That of the cross section.
+fn solver_contact(surface: &BlendSurface, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError> {
+    let point = surface.section_at(u)?.contacts[side.index()];
+    Ok(ContactPoint {
+        position: surface.placement().apply_point(point.position),
+        ..point
+    })
 }
 
 impl GeometricAlgorithmsBlendSurface for BlendSurface {
@@ -680,10 +713,9 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
     }
 
     fn contact(&self, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError> {
-        let c = self.section_at(u)?;
-        let point = c.contacts[side.index()];
+        let point = solver_contact(self, u, side)?;
         Ok(ContactPoint {
-            position: self.placement().apply_point(point.position),
+            uv: self.definition().given_place(side.index(), point.uv),
             ..point
         })
     }
@@ -693,6 +725,12 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
     }
 
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
-        self.contact_pcurves_with(side, u0, u1, |u| self.contact(u, side))
+        let (on_blend, on_support, deviation) =
+            self.contact_pcurves_with(side, u0, u1, |u| solver_contact(self, u, side))?;
+        if !self.definition().reframes(side.index()) {
+            return Ok((on_blend, on_support, deviation));
+        }
+        let (given, fit) = frames::given_curve(self, side, on_support, (u0, u1))?;
+        Ok((on_blend, given, deviation + fit))
     }
 }

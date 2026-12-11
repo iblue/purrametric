@@ -125,9 +125,9 @@ pub trait GeometricAlgorithmsBlended {
     /// too: the point at the offsets from both supports, not on the surface.
     fn centre_at(&self, u: f64) -> Vec3;
 
-    /// The parameters of both contact points of a blend at u on the surfaces of its supports, from which another blend
-    /// can start ([`BlendStart::Section`]). Empty where there is no cross section, or on a folded blend whose support
-    /// holds no such parameters.
+    /// The parameters of both contact points of a blend at u on the surfaces of its supports as their callers gave them
+    /// ([`pm_geometry::BlendDefinition::given_place`]), from which another blend can start ([`BlendStart::Section`]).
+    /// Empty where there is no cross section, or on a folded blend whose support holds no such parameters.
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]>;
 
     /// The contact point with the support `side` at u: of the exact cross section of a blend surface, or the contact
@@ -242,7 +242,8 @@ impl GeometricAlgorithmsBlended for Blended {
         match self.procedural() {
             Some(b) => {
                 let c = b.section_at(u).ok()?;
-                Some(c.contacts.map(|contact| contact.uv))
+                let given = |side: usize| b.definition().given_place(side, c.contacts[side].uv);
+                Some([given(0), given(1)])
             }
             None => self.folded_start_places(u),
         }

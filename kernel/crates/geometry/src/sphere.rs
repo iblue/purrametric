@@ -152,6 +152,55 @@ impl Sphere {
         Some(Sphere::new(Frame::from_axes(origin, x, y, z), self.radius))
     }
 
+    /// The parameters on this sphere of the point at `uv` of `other`, the same sphere in another frame: the map between
+    /// the parameter planes of two frames of one sphere, u unrolled next to `near`, so that the places of the points of
+    /// a curve follow it without a jump of a period where `near` follows it. At a pole of this frame, where u names no
+    /// direction, u is that of `near`.
+    ///
+    /// # Parameters
+    /// - `other`: this sphere in another frame.
+    /// - `uv`: the place on `other`.
+    /// - `near`: a place on this sphere next to which u is unrolled; its u stands at a pole.
+    ///
+    /// # Returns
+    /// The place on this sphere of the point `other` has at `uv`.
+    ///
+    /// # Preconditions
+    /// `other` has the centre and the radius of this sphere, each within the linear resolution.
+    ///
+    /// # Cost
+    /// O(1): an evaluation of `other` and an inversion.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, SurfaceEval};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let about_z = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0);
+    /// let about_x = Sphere::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"), 2.0);
+    /// // The pole of the sphere about z lies on the equator of the sphere about x, a quarter turn from its u = 0.
+    /// let place = about_x.place_from(&about_z, Vec2::new(0.3, std::f64::consts::FRAC_PI_2), Vec2::ZERO);
+    /// assert!(place.coincides(Vec2::new(std::f64::consts::FRAC_PI_2, 0.0), 1e-12));
+    /// // The other way round the point is the pole, where u is that of the place it is unrolled next to.
+    /// let pole = about_z.place_from(&about_x, place, Vec2::new(0.7, 1.5));
+    /// assert_eq!(pole.x, 0.7);
+    /// assert!(about_z.eval(pole.x, pole.y).coincides(Vec3::new(0.0, 0.0, 2.0), 1e-12));
+    /// ```
+    pub fn place_from(&self, other: &Sphere, uv: Vec2, near: Vec2) -> Vec2 {
+        assert!(
+            self.frame.origin().coincides(other.frame.origin(), LINEAR_RESOLUTION)
+                && classify(self.radius - other.radius, LINEAR_RESOLUTION) == Comparison::Within,
+            "a place is taken to the same sphere in another frame, got {self:?} and {other:?}"
+        );
+        let p = other.eval(uv.x, uv.y);
+        let place = self.uv_of(p, near);
+        // A point within the linear resolution of a pole lies on every meridian.
+        match classify(self.frame.local(p).radial_distance(), LINEAR_RESOLUTION) {
+            Comparison::Within => Vec2::new(near.x, place.y),
+            Comparison::Less | Comparison::Greater => place,
+        }
+    }
+
     /// The change of u over one turn of `circle`, which lies on the sphere, in the direction of its parameter: ±2π
     /// where the circle separates the poles, so that its points run once around the axis of the sphere, + where they
     /// run the way u grows; 0 where both poles lie on one side of its plane. None where the circle runs through a
@@ -572,6 +621,59 @@ mod tests {
             .collect();
         let moved = s.with_poles_off(-Vec3::Z, &rim).expect("a direction");
         assert!(moved.frame().z().dist(-Vec3::Z) < 1e-12, "{:?}", moved.frame().z());
+    }
+
+    /// The sphere of the tests in a frame turned against its own, its poles elsewhere.
+    fn turned() -> Sphere {
+        let s = sphere();
+        Sphere::new(
+            Frame::new(s.frame().origin(), Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 1.0, 4.0)).expect("not parallel"),
+            s.radius(),
+        )
+    }
+
+    #[test]
+    fn a_place_in_another_frame_is_the_same_point_unrolled_next_to_the_reference() {
+        let (s, t) = (sphere(), turned());
+        for (u, v) in [(0.4, 0.3), (-2.0, -1.1), (5.5, 1.4)] {
+            for near_u in [0.0, 7.0, -12.0] {
+                let near = Vec2::new(near_u, 0.0);
+                let place = t.place_from(&s, Vec2::new(u, v), near);
+                assert!(t.eval(place.x, place.y).dist(s.eval(u, v)) < 1e-12, "({u}, {v})");
+                assert!((place.x - near_u).abs() <= PI, "{place:?} next to {near_u}");
+            }
+            // There and back is the place, unrolled next to itself.
+            let there = t.place_from(&s, Vec2::new(u, v), Vec2::ZERO);
+            let back = s.place_from(&t, there, Vec2::new(u, v));
+            assert!(back.coincides(Vec2::new(u, v), 1e-12), "{back:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_in_its_own_frame_is_the_place_unrolled() {
+        let s = sphere();
+        let place = s.place_from(&s, Vec2::new(0.5, -0.2), Vec2::new(TAU, 0.0));
+        assert!(place.coincides(Vec2::new(0.5 + TAU, -0.2), 1e-12), "{place:?}");
+    }
+
+    #[test]
+    fn at_a_pole_of_the_frame_a_place_takes_the_u_of_the_reference() {
+        let (s, t) = (sphere(), turned());
+        let pole = t.frame().origin() + t.frame().z() * t.radius();
+        let on_s = s.uv_of(pole, Vec2::ZERO);
+        let place = t.place_from(&s, on_s, Vec2::new(2.5, 0.0));
+        assert_eq!(place.x, 2.5);
+        // The general case gives the same point, whatever its u.
+        assert!((place.y - FRAC_PI_2).abs() < 1e-12, "{place:?}");
+        assert!(t.eval(place.x, place.y).dist(s.eval(on_s.x, on_s.y)) < 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "the same sphere in another frame")]
+    fn a_place_is_taken_only_to_the_same_sphere() {
+        let s = sphere();
+        let larger = Sphere::new(*s.frame(), s.radius() + 1.0);
+        larger.place_from(&s, Vec2::ZERO, Vec2::ZERO);
     }
 
     #[test]
