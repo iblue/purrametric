@@ -40,8 +40,9 @@ fn end_wedge() -> Layout {
 }
 
 /// Asserts that moving `part` of `layout` by `distance` gives the solids of the solid built with it moved, and that the
-/// skin of the solid builds it by itself, not by the pieces of the solid.
-fn as_general(layout: Layout, part: Part, distance: f64) {
+/// skin of the solid gives `skin` for it: none where it builds the result by itself, the failure where the solid is
+/// taken by its pieces.
+fn as_general(layout: Layout, part: Part, distance: f64, skin: Option<SkinError>) {
     let outcome = run(&Case {
         layout,
         rounds: Vec::new(),
@@ -65,25 +66,39 @@ fn as_general(layout: Layout, part: Part, distance: f64) {
             FaceImage::identity()
         }
     };
-    let skin = solid_skin(&mut world, body, image, keep);
-    assert!(skin.is_ok(), "{part:?} {distance}: the skin fails with {skin:?}");
+    let got = solid_skin(&mut world, body, image, keep);
+    assert_eq!(
+        got.as_ref().err().copied(),
+        skin,
+        "{part:?} {distance}: the skin gives {got:?}"
+    );
 }
 
 #[test]
 fn the_wedge_beside_the_end_of_a_column_in_a_ball_vanishes_or_becomes_a_stub_as_its_vertices_pass() {
     // The end moved in by 4 lies inside the ball: nothing of the wedge is left, and the sphere closes over its hole
     // (the lens faces keep no region, the sphere around the hole drops both rings).
-    as_general(end_wedge(), Part::End, -4.0);
+    as_general(end_wedge(), Part::End, -4.0, None);
     // Moved out by 3.6 the rim lies outside the small circle in which the end cuts the sphere: the stub. The ring of
     // the end on the sphere bounds neither the end nor the sphere, and goes.
-    as_general(end_wedge(), Part::End, 3.6);
+    as_general(end_wedge(), Part::End, 3.6, None);
     // Moved out by 5 the end no longer cuts the sphere: that ring is empty, and the stub is the same.
-    as_general(end_wedge(), Part::End, 5.0);
+    as_general(end_wedge(), Part::End, 5.0, None);
     // The sphere shrunk by 3.5 lies inside the rim of the end: the stub again, the sphere moved.
-    as_general(end_wedge(), Part::Sphere, -3.5);
+    as_general(end_wedge(), Part::Sphere, -3.5, None);
+}
+
+#[test]
+fn a_loop_between_two_vertices_that_met_that_winds_around_its_surface_is_not_read() {
     // The column from 16 up by 24 meets the ball with its start, a wedge of the start, the side and the sphere. The
-    // start moved out of the material by 4 lies inside the ball: the start keeps no region, the side becomes a band.
-    as_general(layout(16.0, 24.0), Part::Start, 4.0);
+    // start moved out of the material by 4 lies inside the ball and the two vertices meet; the loop of the side
+    // between them winds around the cylinder, between the wedge and the rim of the end: neither a lens nor a hole. The
+    // skin fails with the side, and the solid taken by its pieces is the solid built with the start moved.
+    let start = layout(16.0, 24.0);
+    let mut world = World::new();
+    let body = start.united(&mut world).expect("the ball and the column unite")[0];
+    let side = start.faces(&world, body, Part::Side)[0];
+    as_general(start, Part::Start, 4.0, Some(SkinError::LoopsPass(side)));
 }
 
 /// The wedge as a solid of its own, the column of [`end_wedge`] less the ball: the end, the side and a cap on the

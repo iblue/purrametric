@@ -3181,7 +3181,7 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
     let mut gaps = Gaps::default();
     for &face in gone {
         gaps = gaps
-            .with(world, &all, face, SkinError::Unclosed(face), gone)
+            .with(world, &all, face, SkinError::Unclosed(face), &[])
             .ok_or(Unpatched::NoGap(face))?;
     }
     loop {
@@ -3807,7 +3807,7 @@ const ARC_MIDDLE: f64 = 0.5;
 /// | away from the face (around a hole) | does not | bounds | keeps b: [`LoopSides::Drops`] a |
 /// | around a hole | does not | does not | covers the hole: [`LoopSides::Drops`] both |
 /// | around a hole | bounds | bounds | [`LoopSides::Unclosed`] |
-/// | a ring read neither way | | | [`LoopSides::Cross`] |
+/// | a ring read neither way, or a loop that winds around the surface along a direction no pole closes (no lens, no hole) | | | [`LoopSides::Cross`] |
 ///
 /// Its other loops and the rings it keeps then have to keep their sides of each other, else [`LoopSides::Cross`].
 ///
@@ -3899,7 +3899,13 @@ fn loop_sides<'w>(
                 Some(new_lane(lane).expect("a ring of a met pair that is not empty has a new edge"))
             }
         });
-        let Some((lens, bounds)) = ring_pair(face, face_plan, &old, &new) else {
+        // A loop that winds around the surface along a direction no pole closes bounds neither a lens nor a hole: its
+        // corners are of no kind. Around a pole it bounds a disc, as one that does not wind.
+        let (du, dv) = pair[0].r#loop().winding();
+        let surface = face.surface();
+        let winds = (du != 0 && !surface.is_closed_by_pole(ParameterAxis::U))
+            || (dv != 0 && !surface.is_closed_by_pole(ParameterAxis::V));
+        let Some((lens, bounds)) = ring_pair(face, face_plan, &old, &new).filter(|_| !winds) else {
             return LoopSides::Cross;
         };
         match (lens, bounds) {
