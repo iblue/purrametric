@@ -106,7 +106,7 @@ The rows a draft and a move produce, by the same rule:
 
 A blend is none of these: it is taken out before the operation and built again after it (above), and a blend that no longer fits fails as a blend.
 
-**Two Vertices that meet and are gone** (drafted and signed off on 2026-12-11 by delegation; not built): the wedge of three lenses where the rim of a column crosses a ball, its End moved in until nothing of it is left, or out until it is a stub. Both are one rule of the skin, read from the regions of the Faces once the Edges between the two Vertices close to rings: rule and table in [hollow.md](hollow.md#faces-that-vanish), "Two Vertices that meet and are gone". The wedge born from a stub is no meeting of Vertices but the piece taken deeper ([Where the cap of a feature lies](#the-solid-taken-by-its-features), its last paragraph).
+**Two Vertices that meet and are gone** (signed off on 2026-12-11 by delegation; built): the wedge of three Faces where the rim of a column crosses a ball, its End moved in until nothing of it is left, or out until it is a stub. Both are one rule of the skin: the Edges between the two Vertices close to rings, and each Face reads by the corner it had there which ring still bounds it: a Face that was the lens keeps what lies on its side of both rings, the Surface around a lens-shaped hole (the sphere of the whole solid) what lies on its side of either; a ring that changed side drops out. Rule and tables in [hollow.md](hollow.md#faces-that-vanish), "Two Vertices that meet and are gone". The wedge born from a stub is no meeting of Vertices but the piece taken deeper ([Where the cap of a feature lies](#the-solid-taken-by-its-features), its last paragraph).
 
 #### Rings that close
 
