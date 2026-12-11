@@ -475,11 +475,13 @@ fn kind_under_a_blend(lane: LaneRef<'_>, t: f64) -> Option<FeatureKind> {
 }
 
 /// A piece of a decomposed solid: a temporary body, per face of it the face of the solid it comes from, with whether
-/// its normal points the other way, and per edge of it the edge of the solid it is a copy of.
+/// its normal points the other way, and per edge of it that is a copy of an edge of the solid, that edge.
 ///
-/// Invariant: every face of the body is a key of `sources`, and every edge of it a key of `edges`: a piece removes
-/// faces of a copy of the solid and rebuilds faces on the edges they had, or patches such a copy, whose every face and
-/// edge is the image of one of the copy ([`patch::Patched`]). Established by the functions that take pieces.
+/// Invariant: every face of the body is a key of `sources`, and every edge of it that is the image of an edge of the
+/// solid a key of `edges`: a piece removes faces of a copy of the solid and rebuilds faces on the edges they had, or
+/// patches such a copy, whose every face is the image of one of the copy and whose every edge is the image of one or
+/// an edge where faces of the piece meet anew ([`patch::Patched`]), which the solid does not hold. Established by the
+/// functions that take pieces.
 struct Piece {
     body: BodyId,
     sources: BTreeMap<FaceId, (FaceId, bool)>,
@@ -501,7 +503,8 @@ impl Piece {
 
     /// The cell of the skin of the solid the piece was taken from that the cell `cell` of the skin of the piece stands
     /// for: a face and a step edge of the piece as the face and the edge of the solid they come from, so that a caller
-    /// of the offset of the solid names the cells of every piece by its own objects.
+    /// of the offset of the solid names the cells of every piece by its own objects. A step edge where faces of the
+    /// piece meet anew is the image of no edge of the solid and stays as it is named, an edge the solid does not hold.
     fn source_of<'a>(&self, cell: SkinCell<'a>) -> SkinCell<'a> {
         match cell {
             SkinCell::Body => SkinCell::Body,
@@ -512,13 +515,7 @@ impl Piece {
                     .0,
                 name,
             ),
-            SkinCell::Step(edge, name) => SkinCell::Step(
-                *self
-                    .edges
-                    .get(&edge)
-                    .expect("every edge of a piece is a copy of an edge of its solid"),
-                name,
-            ),
+            SkinCell::Step(edge, name) => SkinCell::Step(self.edges.get(&edge).copied().unwrap_or(edge), name),
         }
     }
 }
@@ -1794,6 +1791,28 @@ mod tests {
 
     /// The radius of the ball of [`ball_and_column`].
     const BALL_RADIUS: f64 = 30.0;
+
+    #[test]
+    fn a_cell_of_a_piece_is_named_by_the_solid_and_a_step_where_faces_meet_anew_by_itself() {
+        // A piece that is a copy of a block under other IDs: a face and a step edge stand for those of the block, and
+        // a step at an edge the piece does not list, one where its faces meet anew, keeps the edge it is named by.
+        let mut world = World::new();
+        let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let copy = world.copy_body_mapped(solid);
+        let piece = Piece {
+            body: copy.body,
+            sources: copy.faces.iter().map(|&(old, new)| (new, (old, false))).collect(),
+            edges: copy.edges.iter().skip(1).map(|&(old, new)| (new, old)).collect(),
+        };
+        let (old_face, new_face) = copy.faces[0];
+        let name = world.face(old_face).name().clone();
+        assert!(matches!(piece.source_of(SkinCell::Face(new_face, &name)), SkinCell::Face(f, _) if f == old_face));
+        let (old_edge, new_edge) = copy.edges[1];
+        assert!(matches!(piece.source_of(SkinCell::Step(new_edge, None)), SkinCell::Step(e, None) if e == old_edge));
+        let (_, anew) = copy.edges[0];
+        assert!(matches!(piece.source_of(SkinCell::Step(anew, None)), SkinCell::Step(e, None) if e == anew));
+        assert!(matches!(piece.source_of(SkinCell::Body), SkinCell::Body));
+    }
 
     #[test]
     fn a_column_standing_in_a_ball_is_a_protrusion_on_the_one_loop_of_the_sphere() {

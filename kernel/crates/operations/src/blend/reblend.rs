@@ -15,6 +15,14 @@
 //! The re-blend is asked only after the plain blend failed with an error that may come from an older round
 //! (`BlendError::may_reach_an_older_round`) and [`older_rounds`] finds one in the way of a chain, and by the fillet
 //! feature only after every overflow failed, so that a body the plain blend closes keeps exactly that result.
+//!
+//! Blends are taken out in two ways that give the same solid where both have a result. [`unblend`] grows the two
+//! supports of each band to one sharp vertex per end and rewrites the body in place, so that its faces, edges and
+//! vertices away from the blends keep their IDs; it needs the faces around every end to meet in one point.
+//! [`unblend_beside`] lets every face around the blends grow on its surface until it meets the others, as the patch
+//! of deleted faces does ([`crate::patch`]), and builds a new body beside the old one; it takes out a band whose end
+//! ran over a corner of its support and a band another face stands on, within what the patch closes. Both read the
+//! bands the same way ([`read_bands`]) and return them the same way ([`Unblended`]).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +46,8 @@ use super::definition::Chain;
 use super::sheet::AcrossTheData;
 use super::stitch::{PlannedLane, align, merge_extension};
 use super::trace::{Continuations, beyond_vertex};
+use crate::patch::{self, PatchError, Patched};
+use crate::skin::SkinError;
 
 /// How far the search for a sharp edge goes beyond the blend on top of it, as a multiple of the largest size of its
 /// cross section (the radius of a round, the larger offset of a chamfer): the sharp vertex lies r · tan(θ/2) beyond the
@@ -344,6 +354,34 @@ pub(crate) struct Unblended {
 }
 
 impl Unblended {
+    /// What was taken out with every face of the body the blends were taken out of named as `given` names it: the
+    /// faces of the spines, of their parts, of the corner faces and end faces and of the chains. For blends taken out
+    /// of a body whose faces stand for those of another (a working copy rebuilt under new IDs), in the IDs of that
+    /// one. The sharp edges, the supports and the sharp vertices stay those of the body without the blends.
+    ///
+    /// # Cost
+    /// O(faces taken out) calls of `given`.
+    pub(crate) fn with_faces_as(mut self, given: impl Fn(FaceId) -> FaceId) -> Unblended {
+        for spine in &mut self.spines {
+            spine.round = given(spine.round);
+            for part in &mut spine.parts {
+                part.1 = given(part.1);
+            }
+        }
+        for joint in &mut self.joints {
+            joint.face = given(joint.face);
+            for end in &mut joint.ends {
+                end.0 = given(end.0);
+            }
+        }
+        for chain in &mut self.chains {
+            for round in &mut chain.rounds {
+                *round = given(*round);
+            }
+        }
+        self
+    }
+
     /// The names of the corner faces and end faces taken out, at their sharp vertices in the body they were taken out
     /// of ([`JointNames`]), for blends built again on that body.
     ///
@@ -2289,6 +2327,282 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
     }
 }
 
+/// The blends among faces to take out, read from what their faces record.
+struct ReadBlends {
+    /// The corner faces and end faces: each joins blends and has no sharp edge of its own.
+    joints: Vec<FaceId>,
+    /// The bands, each by its face ([`Round::face`]): every other face read ([`read_round`]), the faces of one run
+    /// one band ([`bands`]), the bands of one chain read in its direction and those on one pair of supports one band
+    /// ([`chained`]).
+    rounds: BTreeMap<FaceId, Round>,
+    /// The chains of the bands.
+    chains: Vec<BandChain>,
+}
+
+/// The blends `faces` as bands, chains and the faces that join them ([`ReadBlends`]).
+///
+/// # Errors
+/// The face that is no band between two supports as its face records it, or whose run or chain is none.
+///
+/// # Cost
+/// O(lanes of the faces), and O(bands²) to chain them.
+fn read_bands(world: &World, faces: &[FaceId]) -> Result<ReadBlends, FaceId> {
+    let out: BTreeSet<FaceId> = faces.iter().copied().collect();
+    let joints: Vec<FaceId> = faces.iter().copied().filter(|&f| is_joint(world, f)).collect();
+    let mut read = Vec::with_capacity(faces.len());
+    for &f in faces.iter().filter(|f| !joints.contains(f)) {
+        read.push(read_round(world, &out, f).ok_or(f)?);
+    }
+    let (bands, chains) = chained(bands(read)?)?;
+    Ok(ReadBlends {
+        joints,
+        rounds: bands.into_iter().map(|r| (r.face, r)).collect(),
+        chains,
+    })
+}
+
+/// The spines of the bands `rounds` once their sharp edges are back: `sharp` gives per band its sharp edges and its
+/// two supports in the body without the blends, the left one first. The edges of each are put in the order of its run
+/// ([`Spine::in_run_order`]); the faces of a band without a course keep their names by their parts of its sharp edge
+/// ([`Spine::part_of`]); the spines come the largest size first, of the same size by their edges.
+///
+/// # Preconditions
+/// The faces of the bands are still faces of `world`, as are the sharp edges with the lanes of the supports along
+/// them.
+///
+/// # Errors
+/// The band whose sharp edges are several and no one open path.
+///
+/// # Cost
+/// Per band O(edges²) to order them; per face of a band of several faces without a course a projection and a length
+/// per vertex.
+fn spines(
+    world: &World,
+    rounds: &BTreeMap<FaceId, Round>,
+    sharp: impl Fn(&Round) -> (Vec<EdgeId>, [FaceId; 2]),
+) -> Result<Vec<Spine>, FaceId> {
+    let mut spines: Vec<Spine> = rounds
+        .values()
+        .map(|r| {
+            let (edges, supports) = sharp(r);
+            Spine {
+                round: r.face,
+                edges,
+                section: match &r.run {
+                    Some(_) => Arc::new(r.section.with_runs_held()),
+                    None => r.section.clone(),
+                },
+                supports,
+                name: world.face_name(r.face),
+                courses: r.run.as_ref().map(|p| p.courses.clone()).unwrap_or_default(),
+                parts: match r.run {
+                    Some(_) => r.faces.iter().map(|&(f, part)| (part, f, world.face_name(f))).collect(),
+                    None => Vec::new(),
+                },
+            }
+        })
+        .collect();
+    // The sharp edges of a band in the order the lanes of its left support take along them, as its run reads.
+    for spine in &mut spines {
+        if spine.edges.len() > 1 {
+            spine.edges = spine.in_run_order(world).ok_or(spine.round)?;
+        }
+    }
+    // The faces of a band without a course keep their names by their parts of its sharp edge, measured while they and
+    // the lanes of the supports along it are there.
+    for spine in &mut spines {
+        let round = &rounds[&spine.round];
+        if round.run.is_none() && round.faces.len() > 1 && round.ends.is_some() {
+            let parts: Option<Vec<Part>> = round
+                .faces
+                .iter()
+                .map(|&(f, _)| Some((spine.part_of(world, f)?, f, world.face_name(f))))
+                .collect();
+            spine.parts = parts.unwrap_or_default();
+        }
+    }
+    spines.sort_by(|a, b| {
+        match compare_exact(
+            b.section.max_size(),
+            a.section.max_size(),
+            "the given sizes of two sections: an order of the rounds, the same one on every run",
+        ) {
+            Ordering::Equal => a.edges.cmp(&b.edges),
+            other => other,
+        }
+    });
+    Ok(spines)
+}
+
+/// The blends `faces` taken out of their body as the faces around them close the gap they leave: the body without
+/// them is built beside it by the patch of deleted faces ([`patch::patched_beside`]), each face around the blends grown
+/// on its surface until it meets the others, and the blends are read as [`unblend`] reads them. The sharp edges of a
+/// band are the edges of the patched body between its two supports where its faces were: the edges between two
+/// points of the node its vertices are drawn into, and the edge its two rings are drawn into. What [`unblend`] brings
+/// back by growing the two supports of each band to one sharp vertex per end, this finds for any end the faces around
+/// it close: an end that ran over a corner of its support, where they meet in two points with an edge between them, a
+/// face standing on the band.
+///
+/// # Parameters
+/// - `world`: the world of the body, which stays in it as it is.
+/// - `faces`: the blends to take out, faces of one body, with the corner faces and end faces among them.
+///
+/// # Returns
+/// What was taken out, as [`unblend`] returns it: the faces of the blends are those of the body given, the sharp
+/// edges, the supports and the sharp vertices those of the patched body; and that body with where its objects come
+/// from.
+///
+/// # Preconditions
+/// `faces` are faces of one body of `world`, at least one.
+///
+/// # Errors
+/// The blend that cannot be taken out so: it is no band between two supports as its face records it; the faces around
+/// the blends do not close the gap; a band has no edge between its supports where it was, or shares one with another
+/// band; a closed run of a course, whose place where it closes the patch does not keep; a corner face or an end face
+/// whose bands do not end at one vertex. The world is unchanged then.
+///
+/// # Cost
+/// The patch of the body: its skin at the distance 0, per face and edge O(1) besides the nodes of the blends, their
+/// points of three faces and the branches between them, and the check for faces that cut each other.
+pub(crate) fn unblend_beside(world: &mut World, faces: &[FaceId]) -> Result<(Unblended, Patched), FaceId> {
+    let ReadBlends { joints, rounds, chains } = read_bands(world, faces)?;
+    let closed = |round: &Round| {
+        round
+            .run
+            .iter()
+            .flat_map(|run| run.courses.iter().flatten())
+            .any(|c| c.is_closed())
+    };
+    if let Some(round) = rounds.values().find(|round| closed(round)) {
+        return Err(round.face);
+    }
+    let patched = patch::patched_beside(world, faces).map_err(|error| match error {
+        PatchError::DoesNotClose(f) | PatchError::OpenWound(f) | PatchError::NotCovered(f) if faces.contains(&f) => f,
+        PatchError::Skin(SkinError::Unclosed(f)) if faces.contains(&f) => f,
+        _ => faces[0],
+    })?;
+    match read_beside(world, &patched, &joints, &rounds) {
+        Ok((spines, vertices, joints)) => Ok((
+            Unblended {
+                spines,
+                vertices,
+                joints,
+                chains,
+            },
+            patched,
+        )),
+        Err(face) => {
+            world.remove_body(patched.body);
+            Err(face)
+        }
+    }
+}
+
+/// What [`unblend_beside`] reads off the patched body `patched` for the bands `rounds` and the corner faces and end
+/// faces `joints` of the body given: the spines, per sharp vertex at an end of a band the vertex of that end of its
+/// contact curve on its left support, and the faces of `joints` with the sharp vertex their bands end at.
+///
+/// # Errors
+/// The band without an edge between its supports where it was or with one that another band has as well; the band
+/// whose sharp edges are no one path; the face of `joints` that joins no band, or whose bands end at different
+/// vertices.
+///
+/// # Cost
+/// O(edges of the supports) per band, and that of [`spines`].
+#[allow(
+    clippy::type_complexity,
+    reason = "the three parts of what was taken out, each named in the description"
+)]
+fn read_beside(
+    world: &World,
+    patched: &Patched,
+    joints: &[FaceId],
+    rounds: &BTreeMap<FaceId, Round>,
+) -> Result<(Vec<Spine>, BTreeMap<VertexId, VertexId>, Vec<Joint>), FaceId> {
+    let now: BTreeMap<FaceId, FaceId> = patched.faces.iter().map(|(&new, &old)| (old, new)).collect();
+    let mut sharp: BTreeMap<FaceId, (Vec<EdgeId>, [FaceId; 2])> = BTreeMap::new();
+    let mut taken: BTreeSet<EdgeId> = BTreeSet::new();
+    for round in rounds.values() {
+        let [left, right] = round.supports;
+        let (Some(&left), Some(&right)) = (now.get(&left), now.get(&right)) else {
+            return Err(round.face);
+        };
+        // Where the band was: the nodes its vertices are drawn into, and the edges of its faces.
+        let (mut nodes, mut own): (BTreeSet<VertexId>, BTreeSet<EdgeId>) = (BTreeSet::new(), BTreeSet::new());
+        for &(f, _) in &round.faces {
+            for edge in world.face(f).edges() {
+                own.insert(edge.id());
+                nodes.extend(edge.vertices().filter_map(|v| patched.nodes.get(&v.id()).copied()));
+            }
+        }
+        let edges: Vec<EdgeId> = world
+            .face(left)
+            .edges()
+            .filter(|edge| edge.faces().any(|g| g.id() == right))
+            .map(|edge| edge.id())
+            .filter(|edge| {
+                patched.anew.get(edge).is_some_and(|node| nodes.contains(node))
+                    || patched.edges.get(edge).is_some_and(|source| own.contains(source))
+            })
+            .collect();
+        if edges.is_empty() || edges.iter().any(|&edge| !taken.insert(edge)) {
+            return Err(round.face);
+        }
+        sharp.insert(round.face, (edges, [left, right]));
+    }
+    let spines = spines(world, rounds, |round| sharp[&round.face].clone())?;
+    // The sharp vertex at each end of a band with ends: where the path of its sharp edges starts and where it ends,
+    // as the lanes of its left support run.
+    let mut ends: BTreeMap<FaceId, [VertexId; 2]> = BTreeMap::new();
+    let mut vertices: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+    for spine in &spines {
+        let Some(contact) = rounds[&spine.round].ends else {
+            continue;
+        };
+        let lane = |edge: EdgeId| world.edge(edge).lane_in(spine.supports[0]);
+        let first = lane(spine.edges[0]).and_then(|l| l.start_vertex());
+        let last = lane(spine.edges[spine.edges.len() - 1]).and_then(|l| l.end_vertex());
+        let (Some(first), Some(last)) = (first, last) else {
+            return Err(spine.round);
+        };
+        ends.insert(spine.round, [first.id(), last.id()]);
+        vertices.entry(first.id()).or_insert(contact[0][0]);
+        vertices.entry(last.id()).or_insert(contact[1][0]);
+    }
+    let mut joined = Vec::with_capacity(joints.len());
+    for &f in joints {
+        let corners = face_vertices(world, f);
+        let joins: Vec<(FaceId, usize)> = rounds
+            .values()
+            .filter_map(|round| Some((round.face, round.ends?)))
+            .flat_map(|(face, both)| {
+                both.into_iter()
+                    .enumerate()
+                    .filter(|(_, end)| end.iter().any(|v| corners.contains(v)))
+                    .map(move |(k, _)| (face, k))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut at: Vec<VertexId> = joins
+            .iter()
+            .filter_map(|&(face, k)| Some(ends.get(&face)?[k]))
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        let ([vertex], false) = (&at[..], joins.is_empty()) else {
+            return Err(f);
+        };
+        joined.push(Joint {
+            corner: matches!(world.face(f).blend(), Some(BlendKind::Corner)),
+            face: f,
+            name: world.face_name(f),
+            vertex: *vertex,
+            ends: joins,
+        });
+    }
+    Ok((spines, vertices, joined))
+}
+
 /// Takes the blends `faces` out of the body and brings back the sharp edges under them: each support grows to its
 /// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a blend goes to the
 /// sharp vertex at the end of that sharp edge ([`sharp_vertex`]). An edge the blend cut back grows there and keeps its
@@ -2326,14 +2640,7 @@ pub(crate) fn name_parts(world: &mut World, input: &World, faces: &[FaceId], spi
 /// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
 pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, FaceId> {
     let out: BTreeSet<FaceId> = faces.iter().copied().collect();
-    // A corner face or an end face joins blends and has no sharp edge of its own: it goes with them.
-    let joints: Vec<FaceId> = faces.iter().copied().filter(|&f| is_joint(world, f)).collect();
-    let mut read = Vec::with_capacity(faces.len());
-    for &f in faces.iter().filter(|f| !joints.contains(f)) {
-        read.push(read_round(world, &out, f).ok_or(f)?);
-    }
-    let (bands, chains) = chained(bands(read)?)?;
-    let rounds: BTreeMap<FaceId, Round> = bands.into_iter().map(|r| (r.face, r)).collect();
+    let ReadBlends { joints, rounds, chains } = read_bands(world, faces)?;
     let band_of: BTreeMap<FaceId, FaceId> = rounds
         .values()
         .flat_map(|r| r.faces.iter().map(move |&(f, _)| (f, r.face)))
@@ -2420,53 +2727,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             mark_share_zero(world, round, ring.edge).ok_or(round.face)?;
         }
     }
-    let mut spines: Vec<Spine> = rounds
-        .values()
-        .map(|r| Spine {
-            round: r.face,
-            edges: sharp[&r.face].edge_ids(),
-            section: match &r.run {
-                Some(_) => Arc::new(r.section.with_runs_held()),
-                None => r.section.clone(),
-            },
-            supports: r.supports,
-            name: world.face_name(r.face),
-            courses: r.run.as_ref().map(|p| p.courses.clone()).unwrap_or_default(),
-            parts: match r.run {
-                Some(_) => r.faces.iter().map(|&(f, part)| (part, f, world.face_name(f))).collect(),
-                None => Vec::new(),
-            },
-        })
-        .collect();
-    // The sharp edges of a band in the order the lanes of its left support take along them, as its run reads.
-    for spine in &mut spines {
-        if spine.edges.len() > 1 {
-            spine.edges = spine.in_run_order(world).ok_or(spine.round)?;
-        }
-    }
-    // The faces of a band without a course keep their names by their parts of its sharp edge, measured while they and
-    // the lanes of the supports along it are there.
-    for spine in &mut spines {
-        let round = &rounds[&spine.round];
-        if round.run.is_none() && round.faces.len() > 1 && round.ends.is_some() {
-            let parts: Option<Vec<Part>> = round
-                .faces
-                .iter()
-                .map(|&(f, _)| Some((spine.part_of(world, f)?, f, world.face_name(f))))
-                .collect();
-            spine.parts = parts.unwrap_or_default();
-        }
-    }
-    spines.sort_by(|a, b| {
-        match compare_exact(
-            b.section.max_size(),
-            a.section.max_size(),
-            "the given sizes of two sections: an order of the rounds, the same one on every run",
-        ) {
-            Ordering::Equal => a.edges.cmp(&b.edges),
-            other => other,
-        }
-    });
+    let spines = spines(world, &rounds, |r| (sharp[&r.face].edge_ids(), r.supports))?;
     for &f in faces {
         world.remove_face(f);
     }

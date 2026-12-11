@@ -696,6 +696,16 @@ impl Plan {
         }
     }
 
+    /// The vertex that names the node the plan draws `vertex` into: the one of the lowest ID among the vertices its
+    /// gaps draw together with it, or the vertex itself ([`gap`]). The edges between the points of a node are those
+    /// of [`Skin::corners`] under that vertex.
+    ///
+    /// # Cost
+    /// O(log vertices of the gaps).
+    pub(crate) fn node_of(&self, vertex: VertexId) -> VertexId {
+        self.gaps.node_of(vertex)
+    }
+
     /// Where every face of the plan vanishes, so that nothing is left of them, the failure that showed the first gap
     /// (the gap of the lowest face ID); none where a face is left.
     pub(crate) fn nothing_left(&self) -> Option<SkinError> {

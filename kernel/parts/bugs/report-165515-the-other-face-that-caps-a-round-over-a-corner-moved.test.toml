@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-165515: the block of report 165340 with its boss; the start of the block, the second Face that caps the round, is moved out by 4 (BlendInTheWay before for every edit of it). Checked against the same part with the Face moved before the round and the boss are built: the same counts, volume 233643.521565, area 29233.263661 and centroid."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 233643.52156469467
+area = 29233.26366128675
+centroid = [18.26896436804773, -32.74259971614814, 27.26443522185609]

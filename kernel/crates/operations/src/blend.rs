@@ -123,7 +123,9 @@ use crate::EdgePieces;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
-pub(crate) use reblend::{BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, path_of, unblend};
+pub(crate) use reblend::{
+    BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, path_of, unblend, unblend_beside,
+};
 use stitch::Sewn;
 #[cfg(test)]
 pub(super) use stitch::unverified;

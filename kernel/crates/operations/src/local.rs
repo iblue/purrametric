@@ -21,10 +21,15 @@
 //!    stand on none of T, layer k + 1 those that stand on one of layer k and on none above it. Faces joined at an edge
 //!    that is an end of both (a cross curve of one chain, a mitre, an edge of a corner face or an end face) are taken
 //!    out together and lie in one layer.
-//! 3. **Taken out** ([`crate::blend::unblend`]), layer by layer from the highest down, each on the solid the layers
-//!    above have left: the sharp edges under them come back, on a working copy of the world. The faces of one chain are
-//!    bands read in the direction of the chain, those that follow each other on one pair of supports one band
-//!    ([`crate::blend::BandChain`]).
+//! 3. **Taken out** ([`take_out`]), layer by layer from the highest down, each on the solid the layers above have
+//!    left: the sharp edges under them come back, on a working copy of the world. The faces of one chain are bands
+//!    read in the direction of the chain, those that follow each other on one pair of supports one band
+//!    ([`crate::blend::BandChain`]). A layer is taken out by the growth of the two supports of each band to one sharp
+//!    vertex per end ([`crate::blend::unblend`]), which keeps the body, or, where the faces around an end do not meet
+//!    in one point (a band whose end ran over a corner of its support, a face that stands on a band), by the faces
+//!    around the blends, each grown on its surface until it meets the others ([`crate::blend::unblend_beside`]): a
+//!    new body, which the operation reads by what its objects were in the solid given ([`Place`]). Both give the same
+//!    solid where both have a result.
 //! 4. **The offset of the solid** without them, the faces under their images.
 //! 5. **Built again** ([`crate::blend::blend_again`]), layer by layer from layer 0 up, each on the result of the one
 //!    before ([`built_again`]). A band is the blend of the edges between its two supports, so in the result it is the
@@ -75,7 +80,9 @@ use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRe
 
 use crate::blend::{
     BandChain, BlendError, Joint, JointNames, LeftLane, Spine, Unblended, blend_again, left_lanes, path_of, unblend,
+    unblend_beside,
 };
+use crate::patch::Patched;
 use crate::skin::{FaceImage, SkinCell, SkinError, SkinFace};
 use crate::solid_offset::{self, Reading, SolidOffsetError};
 
@@ -322,7 +329,11 @@ impl BlendsLeft {
                 return false;
             };
             let mut copy = world.clone();
-            layers.iter().rev().all(|layer| unblend(&mut copy, layer).is_ok())
+            let mut place = Place::of(body);
+            layers
+                .iter()
+                .rev()
+                .all(|layer| take_out(&mut copy, &mut place, layer).is_ok())
         })
     }
 }
@@ -349,13 +360,22 @@ enum Stage {
 /// before it left: a sharp edge of an earlier layer that `work` no longer holds ends at no vertex of it and is found
 /// at none.
 ///
+/// An object of the working copy is one of the world given where `place` gives it there ([`Place::given_edge`] and
+/// those beside it).
+///
 /// # Preconditions
 /// `work` is a version of `world` in which the blends of `unblended` are taken out, as the failed offset left it:
-/// unchanged.
+/// unchanged; `place` is where the solid stands in it.
 ///
 /// # Cost
 /// O(sharp edges of `unblended`) per object the failure names, of which there are at most two.
-fn blends_over(world: &World, work: &World, unblended: &[&Unblended], error: &SolidOffsetError) -> Vec<FaceId> {
+fn blends_over(
+    world: &World,
+    work: &World,
+    place: &Place,
+    unblended: &[&Unblended],
+    error: &SolidOffsetError,
+) -> Vec<FaceId> {
     let SolidOffsetError::Skin(skin) = error else {
         return Vec::new();
     };
@@ -403,7 +423,7 @@ fn blends_over(world: &World, work: &World, unblended: &[&Unblended], error: &So
     };
     let mut over: BTreeSet<FaceId> = BTreeSet::new();
     let mut under_none = false;
-    for &edge in edges.iter().filter(|&&edge| world.edges().try_get(edge).is_none()) {
+    for &edge in edges.iter().filter(|&&edge| place.given_edge(world, edge).is_none()) {
         let mut found: Vec<FaceId> = spines()
             .filter(|spine| spine.edges.contains(&edge))
             .map(|spine| spine.round)
@@ -416,13 +436,13 @@ fn blends_over(world: &World, work: &World, unblended: &[&Unblended], error: &So
     }
     for &vertex in vertices
         .iter()
-        .filter(|&&vertex| world.vertices().try_get(vertex).is_none())
+        .filter(|&&vertex| place.given_vertex(world, vertex).is_none())
     {
         let found = ending_at(&[vertex]);
         under_none |= found.is_empty();
         over.extend(found);
     }
-    under_none |= faces.iter().any(|&face| world.faces().try_get(face).is_none());
+    under_none |= faces.iter().any(|&face| place.given_face_in(world, face).is_none());
     if under_none {
         over.extend(spines().map(|spine| spine.round));
     }
@@ -455,10 +475,19 @@ fn without_blends(
     image_of: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Option<Vec<BodyId>>, (Stage, LocalOperationError)> {
-    let image = |world: &mut World| solid_offset::image_of_solid(world, body, image_of, name, Reading::Pieces);
+    let image = |world: &mut World, place: &Place| {
+        solid_offset::image_of_solid(
+            world,
+            place.body,
+            |f| image_of(place.given_face(f)),
+            |cell| name(place.given_cell(cell)),
+            Reading::Pieces,
+        )
+    };
     let left = blends_left(world, body, taken, &|f| !image_of(f).is_identity(), name);
     if taken.is_empty() {
-        let result = image(world).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
+        let result =
+            image(world, &Place::of(body)).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
         if left.hold(world, &result) && left.read(world, &result) {
             return Ok(Some(result));
         }
@@ -476,9 +505,11 @@ fn without_blends(
     // and only the solids of the result are taken over. The layers are taken out from the highest down, each on the
     // solid the layers above it have left, with the names of the supports of each blend in the result.
     let mut work = world.clone();
+    let mut place = Place::of(body);
     let mut out: Vec<(Unblended, Bands)> = Vec::with_capacity(layers.len());
     for layer in layers.iter().rev() {
-        let unblended = unblend(&mut work, layer).map_err(in_the_way)?;
+        let unblended = take_out(&mut work, &mut place, layer).map_err(in_the_way)?;
+        let body = place.body;
         let mut bands = Bands {
             lead: leads(&work, body, &unblended.spines),
             ..Bands::default()
@@ -499,20 +530,20 @@ fn without_blends(
                 return Err(in_the_way(chain.rounds[0]));
             }
             for (spine, pair) in spines.iter().zip(&pairs) {
-                let named = [0, 1].map(|k| name(SkinCell::Face(spine.supports[k], &pair[k])));
+                let named = [0, 1].map(|k| name(SkinCell::Face(place.given_face(spine.supports[k]), &pair[k])));
                 bands.supports.insert(spine.round, named);
             }
         }
         out.push((unblended, bands));
     }
     // A failure names objects of the solid given: for one that only the working copy holds, the blends it lies under.
-    let offset = match image(&mut work) {
+    let offset = match image(&mut work, &place) {
         Ok(offset) => offset,
         Err(error) => {
             let unblended: Vec<&Unblended> = out.iter().map(|(unblended, _)| unblended).collect();
-            let blends = blends_over(world, &work, &unblended, &error);
+            let blends = blends_over(world, &work, &place, &unblended, &error);
             let failure = match blends.is_empty() {
-                true => LocalOperationError::Offset(error),
+                true => LocalOperationError::Offset(place.given_error(world, error)),
                 false => LocalOperationError::OffsetUnderBlends(blends, error),
             };
             return Err((Stage::Image, failure));
@@ -541,6 +572,197 @@ fn without_blends(
             .map(|b| world.copy_body_from(&work, b).body)
             .collect(),
     ))
+}
+
+/// Where the solid of a local operation stands in the working copy of its world while its blends are taken out: its
+/// body there, and what the objects of that body are in the solid given.
+///
+/// Invariant: `sources` is none while the body is the solid given under its own IDs. Otherwise the body was built
+/// anew by a patch ([`unblend_beside`]): every face of it is a key of `faces`, with the face of the solid given it
+/// comes from, of which `now` is the reverse; an edge or a vertex of it that is the image of one of the solid given
+/// is a key of `edges` or `vertices`. Established by [`Place::of`] and [`Place::moved`].
+struct Place {
+    body: BodyId,
+    sources: Option<Sources>,
+}
+
+/// What the objects of a body built anew are in the solid given ([`Place`]).
+struct Sources {
+    faces: BTreeMap<FaceId, FaceId>,
+    now: BTreeMap<FaceId, FaceId>,
+    edges: BTreeMap<EdgeId, EdgeId>,
+    vertices: BTreeMap<VertexId, VertexId>,
+}
+
+impl Place {
+    /// The solid given as it stands in a copy of its world: `body` under its own IDs.
+    fn of(body: BodyId) -> Place {
+        Place { body, sources: None }
+    }
+
+    /// The face of the solid given that the face `face` of the body is; a face the body does not hold as itself.
+    ///
+    /// # Cost
+    /// O(log faces).
+    fn given_face(&self, face: FaceId) -> FaceId {
+        match &self.sources {
+            Some(sources) => sources.faces.get(&face).copied().unwrap_or(face),
+            None => face,
+        }
+    }
+
+    /// The face of the body that the face `face` of the solid given is now; a face it no longer holds as itself.
+    ///
+    /// # Cost
+    /// O(log faces).
+    fn now(&self, face: FaceId) -> FaceId {
+        match &self.sources {
+            Some(sources) => sources.now.get(&face).copied().unwrap_or(face),
+            None => face,
+        }
+    }
+
+    /// The face of `world`, the world given, that the face `face` of the working copy is; none for a face only the
+    /// working copy holds.
+    fn given_face_in(&self, world: &World, face: FaceId) -> Option<FaceId> {
+        let given = match &self.sources {
+            Some(sources) => sources.faces.get(&face).copied()?,
+            None => face,
+        };
+        world.faces().try_get(given).map(|_| given)
+    }
+
+    /// The edge of `world`, the world given, that the edge `edge` of the working copy is the image of; none for an
+    /// edge only the working copy holds: a sharp edge under a blend taken out, an edge where faces meet anew.
+    fn given_edge(&self, world: &World, edge: EdgeId) -> Option<EdgeId> {
+        let given = match &self.sources {
+            Some(sources) => sources.edges.get(&edge).copied()?,
+            None => edge,
+        };
+        world.edges().try_get(given).map(|_| given)
+    }
+
+    /// The vertex of `world`, the world given, that the vertex `vertex` of the working copy is the image of; none for
+    /// a vertex only the working copy holds.
+    fn given_vertex(&self, world: &World, vertex: VertexId) -> Option<VertexId> {
+        let given = match &self.sources {
+            Some(sources) => sources.vertices.get(&vertex).copied()?,
+            None => vertex,
+        };
+        world.vertices().try_get(given).map(|_| given)
+    }
+
+    /// The cell `cell` of a skin of the body as the cell of the solid given it stands for: a face as the face it
+    /// comes from, a step edge as the edge it is the image of, or as itself where it is the image of none.
+    fn given_cell<'a>(&self, cell: SkinCell<'a>) -> SkinCell<'a> {
+        match (cell, &self.sources) {
+            (SkinCell::Face(face, name), _) => SkinCell::Face(self.given_face(face), name),
+            (SkinCell::Step(edge, name), Some(sources)) => {
+                SkinCell::Step(sources.edges.get(&edge).copied().unwrap_or(edge), name)
+            }
+            (cell, _) => cell,
+        }
+    }
+
+    /// The failure `error` of the image of the body with every object it names as the object of `world`, the world
+    /// given, that it is; an object only the working copy holds stays as it is named.
+    ///
+    /// # Cost
+    /// O(log objects) per object named, of which there are at most two.
+    fn given_error(&self, world: &World, error: SolidOffsetError) -> SolidOffsetError {
+        let SolidOffsetError::Skin(skin) = error else {
+            return error;
+        };
+        let face = |f: FaceId| self.given_face_in(world, f).unwrap_or(f);
+        let edge = |e: EdgeId| self.given_edge(world, e).unwrap_or(e);
+        let of = |cell: SkinFace| match cell {
+            SkinFace::Image(f) => SkinFace::Image(face(f)),
+            SkinFace::Step(e) => SkinFace::Step(edge(e)),
+        };
+        SolidOffsetError::Skin(match skin {
+            SkinError::SurfaceEnds(f) => SkinError::SurfaceEnds(face(f)),
+            SkinError::LoopsPass(f) => SkinError::LoopsPass(face(f)),
+            SkinError::Unclosed(f) => SkinError::Unclosed(face(f)),
+            SkinError::Collapses(e) => SkinError::Collapses(edge(e)),
+            SkinError::EdgeLost(e) => SkinError::EdgeLost(edge(e)),
+            SkinError::Steps(e) => SkinError::Steps(edge(e)),
+            SkinError::VertexSplits(v) => SkinError::VertexSplits(self.given_vertex(world, v).unwrap_or(v)),
+            SkinError::Crosses(a, b) => SkinError::Crosses(of(a), of(b)),
+        })
+    }
+
+    /// Moves the place to the body `patched` built anew from its body: what the objects of the new body are in the
+    /// solid given, through what those of the body before were.
+    ///
+    /// # Preconditions
+    /// `patched` was built from the body of the place.
+    ///
+    /// # Cost
+    /// O(objects of the new body · log objects).
+    fn moved(&mut self, patched: &Patched) {
+        let before = self.sources.take();
+        let through = |old: FaceId| match &before {
+            Some(sources) => sources.faces.get(&old).copied().unwrap_or(old),
+            None => old,
+        };
+        let faces: BTreeMap<FaceId, FaceId> = patched.faces.iter().map(|(&new, &old)| (new, through(old))).collect();
+        let edges = patched
+            .edges
+            .iter()
+            .filter_map(|(&new, old)| match &before {
+                Some(sources) => Some((new, *sources.edges.get(old)?)),
+                None => Some((new, *old)),
+            })
+            .collect();
+        let vertices = patched
+            .vertices
+            .iter()
+            .filter_map(|(&new, old)| match &before {
+                Some(sources) => Some((new, *sources.vertices.get(old)?)),
+                None => Some((new, *old)),
+            })
+            .collect();
+        self.body = patched.body;
+        self.sources = Some(Sources {
+            now: faces.iter().map(|(&new, &given)| (given, new)).collect(),
+            faces,
+            edges,
+            vertices,
+        });
+    }
+}
+
+/// Takes the blends `layer`, faces of the solid given, out of the solid as it stands at `place` in the working copy
+/// `work`. The two supports of each band grow to its sharp edge with one sharp vertex per end ([`unblend`]), which
+/// leaves the body its IDs; where the blends have no such edge (an end the faces around close in several points, a
+/// face that stands on a band), the faces around them close the gap they leave ([`unblend_beside`]), and the solid
+/// stands in a new body from then on. The two give the same solid where both give one.
+///
+/// # Returns
+/// What was taken out, the faces of the blends named as the solid given names them ([`Unblended::with_faces_as`]);
+/// the sharp edges and the supports are those of the body at `place`, which is moved where the body is new.
+///
+/// # Errors
+/// The face of the solid given that the growth of the supports fails at, where the faces around the blends do not
+/// close the gap either. The working copy and the place are as they were then.
+///
+/// # Cost
+/// A copy of the world and that of [`unblend`]; where that fails, that of [`unblend_beside`].
+fn take_out(work: &mut World, place: &mut Place, layer: &[FaceId]) -> Result<Unblended, FaceId> {
+    let here: Vec<FaceId> = layer.iter().map(|&f| place.now(f)).collect();
+    let mut grown = work.clone();
+    let failed = match unblend(&mut grown, &here) {
+        Ok(unblended) => {
+            *work = grown;
+            return Ok(unblended.with_faces_as(|f| place.given_face(f)));
+        }
+        Err(face) => place.given_face(face),
+    };
+    let (unblended, patched) = unblend_beside(work, &here).map_err(|_| failed)?;
+    let unblended = unblended.with_faces_as(|f| place.given_face(f));
+    work.remove_body(place.body);
+    place.moved(&patched);
+    Ok(unblended)
 }
 
 /// What a local operation knows of the bands of one layer it took out, per band by its face ([`Spine::round`]).
@@ -1719,7 +1941,8 @@ pub(crate) mod tests {
             .expect("a sharp vertex the solid given does not hold");
         assert!(!expected.is_empty());
         let error = SolidOffsetError::Skin(SkinError::VertexSplits(vertex));
-        assert_eq!(blends_over(&world, &work, &unblended, &error), expected);
+        let place = Place::of(body);
+        assert_eq!(blends_over(&world, &work, &place, &unblended, &error), expected);
         // An edge neither world holds stands for every blend taken out.
         let replaced = *sharp()
             .find(|&&edge| work.edges().try_get(edge).is_none() && world.edges().try_get(edge).is_none())
@@ -1730,7 +1953,7 @@ pub(crate) mod tests {
             .map(|spine| spine.round)
             .collect();
         let error = SolidOffsetError::Skin(SkinError::EdgeLost(replaced));
-        let found = blends_over(&world, &work, &unblended, &error);
+        let found = blends_over(&world, &work, &place, &unblended, &error);
         assert!(!found.is_empty() && found.iter().all(|round| every.contains(round)));
     }
 
@@ -2873,6 +3096,9 @@ pub(crate) mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod end_tests;
 
 #[cfg(test)]
 mod chain_tests {

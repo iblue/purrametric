@@ -75,19 +75,28 @@ struct BodyPatch {
     deleted: BTreeSet<FaceId>,
 }
 
-/// A patched body built beside the body it patches, with where its faces and edges come from.
+/// A patched body built beside the body it patches, with where its faces, edges and vertices come from.
 ///
-/// Invariant: every face of `body` is a key of `faces`, and every edge of it a key of `edges`: the patch creates no
-/// face, and every edge of the patched body is the image of an edge of the body given, the one of the lower ID where it
-/// is that of two (a face of two edges drawn together, two edges merged at a vertex that carries no shape). Established
-/// by [`build`].
+/// Invariant: every face of `body` is a key of `faces`: the patch creates no face. Every edge of `body` is a key of
+/// `edges`, the image of an edge of the body given (the one of the lower ID where it is that of two: a face of two
+/// edges drawn together, two edges merged at a vertex that carries no shape), or of `anew`, an edge between two points
+/// of a node, where faces meet that were no neighbours. A vertex of `body` that is the image of one vertex of the body
+/// given, no vertex of a deleted face, is a key of `vertices`. `nodes` holds every vertex of the deleted faces closed
+/// by the skin. Established by [`build`].
 pub(crate) struct Patched {
     /// The patched body.
     pub(crate) body: BodyId,
     /// Per face of the patched body the face of the body given it comes from.
     pub(crate) faces: BTreeMap<FaceId, FaceId>,
-    /// Per edge of the patched body the edge of the body given it is the image of.
+    /// Per edge of the patched body that is the image of an edge of the body given, that edge.
     pub(crate) edges: BTreeMap<EdgeId, EdgeId>,
+    /// Per vertex of the patched body that is the image of one vertex of the body given, that vertex.
+    pub(crate) vertices: BTreeMap<VertexId, VertexId>,
+    /// Per edge of the patched body where faces meet anew, the vertex that names the node it lies at
+    /// ([`skin::Plan::node_of`]).
+    pub(crate) anew: BTreeMap<EdgeId, VertexId>,
+    /// Per vertex of a deleted face closed by the skin, the vertex that names the node it is drawn into.
+    pub(crate) nodes: BTreeMap<VertexId, VertexId>,
 }
 
 /// See [`crate::OperationsWorld::delete_and_patch_faces`].
@@ -256,6 +265,9 @@ fn regions(world: &World, deleted: &BTreeSet<FaceId>) -> Vec<Vec<FaceId>> {
 /// O(objects of the body); per foot its face rebuilt.
 fn build(world: &mut World, patch: &BodyPatch) -> Patched {
     let kind = world.body(patch.body).kind();
+    let mut vertex_sources: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+    let mut anew: BTreeMap<EdgeId, VertexId> = BTreeMap::new();
+    let mut nodes: BTreeMap<VertexId, VertexId> = BTreeMap::new();
     let (made, image, edges) = match &patch.skin {
         Some(plan) => {
             let body_name = world.body(patch.body).name().clone();
@@ -294,6 +306,14 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
                     world.vertex_mut(vertex).set_name(name);
                 }
             }
+            vertex_sources.extend(
+                made.vertices
+                    .iter()
+                    .filter(|(old, _)| !drawn.contains(old))
+                    .map(|&(old, new)| (new, old)),
+            );
+            anew.extend(made.corners.iter().map(|&((node, _), edge)| (edge, node)));
+            nodes.extend(drawn.iter().map(|&vertex| (vertex, plan.node_of(vertex))));
             (
                 made.body,
                 made.faces.into_iter().collect::<BTreeMap<_, _>>(),
@@ -305,6 +325,19 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
             (copy.body, copy.faces.into_iter().collect(), copy.edges)
         }
     };
+    // A copy has the vertices of its edges in their order.
+    if patch.skin.is_none() {
+        for &(old, new) in &edges {
+            let ends = |world: &World, edge: EdgeId| {
+                [world.edge(edge).start(), world.edge(edge).end()].map(|v| v.map(|v| v.id()))
+            };
+            for (from, to) in ends(world, old).into_iter().zip(ends(world, new)) {
+                if let (Some(from), Some(to)) = (from, to) {
+                    vertex_sources.insert(to, from);
+                }
+            }
+        }
+    }
     // Per new edge the old one of the lower ID it is the image of.
     let mut edge_sources: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
     for (old, new) in edges {
@@ -332,11 +365,17 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
         sources.entry(rebuilt).or_insert(face);
     }
     world.regroup_shells(made);
-    // The edges only the faces on feet used went with them.
+    // The edges and vertices only the faces on feet used went with them, and those merged away where a vertex
+    // carries no shape.
     edge_sources.retain(|&new, _| world.edges().try_get(new).is_some());
+    anew.retain(|&new, _| world.edges().try_get(new).is_some());
+    vertex_sources.retain(|&new, _| world.vertices().try_get(new).is_some());
     Patched {
         body: made,
         faces: sources,
         edges: edge_sources,
+        vertices: vertex_sources,
+        anew,
+        nodes,
     }
 }
