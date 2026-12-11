@@ -778,6 +778,11 @@ fn the_sharp_ball_on_the_rim_of_the_column_passes_in_every_orientation() {
 }
 
 #[test]
+fn the_sharp_column_that_starts_inside_the_ball_passes_in_every_orientation() {
+    assert_sweep_passes("start-inside", &ALL_TURNS, &["sharp"]);
+}
+
+#[test]
 fn the_rounded_column_through_the_ball_passes() {
     assert_sweep_passes("through", &["y"], &ALL_ROUNDS);
 }
@@ -785,6 +790,21 @@ fn the_rounded_column_through_the_ball_passes() {
 #[test]
 fn the_rounded_ball_and_wide_column_pass() {
     assert_sweep_passes("wide", &["y"], &ALL_ROUNDS);
+}
+
+#[test]
+fn the_rounded_ball_and_wide_column_lying_obliquely_pass() {
+    assert_sweep_passes("wide", &["oblique"], &ALL_ROUNDS);
+}
+
+#[test]
+fn the_rounded_column_that_starts_inside_the_ball_passes() {
+    assert_sweep_passes("start-inside", &["y"], &ALL_ROUNDS);
+}
+
+#[test]
+fn the_rounded_ball_on_the_rim_of_the_column_passes() {
+    assert_sweep_passes("ball-on-rim", &["y"], &ALL_ROUNDS);
 }
 
 #[test]
