@@ -94,6 +94,43 @@ pub enum BlendKind {
     End,
 }
 
+impl BlendKind {
+    /// The same blend read the other way along its edge: what a reversal of the orientation of its face makes of it.
+    /// A section exchanges its sides ([`BlendSection::swapped`]) and so does the record of the faces of its edge
+    /// ([`BlendEdge::swapped`]); a corner and an end have no sides and stay.
+    ///
+    /// # Cost
+    /// O(control places of the courses of the section).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Law};
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BlendEdge, BlendKind, BlendSide};
+    ///
+    /// let named = |n| Name::numbered(None, Token::Side, n);
+    /// let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    /// let blend = BlendKind::Section(chamfer, Some(Arc::new(BlendEdge::new(named(1), named(2)))));
+    /// let Some(BlendKind::Section(section, Some(edge))) = Some(blend.swapped()) else { panic!("a section") };
+    /// assert_eq!(section.constant_offsets(), Some([2.0, 1.0]));
+    /// assert_eq!(edge.face(BlendSide::Left), &named(2));
+    /// assert_eq!(blend.swapped().swapped(), blend);
+    /// assert_eq!(BlendKind::Corner.swapped(), BlendKind::Corner);
+    /// ```
+    pub fn swapped(&self) -> BlendKind {
+        match self {
+            BlendKind::Section(section, edge) => BlendKind::Section(
+                BlendSection::swapped(section),
+                edge.as_ref().map(|e| Arc::new(e.swapped())),
+            ),
+            BlendKind::Corner => BlendKind::Corner,
+            BlendKind::End => BlendKind::End,
+        }
+    }
+}
+
 /// The two faces of the edge a blend was built for, by their names, on the sides of the blend on which they lie
 /// ([`BlendSide`]): what a band is the blend of, whatever faces its ball touched on the way (it may run over a smooth
 /// edge onto a face its edge never reaches, roll along a cliff edge, or be cut along its length by a third face). Set by

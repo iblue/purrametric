@@ -1651,7 +1651,7 @@ pub(crate) mod tests {
             .faces()
             .find(|f| f.name() == world.face(round).name())
             .expect("the round, by its name");
-        assert_eq!(again.blend(), world.face(round).blend());
+        assert_eq!(again.blend().map(either_way), world.face(round).blend().map(either_way));
         assert_eq!(world.body(result[0]).faces().count(), 7, "no step face");
         let unchanged = world.body(body).mass_properties(1e-9).expect("converges").volume;
         assert!((unchanged - before).abs() < 1e-9, "the given solid stays");
@@ -1927,7 +1927,7 @@ pub(crate) mod tests {
             .faces()
             .find(|f| f.name() == world.face(conic).name())
             .expect("the conic, by its name");
-        assert_eq!(again.blend(), world.face(conic).blend());
+        assert_eq!(again.blend().map(either_way), world.face(conic).blend().map(either_way));
 
         let mut general = World::new();
         let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
@@ -2424,12 +2424,26 @@ pub(crate) mod tests {
         (body, lower, upper)
     }
 
-    /// The names and kinds of the blend faces of `body`, ascending.
+    /// The record `blend` read the way in which the face of its edge on its left has the lower name: a blend reads
+    /// along its edge, which a build again may run the other way, and read the other way its section and the faces of
+    /// its edge exchange their sides ([`BlendKind::swapped`]); two records of one blend are then equal.
+    pub(crate) fn either_way(blend: &BlendKind) -> BlendKind {
+        match blend {
+            BlendKind::Section(_, Some(edge))
+                if edge.face(pm_topology::BlendSide::Left) > edge.face(pm_topology::BlendSide::Right) =>
+            {
+                blend.swapped()
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// The names and kinds of the blend faces of `body`, ascending, each record read one way ([`either_way`]).
     pub(crate) fn blend_names(world: &World, body: BodyId) -> Vec<(Name, BlendKind)> {
         let mut names: Vec<(Name, BlendKind)> = world
             .body(body)
             .faces()
-            .filter_map(|f| Some((f.name().clone(), f.blend()?.clone())))
+            .filter_map(|f| Some((f.name().clone(), either_way(f.blend()?))))
             .collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names
