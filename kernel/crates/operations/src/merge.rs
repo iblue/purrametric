@@ -330,11 +330,26 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         return;
     };
     let t = closing_end(world, vertex, keep, other, t);
+    let (k, o) = (world.edge(keep), world.edge(other));
+    let range = if k.end().map(|v| v.id()) == Some(vertex) {
+        (k.t0(), t)
+    } else {
+        (t, k.t1())
+    };
+    let tol = larger_tolerance(k.tolerance(), o.tolerance());
+    // The lanes of the edge they become run through the vertex in the domains of their surfaces: a vertex where the
+    // run passes a pole stays, since no curve in the parameter plane passes the pole.
+    let held = |pcurves: &[PCurve]| {
+        k.lanes()
+            .zip(pcurves)
+            .all(|(lane, pcurve)| lane.face().surface().holds_pcurve(pcurve, range, tol))
+    };
     // The data of an intersection continued by those of another trace of the same branch: the edge takes the curve
     // joined over both, and its lanes the curves joined in their parameter planes.
     if let Some(joined) = joined {
-        let k = world.edge(keep);
-        let tol = larger_tolerance(k.tolerance(), world.edge(other).tolerance());
+        if !held(&joined.pcurves) {
+            return;
+        }
         let touched: Vec<FaceId> = faces(keep);
         world.merge_edges_at_along(vertex, keep, t, joined.curve, joined.pcurves.to_vec(), tol);
         for f in touched {
@@ -343,13 +358,6 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         ring(world, keep);
         return;
     }
-    let (k, o) = (world.edge(keep), world.edge(other));
-    let range = if k.end().map(|v| v.id()) == Some(vertex) {
-        (k.t0(), t)
-    } else {
-        (t, k.t1())
-    };
-    let tol = larger_tolerance(k.tolerance(), o.tolerance());
     let at = if k.end().map(|v| v.id()) == Some(vertex) {
         k.t1()
     } else {
@@ -374,6 +382,9 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         };
         pcurves.push(pcurve);
         changed = true;
+    }
+    if !held(&pcurves) {
+        return;
     }
     let touched: Vec<FaceId> = faces(keep);
     world.merge_edges_at(vertex, keep, t, if changed { pcurves } else { Vec::new() }, tol);
@@ -777,5 +788,63 @@ mod tests {
         let edge = world.edge(e);
         assert_eq!((edge.curve(), (edge.t0(), edge.t1())), (&curve, range));
         assert_eq!(edge.lanes().map(|l| l.pcurve().clone()).collect::<Vec<_>>(), pcurves);
+    }
+
+    #[test]
+    fn a_vertex_where_a_run_passes_a_pole_stays_and_one_beside_the_pole_goes() {
+        // A ball united with a column wider than it whose start lies in the plane through the poles of the ball: the
+        // circle in which the start cuts the sphere is split at the poles, where no curve of the sphere passes. Those
+        // vertices carry no shape and stay. The edge between the poles split again beside them, at its middle, is the
+        // general case: two pieces of one circle, merged into the edge they were.
+        let layout = crate::local_sweep_tests::layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "wide")
+            .expect("the wide layout")
+            .1;
+        let mut world = World::new();
+        let body = layout.united(&mut world).expect("the ball and the column unite")[0];
+        let poles: Vec<VertexId> = world
+            .body(body)
+            .vertices()
+            .filter(|v| v.carries_no_shape())
+            .map(|v| v.id())
+            .collect();
+        assert_eq!(poles.len(), 2, "the two poles of the ball");
+        assert!(poles.iter().all(|&pole| world.vertex(pole).lies_on_a_pole()));
+        assert!(
+            world
+                .body(body)
+                .vertices()
+                .filter(|v| !poles.contains(&v.id()))
+                .all(|v| !v.lies_on_a_pole()),
+            "the corners where the ball, the start and the side meet lie on no pole"
+        );
+        for &pole in &poles {
+            merge_edges_at(&mut world, pole);
+            assert!(world.vertices().try_get(pole).is_some(), "a vertex at a pole stays");
+            assert_eq!(world.vertex(pole).edges().count(), 2);
+        }
+        // The edge between the two poles.
+        let between = world
+            .vertex(poles[0])
+            .edges()
+            .find(|e| e.vertices().all(|v| poles.contains(&v.id())))
+            .expect("the edge from pole to pole")
+            .id();
+        let (curve, range) = {
+            let edge = world.edge(between);
+            (edge.curve().clone(), (edge.t0(), edge.t1()))
+        };
+        let t = (range.0 + range.1) / 2.0;
+        let middle = world.add_vertex(curve.eval(t), None, None);
+        world.split_edge(between, t, middle).expect("an edge with vertices");
+        assert!(world.vertex(middle).carries_no_shape());
+        merge_edges_at(&mut world, middle);
+        assert!(
+            world.vertices().try_get(middle).is_none(),
+            "a vertex beside the poles goes"
+        );
+        let edge = world.edge(between);
+        assert_eq!((edge.t0(), edge.t1()), range);
     }
 }

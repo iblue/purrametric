@@ -1272,6 +1272,20 @@ impl<'w> VertexRef<'w> {
         a.id() != b.id() && !a.is_closed() && !b.is_closed() && faces(a).is_some() && faces(a) == faces(b)
     }
 
+    /// True if the vertex lies on a pole of the surface of a face at it: a lane of its edges that ends here has its
+    /// end in the parameter plane on a pole of the surface of its face within the tolerance of the vertex
+    /// ([`Surface::is_pole`]), e.g. the pole of a sphere where the circle in which a plane through it cuts the
+    /// sphere is split, since no curve in the parameter plane of the sphere passes the pole.
+    ///
+    /// # Cost
+    /// Per lane that ends here an evaluation of its curve in the parameter plane and the test for a pole.
+    pub fn lies_on_a_pole(self) -> bool {
+        let tol = self.tolerance();
+        self.edges().flat_map(|edge| edge.lanes()).any(|lane| {
+            lane.end_vertex().is_some_and(|v| v.id == self.id) && lane.face().surface().is_pole(lane.end_uv(), tol)
+        })
+    }
+
     /// The number of fans of faces around the vertex: its corners (a lane that ends here and the next lane of its
     /// loop, which begins here) linked across the edges (from the lane that leaves a corner to its partner, which ends
     /// here in the next corner). At a vertex where the boundary of a solid is a manifold the corners form one cycle;

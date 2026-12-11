@@ -279,11 +279,12 @@ impl Bands {
 /// ball) are one support. Bands are alike where they have the same supports on the same sides and the same cross
 /// section, without a course: they are pieces of one blend between two faces (a round that runs over the mitre with
 /// another round twice, a round on each of the two rings between a ball and the column through it), and which of
-/// them lies on which edge says nothing but which of their names a face built again keeps. The bands that are alike are of all their supports share where together they lie under every edge between
-/// the two faces and no other band of the layer lies between them; the lowest of them stands for them. Any other
-/// band is told apart from what else lies between its supports by the path of its chain: one beside an edge that was
-/// left sharp, one of two blends of different sections between the same faces, one with a course, whose control
-/// places are placed along the one run of its chain.
+/// them lies on which edge says nothing but which of their names a face built again keeps. The bands that are alike
+/// are of all their supports share where together they lie under every edge between the two faces and no other band
+/// of the layer lies between them; the lowest of them stands for them. Any other band is told apart from what else
+/// lies between its supports by the path of its chain: one beside an edge that was left sharp, one of two blends of
+/// different sections between the same faces, one with a course, whose control places are placed along the one run
+/// of its chain.
 ///
 /// # Cost
 /// O(bands²) comparisons of supports and sections, and per band of a group the search of the edges of the body for

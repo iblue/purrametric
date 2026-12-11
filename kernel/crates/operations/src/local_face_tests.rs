@@ -14,7 +14,7 @@ use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::blend_tests::{ball_and_column, ball_and_column_apart, chamfered_hole};
 use crate::boolean_tests::{block, column, extruded, extruded_from, name_all};
-use crate::local_sweep_tests::{Case, Outcome, Part, keep, layouts, orientations, run};
+use crate::local_sweep_tests::{Case, Outcome, Part, ROUND_RADIUS, keep, layouts, orientations, round_sets, run};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
 use crate::{BoolOp, EdgeSplit, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
@@ -1058,4 +1058,58 @@ fn an_edge_that_runs_on_beyond_its_old_end_holds_its_lanes_there_within_its_tole
     // the grown side. The curve of its lane on the sphere, run on past its data, parts from the circle there by more
     // than the tolerance the edge had, which the new edge takes over.
     as_general("off-centre", "oblique", Part::Side, 8.0);
+}
+
+/// The outcome of the case of the sweep in the layout `layout`, turned by `turn`, with the edges of the round set
+/// `rounds` rounded by the radius of the sweep: the face `part` moved by `distance`.
+fn rounded_outcome(layout: &str, turn: &str, rounds: &str, part: Part, distance: f64) -> Outcome {
+    let rounds = round_sets()
+        .into_iter()
+        .find(|(name, _)| *name == rounds)
+        .expect("a round set of the sweep")
+        .1;
+    run(&Case {
+        rounds,
+        radius: ROUND_RADIUS,
+        ..sweep_case(layout, turn, part, distance)
+    })
+}
+
+#[test]
+fn a_ball_beside_a_wide_column_through_its_poles_moves_as_it_does_with_its_poles_elsewhere() {
+    // The start of a column wider than the ball lies in the plane through the poles of the ball when turned by y or
+    // x, and the circle in which it cuts the sphere is split at the poles; turned by z, the poles lie elsewhere and
+    // the circle is one edge. The rounds between the ball and the column are taken out and built again, which brings
+    // the edges back with other IDs and curves than the solid built sharp. Each case gives the solids of its general
+    // case in every orientation, as it does turned by z: the cap of the ball outside the column is a lens whose side
+    // along the start runs through the poles and closes on the arc where the side and the start meet beside it.
+    let cases = [
+        ("sphere-side", Part::Sphere, -8.0),
+        ("sphere-side", Part::Sphere, 17.0),
+        ("sphere-side", Part::Side, 8.0),
+        ("sphere-start", Part::Sphere, -23.0),
+        ("sphere-column", Part::Sphere, -8.0),
+        ("sphere-column", Part::Start, -12.0),
+    ];
+    for turn in ["z", "y", "x"] {
+        for (rounds, part, distance) in cases {
+            let outcome = rounded_outcome("wide", turn, rounds, part, distance);
+            assert!(
+                outcome.passes() && !matches!(outcome, Outcome::BothFail(..)),
+                "wide {turn} {rounds} {part:?} {distance}: {} {}",
+                outcome.kind(),
+                outcome.detail()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_circle_of_a_start_moved_off_the_poles_of_a_ball_is_one_edge_again() {
+    // Turned by y, the start of the column moved by 12 no longer passes the poles of the ball: the vertices that split
+    // the circle there carry no shape and nothing needs them, and the circle is one edge, as the solid built with the
+    // start moved has it. Moved by a tenth, the circle still passes beside the poles and is one edge as well.
+    for distance in [-12.0, -0.1, 4.0] {
+        as_general("wide", "y", Part::Start, distance);
+    }
 }

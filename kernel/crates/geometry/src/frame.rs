@@ -655,6 +655,23 @@ impl Frame2 {
         self.origin + self.x * local.x + self.y * local.y
     }
 
+    /// The direction with the coordinates `local`: a·x + b·y, without the origin, as [`Frame2::global`] moves the
+    /// difference of two points.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame2;
+    /// use pm_numerics::Vec2;
+    ///
+    /// let frame = Frame2::new(Vec2::new(5.0, 5.0), Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0));
+    /// assert_eq!(frame.global_vector(Vec2::new(1.0, 2.0)), Vec2::new(-2.0, 1.0));
+    /// let (a, b) = (Vec2::new(1.0, 2.0), Vec2::new(4.0, -1.0));
+    /// assert_eq!(frame.global(b) - frame.global(a), frame.global_vector(b - a));
+    /// ```
+    pub fn global_vector(&self, local: Vec2) -> Vec2 {
+        self.x * local.x + self.y * local.y
+    }
+
     /// The coordinates of `p` in this frame.
     pub fn local(&self, p: Vec2) -> Vec2 {
         let d = p - self.origin;
