@@ -1361,22 +1361,16 @@ fn uncovered(
 /// A face of the solid whose image in `skin`, its skin under `images`, has loops that lie on each other or lanes that
 /// cross ([`AnalysisFaceRef::loop_crossings`]); none where the loops of every face bound a region. The plan of the
 /// skin compares the loops of a face at places along them and does not see a crossing between two places (an edge
-/// that has come to run across another over less than the distance of the places). Asked of the faces whose loops
-/// have a new edge: a face that moved, and a face across an edge of one.
+/// that has come to run across another over less than the distance of the places). Asked of the faces whose image
+/// differs from the face as a point set ([`skin::Skin::changed`]): a face that moved, a face with an edge or a vertex
+/// at one, and a face that met new neighbours over a face that vanished; any other face has the loops it had.
 ///
 /// # Cost
 /// Per such face [`AnalysisFaceRef::loop_crossings`].
-fn crossed(world: &World, images: &BTreeMap<FaceId, FaceImage>, skin: &skin::Skin) -> Option<FaceId> {
-    let moved = |face: FaceId| !images[&face].is_identity();
+fn crossed(world: &World, skin: &skin::Skin) -> Option<FaceId> {
     skin.faces
         .iter()
-        .filter(|&&(old, _)| {
-            moved(old)
-                || world
-                    .face(old)
-                    .lanes()
-                    .any(|lane| lane.edge().faces().any(|f| moved(f.id())))
-        })
+        .filter(|(old, _)| skin.changed.binary_search(old).is_ok())
         .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
         .map(|&(old, _)| old)
 }
@@ -1412,7 +1406,7 @@ fn regularized(
         Ok(Some(skin)) => {
             let failure = match reading {
                 Reading::Boundary => None,
-                Reading::Pieces => crossed(world, images, &skin).map(SkinError::LoopsPass).or_else(|| {
+                Reading::Pieces => crossed(world, &skin).map(SkinError::LoopsPass).or_else(|| {
                     uncovered(world, body, images, &skin).map(|(face, other)| SkinError::Crosses(face, other))
                 }),
             };
@@ -1777,13 +1771,13 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_analysis::prelude::*;
-    use pm_geometry::Surface;
-    use pm_numerics::Vec3;
+    use pm_geometry::{Frame, Surface};
+    use pm_numerics::{Transform, Vec3, atan};
     use pm_topology::World;
 
     use super::*;
     use crate::blend_tests::ball_and_column;
-    use crate::boolean_tests::{ball, block, column, name_all};
+    use crate::boolean_tests::{ball, block, column, column_on, name_all, prism_at};
     use crate::local::tests::keep;
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
     use crate::local_sweep_tests::{Layout, Part, ROUND_RADIUS, layouts, rounded};
@@ -2222,11 +2216,10 @@ mod tests {
                 FaceImage::identity()
             }
         };
-        let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
         let skin = skin::solid_skin(&mut world, body, image, keep)
             .expect("the skin builds")
             .expect("something is left");
-        let face = crossed(&world, &images, &skin).expect("a face whose loops cross");
+        let face = crossed(&world, &skin).expect("a face whose loops cross");
         let new = skin.faces.iter().find(|(old, _)| *old == face).expect("its image").1;
         assert!(!world.face(new).loop_crossings().is_empty());
         let outcome = run(&Case {
@@ -2289,6 +2282,62 @@ mod tests {
         let general = layout.moved(Part::Sphere, grown).united(&mut world).expect("the union")[0];
         assert_eq!(world.body(result).faces().count(), 1);
         assert_same_solid(&world, result, general);
+    }
+
+    #[test]
+    fn a_face_that_meets_the_moved_face_over_one_that_vanishes_is_asked_for_loops_that_cross() {
+        // A block 10 wide, 10 deep and 10 high with its edge at (10, 10) cut by a face from (10, 8) to (8, 10), and a
+        // boss of radius 1.5 that stands out across the edge between its side y = 10 and its top, about the axis
+        // through (6, 10, 10) along (0, 1, 1): its foot is an arc on each of the two, from x = 4.5 to x = 7.5. The
+        // side x = 10 is tilted onto the plane x = 7.7 + (z − 10) / 2, about the line through (10, ·, 14.6) along y.
+        // It passes the cut, which keeps no region, and meets the side y = 10 along a line from (7.7, 10, 10) down
+        // to (2.7, 10, 0), which runs across the foot of the boss there below its end. The side y = 10 had no edge
+        // and no vertex at the moved side, yet its loops have changed: it is asked, and its loops cross. The boss is
+        // no piece of the solid (it stands on no loop of its own), so the operation fails with that face and gives no
+        // solid whose loops cross.
+        let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (8.0, 10.0), (0.0, 10.0)];
+        let across = Frame::new(Vec3::new(6.0, 8.0, 8.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
+        let mut world = World::new();
+        let block = prism_at(&mut world, 1, &corners, 0.0, 10.0);
+        let boss = column_on(&mut world, 2, across, 1.5, 6.0);
+        let body = world.boolean(block, &[boss], BoolOp::Unite).expect("the union").bodies[0];
+        name_all(&mut world);
+        let facing = |world: &World, normal: Vec3| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+                .expect("a face of that normal")
+                .id()
+        };
+        let (right, back) = (facing(&world, Vec3::X), facing(&world, Vec3::Y));
+        let at_back = |v: pm_topology::VertexRef<'_>| v.faces().any(|f| f.id() == back);
+        assert!(world.face(right).lanes().all(|l| !l.edge().vertices().any(at_back)));
+        let tilt = Transform::from_rotation_about(Vec3::new(10.0, 0.0, 14.6), Vec3::Y, atan(0.5));
+        let tilted = world
+            .face(right)
+            .surface()
+            .set_image(&tilt, world.face(right).inner_point())
+            .expect("a plane has an image under a motion")
+            .surface;
+        let image = |face: FaceId| {
+            if face == right {
+                FaceImage::moved(tilted.clone())
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let skin = skin::solid_skin(&mut world, body, image, keep)
+            .expect("the skin builds")
+            .expect("something is left");
+        assert_eq!(crossed(&world, &skin), Some(back));
+        world.remove_body(skin.body);
+        let bodies = world.bodies().iter().count();
+        assert_eq!(
+            image_of_solid(&mut world, body, image, keep, Reading::Pieces),
+            Err(SolidOffsetError::Skin(SkinError::LoopsPass(back)))
+        );
+        assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
     }
 
     #[test]

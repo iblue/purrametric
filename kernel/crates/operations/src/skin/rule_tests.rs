@@ -366,10 +366,108 @@ fn the_faces_that_change_are_the_moved_ones_and_those_at_a_vertex_of_them() {
     let changed = changed_faces(&world, &plan);
     assert_eq!(changed.len(), 5);
     assert!(changed.contains(&top) && !changed.contains(&bottom));
+    assert!(changed.is_sorted(), "ascending");
     // Every face offset: every face changes.
     let all = vec![FaceImage::offset(1.0); faces.len()];
     let plan = planned(&world, &faces, &all).expect("a block has the skin");
     assert_eq!(changed_faces(&world, &plan).len(), faces.len());
+}
+
+#[test]
+fn a_face_that_meets_new_neighbours_over_one_that_vanishes_is_changed() {
+    // A block 10 wide and 10 deep with the edge at (10, 10) cut by a face from (10, 8) to (8, 10). The side x = 10
+    // moved in by 3 passes the cut, which keeps no region: the side y = 10, which had no edge and no vertex at the
+    // moved side, meets its image at (7, 10) and is changed, with every face at a vertex of the moved side or of the
+    // cut. The side x = 0 keeps its corners and is the face it was.
+    let mut world = World::new();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (8.0, 10.0), (0.0, 10.0)];
+    let body = crate::boolean_tests::prism_at(&mut world, 1, &corners, 0.0, 10.0);
+    name_all(&mut world);
+    let (right, back, left) = (
+        facing(&world, body, Vec3::X),
+        facing(&world, body, Vec3::Y),
+        facing(&world, body, -Vec3::X),
+    );
+    let cut = facing(
+        &world,
+        body,
+        Vec3::new(1.0, 1.0, 0.0).normalized().expect("a direction"),
+    );
+    let at_back = |v: pm_topology::VertexRef<'_>| v.faces().any(|f| f.id() == back);
+    assert!(world.face(right).lanes().all(|l| !l.edge().vertices().any(at_back)));
+    let image = |face: FaceId| {
+        if face == right {
+            FaceImage::offset(-3.0)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let skin = solid_skin(&mut world, body, image, |_| name(9))
+        .expect("the skin holds")
+        .expect("a solid is left");
+    assert!(skin.faces.iter().all(|&(old, _)| old != cut), "the cut keeps no region");
+    let unchanged: Vec<FaceId> = faces
+        .iter()
+        .copied()
+        .filter(|f| skin.changed.binary_search(f).is_err())
+        .collect();
+    assert_eq!(
+        unchanged,
+        vec![cut, left],
+        "the cut has no image, the side x = 0 the one it had"
+    );
+    // The image of the side y = 10 has the image of the moved side beside it, over the edge from (7, 10, 0) up.
+    let image_of = |old: FaceId| skin.faces.iter().find(|&&(o, _)| o == old).expect("an image").1;
+    let shared = between(&world, image_of(back), image_of(right));
+    let ends = world.edge(shared).vertices().map(|v| v.point()).collect::<Vec<_>>();
+    assert!(
+        ends.iter()
+            .all(|p| (p.x - 7.0).abs() < 1e-9 && (p.y - 10.0).abs() < 1e-9),
+        "{ends:?}"
+    );
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![], "the full check");
+    let volume = world.body(skin.body).mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 700.0).abs() < 1e-6, "{volume}");
+}
+
+#[test]
+fn a_face_at_the_end_of_an_edge_that_collapses_is_changed() {
+    // The bottom of the block 40 x 40 x 20 turned by 25 degrees about the line through the origin across its
+    // diagonal: it rises past the top at the corner (40, 40), where the vertical edge collapses while both its sides
+    // keep a region, and meets the top along a new edge. The top has no vertex at the bottom: its corner at
+    // (40, 40, 20) lies at two sides that keep their image, and is taken from its place only by the edge that
+    // collapses. All six faces are changed.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+    let (top, bottom) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let across = Vec3::new(1.0, -1.0, 0.0).normalized().expect("a direction");
+    let motion = Transform::from_rotation_about(Vec3::ZERO, across, 25.0f64.to_radians());
+    let turned = world
+        .face(bottom)
+        .surface()
+        .set_image(&motion, world.face(bottom).inner_point())
+        .expect("a plane has an image under a motion")
+        .surface;
+    let image = |face: FaceId| {
+        if face == bottom {
+            FaceImage::moved(turned.clone())
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let skin = solid_skin(&mut world, body, image, |_| name(9))
+        .expect("the skin holds")
+        .expect("a solid is left");
+    assert_eq!(skin.changed, faces, "every face, the top among them");
+    let image_of = |old: FaceId| skin.faces.iter().find(|&&(o, _)| o == old).expect("an image").1;
+    assert_eq!(
+        world.face(image_of(top)).lanes().count(),
+        5,
+        "the top has an edge with the bottom"
+    );
 }
 
 #[test]

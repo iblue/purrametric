@@ -176,6 +176,12 @@ impl Gaps {
         self.met.contains_key(&vertex)
     }
 
+    /// Whether a gap takes `vertex` from its place: it is drawn together with others at a node, or it met another
+    /// vertex and is gone ([`Gaps::with_met`]).
+    pub(super) fn takes(&self, vertex: VertexId) -> bool {
+        self.node.contains_key(&vertex) || self.is_met(vertex)
+    }
+
     /// The vertices of `edge` around the gaps, its start and its end: none for a vertex that met another and is gone,
     /// so that an edge between a met pair is a ring.
     pub(super) fn ends<'w>(&self, edge: EdgeRef<'w>) -> [Option<VertexRef<'w>>; 2] {
@@ -1667,6 +1673,10 @@ mod tests {
             .find(|&vertex| gaps.node_of(vertex) != gaps.node_of(a))
             .expect("a vertex of another edge");
         assert_eq!(gaps.cause(&world, apart), None);
+        // The gap takes the two vertices of the edge from their places, and no other; a vertex that met another is
+        // taken as well.
+        assert!(gaps.takes(a) && gaps.takes(b) && !gaps.takes(apart) && !none.takes(a));
+        assert!(none.with_met(apart, a).takes(apart));
         // It goes once, and an edge without two different vertices has no ends to pass each other.
         assert!(gaps.with_collapsed(&world, between_corners.id(), why).is_none());
         let ring = world

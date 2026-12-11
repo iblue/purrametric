@@ -478,6 +478,9 @@ pub struct Skin {
     pub points: Vec<((VertexId, usize), VertexId)>,
     /// Per new edge between two points of a vertex (the vertex and the index of the edge in its plan) the edge.
     pub corners: Vec<((VertexId, usize), EdgeId)>,
+    /// The faces given with an image that differs from the face as a point set, ascending: a face with an image that
+    /// is not listed has its surface, its edges and its vertices where they were.
+    pub changed: Vec<FaceId>,
 }
 
 impl Skin {
@@ -4369,7 +4372,6 @@ pub(crate) fn solid_skin(
     if plan.nothing_left().is_some() {
         return Ok(None);
     }
-    let changed = changed_faces(world, &plan);
     let skin = built(world, &plan, BodyKind::Solid, name);
     // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
     // other. Such a body is no solid: it is taken back. Two faces that did not change did not cut each other in the
@@ -4377,7 +4379,7 @@ pub(crate) fn solid_skin(
     let asked: Vec<FaceId> = skin
         .faces
         .iter()
-        .filter(|(old, _)| changed.contains(old))
+        .filter(|(old, _)| skin.changed.binary_search(old).is_ok())
         .map(|&(_, new)| new)
         .chain(skin.steps.iter().map(|&(_, step)| step))
         .collect();
@@ -4597,23 +4599,27 @@ fn turned_shells(world: &World, body: BodyId, skin: &Skin) -> Shells {
     }
 }
 
-/// The faces of the plan whose image differs from the face as a point set: those whose image is not the identity, and
-/// those with a vertex, or an edge without vertices, that is not its own image. A vertex is its own image where every
-/// face at it is a face of the plan (none of them vanishes) whose image is the identity; an edge without vertices
-/// likewise. A face whose image is the identity keeps its surface; where its
-/// vertices and its edges without vertices stay as well, each of its edges is the image of itself between the same
-/// points, and the face is the set of points it was.
+/// The faces of the plan whose image differs from the face as a point set, ascending: those whose image is not the
+/// identity, and those with a vertex, or an edge without vertices, that is not its own image. A vertex is its own image
+/// where every face at it is a face of the plan, which a face that vanishes is not, whose image is the identity, and
+/// no gap takes it from its place ([`Gaps::takes`]: drawn to a node by an edge that collapses between two corners, or
+/// met with another); an edge without vertices where both its faces are such faces. A face whose image is the
+/// identity keeps its surface; where its vertices and its edges without vertices stay as well, each of its edges is
+/// the image of itself between the same points, and the face is the set of points it was. A face beside one that
+/// vanishes, or at an end of an edge that collapses, has such a vertex and is changed: it meets new neighbours there.
 ///
 /// # Cost
 /// O(lanes of the faces · faces at a vertex · log faces), no geometry.
-fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
+fn changed_faces(world: &World, plan: &Plan) -> Vec<FaceId> {
     let unmoved: BTreeSet<FaceId> = plan
         .faces
         .iter()
         .filter(|(_, face)| face.identity)
         .map(|&(id, _)| id)
         .collect();
-    let own_image = |vertex: VertexRef<'_>| vertex.faces().all(|face| unmoved.contains(&face.id()));
+    let own_image = |vertex: VertexRef<'_>| {
+        !plan.gaps.takes(vertex.id()) && vertex.faces().all(|face| unmoved.contains(&face.id()))
+    };
     let stays = |face: FaceRef<'_>| {
         unmoved.contains(&face.id())
             && face.lanes().all(|lane| {
@@ -4624,11 +4630,13 @@ fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
                 }
             })
     };
-    plan.faces
+    let changed: BTreeSet<FaceId> = plan
+        .faces
         .iter()
         .map(|&(id, _)| id)
         .filter(|&id| !stays(world.face(id)))
-        .collect()
+        .collect();
+    changed.into_iter().collect()
 }
 
 /// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
@@ -4647,6 +4655,7 @@ fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
 /// O(objects of the faces).
 pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl Fn(SkinCell<'_>) -> Name) -> Skin {
     Trace::span(Span::SkinBuild, Module::Operations, || {
+        let changed = changed_faces(world, plan);
         // Everything is known: the body is built.
         let body = world.add_body(kind, name(SkinCell::Body));
         let shell = world.add_shell(body);
@@ -4881,6 +4890,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             vertices,
             points: vertex_of.into_iter().collect(),
             corners: corner_of.into_iter().collect(),
+            changed,
         };
         // The vertices of a lens drawn together to one edge, and the images of the vertices that split a run at a pole
         // only for the parameter plane: their two edges are one wherever the curves of their lanes can run through

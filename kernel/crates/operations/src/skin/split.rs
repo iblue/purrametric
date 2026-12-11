@@ -30,7 +30,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{Carrier, Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_tolerance,
+    Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
+    larger_tolerance, smaller_exact,
 };
 use pm_topology::{EdgeId, FaceId, LaneRef, VertexId};
 
@@ -405,16 +406,26 @@ struct Side<'e> {
 
 impl Side<'_> {
     /// The part of the curve of the edge from the place of its other end to the parameter `to`, its end at the vertex;
-    /// from its middle for an edge that ends at the vertex with both ends, of which each end has its half.
+    /// from its middle for an edge that ends at the vertex with both ends, of which each end has its half. The range
+    /// ascends, whichever of the two parameters is the larger; where they are one parameter within the resolution,
+    /// the part has no length and is the point there.
     fn part(&self, to: f64) -> (f64, f64) {
         let from = match self.far {
             Some(_) => self.edge.at[1 - self.key.1],
             None => (self.edge.at[0] + self.edge.at[1]) / 2.0,
         };
-        match compare_parameters(from, to) {
-            Comparison::Less | Comparison::Within => (from, to),
-            Comparison::Greater => (to, from),
-        }
+        (
+            smaller_exact(
+                from,
+                to,
+                "the two ends of a range of one curve, the lower one as numbers",
+            ),
+            larger_exact(
+                from,
+                to,
+                "the two ends of a range of one curve, the upper one as numbers",
+            ),
+        )
     }
 }
 
@@ -795,6 +806,69 @@ fn triangulations(lo: usize, hi: usize) -> Vec<Vec<[usize; 3]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_part_of_a_side_ascends_whichever_end_is_the_larger_and_is_a_point_where_they_are_one() {
+        use pm_geometry::Line;
+        use pm_numerics::LINEAR_RESOLUTION;
+        use pm_topology::World;
+
+        // Any edge and any vertex name a side: those of a block.
+        let mut world = World::new();
+        crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let (named, _) = world.edges().iter().next().expect("a block has edges");
+        let (other, _) = world.vertices().iter().next().expect("a block has vertices");
+        let edge = |at: [f64; 2]| EdgePlan {
+            curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            at,
+            lanes: Vec::new(),
+            reversed: false,
+            span: None,
+            around: None,
+            tol: LINEAR_RESOLUTION,
+        };
+        let key = |end: usize| (Image::Of(named), end);
+        let far = Some(other);
+        // The end at the vertex is the end 1 of the edge: the part runs from the place of its start.
+        let plan = edge([2.0, 7.0]);
+        let side = Side {
+            key: key(1),
+            edge: &plan,
+            far,
+        };
+        assert_eq!(side.part(6.5), (2.0, 6.5));
+        // The end at the vertex is the start: the part runs down from the place of its end, and ascends all the same.
+        let side = Side {
+            key: key(0),
+            edge: &plan,
+            far,
+        };
+        assert_eq!(side.part(2.5), (2.5, 7.0));
+        // An edge that ends at the vertex with both ends has its half from its middle.
+        let side = Side {
+            key: key(1),
+            edge: &plan,
+            far: None,
+        };
+        assert_eq!(side.part(7.0), (4.5, 7.0));
+        // The end at the vertex a rounding step before or after the place of the other end, one parameter within the
+        // resolution: the part is the point there and its range ascends in both orders.
+        let (below, above) = (33.36933031038074, 33.36933031038075);
+        let plan = edge([above, 0.0]);
+        let side = Side {
+            key: key(1),
+            edge: &plan,
+            far,
+        };
+        assert_eq!(side.part(below), (below, above));
+        let plan = edge([below, 0.0]);
+        let side = Side {
+            key: key(1),
+            edge: &plan,
+            far,
+        };
+        assert_eq!(side.part(above), (below, above));
+    }
 
     #[test]
     fn a_polygon_has_as_many_triangulations_as_the_catalan_numbers() {
