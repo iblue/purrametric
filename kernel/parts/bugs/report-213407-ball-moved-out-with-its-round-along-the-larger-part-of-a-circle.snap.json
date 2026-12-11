@@ -96,15 +96,15 @@
       "feature": "MoveFace 11",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 1762,
+        "CurveEvaluations": 2306,
         "IsolationParts": 54,
         "LeafCopies": 42,
         "MarchingSteps": 128,
-        "NewtonSolves": 236,
+        "NewtonSolves": 244,
         "NewtonSteps": 346,
-        "Projections": 122,
+        "Projections": 201,
         "QuadratureIntervals": 55,
-        "SurfaceEvaluations": 2804,
+        "SurfaceEvaluations": 2903,
         "SurfaceIntersections": 4
       }
     },
@@ -131,18 +131,18 @@
       "counters": {
         "BandParts": 59,
         "Classifications": 19,
-        "CurveEvaluations": 6127,
+        "CurveEvaluations": 6547,
         "CurveSurfaceIntersections": 30,
         "Fits": 2,
         "IsolationParts": 452,
         "LeafCopies": 60,
         "MarchingSteps": 182,
-        "NewtonSolves": 505,
+        "NewtonSolves": 515,
         "NewtonSteps": 657,
-        "Projections": 593,
+        "Projections": 668,
         "QuadratureIntervals": 56,
         "RootSteps": 724,
-        "SurfaceEvaluations": 6178,
+        "SurfaceEvaluations": 6210,
         "SurfaceIntersections": 4
       }
     }

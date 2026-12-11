@@ -1044,7 +1044,8 @@ pub(crate) enum Reading {
     Boundary,
     /// The solid is what it is made of: a face belongs to one piece of it and moves that piece alone (the end of a
     /// column standing in a ball shortens the column and leaves the ball whole). Its skin is its image only while
-    /// what the solid hides stays hidden ([`uncovered`]).
+    /// what the solid hides stays hidden ([`uncovered`]) and the loops of every face with a new edge bound a region
+    /// ([`crossed`]).
     Pieces,
 }
 
@@ -1385,7 +1386,9 @@ fn crossed(world: &World, images: &BTreeMap<FaceId, FaceImage>, skin: &skin::Ski
 /// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
 /// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
 /// leaves nothing of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as
-/// a piece, none for a solid that is no piece. A skin with a face whose loops cross ([`crossed`]) does not hold.
+/// a piece, none for a solid that is no piece. Read by its pieces ([`Reading::Pieces`]), a skin with a face whose
+/// loops cross ([`crossed`]) does not hold either; read by its boundary, where every face moves, the skin is not asked
+/// that, and whoever takes the result checks its faces.
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
@@ -1407,12 +1410,11 @@ fn regularized(
         // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
         Ok(None) => return Ok(Vec::new()),
         Ok(Some(skin)) => {
-            let failure = match crossed(world, images, &skin) {
-                Some(face) => Some(SkinError::LoopsPass(face)),
-                None => (reading == Reading::Pieces)
-                    .then(|| uncovered(world, body, images, &skin))
-                    .flatten()
-                    .map(|(face, other)| SkinError::Crosses(face, other)),
+            let failure = match reading {
+                Reading::Boundary => None,
+                Reading::Pieces => crossed(world, images, &skin).map(SkinError::LoopsPass).or_else(|| {
+                    uncovered(world, body, images, &skin).map(|(face, other)| SkinError::Crosses(face, other))
+                }),
             };
             match failure {
                 None => {
