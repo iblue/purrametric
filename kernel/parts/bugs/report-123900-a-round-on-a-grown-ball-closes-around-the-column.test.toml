@@ -1,0 +1,12 @@
+description = "Report 2026-12-11-123900: the ball with the column on its side, the round of 12 between them, the sphere moved out by 34. The round on the grown ball closes on itself around the column; the reach of its caps lies past the end of its blend, and the band ends where the blend ends (it aborted beyond the end of a contact curve). The same solid as the moved sharp solid rounded: volume 1066215.311, area 51005.170, 4 faces, 6 edges, 4 vertices."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 1066215.3113926852
+area = 51005.16965126476
+centroid = [-28.86823171824914, -0.458282344839553, -0.000000000011229891365774347]

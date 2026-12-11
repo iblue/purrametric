@@ -1,0 +1,12 @@
+description = "Report 2026-12-11-123937: the ball with the column on its side, the round of 12 between them, then the round of 6 between the sphere and the start of the column, the sphere moved out by 4. The round of 6 takes away the piece of the start beside the round of 12, and the sphere grows along the continuation of its contact curve: those lanes record the sphere on their side, and the round of 12 is taken out and built again (it was refused as in the way). The same solid as the moved sharp solid rounded in the same order: volume 210175.710, area 19852.391, 6 faces, 10 edges, 6 vertices."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 210175.7101269526
+area = 19852.391480780738
+centroid = [-20.12369753585122, -8.968667788447, -0.000000000008714188886830444]

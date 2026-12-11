@@ -1,0 +1,128 @@
+{
+  "test": "bugs/report-123900-a-round-on-a-grown-ball-closes-around-the-column",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 1066215.3113926852,
+      "area": 51005.16965126476,
+      "centroid": [
+        -28.86823171824914,
+        -0.458282344839553,
+        -1.1229891365774347e-11
+      ],
+      "min": [
+        -92.38965338629646,
+        -69.23581810629088,
+        -63.19482669314823
+      ],
+      "max": [
+        34.0,
+        63.19482669314823,
+        63.19482669314823
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Fillet 13 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1696,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 505,
+        "LeafCopies": 3,
+        "MarchingSteps": 64,
+        "NewtonSolves": 136,
+        "NewtonSteps": 160,
+        "Projections": 230,
+        "RootSteps": 46,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1726,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 13",
+      "counters": {
+        "BandParts": 32,
+        "BlendSections": 883,
+        "Classifications": 17,
+        "CurveEvaluations": 11647,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 5,
+        "IsolationParts": 200,
+        "LeafCopies": 23,
+        "MarchingSteps": 160,
+        "NewtonSolves": 2460,
+        "NewtonSteps": 1874,
+        "NotConverged": 4,
+        "Projections": 758,
+        "RootSteps": 277,
+        "SurfaceEvaluations": 19191,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "MoveFace 15",
+      "counters": {
+        "BandParts": 92,
+        "BlendSections": 231,
+        "CandidatePairs": 75,
+        "Classifications": 835,
+        "CurveEvaluations": 45501,
+        "CurveSurfaceIntersections": 68,
+        "FaceIntersections": 12,
+        "Fits": 1,
+        "IsolationParts": 12086,
+        "LeafCopies": 51,
+        "MarchingSteps": 734,
+        "NewtonSolves": 4894,
+        "NewtonSteps": 4624,
+        "NotConverged": 15,
+        "Projections": 9350,
+        "QuadratureIntervals": 10,
+        "RootSteps": 4463,
+        "SubdivisionPairs": 220,
+        "SurfaceEvaluations": 27281,
+        "SurfaceIntersections": 18
+      }
+    }
+  ]
+}

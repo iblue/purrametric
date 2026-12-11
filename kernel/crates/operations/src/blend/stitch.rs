@@ -90,7 +90,7 @@ use pm_numerics::{
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World,
+    BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World,
 };
 use pm_trace::Module;
 
@@ -281,6 +281,11 @@ struct Link {
     /// The piece whose cap edge it is, the cut of that piece with the face known from phase B; empty for the other
     /// links.
     piece: Option<usize>,
+    /// Where the link continues an edge of the face (an edge that grows along it), the side of a blend that the lane
+    /// of that edge in the face records ([`pm_topology::BlendSide`]): the lane of the face along the link is the growth
+    /// of that lane, and a contact curve of a blend face grown along its continuation is one contact curve still.
+    /// Empty for the other links.
+    side: Option<BlendSide>,
 }
 
 /// A planned lane of a piece.
@@ -1365,6 +1370,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             face: origin.get(&link.face).copied().unwrap_or(link.face),
             edge: link.edge,
             pcurve: link.pcurve,
+            side: None,
             piece: None,
         });
     }
@@ -1825,6 +1831,7 @@ fn imprint_supports(
                         edge: piece,
                         pcurve: pcurve.clone(),
                         piece: None,
+                        side: l.blend_side(),
                     });
                 }
             }
@@ -1868,6 +1875,7 @@ fn imprint_supports(
             continue;
         };
         let on_beyond = lane_on(beyond)?.expect("the face of a lane of the edge");
+        let side = x.lane_in(beyond).and_then(|l| l.blend_side());
         for piece in pieces_of(split_pieces, curve_edges[i]) {
             contact_edges.insert(piece, owner[&contact]);
             imprints.entry(support).or_default().push(ImprintEdge {
@@ -1879,6 +1887,7 @@ fn imprint_supports(
                 edge: piece,
                 pcurve: on_beyond.clone(),
                 piece: None,
+                side,
             });
         }
     }
@@ -1886,9 +1895,12 @@ fn imprint_supports(
     // of the contact curve they end (imprinted with their curve there, bounding the strip), and on the face that
     // grows along them (a link of its path in C5), as the continuations on the curve of their edge.
     for (i, c) in sheet.curves.iter().enumerate() {
-        let SheetCurveKind::ExtensionAcross(_, [(onto, on_onto), (grows, on_grows)]) = &c.kind else {
+        let SheetCurveKind::ExtensionAcross(across, [(onto, on_onto), (grows, on_grows)]) = &c.kind else {
             continue;
         };
+        let side = across
+            .and_then(|e| world.edge(e).lane_in(*grows))
+            .and_then(|l| l.blend_side());
         let Some(contact) = across_contact(sheet, c) else {
             continue;
         };
@@ -1903,6 +1915,7 @@ fn imprint_supports(
                 edge: piece,
                 pcurve: on_grows.clone(),
                 piece: None,
+                side,
             });
         }
     }
@@ -1918,6 +1931,7 @@ fn imprint_supports(
                     edge,
                     pcurve: pcurve.clone(),
                     piece: None,
+                    side: None,
                 });
             }
         }
@@ -1947,6 +1961,7 @@ fn imprint_supports(
                     edge,
                     pcurve: pcurve.clone(),
                     piece,
+                    side: None,
                 });
             }
         }
@@ -5218,6 +5233,22 @@ fn reroute(
         let span = (last_of_gap + gap_lanes.len() - first_of_gap) % gap_lanes.len();
         passed.extend((0..=span).map(|k| world.lane(gap_lanes[(first_of_gap + k) % gap_lanes.len()]).edge().id()));
         world.reroute_loop(c, from, to, lanes.iter().map(PlannedLane::spec).collect());
+        // A lane along the continuation of an edge of the face is the growth of its lane on that edge: it records the
+        // side of a blend that lane records.
+        for lane in &lanes {
+            let side = links
+                .iter()
+                .find(|link| link.face == source && link.edge == lane.edge)
+                .and_then(|link| link.side);
+            if let Some(side) = side {
+                let grown = world
+                    .edge(lane.edge)
+                    .lane_in(c)
+                    .expect("a lane of the path lies in the face")
+                    .id();
+                world.lane_mut(grown).set_blend_side(Some(side));
+            }
+        }
     }
     Err(BlendError::Unclosed(c))
 }

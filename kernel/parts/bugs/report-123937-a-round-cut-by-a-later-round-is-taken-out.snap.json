@@ -1,0 +1,147 @@
+{
+  "test": "bugs/report-123937-a-round-cut-by-a-later-round-is-taken-out",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 10,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 210175.7101269526,
+      "area": 19852.391480780738,
+      "centroid": [
+        -20.12369753585122,
+        -8.968667788447,
+        -8.714188886830444e-12
+      ],
+      "min": [
+        -62.38965338629646,
+        -60.0,
+        -33.19482669314823
+      ],
+      "max": [
+        21.634955411839695,
+        33.19482669314823,
+        33.19482669314823
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 13 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 14 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1696,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 505,
+        "LeafCopies": 3,
+        "MarchingSteps": 64,
+        "NewtonSolves": 136,
+        "NewtonSteps": 160,
+        "Projections": 230,
+        "RootSteps": 46,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1726,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 13",
+      "counters": {
+        "BandParts": 32,
+        "BlendSections": 883,
+        "Classifications": 17,
+        "CurveEvaluations": 11647,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 5,
+        "IsolationParts": 200,
+        "LeafCopies": 23,
+        "MarchingSteps": 160,
+        "NewtonSolves": 2460,
+        "NewtonSteps": 1874,
+        "NotConverged": 4,
+        "Projections": 758,
+        "RootSteps": 277,
+        "SurfaceEvaluations": 19191,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 14",
+      "counters": {
+        "BandParts": 20,
+        "Classifications": 25,
+        "CurveEvaluations": 11621,
+        "CurveSurfaceIntersections": 31,
+        "IsolationParts": 148,
+        "LeafCopies": 29,
+        "MarchingSteps": 192,
+        "NewtonSolves": 1401,
+        "NewtonSteps": 2102,
+        "NotConverged": 8,
+        "Projections": 958,
+        "RootSteps": 720,
+        "SurfaceEvaluations": 20250,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "MoveFace 16",
+      "counters": {
+        "BandParts": 6,
+        "BlendSections": 1767,
+        "Classifications": 63,
+        "CurveEvaluations": 38445,
+        "CurveSurfaceIntersections": 67,
+        "Fits": 10,
+        "IsolationParts": 1296,
+        "LeafCopies": 85,
+        "MarchingSteps": 616,
+        "NewtonSolves": 6097,
+        "NewtonSteps": 6479,
+        "NotConverged": 14,
+        "Projections": 2246,
+        "QuadratureIntervals": 60,
+        "RootSteps": 1226,
+        "SubdivisionPairs": 63,
+        "SurfaceEvaluations": 50296,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

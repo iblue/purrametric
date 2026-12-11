@@ -27,7 +27,7 @@ use pm_geometry::{BlendSection, Frame, Law, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, FaceId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, EdgeId, FaceId, World};
 
 use crate::boolean_tests::{ball_in, column_on, name_all};
 use crate::prelude::*;
@@ -874,6 +874,93 @@ fn the_round_by_the_poles_of_the_ball_is_the_round_of_the_ball_in_another_frame(
         "{by_the_poles:?} against {elsewhere:?}"
     );
     assert_eq!(by_the_poles[0].counts, elsewhere[0].counts);
+}
+
+#[test]
+fn a_cap_whose_margin_reaches_past_the_end_of_its_blend_ends_the_band_where_the_blend_ends() {
+    // The ball of radius 29.2 with the column of radius 18.5 standing on its side, the round of 12 between them, the
+    // sphere moved out by 34 (report 2026-12-11-123900). The round on the grown ball closes on itself around the
+    // column, and its band spans the whole of its blend; the caps of its two ends lie within it, but their reach, the
+    // farthest sample with one step of margin, lies past the end of the blend, where the band has no contact curve. The
+    // band ends where the blend ends, and the Move Face gives the solid of the moved sharp solid rounded, at 34 and on
+    // either side of it.
+    let layout = Layout {
+        centre: Vec3::new(-29.194826693148226, 0.0, 0.0),
+        radius: 29.194826693148226,
+        start: Vec3::new(3.1049072330941883, 0.0, 0.0),
+        along: -Vec3::Y,
+        seam: Vec3::X,
+        width: 18.530048178745506,
+        length: 60.0,
+    };
+    for distance in [33.0, 34.0, 35.0] {
+        let case = Case {
+            layout,
+            rounds: vec![[Part::Sphere, Part::Side]],
+            radius: 12.0,
+            part: Part::Sphere,
+            distance,
+        };
+        let outcome = run(&case);
+        assert!(matches!(outcome, Outcome::Same), "{distance}: {}", outcome.detail());
+    }
+}
+
+/// The ball and the column of `layout` united and rounded in two blends one after the other, as two fillet features:
+/// the edge between the sphere and the side with 12, then the edge between the sphere and the start with 6.
+fn rounded_in_turn(world: &mut World, layout: Layout) -> Vec<BodyId> {
+    let bodies = layout.united(world).expect("the union");
+    for (pair, radius) in [([Part::Sphere, Part::Side], 12.0), ([Part::Sphere, Part::Start], 6.0)] {
+        assert!(rounded(world, layout, &bodies, &[pair], radius).expect("the round"));
+    }
+    bodies
+}
+
+#[test]
+fn a_round_cut_by_a_later_round_keeps_its_side_where_its_support_grows_along_it() {
+    // The ball with the column on its side of report 2026-12-11-123937, the round of 12 between the sphere and the
+    // side, then the round of 6 between the sphere and the start, which takes away the piece of the start beside the
+    // first round: the sphere grows along the continuation of the contact curve of the first round, and its lanes there
+    // record the sphere on their side, as the lane of the edge they continue does. Every band records both its sides,
+    // and the sphere moved out gives the moved sharp solid rounded in the same order, at every distance tried.
+    let layout = Layout {
+        centre: Vec3::new(-29.194826693148226, 0.0, 0.0),
+        radius: 29.194826693148226,
+        start: Vec3::new(3.1049072330941883, 0.0, 0.0),
+        along: -Vec3::Y,
+        seam: Vec3::X,
+        width: 18.530048178745506,
+        length: 60.0,
+    };
+    let mut world = World::new();
+    let bodies = rounded_in_turn(&mut world, layout);
+    let [body] = bodies[..] else {
+        panic!("one solid");
+    };
+    for face in world.body(body).faces() {
+        if let Some(BlendKind::Section(..)) = face.blend() {
+            let recorded = |side| face.lanes().any(|l| l.blend_side() == Some(side));
+            assert!(
+                recorded(BlendSide::Left) && recorded(BlendSide::Right),
+                "{:?} records both its sides",
+                face.name()
+            );
+        }
+    }
+    for distance in [0.5, 4.0, 8.0] {
+        let mut moved = world.clone();
+        let chosen = layout.faces(&moved, body, Part::Sphere);
+        let result = moved
+            .local_operation(body, &chosen, |_| FaceImage::offset(distance), keep)
+            .expect("the rounds are taken out and built again");
+        let got = measures(&mut moved, &result).expect("the full check");
+        let mut general = World::new();
+        let sharp_moved = layout.moved(Part::Sphere, distance);
+        let built = rounded_in_turn(&mut general, sharp_moved);
+        let expected = measures(&mut general, &built).expect("the full check");
+        assert!(same_solids(&got, &expected), "{distance}: {got:?} against {expected:?}");
+        assert_eq!(got[0].counts, expected[0].counts, "{distance}");
+    }
 }
 
 /// A stream of numbers in [0, 1) that a seed determines: a linear congruential generator over 2⁶⁴, of which the

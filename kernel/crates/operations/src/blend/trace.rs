@@ -1075,6 +1075,31 @@ impl TracedPiece {
         Ok(())
     }
 
+    /// Ends the piece at `range` of its blend, as its caps bound it, within its blend surface: the reach of a cap is
+    /// its farthest place with a margin of one step between its samples, and beyond the end of the blend surface
+    /// (where a band that closes on itself ends, [`Blended::ends_within`]) the margin covers nothing, so the piece ends
+    /// there. Its contact curves cover the range where it lies within the one they were fitted over; where an end lies
+    /// beyond that, farther than the parameter resolution (within which a curve is evaluated as at its end), they are
+    /// fitted over the range ([`Self::refit`]): a cap traced in the strip grown beyond the band of the piece may reach
+    /// past its range, and the piece reaches as far as its cap.
+    ///
+    /// # Errors
+    /// Those of [`Self::refit`] where the contact curves are fitted again.
+    ///
+    /// # Cost
+    /// The domain of the blend surface over `range`; the fits of [`Self::refit`] where the range grows.
+    pub fn end_at(&mut self, range: (f64, f64)) -> Result<(), BlendError> {
+        let [lo, hi] = self.blended.ends_within(range);
+        let range = (lo.map_or(range.0, |(_, at)| at), hi.map_or(range.1, |(_, at)| at));
+        let beyond = compare_parameters(range.0, self.range.0) == Comparison::Less
+            || compare_parameters(range.1, self.range.1) == Comparison::Greater;
+        if beyond {
+            return self.refit(range);
+        }
+        self.range = range;
+        Ok(())
+    }
+
     /// Whether the part of the piece between the parameters `a` and `b` is not certainly longer than the minimum size:
     /// one of its contact curves is not, its length between both against [`MIN_FEATURE_FACTOR`] times its tolerance,
     /// three-valued with that tolerance (`Within` is not certainly longer). An Edge of the result, as the contact curve
@@ -8297,9 +8322,11 @@ impl<'w> Builder<'w> {
     /// curve of the piece meets that of another but the other piece of its mitre (`meets`, B6), nor begins a mitre off
     /// its support (`free_mitres`): another blend that meets the piece beyond its end makes the end a mitre. From a
     /// cap point in a vertex the contact curve runs along an edge that no other blend of the round rounds. A capped
-    /// end becomes [`PieceEnd::Cap`], and the range of the piece ends at the farthest place of the cap. The contact
-    /// curves stay as they were traced over the longer range, and so do their crossings with the boundaries of their
-    /// supports; the segments take what lies within the range.
+    /// end becomes [`PieceEnd::Cap`], and the range of the piece ends at the farthest place of the cap
+    /// ([`TracedPiece::end_at`]). Where the cap lies within the range, the contact curves stay as they were traced over
+    /// the longer range, and so do their crossings with the boundaries of their supports; the segments take what lies
+    /// within the range. Where it reaches beyond (a cap traced in the strip grown beyond the band), the contact curves
+    /// are fitted over the range it reaches.
     ///
     /// The ends of one sheet are capped all or none: a sheet that reaches beyond some ends lets the faces there grow
     /// and cut its pieces up to its free rims, which a cap would end instead. None either where the caps of both ends
@@ -8630,15 +8657,20 @@ impl<'w> Builder<'w> {
                 }
             }
         }
+        // Each piece ends at the reach of its caps, once for both ends.
+        let mut ranges: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
         for (i, k, found) in capped {
-            let piece = &mut traced[i];
+            let range = ranges.entry(i).or_insert(traced[i].range);
             if k == 0 {
-                piece.range.0 = found.reach;
+                range.0 = found.reach;
             } else {
-                piece.range.1 = found.reach;
+                range.1 = found.reach;
             }
-            piece.caps[k] = Some(found);
+            traced[i].caps[k] = Some(found);
             ends[i][k] = PieceEnd::Cap;
+        }
+        for (i, range) in ranges {
+            traced[i].end_at(range)?;
         }
         Ok(())
     }
