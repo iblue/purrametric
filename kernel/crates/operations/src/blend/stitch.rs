@@ -3906,6 +3906,10 @@ fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
 /// through cross curves by pieces each shorter than its strip width. Such pieces continue each other tangentially and
 /// meet along their cross curves; they are not cut against each other.
 ///
+/// Not where both also end at one vertex ([`PieceEnd::Open`]): a chain that closes over a vertex, the foot of a boss
+/// that crosses an edge of the body that is not rounded, ends there from both sides, and its two ends meet at that
+/// vertex as two blends that end at one vertex do, each band the wall of the other, beyond every joint between them.
+///
 /// Not through a piece trimmed at its apex, however short: the chain does not turn the bands beside it into each other
 /// but folds back, and they cut each other below the apex in a sharp edge ([`super::trace::TracedPiece::apex`]).
 ///
@@ -3934,6 +3938,15 @@ fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
 /// # Cost
 /// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
 fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
+    let open = |p: usize| {
+        traced.ends[p].iter().filter_map(|end| match end {
+            PieceEnd::Open(v) => Some(*v),
+            _ => None,
+        })
+    };
+    if open(i).any(|v| open(j).any(|w| w == v)) {
+        return false;
+    }
     let crosses = |p: usize| traced.sheet.cross_curves(p);
     let short = |p: usize| {
         let piece = &traced.pieces[p];
@@ -7313,6 +7326,81 @@ mod tests {
         assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
         assert_eq!(payload.objects.len(), 2, "the two edges: {:?}", payload.objects);
         assert!(payload.detail.contains("holds 1 of its"), "{}", payload.detail);
+    }
+
+    #[test]
+    fn the_two_ends_of_a_chain_that_closes_over_a_vertex_are_cut_against_each_other() {
+        // A prism 40 high over the pentagon (0, 0), (40, 0), (40, 20), (20, 40), (0, 40), whose vertical edge at
+        // (40, 20) has 135° inside, and a boss of radius 6 along x about y = 20, z = 20 across that edge: its feet on
+        // the side x = 40 and on the slope x + y = 60 meet the edge at z = 14 and z = 26. The edge above the boss,
+        // rounded with r = 4 first, joins the two feet by the foot over its band, tangent to both: one chain from
+        // z = 14 around the boss back to z = 14, where the edge below the boss is not rounded. Rounded with r = 4,
+        // the chain is joined closely through the short pieces over the round band, and its two end pieces end at
+        // that one vertex, where their bands cut each other in a mitre: they are cut against each other, and their
+        // cut holds that mitre inside both. Every pair that is joined closely holds nothing inside both.
+        let mut world = World::new();
+        let corners = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 40.0), (0.0, 40.0)];
+        let body = crate::boolean_tests::prism_at(&mut world, 1, &corners, 0.0, 40.0);
+        let axis = Frame::new(Vec3::new(25.0, 20.0, 20.0), Vec3::X, Vec3::Z).expect("not parallel");
+        let boss = crate::boolean_tests::column_on(&mut world, 2, axis, 6.0, 25.0);
+        world
+            .boolean(body, &[boss], crate::BoolOp::Unite)
+            .expect("the boss across the edge");
+        crate::boolean_tests::name_all(&mut world);
+        let above = edge_from(&world, body, Vec3::new(40.0, 20.0, 26.0), Vec3::new(40.0, 20.0, 40.0));
+        crate::blend_tests::fillet(&mut world, body, &[(vec![above], 4.0)]).expect("the round above the boss");
+        crate::boolean_tests::name_all(&mut world);
+        let on_the_side = |e: pm_topology::EdgeRef<'_>| {
+            (e.middle().x - 40.0).abs() < 1e-9
+                && e.faces().any(|f| matches!(f.surface(), Surface::Cylinder(_)))
+                && e.faces()
+                    .any(|f| matches!(f.surface(), Surface::Plane(p) if p.frame().z().x.abs() > 0.99))
+        };
+        let foot = world
+            .body(body)
+            .edges()
+            .find(|&e| on_the_side(e))
+            .map(|e| e.id())
+            .expect("the foot of the boss on the side");
+        let (traced, points) = traced_with_its_corners(&world, body, (vec![foot], &[]), 4.0);
+        let below = world
+            .body(body)
+            .vertices()
+            .find(|v| v.point().dist(Vec3::new(40.0, 20.0, 14.0)) < 1e-9)
+            .map(|v| v.id())
+            .expect("the vertex below the boss");
+        let ending_below: Vec<usize> = (0..traced.pieces.len())
+            .filter(|&p| {
+                traced.ends[p]
+                    .iter()
+                    .any(|end| matches!(end, super::PieceEnd::Open(v) if *v == below))
+            })
+            .collect();
+        let [i, j] = ending_below[..] else {
+            panic!("the chain ends below the boss from both sides: {:?}", traced.ends)
+        };
+        assert!(!super::joined_closely(&world, &traced, i, j));
+        let events = std::collections::BTreeMap::new();
+        let (ci, cj) = (curves_of(&traced, i), curves_of(&traced, j));
+        let through = super::shared_points(&traced.sheet, &events, &points, (i, j), (&ci, &cj));
+        let cut = super::cut_of_two_pieces(&world, &traced, (i, j), (&ci, &cj), &through, &points)
+            .expect("the cut of the two ends")
+            .expect("their tight bands meet");
+        let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+        let inside = cut
+            .branches
+            .iter()
+            .filter(|branch| super::lies_inside_both(branch, a, b))
+            .count();
+        assert_eq!(inside, 1, "the mitre: {:?}", cut.branches);
+        for p in 0..traced.pieces.len() {
+            for q in p + 1..traced.pieces.len() {
+                if super::joined_closely(&world, &traced, p, q) {
+                    let (cp, cq) = (curves_of(&traced, p), curves_of(&traced, q));
+                    super::joined_pieces_share_no_cut(&world, &traced, &events, &points, (p, q), (&cp, &cq));
+                }
+            }
+        }
     }
 
     #[test]

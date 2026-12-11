@@ -1,0 +1,17 @@
+description = 'Bug report 2026-12-11-165717 ("Fillet 2 fails, but works when this edge is selected as well"): a block whose sides were turned by Edit Face, a cylinder boss across the convex edge between the side of Line 1 and the end, rounded with r = 9 along the part of that edge on one side of the boss and along both feet of the boss. The rounds of the feet form one chain around the boss, joined over the round of the edge, that ends from both sides at the vertex where the part of the edge on the other side, not rounded, begins; its two ends cut each other there in a mitre.'
+# Checked by hand (2026-12-11): the 8 faces of the body before the fillet and 6 of the blend, the round of the edge
+# and the five pieces of the chain around the boss; 20 - 32 + 14 = 2. The same fillet with the other part of the edge
+# selected as well builds 18 faces and 261476.218 mm³: this result keeps 104.93 mm³ more, against 102.45 mm³ for the
+# round of that part alone, r² · (tan(φ/2) − φ/2) over its 45.645 mm at the turn φ = 0.8512 of its faces; the rest
+# is the corner where it meets the feet. The body before the fillet has 260227.251 mm³.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 261581.15055912622
+area = 32740.419285222564
+centroid = [20.831088874234116, -30.631278147063462, 40.01062879445643]
