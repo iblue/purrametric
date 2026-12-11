@@ -1074,25 +1074,25 @@ pub(crate) fn left_lanes(world: &World, edges: &[EdgeId], left: impl Fn(FaceId) 
 /// lanes that starts where the path of the band before ended, each starting where the one before ended, as the left
 /// support of the chain lies on the left of the chain; the path of the first band starts at the start of one of its
 /// lanes that no lane of its own ends at. The edges between two supports that a band does not take, as the same pair
-/// of supports further along the chain, or another edge they share elsewhere, are not its own. A ring alone, or a
-/// closed edge alone, is the path of a chain of one band. A chain that closes ends where it started; a ring of several
-/// edges of one band starts at its lowest edge. This is how the edges of a run of a course are read in order
-/// ([`Spine::in_run_order`]), and how a local operation finds the edges of a chain in its result.
+/// of supports further along the chain, or another edge they share elsewhere, are not its own. A chain that closes ends
+/// where it started: of one band, a ring or a closed edge from its vertex round to it is such a path by itself, beside
+/// the other edges of its supports, and a ring of several edges of one band starts at its lowest edge. This is how the
+/// edges of a run of a course are read in order ([`Spine::in_run_order`]), and how a local operation finds the edges of
+/// a chain in its result.
 ///
 /// # Returns
 /// Per band its edges in the order of the chain; none where no path or more than one path goes through every band (a
 /// band without an edge, a branch, an end the chain does not close at, two pieces of a support that share an edge with
-/// the other support each).
+/// the other support each, both open or both rings).
 ///
 /// # Cost
 /// Per start O(lanes²) of the chain; starts at most the lanes of the first band.
 pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<EdgeId>>> {
     let first = pairs.first()?;
-    if let ([_], [(e, start, end)]) = (pairs, &first[..])
-        && start == end
-    {
-        return Some(vec![vec![*e]]);
-    }
+    let rings = first
+        .iter()
+        .filter(|l| closed && pairs.len() == 1 && l.1 == l.2)
+        .map(|l| vec![vec![l.0]]);
     let mut starts: Vec<VertexId> = first
         .iter()
         .filter_map(|l| l.1)
@@ -1129,11 +1129,12 @@ pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<E
         }
         (!closed || at == start).then_some(path)
     };
-    let mut found = starts.into_iter().filter_map(walk);
-    match (found.next(), found.next()) {
-        (Some(path), None) => Some(path),
-        _ => None,
-    }
+    // A closed edge from its vertex round to it is found as a ring and by the walk from its vertex: one path.
+    let mut found: Vec<Vec<Vec<EdgeId>>> = rings.chain(starts.into_iter().filter_map(walk)).collect();
+    found.sort_unstable();
+    found.dedup();
+    let [path] = <[Vec<Vec<EdgeId>>; 1]>::try_from(found).ok()?;
+    Some(path)
 }
 
 /// An edge that grows from one of its vertices to a sharp vertex.
@@ -2997,6 +2998,24 @@ mod tests {
             vec![(e[1], Some(v[1]), Some(v[0]))],
         ];
         assert_eq!(path_of(&pairs, true), Some(vec![vec![e[0]], vec![e[1]]]));
+    }
+
+    #[test]
+    fn a_ring_is_the_path_of_a_band_that_closes_beside_an_open_edge_of_its_supports() {
+        // A column through a ball: its side in two pieces of one name, one meets the ball in a ring, the other in an
+        // arc from 0 to 1. Of a band that closes only the ring closes; of one that does not, only the arc ends.
+        let (v, e) = ids(2, 2);
+        let (arc, ring) = ((e[0], Some(v[0]), Some(v[1])), (e[1], None, None));
+        assert_eq!(path_of(&[vec![arc, ring]], true), Some(vec![vec![e[1]]]));
+        assert_eq!(path_of(&[vec![arc, ring]], false), Some(vec![vec![e[0]]]));
+        // A closed edge from its vertex round to it beside the arc: the same.
+        let closed_edge = (e[1], Some(v[1]), Some(v[1]));
+        assert_eq!(path_of(&[vec![arc, closed_edge]], true), Some(vec![vec![e[1]]]));
+        // Two rings of one band that closes: two paths, none.
+        let (_, two) = ids(0, 2);
+        assert_eq!(path_of(&[vec![(two[0], None, None), (two[1], None, None)]], true), None);
+        // A ring alone is the path of its band, the general case of the ring beside the arc.
+        assert_eq!(path_of(&[vec![ring]], true), Some(vec![vec![e[1]]]));
     }
 
     #[test]
