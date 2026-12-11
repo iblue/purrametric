@@ -363,16 +363,22 @@ impl CheckedObjects {
             }
         }
         for &f in &self.faces {
-            let pairs = near_lanes(world.face(f));
-            if let Some(edges) = coinciding_loops(&pairs) {
-                errors.push(DeepCheckError::LoopsCoincide { face: f, edges });
-            }
-            if let Some(finding) = crossing_lanes(f, &pairs) {
-                errors.push(finding);
-            }
+            errors.extend(loop_crossings(world.face(f)));
         }
         errors
     }
+}
+
+/// See [`crate::AnalysisFaceRef::loop_crossings`]: of the pairs of lanes of `face` whose boxes meet ([`near_lanes`]),
+/// the first of two loops that lie on each other ([`coinciding_loops`]) and the first that cross or whose crossing is
+/// not decided ([`crossing_lanes`]).
+pub(crate) fn loop_crossings(face: FaceRef<'_>) -> Vec<DeepCheckError> {
+    let pairs = near_lanes(face);
+    let coinciding = coinciding_loops(&pairs).map(|edges| DeepCheckError::LoopsCoincide { face: face.id(), edges });
+    coinciding
+        .into_iter()
+        .chain(crossing_lanes(face.id(), &pairs))
+        .collect()
 }
 
 /// A lane of a face in the sweep of [`near_lanes`]: its edge, the box of the curve of the edge over its range grown

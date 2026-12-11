@@ -1219,6 +1219,28 @@ fn a_hole_across_a_side_of_its_face_crosses_it() {
 }
 
 #[test]
+fn the_crossings_of_the_loops_of_a_face_are_those_the_full_check_finds_for_it() {
+    // The square with a hole across its side, with one inside it, and with two holes that overlap: asked of the face
+    // alone, the findings are those of the full check of the world, which has no other.
+    for holes in [
+        vec![Vec2::new(0.5, 2.0)],
+        vec![Vec2::new(2.0, 2.0)],
+        vec![Vec2::new(1.5, 2.0), Vec2::new(2.5, 2.0)],
+        vec![Vec2::new(1.0, 2.0), Vec2::new(3.0, 2.0)],
+    ] {
+        let mut world = World::new();
+        let face = square_with_holes_at(&mut world, &holes);
+        assert_eq!(world.face(face).loop_crossings(), world.deep_check(None), "{holes:?}");
+    }
+    let mut crossing = World::new();
+    let face = square_with_a_hole_at(&mut crossing, Vec2::new(0.5, 2.0));
+    assert!(matches!(
+        crossing.face(face).loop_crossings()[..],
+        [DeepCheckError::LoopsCross { face: found, .. }] if found == face
+    ));
+}
+
+#[test]
 fn a_hole_that_touches_a_side_of_its_face_does_not_cross_it() {
     // The hole about (1, 2) touches the side x = 0 at (0, 2): a touch, no crossing. Two holes that touch each other at
     // (2, 2) neither; two that overlap cross where their rings do, which have no vertex.

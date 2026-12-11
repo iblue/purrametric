@@ -36,6 +36,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_analysis::AnalysisFaceRef;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
@@ -1356,16 +1357,40 @@ fn uncovered(
         .map(|(face, other)| (SkinFace::Image(face), SkinFace::Image(other)))
 }
 
+/// A face of the solid whose image in `skin`, its skin under `images`, has loops that lie on each other or lanes that
+/// cross ([`AnalysisFaceRef::loop_crossings`]); none where the loops of every face bound a region. The plan of the
+/// skin compares the loops of a face at places along them and does not see a crossing between two places (an edge
+/// that has come to run across another over less than the distance of the places). Asked of the faces whose loops
+/// have a new edge: a face that moved, and a face across an edge of one.
+///
+/// # Cost
+/// Per such face [`AnalysisFaceRef::loop_crossings`].
+fn crossed(world: &World, images: &BTreeMap<FaceId, FaceImage>, skin: &skin::Skin) -> Option<FaceId> {
+    let moved = |face: FaceId| !images[&face].is_identity();
+    skin.faces
+        .iter()
+        .filter(|&&(old, _)| {
+            moved(old)
+                || world
+                    .face(old)
+                    .lanes()
+                    .any(|lane| lane.edge().faces().any(|f| moved(f.id())))
+        })
+        .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
+        .map(|&(old, _)| old)
+}
+
 /// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
 /// side on one surface merged ([`brought_together`]), where the skin holds and, for a solid read by its pieces
 /// (`reading`), what it hides stays hidden ([`uncovered`]); else its pieces taken and combined ([`decomposed`]), each
 /// read alike. A piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin
 /// leaves nothing of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as
-/// a piece, none for a solid that is no piece.
+/// a piece, none for a solid that is no piece. A skin with a face whose loops cross ([`crossed`]) does not hold.
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
-/// [`SkinError::Crosses`] with the two faces where the continuation of the first is newly cut by the second;
+/// [`SkinError::LoopsPass`] with the face whose loops cross in the skin, [`SkinError::Crosses`] with the two faces
+/// where the continuation of the first is newly cut by the second;
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails.
 fn regularized(
     world: &mut World,
@@ -1381,20 +1406,26 @@ fn regularized(
     let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
         // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
         Ok(None) => return Ok(Vec::new()),
-        Ok(Some(skin)) => match (reading == Reading::Pieces)
-            .then(|| uncovered(world, body, images, &skin))
-            .flatten()
-        {
-            None => {
-                let edges = brought_together(world, &skin, images);
-                merge::merge_faces_along(world, &edges);
-                return Ok(vec![skin.body]);
+        Ok(Some(skin)) => {
+            let failure = match crossed(world, images, &skin) {
+                Some(face) => Some(SkinError::LoopsPass(face)),
+                None => (reading == Reading::Pieces)
+                    .then(|| uncovered(world, body, images, &skin))
+                    .flatten()
+                    .map(|(face, other)| SkinError::Crosses(face, other)),
+            };
+            match failure {
+                None => {
+                    let edges = brought_together(world, &skin, images);
+                    merge::merge_faces_along(world, &edges);
+                    return Ok(vec![skin.body]);
+                }
+                Some(failure) => {
+                    world.remove_body(skin.body);
+                    failure
+                }
             }
-            Some((face, other)) => {
-                world.remove_body(skin.body);
-                SkinError::Crosses(face, other)
-            }
-        },
+        }
         Err(error) => error,
     };
     decomposed(world, body, caps, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
@@ -2090,6 +2121,55 @@ mod tests {
         assert_eq!(
             uncovered(&mut world, body, &images, &skin),
             Some((SkinFace::Image(sphere), SkinFace::Image(end)))
+        );
+    }
+
+    #[test]
+    fn a_skin_with_a_face_whose_loops_cross_between_the_places_looked_at_does_not_hold() {
+        // A ball of radius 19.5 and a column of radius 19 that lies obliquely across its rim, the ball grown by 1.75:
+        // the skin builds, since at the places its plan compares the loops of every face lie as they did, but between
+        // two of them an edge of one face has come to run across another. The skin is found by the face and does not
+        // hold; the solid built from its pieces is that of the general case.
+        use crate::local_sweep_tests::{Case, Outcome, run};
+        let layout = Layout {
+            centre: Vec3::new(-57.922540343213186, -21.708691958772175, -16.93085077705311),
+            radius: 19.509816517405866,
+            start: Vec3::new(-18.04596074285527, -4.896932801804375, -14.3473638815782),
+            along: Vec3::new(-0.7474418155726604, 0.21026616823818742, -0.6301736830651334),
+            seam: Vec3::new(0.3323240062726938, 0.9397135785993197, -0.08061727513955523),
+            width: 18.99677871556334,
+            length: 43.69880293477388,
+        };
+        let distance = 1.75;
+        let mut world = World::new();
+        let body = layout.united(&mut world).expect("the union")[0];
+        let spheres = layout.faces(&world, body, Part::Sphere);
+        let image = |face: FaceId| {
+            if spheres.contains(&face) {
+                FaceImage::offset(distance)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
+        let skin = skin::solid_skin(&mut world, body, image, keep)
+            .expect("the skin builds")
+            .expect("something is left");
+        let face = crossed(&world, &images, &skin).expect("a face whose loops cross");
+        let new = skin.faces.iter().find(|(old, _)| *old == face).expect("its image").1;
+        assert!(!world.face(new).loop_crossings().is_empty());
+        let outcome = run(&Case {
+            layout,
+            rounds: Vec::new(),
+            radius: 0.0,
+            part: Part::Sphere,
+            distance,
+        });
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{} {}",
+            outcome.kind(),
+            outcome.detail()
         );
     }
 
