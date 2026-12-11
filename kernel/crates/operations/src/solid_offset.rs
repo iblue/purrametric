@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Convexity, EnclosedFace};
+use pm_face_algorithms::{Containment, Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
 use pm_numerics::{Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
@@ -526,11 +526,13 @@ fn copied_edges(copy: &BodyCopy) -> BTreeMap<EdgeId, EdgeId> {
     copy.edges.iter().map(|&(old, new)| (new, old)).collect()
 }
 
-/// B₀: a copy of `body` without the faces of `features`, every face with a foot closed over it ([`close_feet`]).
+/// B₀: a copy of `body` without the faces of `features`, every face with a foot closed over it ([`close_feet`]); with
+/// it the faces of `body` made one with another over their feet, each with the face of the lowest ID among them,
+/// which the face of the piece comes from.
 ///
 /// # Cost
 /// A copy of the body; per face with a foot its loops rebuilt.
-fn without_features(world: &mut World, body: BodyId, features: &[Feature]) -> Piece {
+fn without_features(world: &mut World, body: BodyId, features: &[Feature]) -> (Piece, Vec<(FaceId, FaceId)>) {
     let copy = world.copy_body_mapped(body);
     let image: BTreeMap<FaceId, FaceId> = copy.faces.iter().copied().collect();
     let mut sources: BTreeMap<FaceId, (FaceId, bool)> =
@@ -540,16 +542,21 @@ fn without_features(world: &mut World, body: BodyId, features: &[Feature]) -> Pi
     for face in &faces {
         sources.remove(&image[face]);
     }
+    let mut made_one: Vec<(FaceId, FaceId)> = Vec::new();
     for (face, rebuilt) in close_feet(world, &image, &feet, &faces) {
         sources.remove(&image[&face]);
-        sources.insert(rebuilt, (face, false));
+        let first = sources.entry(rebuilt).or_insert((face, false)).0;
+        if first != face {
+            made_one.push((face, first));
+        }
     }
     world.regroup_shells(copy.body);
-    Piece {
+    let piece = Piece {
         body: copy.body,
         sources,
         edges: copied_edges(&copy),
-    }
+    };
+    (piece, made_one)
 }
 
 /// The feet of `faces` as a feature: the loops of the other faces of the body that `faces` border, each a loop that
@@ -603,15 +610,19 @@ pub(crate) fn feet_of(world: &World, faces: &BTreeSet<FaceId>) -> Option<Vec<(Fa
 /// Closes the feet `feet` over the faces `faces` of a feature in place, on the images of the faces of
 /// the solid (`image`, e.g. those of a copy): the image of every face with a foot is rebuilt without the loops of its
 /// feet ([`rebuilt_without`]), keeping its edges, and then the images of `faces` are removed, with the edges and
-/// vertices only they used. Returns per face with a foot its rebuilt image, in the order of the faces. The shells are
-/// not regrouped.
+/// vertices only they used. Faces with a foot that lie on one surface facing one side, each of which holds the other
+/// once it has grown over the discs of its feet ([`grown_holds`]), are rebuilt as one face with the loops both have
+/// left: two caps of one sphere, each beyond the foot of the other, are the whole sphere. Returns per face with a
+/// foot its rebuilt image, in the order of the faces; faces made one have the same image. The shells are not
+/// regrouped.
 ///
 /// # Preconditions
 /// `feet` are the feet of `faces` ([`feet_of`]), and `image` maps every face of both to its image, whose loops are
 /// those of the face in the same order.
 ///
 /// # Cost
-/// Per face with a foot its loops rebuilt; per face of `faces` its removal.
+/// Per face with a foot its loops rebuilt; per two faces with a foot on one surface a point inside one and its
+/// classification against the loops of the other; per face of `faces` its removal.
 pub(crate) fn close_feet(
     world: &mut World,
     image: &BTreeMap<FaceId, FaceId>,
@@ -622,32 +633,80 @@ pub(crate) fn close_feet(
     for &(face, index) in feet {
         by_face.entry(face).or_default().push(index);
     }
-    let rebuilt: Vec<(FaceId, FaceId)> = by_face
+    // Per face with a foot its image and the places of its feet, ascending by the face.
+    let grown: Vec<(FaceId, FaceId, Vec<usize>)> = by_face
         .into_iter()
-        .map(|(face, closed)| (face, rebuilt_without(world, image[&face], &closed)))
+        .map(|(face, closed)| (face, image[&face], closed))
         .collect();
+    let mut sets = DisjointSets::new(grown.len());
+    for a in 0..grown.len() {
+        for b in a + 1..grown.len() {
+            let holds = |k: usize, m: usize| grown_holds(world, grown[k].1, &grown[k].2, grown[m].1);
+            if holds(a, b) && holds(b, a) {
+                sets.union(a, b);
+            }
+        }
+    }
+    let mut rebuilt: Vec<(FaceId, FaceId)> = Vec::with_capacity(grown.len());
+    for together in sets.groups() {
+        let parts: Vec<(FaceId, &[usize])> = together.iter().map(|&k| (grown[k].1, &grown[k].2[..])).collect();
+        let new = rebuilt_without(world, &parts);
+        rebuilt.extend(together.iter().map(|&k| (grown[k].0, new)));
+    }
+    rebuilt.sort_unstable();
     for face in faces {
         world.remove_face(image[face]);
     }
     rebuilt
 }
 
-/// Rebuilds `face` without its loops at the places `closed`: the face is stripped and added again with its other
-/// loops, its edges kept. The new face.
-fn rebuilt_without(world: &mut World, face: FaceId, closed: &[usize]) -> FaceId {
-    let old = world.face(face);
+/// Whether `face`, grown over the discs of its loops at the places `closed` (the face without those loops), holds
+/// `other`: a face on the surface of `face` that faces the same side, a point inside which lies inside the grown
+/// face. Faces of one solid on one surface do not overlap, so `other` lies in the grown face whole or not at all.
+/// False where the classification of the point is degenerate.
+///
+/// # Cost
+/// A point inside `other` and its classification against the loops of `face`.
+fn grown_holds(world: &World, face: FaceId, closed: &[usize], other: FaceId) -> bool {
+    let (face, other) = (world.face(face), world.face(other));
+    if !(face.surface() == other.surface() && face.facing() == other.facing()) {
+        return false;
+    }
+    let loops: Vec<LoopSpec> = face
+        .loops()
+        .enumerate()
+        .filter(|(k, _)| !closed.contains(k))
+        .map(|(_, l)| LoopSpec {
+            lanes: l.lanes().map(|lane| lane.spec()).collect(),
+        })
+        .collect();
+    face.try_classify_against(&loops, other.inner_point()) == Some(Containment::Inside)
+}
+
+/// Rebuilds the faces of `parts`, faces of one surface that face one side, as one face without the loops of each at
+/// its places given: the faces are stripped and one face is added with their other loops, their edges kept, in the
+/// shell and with the name and the blend of the first. The new face.
+///
+/// # Preconditions
+/// At least one part.
+fn rebuilt_without(world: &mut World, parts: &[(FaceId, &[usize])]) -> FaceId {
+    let first = world.face(parts[0].0);
     let (shell, surface, facing, name, blend) = (
-        old.shell().id(),
-        old.surface().clone(),
-        old.facing(),
-        old.name().clone(),
-        old.blend().cloned(),
+        first.shell().id(),
+        first.surface().clone(),
+        first.facing(),
+        first.name().clone(),
+        first.blend().cloned(),
     );
     let kept = || {
-        old.loops()
-            .enumerate()
-            .filter(|(k, _)| !closed.contains(k))
-            .map(|(_, l)| l)
+        parts.iter().flat_map(|&(face, closed)| {
+            world
+                .face(face)
+                .loops()
+                .enumerate()
+                .filter(move |(k, _)| !closed.contains(k))
+                .map(|(_, l)| l)
+        })
     };
     let loops: Vec<LoopSpec> = kept()
         .map(|l| LoopSpec {
@@ -655,7 +714,9 @@ fn rebuilt_without(world: &mut World, face: FaceId, closed: &[usize]) -> FaceId 
         })
         .collect();
     let sides: Vec<Option<BlendSide>> = kept().flat_map(|l| l.lanes()).map(|lane| lane.blend_side()).collect();
-    world.strip_face(face);
+    for &(face, _) in parts {
+        world.strip_face(face);
+    }
     let new = world.add_face(shell, surface, facing, name, blend, loops);
     world.face_mut(new).set_blend_sides(&sides);
     new
@@ -1445,7 +1506,16 @@ fn decomposed(
     found.sort_by_key(|(feature, _)| feature.kind != FeatureKind::Protrusion);
     let taken: Vec<Feature> = found.iter().map(|(feature, _)| feature.clone()).collect();
     let pieces: Vec<BodyId> = found.iter().map(|(_, piece)| piece.body).collect();
-    let base = without_features(world, body, &taken);
+    let (base, made_one) = without_features(world, body, &taken);
+    // Faces made one in B₀ are one face of its image only under one image.
+    if made_one
+        .iter()
+        .any(|(face, with)| !images[face].is_same_as(&images[with]))
+    {
+        remove_all(world, &pieces);
+        world.remove_body(base.body);
+        return Ok(None);
+    }
     // B₀ as it is, for the features with a cap whose foot face moves: where their caps lie is asked of it.
     let capped = |feature: &Feature, piece: &Piece| {
         let foot = |face: &FaceId| feature.feet.iter().any(|(of, _)| of == face);
@@ -1671,7 +1741,7 @@ mod tests {
         // Closed by its own faces, the side and the start grown over the cap: the whole column, three faces.
         assert_eq!(world.body(piece.body).faces().count(), 3);
         // Without the column the sphere covers the disc of its foot: the whole ball, against its area 4πr².
-        let base = without_features(&mut world, body, std::slice::from_ref(feature));
+        let (base, _) = without_features(&mut world, body, std::slice::from_ref(feature));
         let piece = world.body(base.body);
         assert_eq!(piece.faces().count(), 1);
         assert_eq!(piece.edges().count(), 0);
@@ -1746,6 +1816,96 @@ mod tests {
             let volume = world.body(piece.body).mass_properties(1e-6).expect("converges").volume;
             assert!(volume < whole / 2.0, "a stub: {volume}");
         }
+    }
+
+    /// The column of radius 12 along the z axis from −20 to 10 united with the ball of radius 10 about (4, 0, 3): the
+    /// ball leaves the column through its side and, apart from that, through its end, as two caps of one sphere.
+    fn ball_out_of_the_side_and_the_end(world: &mut World) -> BodyId {
+        let tool = column(world, 1, 0.0, 0.0, 12.0, -20.0, 30.0);
+        let sphere = ball(world, 2, Vec3::new(4.0, 0.0, 3.0), 10.0);
+        world
+            .boolean(tool, &[sphere], BoolOp::Unite)
+            .expect("the ball in the column")
+            .bodies[0]
+    }
+
+    #[test]
+    fn two_caps_of_one_sphere_are_one_feature_closed_as_the_whole_ball() {
+        // Each cap stands in one ring, on the side and on the end; continued on the sphere, each runs into the other.
+        // One feature with both rings as its feet, closed by the two caps made one face: the ball, once. Under
+        // different images each cap is a feature alone, closed over the rest of its sphere.
+        let mut world = World::new();
+        let body = ball_out_of_the_side_and_the_end(&mut world);
+        let caps: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(caps.len(), 2, "the two caps of the sphere");
+        let whole = 4.0 / 3.0 * PI * 1000.0;
+        let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
+        let [(feature, piece)] = found.as_slice() else {
+            panic!("one feature, got {}", found.len());
+        };
+        assert_eq!(feature.kind, FeatureKind::Protrusion);
+        assert_eq!(feature.faces, caps);
+        assert_eq!(feature.feet.len(), 2, "both rings");
+        let made = world.body(piece.body);
+        assert_eq!(made.faces().count(), 1, "the sphere, once");
+        let volume = made.mass_properties(1e-6).expect("converges").volume;
+        assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
+        let found = features(&mut world, body, &BTreeSet::new(), &|a, b| a == b);
+        assert_eq!(found.len(), 2);
+        for (feature, piece) in &found {
+            assert_eq!(feature.feet.len(), 1);
+            let made = world.body(piece.body);
+            assert_eq!(made.faces().count(), 1);
+            let volume = made.mass_properties(1e-6).expect("converges").volume;
+            assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
+        }
+    }
+
+    #[test]
+    fn faces_that_grow_over_their_feet_into_each_other_are_closed_as_one_face() {
+        // The same solid with the column as what stands on the two caps: closed over their feet, each cap holds the
+        // other, and both are one face, the whole sphere. Against the general case, the ball. The side of the column,
+        // closed over the foot of a cap, holds no other face and stays a face alone.
+        let mut world = World::new();
+        let body = ball_out_of_the_side_and_the_end(&mut world);
+        let on_sphere = |world: &World, face: FaceId| matches!(world.face(face).surface(), Surface::Sphere(_));
+        let all: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let (caps, rest): (Vec<FaceId>, Vec<FaceId>) = all.iter().partition(|&&face| on_sphere(&world, face));
+        let copy = world.copy_body_mapped(body);
+        let image: BTreeMap<FaceId, FaceId> = copy.faces.iter().copied().collect();
+        let feet = feet_of(&world, &rest.iter().copied().collect()).expect("the column stands on the caps");
+        assert_eq!(feet, vec![(caps[0], 0), (caps[1], 0)]);
+        let rebuilt = close_feet(&mut world, &image, &feet, &rest);
+        world.regroup_shells(copy.body);
+        let [(first, one), (second, other)] = rebuilt[..] else {
+            panic!("two faces with a foot, got {rebuilt:?}");
+        };
+        assert_eq!((first, second), (caps[0], caps[1]));
+        assert_eq!(one, other, "one face");
+        let made = world.body(copy.body);
+        assert_eq!(made.faces().count(), 1);
+        let (volume, whole) = (
+            made.mass_properties(1e-6).expect("converges").volume,
+            4.0 / 3.0 * PI * 1000.0,
+        );
+        assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
+        // The caps as what stands on the column: the side and the end, on two surfaces, each alone.
+        let copy = world.copy_body_mapped(body);
+        let image: BTreeMap<FaceId, FaceId> = copy.faces.iter().copied().collect();
+        let feet = feet_of(&world, &caps.iter().copied().collect()).expect("the caps stand on the column");
+        let rebuilt = close_feet(&mut world, &image, &feet, &caps);
+        world.regroup_shells(copy.body);
+        assert_eq!(rebuilt.len(), 2);
+        assert_ne!(rebuilt[0].1, rebuilt[1].1, "two faces");
+        let made = world.body(copy.body);
+        assert_eq!(made.faces().count(), 3, "the column");
+        let (volume, whole) = (made.mass_properties(1e-6).expect("converges").volume, PI * 144.0 * 30.0);
+        assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
     }
 
     #[test]
@@ -2109,7 +2269,7 @@ mod tests {
             "without its cap named the piece is cut where it was cut off"
         );
         // The base keeps the caps of the solid it is taken from, a feature piece adds its own.
-        let base = without_features(&mut world, half, std::slice::from_ref(feature));
+        let (base, _) = without_features(&mut world, half, std::slice::from_ref(feature));
         assert!(base.caps(&BTreeSet::new(), None).is_empty());
         let inherited = base.caps(&BTreeSet::from([sphere]), None);
         assert_eq!(inherited.len(), 1);
@@ -2230,7 +2390,7 @@ mod tests {
         assert_eq!(feature.kind, FeatureKind::Protrusion);
         assert_eq!(feature.faces.len(), 5);
         assert!((volume(&world, piece.body) - 1000.0).abs() < 1e-6 * 1000.0);
-        let base = without_features(&mut world, body, std::slice::from_ref(feature));
+        let (base, _) = without_features(&mut world, body, std::slice::from_ref(feature));
         assert!((volume(&world, base.body) - 20000.0).abs() < 1e-6 * 20000.0);
         let inner = features(&mut world, base.body, &BTreeSet::new(), &|_, _| true);
         let [(lower_boss, lower_piece)] = inner.as_slice() else {

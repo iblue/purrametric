@@ -2846,6 +2846,15 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             if kept.is_empty() {
                 return Ok(Plan::nothing(gaps));
             }
+            // A face that keeps no region is told by its own loops only where it is the whole face of its image: not
+            // where a piece of the same image stays.
+            let image_of = |face: FaceId| &images[all[&face]];
+            if let Some((_, _, why)) = gaps
+                .pieces(world, &kept)
+                .find(|&(gone, stays, _)| image_of(gone).is_same_as(image_of(stays)))
+            {
+                return Err(why);
+            }
             match planned_around(world, &kept, &at, &gaps.closed_together(world)?) {
                 Ok(plan) => return Ok(plan),
                 Err(Stop::Fails(error)) => return Err(error),
@@ -3122,7 +3131,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 let kept = &face_plans[index[&keeper]].1;
                 if !(plan.surface == kept.surface && plan.facing == kept.facing) {
                     return Err(Stop::Fails(
-                        gaps.open_cause(id).expect("a face made one has an open ring"),
+                        gaps.ring_cause(id).expect("a ring closed on a face made one"),
                     ));
                 }
             }

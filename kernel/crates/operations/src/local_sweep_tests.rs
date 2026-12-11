@@ -901,11 +901,40 @@ const FUZZ_DISTANCES: usize = 3;
 /// primitive can vanish and a face can pass the other primitive.
 const FUZZ_REACH: f64 = 45.0;
 
+/// The cases drawn from `seed` for `layouts` layouts, each with the number of its layout and the name of its set of
+/// rounds: per layout every face over [`FUZZ_DISTANCES`] distances up to [`FUZZ_REACH`], sharp and with one set of
+/// rounds drawn for the layout. The same seed draws the same cases.
+fn drawn(seed: u64, layouts: usize) -> Vec<(usize, &'static str, Case)> {
+    let sets = round_sets();
+    let mut stream = Stream(seed);
+    let mut cases = Vec::new();
+    for index in 0..layouts {
+        let layout = stream.layout();
+        let rounded = 1 + (stream.next() * (sets.len() - 1) as f64) as usize;
+        for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
+            for _ in 0..FUZZ_DISTANCES {
+                let distance = stream.between(-FUZZ_REACH, FUZZ_REACH);
+                for set in [0, rounded] {
+                    let case = Case {
+                        layout,
+                        rounds: sets[set].1.clone(),
+                        radius: ROUND_RADIUS,
+                        part,
+                        distance,
+                    };
+                    cases.push((index, sets[set].0, case));
+                }
+            }
+        }
+    }
+    cases
+}
+
 /// Draws layouts from a seed and runs every face of each over random distances, sharp and with one random set of
-/// rounds, each against its general case, and prints one line per case: not a test of its own. The environment
-/// chooses: `FUZZ_SEED` the seed (1 where unset), `FUZZ_LAYOUTS` the number of layouts, `FUZZ_ONLY` the number of the
-/// one layout to run, `SWEEP_THREADS` the threads. A line names the layout by its number; the layouts of the cases
-/// that do not pass are printed at the end.
+/// rounds ([`drawn`]), each against its general case, and prints one line per case: not a test of its own. The
+/// environment chooses: `FUZZ_SEED` the seed (1 where unset), `FUZZ_LAYOUTS` the number of layouts, `FUZZ_ONLY` the
+/// number of the one layout to run, `SWEEP_THREADS` the threads. A line names the layout by its number; the layouts of
+/// the cases that do not pass are printed at the end.
 #[test]
 #[ignore = "an exploration that prints, chosen by the environment"]
 fn fuzz() {
@@ -913,32 +942,11 @@ fn fuzz() {
     let seed = number("FUZZ_SEED", 1) as u64;
     let only: Option<usize> = std::env::var("FUZZ_ONLY").ok().map(|v| v.parse().expect("a number"));
     let threads = number("SWEEP_THREADS", THREADS);
-    let sets = round_sets();
-    let mut stream = Stream(seed);
-    let mut cases = Vec::new();
-    let mut told = Vec::new();
-    for index in 0..number("FUZZ_LAYOUTS", FUZZ_LAYOUTS) {
-        let layout = stream.layout();
-        let rounded = 1 + (stream.next() * (sets.len() - 1) as f64) as usize;
-        for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
-            for _ in 0..FUZZ_DISTANCES {
-                let distance = stream.between(-FUZZ_REACH, FUZZ_REACH);
-                for set in [0, rounded] {
-                    if only.is_some_and(|only| only != index) {
-                        continue;
-                    }
-                    cases.push(Case {
-                        layout,
-                        rounds: sets[set].1.clone(),
-                        radius: ROUND_RADIUS,
-                        part,
-                        distance,
-                    });
-                    told.push((index, sets[set].0));
-                }
-            }
-        }
-    }
+    let (told, cases): (Vec<(usize, &str)>, Vec<Case>) = drawn(seed, number("FUZZ_LAYOUTS", FUZZ_LAYOUTS))
+        .into_iter()
+        .filter(|(index, _, _)| only.is_none_or(|only| only == *index))
+        .map(|(index, rounds, case)| ((index, rounds), case))
+        .unzip();
     let results = run_all(&cases, threads);
     let mut failing: Vec<usize> = Vec::new();
     for ((case, (index, rounds)), (outcome, seconds)) in cases.iter().zip(&told).zip(&results) {
@@ -964,4 +972,79 @@ fn fuzz() {
     }
     let passed = results.iter().filter(|(outcome, _)| outcome.passes()).count();
     println!("FUZZ passed {passed} of {}", results.len());
+}
+
+/// The seed of the random layouts that run with every build ([`DRAWN_PASSING`]).
+const DRAWN_SEED: u64 = 1;
+
+/// The numbers of the layouts drawn from [`DRAWN_SEED`], among the first [`FUZZ_LAYOUTS`], whose every case passes
+/// or is no case, and of which one at least is a case. A layout is added once all its cases pass.
+const DRAWN_PASSING: [usize; 104] = [
+    0, 1, 2, 5, 6, 12, 18, 19, 25, 26, 27, 28, 29, 31, 36, 38, 39, 40, 41, 42, 43, 46, 48, 49, 50, 52, 53, 54, 56, 57,
+    60, 62, 65, 68, 74, 76, 77, 78, 79, 82, 83, 84, 86, 88, 89, 93, 94, 99, 100, 102, 104, 106, 107, 108, 110, 111,
+    116, 117, 118, 120, 122, 125, 126, 127, 129, 130, 131, 132, 136, 137, 138, 140, 142, 143, 146, 147, 148, 149, 150,
+    155, 157, 158, 160, 162, 163, 164, 167, 169, 170, 171, 175, 177, 178, 179, 181, 183, 185, 187, 189, 190, 192, 193,
+    198, 199,
+];
+
+/// Asserts that every case drawn from [`DRAWN_SEED`] ([`drawn`]) for the layouts of [`DRAWN_PASSING`] with a number in
+/// `numbers` passes or is no case.
+fn assert_drawn_pass(numbers: std::ops::Range<usize>) {
+    let mut failed = Vec::new();
+    let cases = drawn(DRAWN_SEED, FUZZ_LAYOUTS)
+        .into_iter()
+        .filter(|(index, _, _)| numbers.contains(index) && DRAWN_PASSING.contains(index));
+    for (index, rounds, case) in cases {
+        let outcome = run(&case);
+        if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
+            let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+            failed.push(format!(
+                "{DRAWN_SEED}/{index} {rounds} {:?} {:.3}: {} {detail}",
+                case.part,
+                case.distance,
+                outcome.kind()
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn the_random_layouts_0_to_24_that_pass_stay_passing() {
+    assert_drawn_pass(0..25);
+}
+
+#[test]
+fn the_random_layouts_25_to_49_that_pass_stay_passing() {
+    assert_drawn_pass(25..50);
+}
+
+#[test]
+fn the_random_layouts_50_to_74_that_pass_stay_passing() {
+    assert_drawn_pass(50..75);
+}
+
+#[test]
+fn the_random_layouts_75_to_99_that_pass_stay_passing() {
+    assert_drawn_pass(75..100);
+}
+
+#[test]
+fn the_random_layouts_100_to_124_that_pass_stay_passing() {
+    assert_drawn_pass(100..125);
+}
+
+#[test]
+fn the_random_layouts_125_to_149_that_pass_stay_passing() {
+    assert_drawn_pass(125..150);
+}
+
+#[test]
+fn the_random_layouts_150_to_174_that_pass_stay_passing() {
+    assert_drawn_pass(150..175);
+}
+
+#[test]
+fn the_random_layouts_175_to_199_that_pass_stay_passing() {
+    assert_drawn_pass(175..200);
 }

@@ -321,9 +321,10 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
     for face in &faces {
         sources.remove(&image[face]);
     }
+    // Faces made one over their feet are the image of the one of the lowest ID, which comes first.
     for (face, rebuilt) in solid_offset::close_feet(world, &image, &feet, &faces) {
         sources.remove(&image[&face]);
-        sources.insert(rebuilt, face);
+        sources.entry(rebuilt).or_insert(face);
     }
     world.regroup_shells(made);
     // The edges only the faces on feet used went with them.

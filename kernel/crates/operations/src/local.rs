@@ -255,6 +255,10 @@ enum Stage {
 /// Empty where `world` holds every object `error` names, and for a failure that names none (a boolean between pieces).
 /// Ascending, each once.
 ///
+/// The layers of `unblended` were taken out one after the other, and a layer taken out replaces edges the layers
+/// before it left: a sharp edge of an earlier layer that `work` no longer holds ends at no vertex of it and is found
+/// at none.
+///
 /// # Preconditions
 /// `work` is a version of `world` in which the blends of `unblended` are taken out, as the failed offset left it:
 /// unchanged.
@@ -288,7 +292,10 @@ fn blends_over(world: &World, work: &World, unblended: &[&Unblended], error: &So
         ),
     };
     let spines = || unblended.iter().flat_map(|unblended| &unblended.spines);
-    let ends = |edge: EdgeId| {
+    let ends = |edge: EdgeId| -> [Option<VertexId>; 2] {
+        if work.edges().try_get(edge).is_none() {
+            return [None, None];
+        }
         let edge = work.edge(edge);
         [edge.start(), edge.end()].map(|end| end.map(|vertex| vertex.id()))
     };
@@ -974,7 +981,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::blend_tests::{D_HALF_ANGLE, D_RADIUS, d_prism, spandrel, spandrel_centroid};
     use crate::boolean_tests::{block, column, name_all};
-    use crate::local_sweep_tests::{Case, Layout, Outcome, Part, ROUND_RADIUS, layouts, rounded, run};
+    use crate::local_sweep_tests::{Case, Layout, Outcome, Part, ROUND_RADIUS, layouts, round_sets, rounded, run};
     use crate::prelude::*;
     use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, SectionCourses};
 
@@ -1288,6 +1295,98 @@ pub(crate) mod tests {
         };
         assert_eq!(blends, rounds);
         assert!(world.edges().try_get(lost).is_none(), "an edge of the working copy");
+    }
+
+    #[test]
+    fn a_failure_under_layers_of_blends_is_found_at_the_sharp_edges_the_working_copy_holds() {
+        // A ball and a column that lies obliquely through it, every edge rounded: the fillets of the sphere lie a
+        // layer above the rounds of the rims and are taken out first; taking the rounds of the rims out then replaces
+        // sharp edges under the fillets. A failure at a vertex only the working copy holds is looked up at the sharp
+        // edges the copy still holds; the edges replaced end nowhere.
+        let layout = Layout {
+            centre: Vec3::new(-14.73542318139684, 0.44516262353885594, -22.986543100850685),
+            radius: 26.054215051321282,
+            start: Vec3::new(13.473082597980593, 12.56637381817356, 5.120193821091867),
+            along: Vec3::new(-0.608381870759101, -0.5444398375979104, -0.5774571521489862),
+            seam: Vec3::new(-0.7684155362744559, 0.22208509217075903, 0.6001797859371355),
+            width: 12.416567851983075,
+            length: 57.84143768843175,
+        };
+        let all = round_sets()
+            .into_iter()
+            .find(|(name, _)| *name == "all")
+            .expect("the set of every edge")
+            .1;
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        let body = bodies[0];
+        assert!(rounded(&mut world, layout, &bodies, &all, ROUND_RADIUS).expect("the rounds"));
+        let taken: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|face| face.blend().is_some())
+            .map(|face| face.id())
+            .collect();
+        let layers = layers(&world, &taken).expect("the layers");
+        assert!(layers.len() > 1, "blends in layers");
+        let mut work = world.clone();
+        let out: Vec<Unblended> = layers
+            .iter()
+            .rev()
+            .map(|layer| unblend(&mut work, layer).expect("taken out"))
+            .collect();
+        let unblended: Vec<&Unblended> = out.iter().collect();
+        let sharp = || {
+            unblended
+                .iter()
+                .flat_map(|layer| &layer.spines)
+                .flat_map(|spine| &spine.edges)
+        };
+        assert!(
+            sharp().any(|&edge| work.edges().try_get(edge).is_none()),
+            "a sharp edge of the layer taken out first is replaced by the next"
+        );
+        // A vertex of the working copy at the end of a sharp edge it holds: under the blends of the edges that end
+        // there.
+        let (vertex, expected) = sharp()
+            .filter(|&&edge| work.edges().try_get(edge).is_some())
+            .filter_map(|&edge| work.edge(edge).start().map(|vertex| vertex.id()))
+            .find(|&vertex| world.vertices().try_get(vertex).is_none())
+            .map(|vertex| {
+                let rounds: BTreeSet<FaceId> = unblended
+                    .iter()
+                    .flat_map(|layer| &layer.spines)
+                    .filter(|spine| {
+                        spine.edges.iter().any(|&edge| {
+                            work.edges().try_get(edge).is_some() && {
+                                let edge = work.edge(edge);
+                                [edge.start(), edge.end()]
+                                    .iter()
+                                    .flatten()
+                                    .any(|end| end.id() == vertex)
+                            }
+                        })
+                    })
+                    .map(|spine| spine.round)
+                    .collect();
+                (vertex, rounds.into_iter().collect::<Vec<_>>())
+            })
+            .expect("a sharp vertex the solid given does not hold");
+        assert!(!expected.is_empty());
+        let error = SolidOffsetError::Skin(SkinError::VertexSplits(vertex));
+        assert_eq!(blends_over(&world, &work, &unblended, &error), expected);
+        // An edge neither world holds stands for every blend taken out.
+        let replaced = *sharp()
+            .find(|&&edge| work.edges().try_get(edge).is_none() && world.edges().try_get(edge).is_none())
+            .expect("a sharp edge replaced");
+        let every: BTreeSet<FaceId> = unblended
+            .iter()
+            .flat_map(|layer| &layer.spines)
+            .map(|spine| spine.round)
+            .collect();
+        let error = SolidOffsetError::Skin(SkinError::EdgeLost(replaced));
+        let found = blends_over(&world, &work, &unblended, &error);
+        assert!(!found.is_empty() && found.iter().all(|round| every.contains(round)));
     }
 
     #[test]

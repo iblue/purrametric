@@ -66,7 +66,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval};
-use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance};
+use pm_numerics::{Comparison, DisjointSets, Vec3, classify, compare_parameters, larger_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneRef, LoopRef, VertexId, VertexRef, World};
 
@@ -106,9 +106,27 @@ pub(super) struct Gaps {
     /// Per ring of `closed` that its face across does not cover alone ([`Gaps::closing`]): that face, and the failure
     /// that showed the gap of the ring.
     open: BTreeMap<EdgeId, (FaceId, SkinError)>,
-    /// Per face made one with another over the band their open rings bound together ([`Gaps::closed_together`]): the
+    /// Per ring of `closed` whose face across stays and covers the side of the ring away from it, a disc of its
+    /// surface ([`Gaps::closing`]): that face, and the failure that showed the gap of the ring.
+    covered: BTreeMap<EdgeId, (FaceId, SkinError)>,
+    /// The faces of `faces` shown to keep no region whose rings closed each on the face across it
+    /// ([`Gaps::with_rings`], [`Gaps::parted`]); not the faces that went in turn.
+    ringed: BTreeSet<FaceId>,
+    /// Per face made one with another over the region their rings bound together ([`Gaps::closed_together`]): the
     /// face of the lowest ID among them, which keeps their loops.
     merged: BTreeMap<FaceId, FaceId>,
+}
+
+/// A ring that closed on a face that stays ([`Gaps::closing`]).
+#[derive(Clone, Copy)]
+struct Lost {
+    ring: EdgeId,
+    /// The face across the ring, which stays.
+    face: FaceId,
+    /// The failure that showed the gap of the ring.
+    why: SkinError,
+    /// Whether the side of the ring away from `face` is a disc of its surface.
+    disc: bool,
 }
 
 impl Gaps {
@@ -146,83 +164,137 @@ impl Gaps {
         self.faces.get(&face).copied()
     }
 
-    /// The face `face` is made one with, over the band the rings left open on their faces bound together
+    /// The face `face` is made one with, over the region the rings closed on their faces bound together
     /// ([`Gaps::closed_together`]): the face of the lowest ID among them, `face` itself for that one; none for a face
     /// made one with no other.
     pub(super) fn merged_into(&self, face: FaceId) -> Option<FaceId> {
         self.merged.get(&face).copied()
     }
 
-    /// The failure that showed the gap of a ring left open on `face`; none where no ring is left open on it.
+    /// The failure that showed the gap of a ring that closed on `face`, which stays; none where no ring closed on it.
     ///
     /// # Cost
-    /// O(rings left open).
-    pub(super) fn open_cause(&self, face: FaceId) -> Option<SkinError> {
-        self.open.values().find(|(on, _)| *on == face).map(|&(_, why)| why)
+    /// O(rings that closed).
+    pub(super) fn ring_cause(&self, face: FaceId) -> Option<SkinError> {
+        self.lost().find(|lost| lost.face == face).map(|lost| lost.why)
     }
 
-    /// The gaps with the rings left open on their faces closed together: rings lost on faces of one surface close
-    /// where together they bound a region of that surface on the side away from their faces. The faces across the open
-    /// rings are grouped by their surface and the side they face; within a group every ring must wind around the
-    /// surface, and every ring lie on the side of every other away from its face ([`super::side_of_ring`]): the side of
-    /// each away from its face then meets the others' in a band of the surface those rings bound, each cutting off an
-    /// end of the surface across them. The faces of the group become one face over that band, the one of the lowest
-    /// ID, with all their other loops ([`Gaps::merged_into`]). Rings that do not wind cut off nothing together (on a
-    /// plane the side of each away from its face is the rest of the plane).
-    ///
-    /// # Errors
-    /// The failure that showed the gap of an open ring whose group does not bound such a band: a face alone, a ring
-    /// that does not wind, or two rings that do not lie on each other's side away from their faces. The gap is not
-    /// closed then.
+    /// The rings that closed on a face that stays, those left open first.
+    fn lost(&self) -> impl Iterator<Item = Lost> + '_ {
+        let of =
+            |disc: bool| move |(&ring, &(face, why)): (&EdgeId, &(FaceId, SkinError))| Lost { ring, face, why, disc };
+        self.open
+            .iter()
+            .map(of(false))
+            .chain(self.covered.iter().map(of(true)))
+            .filter(|lost| !self.holds_face(lost.face))
+    }
+
+    /// The faces shown to keep no region whose rings closed ([`Gaps::with_rings`], [`Gaps::parted`]), each with a face
+    /// of `kept` that lies on its surface facing the same side, and the failure that showed it. Such a face is a piece
+    /// of a face of the solid that runs on beyond its rings (the side of a column through a ball, on either side of
+    /// the ball): turned inside out it takes from the other piece where both have one image, which its own loops do
+    /// not tell.
     ///
     /// # Cost
-    /// Per group of r rings r² projections onto their curves; O(rings left open · groups) to group them.
+    /// O(such faces · `kept`) comparisons of surfaces.
+    pub(super) fn pieces<'a>(
+        &'a self,
+        world: &'a World,
+        kept: &'a [FaceId],
+    ) -> impl Iterator<Item = (FaceId, FaceId, SkinError)> + 'a {
+        self.ringed.iter().flat_map(move |&gone| {
+            let of = world.face(gone);
+            kept.iter()
+                .filter(move |&&other| {
+                    let other = world.face(other);
+                    other.surface() == of.surface() && other.facing() == of.facing()
+                })
+                .map(move |&other| (gone, other, self.faces[&gone]))
+        })
+    }
+
+    /// The gaps with the rings that closed on faces of one surface closed together: rings lost on faces of one surface
+    /// that face one side close together where each lies on the side of every other away from its face
+    /// ([`super::side_of_ring`]) and those sides meet in a region of the surface the rings bound alone. The faces
+    /// across them become one face over that region, the one of the lowest ID, with all their other loops
+    /// ([`Gaps::merged_into`]).
+    ///
+    /// | The rings that lie on each other's side away from their faces | The region their sides meet in | Result |
+    /// |---|---|---|
+    /// | one ring whose side is a disc (the top of a block over a hole) | the disc | its face covers it alone |
+    /// | one ring whose side is no disc (the side of a column beyond its ring) | runs on without end | not closed |
+    /// | several, the side of one a disc (two caps of a sphere, each beyond the other's ring) | the disc beyond the other rings | one face |
+    /// | several that all wind around the surface (two pieces of the side of a column) | the band between them | one face |
+    /// | several that do not all wind, no side a disc (two discs of a plane) | runs on without end | not closed |
+    ///
+    /// # Errors
+    /// The failure that showed the gap of a ring whose region runs on without end, or of rings of which some but not
+    /// all lie on each other's side away from their faces. The gap is not closed then.
+    ///
+    /// # Cost
+    /// Per surface with r rings r² projections onto their curves; O(rings that closed · surfaces) to group them.
     pub(super) fn closed_together(&self, world: &World) -> Result<Gaps, SkinError> {
         let mut gaps = self.clone();
         gaps.merged.clear();
-        // The open rings grouped by the surface of their faces and the side the faces face.
-        let mut groups: Vec<Vec<(EdgeId, FaceId, SkinError)>> = Vec::new();
-        // A face across an open ring that vanished since closes nothing.
-        for (&ring, &(face, why)) in self.open.iter().filter(|(_, (face, _))| !self.holds_face(*face)) {
-            let of = world.face(face);
-            let same = |member: &(EdgeId, FaceId, SkinError)| {
-                let other = world.face(member.1);
+        // The rings grouped by the surface of their faces and the side the faces face.
+        let mut groups: Vec<Vec<Lost>> = Vec::new();
+        for lost in self.lost() {
+            let of = world.face(lost.face);
+            let same = |member: &Lost| {
+                let other = world.face(member.face);
                 other.surface() == of.surface() && other.facing() == of.facing()
             };
             match groups.iter_mut().find(|group| same(&group[0])) {
-                Some(group) => group.push((ring, face, why)),
-                None => groups.push(vec![(ring, face, why)]),
+                Some(group) => group.push(lost),
+                None => groups.push(vec![lost]),
             }
         }
         for group in &groups {
-            let lane = |ring: EdgeId, face: FaceId| {
+            let lane = |of: &Lost| {
                 world
-                    .edge(ring)
+                    .edge(of.ring)
                     .lanes()
-                    .find(|lane| lane.face().id() == face)
-                    .expect("an open ring has a lane on the face across it")
+                    .find(|lane| lane.face().id() == of.face)
+                    .expect("a ring that closed has a lane on the face across it")
             };
-            let together = group.len() > 1
-                && group
-                    .iter()
-                    .all(|&(ring, face, _)| lane(ring, face).r#loop().winding() != (0, 0))
-                && group.iter().all(|&(ring, face, _)| {
-                    group.iter().filter(|other| other.0 != ring).all(|&(other, _, _)| {
-                        let edge = world.edge(other);
-                        let point = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
-                        super::side_of_ring(lane(ring, face), point, edge.tolerance()) == std::cmp::Ordering::Less
-                    })
-                });
-            if !together {
-                return Err(group[0].2);
+            // Whether the ring `b` lies on the side of the ring `a` away from the face of `a`.
+            let beyond = |a: &Lost, b: &Lost| {
+                let edge = world.edge(b.ring);
+                let point = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+                super::side_of_ring(lane(a), point, edge.tolerance()) == std::cmp::Ordering::Less
+            };
+            let mut sets = DisjointSets::new(group.len());
+            for a in 0..group.len() {
+                for b in a + 1..group.len() {
+                    if beyond(&group[a], &group[b]) && beyond(&group[b], &group[a]) {
+                        sets.union(a, b);
+                    }
+                }
             }
-            let keeper = group
-                .iter()
-                .map(|&(_, face, _)| face)
-                .min()
-                .expect("a group has a ring");
-            for &(_, face, _) in group {
-                gaps.merged.insert(face, keeper);
+            for together in sets.groups_of(group) {
+                if let [alone] = together[..] {
+                    if alone.disc {
+                        continue;
+                    }
+                    return Err(alone.why);
+                }
+                let each = together
+                    .iter()
+                    .all(|a| together.iter().filter(|b| b.ring != a.ring).all(|b| beyond(a, b)));
+                let bounded = together.iter().any(|lost| lost.disc)
+                    || together.iter().all(|lost| lane(lost).r#loop().winding() != (0, 0));
+                if !(each && bounded) {
+                    return Err(together[0].why);
+                }
+                let keeper = together
+                    .iter()
+                    .map(|lost| lost.face)
+                    .min()
+                    .expect("rings closed together are more than one");
+                for lost in &together {
+                    gaps.merged.insert(lost.face, keeper);
+                }
             }
         }
         Ok(gaps)
@@ -428,6 +500,7 @@ impl Gaps {
         }
         let mut gaps = self.clone();
         gaps.faces.insert(face, why);
+        gaps.ringed.insert(face);
         rings
             .iter()
             .try_fold(gaps, |gaps, lane| gaps.closing(world, index, lane.edge().id(), why))
@@ -467,6 +540,8 @@ impl Gaps {
                 .position(|l| l.id() == lane.r#loop().id())
                 .expect("a lane lies on a loop of its face");
             if face.disc_loops().contains(&at) {
+                // Covered: alone, or together with faces of its surface whose rings lie in the disc.
+                gaps.covered.insert(ring, (face.id(), why));
                 continue;
             }
             let bounded = face
@@ -493,6 +568,7 @@ impl Gaps {
         let why = self.why(band)?;
         let mut gaps = self.clone();
         gaps.pairs.remove(&kept);
+        gaps.ringed.insert(band);
         gaps.closing(world, index, kept, why)?.closing(world, index, drawn, why)
     }
 
@@ -1040,7 +1116,7 @@ mod tests {
         let gaps = Gaps::default()
             .with(&world, &index, sphere, why)
             .expect("the ring closes");
-        assert_eq!(gaps.open_cause(side), Some(why));
+        assert_eq!(gaps.ring_cause(side), Some(why));
         assert_eq!(gaps.closed_together(&world).err(), Some(why));
     }
 
@@ -1112,6 +1188,148 @@ mod tests {
             .expect("the rings bound the band of the cylinder");
         let keeper = *sides.iter().min().expect("two sides");
         assert!(sides.iter().all(|&side| together.merged_into(side) == Some(keeper)));
+    }
+
+    #[test]
+    fn rings_lost_on_two_caps_of_one_sphere_close_together_over_the_rest_of_it() {
+        // The ball of radius 10 less the slab −2 < z < 2: two caps of one sphere, each closed by a disc, as one body.
+        // The discs vanish; each ring closes on its cap, whose side away from it is the rest of the sphere, a disc
+        // that holds the other cap: the two caps are one face, the whole sphere.
+        let mut world = World::new();
+        let sphere = ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let slab = block(&mut world, 2, Vec3::new(-20.0, -20.0, -2.0), Vec3::new(20.0, 20.0, 2.0));
+        let parts = world
+            .boolean(sphere, &[slab], BoolOp::Subtract)
+            .expect("the two caps")
+            .bodies;
+        let [low, high] = parts[..] else {
+            panic!("two caps, got {parts:?}");
+        };
+        let shells: Vec<_> = world.body(high).shells().map(|s| s.id()).collect();
+        for shell in shells {
+            world.move_shell(shell, low);
+        }
+        world.remove_body(high);
+        let index = index_of(&world, low);
+        let on = |sphere: bool| -> Vec<FaceId> {
+            world
+                .body(low)
+                .faces()
+                .filter(|f| matches!(f.surface(), Surface::Sphere(_)) == sphere)
+                .map(|f| f.id())
+                .collect()
+        };
+        let (caps, discs) = (on(true), on(false));
+        assert_eq!((caps.len(), discs.len()), (2, 2));
+        let mut gaps = Gaps::default();
+        for &disc in &discs {
+            gaps = gaps
+                .with(&world, &index, disc, SkinError::Unclosed(disc))
+                .expect("a face of one ring");
+        }
+        assert!(caps.iter().all(|&cap| gaps.ring_cause(cap).is_some()));
+        let together = gaps
+            .closed_together(&world)
+            .expect("the rings bound the rest of the sphere");
+        let keeper = *caps.iter().min().expect("two caps");
+        assert!(caps.iter().all(|&cap| together.merged_into(cap) == Some(keeper)));
+        // One disc alone: its ring closes on its cap alone, which covers the rest of the sphere.
+        let alone = Gaps::default()
+            .with(&world, &index, discs[0], SkinError::Unclosed(discs[0]))
+            .expect("a face of one ring")
+            .closed_together(&world)
+            .expect("the cap covers the disc");
+        assert!(caps.iter().all(|&cap| alone.merged_into(cap).is_none()));
+    }
+
+    #[test]
+    fn rings_whose_discs_lie_apart_close_each_alone() {
+        // The block 40 × 40 × 10 with two columns of radius 3 standing on its top, each closed off by a disc of its
+        // own on the top: the discs are faces of one plane, each inside its ring. Vanished, each ring closes on the
+        // top, which lies outside both and covers both discs: one face, with no other made one with it.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+        let first = column(&mut world, 2, -8.0, 0.0, 3.0, 10.0, 5.0);
+        let second = column(&mut world, 3, 8.0, 0.0, 3.0, 10.0, 5.0);
+        let united = world
+            .boolean(body, &[first, second], BoolOp::Unite)
+            .expect("the two columns on the block")
+            .bodies[0];
+        let index = index_of(&world, united);
+        let sides: Vec<FaceId> = world
+            .body(united)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(sides.len(), 2);
+        let top = world
+            .body(united)
+            .faces()
+            .find(|f| f.loops().count() == 3)
+            .expect("the top with the feet of both columns")
+            .id();
+        let mut gaps = Gaps::default();
+        for &side in &sides {
+            let why = SkinError::SurfaceEnds(side);
+            gaps = gaps
+                .with(&world, &index, side, why)
+                .expect("a band")
+                .parted(&world, &index, side)
+                .expect("its rings close");
+        }
+        assert!(gaps.ring_cause(top).is_some());
+        let together = gaps.closed_together(&world).expect("each ring closes alone");
+        assert_eq!(together.merged_into(top), None);
+        assert_eq!(
+            gaps.pieces(&world, &[top]).count(),
+            0,
+            "no other face on a cylinder of a side"
+        );
+    }
+
+    #[test]
+    fn a_face_that_vanishes_beside_a_piece_of_its_surface_is_a_piece() {
+        // The column of radius 5 from z = 0 to 20 through the slab 10 < z < 12 of the block 40 × 40: the side is two
+        // faces on one cylinder. The lower one vanishes as a band parted; the upper one, which stays, lies on its
+        // surface facing the same side: the lower is a piece, with what showed it. Asked with the faces that stay
+        // without the upper one, it is none.
+        let mut world = World::new();
+        let body = block(
+            &mut world,
+            1,
+            Vec3::new(-20.0, -20.0, 10.0),
+            Vec3::new(20.0, 20.0, 12.0),
+        );
+        let tool = column(&mut world, 2, 0.0, 0.0, 5.0, 0.0, 20.0);
+        let united = world
+            .boolean(body, &[tool], BoolOp::Unite)
+            .expect("the column through the slab")
+            .bodies[0];
+        let index = index_of(&world, united);
+        let sides: Vec<FaceId> = world
+            .body(united)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .map(|f| f.id())
+            .collect();
+        let [gone, stays] = sides[..] else {
+            panic!("two pieces of the side, got {sides:?}");
+        };
+        let why = SkinError::LoopsPass(gone);
+        let gaps = Gaps::default()
+            .with(&world, &index, gone, why)
+            .expect("a band")
+            .parted(&world, &index, gone)
+            .expect("its rings close");
+        let kept: Vec<FaceId> = index.keys().copied().filter(|&face| !gaps.holds_face(face)).collect();
+        assert!(kept.contains(&stays));
+        assert_eq!(gaps.pieces(&world, &kept).collect::<Vec<_>>(), vec![(gone, stays, why)]);
+        let without: Vec<FaceId> = kept.iter().copied().filter(|&face| face != stays).collect();
+        assert_eq!(gaps.pieces(&world, &without).count(), 0);
+        // A band that draws its rings into one closed no ring: no piece.
+        let drawn = Gaps::default().with(&world, &index, gone, why).expect("a band");
+        assert_eq!(drawn.pieces(&world, &kept).count(), 0);
     }
 
     #[test]
