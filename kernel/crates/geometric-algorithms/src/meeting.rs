@@ -16,10 +16,25 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Roots,
-    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, smaller_exact, solve_small,
+    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, second_order_step, smaller_exact,
+    solve_small,
 };
 
 use crate::PROJECTION_TARGET;
+
+/// By how much the rate of the miss of a walk along a lifted curve ([`LiftedCurve::first_reaching`]) may change more
+/// per parameter over a step than it did over the step before: twice as much. The step by the rate is taken with the
+/// change seen before times this margin, and holds where the change over the step itself allows it. With it a step
+/// towards a touch of the second order covers (√3 − 1) / 2, a good third, of the way that is left, whatever the
+/// curvatures: a margin of 1 would aim at the touch itself and leave no room for a change that grows, a larger one
+/// costs steps (a margin of 4 a quarter of the way).
+const WALK_CURVATURE_MARGIN: f64 = 2.0;
+
+/// By how much a step of the walk by the rate may be longer than the step before: twice as long. The change of the
+/// rate is known over the step before only; a step that long again samples what lies beyond it before the next one
+/// relies on it, and the steps still reach any length in a number that grows with its logarithm. A step that does
+/// not hold is retried at this part of itself, a half.
+const WALK_STEP_GROWTH: f64 = 2.0;
 
 /// A surface and a signed distance from it: the points S(u, v) + distance · n(u, v), n the unit normal S_u × S_v of
 /// the surface, as far as each has (u, v) for its foot on the surface.
@@ -438,10 +453,9 @@ impl LiftedCurve<'_> {
     /// would lie beyond an end of the curve; those of [`LiftedCurve::first_reaching`] for the walk.
     ///
     /// # Cost
-    /// Per step of Newton one point of the lifted curve and one foot; the walk from `start` to the place Newton
-    /// reached, a step per miss of the distance covered ([`LiftedCurve::first_reaching`]): for a curve that nears
-    /// the distance at the angle α, about 1/α steps per halving of the miss, bounded by the model space. No
-    /// allocation.
+    /// Per step of Newton one point of the lifted curve and one foot; then the walk from `start` to the place Newton
+    /// reached ([`LiftedCurve::first_reaching`]), whose number of steps grows with the logarithm of the way over the
+    /// accuracy, also where the curve nears the distance at a grazing angle or touches it. No allocation.
     ///
     /// # Examples
     /// ```
@@ -635,15 +649,25 @@ impl LiftedCurve<'_> {
     /// at its point there, its centre lifted by the radius, and the distance of that centre from the other surface the
     /// radius.
     ///
-    /// The curve is walked from `from`: from a place whose distance misses the one asked by m, the next is |m| ahead in
-    /// space, the change of the parameter that covers |m| at the speed of the lifted curve there, shortened to |m| at
-    /// the speed at its end where that is faster. The distance from a surface changes at most as fast as the point
-    /// moves, so no place with the distance asked lies inside such a step, as far as the speed between its ends
-    /// stays below the faster of the two: a walk, not a proof, but deterministic. Within `tol` of the distance the
-    /// steps are `tol` long in space instead. Where the miss changes its sign between two places, the root search
-    /// between them ([`Roots::find_in`], to [`CORRECTOR_TARGET`]) gives the place; where the walk leaves the zone
-    /// within `tol` again without a change of sign, the curve came to the distance and turned back, a touch, and the
-    /// place of the zone nearest the distance is it. A miss of exactly zero is the place itself, also at `from`.
+    /// The curve is walked from `from`. The distance from a surface changes at most as fast as the point moves, so
+    /// from a place whose distance misses the one asked by m no place with the distance asked lies within |m| in
+    /// space: the step by the speed is the change of the parameter that covers |m| at the speed of the lifted curve
+    /// there, and at the speed at its end where that is faster. Where the curve nears the distance at a grazing angle
+    /// that is a small part of the way, and the walk takes the step by the rate where it is the longer one: as far as
+    /// the miss cannot reach zero while its rate changes per parameter at most [`WALK_CURVATURE_MARGIN`] times as
+    /// much as it did over the step before ([`second_order_step`]), and at most [`WALK_STEP_GROWTH`] times as far as
+    /// that step. Such a step holds where the change of the rate over the step itself allows it and is shortened
+    /// where not. A walk, not a proof, but deterministic: the step by the speed holds as far as the speed between its
+    /// ends stays below the faster of the two, the step by the rate as far as the rate changes between its ends as
+    /// the two ends show. Within `tol` of the distance the step by the speed is `tol` long in space.
+    ///
+    /// Where the miss changes its sign between two places, the root search between them ([`Roots::find_in`], to
+    /// [`CORRECTOR_TARGET`]) gives the place. Where the curve nears the distance at one end of a step and leaves it at
+    /// the other, it turns between them: the place of the turn, the root of the rate, is a place of the walk, and
+    /// where the miss has changed its sign there, the root search between the start of the step and the turn gives
+    /// the place. Where the walk leaves the zone within `tol` again without a change of sign, the curve came to the
+    /// distance and turned back, a touch, and the place of the zone nearest the distance is it. A miss of exactly
+    /// zero is the place itself, also at `from`.
     ///
     /// # Parameters
     /// - `side`: the surface, the distance from it, and (u, v) near the foot of the point at `from`.
@@ -660,13 +684,14 @@ impl LiftedCurve<'_> {
     ///
     /// # Errors
     /// [`SolveError::Unheld`] where a point of the walk has no foot on the surface of `side` or the surface no normal
-    /// there; [`SolveError::Singular`] where the lifted curve stands still at a place of the walk off the distance;
-    /// [`SolveError::NotConverged`] from the root search.
+    /// there; [`SolveError::Singular`] where the lifted curve stands still at a place of the walk off the distance, or
+    /// a step is shorter than the parameter resolves; [`SolveError::NotConverged`] from the root search.
     ///
     /// # Cost
-    /// Per step a point of the lifted curve and one foot, about |m| of the way per step and `tol` within the zone of
-    /// the tolerance: few where the curve runs across the distance, more where it approaches it at a grazing angle,
-    /// about the width of the zone over `tol` at a touch; then the root search. No allocation.
+    /// Per step a point of the lifted curve and one foot. Few steps where the curve runs across the distance. Where
+    /// it nears the distance at a grazing angle or touches it, a step by the rate covers a share of the way that is
+    /// left, (√3 − 1) / 2 of it towards a touch of the second order, so the number of steps grows with the logarithm
+    /// of the way over `tol`: some tens for a touch a model space away. Then the root search. No allocation.
     ///
     /// # Examples
     /// ```
@@ -706,12 +731,6 @@ impl LiftedCurve<'_> {
             side.distance
         );
         let region = side.region();
-        let ahead = compare_exact(
-            to,
-            from,
-            "the ends of the range as given, whose order is the direction of the walk",
-        );
-        let mut foot = side.near;
         let at = |t: f64, foot: &mut Vec2| -> Result<Walked, SolveError> {
             let (position, velocity) = self.point(t).ok_or(SolveError::Unheld)?;
             let (miss, on, normal) = side.miss(region, position, *foot).ok_or(SolveError::Unheld)?;
@@ -725,95 +744,199 @@ impl LiftedCurve<'_> {
                 foot: on,
             })
         };
-        let mut here = at(from, &mut foot)?;
-        // The place nearest the distance in the zone within the tolerance the walk is in.
-        let mut nearest: Option<Walked> = None;
-        loop {
-            if compare_exact(here.miss, 0.0, "a miss of exactly zero is the place itself") == Ordering::Equal {
-                return Ok(Some(here.place()));
-            }
-            let within = match classify(here.miss, tol) {
-                Comparison::Within => true,
-                Comparison::Less | Comparison::Greater => false,
+        Ok(first_place(&at, (from, to), side.near, tol)?.map(Walked::place))
+    }
+}
+
+/// The first place of a walk from `from` towards `to` whose miss is zero within `tol`, as
+/// [`LiftedCurve::first_reaching`] describes it; empty where the miss stays off zero over the whole range.
+///
+/// # Parameters
+/// - `at`: the place of the walk at a parameter, from (u, v) near its foot, which it moves to the foot.
+/// - `near`: (u, v) near the foot of the place at `from`.
+///
+/// # Preconditions
+/// `from` and `to` are finite, `tol` > 0, and `at` gives a place at every parameter between them or an error.
+///
+/// # Errors
+/// The errors of `at`; [`SolveError::Singular`] where the speed of a place off zero is zero, or a step is shorter
+/// than the parameter resolves; [`SolveError::NotConverged`] from the root search.
+///
+/// # Cost
+/// One call of `at` per step and per step of a root search; the number of steps as [`LiftedCurve::first_reaching`]
+/// gives it. No allocation.
+fn first_place(
+    at: &impl Fn(f64, &mut Vec2) -> Result<Walked, SolveError>,
+    (from, to): (f64, f64),
+    near: Vec2,
+    tol: f64,
+) -> Result<Option<Walked>, SolveError> {
+    let ahead = compare_exact(
+        to,
+        from,
+        "the ends of the range as given, whose order is the direction of the walk",
+    );
+    let mut foot = near;
+    let mut here = at(from, &mut foot)?;
+    // The sign of the miss along the walk: it ends where the miss would change it.
+    let sense = match Roots::sign(here.miss) {
+        Ordering::Less => -1.0,
+        Ordering::Equal | Ordering::Greater => 1.0,
+    };
+    // The rate at which a place leaves the distance in the direction of the walk: below zero where it nears it.
+    let leaving = |place: &Walked| match ahead {
+        Ordering::Greater => sense * place.rate,
+        Ordering::Less | Ordering::Equal => -sense * place.rate,
+    };
+    // The place nearest the distance in the zone within the tolerance the walk is in.
+    let mut nearest: Option<Walked> = None;
+    // Of the step before: how much the rate of the miss changed per parameter over it, and its length.
+    let mut before: Option<(f64, f64)> = None;
+    loop {
+        if compare_exact(here.miss, 0.0, "a miss of exactly zero is the place itself") == Ordering::Equal {
+            return Ok(Some(here));
+        }
+        let within = match classify(here.miss, tol) {
+            Comparison::Within => true,
+            Comparison::Less | Comparison::Greater => false,
+        };
+        match (within, nearest) {
+            (true, Some(n)) => nearest = Some(n.nearer(here)),
+            (true, None) => nearest = Some(here),
+            (false, Some(n)) => return Ok(Some(n)),
+            (false, None) => {}
+        }
+        if compare_exact(
+            here.t,
+            to,
+            "a place of the walk against its end, which it reaches exactly",
+        ) == Ordering::Equal
+        {
+            return Ok(nearest);
+        }
+        let reach = if within { tol } else { here.miss.abs() };
+        let by_rate = |curvature: f64| second_order_step(here.miss.abs(), leaving(&here), curvature);
+        let mut change = parameter_step(reach, here.speed).ok_or(SolveError::Singular)?;
+        if let Some((curvature, length)) = before {
+            let grown = smaller_exact(
+                by_rate(WALK_CURVATURE_MARGIN * curvature),
+                WALK_STEP_GROWTH * length,
+                "the step by the rate against the longest one the step before allows",
+            );
+            change = larger_exact(change, grown, "the step by the speed against the one by the rate");
+        }
+        let there = loop {
+            let next = match ahead {
+                Ordering::Greater => smaller_exact(here.t + change, to, "a step against the end of the walk"),
+                Ordering::Less | Ordering::Equal => larger_exact(here.t - change, to, "a step against the end"),
             };
-            match (within, nearest) {
-                (true, Some(n)) => {
-                    let nearer = compare_exact(here.miss.abs(), n.miss.abs(), "misses in the zone, the least wins")
-                        == Ordering::Less;
-                    if nearer {
-                        nearest = Some(here);
-                    }
-                }
-                (true, None) => nearest = Some(here),
-                (false, Some(n)) => return Ok(Some(n.place())),
-                (false, None) => {}
+            let mut beyond = foot;
+            let there = at(next, &mut beyond)?;
+            let taken = (there.t - here.t).abs();
+            if compare_exact(taken, 0.0, "a step the parameter has no room for moves nothing") == Ordering::Equal {
+                return Err(SolveError::Singular);
             }
-            if compare_exact(
-                here.t,
-                to,
-                "a place of the walk against its end, which it reaches exactly",
-            ) == Ordering::Equal
-            {
-                return Ok(nearest.map(Walked::place));
-            }
-            let reach = if within { tol } else { here.miss.abs() };
-            let step = |speed: f64| parameter_step(reach, speed).ok_or(SolveError::Singular);
-            let mut change = step(here.speed)?;
-            let there = loop {
-                let next = match ahead {
-                    Ordering::Greater => smaller_exact(here.t + change, to, "a step against the end of the walk"),
-                    Ordering::Less | Ordering::Equal => larger_exact(here.t - change, to, "a step against the end"),
-                };
-                let mut beyond = foot;
-                let there = at(next, &mut beyond)?;
-                let shorter = match parameter_step(reach, there.speed) {
-                    Some(c) => {
-                        compare_exact(c, change, "the step at the faster speed against the one taken") == Ordering::Less
-                    }
-                    None => false,
-                };
-                if shorter {
-                    change = step(there.speed)?;
-                    continue;
-                }
+            // The step as asked, or as far as the end of the walk let it go.
+            let step = smaller_exact(
+                change,
+                taken,
+                "a step as asked against it as cut at the end of the walk",
+            );
+            let curvature = (there.rate - here.rate).abs() / taken;
+            let by_speed = parameter_step(reach, there.speed);
+            let holds = |allowed: f64| {
+                compare_exact(step, allowed, "the step taken against one that is allowed") != Ordering::Greater
+            };
+            // The step holds by the speed at its end, or by the rate with its change over the step itself.
+            let Some(slower) = by_speed.filter(|&allowed| !holds(allowed) && !holds(by_rate(curvature))) else {
                 foot = beyond;
+                before = Some((curvature, taken));
                 break there;
             };
-            if Roots::brackets(here.miss, there.miss) {
-                let (lo, hi) = match ahead {
-                    Ordering::Greater => (here, there),
-                    Ordering::Less | Ordering::Equal => (there, here),
+            let shorter = smaller_exact(
+                by_rate(WALK_CURVATURE_MARGIN * curvature),
+                step / WALK_STEP_GROWTH,
+                "the step by the rate seen against a part of the step that did not hold",
+            );
+            change = larger_exact(slower, shorter, "the step by the speed against the one by the rate");
+        };
+        let (lo, hi) = match ahead {
+            Ordering::Greater => (here, there),
+            Ordering::Less | Ordering::Equal => (there, here),
+        };
+        let crossing = |(lo, hi): (Walked, Walked)| -> Result<Walked, SolveError> {
+            root_between(at, (lo, hi), foot, |w| (w.miss, w.rate), CORRECTOR_TARGET)
+        };
+        if Roots::brackets(here.miss, there.miss) {
+            return Ok(Some(crossing((lo, hi))?));
+        }
+        // The curve nears the distance at one end of the step and leaves it at the other: between them it turns,
+        // at the place where the rate of the miss is zero.
+        if Roots::brackets(leaving(&here), leaving(&there)) && Roots::sign(leaving(&here)) == Ordering::Less {
+            let slope = sense * (hi.rate - lo.rate) / (hi.t - lo.t);
+            let speed = larger_exact(
+                here.speed,
+                there.speed,
+                "the faster of the speeds at the ends of a step",
+            );
+            let target = slope * parameter_step(tol, speed).ok_or(SolveError::Singular)?;
+            let turn = root_between(at, (lo, hi), foot, |w| (sense * w.rate, slope), target)?;
+            if Roots::brackets(here.miss, turn.miss) {
+                let before_turn = match ahead {
+                    Ordering::Greater => (here, turn),
+                    Ordering::Less | Ordering::Equal => (turn, here),
                 };
-                let mut inside = foot;
-                let mut found = None;
-                let f = |t: f64| match at(t, &mut inside) {
-                    Ok(w) => {
-                        found = Some(w);
-                        (w.miss, w.rate)
-                    }
-                    Err(_) => (f64::NAN, f64::NAN),
-                };
-                let t = Roots::find_in_from(
-                    f,
-                    (lo.t, (lo.miss, lo.rate)),
-                    (hi.t, (hi.miss, hi.rate)),
-                    CORRECTOR_TARGET,
-                )?;
-                let place = match found {
-                    Some(w)
-                        if compare_exact(w.t, t, "the last evaluation of the search against its root")
-                            == Ordering::Equal =>
-                    {
-                        w
-                    }
-                    _ => {
-                        let mut near = foot;
-                        at(t, &mut near)?
-                    }
-                };
-                return Ok(Some(place.place()));
+                return Ok(Some(crossing(before_turn)?));
             }
-            here = there;
+            match classify(turn.miss, tol) {
+                Comparison::Within => nearest = Some(nearest.map_or(turn, |n| n.nearer(turn))),
+                Comparison::Less | Comparison::Greater => {}
+            }
+        }
+        here = there;
+    }
+}
+
+/// The place between the places `lo` and `hi` of a walk where `value` is zero: the root of `value`, which gives a
+/// quantity of a place and its rate of change per parameter, by [`Roots::find_in_from`] to `target`.
+///
+/// # Parameters
+/// - `at`: the place of the walk at a parameter, from (u, v) near its foot, which it moves to the foot.
+/// - `foot`: (u, v) near the feet of the places between `lo` and `hi`.
+///
+/// # Preconditions
+/// `lo` lies before `hi` in the parameter, and `value` has strictly opposite signs at them; `target` ≥ 0.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] from the root search, also where a place between the two has no foot; the error of
+/// `at` at the root.
+///
+/// # Cost
+/// A place per step of the root search, one more where its last evaluation is not the root. No allocation.
+fn root_between(
+    at: &impl Fn(f64, &mut Vec2) -> Result<Walked, SolveError>,
+    (lo, hi): (Walked, Walked),
+    foot: Vec2,
+    value: impl Fn(&Walked) -> (f64, f64),
+    target: f64,
+) -> Result<Walked, SolveError> {
+    let mut inside = foot;
+    let mut found = None;
+    let f = |t: f64| match at(t, &mut inside) {
+        Ok(w) => {
+            found = Some(w);
+            value(&w)
+        }
+        Err(_) => (f64::NAN, f64::NAN),
+    };
+    let t = Roots::find_in_from(f, (lo.t, value(&lo)), (hi.t, value(&hi)), target)?;
+    match found {
+        Some(w) if compare_exact(w.t, t, "the last evaluation of the search against its root") == Ordering::Equal => {
+            Ok(w)
+        }
+        _ => {
+            let mut near = foot;
+            at(t, &mut near)
         }
     }
 }
@@ -843,6 +966,14 @@ impl Walked {
             foot: self.foot,
         }
     }
+
+    /// Of this place and `other`, the one whose miss is the smaller; this one where they miss alike.
+    fn nearer(self, other: Walked) -> Walked {
+        match compare_exact(other.miss.abs(), self.miss.abs(), "misses in the zone, the least wins") {
+            Ordering::Less => other,
+            Ordering::Equal | Ordering::Greater => self,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -861,6 +992,127 @@ mod tests {
     /// How near a point of the tests lies to where it is expected: far above the target of Newton, far below any
     /// length of the fixtures.
     const NEAR: f64 = 1e-7;
+
+    /// The first place of a walk over a miss given as a function of the parameter with its rate, at the speed 1, and
+    /// the number of places the walk asked for.
+    fn walked(f: impl Fn(f64) -> (f64, f64), range: (f64, f64), tol: f64) -> (Option<f64>, usize) {
+        let asked = std::cell::Cell::new(0);
+        let at = |t: f64, _: &mut Vec2| {
+            asked.set(asked.get() + 1);
+            let (miss, rate) = f(t);
+            assert!(rate.abs() <= 1.0, "a miss changes no faster than the point moves");
+            Ok(Walked {
+                t,
+                miss,
+                rate,
+                speed: 1.0,
+                position: Vec3::new(t, 0.0, 0.0),
+                foot: Vec2::ZERO,
+            })
+        };
+        let found = first_place(&at, range, Vec2::ZERO, tol).expect("a place at every parameter");
+        (found.map(|place| place.t), asked.get())
+    }
+
+    #[test]
+    fn a_walk_reaches_a_touch_in_a_number_of_steps_that_grows_with_the_logarithm_of_the_way() {
+        // A miss c · (t − d)²: the curve touches the distance at d. The place found lies in the zone of the touch,
+        // from both sides, and the walk asks for some tens of places whatever the curvature: steps of the miss alone
+        // would be 1 / √(c · tol) of them to the zone, 587 000 for the flattest one here, and as many across it.
+        let tol = 1e-8;
+        for (c, d) in [(2.9e-4, 180.0), (2.9e-2, 15.0), (2.9e-6, 1800.0)] {
+            let touch = |t: f64| (c * (t - d) * (t - d), 2.0 * c * (t - d));
+            for range in [(0.0, 2.0 * d), (2.0 * d, 0.0)] {
+                let (found, asked) = walked(touch, range, tol);
+                let t = found.expect("the curve touches the distance");
+                assert!(
+                    (t - d).abs() <= pm_numerics::second_order_reach(2.0 * c, tol),
+                    "{c}: {t} against {d}"
+                );
+                assert!(asked < 100, "{c}: {asked} places");
+            }
+        }
+        // A touch that stays half the tolerance off is the place nearest the distance: the turn of the curve.
+        let (c, d) = (2.9e-4, 180.0);
+        let (found, asked) = walked(
+            |t| (c * (t - d) * (t - d) + tol / 2.0, 2.0 * c * (t - d)),
+            (0.0, 360.0),
+            tol,
+        );
+        let t = found.expect("the curve comes within the tolerance");
+        assert!(
+            (t - d).abs() <= pm_numerics::second_order_reach(2.0 * c, tol / 2.0),
+            "{t}"
+        );
+        assert!(asked < 100, "{asked} places");
+        // One that stays a hundred tolerances off is none, and costs no more.
+        let (found, asked) = walked(
+            |t| (c * (t - d) * (t - d) + 100.0 * tol, 2.0 * c * (t - d)),
+            (0.0, 360.0),
+            tol,
+        );
+        assert_eq!(found, None);
+        assert!(asked < 100, "{asked} places");
+    }
+
+    #[test]
+    fn a_walk_reaches_a_distance_it_nears_at_a_grazing_angle_in_few_steps() {
+        // A miss 3 − t / 100: the curve nears the distance at the angle 0.01 and crosses it at t = 300. Steps of the
+        // miss alone take a hundredth of the way each, about 2000 of them to the tolerance.
+        let (found, asked) = walked(|t| (3.0 - t / 100.0, -0.01), (0.0, 1000.0), 1e-8);
+        assert!((found.expect("the curve crosses") - 300.0).abs() < NEAR);
+        assert!(asked < 40, "{asked} places");
+        // Walked down from beyond the crossing, and with a miss below zero that rises: the same place.
+        let (back, _) = walked(|t| (3.0 - t / 100.0, -0.01), (1000.0, 0.0), 1e-8);
+        assert!((back.expect("the curve crosses") - 300.0).abs() < NEAR);
+        let (below, _) = walked(|t| (t / 100.0 - 3.0, 0.01), (0.0, 1000.0), 1e-8);
+        assert!((below.expect("the curve crosses") - 300.0).abs() < NEAR);
+        // A walk that ends before the crossing finds none.
+        assert_eq!(walked(|t| (3.0 - t / 100.0, -0.01), (0.0, 299.0), 1e-8).0, None);
+    }
+
+    #[test]
+    fn a_walk_reaches_the_first_of_two_crossings_of_a_dip() {
+        // A miss (t − 5)² / 20 − 10⁻³: below zero between 5 ∓ √0.02. The first crossing on the way is the place, from
+        // either end.
+        let dip = |t: f64| ((t - 5.0) * (t - 5.0) / 20.0 - 1e-3, (t - 5.0) / 10.0);
+        let half = sqrt(0.02);
+        let (up, asked) = walked(dip, (0.0, 10.0), 1e-8);
+        assert!((up.expect("the curve crosses") - (5.0 - half)).abs() < NEAR);
+        assert!(asked < 60, "{asked} places");
+        let (down, _) = walked(dip, (10.0, 0.0), 1e-8);
+        assert!((down.expect("the curve crosses") - (5.0 + half)).abs() < NEAR);
+    }
+
+    #[test]
+    fn a_walk_whose_step_passes_a_turn_takes_the_place_of_the_turn_and_the_crossing_before_it() {
+        // A flat bowl 0.1 + (t − 20)² / 10⁴ with a narrow well of depth 0.15 and half width 0.2 at its bottom: the
+        // steps by the rate grow along the bowl and the last one passes the well, from nearing the distance to
+        // leaving it. The turn between its ends is the bottom of the well, below zero, and the place is the crossing
+        // on the way down into it.
+        let (b, depth, width, bottom) = (1e-4, 0.15, 0.2, 20.0);
+        let well = |t: f64| {
+            let x = (t - bottom) / width;
+            let hollow = 1.0 / (1.0 + x * x);
+            (
+                0.1 + b * (t - bottom) * (t - bottom) - depth * hollow,
+                2.0 * b * (t - bottom) + depth * 2.0 * x * hollow * hollow / width,
+            )
+        };
+        // 0.1 + b · x² · width² = depth / (1 + x²), for the x below zero: without the bowl x = −√0.5.
+        let (found, asked) = walked(well, (0.0, 40.0), 1e-8);
+        let t = found.expect("the curve crosses into the well");
+        assert!(t < bottom && (t - (bottom - width * sqrt(0.5))).abs() < 1e-3, "{t}");
+        assert!(well(t).0.abs() < 1e-8, "{}", well(t).0);
+        // Eight steps and two root searches, for the turn and for the crossing.
+        assert!(asked < 100, "{asked} places");
+        // The same from the other end, and a well that stays above the distance is passed.
+        let (back, _) = walked(well, (40.0, 0.0), 1e-8);
+        let t = back.expect("the curve crosses into the well");
+        assert!(t > bottom && (t - (bottom + width * sqrt(0.5))).abs() < 1e-3, "{t}");
+        let shallow = |t: f64| (well(t).0 + 0.1, well(t).1);
+        assert_eq!(walked(shallow, (0.0, 40.0), 1e-8).0, None);
+    }
 
     #[test]
     fn the_miss_of_a_lifted_curve_is_its_distance_from_the_surface_less_the_one_asked_and_zero_where_it_reaches_it() {

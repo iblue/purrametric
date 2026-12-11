@@ -413,6 +413,55 @@ pub fn first_order_reach(sine: f64, tol: f64) -> f64 {
     tol / sine.abs().min(1.0)
 }
 
+/// How far a parameter may change before a quantity can reach zero that lies `gap` from it, changes at `rate` per
+/// parameter (negative: towards zero) and whose rate changes by at most `curvature` per parameter: the positive root
+/// s of gap + rate · s − ½ · curvature · s², up to which that lower bound of the quantity stays above zero. Infinite
+/// where the bound never reaches zero: without curvature, at a rate not towards zero. Without curvature and towards
+/// zero it is the step of Newton, gap / |rate|; at a rate of 0 the reach of the second order
+/// ([`second_order_reach`]) of the gap. E.g. the step of a walk along a curve towards a surface it nears at a grazing
+/// angle, where the distance alone (a step of gap over the speed) allows a small part of the way only.
+///
+/// # Preconditions
+/// `gap` ≥ 0 and `curvature` ≥ 0, `rate` not NaN.
+///
+/// # Cost
+/// O(1), one square root.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{second_order_reach, second_order_step};
+///
+/// // 8 away, nearing at the rate 2 while the rate may change by 1 per parameter: 8 − 2 s − s² / 2 = 0 at s = 2.472.
+/// assert!((second_order_step(8.0, -2.0, 1.0) - (20.0f64.sqrt() - 2.0)).abs() < 1e-12);
+/// // Without curvature the step of Newton, and no bound where the quantity does not near zero.
+/// assert_eq!(second_order_step(8.0, -2.0, 0.0), 4.0);
+/// assert_eq!(second_order_step(8.0, 2.0, 0.0), f64::INFINITY);
+/// // At rest it is the reach of the second order.
+/// assert!((second_order_step(1e-6, 0.0, 0.5) - second_order_reach(0.5, 1e-6)).abs() < 1e-15);
+/// ```
+pub fn second_order_step(gap: f64, rate: f64, curvature: f64) -> f64 {
+    assert!(gap >= 0.0, "a gap is not negative, got {gap}");
+    assert!(
+        curvature >= 0.0,
+        "a bound of a curvature is not negative, got {curvature}"
+    );
+    assert!(!rate.is_nan(), "a rate is a number");
+    let root = sqrt(rate * rate + 2.0 * curvature * gap);
+    if rate <= 0.0 {
+        // The form without cancellation: 2 · gap / (root + |rate|).
+        let below = root - rate;
+        return match (gap == 0.0, below == 0.0) {
+            (true, _) => 0.0,
+            (false, true) => f64::INFINITY,
+            (false, false) => 2.0 * gap / below,
+        };
+    }
+    if curvature == 0.0 {
+        return f64::INFINITY;
+    }
+    (rate + root) / curvature
+}
+
 /// How far from a point where two curves or surfaces touch they stay within the tolerance `tol` of each other by
 /// their second order along a direction in which their curvatures differ by `curvature_difference` (for surfaces an
 /// eigenvalue of the difference of their second fundamental forms): the distance d = √(2 · tol / |Δκ|) at which
@@ -981,6 +1030,49 @@ mod tests {
         // The distance at which the curvatures part them by tol, times the open angle, is tol.
         let d = second_order_reach(dk, tol);
         assert!((d * open - tol).abs() <= tol * 1e-12);
+    }
+
+    #[test]
+    fn the_second_order_step_ends_where_the_lower_bound_of_the_quantity_reaches_zero() {
+        // The general case: the bound gap + rate · s − curvature · s² / 2 is zero at the step, for a rate towards
+        // zero, away from it and at rest.
+        for (gap, rate, curvature) in [
+            (8.0, -2.0, 1.0),
+            (8.0, 2.0, 1.0),
+            (1e-6, -1e-3, 2.9e-4),
+            (3.0, 0.0, 0.25),
+            (1e-9, 0.5, 4.0),
+        ] {
+            let step = second_order_step(gap, rate, curvature);
+            let bound = gap + rate * step - curvature * step * step / 2.0;
+            assert!(
+                step > 0.0 && bound.abs() < 1e-9 * gap.max(1.0),
+                "{gap} {rate} {curvature}: {step} {bound}"
+            );
+        }
+        // The special cases against it: without curvature the step of Newton, the limit of ever less curvature; at
+        // rest the reach of the second order.
+        assert_eq!(second_order_step(8.0, -2.0, 0.0), 4.0);
+        assert!((second_order_step(8.0, -2.0, 1e-12) - 4.0).abs() < 1e-9);
+        assert!((second_order_step(3.0, 0.0, 0.25) - second_order_reach(0.25, 3.0)).abs() < 1e-12);
+        // No bound where the quantity cannot reach zero, and no step where it is there and does not leave.
+        assert_eq!(second_order_step(8.0, 2.0, 0.0), f64::INFINITY);
+        assert_eq!(second_order_step(8.0, 0.0, 0.0), f64::INFINITY);
+        assert_eq!(second_order_step(0.0, -1.0, 3.0), 0.0);
+        assert_eq!(second_order_step(0.0, 0.0, 0.0), 0.0);
+        assert_eq!(second_order_step(0.0, 1.0, 4.0), 0.5);
+        // A touch of the second order, gap = c · d² at the rate −2 c d with the curvature 2 c doubled as a margin:
+        // the step covers (√3 − 1) / 2 of the way d to the touch, whatever c and d.
+        for (c, d) in [(2.9e-4, 80.0), (0.5, 1e-3), (7.0, 1e-7)] {
+            let step = second_order_step(c * d * d, -2.0 * c * d, 2.0 * 2.0 * c);
+            assert!((step / d - (sqrt(3.0) - 1.0) / 2.0).abs() < 1e-9, "{c} {d}: {step}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a gap is not negative")]
+    fn the_second_order_step_refuses_a_negative_gap() {
+        second_order_step(-1.0, 0.0, 1.0);
     }
 
     #[test]
