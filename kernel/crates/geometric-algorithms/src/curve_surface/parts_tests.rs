@@ -19,7 +19,7 @@ const TOL: f64 = LINEAR_RESOLUTION;
 
 /// The planar patch S(u, v) = (x + u, y + v, 0) over [0, 1]² as a NURBS of `degree` with a regular net of control
 /// points, so that it is the plane exactly: bilinear, or bicubic as the faces of a flat bottom are.
-fn flat_patch(origin: (f64, f64), degree: usize) -> Surface {
+pub(super) fn flat_patch(origin: (f64, f64), degree: usize) -> Surface {
     let ends = vec![0.0; degree + 1].into_iter().chain(vec![1.0; degree + 1]).collect();
     let knots = Arc::new(KnotVector::new(degree, ends, false).expect("knots"));
     let at = |i: usize| i as f64 / degree as f64;

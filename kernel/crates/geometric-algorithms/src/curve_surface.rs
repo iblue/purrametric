@@ -93,6 +93,8 @@ mod band;
 mod monotone;
 #[cfg(test)]
 mod parts_tests;
+#[cfg(test)]
+mod place_tests;
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]: the closed form of the pair ([`Job::closed_form`]),
 /// otherwise the general way.
@@ -740,8 +742,8 @@ impl<'g> Job<'g> {
     /// left out; on a surface the probes take over the whole curve (an extrusion, a blend surface,
     /// [`Job::probes_whole_curve`]) a span whose box lies that far from
     /// every box of the span areas of the surface over `uv`; on any other surface (a NURBS, a sweep or a loft surface,
-    /// a spindle torus) none, all spans
-    /// one run. Every point the general way finds lies within that distance of the surface over `uv`
+    /// a spindle torus) none. With none left out all spans are one run, the boundaries of the curve's spans over the
+    /// range: so is the single place of a range of no width, which has no span to leave out. Every point the general way finds lies within that distance of the surface over `uv`
     /// ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the brackets
     /// between neighbouring start values lie in one span, the one that begins at the left of them), so leaving out such
     /// a span changes no point. The second value is true if a span was left out: then some start value lay beyond the
@@ -786,8 +788,11 @@ impl<'g> Job<'g> {
             open = true;
         }
         let kept: usize = runs.iter().map(|r| r.len() - 1).sum();
-        let pruned = kept + 1 < spans.len();
-        (runs, pruned)
+        if kept + 1 < spans.len() {
+            (runs, true)
+        } else {
+            (vec![spans], false)
+        }
     }
 
     /// The start values of the general way on the spans `spans` (neighbouring boundaries of the spans of the curve) and
@@ -1622,8 +1627,10 @@ impl<'g> Job<'g> {
         pruned: bool,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
         // A span left out lies beyond the tolerance of the surface, so the curve does not lie on it; with nothing left
-        // out the spans are one run.
-        if !pruned {
+        // out the spans are one run. A range no longer than the tolerance is no section whatever the curve does over
+        // it: a curve that lies on the surface over less is a point of its crossing or touch, as in a part of the band
+        // ([`Job::stretch_is_longer_than_tolerance`]).
+        if !pruned && is_longer_than(self.curve, self.t0, self.t1, self.tol) {
             let whole = if self.probes_whole_curve() {
                 self.check_whole(&runs[0].1)?
             } else {
@@ -2427,7 +2434,7 @@ impl<'g> Job<'g> {
     ///
     /// # Preconditions
     /// The probes do not take the whole curve on the surface ([`Job::probes_whole_curve`]), which decides by them
-    /// alone ([`Job::check_whole`]).
+    /// alone ([`Job::check_whole`]); the range is longer than the tolerance ([`is_longer_than`]).
     ///
     /// # Errors
     /// As for [`Job::fitted`].
@@ -2472,9 +2479,11 @@ impl<'g> Job<'g> {
 
     /// The whole range as a section on a surface the probes take over the whole curve ([`Job::probes_whole_curve`]):
     /// where the curve lies within the tolerance of the surface at every start value `probes` and at the denser start
-    /// values of the range ([`Job::stays_within`]) and is longer than the tolerance, its curve in the parameter plane
-    /// fitted ([`Job::fitted`]), with the largest distance at the start values as the deviation the fit adds to; empty
-    /// otherwise.
+    /// values of the range ([`Job::stays_within`]), its curve in the parameter plane fitted ([`Job::fitted`]), with the
+    /// largest distance at the start values as the deviation the fit adds to; empty otherwise.
+    ///
+    /// # Preconditions
+    /// The range is longer than the tolerance ([`is_longer_than`]).
     ///
     /// # Errors
     /// As for [`Job::fitted`].
@@ -2486,7 +2495,7 @@ impl<'g> Job<'g> {
         let within = probes
             .iter()
             .all(|p| classify(p.distance, self.tol) == Comparison::Within);
-        if !(within && is_longer_than(self.curve, self.t0, self.t1, self.tol) && self.stays_within(self.t0, self.t1)) {
+        if !(within && self.stays_within(self.t0, self.t1)) {
             return Ok(None);
         }
         let largest = largest_exact(
@@ -2700,9 +2709,11 @@ fn oriented_piece(points: &[Vec3], reach: f64) -> OrientedBox {
 }
 
 impl Job<'_> {
-    /// The pieces of the curve over [t0, t1] for the way on patches: per span its Taylor piece, halved while its
-    /// deviation exceeds [`NODE_APPROXIMATION_SHARE`] of its size. Empty where the curve has no approximation or a
-    /// piece stays coarse after [`CURVE_PIECE_MAX_HALVINGS`] halvings.
+    /// The pieces of the curve over [t0, t1] for the way on patches: per span that is no sliver ([`is_sliver`]) its
+    /// Taylor piece, halved while its deviation exceeds [`NODE_APPROXIMATION_SHARE`] of its size. Empty where the
+    /// pieces would not cover the range: where it has no span but slivers (a range of no width, or one within the
+    /// parameter resolution), where the curve has no approximation or a piece stays coarse after
+    /// [`CURVE_PIECE_MAX_HALVINGS`] halvings.
     ///
     /// # Cost
     /// An approximation per piece; one allocation.
@@ -2715,6 +2726,9 @@ impl Job<'_> {
             .filter(|w| !is_sliver(w[0], w[1]))
             .map(|w| (w[0], w[1], 0))
             .collect();
+        if pending.is_empty() {
+            return None;
+        }
         let mut pieces = Vec::new();
         while let Some((lo, hi, depth)) = pending.pop() {
             let approximation = self.curve.approximate(lo, hi)?;
