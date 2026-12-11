@@ -2422,6 +2422,58 @@ mod tests {
     }
 
     #[test]
+    fn a_move_face_codes_its_offset_and_the_round_it_cannot_build_again_with_their_objects() {
+        // The failures of a Move Face on the ball and the column: the moved faces no longer meet along an edge, the
+        // edges of a face pass each other, a round taken out cannot be built again. Each names its objects.
+        use pm_arena::Id;
+        use pm_operations::{BlendError, RebuildError};
+        use pm_topology::{EdgeId, FaceId, VertexId};
+        let mut names = NameTable::new();
+        let round = Name::numbered(None, Token::Fillet, 1);
+        let cases = [
+            (
+                OperationError::Skin(SkinError::EdgeLost(EdgeId::from_index(11))),
+                face(),
+                "Operation.Offset.EdgeLost",
+            ),
+            (
+                OperationError::Skin(SkinError::LoopsPass(FaceId::from_index(13))),
+                face(),
+                "Operation.Offset.LoopsPass",
+            ),
+            (
+                OperationError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0))),
+                face(),
+                "Operation.Offset.SurfaceEnds",
+            ),
+            (
+                OperationError::Rebuild(RebuildError::Fails(
+                    vec![FaceId::from_index(16)],
+                    Box::new(BlendError::NoCap(VertexId::from_index(4))),
+                )),
+                round.clone(),
+                "Operation.Offset.Blend",
+            ),
+            (
+                OperationError::Rebuild(RebuildError::InTheWay(FaceId::from_index(16))),
+                round,
+                "Operation.Offset.BlendInTheWay",
+            ),
+        ];
+        for (error, object, code) in cases {
+            let failure = OperationFailure {
+                operation: OperationKind::OffsetSolid,
+                error,
+                objects: vec![object.clone()],
+                position: None,
+            };
+            let view = error_view(&FeatureError::Operation(failure), &mut names);
+            assert_eq!(view.code, code);
+            assert_eq!(view.objects, vec![names.id(&object)], "{code}");
+        }
+    }
+
+    #[test]
     fn the_code_is_the_path_of_the_variants() {
         let mut names = NameTable::new();
         let view = error_view(

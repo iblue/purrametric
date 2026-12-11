@@ -1,0 +1,16 @@
+description = "The ball of radius 30 and the column of radius 18 starting in the plane through its centre, every edge between them and of the column rounded by 3, the end moved 12 into the material."
+
+# Checked against the general case: the ball and the column built with the moved face where it moves to and
+# rounded the same way give the same volume, area and counts (the test of pm-features that builds the general
+# case of each), as the sweep of the operation does for this case.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 28
+vertices = 16
+genus = 0
+volume = 156212.1253670719
+area = 16377.901098537204
+centroid = [-20.508842509644694, 0.00000000033717730514646986, -7.13147933310519]

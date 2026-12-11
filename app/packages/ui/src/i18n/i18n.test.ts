@@ -155,6 +155,33 @@ describe('the codes of a chamfer', () => {
   });
 });
 
+describe('the codes of a Move Face', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.LengthNotPositive',
+      'Parameter.NotSolid',
+      'Parameter.NothingLeft',
+      'Parameter.OnlyBlends',
+      'Reference.Lost',
+      'Operation.Offset.SurfaceEnds',
+      'Operation.Offset.Collapses',
+      'Operation.Offset.VertexSplits',
+      'Operation.Offset.EdgeLost',
+      'Operation.Offset.Steps',
+      'Operation.Offset.Crosses',
+      'Operation.Offset.LoopsPass',
+      'Operation.Offset.Unclosed',
+      'Operation.Offset.BlendInTheWay',
+      'Operation.Offset.Blend',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a draft', () => {
   it('have a text in both languages', () => {
     const codes = [

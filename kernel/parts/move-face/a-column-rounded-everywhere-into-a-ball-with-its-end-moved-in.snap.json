@@ -1,0 +1,139 @@
+{
+  "test": "move-face/a-column-rounded-everywhere-into-a-ball-with-its-end-moved-in",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 28,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 156212.1253670719,
+      "area": 16377.901098537204,
+      "centroid": [
+        -20.508842509644694,
+        3.3717730514646986e-10,
+        -7.13147933310519
+      ],
+      "min": [
+        -60.0,
+        -30.0,
+        -48.0
+      ],
+      "max": [
+        21.0,
+        30.0,
+        30.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 2 / Circle 1))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 2 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))), Rank 1›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))), Rank 2›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Revolve 1 · Side(Sketch 1 / Arc 1))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))))›",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1640,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 512,
+        "LeafCopies": 4,
+        "MarchingSteps": 56,
+        "NewtonSolves": 104,
+        "NewtonSteps": 135,
+        "Projections": 214,
+        "RootSteps": 67,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1687,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 29,
+        "BlendSections": 2177,
+        "Classifications": 108,
+        "CurveEvaluations": 25003,
+        "CurveSurfaceIntersections": 94,
+        "Fits": 69,
+        "IsolationParts": 288,
+        "LeafCopies": 38,
+        "MarchingSteps": 208,
+        "NewtonSolves": 5487,
+        "NewtonSteps": 4379,
+        "NotConverged": 12,
+        "Projections": 3619,
+        "QuadratureIntervals": 36,
+        "RootSteps": 1761,
+        "SurfaceEvaluations": 41304,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "BlendSections": 7,
+        "Classifications": 10,
+        "CurveEvaluations": 7789,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 1,
+        "IsolationParts": 226,
+        "LeafCopies": 70,
+        "MarchingSteps": 64,
+        "NewtonSolves": 356,
+        "NewtonSteps": 420,
+        "Projections": 825,
+        "QuadratureIntervals": 368,
+        "RootSteps": 76,
+        "SubdivisionPairs": 45,
+        "SurfaceEvaluations": 15077,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}
