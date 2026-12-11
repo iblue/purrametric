@@ -996,16 +996,20 @@ struct Rim {
 /// the solid, so it holds as the image of the solid only while what the solid hides there stays hidden: a face that
 /// goes on behind what stands on it (a ball inside the column that stands in it) and comes out through a face it did
 /// not touch, or is run into by one, changes the topology where the skin does not look. In the skin the loop is the
-/// one that runs along the image of an edge of it. A disc and a face that cuts it are looked at only where one of
-/// them or a face along the loop of the disc moved or is a step face: where all of them keep their place, the face
-/// cuts the disc exactly where it did.
+/// one on the image of its face that runs along the image of an edge of it, or of an edge of a face across it that
+/// kept no region and whose other loops the skin drew to it. What stands on a loop is united with the solid across
+/// concave edges and taken out of it across convex ones: a loop whose image has edges of another kind is the foot of
+/// something else, and its face is returned with a face across the image, before any disc is looked at. A disc and
+/// a face that cuts it are looked at only where one of them or a face along the loop of the disc moved or is a step
+/// face: where all of them keep their place, the face cuts the disc exactly where it did.
 ///
 /// # Preconditions
 /// `images` holds the image of every face of `body`, and `skin` is the skin of `body` under them.
 ///
 /// # Cost
-/// The loops of `body` and of the skin that bound discs, the convexity of every edge of those of `body` at one place;
-/// [`cut_continuations`] on the skin for the pairs with a face that moved, and on `body` for the pairs found there.
+/// The loops of `body` and of the skin that bound discs, the convexity of every edge of those of `body` and of
+/// their images at one place; [`cut_continuations`] on the skin for the pairs with a face that moved, and on `body`
+/// for the pairs found there.
 fn uncovered(
     world: &mut World,
     body: BodyId,
@@ -1015,20 +1019,6 @@ fn uncovered(
     let stood_on: Vec<(FaceId, usize)> = loops_with_discs(world, body)
         .into_iter()
         .filter(|&foot| kind_of(world, &[foot]).is_some())
-        .collect();
-    let edges: BTreeSet<EdgeId> = stood_on
-        .iter()
-        .flat_map(|&(face, index)| ring_of(world, face, index))
-        .collect();
-    let along: BTreeSet<EdgeId> = skin
-        .edges
-        .iter()
-        .filter(|(old, _)| edges.contains(old))
-        .map(|&(_, new)| new)
-        .collect();
-    let still: Vec<(FaceId, usize)> = loops_with_discs(world, skin.body)
-        .into_iter()
-        .filter(|&(face, index)| ring_of(world, face, index).iter().any(|edge| along.contains(edge)))
         .collect();
     let sources: BTreeMap<FaceId, SkinFace> = world
         .body(skin.body)
@@ -1040,6 +1030,61 @@ fn uncovered(
             (face.id(), source)
         })
         .collect();
+    // Per loop a feature can stand on the edges whose images run along its image: its own, and those of a face
+    // across it that kept no region, whose other loops the skin drew to this one.
+    let kept: BTreeSet<FaceId> = skin.faces.iter().map(|&(old, _)| old).collect();
+    let feet: Vec<((FaceId, usize), BTreeSet<EdgeId>)> = stood_on
+        .iter()
+        .map(|&(face, index)| {
+            let mut edges: BTreeSet<EdgeId> = ring_of(world, face, index).into_iter().collect();
+            let gone: Vec<EdgeId> = edges
+                .iter()
+                .flat_map(|&edge| world.edge(edge).faces().collect::<Vec<_>>())
+                .filter(|across| !kept.contains(&across.id()))
+                .flat_map(|across| across.edges().map(|e| e.id()).collect::<Vec<_>>())
+                .collect();
+            edges.extend(gone);
+            ((face, index), edges)
+        })
+        .collect();
+    let image_of_edge: BTreeMap<EdgeId, EdgeId> = skin.edges.iter().map(|&(old, new)| (new, old)).collect();
+    let foot_of = |face: FaceId, ring: &[EdgeId]| {
+        feet.iter()
+            .find(|((old_face, _), edges)| {
+                sources[&face] == SkinFace::Image(*old_face)
+                    && ring
+                        .iter()
+                        .any(|new| image_of_edge.get(new).is_some_and(|old| edges.contains(old)))
+            })
+            .map(|&(foot, _)| foot)
+    };
+    let along: BTreeSet<EdgeId> = skin
+        .edges
+        .iter()
+        .filter(|(old, _)| feet.iter().any(|(_, edges)| edges.contains(old)))
+        .map(|&(_, new)| new)
+        .collect();
+    let still: Vec<(FaceId, usize)> = loops_with_discs(world, skin.body)
+        .into_iter()
+        .filter(|&(face, index)| ring_of(world, face, index).iter().any(|edge| along.contains(edge)))
+        .collect();
+    // What stands on a loop is united with the solid across concave edges and taken out of it across convex ones:
+    // a loop of the skin whose edges are of another kind than those of the loop it is the image of is the foot of
+    // something else.
+    for &(face, index) in &still {
+        let ring = ring_of(world, face, index);
+        let Some(old) = foot_of(face, &ring) else {
+            continue;
+        };
+        if kind_of(world, &[(face, index)]) != kind_of(world, &[old]) {
+            let across = ring
+                .iter()
+                .flat_map(|&edge| world.edge(edge).faces().map(|f| f.id()).collect::<Vec<_>>())
+                .find(|other| *other != face)
+                .expect("an edge of a solid has two faces");
+            return Some((sources[&face], sources[&across]));
+        }
+    }
     let moved = |face: &FaceId| match sources[face] {
         SkinFace::Image(old) => !images[&old].is_identity(),
         SkinFace::Step(_) => true,
@@ -1338,7 +1383,7 @@ mod tests {
     use crate::boolean_tests::{ball, block, name_all};
     use crate::local::tests::keep;
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
-    use crate::local_sweep_tests::{Layout, Part};
+    use crate::local_sweep_tests::{Layout, Part, layouts};
     use crate::prelude::*;
 
     /// The radius of the ball of [`ball_and_column`].
@@ -1511,6 +1556,53 @@ mod tests {
         );
         world.remove_body(skin.body);
         assert_the_ball_grows(&mut world, body, &images, grown);
+    }
+
+    #[test]
+    fn a_loop_whose_edges_change_their_kind_is_the_foot_of_something_else() {
+        // A column of radius 5 through a ball of radius 30, 4 beside its centre, 45 to either side. The ball grown by
+        // 19 covers the rims of the column: the two pieces of its side keep no region, and the skin draws the sphere
+        // together with the start and with the end, a ball cut off by two planes. The column stood on the sphere
+        // across concave edges, the planes cut it across convex ones: the operation gives the larger ball alone.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "through")
+            .expect("the layout of a column through the ball")
+            .1;
+        let grown = 19.0;
+        let mut world = World::new();
+        let body = layout.united(&mut world).expect("the union")[0];
+        name_all(&mut world);
+        let sphere = layout.faces(&world, body, Part::Sphere)[0];
+        let image = |face: FaceId| {
+            if face == sphere {
+                FaceImage::offset(grown)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
+        let skin = skin::solid_skin(&mut world, body, image, keep)
+            .expect("the skin holds")
+            .expect("something is left");
+        assert_eq!(world.body(skin.body).faces().count(), 3);
+        let caps: Vec<FaceId> = [Part::Start, Part::End]
+            .into_iter()
+            .flat_map(|part| layout.faces(&world, body, part))
+            .collect();
+        let Some((SkinFace::Image(face), SkinFace::Image(other))) = uncovered(&mut world, body, &images, &skin) else {
+            panic!("the feet of the column have become other feet");
+        };
+        assert_eq!(face, sphere);
+        assert!(caps.contains(&other), "{other:?}");
+        world.remove_body(skin.body);
+        let [result] = image_of_solid(&mut world, body, image, keep, Reading::Pieces).expect("the ball grows")[..]
+        else {
+            panic!("one solid");
+        };
+        let general = layout.moved(Part::Sphere, grown).united(&mut world).expect("the union")[0];
+        assert_eq!(world.body(result).faces().count(), 1);
+        assert_same_solid(&world, result, general);
     }
 
     #[test]

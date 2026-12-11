@@ -274,11 +274,12 @@ impl Bands {
 }
 
 /// The bands among `spines`, the sharp edges of one layer just taken out of `body`, that are of the blend of all
-/// their supports share, each with the band that stands for it. Bands are alike where they have the same supports on
-/// the same sides and the same cross section, without a course: they are pieces of one blend between two faces (a
-/// round that runs over the mitre with another round twice, a round on each of two rings between a ball and the
-/// column through it), and which of them lies on which edge says nothing but which of their names a face built again
-/// keeps. The bands that are alike are of all their supports share where together they lie under every edge between
+/// their supports share, each with the band that stands for it. The supports of a band are what their names say, as
+/// a face of a result is found by its name: two faces of one name (the two pieces of the side of a column through a
+/// ball) are one support. Bands are alike where they have the same supports on the same sides and the same cross
+/// section, without a course: they are pieces of one blend between two faces (a round that runs over the mitre with
+/// another round twice, a round on each of the two rings between a ball and the column through it), and which of
+/// them lies on which edge says nothing but which of their names a face built again keeps. The bands that are alike are of all their supports share where together they lie under every edge between
 /// the two faces and no other band of the layer lies between them; the lowest of them stands for them. Any other
 /// band is told apart from what else lies between its supports by the path of its chain: one beside an edge that was
 /// left sharp, one of two blends of different sections between the same faces, one with a course, whose control
@@ -288,11 +289,13 @@ impl Bands {
 /// O(bands²) comparisons of supports and sections, and per band of a group the search of the edges of the body for
 /// the two supports, O(edges).
 fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, FaceId> {
+    // A face of the result is found by its name, so the supports of a band are what their names say.
+    let named = |spine: &Spine| spine.supports.map(|f| world.face(f).name());
     let same_pair = |a: &Spine, b: &Spine| {
-        (a.supports[0] == b.supports[0] && a.supports[1] == b.supports[1])
-            || (a.supports[0] == b.supports[1] && a.supports[1] == b.supports[0])
+        let ([a0, a1], [b0, b1]) = (named(a), named(b));
+        (a0 == b0 && a1 == b1) || (a0 == b1 && a1 == b0)
     };
-    let alike = |a: &Spine, b: &Spine| a.supports == b.supports && a.section == b.section && !b.has_courses();
+    let alike = |a: &Spine, b: &Spine| named(a) == named(b) && a.section == b.section && !b.has_courses();
     let mut lead = BTreeMap::new();
     for spine in spines {
         let group = || spines.iter().filter(|other| same_pair(spine, other));
@@ -301,8 +304,7 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
         }
         let mut under: Vec<EdgeId> = group().flat_map(|other| other.edges.iter().copied()).collect();
         under.sort_unstable();
-        let [a, b] = spine.supports.map(|f| world.face(f).name());
-        if under == edges_between(world, body, [a, b]) {
+        if under == edges_between(world, body, named(spine)) {
             let first = group()
                 .map(|other| other.round)
                 .min()
@@ -783,8 +785,13 @@ pub(crate) mod tests {
     /// faces of each pair of `rounds` rounded, against the general case: the ball and the column built with the face
     /// moved, united and rounded alike on the edges that were there before.
     fn assert_as_built_anew(rounds: &[[Part; 2]], part: Part, distance: f64) {
+        assert_layout_as_built_anew(ball_and_column(), rounds, part, distance);
+    }
+
+    /// [`assert_as_built_anew`] for the ball and the column of `layout`.
+    fn assert_layout_as_built_anew(layout: Layout, rounds: &[[Part; 2]], part: Part, distance: f64) {
         let case = Case {
-            layout: ball_and_column(),
+            layout,
             rounds: rounds.to_vec(),
             radius: ROUND_RADIUS,
             part,
@@ -835,6 +842,31 @@ pub(crate) mod tests {
         // The end shares no edge with that round. Moved into the ball it gets an edge with the sphere, which again
         // only the features build: every blend is taken out.
         assert_as_built_anew(&[[Part::Sphere, Part::Side]], Part::End, -31.0);
+    }
+
+    #[test]
+    fn a_blend_cut_far_along_its_run_lies_between_its_contacts() {
+        // The round between the sphere and the side ends at the start, which moves into the column by 19 and by 17:
+        // the plane cuts the tube of the round in a closed curve, of which the end of the round is the arc between
+        // its two contact curves. The image of the middle of the old end, found beside it, lies on the other arc.
+        for distance in [-19.0, -17.0] {
+            assert_as_built_anew(&[[Part::Sphere, Part::Side]], Part::Start, distance);
+        }
+    }
+
+    #[test]
+    fn two_rounds_between_faces_of_one_name_are_one_blend() {
+        // A column through the ball: its side is two faces of one name, and the round between the sphere and the
+        // side two rings, each a chain of its own. The names of their supports do not tell them apart, and need
+        // not: the round is that of every edge between the two names.
+        let through = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "through")
+            .expect("the layout of a column through the ball")
+            .1;
+        for (part, distance) in [(Part::Sphere, 4.0), (Part::Side, -1.0), (Part::Start, 8.0)] {
+            assert_layout_as_built_anew(through, &[[Part::Sphere, Part::Side]], part, distance);
+        }
     }
 
     #[test]

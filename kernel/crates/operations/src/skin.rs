@@ -3149,6 +3149,57 @@ impl SideLane<'_> {
     }
 }
 
+/// The parts into which a lane is cut where the turn of its loop is read ([`turn_of`]): its ends and three places
+/// between, at which a lane that is an arc of a whole circle in the parameter plane still shows which way it turns.
+const TURN_PARTS: usize = 4;
+
+/// The way the loop `lanes` (all its lanes, in its order) turns in the parameter plane of `surface`: Greater where
+/// it runs counterclockwise around what it encloses, Less where clockwise, by the sign of the area the chords
+/// between [`TURN_PARTS`] places of each lane enclose. The curves of the lanes need not form a chain: each is moved
+/// by whole periods to begin nearest to where the one before it ends ([`SurfaceEval::unrolled`]); what is left
+/// between them is the side of the parameter plane the loop runs along at a pole, a chord like any other. None for
+/// a loop that winds around the surface (it ends half a period or more from where it began, and encloses nothing),
+/// and for one whose chords enclose no area at the resolution of its parameters.
+///
+/// # Cost
+/// [`TURN_PARTS`] evaluations of the curve of each lane in the parameter plane.
+fn turn_of(lanes: &[SideLane<'_>], surface: &Surface) -> Option<Ordering> {
+    let first = lanes.first()?;
+    let origin = first.pcurve.eval(first.at(0.0));
+    // The place reached, twice the area the chords so far enclose with the origin, and their length.
+    let (mut at, mut area, mut length) = (origin, 0.0, 0.0);
+    for lane in lanes {
+        let start = lane.pcurve.eval(lane.at(0.0));
+        let shift = surface.unrolled(start, at) - start;
+        for k in 0..=TURN_PARTS {
+            let to = lane.pcurve.eval(lane.at(k as f64 / TURN_PARTS as f64)) + shift;
+            area += (at - origin).cross(to - at);
+            length += (to - at).length();
+            at = to;
+        }
+    }
+    let at = at - origin;
+    let (period_u, period_v) = surface.periods();
+    let winds = |closure: f64, period: Option<f64>| {
+        period.is_some_and(|period| {
+            compare_exact(
+                closure.abs(),
+                period / 2.0,
+                "where a loop ends from where it began along a period of its surface: no period or a whole number \
+                 of them up to the resolution, which half a period tells apart",
+            ) != Ordering::Less
+        })
+    };
+    if winds(at.x, period_u) || winds(at.y, period_v) {
+        return None;
+    }
+    match classify(area, pm_numerics::parameter_resolution_at(length) * length) {
+        Comparison::Greater => Some(Ordering::Greater),
+        Comparison::Less => Some(Ordering::Less),
+        Comparison::Within => None,
+    }
+}
+
 /// On which side of the loop `lanes` (in the order of the loop) on the surface `surface` (with the normal of the
 /// face, `sign` against that of the surface) the point `p`, of the tolerance `tol`, lies, seen at the point q of the
 /// loop nearest to it. The face lies left of every lane, in the direction normal × tangent; the part of p − q in the
@@ -3258,12 +3309,15 @@ enum LoopSides {
 /// How the loops of `face` lie to each other in `plan` ([`LoopSides`]): every point at [`LOOP_PLACES`] of each lane of
 /// one loop against every other loop ([`side_of`]), on the offset and on the face, each against the tolerance of its
 /// own edge and that of the nearest lane of the other loop. The edges of a gap are no lanes; a lane of a ring drawn
-/// into another ([`Gaps::kept_of`]) lies on the new curve of that one. A face of one loop keeps its sides; a loop that
-/// crosses another between those points is not seen.
+/// into another ([`Gaps::kept_of`]) lies on the new curve of that one. A loop that crosses another between those
+/// points is not seen. Before that every loop that keeps all its lanes against itself: it turns around what it
+/// encloses in the parameter plane as it did ([`turn_of`]); one that turns the other way bounds what was not the
+/// face (an edge on the other arc of a closed branch between its ends), and the loops cross.
 ///
 /// # Cost
 /// For a face of k loops of n lanes, O(k · n²) projections onto curves, and per lane a search of the edges of the plan
-/// for its new curve; nothing for a face of one loop.
+/// for its new curve and [`TURN_PARTS`] evaluations of its old and of its new curve in the parameter plane; for a
+/// face of one loop only the latter.
 fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -> LoopSides {
     // The edges of a gap are drawn together: they are no lanes of the loops, old or new.
     let loops: Vec<Vec<LaneRef<'_>>> = face
@@ -3275,9 +3329,6 @@ fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -
         })
         .filter(|lanes: &Vec<LaneRef<'_>>| !lanes.is_empty())
         .collect();
-    if loops.len() < 2 {
-        return LoopSides::Kept;
-    }
     let face_plan = &plan.faces[index[&face.id()]].1;
     // The new edge of a lane: the one whose plan holds the lane.
     let edge_at = |lane: LaneRef<'_>| {
@@ -3327,6 +3378,32 @@ fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -
                 .collect()
         })
         .collect();
+    // A loop that keeps all its lanes turns around what it encloses as it did, the other way where the image faces
+    // the other side of its surface: one that turns against that bounds what was not the face.
+    let whole: BTreeSet<usize> = face
+        .loops()
+        .map(|l| l.lanes().count())
+        .filter(|&lanes| lanes > 0)
+        .enumerate()
+        .filter(|&(k, lanes)| loops.get(k).is_some_and(|kept| kept.len() == lanes))
+        .map(|(k, _)| k)
+        .collect();
+    if loops.len() == face.loops().count() {
+        for &k in &whole {
+            let (was, is) = (turn_of(&old[k], face.surface()), turn_of(&new[k], &face_plan.surface));
+            let expected = if face.facing() == face_plan.facing {
+                was
+            } else {
+                was.map(Ordering::reverse)
+            };
+            if was.is_some() && is.is_some() && is != expected {
+                return LoopSides::Cross;
+            }
+        }
+    }
+    if loops.len() < 2 {
+        return LoopSides::Kept;
+    }
     let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
     let (mut kept, mut left) = (false, false);
     for i in 0..loops.len() {
@@ -4078,6 +4155,76 @@ mod tests {
         assert!((end - (TAU - 0.3)).abs() < 1e-12 && off < 1e-12, "{end} {off}");
         let (foot, _) = at_point(&on_a_circle(None, false), 0, point, None).expect("on the circle");
         assert!((foot - (TAU - 0.3)).abs() < 1e-12, "{foot}");
+    }
+
+    /// The way the loop along the straight chords between `corners`, each run from its corner to the next and the
+    /// last one back to the first, turns on `surface`. A corner given as a pair lets the chord that ends there end at
+    /// its first place and the next begin at its second: a curve moved by a period, or the two places of a pole.
+    fn turn_along(surface: &Surface, corners: &[(Vec2, Vec2)]) -> Option<Ordering> {
+        let curve = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let chords: Vec<PCurve> = (0..corners.len())
+            .map(|k| {
+                let (from, to) = (corners[k].1, corners[(k + 1) % corners.len()].0);
+                PCurve::Line2(pm_geometry::Line2::new(from, to - from))
+            })
+            .collect();
+        let lanes: Vec<SideLane<'_>> = chords
+            .iter()
+            .map(|pcurve| SideLane {
+                curve: &curve,
+                pcurve,
+                range: (0.0, 1.0),
+                along: true,
+                tol: LINEAR_RESOLUTION,
+            })
+            .collect();
+        turn_of(&lanes, surface)
+    }
+
+    #[test]
+    fn a_loop_turns_the_way_it_runs_around_what_it_encloses() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(frame));
+        let at = |u: f64, v: f64| (Vec2::new(u, v), Vec2::new(u, v));
+        let square = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+        assert_eq!(turn_along(&plane, &square), Some(Ordering::Greater));
+        let backward: Vec<_> = square.iter().rev().copied().collect();
+        assert_eq!(turn_along(&plane, &backward), Some(Ordering::Less));
+        // A loop that encloses no area has no turn.
+        assert_eq!(turn_along(&plane, &[at(0.0, 0.0), at(1.0, 0.0)]), None);
+    }
+
+    #[test]
+    fn the_turn_of_a_loop_does_not_depend_on_the_period_its_curves_lie_in() {
+        // The same square on a cylinder, its second chord one period on: the special case against the general one.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(pm_geometry::Cylinder::new(frame, 10.0));
+        let at = |u: f64, v: f64| (Vec2::new(u, v), Vec2::new(u, v));
+        let on = |turns: f64| (Vec2::new(1.0, 0.0), Vec2::new(1.0 + turns * TAU, 0.0));
+        let back = |turns: f64| (Vec2::new(1.0 + turns * TAU, 1.0), Vec2::new(1.0, 1.0));
+        let general = turn_along(&cylinder, &[at(0.0, 0.0), on(0.0), back(0.0), at(0.0, 1.0)]);
+        assert_eq!(general, Some(Ordering::Greater));
+        assert_eq!(
+            turn_along(&cylinder, &[at(0.0, 0.0), on(1.0), back(1.0), at(0.0, 1.0)]),
+            general
+        );
+        // A loop once around the cylinder encloses nothing.
+        let around = [(Vec2::new(TAU, 0.0), Vec2::new(0.0, 0.0)), at(TAU / 2.0, 0.0)];
+        assert_eq!(turn_along(&cylinder, &around), None);
+    }
+
+    #[test]
+    fn a_loop_through_a_pole_runs_along_the_side_of_the_parameter_plane_there() {
+        // A triangle on a sphere: along the equator, up a meridian to the north pole, down another. At the pole the
+        // loop goes from one meridian to the other without an edge, along the side v = π/2.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame, 10.0));
+        let at = |u: f64, v: f64| (Vec2::new(u, v), Vec2::new(u, v));
+        let pole = (Vec2::new(1.0, TAU / 4.0), Vec2::new(0.0, TAU / 4.0));
+        assert_eq!(
+            turn_along(&sphere, &[at(0.0, 0.0), at(1.0, 0.0), pole]),
+            Some(Ordering::Greater)
+        );
     }
 
     #[test]
