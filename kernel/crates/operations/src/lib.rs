@@ -2028,7 +2028,9 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend: nothing would change.
     /// [`LocalOperationError::Offset`] with the errors of [`OperationsWorld::offset_solid`] on the solid without the
-    /// blends taken out. [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage, the path of
+    /// blends taken out; [`LocalOperationError::OffsetUnderBlends`] where such an error names an object that exists
+    /// only once blends are taken out (the sharp edge under a blend), with the blends of `body` it lies under.
+    /// [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage, the path of
     /// its chain by the names of its supports is not unique, or blends stand on each other in a ring, where the supports of a blend share no edge in the
     /// result, or where the blend fails on its edges there. The world is unchanged then.
     ///

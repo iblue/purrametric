@@ -42,9 +42,19 @@ pub(crate) fn solids_of(
 /// state it ran on, which the failure left unchanged: the error of the skin with the face, the edge or the vertex it
 /// names; that of a boolean between pieces of the solid with none, since those pieces are gone again.
 pub(crate) fn offset_failure(world: &World, error: SolidOffsetError) -> FeatureError {
-    let (error, objects) = match error {
-        SolidOffsetError::Skin(error) => (OperationError::Skin(error), skin_objects(world, error)),
-        SolidOffsetError::Boolean(error) => (OperationError::Boolean(Box::new(error)), Vec::new()),
+    let objects = match error {
+        SolidOffsetError::Skin(error) => skin_objects(world, error),
+        SolidOffsetError::Boolean(_) => Vec::new(),
+    };
+    offset_failure_at(error, objects)
+}
+
+/// The failure of a feature whose local operation fails with `error` ([`OperationKind::OffsetSolid`]) at the objects
+/// named `objects`.
+fn offset_failure_at(error: SolidOffsetError, objects: Vec<Name>) -> FeatureError {
+    let error = match error {
+        SolidOffsetError::Skin(error) => OperationError::Skin(error),
+        SolidOffsetError::Boolean(error) => OperationError::Boolean(Box::new(error)),
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::OffsetSolid,
@@ -57,8 +67,8 @@ pub(crate) fn offset_failure(world: &World, error: SolidOffsetError) -> FeatureE
 /// The failure of a feature whose local operation with the blends built again
 /// ([`pm_operations::OperationsWorld::local_operation`]) fails with `error`, in `world`, the state it ran on, which the
 /// failure left unchanged, for the faces `faces` chosen on the solid: [`ParameterError::OnlyBlends`] with those faces
-/// where every one is a blend; the failure of the offset as [`offset_failure`] gives it; a blend that is not built
-/// again ([`OperationError::Rebuild`]) with the names of the blends it names.
+/// where every one is a blend; the failure of the offset as [`offset_failure`] gives it, at the blends it lies under
+/// where it names an object that exists only once they are taken out; a blend that is not built again ([`OperationError::Rebuild`]) with the names of the blends it names.
 pub(crate) fn local_failure(world: &World, error: LocalOperationError, faces: &[FaceId]) -> FeatureError {
     let rebuild = match error {
         LocalOperationError::OnlyBlends => {
@@ -66,6 +76,10 @@ pub(crate) fn local_failure(world: &World, error: LocalOperationError, faces: &[
             return FeatureError::Parameter(ParameterError::OnlyBlends { faces });
         }
         LocalOperationError::Offset(error) => return offset_failure(world, error),
+        LocalOperationError::OffsetUnderBlends(blends, error) => {
+            let objects = blends.iter().filter_map(|&face| world.face_name(face)).collect();
+            return offset_failure_at(error, objects);
+        }
         LocalOperationError::Rebuild(error) => error,
     };
     let objects = match &rebuild {

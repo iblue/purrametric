@@ -74,7 +74,7 @@ use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRe
 use crate::blend::{
     BandChain, BlendError, Joint, JointNames, LeftLane, Spine, Unblended, blend_again, left_lanes, path_of, unblend,
 };
-use crate::skin::{FaceImage, SkinCell};
+use crate::skin::{FaceImage, SkinCell, SkinError, SkinFace};
 use crate::solid_offset::{self, Reading, SolidOffsetError};
 
 /// Why a local operation on a solid has no result.
@@ -83,9 +83,13 @@ pub enum LocalOperationError {
     /// Every face chosen is a blend: a blend has no shape of its own to move, so nothing changes. The size of a blend
     /// is changed in the feature that made it.
     OnlyBlends,
-    /// The offset of the solid without the blends taken out fails. Its objects are those of the solid given, or
-    /// objects the world does not hold: a sharp edge under a blend taken out, an edge grown up to it and its vertices.
+    /// The offset of the solid without the blends taken out fails. Its objects are those of the solid given.
     Offset(SolidOffsetError),
+    /// The offset of the solid without the blends taken out fails at an object the solid given does not hold: a sharp
+    /// edge under a blend taken out, or a vertex at which such edges end. The blend faces of the solid given that the
+    /// object lies under ([`blends_over`]), and the failure: its objects are those of a working copy that is dropped,
+    /// so it tells the kind of the failure and the blends tell where.
+    OffsetUnderBlends(Vec<FaceId>, SolidOffsetError),
     /// A blend taken out is not built again.
     Rebuild(RebuildError),
 }
@@ -146,10 +150,12 @@ pub(crate) fn local_operation(
             Ok(None) => {}
             Err(failure) => {
                 // The solid with the blends left in it has no image: more of them are taken out.
-                let widens = matches!(
-                    failure,
-                    (Stage::Image, LocalOperationError::Offset(SolidOffsetError::Skin(_)))
-                );
+                let widens = failure.0 == Stage::Image
+                    && matches!(
+                        failure.1,
+                        LocalOperationError::Offset(SolidOffsetError::Skin(_))
+                            | LocalOperationError::OffsetUnderBlends(_, SolidOffsetError::Skin(_))
+                    );
                 // The failure of the reach that got furthest says why, and of two that got equally far the narrower.
                 if first.as_ref().is_none_or(|(stage, _)| failure.0 > *stage) {
                     first = Some(failure);
@@ -242,6 +248,90 @@ enum Stage {
     BuiltAgain,
 }
 
+/// The blends taken out (`unblended`, by their faces in the solid given) that the objects of `error` lie under which
+/// only the working copy `work` holds, not `world`, the world given: a sharp edge lies under its blend, a vertex or
+/// another edge under the blends whose sharp edges end at it or share a vertex with it. An object of the working copy
+/// that lies under none of them in particular was still made by taking the blends out, and stands for all of them.
+/// Empty where `world` holds every object `error` names, and for a failure that names none (a boolean between pieces).
+/// Ascending, each once.
+///
+/// # Preconditions
+/// `work` is a version of `world` in which the blends of `unblended` are taken out, as the failed offset left it:
+/// unchanged.
+///
+/// # Cost
+/// O(sharp edges of `unblended`) per object the failure names, of which there are at most two.
+fn blends_over(world: &World, work: &World, unblended: &[&Unblended], error: &SolidOffsetError) -> Vec<FaceId> {
+    let SolidOffsetError::Skin(skin) = error else {
+        return Vec::new();
+    };
+    let step = |face: &SkinFace| match *face {
+        SkinFace::Step(edge) => Some(edge),
+        SkinFace::Image(_) => None,
+    };
+    let image = |face: &SkinFace| match *face {
+        SkinFace::Image(face) => Some(face),
+        SkinFace::Step(_) => None,
+    };
+    let (faces, edges, vertices): (Vec<FaceId>, Vec<EdgeId>, Vec<VertexId>) = match skin {
+        SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) | SkinError::Unclosed(face) => {
+            (vec![*face], Vec::new(), Vec::new())
+        }
+        SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => {
+            (Vec::new(), vec![*edge], Vec::new())
+        }
+        SkinError::VertexSplits(vertex) => (Vec::new(), Vec::new(), vec![*vertex]),
+        SkinError::Crosses(a, b) => (
+            [a, b].into_iter().filter_map(image).collect(),
+            [a, b].into_iter().filter_map(step).collect(),
+            Vec::new(),
+        ),
+    };
+    let spines = || unblended.iter().flat_map(|unblended| &unblended.spines);
+    let ends = |edge: EdgeId| {
+        let edge = work.edge(edge);
+        [edge.start(), edge.end()].map(|end| end.map(|vertex| vertex.id()))
+    };
+    // The blends whose sharp edges end at one of `at`.
+    let ending_at = |at: &[VertexId]| -> Vec<FaceId> {
+        spines()
+            .filter(|spine| {
+                spine
+                    .edges
+                    .iter()
+                    .any(|&sharp| ends(sharp).iter().flatten().any(|end| at.contains(end)))
+            })
+            .map(|spine| spine.round)
+            .collect()
+    };
+    let mut over: BTreeSet<FaceId> = BTreeSet::new();
+    let mut under_none = false;
+    for &edge in edges.iter().filter(|&&edge| world.edges().try_get(edge).is_none()) {
+        let mut found: Vec<FaceId> = spines()
+            .filter(|spine| spine.edges.contains(&edge))
+            .map(|spine| spine.round)
+            .collect();
+        if found.is_empty() {
+            found = ending_at(&ends(edge).into_iter().flatten().collect::<Vec<_>>());
+        }
+        under_none |= found.is_empty();
+        over.extend(found);
+    }
+    for &vertex in vertices
+        .iter()
+        .filter(|&&vertex| world.vertices().try_get(vertex).is_none())
+    {
+        let found = ending_at(&[vertex]);
+        under_none |= found.is_empty();
+        over.extend(found);
+    }
+    under_none |= faces.iter().any(|&face| world.faces().try_get(face).is_none());
+    if under_none {
+        over.extend(spines().map(|spine| spine.round));
+    }
+    over.into_iter().collect()
+}
+
 /// The local operation on `body` with the blends `taken` taken out and built again ([`local_operation`]): the faces of
 /// the solid without them under their images (`image_of`), named by `name`.
 ///
@@ -267,13 +357,10 @@ fn without_blends(
     image_of: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Option<Vec<BodyId>>, (Stage, LocalOperationError)> {
-    let image = |world: &mut World| {
-        solid_offset::image_of_solid(world, body, image_of, name, Reading::Pieces)
-            .map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))
-    };
+    let image = |world: &mut World| solid_offset::image_of_solid(world, body, image_of, name, Reading::Pieces);
     let beside = beside_blends_left(world, body, taken, name);
     if taken.is_empty() {
-        let result = image(world)?;
+        let result = image(world).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
         if blends_left_hold(world, &result, &beside) {
             return Ok(Some(result));
         }
@@ -320,7 +407,19 @@ fn without_blends(
         }
         out.push((unblended, bands));
     }
-    let offset = image(&mut work)?;
+    // A failure names objects of the solid given: for one that only the working copy holds, the blends it lies under.
+    let offset = match image(&mut work) {
+        Ok(offset) => offset,
+        Err(error) => {
+            let unblended: Vec<&Unblended> = out.iter().map(|(unblended, _)| unblended).collect();
+            let blends = blends_over(world, &work, &unblended, &error);
+            let failure = match blends.is_empty() {
+                true => LocalOperationError::Offset(error),
+                false => LocalOperationError::OffsetUnderBlends(blends, error),
+            };
+            return Err((Stage::Image, failure));
+        }
+    };
     // What has come to lie beside a blend left in the solid has cut the edge of that blend, and the blends built
     // again would end at a blend that is not what it was.
     if !blends_left_hold(&work, &offset, &beside) {
@@ -1145,6 +1244,50 @@ pub(crate) mod tests {
             matches!(error, LocalOperationError::Rebuild(RebuildError::Fails(..))),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_failure_at_a_sharp_edge_under_a_blend_names_the_blend() {
+        // The column that starts inside the ball, the edge between the sphere and the side rounded, the ball shrunk
+        // by 23 past the hidden start of the column. With the round left in, the solid has no image; with it taken
+        // out, the sharp ring where the side enters the sphere is lost. The solid given has no such ring: the failure
+        // names the round the ring lies under. With the sharp solid the ring is its own edge, and the failure names
+        // it.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "start-inside")
+            .expect("the layout of a column that starts inside the ball")
+            .1;
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        let body = bodies[0];
+        let sphere = layout.faces(&world, body, Part::Sphere);
+        let ring = layout.edges_between(&world, body, [Part::Sphere, Part::Side]);
+        let sharp = world
+            .local_operation(body, &sphere, |_| FaceImage::offset(-23.0), keep)
+            .expect_err("the ring is lost");
+        let LocalOperationError::Offset(SolidOffsetError::Skin(SkinError::EdgeLost(lost))) = sharp else {
+            panic!("{sharp:?}");
+        };
+        assert_eq!(vec![lost], ring);
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Sphere, Part::Side]], ROUND_RADIUS).expect("the round"));
+        let rounds: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|face| matches!(face.blend(), Some(BlendKind::Section(_))))
+            .map(|face| face.id())
+            .collect();
+        assert_eq!(rounds.len(), 1, "one round");
+        let sphere = layout.faces(&world, body, Part::Sphere);
+        let error = world
+            .local_operation(body, &sphere, |_| FaceImage::offset(-23.0), keep)
+            .expect_err("the ring under the round is lost");
+        let LocalOperationError::OffsetUnderBlends(blends, SolidOffsetError::Skin(SkinError::EdgeLost(lost))) = error
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!(blends, rounds);
+        assert!(world.edges().try_get(lost).is_none(), "an edge of the working copy");
     }
 
     #[test]

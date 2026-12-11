@@ -502,6 +502,8 @@ The tolerances of the points, branches and corners are those of the skin, unchan
 
 The offset beneath fails with the errors of the skin and of the offset of a solid, unchanged: `SkinError` (`SurfaceEnds`, `Collapses`, `Steps`, `Crosses`, `VertexSplits`, `LoopsPass`, `EdgeLost`, `Unclosed`) and `SolidOffsetError::Boolean`. The features report them as `OperationFailure { operation: OperationKind::OffsetSolid, error: OperationError::Skin(…) | OperationError::Boolean(…), objects, position }`, with the IDs translated into names (`skin_objects`), as Hollow does; their codes are `Operation.Offset.*` and `Operation.Boolean.*`. The result is a list of solids; it is empty where every Face drops out, where the image of the solid is turned inside out ([Rings that close](#rings-that-close)), or where the Boolean of decomposed pieces leaves nothing. The World is unchanged after a failure.
 
+**A failure names objects of the solid given.** The offset runs on the solid without the blends taken out, which holds objects the solid given does not: the sharp Edge under a round, the Vertex where sharp Edges meet under a corner. A failure at such an object is reported at the blends it lies under (`LocalOperationError::OffsetUnderBlends`, `local::blends_over`): for an Edge, the blends taken out along it, or, where it is no spine itself, those whose sharp Edges end at its ends; for a Vertex, the blends whose sharp Edges end at it; all blends taken out where none is found so. A failure at an object the solid given holds stays `LocalOperationError::Offset`. The features name the blend Faces as the objects of the failure, with the same code.
+
 ## Costs
 
 For a solid of F Faces and E Edges, of which c Faces are changed (chosen, or beside a chosen one):

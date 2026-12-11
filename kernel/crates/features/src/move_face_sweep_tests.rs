@@ -314,7 +314,16 @@ fn a_move_face_feature_gives_what_the_local_operation_gives_on_the_ball_and_the_
                 for distance in DISTANCES {
                     let expected = operated(&base, at, piece, distance);
                     let mut part = base.clone();
-                    let got = moved(&mut part, at, piece, distance).map_err(|error| format!("{error:?}"));
+                    let got = moved(&mut part, at, piece, distance);
+                    // A failure of the operation says where: it names an object of the solid, the round a sharp
+                    // edge lies under where the solid has no such edge.
+                    if let Err(FeatureError::Operation(failure)) = &got {
+                        assert!(
+                            !failure.objects.is_empty(),
+                            "{column} {rounds} {piece:?} {distance}: a failure without an object, {failure:?}"
+                        );
+                    }
+                    let got = got.map_err(|error| format!("{error:?}"));
                     let agree = match (&expected, &got) {
                         (Ok(a), Ok(b)) => same(a, b),
                         (Err(a), Err(b)) => without_ids(a) == without_ids(b),
