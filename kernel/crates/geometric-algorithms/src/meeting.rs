@@ -663,9 +663,9 @@ impl LiftedCurve<'_> {
     ///
     /// Where the miss changes its sign between two places, the root search between them ([`Roots::find_in`], to
     /// [`CORRECTOR_TARGET`]) gives the place. Where the curve nears the distance at one end of a step and leaves it at
-    /// the other, it turns between them: the place of the turn, the root of the rate, is a place of the walk, and
-    /// where the miss has changed its sign there, the root search between the start of the step and the turn gives
-    /// the place. Where the walk leaves the zone within `tol` again without a change of sign, the curve came to the
+    /// the other, it turns between them: in a step longer than `tol` in space the place of the turn, the root of the
+    /// rate, is a place of the walk, and where the miss has changed its sign there, the root search between the start
+    /// of the step and the turn gives the place; in a shorter step the two ends are the turn within `tol`. Where the walk leaves the zone within `tol` again without a change of sign, the curve came to the
     /// distance and turned back, a touch, and the place of the zone nearest the distance is it. A miss of exactly
     /// zero is the place itself, also at `from`.
     ///
@@ -871,15 +871,19 @@ fn first_place(
             return Ok(Some(crossing((lo, hi))?));
         }
         // The curve nears the distance at one end of the step and leaves it at the other: between them it turns,
-        // at the place where the rate of the miss is zero.
-        if Roots::brackets(leaving(&here), leaving(&there)) && Roots::sign(leaving(&here)) == Ordering::Less {
+        // at the place where the rate of the miss is zero. Within a step the tolerance covers, the ends are the turn.
+        let speed = larger_exact(
+            here.speed,
+            there.speed,
+            "the faster of the speeds at the ends of a step",
+        );
+        let known = parameter_step(tol, speed).ok_or(SolveError::Singular)?;
+        let turns = Roots::brackets(leaving(&here), leaving(&there)) && Roots::sign(leaving(&here)) == Ordering::Less;
+        let wider =
+            compare_exact(hi.t - lo.t, known, "a step against the one the tolerance covers") == Ordering::Greater;
+        if turns && wider {
             let slope = sense * (hi.rate - lo.rate) / (hi.t - lo.t);
-            let speed = larger_exact(
-                here.speed,
-                there.speed,
-                "the faster of the speeds at the ends of a step",
-            );
-            let target = slope * parameter_step(tol, speed).ok_or(SolveError::Singular)?;
+            let target = slope * known;
             let turn = root_between(at, (lo, hi), foot, |w| (sense * w.rate, slope), target)?;
             if Roots::brackets(here.miss, turn.miss) {
                 let before_turn = match ahead {
@@ -1045,6 +1049,18 @@ mod tests {
             "{t}"
         );
         assert!(asked < 100, "{asked} places");
+        // From within the tolerance of that turn the steps are as long as the tolerance, and no turn is sought in one:
+        // the walk asks for the places of its steps alone until it has left the zone.
+        let (found, asked) = walked(
+            |t| (c * (t - d) * (t - d) + tol / 2.0, 2.0 * c * (t - d)),
+            (d - tol, d + 1.0),
+            tol,
+        );
+        assert!(
+            (found.expect("the curve is within the tolerance") - d).abs() <= tol,
+            "{found:?}"
+        );
+        assert!(asked < 40, "{asked} places");
         // One that stays a hundred tolerances off is none, and costs no more.
         let (found, asked) = walked(
             |t| (c * (t - d) * (t - d) + 100.0 * tol, 2.0 * c * (t - d)),
