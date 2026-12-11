@@ -22,7 +22,7 @@ use pm_topology::{BodyId, EdgeId, FaceId, World};
 
 use crate::boolean_tests::{ball, column_on, name_all};
 use crate::prelude::*;
-use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, FaceImage, SectionCourses, SkinCell};
+use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, FaceImage, Propagation, SectionCourses, SkinCell};
 
 /// A ball and a column, as they are united.
 #[derive(Clone, Copy, Debug)]
@@ -163,7 +163,8 @@ pub(crate) fn keep(cell: SkinCell<'_>) -> Name {
 }
 
 /// Rounds every edge of `bodies` between the faces of each pair of `pairs` with the radius `radius`, in one blend per
-/// solid, as a fillet feature names its faces. Whether any edge was rounded.
+/// solid, as a fillet feature names its faces, and along those edges only: a round is the round of the edges between
+/// its supports, and does not go on along an edge that continues them tangentially. Whether any edge was rounded.
 pub(crate) fn rounded(
     world: &mut World,
     layout: Layout,
@@ -196,7 +197,15 @@ pub(crate) fn rounded(
             }
         };
         world
-            .blend(body, &specs, BlendOptions::default(), name)
+            .blend(
+                body,
+                &specs,
+                BlendOptions {
+                    propagation: Propagation::None,
+                    ..BlendOptions::default()
+                },
+                name,
+            )
             .map_err(|error| format!("blend: {error:?}"))?;
         name_all(world);
     }

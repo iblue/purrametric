@@ -9,7 +9,8 @@
 //!    supports is chosen, as its face records them ([`pm_topology::BlendSide`]); every blend that is chosen itself
 //!    (it gets no image, it has no shape to move); every blend that shares an edge with a blend of T. Every other
 //!    blend stays a face of the solid while the solid with it takes its image: the skin grows or cuts a blend that
-//!    only ends at a chosen face, and leaves one away from them as it is. Where the solid has no image so, the
+//!    only ends at a chosen face, and leaves one away from them as it is. Where the solid has no image so, or a blend
+//!    left in it has come to lie beside a face that was not beside it ([`blends_left_hold`]), the
 //!    operation acts on the solid without more of its blends: without those that share an edge with a chosen face
 //!    ([`Touched::Meeting`]), and where that has no image either, on the sharp solid without any blend
 //!    ([`Touched::All`]): a loop along a blend has smooth edges, on which nothing is told to stand
@@ -45,6 +46,7 @@
 //! | a blend of T that this stage cannot take out | [`RebuildError::InTheWay`] |
 //! | a blend no support of which is chosen, the solid with it has an image | stays a face, grown or cut by its skin |
 //! | such blends, the solid with them has no image | those at chosen faces taken out, then all, and built again |
+//! | such a blend, a face of another name beside it in the result | that result dropped, more blends taken out |
 //! | the supports of a band share no edge in the result | the blend is gone |
 //! | a band of all its supports share, its edge opened, closed, split or in two solids | built on every edge of them |
 //! | a chain with a band told apart by its path, with one path in the result | built on that path |
@@ -131,29 +133,109 @@ pub(crate) fn local_operation(
     );
     let image_of = |f: FaceId| images.get(&f).cloned().unwrap_or_else(FaceImage::identity);
     let is_chosen = |f: FaceId| chosen.contains(&f);
-    let mut taken = taken_out(world, body, &is_chosen, Touched::Standing);
-    let mut first = match without_blends(world, body, &taken, &image_of, &name) {
-        Ok(result) => return Ok(result),
-        Err(failure) => failure,
-    };
-    for reach in [Touched::Meeting, Touched::All] {
-        let (Stage::Image, LocalOperationError::Offset(SolidOffsetError::Skin(_))) = &first else {
-            break;
-        };
-        // The solid with the blends left in it has no image: more of them are taken out.
-        let wider = taken_out(world, body, &is_chosen, reach);
-        if wider == taken {
+    let mut tried: Option<Vec<FaceId>> = None;
+    let mut first: Option<(Stage, LocalOperationError)> = None;
+    for reach in [Touched::Standing, Touched::Meeting, Touched::All] {
+        let taken = taken_out(world, body, &is_chosen, reach);
+        if tried.as_ref() == Some(&taken) {
             continue;
         }
-        taken = wider;
+        let beside = beside_blends_left(world, body, &taken, &name);
         match without_blends(world, body, &taken, &image_of, &name) {
-            Ok(result) => return Ok(result),
-            // The failure of the reach that got furthest says why, and of two that got equally far the narrower.
-            Err(failure) if failure.0 > first.0 => first = failure,
-            Err(_) => {}
+            Ok(result) => {
+                if blends_left_hold(world, &result, &beside) {
+                    return Ok(result);
+                }
+                // A blend left in the solid is no longer the blend of its edge: more blends are taken out.
+                for &made in &result {
+                    world.remove_body(made);
+                }
+            }
+            Err(failure) => {
+                // The solid with the blends left in it has no image: more of them are taken out.
+                let widens = matches!(
+                    failure,
+                    (Stage::Image, LocalOperationError::Offset(SolidOffsetError::Skin(_)))
+                );
+                // The failure of the reach that got furthest says why, and of two that got equally far the narrower.
+                if first.as_ref().is_none_or(|(stage, _)| failure.0 > *stage) {
+                    first = Some(failure);
+                }
+                if !widens {
+                    break;
+                }
+            }
+        }
+        tried = Some(taken);
+    }
+    let (_, failure) = first.expect(
+        "a result that does not hold has a blend left in it, which the widest reach takes out, and that run ends with \
+         its result, which holds, or with its failure",
+    );
+    Err(failure)
+}
+
+/// Per name that a blend face of `body` outside `taken` has in a result of the operation (`name`), the names there
+/// of the faces that share an edge with a blend face of that name: what the blends left in the solid have beside
+/// them ([`blends_left_hold`]).
+///
+/// # Cost
+/// O(edges of the blend faces left), and a comparison of names per name found.
+fn beside_blends_left(
+    world: &World,
+    body: BodyId,
+    taken: &[FaceId],
+    name: &impl Fn(SkinCell<'_>) -> Name,
+) -> Vec<(Name, Vec<Name>)> {
+    let named = |face: FaceRef<'_>| name(SkinCell::Face(face.id(), face.name()));
+    let mut beside: Vec<(Name, Vec<Name>)> = Vec::new();
+    for face in world.body(body).faces() {
+        if face.blend().is_none() || taken.contains(&face.id()) {
+            continue;
+        }
+        let own = named(face);
+        let at = match beside.iter().position(|(n, _)| *n == own) {
+            Some(at) => at,
+            None => {
+                beside.push((own, Vec::new()));
+                beside.len() - 1
+            }
+        };
+        for other in face.edges().flat_map(|e| e.faces().collect::<Vec<_>>()) {
+            let other = named(other);
+            if !beside[at].1.contains(&other) {
+                beside[at].1.push(other);
+            }
         }
     }
-    Err(first.1)
+    beside
+}
+
+/// Whether the blends left in the solid of a local operation are still the blends of their edges in its `result`:
+/// every blend face there with a name of `beside` ([`beside_blends_left`]) shares its edges only with faces named
+/// as those beside the blend of that name before. A blend is the blend of the edge between its supports; left in
+/// the solid it is a face like any other, which the operation may cut or let grow where it ended already (at a face
+/// that moved), and is the same blend while nothing else comes to cut it. A face that comes to lie beside it (a ball
+/// grown into the round of a rim) has cut its edge as well, and the blend of what is left of that edge is built
+/// anew.
+///
+/// # Cost
+/// O(edges of the blend faces of the result), a comparison of names per face beside one.
+fn blends_left_hold(world: &World, result: &[BodyId], beside: &[(Name, Vec<Name>)]) -> bool {
+    result.iter().all(|&body| {
+        world
+            .body(body)
+            .faces()
+            .filter(|face| face.blend().is_some())
+            .all(|face| {
+                let Some((_, before)) = beside.iter().find(|(n, _)| n == face.name()) else {
+                    return true;
+                };
+                face.edges()
+                    .flat_map(|e| e.faces().collect::<Vec<_>>())
+                    .all(|other| before.contains(other.name()))
+            })
+    })
 }
 
 /// How far a local operation got with one set of blends taken out ([`without_blends`]), in the order of its steps.
@@ -894,6 +976,100 @@ pub(crate) mod tests {
         // The end lies away from it.
         assert_eq!(taken_out(&world, body, &|f| f == end, Touched::Meeting), vec![]);
         assert_eq!(taken_out(&world, body, &|f| f == end, Touched::All), round);
+    }
+
+    #[test]
+    fn a_blend_left_in_the_solid_holds_while_the_faces_beside_it_are_those_that_were() {
+        // A ball on the side of the column, the rim of the end of the column rounded, the ball grown by 23 until it
+        // reaches that round. The sphere is no support of the round and does not meet it: the round is left in the
+        // solid.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "ball-on-side")
+            .expect("the layout of a ball on the side of the column")
+            .1;
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        let body = bodies[0];
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Side, Part::End]], ROUND_RADIUS).expect("the round"));
+        let sphere = layout.faces(&world, body, Part::Sphere)[0];
+        let round = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some())
+            .expect("the round")
+            .name()
+            .clone();
+        assert_eq!(taken_out(&world, body, &|f| f == sphere, Touched::Meeting), vec![]);
+        let name_of = |world: &World, part: Part| world.face(layout.faces(world, body, part)[0]).name().clone();
+        let beside = beside_blends_left(&world, body, &[], &keep);
+        let [(of, others)] = &beside[..] else {
+            panic!("one blend is left: {beside:?}");
+        };
+        assert_eq!(*of, round);
+        let mut expected = vec![round.clone(), name_of(&world, Part::Side), name_of(&world, Part::End)];
+        expected.sort();
+        let mut others = others.clone();
+        others.sort();
+        assert_eq!(others, expected);
+        // The solid as it is holds; with the end left out of what was beside the round, it does not.
+        assert!(blends_left_hold(&world, &[body], &beside));
+        let fewer = vec![(round.clone(), vec![round.clone(), name_of(&world, Part::Side)])];
+        assert!(!blends_left_hold(&world, &[body], &fewer));
+        // With nothing taken out, the grown ball cuts the round, which has the sphere beside it then.
+        let image_of = |f: FaceId| {
+            if f == sphere {
+                FaceImage::offset(23.0)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let cut =
+            without_blends(&mut world, body, &[], &image_of, &keep).expect("the solid with the round has an image");
+        let beside_the_round: Vec<Name> = world
+            .body(cut[0])
+            .faces()
+            .filter(|f| *f.name() == round)
+            .flat_map(|f| {
+                f.edges()
+                    .flat_map(|e| e.faces().collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            })
+            .map(|f| f.name().clone())
+            .collect();
+        assert!(beside_the_round.contains(&name_of(&world, Part::Sphere)));
+        assert!(!blends_left_hold(&world, &cut, &beside));
+        // The operation takes the round out and builds it again on what the ball has left of the rim.
+        assert_layout_as_built_anew(layout, &[[Part::Side, Part::End]], Part::Sphere, 23.0);
+        // The ball grown by 12 does not reach the round, which stays as it is.
+        let near = |f: FaceId| {
+            if f == sphere {
+                FaceImage::offset(12.0)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let kept = without_blends(&mut world, body, &[], &near, &keep).expect("the solid with the round has an image");
+        assert!(blends_left_hold(&world, &kept, &beside));
+        assert_layout_as_built_anew(layout, &[[Part::Side, Part::End]], Part::Sphere, 12.0);
+    }
+
+    #[test]
+    fn a_round_built_again_runs_along_its_own_edges_only() {
+        // A ball on the side of the column, every edge rounded, the end moved into the ball: the new edge between
+        // the ball and the end goes on tangentially from the fillet of the ball over the round of the rim, and
+        // stays sharp.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "ball-on-side")
+            .expect("the layout of a ball on the side of the column")
+            .1;
+        let all = [
+            [Part::Sphere, Part::Side],
+            [Part::Side, Part::Start],
+            [Part::Side, Part::End],
+        ];
+        assert_layout_as_built_anew(layout, &all, Part::End, -31.0);
     }
 
     #[test]

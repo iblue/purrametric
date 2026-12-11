@@ -33,15 +33,18 @@
 //! The pieces are temporary bodies of the world, removed once their offsets exist; the offset may be empty (a ring
 //! thinner than twice the distance) or fall into several solids.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
-use pm_numerics::{DisjointSets, MAX_LOCAL_TOL};
+use pm_numerics::{Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LoopSpec, VertexId, World};
+use pm_topology::{
+    BlendKind, BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, LoopSpec, VertexId, World,
+};
 
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
@@ -373,7 +376,7 @@ fn walked(world: &World, face: FaceId, index: usize, is_foot: &dyn Fn(FaceId, us
     if faces.is_empty() {
         return None;
     }
-    let kind = kind_of(world, &feet)?;
+    let kind = kind_of(world, &feet, no_kind)?;
     Some(Feature {
         faces: faces.into_iter().collect(),
         feet,
@@ -381,9 +384,17 @@ fn walked(world: &World, face: FaceId, index: usize, is_foot: &dyn Fn(FaceId, us
     })
 }
 
-/// The kind of the feature with the feet `feet` ([`FeatureKind`]), by the convexity of every edge of the feet in its
-/// middle; none where an edge is smooth or the edges are of both kinds.
-fn kind_of(world: &World, feet: &[(FaceId, usize)]) -> Option<FeatureKind> {
+/// The kind of the feature with the feet `feet` ([`FeatureKind`]), by every edge of the feet in its middle: a sharp
+/// edge by its convexity, a smooth one by what `smooth` reads of its lane in the foot there. None where an edge has
+/// no kind or the edges are of both kinds.
+///
+/// # Cost
+/// Per edge its convexity at one place, and `smooth` per smooth edge.
+fn kind_of(
+    world: &World,
+    feet: &[(FaceId, usize)],
+    smooth: impl Fn(LaneRef<'_>, f64) -> Option<FeatureKind>,
+) -> Option<FeatureKind> {
     let mut kind = None;
     for &(face, index) in feet {
         let foot = world
@@ -393,10 +404,11 @@ fn kind_of(world: &World, feet: &[(FaceId, usize)]) -> Option<FeatureKind> {
             .expect("a foot is a loop of its face");
         for lane in foot.lanes() {
             let edge = lane.edge();
-            let this = match edge.convexity((edge.t0() + edge.t1()) / 2.0) {
+            let t = (edge.t0() + edge.t1()) / 2.0;
+            let this = match edge.convexity(t) {
                 Convexity::Convex(_) => FeatureKind::Depression,
                 Convexity::Concave(_) => FeatureKind::Protrusion,
-                Convexity::Smooth => return None,
+                Convexity::Smooth => smooth(lane, t)?,
             };
             if kind.is_some_and(|k| k != this) {
                 return None;
@@ -405,6 +417,46 @@ fn kind_of(world: &World, feet: &[(FaceId, usize)]) -> Option<FeatureKind> {
         }
     }
     kind
+}
+
+/// A smooth edge of a foot has no kind: the faces of a feature meet what they stand on at sharp edges
+/// ([`kind_of`]).
+fn no_kind(_: LaneRef<'_>, _: f64) -> Option<FeatureKind> {
+    None
+}
+
+/// The kind of what stands across the lane `lane` of a loop at the parameter `t` of its smooth edge, where the face
+/// across is the band of a blend ([`kind_of`]): the kind of the edge that blend rounds. A blend is the blend of the
+/// edge between its supports: under it the face of the lane goes on to that edge, concave where the band bends
+/// towards its normal against the face of the lane across the edge, convex where away from it. None where the face
+/// across is no such band (the band of a lip lies in the disc of the face beside it), where a face has no
+/// curvature there (at a pole), and where the band does not part from the face of the lane by the tolerance of the
+/// edge over its own extent.
+///
+/// # Cost
+/// The second derivatives of both surfaces at one place, and the box of the band.
+fn kind_under_a_blend(lane: LaneRef<'_>, t: f64) -> Option<FeatureKind> {
+    let edge = lane.edge();
+    let band = edge
+        .lanes()
+        .find(|other| other.id() != lane.id())
+        .filter(|other| matches!(other.face().blend(), Some(BlendKind::Section(_))))?;
+    let bends = band.normal_curvature_across(t)? - lane.normal_curvature_across(t)?;
+    let extent = band.face().space_box().diagonal();
+    match touch_zone(extent, bends, floored_tolerance(edge.tolerance())) {
+        Comparison::Within => None,
+        Comparison::Greater | Comparison::Less => {
+            let towards = compare_exact(
+                bends,
+                0.0,
+                "the sign of a difference of curvatures that parts two surfaces beyond the tolerance, so not zero",
+            );
+            Some(match towards {
+                Ordering::Greater => FeatureKind::Protrusion,
+                Ordering::Less | Ordering::Equal => FeatureKind::Depression,
+            })
+        }
+    }
 }
 
 /// A piece of a decomposed solid: a temporary body, per face of it the face of the solid it comes from, with whether
@@ -718,7 +770,7 @@ fn disc_sheet(world: &mut World, body: BodyId, feet: &[(FaceId, usize)]) -> (Bod
 /// The convexity of every edge of the foot at one place; a copy of the body for the sheet and one for the boolean,
 /// and one boolean.
 fn is_cut(world: &mut World, body: BodyId, foot: (FaceId, usize)) -> bool {
-    let Some(kind) = kind_of(world, &[foot]) else {
+    let Some(kind) = kind_of(world, &[foot], no_kind) else {
         return false;
     };
     let (sheet, _) = disc_sheet(world, body, &[foot]);
@@ -1127,7 +1179,7 @@ fn uncovered(
 ) -> Option<(SkinFace, SkinFace)> {
     let stood_on: Vec<(FaceId, usize)> = loops_with_discs(world, body)
         .into_iter()
-        .filter(|&foot| kind_of(world, &[foot]).is_some())
+        .filter(|&foot| kind_of(world, &[foot], kind_under_a_blend).is_some())
         .collect();
     let sources: BTreeMap<FaceId, SkinFace> = world
         .body(skin.body)
@@ -1185,7 +1237,7 @@ fn uncovered(
         let Some(old) = foot_of(face, &ring) else {
             continue;
         };
-        if kind_of(world, &[(face, index)]) != kind_of(world, &[old]) {
+        if kind_of(world, &[(face, index)], kind_under_a_blend) != kind_of(world, &[old], kind_under_a_blend) {
             let across = ring
                 .iter()
                 .flat_map(|&edge| world.edge(edge).faces().map(|f| f.id()).collect::<Vec<_>>())
@@ -1492,7 +1544,7 @@ mod tests {
     use crate::boolean_tests::{ball, block, column, name_all};
     use crate::local::tests::keep;
     use crate::local_face_tests::{dimpled_block, dome_on_plate, half_ball};
-    use crate::local_sweep_tests::{Layout, Part, layouts};
+    use crate::local_sweep_tests::{Layout, Part, ROUND_RADIUS, layouts, rounded};
     use crate::prelude::*;
 
     /// The radius of the ball of [`ball_and_column`].
@@ -1710,6 +1762,83 @@ mod tests {
         );
         world.remove_body(skin.body);
         assert_the_ball_grows(&mut world, body, &images, grown);
+    }
+
+    #[test]
+    fn a_loop_along_a_blend_has_the_kind_of_the_edge_the_blend_rounds() {
+        // A ball of radius 30 and a column of radius 18 standing in it, the edge between the sphere and the side
+        // rounded (concave), and the rim of the end of the column (convex).
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "report")
+            .expect("the layout of the reports")
+            .1;
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        let body = bodies[0];
+        let sharp_end = {
+            let end = layout.faces(&world, body, Part::End)[0];
+            kind_of(&world, &[(end, 0)], no_kind)
+        };
+        // The rim of the end is convex: what the end stands on across it is cut out of.
+        assert_eq!(sharp_end, Some(FeatureKind::Depression));
+        let rounds = [[Part::Sphere, Part::Side], [Part::Side, Part::End]];
+        assert!(rounded(&mut world, layout, &bodies, &rounds, ROUND_RADIUS).expect("the rounds"));
+        let end = layout.faces(&world, body, Part::End)[0];
+        // A smooth edge has no kind for a feature, and the kind of the rim under its round.
+        assert_eq!(kind_of(&world, &[(end, 0)], no_kind), None);
+        assert_eq!(kind_of(&world, &[(end, 0)], kind_under_a_blend), sharp_end);
+        // The loop of the sphere runs along the start (sharp, concave) and along the fillet of the side: concave.
+        let sphere = layout.faces(&world, body, Part::Sphere)[0];
+        assert_eq!(world.face(sphere).loops().count(), 1);
+        assert_eq!(kind_of(&world, &[(sphere, 0)], no_kind), None);
+        assert_eq!(
+            kind_of(&world, &[(sphere, 0)], kind_under_a_blend),
+            Some(FeatureKind::Protrusion)
+        );
+        // The band itself lies between its two contacts, one of each kind seen from it: no kind.
+        let band = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some() && f.edges().any(|e| e.faces().any(|g| g.id() == sphere)))
+            .expect("the fillet of the sphere")
+            .id();
+        assert_eq!(kind_of(&world, &[(band, 0)], kind_under_a_blend), None);
+    }
+
+    #[test]
+    fn a_loop_along_a_blend_that_changes_its_kind_is_the_foot_of_something_else() {
+        // A column of radius 28 standing in a ball of radius 30, the edge between the sphere and the side rounded,
+        // the end moved into the ball by 31. The round is left in the solid; the skin of the whole solid draws the
+        // end onto the loop of the sphere along the round, which was concave under the round and is convex then.
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "wide")
+            .expect("the layout of a wide column")
+            .1;
+        let mut world = World::new();
+        let bodies = layout.united(&mut world).expect("the union");
+        let body = bodies[0];
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Sphere, Part::Side]], ROUND_RADIUS).expect("the round"));
+        let (sphere, end) = (
+            layout.faces(&world, body, Part::Sphere)[0],
+            layout.faces(&world, body, Part::End)[0],
+        );
+        let image = |face: FaceId| {
+            if face == end {
+                FaceImage::offset(-31.0)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
+        let skin = skin::solid_skin(&mut world, body, image, keep)
+            .expect("the skin holds")
+            .expect("something is left");
+        assert_eq!(
+            uncovered(&mut world, body, &images, &skin),
+            Some((SkinFace::Image(sphere), SkinFace::Image(end)))
+        );
     }
 
     #[test]
