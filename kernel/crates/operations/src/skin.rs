@@ -48,7 +48,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, BranchGuess, Hints, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
+    AtDistance, BranchEnds, BranchGuess, Contact, Hints, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
@@ -3506,8 +3506,9 @@ enum LoopSides {
     /// Every point of a loop lies on the side of every other loop it lay on before: the loops bound the region of the
     /// face on its image.
     Kept,
-    /// No point does: each lies on the other side of the other loop, or on it within the tolerances. The loops have
-    /// passed each other everywhere, and the face keeps no region ([`gap`]).
+    /// No point does: each lies on the other side of the other loop, or on it within the tolerances, and no lane of a
+    /// loop crosses a lane of another ([`lanes_cross`]). The loops have passed each other everywhere, and the face
+    /// keeps no region ([`gap`]).
     Passed,
     /// Some points do and some do not: the loops cross, and the face keeps a region they do not bound.
     Cross,
@@ -3516,15 +3517,19 @@ enum LoopSides {
 /// How the loops of `face` lie to each other in `plan` ([`LoopSides`]): every point at [`LOOP_PLACES`] of each lane of
 /// one loop against every other loop ([`side_of`]), on the offset and on the face, each against the tolerance of its
 /// own edge and that of the nearest lane of the other loop. The edges of a gap are no lanes; a lane of a ring drawn
-/// into another ([`Gaps::kept_of`]) lies on the new curve of that one. A loop that crosses another between those
-/// points is not seen. Before that every loop that keeps all its lanes against itself: it turns around what it
+/// into another ([`Gaps::kept_of`]) lies on the new curve of that one. Where no point has kept its side, the loops
+/// have passed each other only if they do not cross between those points either: the new curves of the lanes of
+/// different loops are intersected ([`lanes_cross`]), and a crossing is [`LoopSides::Cross`]. Where every point has
+/// kept its side, a crossing between the points is not seen here. Before that every loop that keeps all its lanes
+/// against itself: it turns around what it
 /// encloses in the parameter plane as it did ([`turn_of`]); one that turns the other way bounds what was not the
 /// face (an edge on the other arc of a closed branch between its ends), and the loops cross.
 ///
 /// # Cost
 /// For a face of k loops of n lanes, O(k · n²) projections onto curves, and per lane a search of the edges of the plan
 /// for its new curve and [`TURN_PARTS`] evaluations of its old and of its new curve in the parameter plane; for a
-/// face of one loop only the latter.
+/// face of one loop only the latter. For a face none of whose points has kept its side, an intersection of two curves
+/// per pair of lanes of different loops.
 fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -> LoopSides {
     // The edges of a gap are drawn together: they are no lanes of the loops, old or new.
     let loops: Vec<Vec<LaneRef<'_>>> = face
@@ -3636,9 +3641,36 @@ fn loop_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -
     }
     match (kept, left) {
         (true, true) => LoopSides::Cross,
+        (false, true) if lanes_cross(&new) => LoopSides::Cross,
         (false, true) => LoopSides::Passed,
         (true, false) | (false, false) => LoopSides::Kept,
     }
+}
+
+/// Whether a lane of one of the loops `loops` crosses a lane of another: their curves, intersected over their ranges
+/// within the sum of the tolerances of their edges, meet in a point at which they cross. A touch is no crossing, nor
+/// is a stretch along which the two lie on each other: there the loops lie on each other within the tolerances. The
+/// curves are intersected in space: on a surface that passes through a point twice, a meeting of two lanes at two
+/// places of the surface counts as a crossing. So does an intersection that fails: the loops are not known to have
+/// passed each other.
+///
+/// # Preconditions
+/// The range of every lane ascends.
+///
+/// # Cost
+/// An intersection of two curves per pair of lanes of different loops, up to the first that cross.
+fn lanes_cross(loops: &[Vec<SideLane<'_>>]) -> bool {
+    loops.iter().enumerate().any(|(i, lanes)| {
+        lanes.iter().any(|a| {
+            loops[i + 1..].iter().flatten().any(|b| {
+                let ((t0, t1), (s0, s1)) = (a.range, b.range);
+                match a.curve.intersect_curve(b.curve, t0, t1, s0, s1, a.tol + b.tol) {
+                    Ok(meeting) => meeting.points.iter().any(|p| p.contact == Contact::Transversal),
+                    Err(_) => true,
+                }
+            })
+        })
+    })
 }
 
 /// The direction of `lane` on the new edge `edge`, the image `image`: its direction on its old edge, turned where the
@@ -4497,6 +4529,45 @@ mod tests {
         assert!((end - (TAU - 0.3)).abs() < 1e-12 && off < 1e-12, "{end} {off}");
         let (foot, _) = at_point(&on_a_circle(None, false), 0, point, None).expect("on the circle");
         assert!((foot - (TAU - 0.3)).abs() < 1e-12, "{foot}");
+    }
+
+    #[test]
+    fn lanes_of_two_loops_cross_where_their_curves_cross_and_not_where_they_touch() {
+        let circle = |x: f64| {
+            Curve::Circle(Circle::new(
+                Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame"),
+                1.0,
+            ))
+        };
+        let pcurve = PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::X));
+        let lane = |curve: &'static Curve, range: (f64, f64)| SideLane {
+            curve,
+            pcurve: Box::leak(Box::new(pcurve.clone())),
+            range,
+            along: true,
+            tol: LINEAR_RESOLUTION,
+        };
+        let leaked = |x: f64| -> &'static Curve { Box::leak(Box::new(circle(x))) };
+        let (ring, crossing, touching, away) = (leaked(0.0), leaked(1.5), leaked(2.0), leaked(3.0));
+        let whole = (0.0, TAU);
+        // Two rings that cross, twice; rings apart; rings that touch in one point; a ring on itself.
+        assert!(lanes_cross(&[vec![lane(ring, whole)], vec![lane(crossing, whole)]]));
+        assert!(!lanes_cross(&[vec![lane(ring, whole)], vec![lane(away, whole)]]));
+        assert!(!lanes_cross(&[vec![lane(ring, whole)], vec![lane(touching, whole)]]));
+        assert!(!lanes_cross(&[vec![lane(ring, whole)], vec![lane(ring, whole)]]));
+        // The other loop in two lanes: the crossings lie on the second, at the angles ±acos(−0.75) of its circle; an
+        // arc that ends before them crosses nothing.
+        assert!(lanes_cross(&[
+            vec![lane(ring, whole)],
+            vec![lane(crossing, (0.0, 2.0)), lane(crossing, (2.0, TAU))]
+        ]));
+        assert!(!lanes_cross(&[
+            vec![lane(ring, whole)],
+            vec![lane(crossing, (0.0, 2.0))]
+        ]));
+        // Lanes of one loop are not asked against each other, and one loop alone crosses nothing.
+        assert!(!lanes_cross(&[vec![lane(ring, whole), lane(crossing, whole)]]));
+        assert!(!lanes_cross(&[]));
     }
 
     /// The way the loop along the straight chords between `corners`, each run from its corner to the next and the

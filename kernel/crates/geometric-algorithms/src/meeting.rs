@@ -1,14 +1,15 @@
 //! Points with a known start: the point at given distances from three surfaces, and the place where a curve lifted off
 //! its surface reaches a given distance from another surface. Each is one small system that Newton solves from a start
-//! the caller knows; nothing is searched, and nothing is asked of a surface beyond its points and derivatives near
-//! that start.
+//! the caller knows; a lifted curve is also walked from its start, to the first place on its way, and nothing is asked
+//! of a surface beyond its points and derivatives along the way.
 //!
 //! They are the points an operation builds its vertices from before it builds an edge: the corner of three faces that
 //! each move by a distance is the point at those distances from their three surfaces, whatever the offset of each
-//! surface is as a surface; a corner where an edge keeps its image on one face is the place where that image reaches
-//! the distance of the next face. A distance of 0 is the surface itself, so the point of three surfaces is the case of
-//! three distances 0. Where two of the three surfaces touch at the start, the three distances have two points beside
-//! it, and the direction of the branch that is meant tells which ([`MeetingPoint::leaving_touch`]).
+//! surface is as a surface; a corner where an edge keeps its image on one face is the place where that image first
+//! reaches the distance of the next face on its way from the vertex. A distance of 0 is the surface itself, so the
+//! point of three surfaces is the case of three distances 0. Where two of the three surfaces touch at the start, the
+//! three distances have two points beside it, and the direction of the branch that is meant tells which
+//! ([`MeetingPoint::leaving_touch`]).
 
 use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
 use std::cmp::Ordering;
@@ -336,14 +337,18 @@ impl LiftedCurve<'_> {
         Some((position, velocity))
     }
 
-    /// The place near `start` where the lifted curve lies at the distance of `side` from its surface.
+    /// The place nearest `start` where the lifted curve lies at the distance of `side` from its surface, on the side
+    /// towards which Newton goes from `start`: the first place the walk of [`LiftedCurve::first_reaching`] finds from
+    /// `start` towards the place Newton reaches.
     ///
     /// Newton on the parameter: the signed distance of the point from the surface changes along the curve by the part
     /// of its velocity along the normal at the foot. A step to a parameter whose point has no foot is shortened like
-    /// one that does not improve; the parameter stays where the curve in the parameter plane is defined.
+    /// one that does not improve; the parameter stays where the curve in the parameter plane is defined. Where the
+    /// curve has far to go from `start` to the distance, Newton may step over a place on its way and end at a farther
+    /// one (a circle reaches the offset of a sphere twice); the walk from `start` gives the nearer one.
     ///
     /// # Parameters
-    /// - `side`: the surface, the distance from it, and (u, v) near the foot of the place sought.
+    /// - `side`: the surface, the distance from it, and (u, v) near the foot of the point at `start`.
     /// - `start`: the parameter Newton starts from, near the place sought: e.g. the end of an edge whose image is
     ///   sought where it meets the offset of the face beyond the next edge.
     ///
@@ -357,10 +362,12 @@ impl LiftedCurve<'_> {
     /// # Errors
     /// [`SolveError::Singular`] where the curve runs along the surface at the distance, with no part of its velocity
     /// along the normal; [`SolveError::Unheld`] where the point at `start` has no foot; [`SolveError::NotConverged`]
-    /// where Newton does not reach [`CORRECTOR_TARGET`], also because the place would lie beyond an end of the curve.
+    /// where Newton does not reach [`CORRECTOR_TARGET`], also because the place would lie beyond an end of the curve;
+    /// those of [`LiftedCurve::first_reaching`] for the walk.
     ///
     /// # Cost
-    /// Per step of Newton one point of the lifted curve and one foot, no allocation.
+    /// Per step of Newton one point of the lifted curve and one foot; the walk from `start` to the place Newton
+    /// reached, a step per miss of the distance covered ([`LiftedCurve::first_reaching`]). No allocation.
     ///
     /// # Examples
     /// ```
@@ -413,10 +420,20 @@ impl LiftedCurve<'_> {
             CORRECTOR_TARGET,
             (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
         )?[0];
-        // The point and its foot at the parameter itself: the last evaluation may have been a step that was not taken.
-        let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
-        let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
-        Ok(LiftedPoint { t, position, foot })
+        if compare_exact(
+            t,
+            start,
+            "the place Newton reached against its start: the same where it took no step",
+        ) == Ordering::Equal
+        {
+            // The point and its foot at the parameter itself: the last evaluation may have been a step not taken.
+            let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
+            let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
+            return Ok(LiftedPoint { t, position, foot });
+        }
+        // The place Newton reached lies within its target of the distance, where the walk stops at the latest.
+        self.first_reaching(side, (start, t), CORRECTOR_TARGET)?
+            .ok_or(SolveError::NotConverged)
     }
 
     /// How far the lifted curve at `t` misses the distance of `side` from its surface: the signed distance of its point
@@ -977,6 +994,41 @@ mod tests {
             assert!((found.t - sign * std::f64::consts::FRAC_PI_3).abs() < NEAR);
             assert!((signed_distance(&wall, found.position, found.foot) - 0.5).abs() < NEAR);
         }
+    }
+
+    #[test]
+    fn a_lifted_circle_reaches_the_distance_first_where_it_comes_to_it_on_its_way() {
+        // The circle of radius 16.4 about z at the height 0, and a ball about (13.8, 0, −5.1) that it leaves at the
+        // angle −φ₀ (the corner of a column's cap whose ball shrinks). Shrunk by 15.2, the ball meets the circle at
+        // ±φ₁ < φ₀: the corner moves from −φ₀ to −φ₁, the first place on its way, which Newton from −φ₀ steps over to
+        // +φ₁.
+        let (r, centre, radius, shrink) = (16.4, Vec3::new(13.8, 0.0, -5.1), 27.06, 15.21);
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), r));
+        let ball = Surface::Sphere(Sphere::new(frame(centre, Vec3::Z), radius));
+        let around = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &cylinder,
+                pcurve: around,
+            },
+            lift: 0.0,
+        };
+        // The angle at which the circle meets the ball of radius `radius`: |p − centre|² = radius².
+        let meets = |radius: f64| {
+            let d = centre.x;
+            pm_numerics::acos((centre.z * centre.z + r * r + d * d - radius * radius) / (2.0 * r * d))
+        };
+        let (from, to) = (meets(radius), meets(radius - shrink));
+        let start = lifted.point(-from).expect("a point").0;
+        let near = crate::GeometricAlgorithmsSurface::project(&ball, start, Box2::unbounded()).0;
+        let found = lifted
+            .reaching(at(&ball, -shrink, near), -from)
+            .expect("the circle meets the ball shrunk");
+        assert!((found.t + to).abs() < NEAR, "{found:?} against {}", -to);
+        assert!(
+            (found.position.dist(centre) - (radius - shrink)).abs() < NEAR,
+            "{found:?}"
+        );
     }
 
     #[test]

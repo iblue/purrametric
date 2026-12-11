@@ -433,6 +433,7 @@ pub trait AnalysisWorld {
     /// - if that holds: the full Euler–Poincaré formula of every shell, with the genus of every face;
     /// - every edge at least as long as its minimum size (`MIN_FEATURE_FACTOR` times the largest tolerance of the edge
     ///   and its vertices, at least of the linear resolution);
+    /// - every edge on a closed curve over at most one period of it ([`DeepCheckError::EdgeBeyondPeriod`]);
     /// - the geometry within the tolerances: the curve of every lane on its surface at the same parameter as the curve
     ///   of its edge, every vertex at the ends of the curves of its edges and of its lanes, and the curves of every
     ///   loop chained in the parameter plane (no jump by a period between two lanes);

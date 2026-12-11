@@ -15,12 +15,12 @@
       "edges": 336,
       "vertices": 170,
       "genus": 0,
-      "volume": 778.1355796000162,
+      "volume": 778.1355796000161,
       "area": 460.6370746522368,
       "centroid": [
-        0.000668827593936311,
-        0.005737284031777906,
-        -0.13106320678702268
+        0.0006688275939365808,
+        0.0057372840317779054,
+        -0.1310632067870226
       ],
       "min": [
         -7.08001,
@@ -218,10 +218,11 @@
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "NewtonSolves": 961,
-        "NewtonSteps": 4128,
+        "NewtonSolves": 1571,
+        "NewtonSteps": 5040,
         "NotConverged": 51,
-        "SurfaceEvaluations": 16541
+        "RootSteps": 1,
+        "SurfaceEvaluations": 19283
       }
     }
   ]
