@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::Surface;
 use pm_naming::{Name, Token};
-use pm_numerics::{Transform, Vec3, cos, sin, tan};
+use pm_numerics::{Transform, Vec3, cos, sin, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BodyId, BodyKind, FaceId, World};
 
@@ -310,5 +310,56 @@ fn a_plane_face_turned_parallel_to_its_neighbours_meets_them_no_more() {
             ),
             "{axis:?} {degrees}"
         );
+    }
+}
+
+#[test]
+fn a_face_tilted_until_it_cuts_off_a_corner_becomes_the_neighbour_of_the_face_across_it() {
+    // The bottom of the block 40 x 40 x 20 turned by the angle a about the line through the origin across the
+    // diagonal of the block: it rises along the diagonal, z = k (x + y) with k = tan a / sqrt 2, to 40 k at the two
+    // corners beside the diagonal and to 80 k at the corner at its end. While 80 k stays below 20 the block keeps
+    // its topology, the volume 20 * 1600 less the wedge k * 64000 under the bottom. Beyond it the vertical edge at
+    // (40, 40) has collapsed, with each of its two sides keeping a region: the bottom cuts off that corner and meets
+    // the top along the line x + y = 20 / k, an edge of two faces that were not neighbours. The wedge then ends at
+    // that line, which gives back k L^3 / 6 for the triangle of legs L = 80 - 20 / k beyond it. The general case is
+    // that volume by hand, on both sides of the event.
+    let across = Vec3::new(1.0, -1.0, 0.0).normalized().expect("a direction");
+    let tilted = |degrees: f64| {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let bottom = facing(&world, body, -Vec3::Z);
+        let motion = Transform::from_rotation_about(Vec3::ZERO, across, degrees.to_radians());
+        let result = moved(&mut world, body, &[bottom], &motion, 0.0).expect("a solid");
+        let made = result.as_ref().expect("it moves")[0];
+        let lanes_of = |normal: Vec3| {
+            let face = world
+                .body(made)
+                .faces()
+                .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+                .expect("a face of that normal");
+            face.lanes().count()
+        };
+        let counts = (
+            world.body(made).faces().count(),
+            world.body(made).edges().count(),
+            world.body(made).vertices().count(),
+            lanes_of(Vec3::Z),
+        );
+        (volume_of_one(&world, &result), counts)
+    };
+    let by_hand = |degrees: f64| {
+        let k = tan(degrees.to_radians()) / sqrt(2.0);
+        let beyond = (80.0 - 20.0 / k).max(0.0);
+        20.0 * 1600.0 - k * 64000.0 + k * beyond * beyond * beyond / 6.0
+    };
+    for degrees in [10.0, 18.0] {
+        let (volume, counts) = tilted(degrees);
+        assert!((volume - by_hand(degrees)).abs() < 1e-6, "{degrees}: {volume}");
+        assert_eq!(counts, (6, 12, 8, 4), "{degrees}");
+    }
+    for degrees in [21.0, 25.0, 30.0, 34.0] {
+        let (volume, counts) = tilted(degrees);
+        assert!((volume - by_hand(degrees)).abs() < 1e-6, "{degrees}: {volume}");
+        assert_eq!(counts, (6, 12, 8, 5), "{degrees}: the top has an edge with the bottom");
     }
 }

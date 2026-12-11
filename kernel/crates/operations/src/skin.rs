@@ -31,7 +31,8 @@
 //! far as the domain of the surface reaches: past a pole it fails. What does not work out fails ([`SkinError`]); the
 //! topology changes only at steps, at vertices that split, where a face keeps no region on its offset (that face
 //! vanishes, and the faces around it close the gap), where an edge collapses at a vertex that carries no shape (the
-//! edge goes with that vertex, [`gap`]) and where two vertices of three faces have no point and are gone (their edges
+//! edge goes with that vertex, [`gap`]) or between two corners while each of its faces keeps a region (the edge is
+//! drawn to a point, and two faces around it that were not neighbours become neighbours) and where two vertices of three faces have no point and are gone (their edges
 //! close to rings, of which each face keeps those that still bound it, [`loop_sides`]). No face appears but the step
 //! faces. Of a solid nothing is left where every
 //! face vanishes or its image is turned inside out ([`solid_skin`]). The curves of the lanes of every new loop form a
@@ -3053,7 +3054,8 @@ fn step_plan(
 ///    step faces ([`step_plan`]).
 ///
 /// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
-/// as gaps ([`gap`]); where an edge collapses in step 4, the faces of it that keep no region are, and once the plan is
+/// as gaps ([`gap`]); where an edge collapses in step 4, the faces of it that keep no region are, or the edge alone
+/// where each keeps one ([`Gaps::with_collapsed`]), and once the plan is
 /// made, the faces whose loops have passed each other ([`loop_sides`]). A band between two rings whose faces across
 /// do not meet where it was ([`images_meet`]) is parted: each ring closes on its face ([`Gaps::parted`]). The plan
 /// is then made again around the gaps, until it holds or fails. A plan that fails at the node of a gap, or at the edge
@@ -3123,6 +3125,10 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
                     gaps = gaps.parted(world, &all, band).ok_or(why)?;
                 }
                 Err(Stop::Drawn(edge, why)) => match gaps.with_drawn(world, edge) {
+                    Some(with) => gaps = with,
+                    None => return Err(why),
+                },
+                Err(Stop::Collapsed(edge, why)) => match gaps.with_collapsed(world, edge, why) {
                     Some(with) => gaps = with,
                     None => return Err(why),
                 },
@@ -3197,7 +3203,7 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
                 let why = gaps.why(band).expect("a band that parts is a gap");
                 gaps = gaps.parted(world, &all, band).ok_or(Unpatched::Fails(why))?;
             }
-            Err(Stop::Fails(error) | Stop::Gone(_, _, error) | Stop::Drawn(_, error)) => {
+            Err(Stop::Fails(error) | Stop::Gone(_, _, error) | Stop::Drawn(_, error) | Stop::Collapsed(_, error)) => {
                 return Err(Unpatched::Fails(error));
             }
             // At distance 0 every vertex is its own image, a point near it: no two meet.
@@ -3223,6 +3229,10 @@ enum Stop {
     /// This edge collapses (the failure) at a vertex that carries no shape: it is drawn to a point in the next plan
     /// ([`Gaps::with_drawn`]).
     Drawn(EdgeId, SkinError),
+    /// This edge collapses between two corners (the failure; at the node of a gap, what showed the gap), and each of
+    /// its faces keeps a region: it is drawn to a
+    /// point in the next plan, where the faces around its two vertices are one fan ([`Gaps::with_collapsed`]).
+    Collapsed(EdgeId, SkinError),
 }
 
 /// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
@@ -3238,7 +3248,9 @@ enum Stop {
 /// gap is no disk, the failure that showed the gap; where the loops of a face cross, [`SkinError::LoopsPass`].
 /// [`Stop::Gone`] where an edge collapses and a face of it keeps no region, or the loops of a face have passed each
 /// other: those faces are gaps of the next plan, before a face whose loops cross fails, since every face is judged
-/// again on it; with them the rings of met pairs that bound neither of their faces ([`loop_sides`]). [`Stop::Parted`]
+/// again on it; with them the rings of met pairs that bound neither of their faces ([`loop_sides`]).
+/// [`Stop::Drawn`] where an edge collapses at a vertex that carries no shape, and [`Stop::Collapsed`] where one
+/// collapses between two corners and each of its faces keeps a region. [`Stop::Parted`]
 /// where the faces across the rings of a band do not meet where it was ([`images_meet`]); where that is not known,
 /// [`Stop::Fails`] with what showed the band. [`Stop::Met`] where two vertices have met and are gone ([`met_with`]),
 /// before any new edge; where a ring of a met pair is dropped by one face and kept by the other, [`Stop::Fails`] with
@@ -3467,7 +3479,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                         return Err(Stop::Drawn(old.id(), collapses));
                     }
                     // Where an edge between two corners collapses, a face of it may keep no region: its edges have
-                    // moved past its corners.
+                    // moved past its corners. Where each keeps one, the edge alone is the gap.
                     Err(collapses @ SkinError::Collapses(_)) => {
                         let gone: Vec<FaceId> = lanes_in(old, &index)
                             .into_iter()
@@ -3479,7 +3491,12 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                             .map(|face| face.id())
                             .collect();
                         return Err(if gone.is_empty() {
-                            Stop::Fails(collapses)
+                            // At the node of a gap the edge collapses because of the gap.
+                            let why = old
+                                .vertices()
+                                .find_map(|vertex| gaps.cause(world, gaps.node_of(vertex.id())))
+                                .unwrap_or(collapses);
+                            Stop::Collapsed(old.id(), why)
                         } else {
                             Stop::Gone(gone, Vec::new(), collapses)
                         });

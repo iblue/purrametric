@@ -20,7 +20,8 @@
 //! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces,
 //! sought from the middle of the node ([`super::gap::Node::middle`]).
 //! The triangulation taken is the one in which no face is turned over: the path of every face around the vertex, from
-//! the edge that arrives over the new edges to the edge that leaves, does not cross itself. A vertex with none of that
+//! the edge that arrives over the new edges to the edge that leaves, each of the two from the place of its other end,
+//! does not cross itself. A vertex with none of that
 //! kind, or with several (faces that form a saddle), is not split.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -341,12 +342,12 @@ struct Side<'e> {
 }
 
 impl Side<'_> {
-    /// The part of the curve of the edge from its middle to the parameter `to`, its end at the vertex.
+    /// The part of the curve of the edge from the place of its other end to the parameter `to`, its end at the vertex.
     fn part(&self, to: f64) -> (f64, f64) {
-        let middle = (self.edge.at[0] + self.edge.at[1]) / 2.0;
-        match compare_parameters(middle, to) {
-            Comparison::Less | Comparison::Within => (middle, to),
-            Comparison::Greater => (to, middle),
+        let from = self.edge.at[1 - self.key.1];
+        match compare_parameters(from, to) {
+            Comparison::Less | Comparison::Within => (from, to),
+            Comparison::Greater => (to, from),
         }
     }
 }

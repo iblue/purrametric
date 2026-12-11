@@ -34,7 +34,10 @@
 //! side of several edges is one edge to a gap: the edge of the lowest ID stays, and every other edge of it is **drawn
 //! to a point** ([`Gaps::with_drawn`]), its two vertices one node. So is an edge that collapses at a vertex that carries
 //! no shape: a vertex of the faces moved past that vertex, which lies on the run no longer, and the edge beyond it runs
-//! on from the vertex that moved. No face vanishes then.
+//! on from the vertex that moved. No face vanishes then. Nor does one where an edge collapses between two corners
+//! while each of its faces keeps a region ([`Gaps::with_collapsed`]): the vertices of the edge have passed each
+//! other, the edge is drawn to a point, and the faces around its two vertices are one fan, in which two faces that
+//! were not neighbours become neighbours (the split of a closed fan in `skin/split`).
 //!
 //! **Two vertices that meet and are gone**: where the images of the three faces at a vertex have no point near it,
 //! and another vertex of the same three faces, joined to it by every edge at both, has none either, while every face
@@ -96,8 +99,8 @@ const JUDGED_EDGES_MIN: usize = 3;
 ///
 /// Invariant: every face of `faces` is a disk, a face of two sides (a band or a lens), or a face whose loops left are
 /// none once its rings have closed. `edges` are the edges of the loops of the disks, each with two vertices and its
-/// other face among the faces of the skin, and the edges drawn to a point, each with two different vertices of which
-/// one at least carries no shape; `node` maps every vertex of those edges to the vertex of the lowest ID among those it
+/// other face among the faces of the skin, and the edges drawn to a point, each with two different vertices: one at
+/// least carries no shape, or the edge is one of `collapsed`, an edge between two corners; `node` maps every vertex of those edges to the vertex of the lowest ID among those it
 /// is drawn together with, itself among them. `pairs` holds per face of two sides an edge of each, each with its other
 /// face one of the skin and no gap, the two faces different, and either both without vertices (a band) or both between
 /// the same two different nodes (a lens, whose other edges are drawn to a point): by the edge of the lower ID the one of
@@ -105,8 +108,8 @@ const JUDGED_EDGES_MIN: usize = 3;
 /// `faces`, each between such a face and one face of the skin, which is either a gap as well or covers the side of the
 /// ring away from it, a disc of its surface; no such edge is one of `edges` or of `pairs`. `met` maps each vertex of a
 /// pair that met to the other, two different vertices of no edge of `edges` that share every edge at them; `dropped`
-/// are edges between such a pair. Established by [`Gaps::with`], [`Gaps::with_drawn`], [`Gaps::parted`],
-/// [`Gaps::with_met`] and [`Gaps::with_dropped`].
+/// are edges between such a pair. Established by [`Gaps::with`], [`Gaps::with_drawn`], [`Gaps::with_collapsed`],
+/// [`Gaps::parted`], [`Gaps::with_met`] and [`Gaps::with_dropped`].
 #[derive(Clone, Debug, Default)]
 pub(super) struct Gaps {
     /// Per face that vanishes, the failure that showed it.
@@ -131,6 +134,9 @@ pub(super) struct Gaps {
     met: BTreeMap<VertexId, VertexId>,
     /// The rings of met pairs that bound no face of the skin ([`Gaps::with_dropped`]): they leave the plan.
     dropped: BTreeSet<EdgeId>,
+    /// Per edge of `edges` drawn to a point because it collapsed between two corners ([`Gaps::with_collapsed`]): the
+    /// failure that showed it.
+    collapsed: BTreeMap<EdgeId, SkinError>,
 }
 
 /// A ring that closed on a face that stays ([`Gaps::closing`]).
@@ -565,6 +571,29 @@ impl Gaps {
         Some(gaps)
     }
 
+    /// The gaps with `edge` drawn to a point because it collapsed between two corners while each of its faces keeps a
+    /// region, shown by the failure `why`: the edge goes, and its two vertices are one node, around which the faces
+    /// of both run as one fan. Two of them that were not neighbours become neighbours where the fan is split, e.g. a
+    /// face moved until it cuts off a corner of a block and the face across that corner. None where `edge` goes
+    /// already or has no two different vertices.
+    ///
+    /// # Cost
+    /// O(vertices of the gaps).
+    pub(super) fn with_collapsed(&self, world: &World, edge: EdgeId, why: SkinError) -> Option<Gaps> {
+        let edge = world.edge(edge);
+        let (Some(start), Some(end)) = (edge.start(), edge.end()) else {
+            return None;
+        };
+        if self.holds_edge(edge.id()) || start.id() == end.id() {
+            return None;
+        }
+        let mut gaps = self.clone();
+        gaps.edges.insert(edge.id());
+        gaps.collapsed.insert(edge.id(), why);
+        gaps.draw_together([start.id(), end.id()]);
+        Some(gaps)
+    }
+
     /// Draws the nodes of `vertices` together into one, named by the vertex of the lowest ID among all their vertices.
     ///
     /// # Cost
@@ -755,22 +784,30 @@ impl Gaps {
         Some(gaps)
     }
 
-    /// The failure that showed the gap whose node `node` names: that of its face of the lowest ID. None for a vertex
-    /// of no gap.
+    /// The failure that showed the gap whose node `node` names: that of its face of the lowest ID; for a node of no
+    /// face that vanishes, that of its collapsed edge of the lowest ID. None for a vertex of no gap.
     ///
     /// # Cost
-    /// O(lanes of the faces that vanish).
+    /// O(lanes of the faces that vanish + collapsed edges).
     pub(super) fn cause(&self, world: &World, node: VertexId) -> Option<SkinError> {
-        self.faces
-            .iter()
-            .find(|&(face, _)| {
+        let of_a_face = self.faces.iter().find(|&(face, _)| {
+            world
+                .face(*face)
+                .lanes()
+                .filter_map(|lane| lane.end_vertex())
+                .any(|vertex| self.node_of(vertex.id()) == node)
+        });
+        let of_an_edge = || {
+            self.collapsed.iter().find(|&(edge, _)| {
                 world
-                    .face(*face)
-                    .lanes()
-                    .filter_map(|lane| lane.end_vertex())
+                    .edge(*edge)
+                    .vertices()
                     .any(|vertex| self.node_of(vertex.id()) == node)
             })
+        };
+        of_a_face
             .map(|(_, why)| *why)
+            .or_else(|| of_an_edge().map(|(_, why)| *why))
     }
 
     /// The failure of the first gap, for a plan that fails at no node: none without a gap.
@@ -1600,5 +1637,43 @@ mod tests {
             .find(|edge| edge.vertices().all(|v| !v.carries_no_shape()))
             .expect("the edge between the sphere and the side of the column");
         assert!(none.with_drawn(&world, between_corners.id()).is_none());
+    }
+
+    #[test]
+    fn an_edge_that_collapsed_between_two_corners_is_drawn_to_a_point_with_what_showed_it() {
+        let (world, _, sphere) = ball_beside_a_wide_column("y");
+        let none = Gaps::default();
+        let between_corners = world
+            .face(sphere)
+            .lanes()
+            .map(|lane| lane.edge())
+            .find(|edge| edge.vertices().all(|v| !v.carries_no_shape()))
+            .expect("the edge between the sphere and the side of the column");
+        let why = SkinError::Collapses(between_corners.id());
+        let gaps = none
+            .with_collapsed(&world, between_corners.id(), why)
+            .expect("an edge between two corners");
+        // The edge goes, its vertices are one node, and a failure at that node is the collapse; no face vanishes.
+        assert!(gaps.holds_edge(between_corners.id()) && gaps.first_cause().is_none());
+        let [a, b] = [between_corners.start(), between_corners.end()].map(|v| v.expect("two vertices").id());
+        assert_eq!(gaps.node_of(a), gaps.node_of(b));
+        assert_eq!(gaps.cause(&world, gaps.node_of(a)), Some(why));
+        // Any other vertex is the node of no gap.
+        let apart = world
+            .face(sphere)
+            .lanes()
+            .filter_map(|lane| lane.end_vertex())
+            .map(|vertex| vertex.id())
+            .find(|&vertex| gaps.node_of(vertex) != gaps.node_of(a))
+            .expect("a vertex of another edge");
+        assert_eq!(gaps.cause(&world, apart), None);
+        // It goes once, and an edge without two different vertices has no ends to pass each other.
+        assert!(gaps.with_collapsed(&world, between_corners.id(), why).is_none());
+        let ring = world
+            .body(world.face(sphere).body().id())
+            .edges()
+            .find(|edge| edge.start().is_none())
+            .expect("the ring at the end of the column");
+        assert!(none.with_collapsed(&world, ring.id(), why).is_none());
     }
 }
