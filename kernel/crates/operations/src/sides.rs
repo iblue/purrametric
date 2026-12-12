@@ -28,7 +28,8 @@
 //! A solid that is a union of such pieces (two revolves of which the second passes through the first) is the union of
 //! the intersections of the sides of their images. Its pieces are read along its concave edges ([`pieces`]): the
 //! sets of faces of the cut across several faces, two sets with faces on one surface facing one side joined, each
-//! with the shared faces that border it; one piece is the solid.
+//! with the shared faces that border it; one piece is the solid. One surface is one set of points, whatever values
+//! reach it ([`have_one_side`]): the faces of an image each take their surface for themselves.
 //!
 //! The same reading tells where a skin of the solid is no longer the union of the images of its pieces
 //! ([`not_the_union`]), without building them: a vertex of a cut that lies beyond the side of a face of its piece,
@@ -38,16 +39,18 @@
 //! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column; the
 //! questions of a skin take no boolean.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, Implicit, Line, Plane, Surface};
+use pm_geometry::{Circle, Coincidence, Curve, Frame, Implicit, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_with_tolerance, sqrt,
+    ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify,
+    compare_with_tolerance, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeRef, FaceId, FaceRef, Facing, VertexId, VertexRef, World};
@@ -268,12 +271,80 @@ fn side_of_face(face: FaceRef<'_>) -> Option<Implicit<'_>> {
     with_side(face.surface())
 }
 
+/// The extent of the faces `faces`, over which directions count where the surfaces of two of them are compared
+/// ([`have_one_side`]): the diagonal of the box of their vertices, which costs no evaluation; where they have no
+/// vertex (a column between two rings), that of the boxes of the faces.
+///
+/// # Cost
+/// The lanes of the faces; the boxes of the faces only where none has a vertex.
+fn extent_of(world: &World, faces: &[FaceId]) -> f64 {
+    let mut corners = faces
+        .iter()
+        .flat_map(|&face| world.face(face).lanes())
+        .filter_map(|lane| lane.start_vertex())
+        .map(|vertex| vertex.point())
+        .peekable();
+    if corners.peek().is_some() {
+        return Box3::from_points(corners).diagonal();
+    }
+    faces
+        .iter()
+        .map(|&face| world.face(face).space_box())
+        .reduce(|a, b| a.union(&b))
+        .map_or(0.0, |bounds| bounds.diagonal())
+}
+
+/// Whether a face on the surface `a.0` with the facing `a.1` and a face on `b.0` with `b.1` have one side
+/// ([`side_of`]): the two surfaces are one set of points, and the material lies on the same side of both. Equal
+/// surfaces are one. So are two surfaces with a side whose definitions make one set of points
+/// ([`Surface::coincidence`], within the linear resolution over the extent `extent` gives): the two pieces of the side
+/// of a column that another passes through, once each has taken its image for itself, are one cylinder reached by
+/// two frames that differ along its axis. The normal of a plane is that of its frame, so two planes that are one have
+/// one side where their normals agree and the facings are equal, or where neither holds; the normal of a cylinder, a
+/// sphere and a torus points away from the axis or the centre whatever the frame, so two of them that are one have
+/// one side where the facings are equal. Surfaces whose definitions do not decide it are one only where they are
+/// equal.
+///
+/// # Preconditions
+/// The extent `extent` gives is not negative.
+///
+/// # Cost
+/// O(1); `extent` is asked at most once, where the surfaces differ and a direction decides.
+fn have_one_side(a: (&Surface, Facing), b: (&Surface, Facing), extent: impl FnOnce() -> f64) -> bool {
+    if a.0 == b.0 {
+        return a.1 == b.1;
+    }
+    if with_side(a.0).is_none() || with_side(b.0).is_none() {
+        return false;
+    }
+    match a.0.coincidence(b.0, LINEAR_RESOLUTION, extent) {
+        Coincidence::Same => {}
+        Coincidence::Apart | Coincidence::Undecided => return false,
+    }
+    let normals_agree = match (a.0, b.0) {
+        (Surface::Plane(first), Surface::Plane(second)) => {
+            // Two planes that are one have their normals along one line: with each other or against.
+            match first
+                .frame()
+                .z()
+                .side_within(second.frame().z(), 1.0, ANGULAR_RESOLUTION)
+            {
+                Comparison::Greater => true,
+                Comparison::Less => false,
+                Comparison::Within => return false,
+            }
+        }
+        _ => true,
+    };
+    normals_agree == (a.1 == b.1)
+}
+
 /// Whether every face of `faces`, the faces of a piece, has a side and lies in the side of every other face of `faces`
 /// at a point where it bounds the piece, within the linear resolution: what holds where the faces bound the
 /// intersection of their sides, each on its boundary. It needs no boolean and rules most readings out before them: a
 /// face outside the side of another (the top of the foot of an L in front of the plane of its leg, a face of a block
-/// outside the cylinder of a round on it). Faces on one surface facing one side have one side and are not asked
-/// against each other.
+/// outside the cylinder of a round on it). Faces on one surface facing one side have one side ([`have_one_side`])
+/// and are not asked against each other.
 ///
 /// A face of the piece alone bounds it everywhere and is asked at its inner point. A face of `shared`, which another
 /// piece has as well (the bottom two rings stand on), bounds this piece only where this piece reaches it; its inner
@@ -287,6 +358,9 @@ fn side_of_face(face: FaceRef<'_>) -> Option<Implicit<'_>> {
 /// # Cost
 /// A point per face and a signed distance per pair of faces; per shared face its lanes.
 fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool {
+    // The extent of the piece, over which directions count, found once and only where a direction decides.
+    let found = OnceCell::new();
+    let extent = || *found.get_or_init(|| extent_of(world, faces));
     let mut sides: Vec<(Implicit<'_>, Facing, &Surface)> = Vec::with_capacity(faces.len());
     for &face in faces {
         let face = world.face(face);
@@ -301,7 +375,7 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool
         };
         sides
             .iter()
-            .filter(|(_, other, on)| !(other == facing && on == surface))
+            .filter(|(_, other, on)| !have_one_side((on, *other), (surface, *facing), extent))
             .all(
                 |(implicit, other, _)| match classify(beyond_side(implicit, *other, point), LINEAR_RESOLUTION) {
                     Comparison::Less | Comparison::Within => true,
@@ -834,7 +908,10 @@ fn intersection(
     let mut solids = vec![cube.solid(world, rest, body)?];
     for (k, (surface, facing, name)) in sides.iter().enumerate() {
         // A side taken already is taken once: two faces on one surface facing one side have one side.
-        if sides[..k].iter().any(|(s, f, _)| s == surface && f == facing) {
+        if sides[..k]
+            .iter()
+            .any(|(s, f, _)| have_one_side((s, *f), (surface, *facing), || cube.diagonal()))
+        {
             continue;
         }
         let Some(side) = side_of(world, surface, *facing, cube, name, rest, body) else {
@@ -909,7 +986,10 @@ fn is_the_same(
         .collect();
     let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
     for (k, (surface, facing, name)) in sides.iter().enumerate() {
-        if sides[..k].iter().any(|(s, f, _)| s == surface && f == facing) || loopless.contains(&faces[k]) {
+        let taken = sides[..k]
+            .iter()
+            .any(|(s, f, _)| have_one_side((s, *f), (surface, *facing), || cube.diagonal()));
+        if taken || loopless.contains(&faces[k]) {
             continue;
         }
         let Some(side) = side_of(world, surface, *facing, cube, name, rest, whole) else {
@@ -979,7 +1059,8 @@ fn remove_all(world: &mut World, bodies: &[BodyId]) {
 
 /// The pieces the solid `body` is read in as a union of intersections of the sides of their faces
 /// ([`image_as_union`]): the sets of its faces along its concave edges ([`crate::solid_offset::concave_sets`]), two
-/// sets with faces on one surface facing one side joined (one surface has one side), each with the shared faces that
+/// sets with faces on one surface facing one side joined (one surface has one side, [`have_one_side`]), each with
+/// the shared faces that
 /// border it (share an edge with a face of the set), every piece in the order of the faces of the body. One piece of
 /// every face where the body has no concave edge or its sets join into one.
 ///
@@ -991,9 +1072,12 @@ fn pieces(world: &World, body: BodyId) -> Vec<Vec<FaceId>> {
     let Some((sets, shared)) = crate::solid_offset::concave_sets(world, body) else {
         return vec![faces];
     };
+    // The extent of the solid, over which directions count, found once and only where a direction decides.
+    let found = OnceCell::new();
+    let extent = || *found.get_or_init(|| extent_of(world, &faces));
     let on_one_side = |a: FaceId, b: FaceId| {
         let (a, b) = (world.face(a), world.face(b));
-        a.facing() == b.facing() && a.surface() == b.surface()
+        have_one_side((a.surface(), a.facing()), (b.surface(), b.facing()), extent)
     };
     let mut joined = DisjointSets::new(sets.len());
     for i in 0..sets.len() {
@@ -1621,6 +1705,132 @@ mod tests {
             vec![3, 4],
             "the column along x; the two halves of the side along y with its caps"
         );
+    }
+
+    #[test]
+    fn surfaces_that_are_one_set_of_points_have_one_side_where_the_material_lies_on_one_side_of_both() {
+        let extent = || 100.0;
+        let frame = |origin: Vec3, z: Vec3, x: Vec3| Frame::new(origin, z, x).expect("not parallel");
+        let cylinder = |origin: Vec3, z: Vec3, x: Vec3, radius: f64| {
+            Surface::Cylinder(pm_geometry::Cylinder::new(frame(origin, z, x), radius))
+        };
+        // One cylinder of radius 5 about the x axis: as given, from another point of its axis, turned about it, and
+        // with its axis reversed. Each faces away from the axis whatever its frame.
+        let given = cylinder(Vec3::ZERO, Vec3::X, Vec3::Y, 5.0);
+        let others = [
+            cylinder(Vec3::ZERO, Vec3::X, Vec3::Y, 5.0),
+            cylinder(Vec3::new(3.5, 0.0, 0.0), Vec3::X, Vec3::Y, 5.0),
+            cylinder(Vec3::ZERO, Vec3::X, Vec3::Z, 5.0),
+            cylinder(Vec3::new(-7.0, 0.0, 0.0), -Vec3::X, Vec3::Y, 5.0),
+        ];
+        for other in &others {
+            assert!(have_one_side(
+                (&given, Facing::Outward),
+                (other, Facing::Outward),
+                extent
+            ));
+            assert!(have_one_side((&given, Facing::Inward), (other, Facing::Inward), extent));
+            assert!(!have_one_side(
+                (&given, Facing::Outward),
+                (other, Facing::Inward),
+                extent
+            ));
+        }
+        // Another radius, an axis beside it, an axis across it: other cylinders.
+        for other in [
+            cylinder(Vec3::ZERO, Vec3::X, Vec3::Y, 5.5),
+            cylinder(Vec3::new(0.0, 1.0, 0.0), Vec3::X, Vec3::Y, 5.0),
+            cylinder(Vec3::ZERO, Vec3::Y, Vec3::X, 5.0),
+        ] {
+            assert!(!have_one_side(
+                (&given, Facing::Outward),
+                (&other, Facing::Outward),
+                extent
+            ));
+        }
+        // One plane from two points of it: with the normals along each other the facings are equal, with the
+        // normals against each other they differ, and the material lies below either way.
+        let plane = |origin: Vec3, z: Vec3| Surface::Plane(Plane::new(frame(origin, z, z.any_perpendicular())));
+        let up = plane(Vec3::new(0.0, 0.0, 2.0), Vec3::Z);
+        let moved = plane(Vec3::new(4.0, -3.0, 2.0), Vec3::Z);
+        let down = plane(Vec3::new(4.0, -3.0, 2.0), -Vec3::Z);
+        assert!(have_one_side((&up, Facing::Outward), (&moved, Facing::Outward), extent));
+        assert!(!have_one_side((&up, Facing::Outward), (&moved, Facing::Inward), extent));
+        assert!(have_one_side((&up, Facing::Outward), (&down, Facing::Inward), extent));
+        assert!(!have_one_side((&up, Facing::Outward), (&down, Facing::Outward), extent));
+        let above = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        assert!(!have_one_side(
+            (&up, Facing::Outward),
+            (&above, Facing::Outward),
+            extent
+        ));
+        // A cone has no side: two cones are one where they are equal, not where their definitions make one cone.
+        let cone = |origin: Vec3| Surface::Cone(pm_geometry::Cone::new(frame(origin, Vec3::Z, Vec3::X), 1.0, 0.5));
+        assert!(have_one_side(
+            (&cone(Vec3::ZERO), Facing::Outward),
+            (&cone(Vec3::ZERO), Facing::Outward),
+            extent
+        ));
+        assert!(with_side(&cone(Vec3::ZERO)).is_none());
+    }
+
+    #[test]
+    fn the_two_pieces_of_the_side_of_a_column_turned_through_a_block_are_one_piece_still() {
+        // A column of radius 5 along x through a block: its side is two faces of one cylinder, one on each side of the
+        // block, each with an end, and the two are one piece. Both turned by 5° about the vertical through the middle
+        // of the block: the skin gives each face its image for itself, and the two cylinders, one set of points, are
+        // no longer equal. They are one piece still, and the solid is read by its sides.
+        let mut world = World::new();
+        let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let frame = Frame::new(Vec3::new(-20.0, 20.0, 10.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let column = column_on(&mut world, 2, frame, 5.0, 80.0);
+        let done = world.boolean(solid, &[column], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let body = done.bodies[0];
+        name_all(&mut world);
+        let round = |world: &World, body: BodyId| -> Vec<FaceId> {
+            world
+                .body(body)
+                .faces()
+                .filter(|face| matches!(face.surface(), Surface::Cylinder(_)))
+                .map(|face| face.id())
+                .collect()
+        };
+        let sizes = |world: &World, body: BodyId| {
+            let mut sizes: Vec<usize> = pieces(world, body).iter().map(Vec::len).collect();
+            sizes.sort_unstable();
+            sizes
+        };
+        let both = round(&world, body);
+        assert_eq!(both.len(), 2);
+        assert_eq!(world.face(both[0]).surface(), world.face(both[1]).surface());
+        assert_eq!(sizes(&world, body), vec![4, 6], "the column with both ends; the block");
+        let turn = Transform::from_rotation_about(Vec3::new(20.0, 20.0, 10.0), Vec3::Z, 5.0 * PI / 180.0);
+        let moved = world
+            .move_faces(body, &both, &turn, 0.0, keep)
+            .expect("the side turned")
+            .expect("a result");
+        let [turned] = moved[..] else {
+            panic!("one solid");
+        };
+        name_all(&mut world);
+        let after = round(&world, turned);
+        assert_eq!(after.len(), 2);
+        let (first, second) = (world.face(after[0]), world.face(after[1]));
+        assert_ne!(first.surface(), second.surface(), "each face took its image for itself");
+        assert_eq!(
+            first
+                .surface()
+                .coincidence(second.surface(), LINEAR_RESOLUTION, || 100.0),
+            Coincidence::Same
+        );
+        assert_eq!(sizes(&world, turned), vec![4, 6], "one piece still");
+        let identity = images(&world, turned, &[], &FaceImage::identity());
+        let read = image_as_union(&mut world, turned, &identity, &keep).expect("read by its sides");
+        let [image] = read[..] else {
+            panic!("one solid");
+        };
+        assert!((volume(&world, image) - volume(&world, turned)).abs() < 1e-6);
     }
 
     #[test]

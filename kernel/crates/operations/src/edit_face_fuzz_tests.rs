@@ -1285,10 +1285,10 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 73] = [
+const PASSING: [usize; 74] = [
     1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34, 35, 37, 38,
     39, 41, 42, 43, 44, 47, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68, 70, 72, 73, 75, 79,
-    81, 83, 85, 86, 87, 89, 90, 92, 93, 95, 97, 98, 99,
+    81, 83, 85, 86, 87, 89, 90, 91, 92, 93, 95, 97, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1440,6 +1440,16 @@ fn a_side_moved_past_a_column_across_an_edge_of_its_block_leaves_the_two_apart()
     // notch and over the edge before it. The loops of the top and of the side run twice over one line; asked, the skin
     // fails, and by its pieces the solid is the block and the column apart.
     let outcome = outcome_of(28, "sharp (0, 2) shift#1");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_column_through_a_block_is_read_by_its_sides_after_its_side_was_turned() {
+    // Layout 91: a column through a block, its side in two faces of one cylinder. The side is turned, and each face
+    // takes its image for itself: one cylinder reached by two frames. Then an end of the column is moved in past the
+    // block, where the skin fails; the solid is still the union of the block and the column by their sides, the two
+    // faces of the side one side.
+    let outcome = outcome_of(91, "sharp (1, 0) turn, (1, 2) offset#0");
     assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
 }
 
