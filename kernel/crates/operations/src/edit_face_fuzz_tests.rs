@@ -7,7 +7,9 @@
 //! A piece is the intersection of its sides ([`Side`]): a block of six planes, a column of a cylinder between two
 //! planes, a ball, a ring of a torus between two planes through its axis on a bottom plane. A torus is not convex, and
 //! a plane through its axis meets its tube twice; each of the two planes that end a ring ends it on its own half of
-//! the tube only, as the face on it does ([`Piece::ends`]). The general case is the
+//! the tube only, as the face on it does ([`Piece::ends`]). A ring is a solid of the fuzz only where that gives the
+//! solid the planes give as half-spaces ([`Piece::solids`]): beyond, what a plane that ends a tube bounds is not told
+//! by the sides of the ring alone. The general case is the
 //! solid built with the face already moved as the rule moves a surface taken as a set: every side the moved face lies
 //! on (one side of one piece, or one of each piece that has the face) replaced by its image, each piece built anew as
 //! the intersection of its sides, the pieces united, and the edges between the same faces rounded alike. A case passes
@@ -348,21 +350,66 @@ impl Piece {
     }
 
     /// The piece as solids, built directly: the solid of its curved side (the ball, the whole torus, a long column) or
-    /// a cube, less a box beyond each of its planes. Named after `n`; the cube and the column lie about `about`.
-    /// Nothing where a side leaves nothing ([`Side::is_there`]) or the planes leave nothing.
+    /// a cube, less a box beyond each of its planes ([`Piece::within_its_sides`]); a ring by its two halves
+    /// ([`Piece::ring_solids`]). Named after `n`; the cube and the column lie about `about`. Nothing where a side
+    /// leaves nothing ([`Side::is_there`]) or the planes leave nothing.
+    ///
+    /// A plane that ends a ring ends its own half of the tube, as the face on it does. Read as a half-space it cuts
+    /// the other half as well wherever it reaches it: past half a turn from the other end, and where it has moved so
+    /// far from the axis that it cuts the tube in one curve across both halves. The first is wrong for the
+    /// half-space, the second for the halves. Where the two constructions give solids of different volume, the ring
+    /// is not told by its sides, and it is no solid of the fuzz ([`AMBIGUOUS`]).
     ///
     /// # Errors
-    /// The failure of the Boolean; a piece that is unbounded (it holds a face of the cube or an end of the column).
+    /// The failure of the Boolean; a piece that is unbounded (it holds a face of the cube or an end of the column,
+    /// [`UNBOUNDED`]); a ring its sides do not tell ([`AMBIGUOUS`]).
     fn solids(&self, world: &mut World, n: u32, about: Vec3) -> Result<Vec<BodyId>, String> {
         if !self.sides.iter().all(|side| side.is_there()) {
             return Ok(Vec::new());
         }
-        if let (Some(ends), Some(&Side::Torus { .. })) = (
-            self.ends,
-            self.sides.iter().find(|side| matches!(side, Side::Torus { .. })),
-        ) {
-            return self.ring_solids(world, n, about, ends);
+        let ring = self
+            .ends
+            .filter(|_| self.sides.iter().any(|side| matches!(side, Side::Torus { .. })));
+        let Some(ends) = ring else {
+            return self.within_its_sides(world, n, about);
+        };
+        let halves = self.ring_solids(world, n, about, ends)?;
+        let volume_of = |world: &World, bodies: &[BodyId]| -> Result<f64, String> {
+            bodies.iter().try_fold(0.0, |sum, &body| {
+                let measured = world
+                    .body(body)
+                    .mass_properties(VOLUME_ACCURACY)
+                    .map_err(|error| format!("the volume of a ring: {error:?}"))?;
+                Ok(sum + measured.volume)
+            })
+        };
+        let by_halves = volume_of(world, &halves)?;
+        // The second construction is built in a world of its own: where it fails or aborts, the two are not known to
+        // agree, and nothing of it is left behind.
+        let by_spaces = catch_unwind(AssertUnwindSafe(|| {
+            let mut apart = World::new();
+            let spaces = self.within_its_sides(&mut apart, n, about)?;
+            volume_of(&apart, &spaces)
+        }));
+        let agree = matches!(
+            by_spaces,
+            Ok(Ok(volume)) if (volume - by_halves).abs() <= SAME_VOLUME * by_halves.abs().max(1.0)
+        );
+        if !agree {
+            for body in halves {
+                world.remove_body(body);
+            }
+            return Err(AMBIGUOUS.into());
         }
+        Ok(halves)
+    }
+
+    /// The piece as the intersection of its sides, each whole: the solid of its curved side (the ball, the whole torus,
+    /// a long column) or a cube, less a box beyond each of its planes ([`Piece::solids`]).
+    ///
+    /// # Errors
+    /// The failure of the Boolean; a piece that is unbounded ([`UNBOUNDED`]).
+    fn within_its_sides(&self, world: &mut World, n: u32, about: Vec3) -> Result<Vec<BodyId>, String> {
         let frame = |origin: Vec3, z: Vec3| {
             Frame::new(origin, z, z.any_perpendicular()).expect("a direction across a unit vector")
         };
@@ -553,6 +600,16 @@ const PIECE_NAMES: u32 = 10;
 
 /// The failure of a piece that its sides do not bound ([`Piece::solids`]).
 const UNBOUNDED: &str = "a piece is unbounded";
+
+/// The failure of a ring that its sides do not tell ([`Piece::solids`]).
+const AMBIGUOUS: &str = "a ring is not told by its sides";
+
+/// How exactly the volume of a ring is measured for the comparison of its two constructions, in mm³.
+const VOLUME_ACCURACY: f64 = 1e-3;
+
+/// How far the volumes of the two constructions of a ring may lie apart, as a part of the volume: above the accuracy of
+/// the measure for every ring of the fuzz, below any part of a tube a plane can cut off.
+const SAME_VOLUME: f64 = 1e-6;
 
 /// A solid built of pieces: their union.
 #[derive(Clone, Debug)]
@@ -837,7 +894,7 @@ pub(crate) fn run(case: &FuzzCase) -> Outcome {
         ends().and_then(|(_, after)| after.united(&mut World::new()).map(|_| ()))
     }));
     if let Ok(Err(error)) = unbounded
-        && error == UNBOUNDED
+        && (error == UNBOUNDED || error == AMBIGUOUS)
     {
         return Outcome::NoCase(error);
     }
@@ -1228,10 +1285,10 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 61] = [
-    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43,
-    44, 47, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95,
-    98, 99,
+const PASSING: [usize; 70] = [
+    1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39,
+    41, 42, 43, 44, 47, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 68, 70, 72, 73, 75, 79, 81, 83,
+    85, 86, 87, 89, 92, 93, 95, 97, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
