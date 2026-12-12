@@ -229,9 +229,15 @@ fn beyond(world: &mut World, n: u32, p: EndPlane, size: f64) -> BodyId {
 }
 
 impl Assembled for BallAndColumn {
+    type Face = Part;
+
+    fn parts(&self) -> Vec<Part> {
+        vec![Part::Sphere, Part::Side, Part::Start, Part::End]
+    }
+
     /// [`Layout::united`] where both end planes lie across the axis ([`BallAndColumn::as_layout`]), the column cut by
     /// its planes otherwise ([`BallAndColumn::united_cut`]).
-    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
+    fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String> {
         match self.as_layout() {
             Some(layout) => layout.united(world),
             None => self.united_cut(world),
@@ -240,7 +246,7 @@ impl Assembled for BallAndColumn {
 
     /// The sphere, the side, and of the planar faces those whose normal lies nearer the normal of the plane of the
     /// part.
-    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
+    fn faces(&self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
         world
             .body(body)
             .faces()
@@ -322,7 +328,7 @@ pub(crate) fn run(case: &MotionCase) -> Outcome {
 
 /// The middle of what is seen of the faces `faces`: the centroid of their areas, weighted by them
 /// ([`AnalysisFaceRef::area_centroid`]), where the feature puts its pivot.
-fn pivot_of(world: &World, faces: &[FaceId]) -> Option<Vec3> {
+pub(crate) fn pivot_of(world: &World, faces: &[FaceId]) -> Option<Vec3> {
     let mut area = 0.0;
     let mut moment = Vec3::ZERO;
     for &f in faces {

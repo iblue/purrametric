@@ -426,7 +426,7 @@ fn the_column_through_a_ball_is_one_feature_whatever_moves() {
     for distance in [-23.0, -19.0, -17.0] {
         let outcome = run(&case("start-inside", Part::Sphere, distance));
         assert!(
-            matches!(outcome, Outcome::Undetermined(Part::Start, Err(_))),
+            matches!(&outcome, Outcome::Undetermined(part, Err(_)) if part == "Start"),
             "start-inside Sphere {distance}: {} {}",
             outcome.kind(),
             outcome.detail()

@@ -152,20 +152,27 @@ impl Layout {
     }
 }
 
-/// A ball and a column as a sweep builds them: the solid united, and its faces told apart by what they are ([`Part`]).
-/// A layout of this sweep ([`Layout`]) is one; the sweep of Edit Face has a column cut by planes at any angle.
-pub(crate) trait Assembled: Copy {
-    /// The ball and the column united: one solid, two where they lie apart, none where neither is there.
+/// A solid as a sweep builds it: its parts united, and its faces told apart by what they are ([`Assembled::Face`]).
+/// A layout of this sweep ([`Layout`]) is one, a ball and a column whose faces are told by [`Part`]; the sweep of Edit
+/// Face has a column cut by planes at any angle, and its fuzz solids of any number of pieces.
+pub(crate) trait Assembled {
+    /// What tells a face of the solid apart from its other faces.
+    type Face: Copy + PartialEq + std::fmt::Debug;
+
+    /// Every face the parts of the solid have, whether the solid shows it or hides it.
+    fn parts(&self) -> Vec<Self::Face>;
+
+    /// The parts united: one solid, several where they lie apart, none where no part is there.
     ///
     /// # Errors
     /// The failure of the Boolean, as text.
-    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String>;
+    fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String>;
 
     /// The faces of `body` that are `part` and no blend.
-    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId>;
+    fn faces(&self, world: &World, body: BodyId, part: Self::Face) -> Vec<FaceId>;
 
     /// The edges of `body` between a face that is `a` and one that is `b`.
-    fn edges_between(self, world: &World, body: BodyId, [a, b]: [Part; 2]) -> Vec<EdgeId> {
+    fn edges_between(&self, world: &World, body: BodyId, [a, b]: [Self::Face; 2]) -> Vec<EdgeId> {
         let (a, b) = (self.faces(world, body, a), self.faces(world, body, b));
         world
             .body(body)
@@ -176,13 +183,36 @@ pub(crate) trait Assembled: Copy {
     }
 }
 
-impl Assembled for Layout {
-    fn united(self, world: &mut World) -> Result<Vec<BodyId>, String> {
-        Layout::united(self, world)
+/// A solid given by reference is that solid: one that is no copy type is handed to the sweep so.
+impl<A: Assembled> Assembled for &A {
+    type Face = A::Face;
+
+    fn parts(&self) -> Vec<Self::Face> {
+        (**self).parts()
     }
 
-    fn faces(self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
-        Layout::faces(self, world, body, part)
+    fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String> {
+        (**self).united(world)
+    }
+
+    fn faces(&self, world: &World, body: BodyId, part: Self::Face) -> Vec<FaceId> {
+        (**self).faces(world, body, part)
+    }
+}
+
+impl Assembled for Layout {
+    type Face = Part;
+
+    fn parts(&self) -> Vec<Part> {
+        vec![Part::Sphere, Part::Side, Part::Start, Part::End]
+    }
+
+    fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String> {
+        Layout::united(*self, world)
+    }
+
+    fn faces(&self, world: &World, body: BodyId, part: Part) -> Vec<FaceId> {
+        Layout::faces(*self, world, body, part)
     }
 }
 
@@ -206,11 +236,11 @@ pub(crate) fn keep(cell: SkinCell<'_>) -> Name {
 /// Rounds every edge of `bodies` between the faces of each pair of `pairs` with the radius `radius`, in one blend per
 /// solid, as a fillet feature names its faces, and along those edges only: a round is the round of the edges between
 /// its supports, and does not go on along an edge that continues them tangentially. Whether any edge was rounded.
-pub(crate) fn rounded(
+pub(crate) fn rounded<A: Assembled>(
     world: &mut World,
-    layout: impl Assembled,
+    layout: A,
     bodies: &[BodyId],
-    pairs: &[[Part; 2]],
+    pairs: &[[A::Face; 2]],
     radius: f64,
 ) -> Result<bool, String> {
     let section = Arc::new(BlendSection::circular(Law::Constant(radius)));
@@ -331,9 +361,10 @@ pub(crate) enum Outcome {
     Differs(Result<Vec<Measure>, String>, Vec<Measure>),
     /// The operation or the general case aborts.
     Aborts(String),
-    /// The general case shows the face `.0`, which the solid before the move does not have: the solid does not
-    /// determine the result. What the operation gives, a failure or solids that pass the full check.
-    Undetermined(Part, Result<Vec<Measure>, String>),
+    /// The general case shows the face `.0` (as its kind of solid writes it), which the solid before the move does
+    /// not have: the solid does not determine the result. What the operation gives, a failure or solids that pass the
+    /// full check.
+    Undetermined(String, Result<Vec<Measure>, String>),
 }
 
 impl Outcome {
@@ -359,7 +390,7 @@ impl Outcome {
             Outcome::OnlyMoved(moved, general) => format!("{} | the general case: {general}", given(moved)),
             Outcome::Differs(moved, general) => format!("{} against {}", given(moved), solids(general)),
             Outcome::Aborts(text) => text.clone(),
-            Outcome::Undetermined(part, moved) => format!("{} | the general case shows {part:?}", given(moved)),
+            Outcome::Undetermined(part, moved) => format!("{} | the general case shows {part}", given(moved)),
         }
     }
 
@@ -393,7 +424,7 @@ impl Outcome {
 ///
 /// # Errors
 /// The failure to build `before`.
-pub(crate) fn rounded_pairs(before: impl Assembled, pairs: &[[Part; 2]]) -> Result<Vec<[Part; 2]>, String> {
+pub(crate) fn rounded_pairs<A: Assembled>(before: A, pairs: &[[A::Face; 2]]) -> Result<Vec<[A::Face; 2]>, String> {
     let mut world = World::new();
     let bodies = before.united(&mut world)?;
     Ok(pairs
@@ -413,16 +444,16 @@ pub(crate) fn rounded_pairs(before: impl Assembled, pairs: &[[Part; 2]]) -> Resu
 ///
 /// # Errors
 /// The failure to build either solid or the rounds, or of the full check.
-pub(crate) fn general_of(
-    before: impl Assembled,
-    after: impl Assembled,
-    pairs: &[[Part; 2]],
+pub(crate) fn general_of<B: Assembled, A: Assembled<Face = B::Face>>(
+    before: B,
+    after: A,
+    pairs: &[[B::Face; 2]],
     radius: f64,
 ) -> Result<Vec<Measure>, String> {
     let rounds = rounded_pairs(before, pairs)?;
     let mut world = World::new();
     let bodies = after.united(&mut world)?;
-    rounded(&mut world, after, &bodies, &rounds, radius)?;
+    rounded(&mut world, &after, &bodies, &rounds, radius)?;
     measures(&mut world, &bodies)
 }
 
@@ -436,24 +467,25 @@ fn general(case: &Case) -> Result<Vec<Measure>, String> {
     )
 }
 
-/// The face of the sharp solid `after` that the sharp solid `before` does not have, if there is one: a part of the ball
-/// or the column that is hidden before the operation and shows in the solid built with the face where the operation
-/// takes it. The operation cannot know such a face, and the solid does not determine its result.
+/// The face of the sharp solid `after` that the sharp solid `before` does not have, if there is one: a face of a part
+/// that is hidden before the operation and shows in the solid built with the face where the operation takes it. The
+/// operation cannot know such a face, and the solid does not determine its result.
 ///
 /// # Errors
 /// The failure to build either solid.
-pub(crate) fn shown_anew(before: impl Assembled, after: impl Assembled) -> Result<Option<Part>, String> {
+pub(crate) fn shown_anew<B: Assembled, A: Assembled<Face = B::Face>>(
+    before: B,
+    after: A,
+) -> Result<Option<B::Face>, String> {
     let mut world_before = World::new();
     let old = before.united(&mut world_before)?;
     let mut world_after = World::new();
     let new = after.united(&mut world_after)?;
-    Ok([Part::Sphere, Part::Side, Part::Start, Part::End]
-        .into_iter()
-        .find(|&part| {
-            let shown_before = old.iter().any(|&b| !before.faces(&world_before, b, part).is_empty());
-            let shown_after = new.iter().any(|&b| !after.faces(&world_after, b, part).is_empty());
-            !shown_before && shown_after
-        }))
+    Ok(after.parts().into_iter().find(|&part| {
+        let shown_before = old.iter().any(|&b| !before.faces(&world_before, b, part).is_empty());
+        let shown_after = new.iter().any(|&b| !after.faces(&world_after, b, part).is_empty());
+        !shown_before && shown_after
+    }))
 }
 
 /// The face of the general case of `case` that the solid before the move does not have, if there is one
@@ -524,9 +556,9 @@ pub(crate) fn run(case: &Case) -> Outcome {
 /// have ([`shown_anew`]), `general` the general case, `turned` the general case built in another orientation, where it
 /// builds there. The operation and the general case are each run so that an abort is an outcome
 /// ([`Outcome::Aborts`]).
-pub(crate) fn judged(
+pub(crate) fn judged<F: std::fmt::Debug>(
     operated: impl FnOnce() -> Result<Result<Vec<Measure>, String>, String>,
-    shown: impl FnOnce() -> Result<Option<Part>, String>,
+    shown: impl FnOnce() -> Result<Option<F>, String>,
     general: impl FnOnce() -> Result<Vec<Measure>, String>,
     turned: impl FnOnce() -> Option<Vec<Measure>>,
 ) -> Outcome {
@@ -545,7 +577,7 @@ pub(crate) fn judged(
             Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
         };
         if let Ok(Some(part)) = shown {
-            return Outcome::Undetermined(part, moved);
+            return Outcome::Undetermined(format!("{part:?}"), moved);
         }
     }
     let general = match catch_unwind(AssertUnwindSafe(general)) {
@@ -1095,7 +1127,7 @@ fn a_round_cut_by_a_later_round_keeps_its_side_where_its_support_grows_along_it(
 
 /// A stream of numbers in [0, 1) that a seed determines: a linear congruential generator over 2⁶⁴, of which the
 /// upper bits are taken. The same seed gives the same layouts on every machine.
-struct Stream(u64);
+pub(crate) struct Stream(pub(crate) u64);
 
 impl Stream {
     /// The multiplier and the increment of the generator: those of Knuth's MMIX, which give the full period of 2⁶⁴.
@@ -1105,18 +1137,18 @@ impl Stream {
     const BITS: u32 = 53;
 
     /// The next number, in [0, 1).
-    fn next(&mut self) -> f64 {
+    pub(crate) fn next(&mut self) -> f64 {
         self.0 = self.0.wrapping_mul(Self::MULTIPLIER).wrapping_add(Self::INCREMENT);
         (self.0 >> (u64::BITS - Self::BITS)) as f64 / (1u64 << Self::BITS) as f64
     }
 
     /// The next number, in [`lo`, `hi`).
-    fn between(&mut self, lo: f64, hi: f64) -> f64 {
+    pub(crate) fn between(&mut self, lo: f64, hi: f64) -> f64 {
         lo + (hi - lo) * self.next()
     }
 
     /// The next direction: a unit vector, uniform over the sphere (a point of the cube within the ball, scaled).
-    fn direction(&mut self) -> Vec3 {
+    pub(crate) fn direction(&mut self) -> Vec3 {
         loop {
             let v = Vec3::new(
                 self.between(-1.0, 1.0),
@@ -1131,7 +1163,7 @@ impl Stream {
     }
 
     /// The next direction perpendicular to `along`, a unit vector.
-    fn across(&mut self, along: Vec3) -> Vec3 {
+    pub(crate) fn across(&mut self, along: Vec3) -> Vec3 {
         loop {
             let across = along.cross(self.direction());
             if across.length() > 0.1 {
