@@ -241,15 +241,25 @@ fn with_side(surface: &Surface) -> Option<Implicit<'_>> {
     }
 }
 
-/// Whether every face of `faces` has a side and lies in the side of every other face of `faces` at its inner point,
-/// within the linear resolution: what holds where the faces bound the intersection of their sides, each on its
-/// boundary. It needs no boolean and rules most readings out before them: a face outside the side of another (the top
-/// of the foot of an L in front of the plane of its leg, a face of a block outside the cylinder of a round on it).
-/// Faces on one surface facing one side have one side and are not asked against each other.
+/// Whether every face of `faces`, the faces of a piece, has a side and lies in the side of every other face of `faces`
+/// at a point where it bounds the piece, within the linear resolution: what holds where the faces bound the
+/// intersection of their sides, each on its boundary. It needs no boolean and rules most readings out before them: a
+/// face outside the side of another (the top of the foot of an L in front of the plane of its leg, a face of a block
+/// outside the cylinder of a round on it). Faces on one surface facing one side have one side and are not asked
+/// against each other.
+///
+/// A face of the piece alone bounds it everywhere and is asked at its inner point. A face of `shared`, which another
+/// piece has as well (the bottom two rings stand on), bounds this piece only where this piece reaches it; its inner
+/// point may lie under the other piece. It is asked in the middle of an edge it has with a face of the piece alone
+/// ([`bounding_point`]), a point of the piece, and is not asked where it has no such edge: no point of it is known to
+/// bound the piece, and the booleans decide.
+///
+/// # Preconditions
+/// `shared` are faces of `faces`.
 ///
 /// # Cost
-/// An inner point per face and a signed distance per pair of faces.
-fn lies_in_its_sides(world: &World, faces: &[FaceId]) -> bool {
+/// A point per face and a signed distance per pair of faces; per shared face its lanes.
+fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool {
     let mut sides: Vec<(Implicit<'_>, Facing, &Surface)> = Vec::with_capacity(faces.len());
     for &face in faces {
         let face = world.face(face);
@@ -259,8 +269,9 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId]) -> bool {
         sides.push((implicit, face.facing(), face.surface()));
     }
     faces.iter().zip(&sides).all(|(&face, (_, facing, surface))| {
-        let face = world.face(face);
-        let point = face.point(face.inner_point());
+        let Some(point) = bounding_point(world, face, faces, shared) else {
+            return true;
+        };
         sides
             .iter()
             .filter(|(_, other, on)| !(other == facing && on == surface))
@@ -275,6 +286,24 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId]) -> bool {
                 }
             })
     })
+}
+
+/// A point at which the face `face` of the piece of the faces `faces` bounds that piece: its inner point where the
+/// piece has it alone; where another piece has it as well (it is one of `shared`), the middle of the first edge it has
+/// with a face of the piece alone, which lies on that face and so in the piece. None for a shared face without such an
+/// edge.
+///
+/// # Cost
+/// O(1) for a face of the piece alone; the lanes of a shared face.
+fn bounding_point(world: &World, face: FaceId, faces: &[FaceId], shared: &[FaceId]) -> Option<Vec3> {
+    let alone = |id: FaceId| faces.contains(&id) && !shared.contains(&id);
+    let face = world.face(face);
+    if alone(face.id()) {
+        return Some(face.point(face.inner_point()));
+    }
+    face.lanes()
+        .find(|lane| lane.partner().is_some_and(|across| alone(across.face().id())))
+        .map(|lane| lane.edge().middle())
 }
 
 /// Whether every point within `reach` of `centre` lies in the model space.
@@ -599,7 +628,8 @@ fn is_the_union(
 /// The image of the solid `body` as the union of the intersections of the sides of the images of the faces of its
 /// pieces, where the solid is such a union ([`pieces`]): per face of it its image in `images`, whose surface has a
 /// closed form ([`FaceImage::surface_of`]). Each piece first lies in its own sides ([`lies_in_its_sides`]), without a
-/// boolean. One piece is the solid as the intersection of the sides of its faces
+/// boolean, a face that several pieces have asked where it bounds each. One piece is the solid as the intersection of
+/// the sides of its faces
 /// ([`is_the_same`]); several are its pieces where it is their union ([`is_the_union`]), and the images of the pieces
 /// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
 /// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side or
@@ -621,7 +651,18 @@ pub(crate) fn image_as_union(
     let cube = Cube::about(bounds)?;
     let named = |face: FaceRef<'_>| name(SkinCell::Face(face.id(), face.name()));
     let pieces = pieces(world, body);
-    if !pieces.iter().all(|faces| lies_in_its_sides(world, faces)) {
+    let in_its_sides = pieces.iter().enumerate().all(|(k, faces)| {
+        // The faces of the piece that another piece has as well.
+        let held_twice = |face: &FaceId| {
+            pieces
+                .iter()
+                .enumerate()
+                .any(|(other, of)| other != k && of.contains(face))
+        };
+        let shared: Vec<FaceId> = faces.iter().copied().filter(held_twice).collect();
+        lies_in_its_sides(world, faces, &shared)
+    });
+    if !in_its_sides {
         return None;
     }
     let before: Vec<Vec<(Surface, Facing, Name)>> = pieces
@@ -1239,7 +1280,7 @@ mod tests {
         let round = ball(&mut world, 2, Vec3::new(4.0, -2.0, 1.0), 7.0);
         for body in [solid, round] {
             let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
-            assert!(lies_in_its_sides(&world, &faces));
+            assert!(lies_in_its_sides(&world, &faces, &[]));
         }
         let foot = block(&mut world, 3, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
         let leg = block(&mut world, 4, Vec3::ZERO, Vec3::new(5.0, 10.0, 20.0));
@@ -1253,9 +1294,119 @@ mod tests {
         crate::blend_tests::fillet(&mut world, rounded, &[(vec![edge], 2.0)]).expect("the edge rounded");
         for body in [l, rounded] {
             let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
-            assert!(!lies_in_its_sides(&world, &faces));
+            assert!(!lies_in_its_sides(&world, &faces, &[]));
             let identity = images(&world, body, &[], &FaceImage::identity());
             assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
         }
+    }
+
+    /// The height of the narrow column of [`columns_on_one_bottom`].
+    const NARROW_HEIGHT: f64 = 30.0;
+
+    /// A column of radius 10 about the z axis, 20 high, and a column of radius 4 about the axis through (12, 0, 0),
+    /// `narrow` high, both standing on the plane z = 0 and reaching into each other: apart, the wide one first.
+    fn columns_on_one_bottom_apart(world: &mut World, narrow: f64) -> (BodyId, BodyId) {
+        let wide = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let beside = Frame::new(Vec3::new(12.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        (
+            column_on(world, 1, wide, 10.0, 20.0),
+            column_on(world, 2, beside, 4.0, narrow),
+        )
+    }
+
+    /// The two columns of [`columns_on_one_bottom_apart`] united, the narrow one [`NARROW_HEIGHT`] high: their bottoms
+    /// are one face, which both pieces have. The body, that bottom and the top of the narrow column.
+    fn columns_on_one_bottom(world: &mut World) -> (BodyId, FaceId, FaceId) {
+        let (wide, narrow) = columns_on_one_bottom_apart(world, NARROW_HEIGHT);
+        let done = world.boolean(wide, &[narrow], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let [body] = done.bodies[..] else {
+            panic!("one solid, got {:?}", done.bodies);
+        };
+        let plane_at = |z: f64| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| matches!(f.surface(), Surface::Plane(p) if (p.frame().origin().z - z).abs() < 1e-9))
+                .expect("a face on that plane")
+                .id()
+        };
+        (body, plane_at(0.0), plane_at(NARROW_HEIGHT))
+    }
+
+    #[test]
+    fn a_face_two_pieces_share_is_asked_where_it_bounds_each_of_them() {
+        // Two columns standing on one plane: the bottom is one face of both pieces, and its inner point lies under one
+        // of them only. Asked there, the other piece would not lie in its sides (the special case of a face of one
+        // piece, wrong for a shared one); asked on an edge of the bottom with a face of the piece alone, each does.
+        let mut world = World::new();
+        let (body, bottom, _) = columns_on_one_bottom(&mut world);
+        let pieces = pieces(&world, body);
+        assert_eq!(pieces.len(), 2);
+        assert!(
+            pieces.iter().all(|piece| piece.contains(&bottom)),
+            "both have the bottom"
+        );
+        let face = world.face(bottom);
+        let inner = face.point(face.inner_point());
+        let under = |piece: &[FaceId]| {
+            piece.iter().all(|&f| match world.face(f).surface() {
+                Surface::Cylinder(c) => {
+                    let off = inner - c.frame().origin();
+                    (off - c.frame().z() * off.dot(c.frame().z())).length() < c.radius()
+                }
+                _ => true,
+            })
+        };
+        let held: Vec<bool> = pieces.iter().map(|piece| under(piece)).collect();
+        assert!(
+            held.contains(&false),
+            "the inner point of the bottom lies under one column only"
+        );
+        for (piece, &held) in pieces.iter().zip(&held) {
+            assert!(lies_in_its_sides(&world, piece, &[bottom]));
+            assert_eq!(lies_in_its_sides(&world, piece, &[]), held, "asked at the inner point");
+            let on_the_bottom = bounding_point(&world, bottom, piece, &[bottom]).expect("an edge with the column");
+            assert!(on_the_bottom.z.abs() < 1e-9);
+            assert!(piece.iter().any(|&f| match world.face(f).surface() {
+                Surface::Cylinder(c) => {
+                    let off = on_the_bottom - c.frame().origin();
+                    ((off - c.frame().z() * off.dot(c.frame().z())).length() - c.radius()).abs() < 1e-9
+                }
+                _ => false,
+            }));
+        }
+        // A shared face without an edge to a face of the piece alone is not asked: the top of the narrow column as a
+        // piece with the bottom has no point of the bottom known to bound it.
+        let top_alone: Vec<FaceId> = pieces
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|&f| {
+                f == bottom || matches!(world.face(f).surface(), Surface::Plane(p) if p.frame().origin().z > 25.0)
+            })
+            .collect();
+        assert_eq!(bounding_point(&world, bottom, &top_alone, &[bottom]), None);
+    }
+
+    #[test]
+    fn a_column_lowered_beside_another_on_one_bottom_is_the_union_of_the_two() {
+        // The top of the narrow column moved down from 30 to 10, below the top of the wide one at 20: the edge between
+        // the top of the wide column and the side of the narrow one is gone, and the narrow top meets the wide side
+        // anew. The pieces share the bottom, whose inner point lies under one of them. The general case: the columns
+        // built with the narrow one 10 high, united.
+        let mut world = World::new();
+        let (body, _, top) = columns_on_one_bottom(&mut world);
+        let moving = images(&world, body, &[top], &FaceImage::offset(10.0 - NARROW_HEIGHT));
+        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+
+        let mut apart = World::new();
+        let (wide, narrow) = columns_on_one_bottom_apart(&mut apart, 10.0);
+        let general = united(&mut apart, &[wide], narrow);
+        assert_same_census(&got, &census(&apart, &general));
     }
 }
