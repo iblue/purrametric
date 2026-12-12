@@ -1,0 +1,105 @@
+{
+  "test": "bugs/report-185149-merged-bottom-of-two-united-revolves-moved-out-along-the-edges-of-the-union",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 7241733.946743809,
+      "area": 315697.0596017239,
+      "centroid": [
+        -5.9624724514582805,
+        -77.2674139864315,
+        24.65849377825269
+      ],
+      "min": [
+        -237.59395015845925,
+        -241.54017327468245,
+        -13.000000012082083
+      ],
+      "max": [
+        237.59395015845925,
+        242.1976377503845,
+        80.38132311309946
+      ],
+      "faceNames": [
+        "Merged(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 2 · Side(Sketch 1 / Line 1))",
+        "Revolve 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 1 · Side(Sketch 2 / Arc 1)",
+        "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
+        "Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 31,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 31,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 387,
+        "Projections": 28,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 101,
+        "CurveEvaluations": 5730,
+        "CurveSurfaceIntersections": 48,
+        "FaceIntersections": 9,
+        "IsolationParts": 2970,
+        "LeafCopies": 12,
+        "MarchingSteps": 112,
+        "NewtonSolves": 257,
+        "NewtonSteps": 344,
+        "Projections": 1092,
+        "RootSteps": 709,
+        "SubdivisionPairs": 89,
+        "SurfaceEvaluations": 3602,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "MoveFace 4",
+      "counters": {
+        "Classifications": 6,
+        "CurveEvaluations": 4889,
+        "IsolationParts": 4650,
+        "LeafCopies": 47,
+        "MarchingSteps": 120,
+        "NewtonSolves": 390,
+        "NewtonSteps": 572,
+        "Projections": 527,
+        "QuadratureIntervals": 150,
+        "RootSteps": 136,
+        "SurfaceEvaluations": 9107,
+        "SurfaceIntersections": 14
+      }
+    }
+  ]
+}

@@ -1,15 +1,20 @@
 //! Tests of the rule by which the skin decides the edges and vertices of a local operation: from the images of their
 //! places under the images of their faces ([`FaceImage`]), for offsets and for faces taken onto other surfaces.
 
+use std::sync::Arc;
+
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Cone, Frame, Frame2, Plane, Surface, SurfaceEval};
+use pm_geometry::{
+    Cone, Curve, CurveEval, DomainLimit, Frame, Frame2, KnotVector, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane,
+    Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LaneId, World};
 
-use super::{EdgeKind, FaceImage, Moving, changed_faces, edge_kind, planned, solid_skin};
+use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kind, planned, solid_skin};
 use crate::boolean_tests::{block, extruded, name_all};
 use crate::tests::slot;
 
@@ -46,7 +51,7 @@ fn kind(world: &World, body: BodyId, image: &dyn Fn(FaceId) -> FaceImage, edge: 
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let index = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
     let moving: Vec<Moving> = faces.iter().map(|&f| Moving::of(world.face(f), &image(f))).collect();
-    edge_kind(world.edge(edge), &index, &moving)
+    edge_kind(world.edge(edge), &index, &moving, &Gaps::default())
 }
 
 /// The surface of `face` turned rigidly by `by`: a surface with the parameters of the old one.
@@ -478,5 +483,134 @@ fn a_map_that_turns_the_axes_is_no_image() {
     FaceImage::onto(
         ground,
         Frame2::new(Vec2::ZERO, Vec2::new(half, half), Vec2::new(-half, half)),
+    );
+}
+
+/// The straight edge `edge`, a line with lines in the parameter planes of its faces, stored instead as data that end
+/// at its ends: its curve and the curves of its lanes as NURBS of degree 1 over its range, at the same parameter, bounded
+/// where their data end, as the data of an intersection are. The same edge, whose curves do not go on beyond its ends.
+fn as_data(world: &mut World, edge: EdgeId) {
+    let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
+    let knots = || Arc::new(KnotVector::new(1, vec![t0, t0, t1, t1], false).expect("one span"));
+    let curve = world.edge(edge).curve().clone();
+    let nurbs = NurbsCurve::new(knots(), vec![curve.eval(t0), curve.eval(t1)], Vec::new())
+        .expect("a segment")
+        .bounded([DomainLimit::EndOfData; 2]);
+    world.edge_mut(edge).set_curve(Curve::Nurbs(Arc::new(nurbs)));
+    let lanes: Vec<(LaneId, PCurve)> = world.edge(edge).lanes().map(|l| (l.id(), l.pcurve().clone())).collect();
+    for (lane, pcurve) in lanes {
+        let data = NurbsCurve2::new(knots(), vec![pcurve.eval(t0), pcurve.eval(t1)], Vec::new())
+            .expect("a segment")
+            .bounded([DomainLimit::EndOfData; 2]);
+        world.lane_mut(lane).set_pcurve(PCurve::Nurbs2(Arc::new(data)));
+    }
+    assert!(!world.edge(edge).is_analytic());
+}
+
+/// The image `moved` for the face `chosen`, the identity for every other.
+fn only(chosen: FaceId, moved: FaceImage) -> impl Fn(FaceId) -> FaceImage {
+    move |face: FaceId| {
+        if face == chosen {
+            moved.clone()
+        } else {
+            FaceImage::identity()
+        }
+    }
+}
+
+#[test]
+fn an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_only_where_its_curves_hold_it() {
+    // The vertical edge between the side x = 20 and the front y = 0 of the block 20 × 10 × 10: neither moves, and the
+    // two planes cross along it. The top moved up moves its upper vertex along it.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let [top, side, front, back] = [Vec3::Z, Vec3::X, -Vec3::Y, Vec3::Y].map(|n| facing(&world, body, n));
+    let corner = between(&world, side, front);
+    let up = only(top, FaceImage::offset(5.0));
+    // A line runs on beyond its ends: its image.
+    assert_eq!(kind(&world, body, &up, corner), EdgeKind::Image);
+    // The same edge as data that end at its ends: the branch of the two planes.
+    as_data(&mut world, corner);
+    assert_eq!(kind(&world, body, &up, corner), EdgeKind::Sharp);
+    // The back moved: no face at either vertex of the edge moves, its ends stay, and the data hold it.
+    let away = only(back, FaceImage::offset(5.0));
+    assert_eq!(kind(&world, body, &away, corner), EdgeKind::Image);
+}
+
+#[test]
+fn an_edge_whose_image_surfaces_touch_is_its_image_also_where_its_curves_end() {
+    // The flat side and the end of the slot are tangent along the vertical edge at (4, 0), stored as data that end at
+    // its ends: neither moves, the top moved up moves the upper vertex along it, and no branch can be followed there.
+    let mut world = World::new();
+    let (body, flat, end) = slot_with_tangent_end(&mut world);
+    let top = facing(&world, body, Vec3::Z);
+    let edge = between(&world, flat, end);
+    as_data(&mut world, edge);
+    assert_eq!(
+        kind(&world, body, &only(top, FaceImage::offset(5.0)), edge),
+        EdgeKind::Image
+    );
+}
+
+/// The volume and the corners (rounded to 10⁻⁶) of the skin of `body` under `image`, which the full check passes.
+fn volume_and_corners(world: &mut World, body: BodyId, image: impl Fn(FaceId) -> FaceImage) -> (f64, Vec<[i64; 3]>) {
+    let (made, volume, _) = skin(world, body, image);
+    let mut corners: Vec<[i64; 3]> = world
+        .body(made)
+        .vertices()
+        .map(|v| {
+            let p = v.point();
+            [p.x, p.y, p.z].map(|c| (c * 1e6).round() as i64)
+        })
+        .collect();
+    corners.sort_unstable();
+    (volume, corners)
+}
+
+#[test]
+fn an_edge_that_keeps_its_image_as_a_line_is_the_branch_of_its_faces_as_data_that_end() {
+    // The block 20 × 10 × 10 with its top moved up by 5 and down by 4: every vertical edge keeps its image as a line
+    // (the special case), and the one between the side x = 20 and the front y = 0 is followed as the branch of the two
+    // planes once its curves end at its ends (the general case). Both are the block 20 × 10 × 15 and 20 × 10 × 6.
+    for (shift, volume) in [(5.0, 3000.0), (-4.0, 1200.0)] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        name_all(&mut world);
+        let [top, side, front] = [Vec3::Z, Vec3::X, -Vec3::Y].map(|n| facing(&world, body, n));
+        let (special, corners) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(shift)));
+        let corner = between(&world, side, front);
+        as_data(&mut world, corner);
+        let (general, traced) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(shift)));
+        assert!((special - volume).abs() < 1e-6, "{shift}: {special}");
+        assert!((general - special).abs() < 1e-6, "{shift}: {general} against {special}");
+        assert_eq!(traced, corners, "{shift}");
+    }
+}
+
+#[test]
+fn a_vertex_that_moves_along_a_tangent_edge_past_the_end_of_its_curve_has_no_point() {
+    // The slot 5 high whose tangent edge at (4, 0) is stored as data that end at its ends. The top moved down by 2
+    // cuts the edge within its data, as the line does; moved up by 2 the upper vertex runs past the end of the data
+    // between two surfaces that touch along it, where no branch can be followed: the skin fails at that vertex.
+    let mut world = World::new();
+    let (body, flat, end) = slot_with_tangent_end(&mut world);
+    name_all(&mut world);
+    let top = facing(&world, body, Vec3::Z);
+    let edge = between(&world, flat, end);
+    let (line, corners) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(-2.0)));
+    let upper = world
+        .edge(edge)
+        .vertices()
+        .find(|v| v.point().z > 1.0)
+        .expect("an upper end")
+        .id();
+    as_data(&mut world, edge);
+    let (data, cut) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(-2.0)));
+    assert!((data - line).abs() < 1e-6, "{data} against {line}");
+    assert_eq!(cut, corners);
+    let raised = solid_skin(&mut world, body, only(top, FaceImage::offset(2.0)), |_| name(9));
+    assert!(
+        matches!(raised, Err(SkinError::VertexSplits(at)) if at == upper),
+        "{raised:?}"
     );
 }

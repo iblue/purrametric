@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
     Circle, Circle2, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
-    NurbsCurve, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    NurbsCurve, NurbsCurve2, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -1739,6 +1739,40 @@ fn a_ring_on_a_circle_repeats_over_its_range_one_on_a_line_does_not() {
     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     let open = world.add_edge(line, 0.0, 1.0, None, None, None, None);
     assert!(!world.edge(open).repeats_over_range());
+}
+
+#[test]
+fn an_edge_is_analytic_where_its_curve_and_the_curves_of_all_its_lanes_are() {
+    // An edge of a cube: a line with lines on two planes. A ring of a cylinder: a circle with its curves on the
+    // cylinder and the cap.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let side = world.body(body).edges().next().expect("edges").id();
+    assert!(world.edge(side).is_analytic());
+    let mut round = World::new();
+    let cylinder_body = cylinder(&mut round);
+    let ring = round.body(cylinder_body).edges().next().expect("edges").id();
+    assert!(round.edge(ring).is_analytic());
+    // The spline of the wall, a NURBS over a line in the parameter plane; the seam of the wall, a line in space and in
+    // the parameter plane.
+    let mut wall = World::new();
+    let seam = wall_around_a_closed_spline(&mut wall);
+    let spline = wall
+        .edges()
+        .iter()
+        .map(|(e, _)| e)
+        .find(|&e| e != seam && matches!(wall.edge(e).curve(), Curve::Nurbs(_)))
+        .expect("a rim on the spline");
+    assert!(!wall.edge(spline).is_analytic(), "its curve is a NURBS");
+    assert!(wall.edge(seam).is_analytic());
+    // The edge of the cube with the curve of one lane as a NURBS: the line is no longer all that is stored of it.
+    let lane = world.edge(side).lanes().next().expect("a lane");
+    let (id, (t0, t1)) = (lane.id(), (world.edge(side).t0(), world.edge(side).t1()));
+    let ends = [lane.pcurve().eval(t0), lane.pcurve().eval(t1)];
+    let knots = KnotVector::new(1, vec![t0, t0, t1, t1], false).expect("one span");
+    let data = NurbsCurve2::new(Arc::new(knots), ends.to_vec(), Vec::new()).expect("a segment");
+    world.lane_mut(id).set_pcurve(PCurve::Nurbs2(Arc::new(data)));
+    assert!(!world.edge(side).is_analytic(), "the curve of a lane is a NURBS");
 }
 
 #[test]

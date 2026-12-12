@@ -1172,6 +1172,39 @@ impl<'w> EdgeRef<'w> {
             && self.lanes().all(|l| l.pcurve().repeats_over(length))
     }
 
+    /// True if the curve and the curve of every lane in the parameter plane are analytic ([`Curve::is_analytic`],
+    /// [`PCurve::is_analytic`]): closed forms that go on beyond the ends of the edge as the same curves, e.g. a line
+    /// with lines in the parameter planes of two planes, or a circle with lines in those of a torus and a cylinder.
+    /// False where one of them is a NURBS, the data of an intersection or a fit, which beyond its knots goes on only as
+    /// its extension or not at all, or a curve on a surface: what such an edge is beyond its ends is not stored with
+    /// it.
+    ///
+    /// # Returns
+    /// Whether every stored curve of the edge is analytic; for an edge without lanes, whether its curve is.
+    ///
+    /// # Cost
+    /// O(lanes): the kinds of the stored curves, no evaluation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, Line, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::World;
+    ///
+    /// // The same segment of the x axis as a line and as data of a NURBS.
+    /// let mut world = World::new();
+    /// let line = world.add_edge(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 1.0, None, None, None, None);
+    /// let data = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X]).expect("a segment");
+    /// let spline = world.add_edge(Curve::Nurbs(Arc::new(data)), 0.0, 1.0, None, None, None, None);
+    /// assert!(world.edge(line).is_analytic());
+    /// assert!(!world.edge(spline).is_analytic());
+    /// ```
+    pub fn is_analytic(self) -> bool {
+        self.curve().is_analytic() && self.lanes().all(|lane| lane.pcurve().is_analytic())
+    }
+
     /// True for a slit: an edge whose two lanes lie in the same loop at the same place of the face, which runs along
     /// one side of the edge and back along the other, as imprinting leaves a chain that ends inside a face
     /// ([`World::insert_slit`]) or that joins two loops ([`World::join_loops`]). The face lies on both sides, so the

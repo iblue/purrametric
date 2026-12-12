@@ -102,7 +102,7 @@ There is no choice among branches, because only the one arises.
 
 | Edge | known points | Curve |
 |---|---|---|
-| between faces with the same image (smooth, or both distance 0) | none | its image |
+| between faces with the same image (smooth, or both distance 0) | none | its image; for a sharp edge between two faces at distance 0 only where its stored curves hold the new edge (analytic, or both its vertices keep their place), otherwise the row "sharp, one of the faces with distance 0" below with the images of its places as its points ([local-face-operations.md](local-face-operations.md#an-edge-whose-image-surfaces-cross-where-its-images-agree)) |
 | at the boundary of the faces (one face) | none | its image |
 | smooth, different distances (step) | none | two images and the step surface |
 | sharp, open | five | the branch through the one near the middle; on a branch that closes, the Edge runs from its new start to its new end in its direction less than one turn: the turn of each end is the one in which the old Edge reaches it from that point (`EdgePlan::in_turn`), and where the new Edge keeps only a short part of the old one beside the point (a ball grown over most of the curve where it cuts a round), its ends lie whole turns too far apart and its end is taken back by them (`new_range`); vertices that pass each other still collapse it |

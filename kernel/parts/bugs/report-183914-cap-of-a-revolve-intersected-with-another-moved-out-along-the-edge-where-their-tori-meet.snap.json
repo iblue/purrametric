@@ -1,0 +1,102 @@
+{
+  "test": "bugs/report-183914-cap-of-a-revolve-intersected-with-another-moved-out-along-the-edge-where-their-tori-meet",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 667883.8996580325,
+      "area": 56649.11453848057,
+      "centroid": [
+        -14.826191561785174,
+        -68.33962152717257,
+        19.40833036271719
+      ],
+      "min": [
+        -130.1917182881823,
+        -245.56342644515988,
+        -6.52218901109336e-9
+      ],
+      "max": [
+        70.1338720654292,
+        9.693520801399274,
+        47.79562629922735
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 1 · Side(Sketch 2 / Arc 1) ‹Revolve 2: Piece›",
+        "Revolve 1 · Side(Sketch 2 / Line 1)",
+        "Revolve 2 · Side(Sketch 1 / Arc 1)",
+        "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 31,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 31,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 387,
+        "Projections": 28,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 56,
+        "Classifications": 101,
+        "CurveEvaluations": 5382,
+        "CurveSurfaceIntersections": 43,
+        "FaceIntersections": 9,
+        "IsolationParts": 2970,
+        "LeafCopies": 13,
+        "MarchingSteps": 112,
+        "NewtonSolves": 267,
+        "NewtonSteps": 352,
+        "Projections": 1051,
+        "RootSteps": 709,
+        "SubdivisionPairs": 89,
+        "SurfaceEvaluations": 3314,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 3558,
+        "IsolationParts": 517,
+        "LeafCopies": 33,
+        "MarchingSteps": 88,
+        "NewtonSolves": 292,
+        "NewtonSteps": 368,
+        "Projections": 311,
+        "QuadratureIntervals": 106,
+        "RootSteps": 74,
+        "SurfaceEvaluations": 4371,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

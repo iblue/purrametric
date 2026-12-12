@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-185149: two revolves united, their planar bottoms merged into one Face, which is moved out by 13. Four of its Vertices move along Edges of the union that are NURBS whose data end there (torus with torus, torus with the cap of the other revolve), between Faces that do not move and cross along them: each new Edge is the branch of their intersection (VertexSplits before). Checked against the same edit made on each revolve alone, united after it: the same counts, volume 7241733.946744 against 7241733.946824, area 315697.059602 against 315697.059598, the same centroid."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 7241733.946743809
+area = 315697.0596017239
+centroid = [-5.9624724514582805, -77.2674139864315, 24.65849377825269]

@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-185218: two revolves united; both planar caps of the first, a torus segment of about 180 degrees, moved out by 121, more than the inner radius of the ring (the inner circle of the bottom has the radius 110.2, the inner equator of the tube 108.3). By the rule the ring closes around its axis: the caps meet each other in a new Edge and the two inner arcs of the bottom close to one ring. The skin keeps the topology and does not build that: VertexSplits where the inner arc meets the cap, whose image the circle no longer reaches. Not built; the same edit on the first revolve alone fails the same way (VertexSplits from 111, Collapses at 109 and 110, builds up to 108, there with the same numbers as the edit on the revolve alone)."
+
+[fails]
+feature = "MoveFace 5"
+error = "Operation.Offset.VertexSplits"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 5904024.636656849
+area = 293508.4768328498
+centroid = [-5.497187486945003, -81.30210202332239, 31.71254574002768]

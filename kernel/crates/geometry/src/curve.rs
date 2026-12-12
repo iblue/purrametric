@@ -545,6 +545,34 @@ impl Curve {
         }
     }
 
+    /// True for the analytic types, line, circle and ellipse: closed forms that go on beyond any range as the same
+    /// curve, as [`Surface::is_analytic`] for surfaces. False for a NURBS, which beyond its knots goes on only as its
+    /// extension or not at all, and for a curve on a surface, which goes on as its curve in the parameter plane does.
+    ///
+    /// # Returns
+    /// Whether the curve is a line, a circle or an ellipse.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, Line, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// assert!(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).is_analytic());
+    /// let straight = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X]).expect("a segment");
+    /// assert!(!Curve::Nurbs(Arc::new(straight)).is_analytic(), "a NURBS, even a straight one");
+    /// ```
+    pub fn is_analytic(&self) -> bool {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
+            Curve::Nurbs(_) | Curve::Surface(_) => false,
+        }
+    }
+
     /// The identifier of the variant as in the source (e.g. `"Nurbs"`): the kind of the curve for the trace
     /// and the tools of developers, without its data.
     ///
@@ -1324,6 +1352,23 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn a_curve_is_analytic_where_it_is_a_line_a_circle_or_an_ellipse() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let analytic = [
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            Curve::Circle(Circle::new(frame, 2.0)),
+            Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0)),
+        ];
+        assert!(analytic.iter().all(Curve::is_analytic));
+        let spline = bezier([Vec3::ZERO, Vec3::X, Vec3::new(2.0, 1.0, 0.0), Vec3::new(3.0, 1.0, 0.0)]);
+        assert!(!spline.is_analytic(), "a NURBS");
+        let cylinder = Surface::Cylinder(crate::cylinder::Cylinder::new(frame, 2.0));
+        let around = PCurve::Line2(crate::line2::Line2::new(pm_numerics::Vec2::ZERO, pm_numerics::Vec2::X));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, around)));
+        assert!(!on.is_analytic(), "a curve on a surface, even one that is a circle");
     }
 
     #[test]

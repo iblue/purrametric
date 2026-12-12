@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-183914: a revolve, and a second revolve intersected with it; a planar end cap of the second moved out by 7. The Vertex where the cap meets the two tori moves along the Edge between the tori, a NURBS of the Boolean whose data end at that Vertex. Neither torus moves, so the images of the Edge agree, but the two tori cross along it: the new Edge is the branch of their intersection, traced as a sharp Edge (VertexSplits before, the image of the Edge could not reach the cap beyond its data). Checked against the same edit made on the second revolve alone, intersected after it: the same counts, volume 667883.899650 against 667883.899658, area 56649.114538 and centroid."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 667883.8996580325
+area = 56649.11453848057
+centroid = [-14.826191561785174, -68.33962152717257, 19.40833036271719]

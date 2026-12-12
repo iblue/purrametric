@@ -236,6 +236,34 @@ impl PCurve {
         }
     }
 
+    /// True for the analytic types, line, circle, ellipse and sinusoid: closed forms that go on beyond any range as
+    /// the same curve, as [`crate::Curve::is_analytic`] in space. False for a NURBS, which beyond its knots goes on
+    /// only as its extension or not at all.
+    ///
+    /// # Returns
+    /// Whether the curve is a line, a circle, an ellipse or a sinusoid.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Line2, NurbsCurve2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// assert!(PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)).is_analytic());
+    /// let straight = NurbsCurve2::bezier(vec![Vec2::ZERO, Vec2::X]).expect("a segment");
+    /// assert!(!PCurve::Nurbs2(Arc::new(straight)).is_analytic(), "a NURBS, even a straight one");
+    /// ```
+    pub fn is_analytic(&self) -> bool {
+        match self {
+            PCurve::Line2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => true,
+            PCurve::Nurbs2(_) => false,
+        }
+    }
+
     /// The same curve run the other way: its point at t is the point of this curve at −t, so that it runs over
     /// [−t1, −t0] from the end of [t0, t1] to its start, with the opposite tangent. Every kind stays the same kind: a
     /// line with the opposite direction, a circle and an ellipse with the other side of their frames, a sinusoid with
@@ -723,6 +751,22 @@ impl fmt::Display for PCurve {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_curve_in_the_parameter_plane_is_analytic_unless_it_is_a_nurbs() {
+        let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+        let analytic = [
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            PCurve::Circle2(Circle2::new(frame, 2.0)),
+            PCurve::Ellipse2(Ellipse2::new(frame, 3.0, 2.0)),
+        ];
+        assert!(analytic.iter().all(PCurve::is_analytic));
+        let segment = NurbsCurve2::bezier(vec![Vec2::ZERO, Vec2::X]).expect("a segment");
+        assert!(
+            !PCurve::Nurbs2(Arc::new(segment)).is_analytic(),
+            "a NURBS, even a straight one"
+        );
+    }
 
     #[test]
     fn the_polynomial_degree_of_a_curve_counts_the_cubic_of_its_extension() {

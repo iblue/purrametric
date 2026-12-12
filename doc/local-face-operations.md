@@ -48,7 +48,8 @@ The Dome is not in this table: its map is the identity on the boundary of the Fa
 
 | Images of the places | Normals of the image Surfaces at the images | Edge in R |
 |---|---|---|
-| agree at every place | – | its image, the same curve on both image Surfaces |
+| agree at every place | agree at every place: the image Surfaces touch along it | its image, the same curve on both image Surfaces |
+| agree at every place | differ at a place: the image Surfaces cross | sharp: the branch of the intersection of the two image Surfaces through the images of its places; its image where its stored curves hold the new Edge ([An Edge whose image Surfaces cross where its images agree](#an-edge-whose-image-surfaces-cross-where-its-images-agree)) |
 | differ at a place | agree at every place, same direction | a step: an image on each image Surface and the step Face between them on the ruled Surface that joins the points of the two images at equal parameter (`ruled_side`, rule (b) of [hollow.md](hollow.md#vertices-that-split)) |
 | differ at a place | differ at a place | sharp: the branch of the intersection of the two image Surfaces through the points beside the old Edge ([hollow.md](hollow.md#edges-from-their-neighborhood)) |
 
@@ -65,28 +66,51 @@ The rule replaces the one the skin decides by today (the Faces meet smoothly, `O
 
 | Edge in an offset | Images | Normals | Today | The rule |
 |---|---|---|---|---|
-| tangent, the same distance | agree: \|n_a − n_b\| · d within the resolution | – | image | image |
-| both Faces at distance 0 | agree: both are P | – | image | image |
+| tangent, the same distance | agree: \|n_a − n_b\| · d within the resolution | agree | image | image |
+| both Faces at distance 0, tangent | agree: both are P | agree | image | image |
+| both Faces at distance 0, sharp | agree: both are P | differ | image | image where its stored curves hold the new Edge; otherwise sharp |
 | tangent, different distances | differ by \|d_a − d_b\| | agree | step | step |
 | sharp, not both at distance 0 | differ | differ | sharp | sharp |
-| tangent, distances that differ by no more than the linear resolution | agree | – | step (the numbers differ) | image: a step lower than the resolution is no Face |
+| tangent, distances that differ by no more than the linear resolution | agree | agree | step (the numbers differ) | image: a step lower than the resolution is no Face |
 
-The last row is the only difference, and there the rule is right. An Edge stored as smooth between two Faces whose base is their own Surface needs no evaluation of normals, as today.
+The last row and the sharp Edges at distance 0 whose stored curves do not hold the new Edge are the differences, and there the rule is right: a step lower than the resolution is no Face, and a Vertex moved along such an Edge past the end of its curve has a point only on the branch. An Edge stored as smooth between two Faces whose base is their own Surface needs no evaluation of normals, as today: the normals agree along it, and between two Faces at distance 0 they differ along a sharp Edge.
 
 The rows a draft and a move produce, by the same rule:
 
 | Edge | Images | Normals | Result |
 |---|---|---|---|
-| between a drafted Face and an undrafted one, in the neutral plane (the parting Edge) | agree: the foot of a ruling stays | – | image: the Edge stays |
+| between a drafted Face and an undrafted one, in the neutral plane (the parting Edge) | agree: the foot of a ruling stays | differ | image: the Edge stays, its ends in the neutral plane keep their place |
 | between a drafted Face and an undrafted one, off the neutral plane (the top of a drafted wall) | differ | differ | sharp: the drafted Surface cut with the top |
 | between two drafted Faces at a corner between two drafted walls | differ | differ | sharp: the two drafted Surfaces cut |
-| between two drafted Faces tangent along a ruling (a Plane tangent to a Cylinder) | agree: their neutral curves are tangent at the common foot, so both rulings become the one ruling of both drafted Surfaces there, with the length along it kept | – | image: the turned ruling, still tangent |
+| between two drafted Faces tangent along a ruling (a Plane tangent to a Cylinder) | agree: their neutral curves are tangent at the common foot, so both rulings become the one ruling of both drafted Surfaces there, with the length along it kept | agree | image: the turned ruling, still tangent |
 | between a drafted Face and an undrafted Face tangent to it, where the two image Surfaces cross beside the Edge (at a convex round: a drafted Plane beside the undrafted round on the side of the neutral plane the part narrows towards, a drafted round beside an undrafted Plane on the other side) | differ off the neutral plane, agree on it | differ | sharp: the neighbour is cut back along the curve in which the drafted Surface crosses it. The new Edge leaves the parting Vertex along the parting Edge of the neighbour, so the neighbour gets a corner of angle 0 there and the drafted Face one of a straight angle; the topology stays. **Not built:** the skin seeks each point of the new Edge from the point of the old Edge at its place, where the two image Surfaces touch to second order, and the search there has two symmetric branches and no start that chooses one (`MeetingPoint::at_distances`; `LiftedCurve::reaching` has the same symmetry at corners); the draft fails with `EdgeLost` and the Edge. One rule would build it for every user of the skin: start the search displaced across the old Edge by the reach of the touch, √(2 · gap / \|Δκ\|) (`second_order_reach`), towards the Face the other image enters, at Edges and at corners. It costs a change of the start of the points beside sharp Edges and of the corner points in `skin`, with tests for every row of the tables of Edges |
 | the same pairs on the opposite sides of the neutral plane, where the drafted Surface moves away from the neighbour | differ | differ | the image Surfaces do not meet beside the Edge: `EdgeLost` with the Edge |
 | between a moved Face and a neighbour at an angle | differ | differ | sharp: the neighbour grows or is cut back to the offset |
-| between two moved Faces tangent to each other | agree | – | image |
+| between two moved Faces tangent to each other | agree | agree | image |
 | between a moved Face and an unmoved Face tangent to it | differ | agree | step |
-| between two Faces that are not chosen | agree | – | image: the Edge stays |
+| between two Faces that are not chosen, tangent | agree | agree | image: the Edge stays, as far as its stored curves go on |
+| between two Faces that are not chosen, at an angle | agree | differ | image where its stored curves hold the new Edge: the Edge stays, or a Vertex moves along its line, circle or ellipse; otherwise sharp: the branch of the two Surfaces (a Vertex moved along a NURBS Edge where two revolved solids meet, reports 2026-12-11-183914 and -185149) |
+
+#### An Edge whose image Surfaces cross where its images agree
+
+Signed off on 2026-12-12 by delegation of the user; built. The reports 2026-12-11-183914 and -185149: two revolved solids combined by a Boolean, an end cap (or the merged bottom) moved out. The Edges where the two tori meet, and where a torus meets a plane, are NURBS from the Boolean whose data end at their Vertices. Neither Face of such an Edge moves, so its images agree at every place, and the skin kept it as its image. The moved cap takes the Vertex at its end along it, beyond the end of its data: the image of the Edge could not reach the cap there (`LiftedCurve::reaching` ends with the curve), no corner at the Vertex had a point, and the move failed with `VertexSplits`. The three Surfaces meet in a point just beyond, and the same move made on each revolve alone, with the Boolean after it, builds.
+
+**Rule: an Edge between two Faces whose images agree at every place and whose image Surfaces cross is, by the principle, where those Surfaces meet: the branch of their intersection through the images of its places, which are points of it.** Its stored curves are that branch over the range of the Edge and nowhere else that is known, so keeping them is the special case where they hold the new Edge: where the curve of the Edge and the curves of its Lanes are analytic (a line, a circle or an ellipse, and in a parameter plane also a sinusoid: closed forms that go on beyond the ends as the same curves, `EdgeRef::is_analytic`), or where both its ends keep their place (each of its Vertices has one image under all its Faces, as the table of Vertices has it). Otherwise it is planned as a sharp Edge, with nothing new: its points beside its places are the images of the places ("at a place whose images agree, the point of the new Edge is that image"), its curve is the branch followed from the place nearest its middle, and the corner points at its ends come from the table of `corner_point` (the point at the three distances, sought from the points beside the Vertex).
+
+Whether the image Surfaces cross or touch is read as for the points beside a sharp Edge (`PlaceImages::touch`): where an image moves a place of the Edge, by the normals of the two image Surfaces over the longest such distance; where none does, the image Surfaces are the Faces, which touch where the Edge is stored as smooth.
+
+| Images of the places agree, and the image Surfaces | Curves of the Edge and its Lanes | Its Vertices | Edge in R |
+|---|---|---|---|
+| touch | any | any | its image, as far as its stored curves go on (a NURBS by its extension, where it has one) |
+| cross | analytic | any | its image: the special case |
+| cross | a NURBS or a curve on a surface | each keeps its place | its image: the special case |
+| cross | a NURBS or a curve on a surface | one moves | sharp: the branch through the images of its places |
+
+**Not built:** an Edge whose image Surfaces touch along it, and a Vertex that moves along it past where its stored curves end. Two Surfaces that touch have no branch to follow; where the Edge runs on is not stored with it, and the corner has no point there (`VertexSplits`). For the contact curve of a blend left in the solid the blend would know it (`FaceAlgorithmsEdgeRef::continuation`), which the skin does not ask; for two Faces tangent along an Edge that is no blend nothing does. Test: `a_vertex_that_moves_along_a_tangent_edge_past_the_end_of_its_curve_has_no_point`.
+
+Tests: `an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_only_where_its_curves_hold_it` (the table rows of crossing Surfaces), `an_edge_whose_image_surfaces_touch_is_its_image_also_where_its_curves_end`, `an_edge_that_keeps_its_image_as_a_line_is_the_branch_of_its_faces_as_data_that_end` (the special case of a line against the general case of the same Edge as data, the top of a block moved up and down), and the part tests of the reports.
+
+Cost: per Edge whose image Surfaces cross where its images agree and whose curves are not analytic, the images of its two Vertices under the Faces at them; where a Vertex moves, the cost of a sharp Edge (one branch followed through the region of its Faces) instead of a copy of its curves.
 
 ### Vertices from the images
 
@@ -562,6 +586,7 @@ The rule defines a result in every row below. The skin builds only raw images th
 | the image of a cavity turned inside out, or a shell that falls apart into several (the neck of a dumbbell dropping out) | the cavity is filled; two solids | the error that showed the first gap; a cavity is then filled by the decomposition at the shells. The neck needs the skin to return several solids |
 | an Edge collapses and none of its Faces vanishes (a neighbour that runs out partly: a chamfer a drafted wall narrows to a point; a Face tilted until it cuts off a corner) | two Faces exchange their neighbours | built: the Edge is the gap, and the Faces around its two Vertices are split as one cycle ([hollow.md](hollow.md), Faces that vanish); `Collapses` with the Edge where the cycle has no decomposition, among them an Edge at the node that would collapse in turn |
 | the image of a Face runs into a part of the solid that is no feature at inner Loops (a moved wall that reaches a rib) | the union | `Crosses` with the two Faces |
+| a ring grown around its axis until its ends run into each other: both end caps of a torus segment of about 180° moved out by more than the inner radius of the ring (report 2026-12-11-185218: the inner equator of the tube lies 108.3 from the axis, the inner circle of the bottom 110.2) | the ring closes around its axis: the two caps meet in a new Edge, the two inner arcs of the bottom close to one ring, and the bottom gets a second Loop | measured on the report: builds up to 108, `Collapses` at 109 and 110, from 111 on `VertexSplits` at the Vertex where the inner arc meets the cap (the circle no longer reaches the image of the cap); the same at every distance on the revolve alone, so the Boolean of the report adds nothing to it |
 
 ### One plan, then the Body replaced
 

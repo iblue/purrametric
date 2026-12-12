@@ -3164,6 +3164,17 @@ mod chain_tests {
         world.body(body).mass_properties(1e-6).expect("converges").volume
     }
 
+    /// Asserts that `got`, the volume of `one` in `world`, is that of the general case, `expected`: the operation and
+    /// the general case each trace the sharp edges under the rounds anew, so their boundaries agree within the linear
+    /// resolution, and the volumes within the area of `one` times it.
+    fn assert_same_volume(world: &World, one: BodyId, got: f64, expected: f64, what: &str) {
+        let area = world.body(one).area(1e-6).expect("converges");
+        assert!(
+            (got - expected).abs() < area * pm_numerics::LINEAR_RESOLUTION,
+            "{what}: {got} against {expected}, area {area}"
+        );
+    }
+
     #[test]
     fn a_chain_that_reads_the_same_from_both_ends_follows_its_path() {
         // The round of 10 runs from the mitre between the rounds of 6 over the side, the rim between the side and the
@@ -3204,7 +3215,7 @@ mod chain_tests {
         let mut general = World::new();
         let (sharp, ..) = rounded_foot(&mut general, 4.0);
         let (got, expected) = (volume(&world, one), volume(&general, sharp));
-        assert!((got - expected).abs() < 1e-4, "{got} against {expected}");
+        assert_same_volume(&world, one, got, expected, "the general case");
     }
 
     /// Asserts that `unblended`, taken out of `body` in `world`, is one chain of `bands` bands that closes or not, read
@@ -3283,7 +3294,7 @@ mod chain_tests {
         let mut general = World::new();
         let (sharp, _) = rounded(&mut general, 12.0);
         let (got, expected) = (volume(&world, one), volume(&general, sharp));
-        assert!((got - expected).abs() < 1e-4, "{got} against {expected}");
+        assert_same_volume(&world, one, got, expected, "the general case");
     }
 
     /// The ball of radius `radius` about (−30, 0, 0) united with a column of radius 56 about the axis through (3, 0, 0)
@@ -3380,7 +3391,7 @@ mod chain_tests {
             let larger = rounded(&mut general, 31.0);
             assert_eq!(counts(&world, one), counts(&general, larger), "{axis:?}");
             let (got, expected) = (volume(&world, one), volume(&general, larger));
-            assert!((got - expected).abs() < 1e-4, "{axis:?}: {got} against {expected}");
+            assert_same_volume(&world, one, got, expected, &format!("{axis:?}"));
         }
     }
 }

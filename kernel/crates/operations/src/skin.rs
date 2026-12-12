@@ -1043,7 +1043,8 @@ const FACES_OF_A_JOIN: usize = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EdgeKind {
     /// Its image: an edge of one face of the skin, or between two faces whose images of it agree (they are tangent
-    /// along it and move by one distance, or neither moves).
+    /// along it and move by one distance, or neither moves), where the image surfaces touch along it or its stored
+    /// curves hold the new edge ([`edge_kind`]).
     Image,
     /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
     /// two faces tangent along it by different distances.
@@ -1097,6 +1098,29 @@ impl PlaceImages {
     fn agree(&self) -> bool {
         self.points[0].coincides(self.points[1], LINEAR_RESOLUTION)
     }
+
+    /// Whether the two image surfaces touch at the place, whose images agree ([`PlaceImages::agree`]), rather than
+    /// cross there: the normals of the image surfaces of the faces `moving` of the lanes `lanes` of `edge` point the
+    /// same way over `room`, the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
+    /// Where no image moves a place of the edge (`room` 0), the images are the faces themselves, which touch where
+    /// the solid records the edge smooth: over no room the normals tell nothing.
+    ///
+    /// # Cost
+    /// The normals of both image surfaces where `room` is not 0; O(1) otherwise.
+    fn touch(&self, edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2], room: f64) -> bool {
+        match compare_exact(
+            room,
+            0.0,
+            "the room of an edge is 0 exactly where no image moves a place of it",
+        ) {
+            Ordering::Equal => edge.is_smooth(),
+            Ordering::Less | Ordering::Greater => a.normal_of(lanes[0].pcurve().eval(self.t)).is_same_direction_within(
+                b.normal_of(lanes[1].pcurve().eval(self.t)),
+                room,
+                LINEAR_RESOLUTION,
+            ),
+        }
+    }
 }
 
 /// What the new curve of `edge` is ([`EdgeKind`]), from its lanes in the faces of the skin (`index` by their IDs) and
@@ -1104,19 +1128,30 @@ impl PlaceImages {
 ///
 /// | Images of the places | Normals of the image surfaces at the images | Edge |
 /// |---|---|---|
-/// | agree at every place | – | [`EdgeKind::Image`] |
+/// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
+/// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
 ///
+/// Where the image surfaces cross along the edge, the new edge is the branch of their intersection through the
+/// images of its places. The stored curves of the edge and of its lanes are that branch over the range of the edge,
+/// so its image is the special case where they hold the new edge: where they are analytic ([`EdgeRef::is_analytic`]),
+/// closed forms that go on beyond the ends as the same curves, or where each end of the edge (around `gaps`,
+/// [`Gaps::ends`]) keeps its place, its vertex having one image under all its faces ([`one_image`]). A vertex that
+/// moves along a NURBS edge or a curve on a surface may move past what is stored of the edge, where only the branch
+/// is known. Where the image surfaces touch, no branch can be followed, and the edge is its image as far as its stored
+/// curves go on: a vertex that moves along it past where they end has no point there.
+///
 /// An edge of one face of the skin, or of one face on both sides, is its image. Special cases that give the same
-/// without an evaluation: between two faces whose images are the identity the images agree; along an edge stored as
-/// smooth between two faces offset on their own surfaces the normals agree, and the images differ by the difference
-/// of the two distances.
+/// without an evaluation: between two faces whose images are the identity the images agree, and the image surfaces
+/// are the faces, which touch where the edge is stored as smooth; along an edge stored as smooth between two faces
+/// offset on their own surfaces the normals agree, and the images differ by the difference of the two distances.
 ///
 /// # Cost
-/// O(1) for the special cases; otherwise per place the displacement of both faces, and where the images differ the
-/// normals of both image surfaces.
-fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> EdgeKind {
+/// O(1) for the special cases; otherwise per place the displacement of both faces, and where the images differ, or
+/// agree and something moves the edge, the normals of both image surfaces. Where the image surfaces cross along an
+/// edge whose curves are not analytic, per end the images of its vertex under the faces at it.
+fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving], gaps: &Gaps) -> EdgeKind {
     let lanes = lanes_in(edge, index);
     let [first, second] = lanes.as_slice() else {
         return EdgeKind::Image;
@@ -1125,8 +1160,23 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
         return EdgeKind::Image;
     }
     let (a, b) = (&moving[index[&first.face().id()]], &moving[index[&second.face().id()]]);
+    // Images that agree at every place: the image where the image surfaces touch or the stored curves hold the edge.
+    let agreeing = |touch: bool| {
+        let holds = || {
+            edge.is_analytic()
+                || gaps.ends(edge).into_iter().flatten().all(|vertex| {
+                    let node = gaps.node(edge.world(), vertex.id());
+                    one_image(&node, &corner_images(&corners_at(&node, index, gaps), index, moving)).is_some()
+                })
+        };
+        if touch || holds() {
+            EdgeKind::Image
+        } else {
+            EdgeKind::Sharp
+        }
+    };
     if a.identity && b.identity {
-        return EdgeKind::Image;
+        return agreeing(edge.is_smooth());
     }
     if edge.is_smooth() && a.on_own && b.on_own {
         return match classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION) {
@@ -1136,7 +1186,11 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
     }
     let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
     if places.iter().all(PlaceImages::agree) {
-        return EdgeKind::Image;
+        return agreeing(
+            places
+                .iter()
+                .all(|place| place.touch(edge, [*first, *second], [a, b], lever)),
+        );
     }
     let normals_agree = places.iter().all(|place| {
         let (na, nb) = (
@@ -1238,23 +1292,10 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
             let uv = [first.pcurve().eval(t), second.pcurve().eval(t)];
             let on = edge.curve().derivatives(t, 1);
             if images.agree() {
-                // Where no image moves a place of the edge, the images are the faces themselves, which touch where the
-                // solid records the edge smooth: over no room the normals tell nothing.
-                let tangent = match compare_exact(
-                    room,
-                    0.0,
-                    "the room of an edge is 0 exactly where no image moves a place of it",
-                ) {
-                    Ordering::Equal => edge.is_smooth(),
-                    Ordering::Less | Ordering::Greater => {
-                        a.normal_of(uv[0])
-                            .is_same_direction_within(b.normal_of(uv[1]), room, LINEAR_RESOLUTION)
-                    }
-                };
                 return Some(Beside {
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
-                    tangent,
+                    tangent: images.touch(edge, [first, second], [a, b], room),
                 });
             }
             let across = plane_across(on.at(0), on.at(1), normal_at(first.face(), uv[0]))?;
@@ -2374,29 +2415,16 @@ impl VertexPoints<'_> {
     }
 }
 
-/// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
-/// the images of it under all faces of the skin at it agree within the linear resolution; otherwise, and at a node of
-/// several vertices, per corner of a face the point it ends at ([`corner_point`], with the points of the sharp edges
-/// beside their ends, `places`). Where the corners end at different points around a closed fan without a step, or one
-/// of them has no point, also the points every three faces of the fan meet in. At a node of several vertices a point
-/// counts only within the reach of each of its faces: the image of the box of the face in the parameter plane of its
-/// base surface with the feet of the vertices of the node on it, and the room of the longest distance around the node
-/// beside it.
+/// Per corner of `corners` the image of the vertex its lane that arrives ends at under the image of its face (`moving`,
+/// by `index`), and how far that image moves the vertex.
+///
+/// # Preconditions
+/// Every corner lies at a node: its lane that arrives ends at a vertex.
 ///
 /// # Cost
-/// Per corner the image of the vertex; where they differ one point problem per corner, and for a closed fan that may
-/// split one per triple of its faces.
-fn vertex_points<'w>(
-    node: &Node<'w>,
-    gaps: &Gaps,
-    index: &BTreeMap<FaceId, usize>,
-    moving: &[Moving],
-    kinds: &BTreeMap<EdgeId, EdgeKind>,
-    places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
-) -> VertexPoints<'w> {
-    let corners = corners_at(node, index, gaps);
-    // Per corner the image of the vertex of its lane that arrives under its face, and how far that moves the vertex.
-    let images: Vec<(Vec3, f64)> = corners
+/// Per corner an evaluation of its curve in the parameter plane and the displacement of its face there.
+fn corner_images(corners: &[Corner<'_>], index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> Vec<(Vec3, f64)> {
+    corners
         .iter()
         .map(|corner| {
             let edge = corner.into.edge();
@@ -2410,18 +2438,55 @@ fn vertex_points<'w>(
             let face = &moving[index[&corner.face]];
             (at + face.displacement(uv), face.moves(uv))
         })
-        .collect();
+        .collect()
+}
+
+/// The image of the vertex of `node` where it keeps one point: no gap draws several vertices together there, and its
+/// images under the faces of all its corners (`images`, [`corner_images`]) agree within the linear resolution; the
+/// image under the first. None otherwise.
+///
+/// # Preconditions
+/// `images` is not empty: a vertex of the skin lies on an edge with a lane in it.
+///
+/// # Cost
+/// O(corners).
+fn one_image(node: &Node<'_>, images: &[(Vec3, f64)]) -> Option<Vec3> {
     let (first, _) = *images
         .first()
         .expect("a vertex of the skin lies on an edge with a lane in it");
-    let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
-    if !node.is_drawn()
+    (!node.is_drawn()
         && images
             .iter()
-            .all(|(image, _)| image.coincides(first, LINEAR_RESOLUTION))
-    {
+            .all(|(image, _)| image.coincides(first, LINEAR_RESOLUTION)))
+    .then_some(first)
+}
+
+/// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
+/// the images of it under all faces of the skin at it agree within the linear resolution ([`one_image`]); otherwise,
+/// and at a node of several vertices, per corner of a face the point it ends at ([`corner_point`], with the points of
+/// the sharp edges beside their ends, `places`). Where the corners end at different points around a closed fan without
+/// a step, or one of them has no point, also the points every three faces of the fan meet in. At a node of several
+/// vertices a point counts only within the reach of each of its faces: the image of the box of the face in the
+/// parameter plane of its base surface with the feet of the vertices of the node on it, and the room of the longest
+/// distance around the node beside it.
+///
+/// # Cost
+/// Per corner the image of the vertex; where they differ one point problem per corner, and for a closed fan that may
+/// split one per triple of its faces.
+fn vertex_points<'w>(
+    node: &Node<'w>,
+    gaps: &Gaps,
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    kinds: &BTreeMap<EdgeId, EdgeKind>,
+    places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
+) -> VertexPoints<'w> {
+    let corners = corners_at(node, index, gaps);
+    let images = corner_images(&corners, index, moving);
+    let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
+    if let Some(image) = one_image(node, &images) {
         return VertexPoints {
-            image: Some(first),
+            image: Some(image),
             points: corners.iter().map(|_| None).collect(),
             corners,
             triples: split::Triples::new(),
@@ -3417,7 +3482,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 let edge = world.edge(id);
                 match gaps.drawn_into(id).is_some() || gaps.is_met_ring(edge) {
                     true => (id, EdgeKind::Sharp),
-                    false => (id, edge_kind(edge, &index, &moving)),
+                    false => (id, edge_kind(edge, &index, &moving, gaps)),
                 }
             })
             .collect();
