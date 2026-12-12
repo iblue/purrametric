@@ -2,7 +2,9 @@
 //! Face have them: blocks, columns, balls and rings of a torus, united, also with a face that several pieces have (the
 //! bottom two rings stand on, the side of a block that the start of a column lies in). Each face of such a solid is
 //! moved by the motions of Edit Face (a shift, a turn or a scaling about the middle of the face, an offset, two of them
-//! in a row), with and without a round, each against the general case.
+//! in a row), with and without a round, each against the general case. The faces of one piece are also moved together,
+//! as a boss or a slot is moved with Edit Face: shifted, and turned about an axis through its middle by up to half a
+//! turn ([`piece_cases_of`]).
 //!
 //! A piece is the intersection of its sides ([`Side`]): a block of six planes, a column of a cylinder between two
 //! planes, a ball, a ring of a torus between two planes through its axis on a bottom plane. A torus is not convex, and
@@ -627,16 +629,29 @@ impl Model {
         sum * (1.0 / self.pieces.len() as f64)
     }
 
-    /// The faces `label` and every other face of the model that lies on a face of `bodies` with it: the sides that a
-    /// motion of that face moves. A face that several pieces have is a side of each.
-    fn moved_with(&self, world: &World, bodies: &[BodyId], label: Label) -> Vec<Label> {
+    /// The faces `labels` and every other face of the model that lies on a face of `bodies` with one of them: the
+    /// sides that a motion of those faces moves. A face that several pieces have is a side of each.
+    fn moved_with(&self, world: &World, bodies: &[BodyId], labels: &[Label]) -> Vec<Label> {
         let of =
             |label: Label| -> Vec<FaceId> { bodies.iter().flat_map(|&body| self.faces(world, body, label)).collect() };
-        let chosen = of(label);
+        let chosen: Vec<FaceId> = labels.iter().flat_map(|&label| of(label)).collect();
         self.parts()
             .into_iter()
-            .filter(|&other| other == label || of(other).iter().any(|face| chosen.contains(face)))
+            .filter(|other| labels.contains(other) || of(*other).iter().any(|face| chosen.contains(face)))
             .collect()
+    }
+
+    /// The faces of `body` on the sides `labels`, each once, in the order of the labels.
+    fn faces_of(&self, world: &World, body: BodyId, labels: &[Label]) -> Vec<FaceId> {
+        let mut faces: Vec<FaceId> = Vec::new();
+        for &label in labels {
+            for face in self.faces(world, body, label) {
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        faces
     }
 
     /// Whether `body` shows the side `label` of its piece: a face on it meets a face on another side of the piece
@@ -750,10 +765,11 @@ impl Assembled for Model {
     }
 }
 
-/// One motion of a face: the face, the similarity, and the offset after it, out of the material.
+/// One motion of Edit Face: the faces moved together (one face, or the faces of one piece), the similarity, and the
+/// offset after it, out of the material.
 #[derive(Clone, Debug)]
 pub(crate) struct Edit {
-    pub face: Label,
+    pub faces: Vec<Label>,
     pub motion: Transform,
     pub distance: f64,
 }
@@ -782,7 +798,7 @@ fn models_after(case: &FuzzCase) -> Result<Vec<Model>, String> {
         let model = models.last().expect("the model given");
         let mut world = World::new();
         let bodies = model.united(&mut world)?;
-        let labels = model.moved_with(&world, &bodies, edit.face);
+        let labels = model.moved_with(&world, &bodies, &edit.faces);
         models.push(model.with_moved(&labels, &edit.motion, edit.distance));
     }
     Ok(models)
@@ -804,13 +820,13 @@ fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
     for (k, edit) in case.edits.iter().enumerate() {
         let with: Vec<(BodyId, Vec<FaceId>)> = solids
             .iter()
-            .map(|&body| (body, model.faces(&world, body, edit.face)))
+            .map(|&body| (body, model.faces_of(&world, body, &edit.faces)))
             .filter(|(_, faces)| !faces.is_empty())
             .collect();
         let [(body, chosen)] = &with[..] else {
-            return Err(format!("motion {k}: the face lies on {} solids", with.len()));
+            return Err(format!("motion {k}: the faces lie on {} solids", with.len()));
         };
-        let labels = model.moved_with(&world, &solids, edit.face);
+        let labels = model.moved_with(&world, &solids, &edit.faces);
         let last = k + 1 == case.edits.len();
         match world.move_faces(*body, chosen, &edit.motion, edit.distance, keep) {
             Ok(Some(result)) => {
@@ -1078,6 +1094,33 @@ impl Stream {
     }
 }
 
+impl Stream {
+    /// The next motion of a piece whose middle is `middle`, with its kind: a shift by 1 to 40 along an axis, a turn
+    /// about an axis through its middle by 5° up to half a turn, or by one, two or three quarter turns. The axis is one
+    /// of the world for one draw in two, any otherwise ([`Stream::axes`]).
+    fn piece_motion(&mut self, middle: Vec3) -> (&'static str, Transform) {
+        let [axis, _, _] = self.axes();
+        let sign = if self.next() < 0.5 { -1.0 } else { 1.0 };
+        match self.index(4) {
+            0 | 1 => (
+                "shift",
+                Transform::from_translation(axis * (sign * self.between(1.0, 40.0))),
+            ),
+            2 => {
+                let angle = sign * self.between(5.0, 180.0) * DEGREE;
+                ("turn", Transform::from_rotation_about(middle, axis, angle))
+            }
+            _ => {
+                let quarters = 1 + self.index(3);
+                (
+                    "quarters",
+                    Transform::from_rotation_about(middle, axis, quarters as f64 * PI / 2.0),
+                )
+            }
+        }
+    }
+}
+
 /// The stream of the layout `index` of the seed `seed`: every layout draws from its own, so that the cases of one do
 /// not depend on how many numbers another drew.
 fn stream_of(seed: u64, index: usize) -> Stream {
@@ -1148,7 +1191,7 @@ fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzC
         for k in 0..MOTIONS_PER_FACE {
             let (kind, motion, distance) = stream.motion(pivot, normal);
             let edit = Edit {
-                face: label,
+                faces: vec![label],
                 motion,
                 distance,
             };
@@ -1190,7 +1233,7 @@ fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzC
             rounds: Vec::new(),
             radius: ROUND_RADIUS,
             edits: vec![Edit {
-                face: first,
+                faces: vec![first],
                 motion,
                 distance,
             }],
@@ -1209,11 +1252,86 @@ fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzC
         let (then, motion, distance) = stream.motion(pivot, normal);
         let mut two = one;
         two.edits.push(Edit {
-            face: second,
+            faces: vec![second],
             motion,
             distance,
         });
         cases.push((format!("sharp {first:?} {kind}, {second:?} {then}#{k}"), two));
+    }
+    (family, model, cases)
+}
+
+/// The motions drawn per piece of a layout ([`piece_cases_of`]).
+const MOTIONS_PER_PIECE: usize = 2;
+
+/// How far the seed of the stream of the motions of the pieces of a layout lies from the seed of the layout: the
+/// motions of the pieces are drawn from a stream of their own, so that the cases of [`cases_of`] stay what they are.
+const PIECE_SEEDS: u64 = 500_009;
+
+/// The cases of the layout `index` of `seed` in which the faces of one piece are moved together, with the family of
+/// its model, which is that of [`cases_of`]: per piece [`MOTIONS_PER_PIECE`] motions of all the faces the solid shows
+/// of it ([`Stream::piece_motion`]), the first of them also with the round of [`cases_of`]'s kind on one edge of the
+/// solid. The general case moves every side of the piece, and with it every side of another piece that lies on a
+/// moved face ([`Model::moved_with`]). None where the pieces are not one solid that shows every side.
+fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+    let (family, model) = stream_of(seed, index).model();
+    let mut stream = stream_of(seed.wrapping_add(PIECE_SEEDS), index);
+    let mut cases = Vec::new();
+    let mut world = World::new();
+    let Ok(bodies) = model.united(&mut world) else {
+        return (family, model, cases);
+    };
+    let [body] = bodies[..] else {
+        return (family, model, cases);
+    };
+    if !model.parts().into_iter().all(|label| model.shows(&world, body, label)) {
+        return (family, model, cases);
+    }
+    let shown: Vec<Label> = model
+        .parts()
+        .into_iter()
+        .filter(|&label| !model.faces(&world, body, label).is_empty())
+        .collect();
+    let pairs: Vec<[Label; 2]> = shown
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &a)| shown[k + 1..].iter().map(move |&b| [a, b]))
+        .filter(|&pair| !model.edges_between(&world, body, pair).is_empty())
+        .collect();
+    let round = (!pairs.is_empty()).then(|| pairs[stream.index(pairs.len())]);
+    for (piece, of) in model.pieces.iter().enumerate() {
+        let faces: Vec<Label> = shown.iter().copied().filter(|&(p, _)| p == piece).collect();
+        if faces.is_empty() {
+            continue;
+        }
+        for k in 0..MOTIONS_PER_PIECE {
+            let (kind, motion) = stream.piece_motion(of.middle());
+            let edit = Edit {
+                faces: faces.clone(),
+                motion,
+                distance: 0.0,
+            };
+            cases.push((
+                format!("sharp piece {piece} {kind}#{k}"),
+                FuzzCase {
+                    model: model.clone(),
+                    rounds: Vec::new(),
+                    radius: ROUND_RADIUS,
+                    edits: vec![edit.clone()],
+                },
+            ));
+            if let (0, Some(pair)) = (k, round) {
+                cases.push((
+                    format!("round{pair:?} piece {piece} {kind}#{k}"),
+                    FuzzCase {
+                        model: model.clone(),
+                        rounds: vec![pair],
+                        radius: ROUND_RADIUS,
+                        edits: vec![edit],
+                    },
+                ));
+            }
+        }
     }
     (family, model, cases)
 }
@@ -1227,8 +1345,8 @@ const THREADS: usize = 6;
 /// The most characters of the detail of an outcome that [`explore`] prints.
 const DETAIL_SHOWN: usize = 400;
 
-/// Draws layouts from a seed and runs their cases ([`cases_of`]), each against its general case, and prints one line
-/// per case: not a test of its own. The environment chooses: `EFUZZ_SEED` the seed (1 where unset), `EFUZZ_LAYOUTS`
+/// Draws layouts from a seed and runs their cases ([`cases_of`], then [`piece_cases_of`]), each against its general
+/// case, and prints one line per case: not a test of its own. The environment chooses: `EFUZZ_SEED` the seed (1 where unset), `EFUZZ_LAYOUTS`
 /// the number of layouts, `EFUZZ_ONLY` the number of the one layout to run, `SWEEP_THREADS` the threads. The models of
 /// the layouts with a case that does not pass are printed at the end. A layout whose solid aborts while it is built in
 /// general, before any case, is printed as such: the abort is one of the construction, not of Edit Face.
@@ -1244,7 +1362,12 @@ fn explore() {
     let mut models: Vec<(usize, Model)> = Vec::new();
     std::panic::set_hook(Box::new(|_| {}));
     for index in (0..number("EFUZZ_LAYOUTS", LAYOUTS)).filter(|index| only.is_none_or(|only| only == *index)) {
-        match catch_unwind(AssertUnwindSafe(|| cases_of(seed, index))) {
+        let both = || {
+            let (family, model, mut drawn) = cases_of(seed, index);
+            drawn.extend(piece_cases_of(seed, index).2);
+            (family, model, drawn)
+        };
+        match catch_unwind(AssertUnwindSafe(both)) {
             Ok((family, model, drawn)) => {
                 models.push((index, model));
                 for (label, case) in drawn {
@@ -1291,10 +1414,34 @@ const PASSING: [usize; 74] = [
     81, 83, 85, 86, 87, 89, 90, 91, 92, 93, 95, 97, 98, 99,
 ];
 
+/// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case of a piece
+/// moved whole ([`piece_cases_of`]) passes or is no case, and of which one at least is a case. A layout is added once
+/// all those cases pass.
+const PASSING_WHOLE: [usize; 76] = [
+    1, 2, 3, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+    38, 40, 41, 43, 44, 45, 46, 47, 49, 50, 51, 53, 54, 55, 56, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68, 69, 70, 71, 72,
+    73, 75, 76, 78, 79, 80, 81, 83, 85, 86, 89, 90, 92, 95, 97, 98, 99,
+];
+
+/// The cases of a layout of a seed, with the family of its model: [`cases_of`] or [`piece_cases_of`].
+type CasesOf = fn(u64, usize) -> (&'static str, Model, Vec<(String, FuzzCase)>);
+
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
 fn assert_layouts_pass(numbers: std::ops::Range<usize>) {
+    assert_cases_pass(numbers, &PASSING, cases_of);
+}
+
+/// Asserts that every case of a piece moved whole of the layouts of [`PASSING_WHOLE`] with a number in `numbers`
+/// passes or is no case.
+fn assert_pieces_pass(numbers: std::ops::Range<usize>) {
+    assert_cases_pass(numbers, &PASSING_WHOLE, piece_cases_of);
+}
+
+/// Asserts that every case `cases_of` draws for the layouts of `passing` with a number in `numbers` passes or is no
+/// case.
+fn assert_cases_pass(numbers: std::ops::Range<usize>, passing: &[usize], cases_of: CasesOf) {
     let mut failed = Vec::new();
-    for index in numbers.filter(|index| PASSING.contains(index)) {
+    for index in numbers.filter(|index| passing.contains(index)) {
         let (family, _, cases) = cases_of(GATE_SEED, index);
         for (label, case) in cases {
             let outcome = run(&case);
@@ -1361,6 +1508,31 @@ fn the_layouts_90_to_99_that_pass_stay_passing() {
 }
 
 #[test]
+fn the_pieces_of_the_layouts_0_to_19_moved_whole_stay_passing() {
+    assert_pieces_pass(0..20);
+}
+
+#[test]
+fn the_pieces_of_the_layouts_20_to_39_moved_whole_stay_passing() {
+    assert_pieces_pass(20..40);
+}
+
+#[test]
+fn the_pieces_of_the_layouts_40_to_59_moved_whole_stay_passing() {
+    assert_pieces_pass(40..60);
+}
+
+#[test]
+fn the_pieces_of_the_layouts_60_to_79_moved_whole_stay_passing() {
+    assert_pieces_pass(60..80);
+}
+
+#[test]
+fn the_pieces_of_the_layouts_80_to_99_moved_whole_stay_passing() {
+    assert_pieces_pass(80..GATE_LAYOUTS);
+}
+
+#[test]
 fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap() {
     // A column of radius 12 along z from 0 to 60, and a column of radius 6 lying along its side, half in it, from
     // (10, 0, 10) over 40 along a direction that leans a little: both its ends are cut by the side of the thick one.
@@ -1381,7 +1553,7 @@ fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap()
         rounds: Vec::new(),
         radius: ROUND_RADIUS,
         edits: vec![Edit {
-            face: (1, 1),
+            faces: vec![(1, 1)],
             motion: Transform::IDENTITY,
             distance: 30.0,
         }],
@@ -1515,7 +1687,8 @@ fn inspect() {
     let seed = number("EFUZZ_SEED", 1) as u64;
     let index = number("EFUZZ_ONLY", 0);
     let wanted = std::env::var("EFUZZ_CASE").expect("EFUZZ_CASE");
-    let (family, model, cases) = cases_of(seed, index);
+    let (family, model, mut cases) = cases_of(seed, index);
+    cases.extend(piece_cases_of(seed, index).2);
     let (label, case) = cases
         .into_iter()
         .find(|(label, _)| *label == wanted)
@@ -1525,7 +1698,7 @@ fn inspect() {
         println!("piece {k}: {:?}", piece.sides);
     }
     for edit in &case.edits {
-        println!("edit {:?} by {:?} offset {}", edit.face, edit.motion, edit.distance);
+        println!("edit {:?} by {:?} offset {}", edit.faces, edit.motion, edit.distance);
     }
     let mut world = World::new();
     let bodies = model.united(&mut world).expect("the union");
@@ -1547,11 +1720,11 @@ fn inspect() {
     for edit in &case.edits {
         let with: Vec<(BodyId, Vec<FaceId>)> = solids
             .iter()
-            .map(|&body| (body, current.faces(&world, body, edit.face)))
+            .map(|&body| (body, current.faces_of(&world, body, &edit.faces)))
             .filter(|(_, faces)| !faces.is_empty())
             .collect();
         let (body, chosen) = with.first().expect("the face").clone();
-        let labels = current.moved_with(&world, &solids, edit.face);
+        let labels = current.moved_with(&world, &solids, &edit.faces);
         println!("moving {chosen:?} of {body:?}, the sides {labels:?}");
         let result = world.move_faces(body, &chosen, &edit.motion, edit.distance, keep);
         println!("operation: {result:?}");
@@ -1658,12 +1831,21 @@ fn a_model_shows_its_sides_as_the_faces_of_its_solid_and_a_shared_face_as_a_side
         model.faces(&world, body, start),
         "one face is the side of the block and the start of the column"
     );
-    assert_eq!(model.moved_with(&world, &bodies, start), vec![side_at_x, start]);
+    assert_eq!(model.moved_with(&world, &bodies, &[start]), vec![side_at_x, start]);
     assert_eq!(
-        model.moved_with(&world, &bodies, (1, 2)),
+        model.moved_with(&world, &bodies, &[(1, 2)]),
         vec![(1, 2)],
         "the end moves alone"
     );
+    // The faces of the column moved together move the side of the block its start lies in as well, and the faces on
+    // them are each chosen once.
+    let column = [(1, 0), (1, 1), (1, 2)];
+    assert_eq!(
+        model.moved_with(&world, &bodies, &column),
+        vec![side_at_x, (1, 0), (1, 1), (1, 2)]
+    );
+    assert_eq!(model.faces_of(&world, body, &[side_at_x, start]).len(), 1);
+    assert_eq!(model.faces_of(&world, body, &column).len(), 3);
     for label in model.parts() {
         assert!(model.shows(&world, body, label), "{label:?}");
     }
@@ -1715,7 +1897,7 @@ fn a_shared_face_moved_by_edit_face_moves_every_piece_that_has_it() {
             rounds: Vec::new(),
             radius: ROUND_RADIUS,
             edits: vec![Edit {
-                face: (1, 1),
+                faces: vec![(1, 1)],
                 motion: Transform::IDENTITY,
                 distance,
             }],
