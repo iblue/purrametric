@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-11-183453: the block with the column through its bottom of report 170011, the edge of the bottom at x = 42 rounded with 18 on both parts and the edge between the column and the bottom with 12, then Edit Faces, the last of which turns the end of the column by 71 degrees about y, until its plane crosses the start of the column. The sharp solid of that edit builds (the column, the intersection of the sides of its Faces, cut by both planes, united with the block). The round of 18 built again on it has no cap, and the operation fails with Operation.Offset.Blend, which carries the NoCap of the blend. The general case agrees: the same Edit Faces made before the rounds build, and the Fillet of 18 after them fails with Operation.Blend.NoCap. Failed with EdgeLost before; then, with the cut across several Faces, built without the round of 18, whose supports carried the name the patch gave the Face it made one."
+
+[fails]
+feature = "MoveFace 13"
+error = "Operation.Offset.Blend"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 48
+vertices = 30
+genus = 0
+volume = 290747.18773473665
+area = 28577.124669701876
+centroid = [22.30948792803555, -39.42206326146347, 33.640990630029926]
