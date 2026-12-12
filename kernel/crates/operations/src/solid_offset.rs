@@ -1473,8 +1473,12 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// hidden under the image of B₀ ([`keeps_hidden`]), and take the image of their foot face otherwise (the feature
 /// continued on its surfaces to the image of the foot). Each piece is taken by the same rule ([`regularized`]), with
 /// its caps and those of `body` (`caps`) as the cuts taken already; a piece of which nothing is left is left out of
-/// the union or the difference ([`combined`]). None where `body` has no pieces, or the image of a piece fails with the
-/// failure of its skin: no piece helps, and the pieces made are removed.
+/// the union or the difference ([`combined`]). Without features, a cut across several faces ([`cut_across_faces`]).
+/// Where neither gives an image (none is found, the image of a piece fails, or their combination fails), the solid
+/// read as a union of pieces each the intersection of the sides of its faces ([`sides::image_as_union`]): every
+/// reading that holds gives the image of the solid, so the order decides only what is tried first. None where no
+/// reading gives an image: no piece helps, and the pieces made are removed; the failure of the reading by features or
+/// by the cut where one was found.
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails; the bodies made are
@@ -1483,7 +1487,8 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// # Cost
 /// Per piece a copy of the body and the image of the piece; per feature its closure ([`feature_piece`]) and one
 /// boolean that combines it; where a feature has a cap whose foot face moves, a copy of B₀ and one boolean per kind of
-/// such features.
+/// such features. Where those give no image, the reading by the sides: a signed distance per pair of faces of a piece,
+/// and the booleans of [`sides::image_as_union`] only where every face lies in the sides of its piece.
 fn decomposed(
     world: &mut World,
     body: BodyId,
@@ -1567,99 +1572,110 @@ fn decomposed(
         }
         return Ok(Some(result));
     }
-    let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
-    if found.is_empty() {
-        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M. Without that either, a solid that is a
-        // union of pieces, each the intersection of the sides of its faces, is that of the sides of their images.
-        let Some((base, piece)) = cut_across_faces(world, body) else {
-            return Ok(sides::image_as_union(world, body, images, name));
+    // The solid taken by its features or by a cut across several faces, the pieces each moved and combined.
+    let by_pieces = |world: &mut World| -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
+        let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
+        if found.is_empty() {
+            // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M.
+            let Some((base, piece)) = cut_across_faces(world, body) else {
+                return Ok(None);
+            };
+            let result = match image_of(world, &base, None, &[]) {
+                Ok(Some(result)) => result,
+                failed => {
+                    world.remove_body(piece.body);
+                    return failed;
+                }
+            };
+            let parts = match image_of(world, &piece, None, &[]) {
+                Ok(Some(parts)) => parts,
+                failed => {
+                    remove_all(world, &result);
+                    return failed;
+                }
+            };
+            return combined(world, result, parts, BoolOp::Unite).map(Some);
+        }
+        // Protrusions first: the images of B₀ and of a protrusion meet only where the protrusion stands on B₀.
+        found.sort_by_key(|(feature, _)| feature.kind != FeatureKind::Protrusion);
+        let taken: Vec<Feature> = found.iter().map(|(feature, _)| feature.clone()).collect();
+        let pieces: Vec<BodyId> = found.iter().map(|(_, piece)| piece.body).collect();
+        let (base, made_one) = without_features(world, body, &taken);
+        // Faces made one in B₀ are one face of its image only under one image.
+        if made_one
+            .iter()
+            .any(|(face, with)| !images[face].is_same_as(&images[with]))
+        {
+            remove_all(world, &pieces);
+            world.remove_body(base.body);
+            return Ok(None);
+        }
+        // B₀ as it is, for the features with a cap whose foot face moves: where their caps lie is asked of it.
+        let capped = |feature: &Feature, piece: &Piece| {
+            let foot = |face: &FaceId| feature.feet.iter().any(|(of, _)| of == face);
+            piece
+                .sources
+                .values()
+                .any(|(old, _)| foot(old) && !images[old].is_identity())
         };
-        let result = match image_of(world, &base, None, &[]) {
+        let asked = found.iter().any(|(feature, piece)| capped(feature, piece));
+        let before = asked.then(|| world.copy_body(base.body));
+        let mut result = match image_of(world, &base, None, &[]) {
             Ok(Some(result)) => result,
             failed => {
-                world.remove_body(piece.body);
+                remove_all(world, &pieces);
+                remove_all(world, &before.into_iter().collect::<Vec<_>>());
                 return failed;
             }
         };
-        let parts = match image_of(world, &piece, None, &[]) {
-            Ok(Some(parts)) => parts,
-            failed => {
-                remove_all(world, &result);
-                return failed;
+        // Per kind of feature whether what B₀ hides of such a feature stays hidden ([`keeps_hidden`]): its caps stay.
+        let hidden: Vec<(FeatureKind, bool)> = match before {
+            None => Vec::new(),
+            Some(before) => {
+                let kinds = [FeatureKind::Protrusion, FeatureKind::Depression];
+                let asked = kinds.map(|kind| {
+                    let has = found.iter().any(|(f, piece)| f.kind == kind && capped(f, piece));
+                    (kind, has && keeps_hidden(world, before, &result, kind))
+                });
+                world.remove_body(before);
+                asked.to_vec()
             }
         };
-        return combined(world, result, parts, BoolOp::Unite).map(Some);
-    }
-    // Protrusions first: the images of B₀ and of a protrusion meet only where the protrusion stands on B₀.
-    found.sort_by_key(|(feature, _)| feature.kind != FeatureKind::Protrusion);
-    let taken: Vec<Feature> = found.iter().map(|(feature, _)| feature.clone()).collect();
-    let pieces: Vec<BodyId> = found.iter().map(|(_, piece)| piece.body).collect();
-    let (base, made_one) = without_features(world, body, &taken);
-    // Faces made one in B₀ are one face of its image only under one image.
-    if made_one
-        .iter()
-        .any(|(face, with)| !images[face].is_same_as(&images[with]))
-    {
-        remove_all(world, &pieces);
-        world.remove_body(base.body);
-        return Ok(None);
-    }
-    // B₀ as it is, for the features with a cap whose foot face moves: where their caps lie is asked of it.
-    let capped = |feature: &Feature, piece: &Piece| {
-        let foot = |face: &FaceId| feature.feet.iter().any(|(of, _)| of == face);
-        piece
-            .sources
-            .values()
-            .any(|(old, _)| foot(old) && !images[old].is_identity())
-    };
-    let asked = found.iter().any(|(feature, piece)| capped(feature, piece));
-    let before = asked.then(|| world.copy_body(base.body));
-    let mut result = match image_of(world, &base, None, &[]) {
-        Ok(Some(result)) => result,
-        failed => {
-            remove_all(world, &pieces);
-            remove_all(world, &before.into_iter().collect::<Vec<_>>());
-            return failed;
+        for (k, (feature, piece)) in found.iter().enumerate() {
+            let stays = hidden.iter().any(|&(kind, keeps)| kind == feature.kind && keeps);
+            let feet: Vec<FaceId> = feature.feet.iter().map(|&(face, _)| face).collect();
+            let kept: &[FaceId] = if stays { &feet } else { &[] };
+            let parts = match image_of(world, piece, Some(feature), kept) {
+                Ok(Some(parts)) => parts,
+                failed => {
+                    remove_all(world, &pieces[k + 1..]);
+                    remove_all(world, &result);
+                    return failed;
+                }
+            };
+            let op = match feature.kind {
+                FeatureKind::Protrusion => BoolOp::Unite,
+                FeatureKind::Depression => BoolOp::Subtract,
+            };
+            result = match combined(world, result, parts, op) {
+                Ok(result) => result,
+                Err(error) => {
+                    remove_all(world, &pieces[k + 1..]);
+                    return Err(error);
+                }
+            };
         }
+        Ok(Some(result))
     };
-    // Per kind of feature whether what B₀ hides of such a feature stays hidden ([`keeps_hidden`]): its caps stay.
-    let hidden: Vec<(FeatureKind, bool)> = match before {
-        None => Vec::new(),
-        Some(before) => {
-            let kinds = [FeatureKind::Protrusion, FeatureKind::Depression];
-            let asked = kinds.map(|kind| {
-                let has = found.iter().any(|(f, piece)| f.kind == kind && capped(f, piece));
-                (kind, has && keeps_hidden(world, before, &result, kind))
-            });
-            world.remove_body(before);
-            asked.to_vec()
-        }
-    };
-    for (k, (feature, piece)) in found.iter().enumerate() {
-        let stays = hidden.iter().any(|&(kind, keeps)| kind == feature.kind && keeps);
-        let feet: Vec<FaceId> = feature.feet.iter().map(|&(face, _)| face).collect();
-        let kept: &[FaceId] = if stays { &feet } else { &[] };
-        let parts = match image_of(world, piece, Some(feature), kept) {
-            Ok(Some(parts)) => parts,
-            failed => {
-                remove_all(world, &pieces[k + 1..]);
-                remove_all(world, &result);
-                return failed;
-            }
-        };
-        let op = match feature.kind {
-            FeatureKind::Protrusion => BoolOp::Unite,
-            FeatureKind::Depression => BoolOp::Subtract,
-        };
-        result = match combined(world, result, parts, op) {
-            Ok(result) => result,
-            Err(error) => {
-                remove_all(world, &pieces[k + 1..]);
-                return Err(error);
-            }
-        };
+    // Where neither gives an image, a solid that is a union of pieces, each the intersection of the sides of its
+    // faces, is that of the sides of their images: every reading that holds gives the image of the solid.
+    match by_pieces(world) {
+        Ok(Some(result)) => Ok(Some(result)),
+        failed => match sides::image_as_union(world, body, images, name) {
+            Some(result) => Ok(Some(result)),
+            None => failed,
+        },
     }
-    Ok(Some(result))
 }
 
 /// The faces of `body` read along its concave edges: the shared faces, each at a vertex where a chain of concave

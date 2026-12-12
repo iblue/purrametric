@@ -903,6 +903,55 @@ fn the_rounded_ball_on_the_side_of_the_column_passes() {
     assert_sweep_passes("ball-on-side", &["y"], &ALL_ROUNDS);
 }
 
+/// Layout 105 of the fuzz with seed 1: a ball of radius 29.8 and a column of radius 21.5 whose end lies partly inside
+/// the ball and whose start lies outside it.
+fn fuzz_layout_1_105() -> Layout {
+    Layout {
+        centre: Vec3::new(-12.018965635317974, -28.966182585402994, 3.1337439832947434),
+        radius: 29.80710036406608,
+        start: Vec3::new(14.54239962217541, -11.443088471382534, 8.141724856370725),
+        along: Vec3::new(-0.906717867643151, -0.1999573703676574, -0.3713216375762514),
+        seam: Vec3::new(-0.4003900714559871, 0.6847120977797209, 0.6089804051310386),
+        width: 21.54825918933025,
+        length: 46.22391771274063,
+    }
+}
+
+#[test]
+fn a_ball_and_a_column_whose_features_give_no_image_are_the_union_of_the_sides_of_their_faces() {
+    // The reading by features finds the column standing on the ball, but the image of a piece fails with the failure
+    // of its skin. The ball and the column are each the intersection of the sides of their faces, and the solid is
+    // their union: its image is the union of the images of the two. Against the general case, the ball and the
+    // column apart, the face moved on its primitive, united; sharp and with the rim of the end rounded.
+    let layout = fuzz_layout_1_105();
+    let sharp = [
+        (Part::Sphere, 2.758),
+        (Part::Side, -16.457),
+        (Part::Side, 43.359),
+        (Part::End, 28.936),
+    ];
+    let rounded = [(Part::Sphere, 2.758), (Part::Start, -31.695)];
+    let cases = sharp.iter().map(|&(part, distance)| (part, distance, vec![])).chain(
+        rounded
+            .iter()
+            .map(|&(part, distance)| (part, distance, vec![[Part::Side, Part::End]])),
+    );
+    for (part, distance, rounds) in cases {
+        let case = Case {
+            layout,
+            rounds: rounds.clone(),
+            radius: ROUND_RADIUS,
+            part,
+            distance,
+        };
+        let outcome = run(&case);
+        assert!(
+            matches!(outcome, Outcome::Same),
+            "{part:?} by {distance}, rounds {rounds:?}: {outcome:?}"
+        );
+    }
+}
+
 /// The solids of the ball on the side of the column, the ball in the frame about `axis` from `x`, with the round
 /// between the sphere and the side.
 fn ball_on_side_rounded(layout: Layout, axis: Vec3, x: Vec3) -> Vec<Measure> {
