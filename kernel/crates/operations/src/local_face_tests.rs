@@ -898,6 +898,51 @@ fn a_column_through_the_bottom_of_a_block_is_cut_from_it_across_several_faces() 
     }
 }
 
+/// The ball of radius 20 about the origin united with the block from (8, −10, 6) to (`far`, 10, 36): the ball holds the
+/// edge of the block along y at x = 8 and z = 6 whole, and cuts the two faces of the block at that edge and its two
+/// ends.
+fn ball_over_an_edge_of_a_block(world: &mut World, far: f64) -> BodyId {
+    let sphere = ball(world, 1, Vec3::ZERO, 20.0);
+    let slab = block(world, 2, Vec3::new(8.0, -10.0, 6.0), Vec3::new(far, 10.0, 36.0));
+    let done = world.boolean(sphere, &[slab], BoolOp::Unite).expect("united");
+    let [body] = done.bodies[..] else {
+        panic!("one solid");
+    };
+    name_all(world);
+    body
+}
+
+#[test]
+fn the_far_side_of_a_block_moved_in_past_the_arcs_of_a_ball_over_its_edge_leaves_a_slab() {
+    // The far side of the block moved in from x = 48 to 13.7. The bottom of the block shows from the ball at x = 16.2
+    // on and keeps no region; on each end of the block the far edge now ends at the arc of the ball, at z = 10.6. The
+    // solid is the ball united with the slab that is left.
+    let mut world = World::new();
+    let body = ball_over_an_edge_of_a_block(&mut world, 48.0);
+    let far = world
+        .body(body)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).x > 0.5 && f.point(f.inner_point()).x > 47.0)
+        .expect("the far side")
+        .id();
+    let made = world
+        .local_operation(body, &[far], |_| FaceImage::offset(-34.3), keep)
+        .expect("the ball and the slab");
+    name_all(&mut world);
+    for &one in &made {
+        assert_eq!(world.deep_check(Some(one)), vec![]);
+    }
+    let got = census(&world, &made);
+    let mut anew = World::new();
+    let general = ball_over_an_edge_of_a_block(&mut anew, 13.7);
+    let general = census(&anew, &[general]);
+    assert_eq!(got.len(), general.len(), "{got:?} against {general:?}");
+    for (a, b) in got.iter().zip(&general) {
+        assert_eq!((a.0, a.1, a.2), (b.0, b.1, b.2), "{got:?} against {general:?}");
+        assert!((a.3 - b.3).abs() <= 1e-6 * b.3, "{got:?} against {general:?}");
+    }
+}
+
 #[test]
 #[should_panic(expected = "names the body as none of its faces")]
 fn a_solid_named_as_its_faces_is_refused_by_a_local_operation() {
@@ -1257,7 +1302,7 @@ fn the_hole_of_a_ball_around_its_pole_that_the_pole_leaves_is_a_loop_that_no_lon
             FaceImage::identity()
         }
     };
-    let skin = crate::skin::solid_skin(&mut world, body, image, keep)
+    let skin = crate::skin::solid_skin(&mut world, body, image, keep, crate::skin::LoopsAsked::None)
         .expect("the skin keeps the topology")
         .expect("something is left");
     name_all(&mut world);

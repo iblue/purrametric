@@ -14,7 +14,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LaneId, World};
 
-use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kind, planned, solid_skin};
+use super::{EdgeKind, FaceImage, Gaps, LoopsAsked, Moving, SkinError, changed_faces, edge_kind, planned, solid_skin};
 use crate::boolean_tests::{block, extruded, name_all};
 use crate::tests::slot;
 
@@ -244,7 +244,7 @@ fn drafted_faces_tangent_along_a_ruling_stay_tangent_and_a_drafted_face_cuts_an_
 /// The skin of all faces of the solid `body` under `image`, with its volume and its numbers of faces, edges and
 /// vertices.
 fn skin(world: &mut World, body: BodyId, image: impl Fn(FaceId) -> FaceImage) -> (BodyId, f64, [usize; 3]) {
-    let made = solid_skin(world, body, image, |_| name(9))
+    let made = solid_skin(world, body, image, |_| name(9), LoopsAsked::None)
         .expect("the skin keeps the topology")
         .expect("something is left")
         .body;
@@ -408,7 +408,7 @@ fn a_face_that_meets_new_neighbours_over_one_that_vanishes_is_changed() {
         }
     };
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
-    let skin = solid_skin(&mut world, body, image, |_| name(9))
+    let skin = solid_skin(&mut world, body, image, |_| name(9), LoopsAsked::None)
         .expect("the skin holds")
         .expect("a solid is left");
     assert!(skin.faces.iter().all(|&(old, _)| old != cut), "the cut keeps no region");
@@ -463,7 +463,7 @@ fn a_face_at_the_end_of_an_edge_that_collapses_is_changed() {
         }
     };
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
-    let skin = solid_skin(&mut world, body, image, |_| name(9))
+    let skin = solid_skin(&mut world, body, image, |_| name(9), LoopsAsked::None)
         .expect("the skin holds")
         .expect("a solid is left");
     assert_eq!(skin.changed, faces, "every face, the top among them");
@@ -608,7 +608,13 @@ fn a_vertex_that_moves_along_a_tangent_edge_past_the_end_of_its_curve_has_no_poi
     let (data, cut) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(-2.0)));
     assert!((data - line).abs() < 1e-6, "{data} against {line}");
     assert_eq!(cut, corners);
-    let raised = solid_skin(&mut world, body, only(top, FaceImage::offset(2.0)), |_| name(9));
+    let raised = solid_skin(
+        &mut world,
+        body,
+        only(top, FaceImage::offset(2.0)),
+        |_| name(9),
+        LoopsAsked::None,
+    );
     assert!(
         matches!(raised, Err(SkinError::VertexSplits(at)) if at == upper),
         "{raised:?}"

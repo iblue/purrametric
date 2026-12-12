@@ -941,6 +941,7 @@ mod tests {
 
     use super::*;
     use crate::boolean_tests::{ball, block, column_on, extruded, extruded_from, name_all};
+    use crate::skin::LoopsAsked;
     use crate::tests::segment;
 
     /// The names of the image as the skin gives them: every face keeps its own.
@@ -1682,7 +1683,7 @@ mod tests {
     /// The skin of `body` with `face` moved by `distance` along its normal and every other face in its place.
     fn skin_of(world: &mut World, body: BodyId, face: FaceId, distance: f64) -> Skin {
         let moving = images(world, body, &[face], &FaceImage::offset(distance));
-        crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
+        crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep, LoopsAsked::Changed)
             .expect("the skin holds")
             .expect("something is left")
     }
@@ -1836,7 +1837,7 @@ mod tests {
             .expect("a plane turns")
             .surface;
         let moving = images(world, body, &[bottom], &FaceImage::moved(plane));
-        let skin = crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
+        let skin = crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep, LoopsAsked::Changed)
             .expect("the skin holds")
             .expect("something is left");
         (skin, body, bottom, side)

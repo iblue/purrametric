@@ -12,7 +12,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, VertexId, World};
 
 use super::gap::Gaps;
-use super::{FaceImage, SkinError, solid_skin};
+use super::{FaceImage, LoopsAsked, SkinError, solid_skin};
 use crate::BoolOp;
 use crate::boolean_tests::{ball, column, name_all};
 use crate::local_sweep_tests::{Case, Layout, Outcome, Part, keep, run};
@@ -66,7 +66,7 @@ fn as_general(layout: Layout, part: Part, distance: f64, skin: Option<SkinError>
             FaceImage::identity()
         }
     };
-    let got = solid_skin(&mut world, body, image, keep);
+    let got = solid_skin(&mut world, body, image, keep, LoopsAsked::None);
     assert_eq!(
         got.as_ref().err().copied(),
         skin,
@@ -135,7 +135,7 @@ fn the_wedge_of_three_lenses_with_its_end_moved_in_is_nothing_and_moved_out_the_
         }
     };
     // Moved in by 4: each lens keeps no region, and nothing is left.
-    let nothing = solid_skin(&mut world, body, moved(-4.0), keep).expect("the skin holds");
+    let nothing = solid_skin(&mut world, body, moved(-4.0), keep, LoopsAsked::None).expect("the skin holds");
     assert!(nothing.is_none(), "nothing is left of the wedge");
     // Moved out by 3.6 and by 5: the stub, the column up to 19.6 and 21 less the ball.
     for distance in [3.6, 5.0] {
@@ -148,7 +148,7 @@ fn the_wedge_of_three_lenses_with_its_end_moved_in_is_nothing_and_moved_out_the_
                 FaceImage::identity()
             }
         };
-        let skin = solid_skin(&mut world, body, image, keep)
+        let skin = solid_skin(&mut world, body, image, keep, LoopsAsked::None)
             .expect("the skin holds")
             .expect("the stub is left");
         name_all(&mut world);

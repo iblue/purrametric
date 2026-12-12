@@ -664,7 +664,13 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
 /// The skin of all faces of the solid `body` at `distance`, without a decomposition, taken back: whether the raw
 /// offset keeps the topology of the solid and runs into nothing.
 fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinError> {
-    let skin = crate::skin::solid_skin(world, body, |_| FaceImage::offset(distance), |_| name(Token::Body, 9))?;
+    let skin = crate::skin::solid_skin(
+        world,
+        body,
+        |_| FaceImage::offset(distance),
+        |_| name(Token::Body, 9),
+        crate::skin::LoopsAsked::None,
+    )?;
     if let Some(skin) = skin {
         world.remove_body(skin.body);
     }
@@ -841,7 +847,13 @@ fn a_shell_turned_inside_out_leaves_nothing_and_a_cavity_keeps_pointing_into_its
             FaceImage::identity()
         }
     };
-    let skin = crate::skin::solid_skin(&mut world, cut, image, |_| name(Token::Body, 9));
+    let skin = crate::skin::solid_skin(
+        &mut world,
+        cut,
+        image,
+        |_| name(Token::Body, 9),
+        crate::skin::LoopsAsked::None,
+    );
     assert!(matches!(skin, Ok(None)), "{skin:?}");
     assert_eq!(sizes(&world), before, "nothing is added to the world");
     // By 10 the end lies at z = 10: the column of length 10 less the ball, the same shell turned the same way.
@@ -1144,7 +1156,13 @@ fn a_face_without_loops_is_its_image_on_the_whole_of_its_surface() {
     let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
     name_all(&mut world);
     let before = sizes(&world);
-    let skin = crate::skin::solid_skin(&mut world, body, |_| FaceImage::offset(-12.0), |_| name(Token::Body, 9));
+    let skin = crate::skin::solid_skin(
+        &mut world,
+        body,
+        |_| FaceImage::offset(-12.0),
+        |_| name(Token::Body, 9),
+        crate::skin::LoopsAsked::None,
+    );
     assert!(matches!(skin, Ok(None)), "{skin:?}");
     let nothing = world
         .offset_solid(body, |_| FaceImage::offset(-12.0), keep)

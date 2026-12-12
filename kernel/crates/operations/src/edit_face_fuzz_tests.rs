@@ -1228,9 +1228,10 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 58] = [
-    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 20, 21, 22, 23, 25, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43, 44, 47, 49,
-    50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95, 98, 99,
+const PASSING: [usize; 60] = [
+    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43, 44,
+    47, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95, 98,
+    99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1346,6 +1347,31 @@ fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap()
             .flat_map(|piece| piece.sides.iter())
             .any(|side| side.lies_against(face));
         assert!(!against, "{:?} faces into its piece", face.name());
+    }
+}
+
+/// Runs the case `label` of the layout `index` drawn from [`GATE_SEED`], as [`explore`] prints it.
+fn outcome_of(index: usize, label: &str) -> Outcome {
+    let (_, _, cases) = cases_of(GATE_SEED, index);
+    let (_, case) = cases
+        .into_iter()
+        .find(|(of, _)| of == label)
+        .expect("the layout has the case");
+    run(&case)
+}
+
+#[test]
+fn a_skin_with_a_gap_and_a_face_whose_loops_cross_fails_before_its_shells_are_asked_which_way_they_point() {
+    // Layout 19: a ball that holds an edge of a block whole, and the far side of the block moved in until a face at
+    // that edge keeps no region while, on an end of the block, the far edge crosses the arc of the ball. The skin has
+    // a gap, so its shells are asked which way they point, by points in its faces; a face whose loops cross has no
+    // inside, and the skin fails with that face first. Layout 24: the same with a round.
+    for (index, label) in [
+        (19, "sharp (1, 4) shift#1"),
+        (24, "round[(0, 0), (1, 5)] (1, 1) combined#0"),
+    ] {
+        let outcome = outcome_of(index, label);
+        assert!(matches!(outcome, Outcome::Same), "{index} {label}: {outcome:?}");
     }
 }
 
