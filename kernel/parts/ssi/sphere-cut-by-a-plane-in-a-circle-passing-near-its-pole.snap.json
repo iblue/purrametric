@@ -98,6 +98,7 @@
         "FaceIntersections": 1,
         "Fits": 3,
         "IsolationParts": 184,
+        "MatrixRounds": 85,
         "Projections": 5,
         "QuadratureIntervals": 8,
         "RootSteps": 2,

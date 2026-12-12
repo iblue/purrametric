@@ -16,7 +16,7 @@
 //!
 //! A panic while drawing (e.g. of a world in the middle of an operation, whose loops are not closed yet) is caught
 //! here, before it would leave an `extern "C"` function and abort the program; the envelope then says why nothing was
-//! drawn.
+//! drawn. So is a stop of the request the kernel was stopped in, which the drawing reaches at its first check.
 //!
 //! Besides drawing, the kernel gives the debugger the text of a name ([`pm_debug_name_text`]), which the pretty
 //! printer of names shows (see the gdb script of this crate), so that the debugger shows the same text as the logs
@@ -24,12 +24,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use pm_api::Bug;
 use pm_api::debug::{
     BodyId, BodyRef, Curve, DebugTarget, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LoopId, Name, PCurve, ShellId,
     State, Surface, TopologyKind, TraceObject, Vec3, VertexId, VertexRef, World, debug_failure_envelope,
     debug_target_envelope,
 };
+use pm_api::{Bug, Stop};
 
 /// The function that gives the length of the envelope the last drawing returned, by its path, as the debugger calls
 /// it in the language of the program.
@@ -50,9 +50,8 @@ trait Drawable {
 /// see their path as a module (of the closure) instead of a function it can call.
 fn render<T: Drawable>(value: &T) -> *const u8 {
     let draw = std::panic::AssertUnwindSafe(|| debug_target_envelope(value.target()));
-    let envelope = std::panic::catch_unwind(draw).unwrap_or_else(|payload| {
-        debug_failure_envelope(Bug::message(&*payload).unwrap_or("a panic without a message"))
-    });
+    let envelope =
+        std::panic::catch_unwind(draw).unwrap_or_else(|payload| debug_failure_envelope(abort_text(&*payload)));
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
     *drawn = envelope;
     drawn.as_ptr()
@@ -87,12 +86,16 @@ pub unsafe extern "C" fn pm_debug_name_text(value: *const Name) -> *const u8 {
 /// [`render`]: a closure in the body of an export would hide the export from the debugger.
 fn name_text(name: &Name) -> String {
     let format = std::panic::AssertUnwindSafe(|| name.to_text());
-    std::panic::catch_unwind(format).unwrap_or_else(|payload| {
-        format!(
-            "not formatted: {}",
-            Bug::message(&*payload).unwrap_or("a panic without a message")
-        )
-    })
+    std::panic::catch_unwind(format).unwrap_or_else(|payload| format!("not formatted: {}", abort_text(&*payload)))
+}
+
+/// Why a call of the debugger into the stopped kernel ended without a result: the request it stopped in was stopped
+/// from outside (the kernel checked the stop inside the call), or the text of the panic.
+fn abort_text(abort: &(dyn std::any::Any + Send)) -> &str {
+    if Stop::is_stop(abort) {
+        return "the request was stopped";
+    }
+    Bug::message(abort).unwrap_or("a panic without a message")
 }
 
 /// The length of the text the last call of [`pm_debug_name_text`] returned, in bytes.

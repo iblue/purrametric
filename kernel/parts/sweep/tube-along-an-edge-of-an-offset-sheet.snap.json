@@ -97,12 +97,15 @@
   "counters": [
     {
       "feature": "Sketch 1",
-      "counters": {}
+      "counters": {
+        "MatrixRounds": 3
+      }
     },
     {
       "feature": "Extrude 1",
       "counters": {
         "CurveEvaluations": 206,
+        "MatrixRounds": 15,
         "QuadratureIntervals": 4,
         "SurfaceEvaluations": 92
       }
@@ -122,6 +125,7 @@
         "Classifications": 1,
         "CurveEvaluations": 30441,
         "Fits": 4,
+        "MatrixRounds": 1546,
         "NewtonSolves": 36,
         "Projections": 100,
         "SurfaceEvaluations": 59604
@@ -140,6 +144,7 @@
         "CurveEvaluations": 3322,
         "CurveSurfaceIntersections": 1,
         "Fits": 1,
+        "MatrixRounds": 719,
         "Projections": 1,
         "QuadratureIntervals": 819,
         "RootSteps": 6,

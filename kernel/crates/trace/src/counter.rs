@@ -11,6 +11,8 @@ use std::ops::{Add, AddAssign};
 /// A new variant is appended to its layer's group; the order is the index into [`CounterSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Counter {
+    /// Exchange: instances read from a STEP file.
+    StepInstances,
     /// Operations: candidate pairs after presorting (boolean: vertices, edges and faces; blend: sheet pieces against
     /// vertices, edges, faces and each other).
     CandidatePairs,
@@ -34,6 +36,8 @@ pub enum Counter {
     /// Geometric algorithms: regions an intersection of two surfaces left undecided, after merging, whether the
     /// caller drops them beside its faces or fails at them.
     UncertainRegions,
+    /// Geometric algorithms: steps of the solve of least strain of a flattening, chord steps and full steps alike.
+    FlatteningSteps,
     /// Geometric algorithms: rebuilds of a chain of curves into one spline, each with the fits of every count of
     /// control points it tries.
     Rebuilds,
@@ -64,6 +68,12 @@ pub enum Counter {
     IsolationParts,
     /// Numerics: subintervals, cells or triangles of the adaptive quadrature.
     QuadratureIntervals,
+    /// Numerics: rounds of the method of conjugate gradients, each an application of the operator.
+    ConjugateGradientRounds,
+    /// Numerics: rounds of a dense matrix operation, each over a whole row or column: a row or column a factorization
+    /// eliminates (Cholesky, QR, the dependent rows), a row of a sweep of the eigenvalue iteration, a row of a product,
+    /// a vector of a basis of the null space.
+    MatrixRounds,
     /// Arena: leaves copied while writing (path copying), a measure of the memory a feature newly occupies.
     LeafCopies,
 }
@@ -71,6 +81,7 @@ pub enum Counter {
 impl Counter {
     /// All counters in the order of their index.
     pub const ALL: [Counter; COUNTER_COUNT] = [
+        Counter::StepInstances,
         Counter::CandidatePairs,
         Counter::FaceIntersections,
         Counter::Classifications,
@@ -81,6 +92,7 @@ impl Counter {
         Counter::MarchingSteps,
         Counter::SubdivisionPairs,
         Counter::UncertainRegions,
+        Counter::FlatteningSteps,
         Counter::Rebuilds,
         Counter::SurfaceEvaluations,
         Counter::CurveEvaluations,
@@ -94,6 +106,8 @@ impl Counter {
         Counter::BandParts,
         Counter::IsolationParts,
         Counter::QuadratureIntervals,
+        Counter::ConjugateGradientRounds,
+        Counter::MatrixRounds,
         Counter::LeafCopies,
     ];
 
@@ -111,6 +125,7 @@ impl Counter {
     /// O(1), no allocation.
     pub fn name(self) -> &'static str {
         match self {
+            Counter::StepInstances => "StepInstances",
             Counter::CandidatePairs => "CandidatePairs",
             Counter::FaceIntersections => "FaceIntersections",
             Counter::Classifications => "Classifications",
@@ -121,6 +136,7 @@ impl Counter {
             Counter::MarchingSteps => "MarchingSteps",
             Counter::SubdivisionPairs => "SubdivisionPairs",
             Counter::UncertainRegions => "UncertainRegions",
+            Counter::FlatteningSteps => "FlatteningSteps",
             Counter::Rebuilds => "Rebuilds",
             Counter::SurfaceEvaluations => "SurfaceEvaluations",
             Counter::CurveEvaluations => "CurveEvaluations",
@@ -134,6 +150,8 @@ impl Counter {
             Counter::BandParts => "BandParts",
             Counter::IsolationParts => "IsolationParts",
             Counter::QuadratureIntervals => "QuadratureIntervals",
+            Counter::ConjugateGradientRounds => "ConjugateGradientRounds",
+            Counter::MatrixRounds => "MatrixRounds",
             Counter::LeafCopies => "LeafCopies",
         }
     }

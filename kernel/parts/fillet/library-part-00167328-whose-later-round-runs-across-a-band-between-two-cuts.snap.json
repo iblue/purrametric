@@ -134,6 +134,7 @@
         "Fits": 12,
         "IsolationParts": 13208,
         "LeafCopies": 61,
+        "MatrixRounds": 684,
         "NewtonSolves": 1228,
         "NewtonSteps": 1139,
         "Projections": 2671,
@@ -147,6 +148,7 @@
       "counters": {
         "CurveEvaluations": 524,
         "LeafCopies": 3,
+        "MatrixRounds": 88,
         "Projections": 58
       }
     },

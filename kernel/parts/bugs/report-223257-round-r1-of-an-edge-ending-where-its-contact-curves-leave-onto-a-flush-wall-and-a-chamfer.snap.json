@@ -76,6 +76,7 @@
         "CurveSurfaceIntersections": 111,
         "Fits": 20,
         "LeafCopies": 37,
+        "MatrixRounds": 1192,
         "NewtonSolves": 5423,
         "NewtonSteps": 3903,
         "NotConverged": 8,
@@ -89,7 +90,8 @@
       "counters": {
         "CurveEvaluations": 88,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 4
+        "LeafCopies": 4,
+        "MatrixRounds": 32
       }
     },
     {
@@ -123,6 +125,7 @@
         "Fits": 6,
         "LeafCopies": 63,
         "MarchingSteps": 48,
+        "MatrixRounds": 168,
         "NewtonSolves": 1067,
         "NewtonSteps": 582,
         "NotConverged": 6,
@@ -141,6 +144,7 @@
         "Fits": 6,
         "LeafCopies": 52,
         "MarchingSteps": 48,
+        "MatrixRounds": 252,
         "NewtonSolves": 954,
         "NewtonSteps": 611,
         "NotConverged": 6,
@@ -170,6 +174,7 @@
         "IsolationParts": 10564,
         "LeafCopies": 38,
         "MarchingSteps": 248,
+        "MatrixRounds": 4244,
         "NewtonSolves": 1789,
         "NewtonSteps": 892,
         "Projections": 12780,

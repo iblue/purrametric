@@ -101,6 +101,7 @@
         "Fits": 1,
         "IsolationParts": 402,
         "MarchingSteps": 8,
+        "MatrixRounds": 28,
         "NewtonSolves": 854,
         "NewtonSteps": 1529,
         "Projections": 66,

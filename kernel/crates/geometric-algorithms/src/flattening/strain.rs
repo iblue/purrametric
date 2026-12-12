@@ -122,7 +122,7 @@ use pm_numerics::{
     gauss_legendre, larger_exact, same_parameter, sqrt,
 };
 
-use pm_trace::{Module, map_slots};
+use pm_trace::{Counter, Module, Trace, map_slots};
 
 use super::region::{PatchRegion, RegionNear};
 use super::{LargestChange, PatchMap};
@@ -2379,6 +2379,7 @@ fn minimized(
     // The factor of the last step that lowered E, with the scale of the unknowns it was solved in.
     let mut kept: Option<(Cholesky, Vec<f64>)> = None;
     for _ in 0..STRAIN_MAX_STEPS {
+        Trace::count(Counter::FlatteningSteps, 1);
         // The chord step: the gradient here through the factor of the step that led here, the Newton step to first
         // order near the least. Where it moves the maps by less than the accuracy, the solve ends without assembling
         // H anew, taken where it lowers E and left where it does not.

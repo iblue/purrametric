@@ -63,6 +63,7 @@
         "Fits": 2,
         "IsolationParts": 728,
         "LeafCopies": 3,
+        "MatrixRounds": 2754,
         "Projections": 16,
         "SurfaceEvaluations": 24946,
         "SurfaceIntersections": 1
@@ -87,6 +88,7 @@
         "IsolationParts": 3108,
         "LeafCopies": 7,
         "MarchingSteps": 80,
+        "MatrixRounds": 2875,
         "NewtonSolves": 186,
         "NewtonSteps": 207,
         "Projections": 446,
@@ -108,6 +110,7 @@
         "IsolationParts": 180,
         "LeafCopies": 16,
         "MarchingSteps": 176,
+        "MatrixRounds": 644,
         "NewtonSolves": 3853,
         "NewtonSteps": 3630,
         "NotConverged": 6,

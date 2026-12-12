@@ -180,6 +180,7 @@
         "Fits": 13,
         "IsolationParts": 3404,
         "LeafCopies": 147,
+        "MatrixRounds": 721,
         "NewtonSolves": 4648,
         "NewtonSteps": 5665,
         "NotConverged": 90,

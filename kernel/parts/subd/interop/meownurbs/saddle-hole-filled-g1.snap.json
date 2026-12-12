@@ -130,6 +130,7 @@
       "counters": {
         "CurveEvaluations": 2868,
         "Fits": 4,
+        "MatrixRounds": 38,
         "NewtonSolves": 165,
         "NewtonSteps": 205,
         "Projections": 20,

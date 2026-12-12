@@ -135,6 +135,7 @@
         "CurveEvaluations": 226,
         "GaussNewtonSteps": 1,
         "LeafCopies": 3,
+        "MatrixRounds": 86,
         "Projections": 6
       }
     },
@@ -165,7 +166,8 @@
       "counters": {
         "CurveEvaluations": 44,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 2
+        "LeafCopies": 2,
+        "MatrixRounds": 22
       }
     },
     {
@@ -268,6 +270,7 @@
         "Fits": 74,
         "LeafCopies": 118,
         "MarchingSteps": 96,
+        "MatrixRounds": 576,
         "NewtonSolves": 3302,
         "NewtonSteps": 1775,
         "NotConverged": 20,

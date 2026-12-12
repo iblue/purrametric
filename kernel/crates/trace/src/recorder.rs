@@ -15,6 +15,7 @@ use crate::event::TraceEvent;
 use crate::module::Module;
 use crate::record::{TraceEntry, TraceItem, TraceLevel, TraceRecord};
 use crate::span::Span;
+use crate::stop;
 
 /// A monotonic clock in nanoseconds since an arbitrary origin.
 ///
@@ -222,6 +223,17 @@ impl Drop for Scope {
     }
 }
 
+/// Restores the flag of [`Trace::detail`] when dropped, also while unwinding.
+struct DetailGuard {
+    before: bool,
+}
+
+impl Drop for DetailGuard {
+    fn drop(&mut self) {
+        DETAIL.set(self.before);
+    }
+}
+
 /// Ends a span when dropped, also while unwinding; then the recording is marked as aborted.
 struct SpanGuard {
     depth: usize,
@@ -245,10 +257,14 @@ impl Trace {
     ///
     /// If `body` unwinds, the span still ends, at the time of the abort, and the recording is marked as aborted.
     ///
+    /// The entry of a span is a check of the stop token ([`crate::Stop`]): it unwinds with [`crate::Stopped`] if the
+    /// request of this thread was stopped.
+    ///
     /// # Cost
-    /// Below the level of the span one comparison. Otherwise two readings of the clock and two entries; not for inner
-    /// loops.
+    /// Below the level of the span one comparison and the check of a stop. Otherwise two readings of the clock and two
+    /// entries; not for inner loops.
     pub fn span<T>(span: Span, module: Module, body: impl FnOnce() -> T) -> T {
+        stop::check();
         if LEVEL.get() < span.recorded_from() {
             return body();
         }
@@ -260,11 +276,16 @@ impl Trace {
 
     /// Adds `n` to the counter in the innermost open span. At `Off` nothing.
     ///
+    /// A count is a check of the stop token ([`crate::Stop`]): it unwinds with [`crate::Stopped`] if the request of
+    /// this thread was stopped. The counters sit in the inner loops of the kernel, so they are where a stop takes
+    /// effect; a loop that is to be stoppable counts its rounds.
+    ///
     /// # Cost
-    /// At `Off` one comparison, inline at the call. Otherwise one addition into the buffer of the thread, no atomic
-    /// operation.
+    /// At `Off` one comparison and the check of a stop (one relaxed atomic read while no stop is pending), inline at
+    /// the call. Otherwise also one addition into the buffer of the thread.
     #[inline]
     pub fn count(counter: Counter, n: u64) {
+        stop::check();
         if LEVEL.get() == TraceLevel::Off {
             return;
         }
@@ -368,14 +389,15 @@ impl Trace {
     /// Runs `body` with the solvers below recording their iterations, from [`TraceLevel::Steps`]: they run far too
     /// often to record everywhere, so the step that explains a solver asks for it around the one call it shows.
     ///
+    /// The flag is restored also when `body` unwinds.
+    ///
     /// # Cost
     /// Two writes of a thread local.
     pub fn detail<T>(body: impl FnOnce() -> T) -> T {
-        let before = DETAIL.get();
-        DETAIL.set(Self::records_steps());
-        let result = body();
-        DETAIL.set(before);
-        result
+        let _restore = DetailGuard {
+            before: DETAIL.replace(Self::records_steps()),
+        };
+        body()
     }
 
     /// True inside [`Trace::detail`] from [`TraceLevel::Steps`]. Only to decide whether to record.
@@ -424,8 +446,10 @@ impl Trace {
 
     /// Runs `body` with no recording on this thread: nothing inside it is recorded or counted, as at `Off`, and the
     /// recording that was installed before is restored afterwards, also if `body` unwinds. For work that is no part
-    /// of what the feature does, e.g. a check of a result against a second way to compute it, which leaves the
-    /// record and the counters of the feature as they are without the check.
+    /// of what the feature does: a check of a result against a second way to compute it, which leaves the record and
+    /// the counters of the feature as they are without the check; and the build of a process-wide table that depends
+    /// only on constants, which is work of the process, so that the counters of a feature do not depend on which
+    /// feature asked for the table first. A stop ([`crate::Stop`]) still reaches `body`.
     ///
     /// # Cost
     /// Two swaps of the recording of the thread.

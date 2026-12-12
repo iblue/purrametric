@@ -72,6 +72,7 @@
         "CurveEvaluations": 78,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
+        "MatrixRounds": 44,
         "Projections": 8
       }
     },
@@ -79,6 +80,7 @@
       "feature": "Loft 3",
       "counters": {
         "CurveEvaluations": 1868,
+        "MatrixRounds": 60,
         "NewtonSolves": 4,
         "NewtonSteps": 8,
         "Projections": 41,
@@ -98,6 +100,7 @@
         "IsolationParts": 176,
         "LeafCopies": 33,
         "MarchingSteps": 80,
+        "MatrixRounds": 380,
         "NewtonSolves": 2918,
         "NewtonSteps": 3596,
         "Projections": 1773,

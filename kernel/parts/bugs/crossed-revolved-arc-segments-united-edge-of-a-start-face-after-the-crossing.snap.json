@@ -57,6 +57,7 @@
         "CurveEvaluations": 31,
         "GaussNewtonSteps": 1,
         "LeafCopies": 1,
+        "MatrixRounds": 16,
         "Projections": 4
       }
     },
@@ -100,6 +101,7 @@
         "IsolationParts": 172,
         "LeafCopies": 32,
         "MarchingSteps": 168,
+        "MatrixRounds": 137,
         "NewtonSolves": 1782,
         "NewtonSteps": 1541,
         "NotConverged": 3,
@@ -121,6 +123,7 @@
         "IsolationParts": 168,
         "LeafCopies": 29,
         "MarchingSteps": 572,
+        "MatrixRounds": 47,
         "NewtonSolves": 1982,
         "NewtonSteps": 2229,
         "NotConverged": 1,

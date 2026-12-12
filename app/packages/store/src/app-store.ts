@@ -1046,6 +1046,9 @@ export function createApp(dependencies: AppDependencies): App {
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
+      case 'stopped':
+        notify('info', { kind: 'stopped' });
+        break;
       case 'restored': {
         shown = event.quality;
         applyViewsOf(event.body);
@@ -1534,6 +1537,9 @@ export function createApp(dependencies: AppDependencies): App {
     if (number !== draftNumber || !current) {
       return;
     }
+    // The parameters a refused or stopped preview leaves the page with: those of the last preview shown where the
+    // input was decided, else those typed.
+    const kept = decided && current.accepted !== null ? current.accepted : current.spec;
     if (outcome.kind === 'ok' && outcome.body.type === 'previewed') {
       const {
         part,
@@ -1567,8 +1573,12 @@ export function createApp(dependencies: AppDependencies): App {
         },
       });
     } else if (outcome.kind === 'failed') {
-      const spec = decided && current.accepted !== null ? current.accepted : current.spec;
-      setDraft({ ...current, spec, preview: { status: 'refused', error: outcome.error } });
+      setDraft({ ...current, spec: kept, preview: { status: 'refused', error: outcome.error } });
+    } else if (outcome.kind === 'cancelled') {
+      // The kernel stopped the preview in place: it still shows the answer before, or none.
+      const before =
+        current.preview.status === 'pending' ? (current.preview.previous ?? { status: 'none' }) : current.preview;
+      setDraft({ ...current, spec: kept, preview: before });
     }
   };
 
@@ -1587,13 +1597,18 @@ export function createApp(dependencies: AppDependencies): App {
     if (shown !== null && quality.chord >= shown.chord) {
       return;
     }
+    const before = shown;
     shown = quality;
     const views = send({ type: 'refresh', quality }, { replace: REFRESH_TAG });
     const draft = currentDraft();
     if (draft !== null && draft.preview.status !== 'none' && !dragging) {
       void preview(draft, true);
     }
-    await views;
+    // A stopped refresh leaves the views at the quality before, so that the next refresh asks again; unless something
+    // announced another quality meanwhile.
+    if ((await views).kind === 'cancelled' && shown === quality) {
+      shown = before;
+    }
   };
 
   /** Asks for a refresh once the size of a pixel rests for `REFRESH_DELAY_MS`; a change before that starts over. */

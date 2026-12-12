@@ -78,6 +78,7 @@
         "CurveEvaluations": 5570,
         "CurveSurfaceIntersections": 2,
         "Fits": 5,
+        "MatrixRounds": 108,
         "NewtonSolves": 528,
         "NewtonSteps": 219,
         "Projections": 147,

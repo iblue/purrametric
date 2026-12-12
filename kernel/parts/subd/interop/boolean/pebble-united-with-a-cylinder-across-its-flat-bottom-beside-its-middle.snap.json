@@ -238,6 +238,7 @@
         "FaceIntersections": 4,
         "Fits": 10,
         "LeafCopies": 35,
+        "MatrixRounds": 298,
         "NewtonSolves": 2912,
         "NewtonSteps": 2815,
         "Projections": 1763,

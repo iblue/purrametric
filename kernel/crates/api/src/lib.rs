@@ -37,7 +37,7 @@ pub mod views;
 
 pub use pm_errors::{Bug, BugId};
 pub use pm_features::{BugFile, BugSink, KERNEL_VERSION};
-pub use pm_trace::{Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+pub use pm_trace::{Clock, Stop, StopToken, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 pub use session::{Session, SessionConfig};
 
 /// The default largest deviation of what is drawn from the model, in mm: of the meshes from the surfaces, of the

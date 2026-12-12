@@ -111,6 +111,7 @@
         "Fits": 25,
         "IsolationParts": 364,
         "MarchingSteps": 120,
+        "MatrixRounds": 8429,
         "NewtonSolves": 11391,
         "NewtonSteps": 6973,
         "NotConverged": 24,

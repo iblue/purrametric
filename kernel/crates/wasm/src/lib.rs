@@ -28,7 +28,7 @@
 
 use std::sync::Arc;
 
-use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};
+use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig, StopToken};
 
 #[cfg(target_arch = "wasm32")]
 pub mod exports;
@@ -94,7 +94,9 @@ impl Kernel {
             address == self.request.as_ptr() as usize && len == self.request.len(),
             "a request lies in the buffer pm_alloc handed out"
         );
-        self.reply = self.session.handle(&self.request);
+        // A panic ends the instance in WebAssembly, so a request is never stopped in place: the worker is ended
+        // instead. The token is never set.
+        self.reply = self.session.handle(&self.request, &StopToken::new());
         self.reply.len()
     }
 

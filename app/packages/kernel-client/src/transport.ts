@@ -61,8 +61,15 @@ export interface Transport {
 /** A transport that can stop the kernel in the middle of a request. */
 export interface CancellableTransport extends Transport {
   /**
-   * Stops the pending exchange; it rejects with `cancelled`. The kernel's session ends with it, so the next exchange
-   * starts a new session. Does nothing without a pending exchange.
+   * Stops the pending exchange, in one of two ways, by the place the kernel runs:
+   *
+   * - The kernel's session ends with it (the worker is ended): the exchange rejects with `cancelled`, and the next
+   *   exchange starts a new session.
+   * - The kernel stops the request in place (the native kernel): the exchange resolves with the kernel's reply, the
+   *   error `stopped`, and the session lives on, unchanged by the request; or with its normal reply if the request
+   *   ended before the stop reached the kernel.
+   *
+   * Does nothing without a pending exchange.
    *
    * # Preconditions
    * None.

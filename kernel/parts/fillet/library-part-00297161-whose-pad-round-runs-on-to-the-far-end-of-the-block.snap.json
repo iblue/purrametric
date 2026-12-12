@@ -320,6 +320,7 @@
         "IsolationParts": 4050,
         "LeafCopies": 70,
         "MarchingSteps": 88,
+        "MatrixRounds": 125,
         "NewtonSolves": 2211,
         "NewtonSteps": 1442,
         "Projections": 7518,
@@ -333,6 +334,7 @@
       "counters": {
         "CurveEvaluations": 3150,
         "LeafCopies": 3,
+        "MatrixRounds": 906,
         "Projections": 386
       }
     },
@@ -372,6 +374,7 @@
       "counters": {
         "CurveEvaluations": 153,
         "LeafCopies": 3,
+        "MatrixRounds": 38,
         "Projections": 21
       }
     },

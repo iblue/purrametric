@@ -31,6 +31,7 @@ features = [
 ]
 exchange = [
   "operations", "analysis", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",
+  "trace",
 ]
 operations = [
   "analysis", "face-algorithms", "oriented-geometry", "topology", "subd", "geometric-algorithms", "geometry",

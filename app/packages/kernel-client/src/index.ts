@@ -46,7 +46,14 @@ export {
   PART_TESTS_PATH,
   type SaveRequest,
 } from './debug/debug-server-protocol';
-export { type Fetch, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';
+export {
+  EXCHANGE_HEADER,
+  type Fetch,
+  HttpTransport,
+  KERNEL_ENDPOINT,
+  SESSION_HEADER,
+  STOP_ENDPOINT,
+} from './http-transport';
 export {
   ASSEMBLY_FORMAT,
   AUTOSAVE_TAG,

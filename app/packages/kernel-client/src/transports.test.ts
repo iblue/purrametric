@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER } from './http-transport';
+import { EXCHANGE_HEADER, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER, STOP_ENDPOINT } from './http-transport';
 import { KernelAbiError, KernelDied, KernelInstance, kernelExports, PanicRecorder } from './kernel-instance';
 import { TransportError } from './transport';
 import type { FromWorker, ToWorker } from './worker-messages';
@@ -39,6 +39,57 @@ describe('HttpTransport', () => {
     transport.renewSession();
     await transport.exchange(REQUEST);
     expect(sessions).toEqual(['session-0', 'session-1']);
+  });
+
+  it('numbers its exchanges and stops the pending one', async () => {
+    const calls: { url: string; headers: Headers }[] = [];
+    const replies: ((response: Response) => void)[] = [];
+    const transport = new HttpTransport(
+      (url, init) => {
+        calls.push({ url, headers: new Headers(init.headers) });
+        if (url === STOP_ENDPOINT) {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return new Promise((resolve) => {
+          replies.push(resolve);
+        });
+      },
+      () => 'session-1',
+    );
+    transport.cancel();
+    expect(calls).toEqual([]);
+    const first = transport.exchange(REQUEST);
+    replies[0]?.(new Response(new Uint8Array(0)));
+    await first;
+    const second = transport.exchange(REQUEST);
+    transport.cancel();
+    replies[1]?.(new Response(new Uint8Array([7])));
+    expect(new Uint8Array(await second)).toEqual(new Uint8Array([7]));
+    expect(calls.map((call) => [call.url, call.headers.get(EXCHANGE_HEADER)])).toEqual([
+      [KERNEL_ENDPOINT, '1'],
+      [KERNEL_ENDPOINT, '2'],
+      [STOP_ENDPOINT, '2'],
+    ]);
+    expect(calls[2]?.headers.get(SESSION_HEADER)).toBe('session-1');
+    transport.cancel();
+    expect(calls).toHaveLength(3);
+  });
+
+  it('lets the exchange end by itself when the stop does not arrive', async () => {
+    const replies: ((response: Response) => void)[] = [];
+    const transport = new HttpTransport(
+      (url) =>
+        url === STOP_ENDPOINT
+          ? Promise.reject(new TypeError('offline'))
+          : new Promise((resolve) => {
+              replies.push(resolve);
+            }),
+      () => 's',
+    );
+    const pending = transport.exchange(REQUEST);
+    transport.cancel();
+    replies[0]?.(new Response(new Uint8Array([1])));
+    expect(new Uint8Array(await pending)).toEqual(new Uint8Array([1]));
   });
 
   it('turns an error status into an unreachable kernel', async () => {

@@ -43,7 +43,7 @@ error: ErrorView, } | { "type": "subd",
 /**
  * Why, with the elements involved.
  */
-error: SubdErrorView, } | { "type": "sessionLost" } | { "type": "internal", 
+error: SubdErrorView, } | { "type": "sessionLost" } | { "type": "stopped" } | { "type": "internal", 
 /**
  * The bug, as data.
  */

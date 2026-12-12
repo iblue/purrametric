@@ -72,6 +72,7 @@
         "Fits": 1,
         "IsolationParts": 930,
         "LeafCopies": 3,
+        "MatrixRounds": 3018,
         "Projections": 19,
         "SurfaceEvaluations": 27890,
         "SurfaceIntersections": 1
@@ -95,6 +96,7 @@
         "Fits": 5,
         "IsolationParts": 356,
         "LeafCopies": 6,
+        "MatrixRounds": 248,
         "Projections": 59,
         "RootSteps": 31,
         "SurfaceEvaluations": 5360,

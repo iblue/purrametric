@@ -920,6 +920,49 @@ describe('createApp', () => {
     expect(activeView(app.store.getState().mode)).toBe('Main');
   });
 
+  it('returns to the previous preview and its decided parameters when the kernel stops the next one', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    app.actions.beginFeature(extrusion(1), null, true);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.tryDraft(extrusion(2), true);
+    await settle();
+    expect(app.store.getState().busy).toMatchObject({ type: 'preview', cancellable: true });
+    app.actions.cancel();
+    await settle();
+    const { mode, notices } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(1),
+      preview: { status: 'shown', feature: { status: { type: 'failed' } } },
+    });
+    expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
+    expect(transport.renewals).toBe(0);
+  });
+
+  it('keeps the typed parameters of an undecided preview the kernel stopped', async () => {
+    const { app, transport } = await started();
+    transport.stopsInPlace = true;
+    app.actions.beginFeature(extrusion(1), null, false);
+    await settle();
+    transport.setScript((request) => {
+      const answer = new FakeKernel().answer(request);
+      return request.body.type === 'preview' ? { kind: 'hold', answer } : answer;
+    });
+    app.actions.updateDraft(extrusion(2), true);
+    await settle();
+    app.actions.cancel();
+    await settle();
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(2),
+      preview: { status: 'none' },
+    });
+  });
+
   it('forgets the previous preview once the preview ended', async () => {
     const { app } = await started();
     app.actions.beginFeature(extrusion(1), null, true);
@@ -1330,6 +1373,25 @@ describe('the quality of the meshes', () => {
     await rest();
     expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([fineQuality(0.3), fineQuality(0.1)]);
     expect(transport.requestsOf('redo')).toEqual([{ type: 'redo', quality: fineQuality(0.3) }]);
+  });
+
+  it('asks again for the quality of a refresh the kernel stopped', async () => {
+    const { app, transport, kernel } = await startedWithTimers();
+    transport.stopsInPlace = true;
+    transport.setScript((request) =>
+      request.body.type === 'refresh' && transport.requestsOf('refresh').length === 1
+        ? { kind: 'hold', answer: kernel.answer(request) }
+        : kernel.answer(request),
+    );
+    app.actions.setPixelSize(0.3);
+    await rest();
+    app.actions.cancel();
+    await vi.advanceTimersByTimeAsync(0);
+    // The same step of the ladder: asked again, as the stopped refresh left the views as they were.
+    app.actions.setPixelSize(0.29);
+    await rest();
+    expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([fineQuality(0.3), fineQuality(0.29)]);
+    expect(fineQuality(0.29)).toEqual(fineQuality(0.3));
   });
 
   it('opens a new part at the quality of the view, also after a zoom out', async () => {

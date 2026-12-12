@@ -232,6 +232,7 @@
         "CurveSurfaceIntersections": 888,
         "Fits": 328,
         "LeafCopies": 225,
+        "MatrixRounds": 7139,
         "NewtonSolves": 27532,
         "NewtonSteps": 27307,
         "NotConverged": 160,

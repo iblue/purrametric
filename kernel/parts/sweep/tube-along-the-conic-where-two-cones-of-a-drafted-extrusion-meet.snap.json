@@ -82,6 +82,7 @@
       "counters": {
         "CurveEvaluations": 1278,
         "Fits": 4,
+        "MatrixRounds": 40,
         "NewtonSolves": 34,
         "NewtonSteps": 70,
         "Projections": 220,
@@ -90,7 +91,9 @@
     },
     {
       "feature": "SpatialSketch 1",
-      "counters": {}
+      "counters": {
+        "MatrixRounds": 9
+      }
     },
     {
       "feature": "Sketch 2",

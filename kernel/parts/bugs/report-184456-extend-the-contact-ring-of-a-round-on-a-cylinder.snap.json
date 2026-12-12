@@ -72,6 +72,7 @@
         "FaceIntersections": 4,
         "Fits": 1,
         "MarchingSteps": 124,
+        "MatrixRounds": 5,
         "NewtonSolves": 208,
         "NewtonSteps": 267,
         "Projections": 103,
@@ -89,6 +90,7 @@
         "CurveEvaluations": 11845,
         "Fits": 1,
         "LeafCopies": 8,
+        "MatrixRounds": 128,
         "NewtonSolves": 1171,
         "NewtonSteps": 774,
         "Projections": 6,
@@ -115,6 +117,7 @@
         "CurveEvaluations": 1681,
         "Fits": 1,
         "LeafCopies": 3,
+        "MatrixRounds": 727,
         "SurfaceEvaluations": 30405
       }
     }

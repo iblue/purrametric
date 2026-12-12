@@ -46,7 +46,10 @@ export type RequestOutcome =
   | { readonly kind: 'failed'; readonly error: Revived<RequestError> }
   /** A newer request with the same replace tag took its place before it was sent. */
   | { readonly kind: 'superseded' }
-  /** It was cancelled, running or waiting. */
+  /**
+   * It was cancelled: stopped while it ran (by the kernel in place, or with the session), or dropped while it waited
+   * because the session ended with the running one.
+   */
   | { readonly kind: 'cancelled' }
   /** The kernel's session died before it was answered; the client restores the part in a new session. */
   | { readonly kind: 'lost' }
@@ -58,7 +61,7 @@ export interface BusyState {
   readonly type: RequestBody['type'];
   /** When it was sent, in milliseconds of the client's clock. */
   readonly since: number;
-  /** Whether `cancel` can stop it. */
+  /** Whether `cancel` can stop it: the transport can, and it is a request of the user. */
   readonly cancellable: boolean;
 }
 
@@ -85,6 +88,11 @@ export type ClientEvent =
   | { readonly type: 'unreachable'; readonly detail: string }
   /** The session died; every `NameId` and view of it is invalid. The client restores the part next. */
   | { readonly type: 'sessionLost'; readonly cause: SessionLossCause }
+  /**
+   * The kernel stopped the running request on `cancel`, which resolved `cancelled`; the session lives on, unchanged by
+   * it, and the waiting requests run on.
+   */
+  | { readonly type: 'stopped' }
   /**
    * The session holds the kept part: the reply of opening it (`openPart`, or `assembly` opening an assembly), or of a
    * new part (`newPart`) if nothing was kept or the kept part did not open. `unopened` is the kept part that did not
@@ -452,14 +460,19 @@ export class KernelClient {
   }
 
   /**
-   * Stops the running request and drops the waiting ones; all resolve `cancelled`. Stopping ends the kernel's
-   * session, so the client restores the part afterwards.
+   * Stops the running request of the user; it resolves `cancelled`. Where stopping ends the kernel's session (the
+   * worker), the waiting requests belonged to it and resolve `cancelled` as well, and the client restores the part.
+   * Where the kernel stops the request in place (the native kernel), the session lives on, the waiting requests run
+   * on and the listener gets `stopped`; a request that ends before the stop arrives resolves as it ends.
+   *
+   * The client's own requests (the handshake, restoring the part, the autosave) are not stopped: a stopped one would
+   * leave the session without the part or the kept part stale.
    *
    * # Errors
-   * Returns false if nothing runs or the transport cannot cancel.
+   * Returns false if no request of the user runs or the transport cannot cancel.
    */
   cancel(): boolean {
-    if (!this.#running || !isCancellable(this.#transport)) {
+    if (this.#running?.purpose !== 'user' || !isCancellable(this.#transport)) {
       return false;
     }
     this.#transport.cancel();
@@ -550,7 +563,10 @@ export class KernelClient {
     }
     this.#running = job;
     const since = this.#now();
-    this.#listener({ type: 'busy', busy: { type: job.body.type, since, cancellable: this.canCancel } });
+    this.#listener({
+      type: 'busy',
+      busy: { type: job.body.type, since, cancellable: this.canCancel && job.purpose === 'user' },
+    });
     const bytes = new TextEncoder().encode(JSON.stringify({ id: job.id, body: job.body }));
     this.#log.update(job.id, { status: 'running', sentAt: since, requestBytes: bytes.length });
     this.#emitLog();
@@ -603,6 +619,14 @@ export class KernelClient {
     }
     if (reply.result.type === 'failed' && reply.result.error.type === 'protocolVersion') {
       this.#refuseVersion(job, reply.result.error.kernel);
+      return;
+    }
+    if (reply.result.type === 'failed' && reply.result.error.type === 'stopped') {
+      if (job.purpose !== 'user') {
+        throw new Error(`the client stops only requests of the user, not its ${job.purpose} request`);
+      }
+      this.#settle(job, { kind: 'cancelled' }, 'cancelled', 'stopped by the kernel');
+      this.#listener({ type: 'stopped' });
       return;
     }
     if (reply.result.type === 'failed' && reply.result.error.type === 'sessionLost') {

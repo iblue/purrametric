@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 use pm_numerics::{Matrix, SINGULAR_PIVOT, Vec3, Vector, max_abs};
+use pm_trace::Trace;
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
@@ -23,7 +24,8 @@ use crate::refine::Mesh;
 use crate::sharpness::Sharpness;
 use crate::stencil::{RefinePoint, Stencil};
 
-/// A process-wide cache of the limit weights, one per fan shape. The weights depend only on the shape.
+/// A process-wide cache of the limit weights, one per fan shape. The weights depend only on the shape. Built unrecorded
+/// ([`Trace::unrecorded`]): the build is work of the process, not of the feature that happens to ask first.
 static WEIGHTS: KeyedCache<FanShape, Arc<LimitWeights>> = KeyedCache::new();
 
 /// The distance in the layout of the generic fan between the points of consecutive rings: the positions of the generic
@@ -74,7 +76,7 @@ impl LimitWeights {
     /// assert!(weights.cells().iter().all(|w| (w - 1.0 / 36.0).abs() < 1e-12));
     /// ```
     pub fn of(fan: FanShape) -> Arc<LimitWeights> {
-        WEIGHTS.get_or_build(fan, || Arc::new(LimitWeights::build(fan)))
+        WEIGHTS.get_or_build(fan, || Trace::unrecorded(|| Arc::new(LimitWeights::build(fan))))
     }
 
     /// The weights of `fan`: the left eigenvector of the refinement matrix of the generic fan for the eigenvalue 1.

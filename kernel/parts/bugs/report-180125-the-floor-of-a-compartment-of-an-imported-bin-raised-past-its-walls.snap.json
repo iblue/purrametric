@@ -221,10 +221,12 @@
         "CurveEvaluations": 56249,
         "CurveSurfaceIntersections": 1,
         "Fits": 352,
+        "MatrixRounds": 1894,
         "NewtonSolves": 1052,
         "NewtonSteps": 709,
         "Projections": 1386,
         "RootSteps": 6,
+        "StepInstances": 11785,
         "SurfaceEvaluations": 44645
       }
     },

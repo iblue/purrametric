@@ -65,6 +65,7 @@
         "Classifications": 82,
         "CurveEvaluations": 13217,
         "Fits": 31,
+        "MatrixRounds": 392,
         "NewtonSolves": 1436,
         "NewtonSteps": 546,
         "Projections": 4946,

@@ -66,6 +66,7 @@
         "Fits": 24,
         "IsolationParts": 6716,
         "LeafCopies": 21,
+        "MatrixRounds": 2824,
         "NewtonSolves": 8,
         "NewtonSteps": 8,
         "Projections": 758,

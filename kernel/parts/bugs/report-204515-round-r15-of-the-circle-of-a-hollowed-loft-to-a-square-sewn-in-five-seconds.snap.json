@@ -106,6 +106,7 @@
         "IsolationParts": 1688,
         "LeafCopies": 18,
         "MarchingSteps": 1014,
+        "MatrixRounds": 2574,
         "NewtonSolves": 13276,
         "NewtonSteps": 15593,
         "NotConverged": 74,

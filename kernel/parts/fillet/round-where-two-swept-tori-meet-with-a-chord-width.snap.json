@@ -58,6 +58,7 @@
         "CurveEvaluations": 15,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
+        "MatrixRounds": 46,
         "Projections": 7
       }
     },

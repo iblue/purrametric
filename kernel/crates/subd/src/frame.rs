@@ -29,6 +29,7 @@ use std::array::from_fn;
 use pm_cache::Cache;
 use pm_geometry::UNIFORM_CUBIC_BEZIER_WEIGHTS;
 use pm_numerics::{Matrix, bernstein_elevation_matrix};
+use pm_trace::Trace;
 
 use crate::fan::FanShape;
 use crate::stencil::RefinePoint;
@@ -74,12 +75,13 @@ const AT_SECOND: usize = AT_V + 2;
 /// The place of the row or the column beyond a spoke, of r = −1 or s = −1, in the net of the points of a cell.
 const BEYOND: usize = 0;
 
-/// The matrix of the rise of the Bézier points of a frame to those of a cap patch in one direction, built on first use.
+/// The matrix of the rise of the Bézier points of a frame to those of a cap patch in one direction, built on first use,
+/// unrecorded ([`Trace::unrecorded`]): the build is work of the process, not of the feature that happens to ask first.
 static RAISE: Cache<Matrix> = Cache::new();
 
 /// The matrix of the rise from [`FRAME_DEGREE`] to [`CAP_DEGREE`]: [`CAP_ORDER`] rows, [`FRAME_ORDER`] columns.
 fn raise() -> &'static Matrix {
-    RAISE.get_or_build(|| bernstein_elevation_matrix(FRAME_DEGREE, CAP_DEGREE))
+    RAISE.get_or_build(|| Trace::unrecorded(|| bernstein_elevation_matrix(FRAME_DEGREE, CAP_DEGREE)))
 }
 
 /// The two points of a spoke beyond V, in the order of their distance: the end of the spoke in the cage and the point

@@ -59,6 +59,7 @@
       "feature": "Sketch 1",
       "counters": {
         "CurveEvaluations": 72,
+        "MatrixRounds": 1,
         "NewtonSolves": 2,
         "NewtonSteps": 6,
         "Projections": 8
@@ -68,6 +69,7 @@
       "feature": "Plane 1",
       "counters": {
         "CurveEvaluations": 13,
+        "MatrixRounds": 1,
         "Projections": 1
       }
     },
@@ -84,6 +86,7 @@
         "BandParts": 3,
         "CurveEvaluations": 6955,
         "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 1,
         "NewtonSolves": 122,
         "NewtonSteps": 174,
         "Projections": 307,
@@ -104,6 +107,7 @@
         "IsolationParts": 1216,
         "LeafCopies": 58,
         "MarchingSteps": 480,
+        "MatrixRounds": 5664,
         "NewtonSolves": 11879,
         "NewtonSteps": 8394,
         "Projections": 5237,

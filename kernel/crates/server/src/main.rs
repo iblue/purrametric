@@ -1,19 +1,19 @@
 //! The debug server: `pm-server [--port <port>] [--bugs <directory>]`.
 //!
 //! Listens on the loopback interface only (it is a tool for the developer's machine, without authentication) and
-//! handles requests on one thread per hardware thread: the requests of different sessions (pages) side by side, those
-//! of one session one after the other. Every request is logged to standard error with its session, its size, the size
-//! of the reply and the time it took.
+//! handles every request on a thread of its own: the requests of different sessions (pages) side by side, those of one
+//! session one after the other, and a stop while its session works. The threads only carry requests; the kernel's
+//! parallel work runs on its pool. Every request is logged to standard error with its session, its size, the size of
+//! the reply and the time it took.
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
-use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_server::{DEFAULT_PORT, DirectorySink, KERNEL_PATH, SESSION_HEADER, Sessions, log};
+use pm_server::{DEFAULT_PORT, DirectorySink, EXCHANGE_HEADER, KERNEL_PATH, SESSION_HEADER, STOP_PATH, Sessions, log};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 /// The interface the server listens on: loopback, so that only the machine itself reaches it.
@@ -33,7 +33,9 @@ const STATUS_START_FAILED: i32 = 1;
 
 /// HTTP status of a reply.
 const STATUS_OK: u16 = 200;
-/// HTTP status of a request without the session header.
+/// HTTP status of a stop: done, nothing to answer.
+const STATUS_NO_CONTENT: u16 = 204;
+/// HTTP status of a request without the session header or the exchange header.
 const STATUS_BAD_REQUEST: u16 = 400;
 /// HTTP status of a request whose handling panicked past the guard of every request.
 const STATUS_INTERNAL_ERROR: u16 = 500;
@@ -109,49 +111,64 @@ fn main() {
         options.bugs.display()
     ));
     let sessions = Sessions::new(Arc::new(sink));
-    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| serve(&server, &sessions));
+        for request in server.incoming_requests() {
+            let sessions = &sessions;
+            // A thread the system refuses drops its request, which closes the connection: that request finds the
+            // kernel unreachable, and the server goes on with the next.
+            if let Err(error) = std::thread::Builder::new().spawn_scoped(scope, move || answer(sessions, request)) {
+                log(format_args!("cannot start a thread for a request: {error}"));
+            }
         }
     });
 }
 
-/// Answers the requests that reach this thread, until the server stops listening. A request whose handling panics is
-/// answered with status 500; the thread goes on with the next one, and the panicked session is dropped (see
-/// [`Sessions::handle`]).
-fn serve(server: &Server, sessions: &Sessions) {
-    for mut request in server.incoming_requests() {
-        let response = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
-            .unwrap_or_else(|_| status(STATUS_INTERNAL_ERROR, "the request panicked"));
-        if let Err(error) = request.respond(response) {
-            log(format_args!("cannot answer: {error}"));
-        }
+/// Answers one request, on its own thread. A request whose handling panics is answered with status 500, and the
+/// panicked session is dropped (see [`Sessions::handle`]).
+fn answer(sessions: &Sessions, mut request: tiny_http::Request) {
+    let response = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
+        .unwrap_or_else(|_| status(STATUS_INTERNAL_ERROR, "the request panicked"));
+    if let Err(error) = request.respond(response) {
+        log(format_args!("cannot answer: {error}"));
     }
+}
+
+/// The value of the header `name` of a request, if it has it.
+fn header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.to_string())
 }
 
 /// The response to one HTTP request.
 fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> Response<std::io::Cursor<Vec<u8>>> {
-    if request.url() != KERNEL_PATH {
-        return status(STATUS_NOT_FOUND, "not found");
-    }
+    let stops = match request.url() {
+        KERNEL_PATH => false,
+        STOP_PATH => true,
+        _ => return status(STATUS_NOT_FOUND, "not found"),
+    };
     if *request.method() != Method::Post {
         return status(STATUS_METHOD_NOT_ALLOWED, "POST only");
     }
-    let Some(session) = request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv(SESSION_HEADER))
-        .map(|h| h.value.to_string())
-    else {
+    let Some(session) = header(request, SESSION_HEADER) else {
         return status(STATUS_BAD_REQUEST, "no session header");
     };
+    let Some(exchange) = header(request, EXCHANGE_HEADER).and_then(|value| value.parse::<u64>().ok()) else {
+        return status(STATUS_BAD_REQUEST, "no exchange header with a number");
+    };
+    if stops {
+        log(format_args!("{session}: stop through exchange {exchange}"));
+        sessions.stop(&session, exchange);
+        return status(STATUS_NO_CONTENT, "");
+    }
     let mut body = Vec::new();
     if let Err(error) = request.as_reader().read_to_end(&mut body) {
         return status(STATUS_BAD_REQUEST, &format!("cannot read the body: {error}"));
     }
     let start = Instant::now();
-    let reply = sessions.handle(&session, &body);
+    let reply = sessions.handle(&session, exchange, &body);
     log(format_args!(
         "{session}: {} bytes -> {} bytes in {:.1} ms",
         body.len(),

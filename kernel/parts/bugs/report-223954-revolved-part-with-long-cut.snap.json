@@ -62,6 +62,7 @@
         "CurveSurfaceIntersections": 111,
         "Fits": 20,
         "LeafCopies": 37,
+        "MatrixRounds": 1192,
         "NewtonSolves": 5423,
         "NewtonSteps": 3903,
         "NotConverged": 8,
@@ -75,7 +76,8 @@
       "counters": {
         "CurveEvaluations": 88,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 4
+        "LeafCopies": 4,
+        "MatrixRounds": 32
       }
     },
     {
@@ -109,6 +111,7 @@
         "Fits": 6,
         "LeafCopies": 63,
         "MarchingSteps": 48,
+        "MatrixRounds": 168,
         "NewtonSolves": 1067,
         "NewtonSteps": 582,
         "NotConverged": 6,
@@ -127,6 +130,7 @@
         "Fits": 6,
         "LeafCopies": 52,
         "MarchingSteps": 48,
+        "MatrixRounds": 252,
         "NewtonSolves": 954,
         "NewtonSteps": 611,
         "NotConverged": 6,
@@ -155,6 +159,7 @@
         "IsolationParts": 4642,
         "LeafCopies": 30,
         "MarchingSteps": 104,
+        "MatrixRounds": 1338,
         "NewtonSolves": 649,
         "NewtonSteps": 321,
         "Projections": 4551,
@@ -205,6 +210,7 @@
         "Fits": 4,
         "IsolationParts": 2538,
         "LeafCopies": 117,
+        "MatrixRounds": 92,
         "NewtonSolves": 197,
         "NewtonSteps": 42,
         "Projections": 2506,
@@ -226,6 +232,7 @@
         "IsolationParts": 1637,
         "LeafCopies": 128,
         "MarchingSteps": 923,
+        "MatrixRounds": 2797,
         "NewtonSolves": 30862,
         "NewtonSteps": 47566,
         "NotConverged": 128,
@@ -273,6 +280,7 @@
         "IsolationParts": 2023,
         "LeafCopies": 210,
         "MarchingSteps": 652,
+        "MatrixRounds": 14229,
         "NewtonSolves": 58094,
         "NewtonSteps": 56576,
         "NotConverged": 560,
@@ -379,6 +387,7 @@
         "IsolationParts": 108,
         "LeafCopies": 67,
         "MarchingSteps": 510,
+        "MatrixRounds": 19665,
         "NewtonSolves": 30296,
         "NewtonSteps": 17139,
         "NotConverged": 29,
@@ -393,7 +402,8 @@
       "counters": {
         "CurveEvaluations": 44,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 2
+        "LeafCopies": 2,
+        "MatrixRounds": 20
       }
     },
     {
@@ -409,6 +419,7 @@
         "IsolationParts": 3164,
         "LeafCopies": 55,
         "MarchingSteps": 128,
+        "MatrixRounds": 1883,
         "NewtonSolves": 3141,
         "NewtonSteps": 5891,
         "NotConverged": 1,

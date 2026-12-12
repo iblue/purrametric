@@ -103,6 +103,7 @@
         "CurveEvaluations": 3436,
         "Fits": 1,
         "LeafCopies": 12,
+        "MatrixRounds": 64,
         "NewtonSolves": 583,
         "NewtonSteps": 318,
         "Projections": 2,

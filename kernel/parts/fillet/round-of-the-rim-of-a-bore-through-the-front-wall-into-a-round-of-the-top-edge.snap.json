@@ -116,6 +116,7 @@
         "Fits": 60,
         "LeafCopies": 29,
         "MarchingSteps": 112,
+        "MatrixRounds": 3916,
         "NewtonSolves": 9915,
         "NewtonSteps": 8907,
         "NotConverged": 28,

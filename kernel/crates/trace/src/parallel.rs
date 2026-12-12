@@ -6,6 +6,7 @@
 //! it has one thread (WebAssembly without threads reports no parallelism), the slots run one after the other on the
 //! calling thread, with the same result. An abort in a slot (a bug) is passed on to the caller unchanged when the
 //! slots are joined, so the boundary at the feature sees it; when several slots abort, the one with the lowest index.
+//! A stop ([`crate::Stop`]) is such an abort.
 //!
 //! An item records into a recording of its own or into none, never into the recording of the thread that happens to
 //! run it: a thread that waits for the items of its phase takes the items of other phases meanwhile, and whatever such
@@ -16,8 +17,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use crate::pool;
-use crate::{Module, Trace, TraceBuffer};
+use crate::{Module, Trace, TraceBuffer, pool, stop};
 
 /// The outcome of one item: its result, or the payload of the abort it ended with.
 type Outcome<R> = Result<R, Box<dyn Any + Send>>;
@@ -25,9 +25,10 @@ type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 /// `f(index, item)` of every item, in the order of `items`: each item computed once, on one of `participants` threads
 /// of the pool at a time (fewer where there are fewer items), which take the items in index order as they get free.
 /// The calling thread works too and waits for the others. Every item runs, also after an abort of another; the
-/// abort of the lowest index is then passed on to the caller unchanged. An item runs unrecorded ([`Trace::unrecorded`]):
-/// what it counts and records goes into no recording of the thread that runs it, only into those it starts itself
-/// (the slots of [`map_slots`] do).
+/// abort of the lowest index is then passed on to the caller unchanged. Each item first checks the stop token of the
+/// request ([`crate::Stop`]), so that a stopped phase starts no further work. An item runs unrecorded
+/// ([`Trace::unrecorded`]): what it counts and records goes into no recording of the thread that runs it, only into
+/// those it starts itself (the slots of [`map_slots`] do).
 ///
 /// # Preconditions
 /// `participants` ≥ 1. `f` must not wait for an item of its own phase (the participants may be one thread), nor hold a
@@ -74,7 +75,10 @@ pub fn map_parallel_until<T: Sync, R: Send>(
             if i > first_end.load(Ordering::Relaxed) {
                 break;
             }
-            let outcome = panic::catch_unwind(AssertUnwindSafe(|| Trace::unrecorded(|| f(i, item))));
+            let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+                stop::check();
+                Trace::unrecorded(|| f(i, item))
+            }));
             if outcome.as_ref().is_ok_and(&ends) {
                 first_end.fetch_min(i, Ordering::Relaxed);
             }

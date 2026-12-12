@@ -98,6 +98,7 @@
       "counters": {
         "CurveEvaluations": 265,
         "LeafCopies": 3,
+        "MatrixRounds": 26,
         "Projections": 65
       }
     },
@@ -124,6 +125,7 @@
         "Fits": 18,
         "IsolationParts": 23310,
         "LeafCopies": 128,
+        "MatrixRounds": 1418,
         "NewtonSolves": 32,
         "NewtonSteps": 32,
         "Projections": 2699,

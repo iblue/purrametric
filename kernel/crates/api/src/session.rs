@@ -22,7 +22,7 @@ use pm_protocol::part::{
 use pm_protocol::sketch::SketchOp;
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
 use pm_sketch::{Sketch, SketchHistory, SnapCurve};
-use pm_trace::TraceObject;
+use pm_trace::{Stop, StopToken, Stopped, TraceObject};
 use serde::Deserialize;
 
 use crate::debug::{inspection, inspection_fields};
@@ -284,15 +284,17 @@ impl Session {
         }
     }
 
-    /// Handles one request: the JSON of a [`Request`] in, the envelope of its [`Reply`] out.
+    /// Handles one request: the JSON of a [`Request`] in, the envelope of its [`Reply`] out, unless `stop` is set
+    /// while it works. A transport that cannot stop a request in place passes a token it never sets.
     ///
     /// The request works on a clone of the session's state, which replaces the state only if the request is carried
-    /// out. A refused request and a bug of the kernel (caught at this boundary, as at every feature) leave the
-    /// session as it was; the reply then carries the [`RequestError`].
+    /// out. A refused request, a bug of the kernel (caught at this boundary, as at every feature) and a request
+    /// stopped by `stop` leave the session as it was; the reply then carries the [`RequestError`]. A stop takes
+    /// effect at the next check of the kernel ([`Stop`]); a request that passes none before it ends is carried out.
     ///
     /// # Cost
     /// The work of the request; the clone is O(1).
-    pub fn handle(&mut self, request: &[u8]) -> Vec<u8> {
+    pub fn handle(&mut self, request: &[u8], stop: &StopToken) -> Vec<u8> {
         let request: Request = match serde_json::from_slice(request) {
             Ok(request) => request,
             Err(error) => {
@@ -306,19 +308,27 @@ impl Session {
         let mut work = self.state.clone();
         let mut writer = EnvelopeWriter::new();
         let config = &self.config;
-        let outcome = Bug::guard(|| work.dispatch(&request.body, config, &mut writer));
+        let outcome = Stop::run(stop, || {
+            Bug::guard(|| work.dispatch(&request.body, config, &mut writer))
+        });
         let result = match outcome {
-            Ok(Ok(body)) => {
+            Err(Stopped) => {
+                writer = EnvelopeWriter::new();
+                ReplyResult::Failed {
+                    error: RequestError::Stopped,
+                }
+            }
+            Ok(Ok(Ok(body))) => {
                 self.state = work;
                 ReplyResult::Ok { body }
             }
-            Ok(Err(refusal)) => {
+            Ok(Ok(Err(refusal))) => {
                 writer = EnvelopeWriter::new();
                 ReplyResult::Failed {
                     error: request_error(&refusal, &mut self.state.names),
                 }
             }
-            Err(payload) => {
+            Ok(Err(payload)) => {
                 writer = EnvelopeWriter::new();
                 ReplyResult::Failed {
                     error: RequestError::Internal {

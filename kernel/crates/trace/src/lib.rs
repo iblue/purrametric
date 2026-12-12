@@ -24,6 +24,10 @@
 //! parameter would appear in every signature of every layer, callbacks included. The thread local breaks no rule on
 //! global state, because the kernel never reads it to decide anything and it exists only inside [`Trace::record`].
 //!
+//! The same thread local carries the token that stops a request from outside ([`Stop`]): the counters and the spans,
+//! which every long computation passes often, check it and unwind once it is set. A stop never changes a result; it
+//! discards it.
+//!
 //! This crate is the lowest of the kernel. It knows no curves, surfaces or topology: values of events are the trait
 //! [`TraceValue`], implemented by the layer each value belongs to.
 
@@ -38,6 +42,7 @@ mod record;
 mod recorder;
 mod sink;
 mod span;
+mod stop;
 
 pub use counter::{BOUND_MARGIN_PERCENT, COUNTER_COUNT, Counter, CounterSet, counter_bound};
 pub use event::{
@@ -53,3 +58,4 @@ pub use record::{
 pub use recorder::{Clock, Trace, TraceBuffer, TraceFork, monotonic_clock};
 pub use sink::TraceSink;
 pub use span::Span;
+pub use stop::{Stop, StopToken, Stopped};

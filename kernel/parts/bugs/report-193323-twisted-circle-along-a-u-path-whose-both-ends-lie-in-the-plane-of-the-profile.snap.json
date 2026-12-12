@@ -50,7 +50,8 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 36,
+        "MatrixRounds": 36
       }
     },
     {
@@ -67,6 +68,7 @@
         "CurveEvaluations": 53,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
+        "MatrixRounds": 42,
         "Projections": 5
       }
     },

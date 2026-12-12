@@ -93,11 +93,27 @@ export class ScriptedTransport implements CancellableTransport {
     this.#answer(held.request, held.answer).then(held.done.resolve, held.done.reject);
   }
 
-  /** Rejects the held exchange as cancelled. */
+  /**
+   * Whether `cancel` stops the held request in place, as the native kernel does: the exchange then resolves with the
+   * error `stopped` and the session lives on. Otherwise the exchange rejects as cancelled, as when the worker is ended.
+   */
+  stopsInPlace = false;
+
+  /** Ends the held exchange as `stopsInPlace` says. */
   cancel(): void {
     const held = this.#held;
     this.#held = null;
-    held?.done.reject(new TransportError('cancelled', 'cancelled in a test'));
+    if (!held) {
+      return;
+    }
+    if (this.stopsInPlace) {
+      this.#answer(held.request, { kind: 'failed', error: { type: 'stopped' } }).then(
+        held.done.resolve,
+        held.done.reject,
+      );
+      return;
+    }
+    held.done.reject(new TransportError('cancelled', 'cancelled in a test'));
   }
 
   /** How often the client renewed the session. */

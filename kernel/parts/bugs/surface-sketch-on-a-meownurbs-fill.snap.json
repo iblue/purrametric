@@ -114,6 +114,7 @@
       "counters": {
         "CurveEvaluations": 3856,
         "Fits": 6,
+        "MatrixRounds": 24,
         "NewtonSolves": 204,
         "NewtonSteps": 264,
         "Projections": 228,
@@ -126,7 +127,9 @@
         "Classifications": 1,
         "CurveEvaluations": 1041,
         "Fits": 6,
+        "FlatteningSteps": 4,
         "LeafCopies": 2,
+        "MatrixRounds": 21572,
         "NewtonSolves": 47,
         "NewtonSteps": 41,
         "Projections": 224,

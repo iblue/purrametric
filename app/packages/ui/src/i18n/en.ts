@@ -1478,6 +1478,7 @@ export const en = {
   'log.status.lost': 'Lost',
   'log.status.unavailable': 'No kernel',
 
+  'notice.stopped': 'Cancelled.',
   'notice.cancelled': 'Cancelled. The part was restored from its last saved state.',
   'notice.crashed': 'The kernel stopped with an internal error. The part was restored from its last saved state.',
   'notice.expired': 'The kernel no longer knew the session. The part was restored from its last saved state.',
@@ -1497,6 +1498,7 @@ export const en = {
   'requestError.unsupported': 'The kernel cannot do this yet ({code}).',
   'requestError.wrongState': 'Not possible right now ({code}).',
   'requestError.sessionLost': 'The kernel no longer knows the session.',
+  'requestError.stopped': 'The request was cancelled.',
   'requestError.internal': 'Internal error of the kernel: {error}',
   'wrongState.SketchPlaced':
     'The sketch cannot be opened because its face or plane cannot be found or is not planar. Choose a new placement with “Edit feature”.',

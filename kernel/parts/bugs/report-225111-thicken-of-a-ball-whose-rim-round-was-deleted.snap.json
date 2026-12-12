@@ -90,6 +90,7 @@
         "CurveSurfaceIntersections": 1,
         "Fits": 1,
         "LeafCopies": 9,
+        "MatrixRounds": 114,
         "NewtonSolves": 515,
         "NewtonSteps": 267,
         "NotConverged": 1,

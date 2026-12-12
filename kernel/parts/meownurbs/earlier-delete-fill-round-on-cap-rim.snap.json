@@ -106,6 +106,7 @@
         "IsolationParts": 230,
         "LeafCopies": 40,
         "MarchingSteps": 16,
+        "MatrixRounds": 4036,
         "NewtonSolves": 12481,
         "NewtonSteps": 12977,
         "NotConverged": 104,
@@ -132,6 +133,7 @@
       "counters": {
         "CurveEvaluations": 6743,
         "Fits": 4,
+        "MatrixRounds": 130,
         "NewtonSolves": 1065,
         "NewtonSteps": 1340,
         "Projections": 112,
@@ -144,6 +146,7 @@
       "counters": {
         "CurveEvaluations": 4079,
         "Fits": 4,
+        "MatrixRounds": 78,
         "NewtonSolves": 450,
         "NewtonSteps": 547,
         "Projections": 136,
@@ -156,6 +159,7 @@
       "counters": {
         "CurveEvaluations": 3757,
         "Fits": 4,
+        "MatrixRounds": 103,
         "NewtonSolves": 491,
         "NewtonSteps": 746,
         "Projections": 50,
@@ -167,6 +171,7 @@
       "counters": {
         "CurveEvaluations": 4239,
         "Fits": 4,
+        "MatrixRounds": 104,
         "NewtonSolves": 498,
         "NewtonSteps": 574,
         "Projections": 136,

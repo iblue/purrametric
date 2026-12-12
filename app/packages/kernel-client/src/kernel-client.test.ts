@@ -539,6 +539,47 @@ describe('KernelClient', () => {
     expect(transport.requestsOf('newPart')).toHaveLength(1);
   });
 
+  it('lets a kernel that stops in place keep the session and the waiting requests', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'undo' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    await client.connect();
+    const running = client.request({ type: 'undo', quality: null });
+    const waiting = client.request({ type: 'redo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect((await running).kind).toBe('cancelled');
+    expect((await waiting).kind).toBe('ok');
+    expect(events).toContainEqual({ type: 'stopped' });
+    expect(events.some((event) => event.type === 'sessionLost')).toBe(false);
+    expect(transport.renewals).toBe(0);
+    expect(transport.requestsOf('newPart')).toHaveLength(0);
+    expect(client.log.find((entry) => entry.type === 'undo')?.status).toBe('cancelled');
+  });
+
+  it('does not cancel a request of its own', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'hello' ? { kind: 'hold', answer: HELLO } : answer(request),
+    );
+    const connecting = client.connect();
+    await settle();
+    expect(client.cancel()).toBe(false);
+    expect(events).toContainEqual({
+      type: 'busy',
+      busy: expect.objectContaining({ type: 'hello', cancellable: false }),
+    });
+    transport.release();
+    expect((await connecting).kind).toBe('ok');
+    transport.setScript((request) =>
+      request.body.type === 'undo' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    void client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(events).toContainEqual({ type: 'busy', busy: expect.objectContaining({ type: 'undo', cancellable: true }) });
+    transport.release();
+  });
+
   it('starts a new session and restores the part when the kernel no longer knows the session', async () => {
     const storage = new MemoryStorage();
     storage.content = 'kept';

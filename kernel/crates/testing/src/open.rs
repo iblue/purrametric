@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
 
-use pm_api::{Session, SessionConfig, monotonic_clock};
+use pm_api::{Session, SessionConfig, StopToken, monotonic_clock};
 use pm_protocol::model::MeshQualityView;
 use pm_protocol::{PROTOCOL_VERSION, Reply, ReplyResult, Request, RequestBody, split_envelope};
 use serde::Serialize;
@@ -94,12 +94,17 @@ fn succeeded(reply: &[u8]) -> Result<(), String> {
 fn open_once(name: &str, content: &str) -> Result<(u64, String), String> {
     let sink = Arc::new(BugFiles::new(std::env::temp_dir().join("pm-open"), name.to_string()));
     let mut session = Session::new(SessionConfig::new(sink));
-    succeeded(&session.handle(&request(
-        1,
-        RequestBody::Hello {
-            version: PROTOCOL_VERSION,
-        },
-    )))?;
+    // A measurement is never stopped.
+    let unstopped = StopToken::new();
+    succeeded(&session.handle(
+        &request(
+            1,
+            RequestBody::Hello {
+                version: PROTOCOL_VERSION,
+            },
+        ),
+        &unstopped,
+    ))?;
     let open = request(
         2,
         RequestBody::OpenPart {
@@ -111,7 +116,7 @@ fn open_once(name: &str, content: &str) -> Result<(u64, String), String> {
         },
     );
     let start = monotonic_clock();
-    let reply = session.handle(&open);
+    let reply = session.handle(&open, &unstopped);
     let time = monotonic_clock().saturating_sub(start);
     succeeded(&reply)?;
     Ok((time, hex(&Sha256::digest(&reply))))

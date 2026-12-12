@@ -54,7 +54,7 @@ mod subd_tools_wire;
 mod variable_mapping;
 mod variables;
 
-use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
+use crate::{BugFile, BugId, BugSink, Session, SessionConfig, StopToken, TraceLevel, monotonic_clock};
 
 /// Counts the reproduction files.
 #[derive(Default)]
@@ -91,10 +91,14 @@ impl Ui {
 
     /// Sends a request and returns the reply and the header as JSON (for the buffers).
     fn send_raw(&mut self, body: RequestBody) -> (Reply, serde_json::Value, Vec<u8>) {
+        self.send_until_stopped(body, &StopToken::new())
+    }
+
+    fn send_until_stopped(&mut self, body: RequestBody, stop: &StopToken) -> (Reply, serde_json::Value, Vec<u8>) {
         let id = self.next;
         self.next += 1;
         let request = serde_json::to_vec(&Request { id, body }).expect("serializes");
-        let envelope = self.session.handle(&request);
+        let envelope = self.session.handle(&request, stop);
         let (reply, header) = decode(&envelope);
         assert_eq!(reply.id, id);
         self.nodes.extend(reply.names.iter().cloned());
@@ -715,6 +719,43 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
 }
 
 #[test]
+fn a_stopped_edit_leaves_the_session_as_before() {
+    let mut ui = Ui::new();
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    let edit = FeatureEdit::Replace {
+        feature: extrude,
+        spec: blind(vec![region], 20.0),
+        expressions: Vec::new(),
+    };
+    let stop = StopToken::new();
+    stop.stop();
+    let (reply, _, _) = ui.send_until_stopped(
+        RequestBody::Edit {
+            edit: edit.clone(),
+            quality: None,
+        },
+        &stop,
+    );
+    assert_eq!(
+        reply.result,
+        ReplyResult::Failed {
+            error: RequestError::Stopped
+        }
+    );
+    // The stopped edit left no step in the history: undo takes back the extrusion itself.
+    let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(undone.features.len(), 1, "only the sketch is left");
+    let (redone, _) = part(ui.send(RequestBody::Redo { quality: None }));
+    assert_eq!(redone.features[1].spec, blind(vec![region], 10.0));
+    let (applied, _) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+    assert_eq!(
+        applied.features[1].spec,
+        blind(vec![region], 20.0),
+        "the session goes on"
+    );
+}
+
+#[test]
 fn a_feature_cannot_move_before_one_it_depends_on_and_the_refusal_names_it() {
     let mut ui = Ui::new();
     let (_, extrude, _) = block(&mut ui, 10.0);
@@ -1295,7 +1336,9 @@ fn unsupported_and_wrong_requests_are_refused() {
         RequestError::BadRequest { .. }
     ));
     let (reply, _, _) = {
-        let envelope = ui.session.handle(b"{\"id\": 77, \"body\": {\"type\": \"nonsense\"}}");
+        let envelope = ui
+            .session
+            .handle(b"{\"id\": 77, \"body\": {\"type\": \"nonsense\"}}", &StopToken::new());
         let (reply, header) = decode(&envelope);
         (reply, header, envelope)
     };

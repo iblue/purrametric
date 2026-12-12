@@ -16,6 +16,7 @@ pm-numerics = { path = "../numerics" }
 pm-operations = { path = "../operations" }
 pm-oriented-geometry = { path = "../oriented-geometry" }
 pm-topology = { path = "../topology" }
+pm-trace = { path = "../trace" }
 
 [dev-dependencies]
 pm-geometry = { path = "../geometry", features = ["test-support"] }

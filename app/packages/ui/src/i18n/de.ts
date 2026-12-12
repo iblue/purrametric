@@ -1527,6 +1527,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.lost': 'Verloren',
   'log.status.unavailable': 'Kein Kernel',
 
+  'notice.stopped': 'Abgebrochen.',
   'notice.cancelled': 'Abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.crashed':
     'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
@@ -1553,6 +1554,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.unsupported': 'Das kann der Kernel noch nicht ({code}).',
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
+  'requestError.stopped': 'Die Anfrage wurde abgebrochen.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
   'wrongState.SketchPlaced':
     'Die Skizze lässt sich nicht öffnen, weil ihre Fläche oder Ebene nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',

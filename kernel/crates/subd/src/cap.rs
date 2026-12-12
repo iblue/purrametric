@@ -48,6 +48,7 @@ use pm_cache::KeyedCache;
 use pm_numerics::{
     Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, binomial, classify, equal_exact, max_abs,
 };
+use pm_trace::Trace;
 
 use crate::fan::FanShape;
 use crate::frame::{
@@ -83,7 +84,8 @@ const REPARAMETRIZATION_DEGREE: usize = 2;
 
 const _: () = assert!(SPOKE_DEGREE - 1 + REPARAMETRIZATION_DEGREE == CAP_DEGREE);
 
-/// A process-wide cache of the cap tables, one per fan. A table depends only on the fan.
+/// A process-wide cache of the cap tables, one per fan. A table depends only on the fan. Built unrecorded
+/// ([`Trace::unrecorded`]): the build is work of the process, not of the feature that happens to ask first.
 static TABLES: KeyedCache<FanShape, Arc<CapTable>> = KeyedCache::new();
 
 /// One entry of a frame: the Bézier point (`row`, `column`) of the frame of cell `cell`, the row along u.
@@ -613,7 +615,7 @@ impl CapTable {
     /// ```
     pub fn of(fan: FanShape) -> Arc<CapTable> {
         assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
-        TABLES.get_or_build(fan, || Arc::new(Projection::new(fan).table()))
+        TABLES.get_or_build(fan, || Trace::unrecorded(|| Arc::new(Projection::new(fan).table())))
     }
 
     /// The fan of the table.

@@ -62,7 +62,8 @@
       "counters": {
         "CurveEvaluations": 6,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 5
+        "LeafCopies": 5,
+        "MatrixRounds": 46
       }
     },
     {
@@ -91,6 +92,7 @@
         "Fits": 2,
         "IsolationParts": 50,
         "LeafCopies": 3,
+        "MatrixRounds": 10,
         "Projections": 232,
         "RootSteps": 4,
         "SubdivisionPairs": 64,
@@ -128,6 +130,7 @@
         "Fits": 2,
         "IsolationParts": 618,
         "LeafCopies": 8,
+        "MatrixRounds": 10,
         "NewtonSolves": 30,
         "NewtonSteps": 41,
         "Projections": 1378,
@@ -154,6 +157,7 @@
         "Fits": 6,
         "IsolationParts": 36,
         "LeafCopies": 32,
+        "MatrixRounds": 26,
         "NewtonSolves": 228,
         "NewtonSteps": 108,
         "Projections": 425,
@@ -171,6 +175,7 @@
       "feature": "Sketch 9",
       "counters": {
         "CurveEvaluations": 46,
+        "MatrixRounds": 28,
         "Projections": 2
       }
     },

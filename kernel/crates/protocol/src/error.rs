@@ -87,6 +87,9 @@ pub enum RequestError {
     /// The session the request names does not exist (any more), e.g. because the native kernel restarted. The UI
     /// starts a new session and restores its part.
     SessionLost,
+    /// The request was stopped from outside before it ended: the user cancelled it, and the kernel stopped at its next
+    /// check. The session's state is unchanged, as if the request had never been sent.
+    Stopped,
     /// A bug in the kernel stopped the request. The session's state is unchanged.
     Internal {
         /// The bug, as data.

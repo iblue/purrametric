@@ -9,6 +9,8 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
+use pm_trace::{Counter, Trace};
+
 /// A parameter of an instance.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Parameter {
@@ -221,6 +223,7 @@ impl Part21 {
                         break;
                     }
                     Token::Instance(number) => {
+                        Trace::count(Counter::StepInstances, 1);
                         let at = lexer.at;
                         lexer.expect(Token::Equals, "'=' after an instance number")?;
                         let instance = lexer.instance()?;
@@ -667,6 +670,8 @@ impl Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use pm_trace::{TraceLevel, monotonic_clock};
+
     use super::*;
 
     /// The share of its size by which a real may change on its way through the text and still be the same real: a
@@ -688,6 +693,15 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
+
+    #[test]
+    fn every_instance_read_is_counted() {
+        let (parsed, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            Part21::parse(FILE).expect("parses")
+        });
+        assert_eq!(parsed.instances().count(), 6);
+        assert_eq!(record.expect("recorded").counters.get(Counter::StepInstances), 6);
+    }
 
     #[test]
     fn instances_simple_and_complex_with_their_parameters() {

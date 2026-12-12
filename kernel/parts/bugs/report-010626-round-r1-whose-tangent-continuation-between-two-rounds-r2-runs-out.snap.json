@@ -248,7 +248,8 @@
       "feature": "Sketch 10",
       "counters": {
         "CurveEvaluations": 4,
-        "LeafCopies": 2
+        "LeafCopies": 2,
+        "MatrixRounds": 10
       }
     },
     {
@@ -311,6 +312,7 @@
         "IsolationParts": 164,
         "LeafCopies": 131,
         "MarchingSteps": 296,
+        "MatrixRounds": 586,
         "NewtonSolves": 4347,
         "NewtonSteps": 4331,
         "NotConverged": 18,

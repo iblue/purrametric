@@ -13,6 +13,8 @@
 use std::cmp::Ordering;
 use std::ops::{Index, IndexMut};
 
+use pm_trace::{Counter, Trace};
+
 use crate::compare::{compare_exact, larger_exact};
 use crate::math::{atan2, sin_cos, sqrt};
 use crate::sets::DisjointSets;
@@ -226,6 +228,7 @@ impl Matrix {
         );
         let mut product = Matrix::zeros(self.rows, other.columns);
         for i in 0..self.rows {
+            Trace::count(Counter::MatrixRounds, 1);
             for k in 0..self.columns {
                 let factor = self.values[i * self.columns + k];
                 let row = &other.values[k * other.columns..(k + 1) * other.columns];
@@ -326,6 +329,7 @@ impl Matrix {
         let mut permutation: Vec<usize> = (0..n).collect();
         let mut tau = vec![0.0; steps];
         for k in 0..steps {
+            Trace::count(Counter::MatrixRounds, 1);
             let mut pivot = k;
             let mut best = f64::NEG_INFINITY;
             for j in k..n {
@@ -366,6 +370,7 @@ impl Matrix {
         let mut rank = 0;
         let mut dependent = Vec::new();
         for i in 0..m {
+            Trace::count(Counter::MatrixRounds, 1);
             // Every reflection so far was applied to this column when it was built (see reflect_column), so the
             // entries from row `rank` on are the part of row i outside the span of the independent rows before it.
             let residual = t.column_norm(rank, i);
@@ -413,6 +418,7 @@ impl Matrix {
         let rank = qr.rank(SINGULAR_PIVOT * qr.largest_pivot());
         let mut basis = Matrix::zeros(n, n - rank);
         for free in 0..n - rank {
+            Trace::count(Counter::MatrixRounds, 1);
             let column = qr.q_column(rank + free);
             for i in 0..n {
                 basis[(i, free)] = column[i];
@@ -466,6 +472,7 @@ impl Matrix {
                 break;
             }
             for p in 0..n {
+                Trace::count(Counter::MatrixRounds, 1);
                 for q in p + 1..n {
                     let apq = a[(p, q)];
                     if apq == 0.0 {
@@ -781,6 +788,7 @@ impl SymmetricEnvelope {
             last,
         };
         for i in 0..n {
+            Trace::count(Counter::MatrixRounds, 1);
             let (fi, si) = (l.first[i], l.start[i]);
             // The rows before i, finished, and row i from its first column, in place.
             let (before, row) = l.values.split_at_mut(si);
@@ -1061,6 +1069,7 @@ impl QR {
         let rank = self.rank(threshold);
         let mut basis = Matrix::zeros(n, n - rank);
         for free in 0..n - rank {
+            Trace::count(Counter::MatrixRounds, 1);
             let column = rank + free;
             let mut w = vec![0.0; n];
             w[column] = 1.0;
@@ -1223,12 +1232,42 @@ impl SymmetricEigen2 {
 
 #[cfg(test)]
 mod tests {
+    use pm_trace::{TraceLevel, monotonic_clock};
+
     use super::*;
 
     /// The share of its size, and of 1 below it, by which an entry of a solution may differ between two ways of
     /// computing it and still be the same entry: the accuracy of a measurement, far above the rounding of either way
     /// and far below what a wrong solution differs by.
     const SAME_ENTRY: f64 = crate::MEASURE_ACCURACY;
+
+    /// The rounds of dense matrix operations `f` counts.
+    fn matrix_rounds<T>(f: impl FnOnce() -> T) -> u64 {
+        let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+        record.expect("recorded").counters.get(Counter::MatrixRounds)
+    }
+
+    #[test]
+    fn dense_operations_count_a_round_per_row_or_column() {
+        let a = Matrix::from_rows(3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 7.0]);
+        assert_eq!(matrix_rounds(|| a.times(&a.transposed())), 3, "a row of the product");
+        assert_eq!(matrix_rounds(|| a.qr()), 2, "a column of the factorization");
+        let gram = a.transposed().times(&a);
+        assert_eq!(matrix_rounds(|| gram.cholesky()), 2, "a row of the factor");
+        assert_eq!(matrix_rounds(|| a.dependent_rows(0.0)), 3, "a row tested");
+        let wide = a.transposed();
+        assert_eq!(
+            matrix_rounds(|| wide.orthonormal_null_space()),
+            2 + 1,
+            "the factorization, then a basis vector"
+        );
+        let qr = wide.qr();
+        assert_eq!(matrix_rounds(|| qr.null_space(SINGULAR_PIVOT)), 1, "a basis vector");
+        assert!(
+            matrix_rounds(|| gram.symmetric_eigenvalues()) >= 2,
+            "the rows of at least one sweep"
+        );
+    }
 
     #[test]
     fn the_eigenvectors_of_a_symmetric_2x2_matrix_take_their_eigenvalues() {

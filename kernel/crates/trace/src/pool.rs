@@ -6,6 +6,9 @@
 //! that parallel phases may nest (the parts of a run side by side, the faces of a check inside each part) without
 //! starting threads of their own, and a thread that has no work of its own helps whoever has.
 //!
+//! A task carries the stop token of the request that handed it over ([`crate::Stop`]) and restores the token of the
+//! thread afterwards: a thread that waits may run a task of another request meanwhile.
+//!
 //! The number of threads is one per hardware thread, or the value of the environment variable `RAYON_NUM_THREADS` if
 //! it is set (1 runs everything on the calling thread, which keeps a measurement by instructions free of the
 //! scheduling of the threads).
@@ -13,6 +16,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod platform {
     use std::sync::OnceLock;
+
+    use crate::stop;
 
     use rayon_core::{ThreadPool, ThreadPoolBuilder};
 
@@ -40,19 +45,26 @@ mod platform {
 
     pub(super) fn together(participants: usize, work: impl Fn() + Sync) {
         match pool() {
-            Some(pool) if participants > 1 => pool.in_place_scope(|scope| {
-                for _ in 1..participants {
-                    scope.spawn(|_| work());
-                }
-                work();
-            }),
+            Some(pool) if participants > 1 => {
+                let token = stop::current();
+                let (token, work) = (&token, &work);
+                pool.in_place_scope(|scope| {
+                    for _ in 1..participants {
+                        scope.spawn(move |_| stop::within(token.clone(), work));
+                    }
+                    work();
+                });
+            }
             _ => work(),
         }
     }
 
     pub(super) fn on_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
         match pool() {
-            Some(pool) => pool.install(op),
+            Some(pool) => {
+                let token = stop::current();
+                pool.install(move || stop::within(token, op))
+            }
             None => op(),
         }
     }
@@ -90,7 +102,8 @@ pub fn threads() -> usize {
 }
 
 /// Runs `work` on `participants` threads of the pool at the same time, the calling thread among them, and returns
-/// when all have returned. The participants beyond the threads the pool has free start when a thread frees up; `work`
+/// when all have returned. Every participant works for the request of the calling thread: it checks its stop token
+/// ([`crate::Stop`]). The participants beyond the threads the pool has free start when a thread frees up; `work`
 /// therefore must take its share from a shared counter, and one that comes late finds nothing left. With a single
 /// participant, or without a pool, `work` runs once on the calling thread.
 ///
@@ -102,7 +115,8 @@ pub(crate) fn together(participants: usize, work: impl Fn() + Sync) {
 }
 
 /// Runs `op` on a thread of the pool, and on the calling thread if that is one already or there is no pool; the
-/// calling thread waits for it. For work that needs the larger stack of the pool.
+/// calling thread waits for it. For work that needs the larger stack of the pool. `op` works for the request of the
+/// calling thread: it checks its stop token ([`crate::Stop`]).
 pub fn on_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
     platform::on_pool(op)
 }

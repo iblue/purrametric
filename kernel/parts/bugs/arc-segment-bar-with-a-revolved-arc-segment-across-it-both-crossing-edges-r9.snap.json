@@ -55,6 +55,7 @@
       "feature": "Sketch 2",
       "counters": {
         "CurveEvaluations": 31,
+        "MatrixRounds": 16,
         "Projections": 4
       }
     },
@@ -102,6 +103,7 @@
         "IsolationParts": 274,
         "LeafCopies": 39,
         "MarchingSteps": 440,
+        "MatrixRounds": 670,
         "NewtonSolves": 4496,
         "NewtonSteps": 3785,
         "NotConverged": 6,

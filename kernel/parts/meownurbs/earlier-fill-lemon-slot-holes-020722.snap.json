@@ -97,6 +97,7 @@
       "counters": {
         "CurveEvaluations": 19258,
         "Fits": 4,
+        "MatrixRounds": 803,
         "NewtonSolves": 2536,
         "NewtonSteps": 2675,
         "Projections": 112,
@@ -121,6 +122,7 @@
       "counters": {
         "CurveEvaluations": 19286,
         "Fits": 4,
+        "MatrixRounds": 883,
         "NewtonSolves": 2532,
         "NewtonSteps": 2675,
         "Projections": 108,
@@ -152,6 +154,7 @@
         "CurveSurfaceIntersections": 20,
         "Fits": 4,
         "LeafCopies": 23,
+        "MatrixRounds": 4429,
         "NewtonSolves": 3917,
         "NewtonSteps": 1977,
         "NotConverged": 5,

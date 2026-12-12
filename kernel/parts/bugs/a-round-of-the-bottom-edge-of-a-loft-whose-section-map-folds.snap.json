@@ -69,6 +69,7 @@
       "counters": {
         "CurveEvaluations": 17866,
         "Fits": 8,
+        "MatrixRounds": 1190,
         "QuadratureIntervals": 18,
         "RootSteps": 14744,
         "SurfaceEvaluations": 11338
@@ -83,6 +84,7 @@
         "CurveSurfaceIntersections": 71,
         "Fits": 84,
         "LeafCopies": 16,
+        "MatrixRounds": 2128,
         "NewtonSolves": 4048,
         "NewtonSteps": 3823,
         "NotConverged": 55,

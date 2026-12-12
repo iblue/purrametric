@@ -128,6 +128,7 @@
         "CurveEvaluations": 92746,
         "Fits": 45,
         "MarchingSteps": 387,
+        "MatrixRounds": 5433,
         "NewtonSolves": 22396,
         "NewtonSteps": 30366,
         "NotConverged": 7,

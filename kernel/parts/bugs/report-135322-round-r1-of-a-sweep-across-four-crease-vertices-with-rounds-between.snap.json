@@ -81,7 +81,8 @@
       "counters": {
         "CurveEvaluations": 44,
         "GaussNewtonSteps": 1,
-        "LeafCopies": 1
+        "LeafCopies": 1,
+        "MatrixRounds": 16
       }
     },
     {
@@ -106,6 +107,7 @@
         "IsolationParts": 3064,
         "LeafCopies": 49,
         "MarchingSteps": 1912,
+        "MatrixRounds": 828,
         "NewtonSolves": 20998,
         "NewtonSteps": 19677,
         "NotConverged": 13,

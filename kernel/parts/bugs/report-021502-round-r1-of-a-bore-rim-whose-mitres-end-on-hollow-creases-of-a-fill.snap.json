@@ -102,13 +102,16 @@
     },
     {
       "feature": "Sketch 3",
-      "counters": {}
+      "counters": {
+        "MatrixRounds": 2
+      }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
         "CurveEvaluations": 8250,
         "Fits": 1,
+        "MatrixRounds": 254,
         "NewtonSolves": 1540,
         "NewtonSteps": 2994,
         "Projections": 9,
@@ -161,6 +164,7 @@
         "CurveSurfaceIntersections": 2,
         "Fits": 1,
         "LeafCopies": 11,
+        "MatrixRounds": 2415,
         "NewtonSolves": 3096,
         "NewtonSteps": 1454,
         "NotConverged": 1,
@@ -185,6 +189,7 @@
       "counters": {
         "CurveEvaluations": 42779,
         "Fits": 1,
+        "MatrixRounds": 2187,
         "NewtonSolves": 8764,
         "NewtonSteps": 8750,
         "Projections": 5,
@@ -272,6 +277,7 @@
         "IsolationParts": 434,
         "LeafCopies": 41,
         "MarchingSteps": 664,
+        "MatrixRounds": 1686,
         "NewtonSolves": 8390,
         "NewtonSteps": 7124,
         "NotConverged": 23,

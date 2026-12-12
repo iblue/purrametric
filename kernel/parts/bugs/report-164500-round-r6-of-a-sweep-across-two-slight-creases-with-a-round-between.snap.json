@@ -82,6 +82,7 @@
         "IsolationParts": 661,
         "LeafCopies": 26,
         "MarchingSteps": 336,
+        "MatrixRounds": 175,
         "NewtonSolves": 4822,
         "NewtonSteps": 4728,
         "Projections": 5281,

@@ -3,6 +3,8 @@
 //! The operator is never formed: the caller says how it multiplies a vector, so a sparse operator costs what its entries
 //! cost per round. Every sum is accumulated in index order, so that the bits do not depend on the platform.
 
+use pm_trace::{Counter, Trace};
+
 use crate::linalg::SINGULAR_PIVOT;
 use crate::math::sqrt;
 use crate::solve::SolveError;
@@ -192,6 +194,7 @@ impl ConjugateGradient {
         let mut rs = dot(&r, &z);
         let mut rounds = 0;
         while rounds < Self::rounds_max(n) {
+            Trace::count(Counter::ConjugateGradientRounds, 1);
             apply(&p, &mut applied);
             let curvature = dot(&p, &applied);
             // The curvature along p against the product of the sizes of p and A p: a direction of the null space has none.
@@ -242,6 +245,8 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use pm_trace::{TraceLevel, monotonic_clock};
+
     use super::*;
     use crate::hasher::SplitMix64;
     use crate::linalg::{Matrix, Vector};
@@ -287,6 +292,18 @@ mod tests {
                 assert!((x - e).abs() < 1e-10, "{n}: {x} {e}");
             }
         }
+    }
+
+    #[test]
+    fn every_round_is_counted() {
+        let a = random_gram(12, 15, 1.0, 9);
+        let b: Vec<f64> = (0..12).map(|k| k as f64).collect();
+        let (solution, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            ConjugateGradient::solve(dense(&a), &b, &[0.0; 12], 1e-12).expect("positive definite")
+        });
+        let counted = record.expect("recorded").counters.get(Counter::ConjugateGradientRounds);
+        assert!(solution.rounds > 0);
+        assert_eq!(counted, solution.rounds as u64);
     }
 
     #[test]

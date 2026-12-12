@@ -126,6 +126,7 @@
       "counters": {
         "CurveEvaluations": 5770,
         "Fits": 4,
+        "MatrixRounds": 268,
         "NewtonSolves": 922,
         "NewtonSteps": 1400,
         "Projections": 24,
@@ -186,6 +187,7 @@
         "Fits": 101,
         "LeafCopies": 83,
         "MarchingSteps": 180,
+        "MatrixRounds": 3783,
         "NewtonSolves": 8498,
         "NewtonSteps": 7321,
         "NotConverged": 98,

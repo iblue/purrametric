@@ -168,6 +168,7 @@
         "CurveEvaluations": 236,
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 3,
+        "MatrixRounds": 60,
         "Projections": 70,
         "SurfaceEvaluations": 6,
         "SurfaceIntersections": 1
@@ -228,7 +229,8 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "LeafCopies": 2
+        "LeafCopies": 2,
+        "MatrixRounds": 2
       }
     },
     {

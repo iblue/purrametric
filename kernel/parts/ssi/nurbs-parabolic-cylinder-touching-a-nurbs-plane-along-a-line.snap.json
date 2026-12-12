@@ -99,6 +99,7 @@
         "FaceIntersections": 1,
         "Fits": 1,
         "IsolationParts": 238,
+        "MatrixRounds": 22,
         "NewtonSolves": 761,
         "NewtonSteps": 1967,
         "Projections": 5,

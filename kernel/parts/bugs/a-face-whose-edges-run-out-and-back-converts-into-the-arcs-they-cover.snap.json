@@ -146,6 +146,7 @@
       "feature": "Sketch 11",
       "counters": {
         "CurveEvaluations": 41,
+        "MatrixRounds": 34,
         "NewtonSolves": 4,
         "NewtonSteps": 12,
         "Projections": 5
@@ -167,6 +168,7 @@
       "feature": "Sketch 13",
       "counters": {
         "CurveEvaluations": 268,
+        "MatrixRounds": 10,
         "NewtonSolves": 14,
         "Projections": 49
       }
@@ -180,6 +182,7 @@
         "CurveSurfaceIntersections": 3,
         "Fits": 2,
         "IsolationParts": 598,
+        "MatrixRounds": 166,
         "NewtonSolves": 18,
         "NewtonSteps": 26,
         "Projections": 60,

@@ -66,6 +66,7 @@
       "counters": {
         "CurveEvaluations": 9465,
         "Fits": 8,
+        "MatrixRounds": 552,
         "Projections": 1,
         "QuadratureIntervals": 18,
         "RootSteps": 7240,
@@ -114,6 +115,7 @@
         "IsolationParts": 762,
         "LeafCopies": 16,
         "MarchingSteps": 104,
+        "MatrixRounds": 328,
         "NewtonSolves": 632,
         "NewtonSteps": 1159,
         "Projections": 1415,
@@ -134,6 +136,7 @@
         "IsolationParts": 352,
         "LeafCopies": 25,
         "MarchingSteps": 104,
+        "MatrixRounds": 258,
         "NewtonSolves": 2085,
         "NewtonSteps": 2221,
         "NotConverged": 2,

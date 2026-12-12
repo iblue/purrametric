@@ -252,6 +252,8 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
       return subdErrorMessage(locale, error.error);
     case 'sessionLost':
       return translateMessage(locale, 'requestError.sessionLost');
+    case 'stopped':
+      return translateMessage(locale, 'requestError.stopped');
     case 'internal':
       return translateMessage(locale, 'requestError.internal', { error: errorMessage(locale, error.error, nameOf) });
   }
@@ -271,6 +273,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return errorMessage(locale, message.error, nameOf);
     case 'sessionLost':
       return translateMessage(locale, `notice.${message.cause}`);
+    case 'stopped':
+      return translateMessage(locale, 'notice.stopped');
     case 'autosaveUnopened':
       return translateMessage(locale, 'notice.autosaveUnopened');
     case 'unreachable':

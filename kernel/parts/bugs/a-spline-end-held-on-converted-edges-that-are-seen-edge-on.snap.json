@@ -146,6 +146,7 @@
       "feature": "Sketch 11",
       "counters": {
         "CurveEvaluations": 41,
+        "MatrixRounds": 34,
         "NewtonSolves": 4,
         "NewtonSteps": 12,
         "Projections": 5

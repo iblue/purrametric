@@ -78,7 +78,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_geometry::{
     Development, Line2, PCurve, PCurveEval, ParameterAxis, Surface, SurfaceEval, SymmetricForm2, unroll,
@@ -1093,11 +1093,13 @@ thread_local! {
 }
 
 /// `f` on the list of the flattenings computed lately that the calling thread uses: its own inside
-/// [`Flattening::with_own_shared`], else the list of the process.
+/// [`Flattening::with_own_shared`], else the list of the process. The list of the process is taken also after a thread
+/// unwound while holding it (a bug, or a stop of its request in a comparison of inputs): it changes only by whole
+/// entries inserted, removed and cut off, so it is consistent at every point an unwind can leave it.
 fn with_recent<T>(f: impl FnOnce(&mut Recent) -> T) -> T {
     OWN.with(|own| match own.borrow_mut().as_mut() {
         Some(kept) => f(kept),
-        None => f(&mut RECENT.lock().expect("no thread panics while holding the flattenings")),
+        None => f(&mut RECENT.lock().unwrap_or_else(PoisonError::into_inner)),
     })
 }
 

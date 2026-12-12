@@ -1872,6 +1872,31 @@ fn sphere_square() -> FlatPatch {
 }
 
 #[test]
+fn every_step_of_the_least_strain_is_counted() {
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(0.25, 0.0),
+    };
+    let (flat, record) = pm_trace::Trace::record(
+        pm_trace::TraceLevel::Spans,
+        "Test".to_string(),
+        pm_trace::monotonic_clock,
+        || Flattening::new(vec![sphere_square()], Vec::new(), origin),
+    );
+    assert!(
+        flat.expect("strained").largest_change().is_some(),
+        "the patch is solved for least strain"
+    );
+    assert!(
+        record
+            .expect("recorded")
+            .counters
+            .get(pm_trace::Counter::FlatteningSteps)
+            > 0
+    );
+}
+
+#[test]
 fn a_patch_of_a_sphere_lies_flat_with_the_least_strain_and_its_places_and_pieces_hold() {
     let origin = FlatOrigin {
         patch: 0,

@@ -11,6 +11,10 @@
 //! global state that could be left inconsistent. A cache whose build aborted is empty and is built again on the next
 //! access.
 //!
+//! A second kind of abort passes through the boundary: a stop of the request from outside ([`pm_trace::Stop`]). It is
+//! no bug, so `Bug::guard` does not catch it but passes it on to the boundary of the request, which discards the whole
+//! request and catches only stops.
+//!
 //! What a bug carries is for developers: the kind, the module, the objects as names and a text with place and stack.
 //! No text reaches a user; the application shows the kind and the number under which the reproduction file was
 //! stored.
@@ -25,7 +29,7 @@ use std::backtrace::Backtrace;
 use std::panic::{self, AssertUnwindSafe, Location};
 
 use pm_naming::Name;
-use pm_trace::Module;
+use pm_trace::{Module, Stop};
 
 /// What kind of bug.
 ///
@@ -148,10 +152,18 @@ impl Bug {
     /// `call` need not be unwind safe: whatever it modified is discarded with the aborted feature, which worked on a
     /// clone. A parallel phase passes an abort of one of its threads on at the join, so it arrives here as well.
     ///
+    /// A stop of the request ([`pm_trace::Stopped`]) is no bug: it is passed on unchanged, to the boundary of the
+    /// request ([`pm_trace::Stop::run`]).
+    ///
     /// # Errors
     /// The payload of the abort.
     pub fn guard<T>(call: impl FnOnce() -> T) -> Result<T, BugPayload> {
-        panic::catch_unwind(AssertUnwindSafe(call)).map_err(payload)
+        panic::catch_unwind(AssertUnwindSafe(call)).map_err(|abort| {
+            if Stop::is_stop(abort.as_ref()) {
+                panic::resume_unwind(abort);
+            }
+            payload(abort)
+        })
     }
 
     /// The message of an abort of the language: the text of a `panic!` with a formatted or a fixed message; empty for
@@ -183,7 +195,7 @@ fn payload(abort: Box<dyn Any + Send>) -> BugPayload {
 #[cfg(test)]
 mod tests {
     use pm_naming::Token;
-    use pm_trace::map_slots;
+    use pm_trace::{StopToken, Stopped, map_slots};
 
     use super::*;
 
@@ -283,5 +295,26 @@ mod tests {
         .expect_err("the bug of the slot");
         assert_eq!(payload.kind, BugKind::Inconsistent);
         assert!(payload.detail.starts_with("slot 40"));
+    }
+
+    #[test]
+    fn a_stop_passes_the_boundary_of_the_feature_to_that_of_the_request() {
+        let token = StopToken::new();
+        token.stop();
+        let mut guarded = None;
+        let outcome = Stop::run(&token, || {
+            guarded = Some(Bug::guard(|| pm_trace::Trace::count(pm_trace::Counter::NewtonSteps, 1)));
+        });
+        assert_eq!(outcome, Err(Stopped));
+        assert!(guarded.is_none(), "the guard returned neither a value nor a bug");
+    }
+
+    #[test]
+    fn a_bug_while_a_stop_is_pending_is_still_a_bug() {
+        let token = StopToken::new();
+        token.stop();
+        let outcome = Stop::run(&token, || Bug::guard(|| [1, 2, 3][std::hint::black_box(5)]));
+        let payload = outcome.expect("a bug ends no request").expect_err("the bug");
+        assert_eq!(payload.kind, BugKind::Unspecified);
     }
 }

@@ -355,6 +355,7 @@ dependencies = [
  "pm-operations",
  "pm-oriented-geometry",
  "pm-topology",
+ "pm-trace",
 ]
 
 [[package]]
