@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, Frame};
+use pm_geometry::{Circle, Curve, Frame, SurfaceEval};
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -763,6 +763,146 @@ fn a_column_standing_in_a_ball_with_a_face_moved_is_the_ball_and_the_column_each
     );
     assert!((thin[0].3 - disc(column - 17.0) * 60.0).abs() < 1e-6 * thin[0].3);
     assert!((thin[1].3 - sphere(ball)).abs() < 1e-6 * thin[1].3);
+}
+
+/// A face of the block with a column through its bottom ([`crate::patch_tests::block_with_a_column_through_its_bottom`]).
+#[derive(Clone, Copy, Debug)]
+enum OfBlockAndColumn {
+    /// The side of the column.
+    Side,
+    /// The end of the column, at x = 70.
+    End,
+    /// The side of the block at x = 40, out of which the column pokes.
+    Across,
+    /// The bottom of the block, in two parts beside the column.
+    Bottom,
+    /// The top of the block, at z = 60.
+    Top,
+    /// The side of the block at y = 0.
+    Front,
+    /// The side of the block at y = 80.
+    Back,
+}
+
+impl OfBlockAndColumn {
+    /// The faces of `body`, the block with its column or one of the two apart, that are this face; none where `body`
+    /// has none.
+    fn of(self, world: &World, body: BodyId) -> Vec<FaceId> {
+        let on_plane = |normal: Vec3, at: f64, axis: usize| {
+            world
+                .body(body)
+                .faces()
+                .filter(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+                .filter(|f| {
+                    let uv = f.inner_point();
+                    (f.surface().eval(uv.x, uv.y).component(axis) - at).abs() < 1e-9
+                })
+                .map(|f| f.id())
+                .collect::<Vec<_>>()
+        };
+        match self {
+            OfBlockAndColumn::Side => world
+                .body(body)
+                .faces()
+                .filter(|f| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+                .map(|f| f.id())
+                .collect(),
+            OfBlockAndColumn::End => on_plane(Vec3::X, 70.0, 0),
+            OfBlockAndColumn::Across => on_plane(Vec3::X, 40.0, 0),
+            OfBlockAndColumn::Bottom => on_plane(-Vec3::Z, 0.0, 2),
+            OfBlockAndColumn::Top => on_plane(Vec3::Z, 60.0, 2),
+            OfBlockAndColumn::Front => on_plane(-Vec3::Y, 0.0, 1),
+            OfBlockAndColumn::Back => on_plane(Vec3::Y, 80.0, 1),
+        }
+    }
+}
+
+/// The face `which` of the block with a column through its bottom moved by `distance` by the local operation, which
+/// reads the solid by its pieces, against the general case: the
+/// block and the column built apart, the face moved on its own primitive, the two united and their faces on one surface
+/// merged. Returns the census of the result.
+fn block_and_column_moved(which: OfBlockAndColumn, distance: f64) -> Vec<Census> {
+    let mut world = World::new();
+    let (body, ..) = crate::patch_tests::block_with_a_column_through_its_bottom(&mut world);
+    let faces = which.of(&world, body);
+    assert!(!faces.is_empty(), "{which:?}");
+    name_all(&mut world);
+    let result = world
+        .local_operation(
+            body,
+            &faces,
+            |_| FaceImage::offset(distance),
+            |_| name(Token::MoveFace, 9),
+        )
+        .unwrap_or_else(|error| panic!("{which:?} by {distance}: {error:?}"));
+    name_all(&mut world);
+    for &made in &result {
+        assert_eq!(
+            world.deep_check(Some(made)),
+            vec![],
+            "{which:?} by {distance}: the full check"
+        );
+    }
+    let got = census(&world, &result);
+
+    let mut world = World::new();
+    let (block, column) = crate::patch_tests::block_and_column_through_its_bottom(&mut world);
+    let moved_one = |world: &mut World, body: BodyId| {
+        let faces = which.of(world, body);
+        if faces.is_empty() {
+            return body;
+        }
+        let [one] = moved(world, body, &faces, distance).expect("a primitive moved")[..] else {
+            panic!("one primitive");
+        };
+        one
+    };
+    let (block, column) = (moved_one(&mut world, block), moved_one(&mut world, column));
+    let done = world.boolean(block, &[column], BoolOp::Unite).expect("united");
+    world.merge_faces_along(&done.edges);
+    let general = census(&world, &done.bodies);
+    assert_eq!(
+        got.len(),
+        general.len(),
+        "{which:?} by {distance}: {got:?} against {general:?}"
+    );
+    for (a, b) in got.iter().zip(&general) {
+        assert!(
+            (a.3 - b.3).abs() <= 1e-6 * b.3,
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+        assert_eq!(
+            (a.0, a.1, a.2),
+            (b.0, b.1, b.2),
+            "{which:?} by {distance}: {got:?} against {general:?}"
+        );
+    }
+    got
+}
+
+#[test]
+fn a_column_through_the_bottom_of_a_block_is_cut_from_it_across_several_faces() {
+    // The ring where the column meets the block runs over the two parts of the bottom, the side at x = 40 and the side
+    // at x = 0, which the start of the column is one face with: no foot. The block and the column are the pieces of a
+    // cut along the concave edges, and each moves its own faces.
+    use OfBlockAndColumn::{Across, Back, Bottom, End, Front, Side, Top};
+    // The side moved in by 0.5 touches the bottom along a line, a case of its own; every other distance is one of a
+    // range of the same topology.
+    // The top moved in past 30.5 and the long sides past 25, the column pokes out of them as well.
+    let sweep: [(OfBlockAndColumn, &[f64]); 7] = [
+        (Side, &[-14.0, -10.0, -5.0, -2.0, -0.4, 1.0, 3.0, 10.0]),
+        (End, &[-65.0, -40.0, -29.0, -20.0, 10.0]),
+        (Across, &[-35.0, -10.0, 10.0, 29.0, 40.0]),
+        (Bottom, &[-10.0, -5.0, 1.0, 5.0]),
+        (Top, &[-40.0, -20.0, 10.0]),
+        (Front, &[-50.0, -30.0, -10.0, 10.0]),
+        (Back, &[-50.0, -30.0, -10.0, 10.0]),
+    ];
+    for (which, distances) in sweep {
+        for &distance in distances {
+            block_and_column_moved(which, distance);
+        }
+    }
 }
 
 #[test]

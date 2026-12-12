@@ -860,7 +860,7 @@ fn is_cut(world: &mut World, body: BodyId, foot: (FaceId, usize)) -> bool {
     };
     let (sheet, _) = disc_sheet(world, body, &[foot]);
     let solid = world.copy_body(body);
-    leaves_nothing(world, sheet, solid, kind.misplaced()) == Some(true)
+    leaves_nothing(world, sheet, &[solid], kind.misplaced()) == Some(true)
 }
 
 /// Whether the discs of the feet `a` and `b` of `body` lie apart: neither cuts through the other, so that each lies on
@@ -886,7 +886,7 @@ fn discs_apart(world: &mut World, body: BodyId, a: (FaceId, usize), b: (FaceId, 
     let apart = !meet || {
         let sides = [BoolOp::Subtract, BoolOp::Intersect].map(|op| {
             let (target, tool) = (world.copy_body(sheet_a), world.copy_body(sheet_b));
-            leaves_nothing(world, target, tool, op)
+            leaves_nothing(world, target, &[tool], op)
         });
         match sides {
             [Some(front), Some(behind)] => front || behind,
@@ -898,20 +898,20 @@ fn discs_apart(world: &mut World, body: BodyId, a: (FaceId, usize), b: (FaceId, 
     apart
 }
 
-/// Whether the boolean `op` of `target` with `tool` leaves nothing. Both bodies are used up, and whatever the boolean
+/// Whether the boolean `op` of `target` with `tools` leaves nothing. All bodies are used up, and whatever the boolean
 /// leaves is removed. None where the boolean fails: whether anything is left is not known.
 ///
 /// # Cost
 /// One boolean.
-fn leaves_nothing(world: &mut World, target: BodyId, tool: BodyId, op: BoolOp) -> Option<bool> {
-    let (left, nothing) = match crate::boolean::boolean(world, target, &[tool], op) {
+fn leaves_nothing(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp) -> Option<bool> {
+    let (left, nothing) = match crate::boolean::boolean(world, target, tools, op) {
         Ok(done) => {
             let nothing = done.bodies.is_empty();
             (done.bodies, Some(nothing))
         }
         Err(_) => (Vec::new(), None),
     };
-    for made in left.into_iter().chain([target, tool]) {
+    for made in left.into_iter().chain([target]).chain(tools.iter().copied()) {
         if world.bodies().try_get(made).is_some() {
             world.remove_body(made);
         }
@@ -983,7 +983,7 @@ fn closed_by_own_faces(world: &mut World, body: BodyId, capped: &Piece, feature:
 /// A copy of both bodies and one boolean.
 fn lies_where(world: &mut World, piece: BodyId, body: BodyId, kind: FeatureKind) -> bool {
     let (copy, tool) = (world.copy_body(piece), world.copy_body(body));
-    leaves_nothing(world, copy, tool, kind.misplaced()) == Some(true)
+    leaves_nothing(world, copy, &[tool], kind.misplaced()) == Some(true)
 }
 
 /// The pieces of a solid of several shells: every shell whose normals point out of the region it encloses
@@ -1568,7 +1568,25 @@ fn decomposed(
     }
     let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
     if found.is_empty() {
-        return Ok(None);
+        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M.
+        let Some((base, piece)) = cut_across_faces(world, body) else {
+            return Ok(None);
+        };
+        let result = match image_of(world, &base, None, &[]) {
+            Ok(Some(result)) => result,
+            failed => {
+                world.remove_body(piece.body);
+                return failed;
+            }
+        };
+        let parts = match image_of(world, &piece, None, &[]) {
+            Ok(Some(parts)) => parts,
+            failed => {
+                remove_all(world, &result);
+                return failed;
+            }
+        };
+        return combined(world, result, parts, BoolOp::Unite).map(Some);
     }
     // Protrusions first: the images of B₀ and of a protrusion meet only where the protrusion stands on B₀.
     found.sort_by_key(|(feature, _)| feature.kind != FeatureKind::Protrusion);
@@ -1642,6 +1660,108 @@ fn decomposed(
     Ok(Some(result))
 }
 
+/// The cut of `body` across several faces, where it has no cut by discs: B₀ and M with B = B₀ ∪ M, the pieces a
+/// protrusion that stands on the rest across a chain of concave edges whose ring runs over several faces is made of
+/// (the column through the bottom of a block, its start one face with a side of the block). The faces of the body
+/// without its shared faces fall into sets that hang together across edges that are not concave; a shared face lies
+/// at a vertex where a chain of concave edges ends (one concave edge at the vertex) and not along that edge. Each set,
+/// in the order of its lowest face, is a candidate ([`cut_at`]); the first that holds is taken. None where there are
+/// fewer than two sets or no candidate holds.
+///
+/// # Cost
+/// Per edge its convexity at one place; per candidate two patches of the body and three booleans of copies.
+fn cut_across_faces(world: &mut World, body: BodyId) -> Option<(Piece, Piece)> {
+    let solid = world.body(body);
+    let concave: BTreeSet<EdgeId> = solid
+        .edges()
+        .filter(|edge| matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Concave(_)))
+        .map(|edge| edge.id())
+        .collect();
+    if concave.is_empty() {
+        return None;
+    }
+    let mut shared: BTreeSet<FaceId> = BTreeSet::new();
+    for vertex in solid.vertices() {
+        let at: Vec<EdgeRef<'_>> = vertex.edges().filter(|edge| concave.contains(&edge.id())).collect();
+        if let [edge] = at[..] {
+            let along: Vec<FaceId> = edge.faces().map(|face| face.id()).collect();
+            shared.extend(
+                vertex
+                    .faces()
+                    .map(|face| face.id())
+                    .filter(|face| !along.contains(face)),
+            );
+        }
+    }
+    let own: Vec<FaceId> = solid
+        .faces()
+        .map(|face| face.id())
+        .filter(|face| !shared.contains(face))
+        .collect();
+    let index: BTreeMap<FaceId, usize> = own.iter().enumerate().map(|(k, &face)| (face, k)).collect();
+    let mut sets = DisjointSets::new(own.len());
+    for edge in solid.edges().filter(|edge| !concave.contains(&edge.id())) {
+        let faces: Vec<usize> = edge.faces().filter_map(|face| index.get(&face.id()).copied()).collect();
+        if let [a, b] = faces[..] {
+            sets.union(a, b);
+        }
+    }
+    let mut groups = sets.groups_of(&own);
+    if groups.len() < 2 {
+        return None;
+    }
+    groups.sort_unstable();
+    groups.iter().find_map(|group| cut_at(world, body, group, &shared))
+}
+
+/// The pieces of `body` cut across several faces with `own` the faces of one piece and `shared` the faces both
+/// continue on ([`cut_across_faces`]): B₀, the body with `own` deleted and patched, and M, the body with every face
+/// but `own` and `shared` deleted and patched ([`patch::patched_beside`]). None where a patch does not close or the
+/// pieces are not the decomposition: M ⊂ B, B₀ ⊂ B and B ⊂ B₀ ∪ M, by booleans of copies ([`lies_where`]); a boolean
+/// that fails means that is not known.
+///
+/// # Cost
+/// Two patches of the body and three booleans of copies.
+fn cut_at(world: &mut World, body: BodyId, own: &[FaceId], shared: &BTreeSet<FaceId>) -> Option<(Piece, Piece)> {
+    let rest: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .map(|face| face.id())
+        .filter(|face| !own.contains(face) && !shared.contains(face))
+        .collect();
+    if rest.is_empty() {
+        return None;
+    }
+    let piece = |world: &mut World, deleted: &[FaceId]| {
+        patch::patched_beside(world, deleted).ok().map(|patched| Piece {
+            body: patched.body,
+            sources: patched.faces.iter().map(|(&new, &old)| (new, (old, false))).collect(),
+            edges: patched.edges,
+        })
+    };
+    let base = piece(world, own)?;
+    let Some(feature) = piece(world, &rest) else {
+        world.remove_body(base.body);
+        return None;
+    };
+    let within = lies_where(world, base.body, body, FeatureKind::Protrusion)
+        && lies_where(world, feature.body, body, FeatureKind::Protrusion);
+    let covered = within && {
+        let (a, b, whole) = (
+            world.copy_body(base.body),
+            world.copy_body(feature.body),
+            world.copy_body(body),
+        );
+        leaves_nothing(world, whole, &[a, b], BoolOp::Subtract) == Some(true)
+    };
+    if !covered {
+        world.remove_body(base.body);
+        world.remove_body(feature.body);
+        return None;
+    }
+    Some((base, feature))
+}
+
 /// Whether the part of a feature of the kind `kind` that B₀ hides stays hidden under the image of B₀: for a
 /// protrusion, whose hidden part lies within B₀, where the image holds B₀ (nothing of `before`, B₀ as it was, is left
 /// once `image` is taken away); for a depression, whose hidden part lies outside B₀, where B₀ holds its image. Then
@@ -1660,7 +1780,7 @@ fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: Featu
         FeatureKind::Depression => (image, before),
     };
     let (target, tool) = (world.copy_body(inner), world.copy_body(outer));
-    leaves_nothing(world, target, tool, BoolOp::Subtract) == Some(true)
+    leaves_nothing(world, target, &[tool], BoolOp::Subtract) == Some(true)
 }
 
 /// The result of a piece `body` every face of which keeps its place: a copy of it, with the names the skin would give

@@ -604,13 +604,18 @@ fn a_groove_across_a_face_closes_and_the_two_parts_of_the_face_are_one() {
     assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
 }
 
+/// The block and the column of [`block_with_a_column_through_its_bottom`], apart.
+pub(crate) fn block_and_column_through_its_bottom(world: &mut World) -> (BodyId, BodyId) {
+    let solid = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 80.0, 60.0));
+    let frame = pm_geometry::Frame::new(Vec3::new(0.0, 40.0, 14.5), Vec3::X, Vec3::Y).expect("not parallel");
+    (solid, crate::boolean_tests::column_on(world, 2, frame, 15.0, 70.0))
+}
+
 /// A block of 40 × 80 × 60 united with a column of radius 15 and length 70 along x from its side at x = 0, whose axis
 /// lies 14.5 above the bottom: the column pokes 0.5 out of the bottom and 30 out of the side at x = 40, and its start
 /// is one face with the side of the block at x = 0. The body, the side of the column and its end.
-fn block_with_a_column_through_its_bottom(world: &mut World) -> (BodyId, FaceId, FaceId) {
-    let solid = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 80.0, 60.0));
-    let frame = pm_geometry::Frame::new(Vec3::new(0.0, 40.0, 14.5), Vec3::X, Vec3::Y).expect("not parallel");
-    let tool = crate::boolean_tests::column_on(world, 2, frame, 15.0, 70.0);
+pub(crate) fn block_with_a_column_through_its_bottom(world: &mut World) -> (BodyId, FaceId, FaceId) {
+    let (solid, tool) = block_and_column_through_its_bottom(world);
     let done = world
         .boolean(solid, &[tool], BoolOp::Unite)
         .expect("the block with the column");
