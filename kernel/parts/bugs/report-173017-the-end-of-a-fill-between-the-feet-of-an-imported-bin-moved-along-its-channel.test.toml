@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-12-173017. A bin read from a STEP file and worked on with 35 features: faces deleted, planar surfaces knit in, extrudes, rounds, faces moved, a revolve united with it, a NURBS patch, and an extrude that fills four channels between the feet of the bin. Move Face moves the end of one fill by 5 along its channel, a plane of six edges: the solid grows by the prism of its section, 14.8115 x 5 = 74.06, with the same 183 faces. It failed with Crosses of the moved face and another face on the plane it left: the two are one side of one piece while they lie on one plane facing one side, the moved face left it alone, and its corners counted as vertices of a cut that have left the side of a face of their piece. A piece is read by its sides only while each side has one image."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 183
+edges = 427
+vertices = 246
+genus = 0
+volume = 52612.013032058894
+area = 33875.09827362226
+centroid = [-0.24714798052870202, -0.177534493706537, 7.081302041006661]
