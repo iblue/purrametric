@@ -104,8 +104,10 @@ pub enum SkinError {
     /// The two faces of the new solid, which share no edge and no vertex, cut each other: the image of a solid would
     /// run through itself, e.g. where a hole near a wall grows into the offset of the wall. For a solid read by its
     /// pieces also: the first face, where it goes on behind what stands on it, is cut by the second, which did not cut
-    /// it before (a ball that comes out through the end of the column standing in it). Each named by what it comes
-    /// from: the image of a face, or the step face at a step edge.
+    /// it before (a ball that comes out through the end of the column standing in it); or a vertex of the first face on
+    /// a concave edge has left the side of the second, a face of its piece along the same chain of concave edges, where
+    /// that face ends the first under another piece (the corner of a block inside another block, uncovered). Each
+    /// named by what it comes from: the image of a face, or the step face at a step edge.
     Crosses(SkinFace, SkinFace),
     /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
     /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a

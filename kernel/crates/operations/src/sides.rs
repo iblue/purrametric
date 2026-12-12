@@ -42,10 +42,12 @@ use pm_numerics::{
     Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_with_tolerance, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, Direction, FaceId, FaceRef, Facing, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeRef, FaceId, FaceRef, Facing, VertexId, VertexRef, World};
 
 use crate::boolean::boolean;
 use crate::prelude::*;
+use crate::skin::Skin;
+use crate::solid_offset::is_concave;
 use crate::{BoolOp, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SweepCell, SweepEnd};
 
 /// How far the farthest point of a solid of the construction lies from the centre of the cube, in half-sizes of the
@@ -287,17 +289,139 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool
         sides
             .iter()
             .filter(|(_, other, on)| !(other == facing && on == surface))
-            .all(|(implicit, other, _)| {
-                // The material lies on the side away from the normal of the face: below the surface where the face
-                // faces as the surface does.
-                let (distance, _) = implicit.signed_distance(point);
-                let out = if *other == Facing::Outward { distance } else { -distance };
-                match classify(out, LINEAR_RESOLUTION) {
+            .all(
+                |(implicit, other, _)| match classify(beyond_side(implicit, *other, point), LINEAR_RESOLUTION) {
                     Comparison::Less | Comparison::Within => true,
                     Comparison::Greater => false,
-                }
-            })
+                },
+            )
     })
+}
+
+/// How far the point `point` lies beyond the side of a face with the signed distance `implicit` of its surface and the
+/// facing `facing`: positive in front of the face, negative in its side. The material lies on the side away from the
+/// normal of the face: below the surface where the face faces as the surface does.
+fn beyond_side(implicit: &Implicit<'_>, facing: Facing, point: Vec3) -> f64 {
+    let (distance, _) = implicit.signed_distance(point);
+    if facing == Facing::Outward { distance } else { -distance }
+}
+
+/// How the vertex `vertex` lies to the side of the face `face` ([`side_of_face`]), within the tolerance of the
+/// vertex: `Less` in the side, `Within` on its surface, `Greater` beyond it. None for a face without a side.
+fn against_side(face: FaceRef<'_>, vertex: VertexRef<'_>) -> Option<Comparison> {
+    let implicit = side_of_face(face)?;
+    Some(classify(
+        beyond_side(&implicit, face.facing(), vertex.point()),
+        vertex.tolerance(),
+    ))
+}
+
+/// A vertex on a concave edge of the solid `body` that `skin`, a skin of it, puts beyond the side of a face of one of
+/// its pieces along its chain of concave edges, where the vertex lay within that side in the solid: a face of that
+/// piece at the vertex and the face whose side it left, both of `body`. None where every such vertex stays.
+///
+/// Two pieces that run through each other meet along a chain of concave edges (edges that hang together at their
+/// vertices), and the faces of each along the chain go on under the other piece until they close among themselves, at
+/// edges and corners the solid does not show. The skin moves the edges of the chain over those faces and keeps the
+/// topology the solid shows: a vertex it moves past such a hidden corner lies beyond the side of the face that ends
+/// its piece there (the corner of a block inside another block, uncovered as a face of the other moves in). The
+/// pieces are those of the reading by the sides ([`pieces`]); a face has the side of that reading
+/// ([`side_of_face`]) and is not asked without one, a face that kept no region in the skin neither. A vertex and a
+/// face are asked where the face or a face at the vertex changed in the skin ([`Skin::changed`]); no chain is looked
+/// at where no face that changed has a concave edge.
+///
+/// # Preconditions
+/// `skin` is a skin of `body`, and `world` holds both.
+///
+/// # Cost
+/// The convexity of every edge of the faces that changed, at one place; nothing more where none of them is concave.
+/// Else the reading of the solid along its concave edges ([`pieces`]), and per vertex of a chain with a face that
+/// changed and per face along that chain two signed distances.
+pub(crate) fn outgrown(world: &World, body: BodyId, skin: &Skin) -> Option<(FaceId, FaceId)> {
+    let changed = |face: FaceId| skin.changed.binary_search(&face).is_ok();
+    let touched = skin
+        .changed
+        .iter()
+        .any(|&face| world.face(face).lanes().any(|lane| is_concave(lane.edge())));
+    if !touched {
+        return None;
+    }
+    let concave: Vec<EdgeRef<'_>> = world.body(body).edges().filter(|&edge| is_concave(edge)).collect();
+    // The chains: the concave edges that hang together at their vertices.
+    let mut chains = DisjointSets::new(concave.len());
+    let mut first_at: BTreeMap<VertexId, usize> = BTreeMap::new();
+    for (k, edge) in concave.iter().enumerate() {
+        for vertex in edge.vertices() {
+            match first_at.get(&vertex.id()) {
+                Some(&other) => chains.union(other, k),
+                None => {
+                    first_at.insert(vertex.id(), k);
+                }
+            }
+        }
+    }
+    let pieces: Vec<BTreeSet<FaceId>> = pieces(world, body)
+        .into_iter()
+        .map(|piece| piece.into_iter().collect())
+        .collect();
+    let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
+    let mut images_of: BTreeMap<VertexId, Vec<VertexId>> = BTreeMap::new();
+    for &(old, new) in &skin.vertices {
+        images_of.entry(old).or_default().push(new);
+    }
+    for chain in chains.groups() {
+        let along: BTreeSet<FaceId> = chain
+            .iter()
+            .flat_map(|&k| concave[k].faces())
+            .map(|face| face.id())
+            .collect();
+        if !along.iter().any(|&face| changed(face)) {
+            continue;
+        }
+        let vertices: BTreeSet<VertexId> = chain
+            .iter()
+            .flat_map(|&k| concave[k].vertices())
+            .map(|vertex| vertex.id())
+            .collect();
+        for &vertex in &vertices {
+            let vertex = world.vertex(vertex);
+            let at: Vec<FaceId> = vertex.faces().map(|face| face.id()).collect();
+            let moved = at.iter().any(|&face| changed(face));
+            for &face in along.iter().filter(|face| !at.contains(face)) {
+                if !moved && !changed(face) {
+                    continue;
+                }
+                // A face at the vertex of a piece of the face: the vertex is a point of that piece.
+                let Some(&beside) = at.iter().find(|beside| {
+                    pieces
+                        .iter()
+                        .any(|piece| piece.contains(beside) && piece.contains(&face))
+                }) else {
+                    continue;
+                };
+                // Only a vertex that lay within the side of the face in the solid is held to it.
+                match against_side(world.face(face), vertex) {
+                    Some(Comparison::Less | Comparison::Within) => {}
+                    Some(Comparison::Greater) | None => continue,
+                }
+                let Some(&image) = image_of.get(&face) else {
+                    continue;
+                };
+                let left = images_of.get(&vertex.id()).is_some_and(|images| {
+                    images
+                        .iter()
+                        .any(|&point| match against_side(world.face(image), world.vertex(point)) {
+                            Some(Comparison::Greater) => true,
+                            Some(Comparison::Less | Comparison::Within) | None => false,
+                        })
+                });
+                if left {
+                    return Some((beside, face));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// A point at which the face `face` of the piece of the faces `faces` bounds that piece: its inner point where the
@@ -745,7 +869,8 @@ mod tests {
     use pm_numerics::{Transform, asin, cos, gauss_legendre, sin, tan};
 
     use super::*;
-    use crate::boolean_tests::{ball, block, column_on, name_all};
+    use crate::boolean_tests::{ball, block, column_on, extruded, name_all};
+    use crate::tests::segment;
 
     /// The names of the image as the skin gives them: every face keeps its own.
     fn keep(cell: SkinCell<'_>) -> Name {
@@ -1436,5 +1561,175 @@ mod tests {
         let (wide, narrow) = columns_on_one_bottom_apart(&mut apart, 10.0);
         let general = united(&mut apart, &[wide], narrow);
         assert_same_census(&got, &census(&apart, &general));
+    }
+
+    /// The block between the planes x − y = `near` and 12, x + y = 14 and 30, z = 4 and 16: turned by 45° about z.
+    fn turned_block(world: &mut World, near: f64) -> BodyId {
+        // The corner where x − y = d and x + y = s.
+        let corner = |d: f64, s: f64| Vec3::new((s + d) / 2.0, (s - d) / 2.0, 4.0);
+        let c = [
+            corner(near, 14.0),
+            corner(12.0, 14.0),
+            corner(12.0, 30.0),
+            corner(near, 30.0),
+        ];
+        let loops = [ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        }];
+        extruded(world, 2, 4.0, &loops, 12.0)
+    }
+
+    /// The block from the origin to (10, 10, 10) united with [`turned_block`], its near side at x − y = `near`. With
+    /// −2 the corner (10, 10, 10) of the first block lies inside the turned one: the first block shows neither that
+    /// corner nor its edge along z above 4.
+    fn blocks_through_each_other(world: &mut World, near: f64) -> BodyId {
+        let first = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let second = turned_block(world, near);
+        let [body] = united(world, &[second], first)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    /// The face of `body` on the plane with the unit normal `normal` at the distance `at` from the origin along it.
+    fn plane_face(world: &World, body: BodyId, normal: Vec3, at: f64) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|face| {
+                let uv = face.inner_point();
+                matches!(face.surface(), Surface::Plane(_))
+                    && (face.normal(uv) - normal).length() < 1e-9
+                    && (face.point(uv).dot(normal) - at).abs() < 1e-9
+            })
+            .map(|face| face.id())
+            .expect("a face on the plane")
+    }
+
+    /// The skin of `body` with `face` moved by `distance` along its normal and every other face in its place.
+    fn skin_of(world: &mut World, body: BodyId, face: FaceId, distance: f64) -> Skin {
+        let moving = images(world, body, &[face], &FaceImage::offset(distance));
+        crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
+            .expect("the skin holds")
+            .expect("something is left")
+    }
+
+    #[test]
+    fn a_side_moved_in_short_of_a_hidden_corner_keeps_the_vertices_of_the_cut_within_their_sides() {
+        // The near side of the turned block moved in from x − y = −2 to −0.5: the corner of the first block, where
+        // x − y = 0, stays inside the turned one. The skin is the image: the two blocks united, built anew.
+        let away = Vec3::new(-1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+        let mut world = World::new();
+        let body = blocks_through_each_other(&mut world, -2.0);
+        let near = plane_face(&world, body, away, sqrt(2.0));
+        let skin = skin_of(&mut world, body, near, -1.5 / sqrt(2.0));
+        assert_eq!(outgrown(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        let got = census(&world, &[skin.body]);
+
+        let mut anew = World::new();
+        let general = blocks_through_each_other(&mut anew, -0.5);
+        assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    #[test]
+    fn a_side_moved_in_past_a_hidden_corner_puts_a_vertex_of_the_cut_beyond_the_face_that_ends_its_piece() {
+        // The near side moved in to x − y = 3, past the corner of the first block. The skin keeps the topology: the
+        // vertex of the face y = 10 of the first block with the near side and the bottom of the turned block, at
+        // (8, 10, 4), goes along y = 10 to (13, 10, 4), beyond the face x = 10 that ends the first block there. The
+        // skin passes the full check and is too large; the solid is the two blocks united, built anew.
+        let away = Vec3::new(-1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+        let mut world = World::new();
+        let body = blocks_through_each_other(&mut world, -2.0);
+        let near = plane_face(&world, body, away, sqrt(2.0));
+        let [right, back, top] = [(Vec3::X, 10.0), (Vec3::Y, 10.0), (Vec3::Z, 10.0)]
+            .map(|(normal, at)| plane_face(&world, body, normal, at));
+        let skin = skin_of(&mut world, body, near, -5.0 / sqrt(2.0));
+        let (beside, ending) = outgrown(&world, body, &skin).expect("a vertex beyond its piece");
+        assert_eq!(ending, right);
+        assert!(beside == back || beside == top, "{beside:?}");
+        assert_valid(&mut world, skin.body);
+        let too_large = volume(&world, skin.body);
+        world.remove_body(skin.body);
+
+        let made = world
+            .local_operation(body, &[near], |_| FaceImage::offset(-5.0 / sqrt(2.0)), keep)
+            .expect("the blocks united");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+        let mut anew = World::new();
+        let general = blocks_through_each_other(&mut anew, 3.0);
+        assert_same_census(&got, &census(&anew, &[general]));
+        assert!(too_large > got[0].3 + 1.0, "{too_large} against {got:?}");
+    }
+
+    /// A plate of 20 × 10 × 2 with a step up to 5 over x from 0 to 8, and a block from (4, `front`, 1) to (14, 7, 9)
+    /// across the step. Returns the solid.
+    fn block_across_a_step(world: &mut World, front: f64) -> BodyId {
+        let low = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 2.0));
+        let high = block(world, 2, Vec3::ZERO, Vec3::new(8.0, 10.0, 5.0));
+        let across = block(world, 3, Vec3::new(4.0, front, 1.0), Vec3::new(14.0, 7.0, 9.0));
+        let [plate] = united(world, &[high], low)[..] else {
+            panic!("one plate");
+        };
+        let [body] = united(world, &[across], plate)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    #[test]
+    fn a_vertex_outside_the_side_of_a_face_of_its_piece_in_the_solid_is_not_held_to_it() {
+        // The stepped plate is one piece and not the intersection of the sides of its faces: the upper level lies
+        // outside the side of the lower top, the lower level outside the side of the wall of the step. The front of
+        // the block moved out from y = 3 to 2 moves vertices of the cut on both levels, each outside such a side
+        // before and after. The skin is the image.
+        let mut world = World::new();
+        let body = block_across_a_step(&mut world, 3.0);
+        let front = plane_face(&world, body, -Vec3::Y, -3.0);
+        let low_top = world
+            .body(body)
+            .faces()
+            .find(|face| {
+                let uv = face.inner_point();
+                (face.normal(uv) - Vec3::Z).length() < 1e-9 && (face.point(uv).z - 2.0).abs() < 1e-9
+            })
+            .expect("the lower top");
+        let on_high = world
+            .body(body)
+            .vertices()
+            .find(|vertex| vertex.point().coincides(Vec3::new(4.0, 3.0, 5.0), 1e-9))
+            .expect("the vertex of the cut on the upper level");
+        assert_eq!(against_side(low_top, on_high), Some(Comparison::Greater));
+
+        let skin = skin_of(&mut world, body, front, 1.0);
+        assert_eq!(outgrown(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        let got = census(&world, &[skin.body]);
+        let mut anew = World::new();
+        let general = block_across_a_step(&mut anew, 2.0);
+        assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    #[test]
+    fn a_skin_that_changes_no_face_with_a_concave_edge_has_no_cut_to_ask() {
+        // A block alone has no concave edge; the top of the block across the step has none either, and its sides,
+        // which change with it, keep every vertex of the cut where it was.
+        let mut world = World::new();
+        let alone = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        name_all(&mut world);
+        let top = plane_face(&world, alone, Vec3::Z, 10.0);
+        let skin = skin_of(&mut world, alone, top, 2.0);
+        assert_eq!(outgrown(&world, alone, &skin), None);
+
+        let body = block_across_a_step(&mut world, 3.0);
+        let top = plane_face(&world, body, Vec3::Z, 9.0);
+        let skin = skin_of(&mut world, body, top, 2.0);
+        assert_eq!(outgrown(&world, body, &skin), None);
     }
 }

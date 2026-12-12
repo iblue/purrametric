@@ -1416,9 +1416,15 @@ fn regularized(
         Ok(Some(skin)) => {
             let failure = match reading {
                 Reading::Boundary => None,
-                Reading::Pieces => crossed(world, &skin).map(SkinError::LoopsPass).or_else(|| {
-                    uncovered(world, body, images, &skin).map(|(face, other)| SkinError::Crosses(face, other))
-                }),
+                Reading::Pieces => crossed(world, &skin)
+                    .map(SkinError::LoopsPass)
+                    .or_else(|| {
+                        uncovered(world, body, images, &skin).map(|(face, other)| SkinError::Crosses(face, other))
+                    })
+                    .or_else(|| {
+                        sides::outgrown(world, body, &skin)
+                            .map(|(face, other)| SkinError::Crosses(SkinFace::Image(face), SkinFace::Image(other)))
+                    }),
             };
             match failure {
                 None => {
@@ -1715,6 +1721,15 @@ fn shows_a_cap(world: &World, result: &[BodyId], solid: &Name) -> bool {
         .any(|&made| world.body(made).faces().any(|face| face.name() == solid))
 }
 
+/// Whether the edge `edge` is concave in its middle: the solid fills more than half of the space around it there. The
+/// readings of a solid along its concave edges ask every edge so ([`concave_sets`], [`sides::outgrown`]).
+///
+/// # Cost
+/// The convexity of the edge at one place.
+pub(crate) fn is_concave(edge: EdgeRef<'_>) -> bool {
+    matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Concave(_))
+}
+
 /// The faces of `body` read along its concave edges: the shared faces, each at a vertex where a chain of concave
 /// edges ends (one concave edge at the vertex) and not along that edge, and the sets the other faces fall into, which
 /// hang together across edges that are not concave. Each set in the order of the faces of the body, the sets in the
@@ -1727,7 +1742,7 @@ pub(crate) fn concave_sets(world: &World, body: BodyId) -> Option<(Vec<Vec<FaceI
     let solid = world.body(body);
     let concave: BTreeSet<EdgeId> = solid
         .edges()
-        .filter(|edge| matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Concave(_)))
+        .filter(|&edge| is_concave(edge))
         .map(|edge| edge.id())
         .collect();
     if concave.is_empty() {

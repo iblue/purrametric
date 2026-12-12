@@ -1228,9 +1228,9 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 49] = [
-    2, 4, 6, 7, 8, 9, 10, 13, 14, 18, 20, 22, 23, 25, 30, 31, 32, 34, 35, 37, 41, 43, 44, 47, 49, 50, 53, 54, 55, 56,
-    57, 58, 59, 60, 62, 64, 66, 70, 73, 75, 79, 81, 83, 85, 86, 87, 95, 98, 99,
+const PASSING: [usize; 55] = [
+    2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 20, 21, 22, 23, 25, 30, 31, 32, 33, 34, 35, 37, 41, 43, 44, 47, 49, 50, 53,
+    54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 95, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1253,23 +1253,53 @@ fn assert_layouts_pass(numbers: std::ops::Range<usize>) {
 }
 
 #[test]
-fn the_layouts_0_to_24_that_pass_stay_passing() {
-    assert_layouts_pass(0..25);
+fn the_layouts_0_to_9_that_pass_stay_passing() {
+    assert_layouts_pass(0..10);
 }
 
 #[test]
-fn the_layouts_25_to_49_that_pass_stay_passing() {
-    assert_layouts_pass(25..50);
+fn the_layouts_10_to_19_that_pass_stay_passing() {
+    assert_layouts_pass(10..20);
 }
 
 #[test]
-fn the_layouts_50_to_74_that_pass_stay_passing() {
-    assert_layouts_pass(50..75);
+fn the_layouts_20_to_29_that_pass_stay_passing() {
+    assert_layouts_pass(20..30);
 }
 
 #[test]
-fn the_layouts_75_to_99_that_pass_stay_passing() {
-    assert_layouts_pass(75..GATE_LAYOUTS);
+fn the_layouts_30_to_39_that_pass_stay_passing() {
+    assert_layouts_pass(30..40);
+}
+
+#[test]
+fn the_layouts_40_to_49_that_pass_stay_passing() {
+    assert_layouts_pass(40..50);
+}
+
+#[test]
+fn the_layouts_50_to_59_that_pass_stay_passing() {
+    assert_layouts_pass(50..60);
+}
+
+#[test]
+fn the_layouts_60_to_69_that_pass_stay_passing() {
+    assert_layouts_pass(60..70);
+}
+
+#[test]
+fn the_layouts_70_to_79_that_pass_stay_passing() {
+    assert_layouts_pass(70..80);
+}
+
+#[test]
+fn the_layouts_80_to_89_that_pass_stay_passing() {
+    assert_layouts_pass(80..90);
+}
+
+#[test]
+fn the_layouts_90_to_99_that_pass_stay_passing() {
+    assert_layouts_pass(90..GATE_LAYOUTS);
 }
 
 #[test]
@@ -1354,6 +1384,17 @@ fn print_solids(world: &mut World, bodies: &[BodyId]) {
                 face.lanes().count(),
                 face.area().ok(),
             );
+            // With `EFUZZ_LOOPS` set, the start of every lane and the face across it.
+            if std::env::var("EFUZZ_LOOPS").is_ok() {
+                for (k, lane) in face.lanes().enumerate() {
+                    let start = lane.start_vertex().map(|vertex| vertex.point());
+                    let across = lane.partner().map(|partner| {
+                        let other = partner.face();
+                        other.normal(other.inner_point())
+                    });
+                    println!("      lane {k}: from {start:.3?} across n {across:.3?}");
+                }
+            }
         }
     }
 }
