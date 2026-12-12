@@ -490,6 +490,23 @@ The skin keeps the topology and so cannot build a result in which the feature me
 
 *Not built:* between its Vertices a curved Edge of the chain can pass a hidden corner without a Vertex leaving a side: the rim of a column on a Face of a block, over a corner of that Face whose two Edges both lie under the column whole; as the column grows thinner the corner comes out as an island of the Face that no Vertex of the chain borders. The skin holds there and is not the image.
 
+**Two pieces meet along concave Edges** (signed off on 2026-12-12 by delegation of the user; found by the fuzz of Edit Face over solids built of pieces, layout 1/42: a block with a column lying flush in its side, the start of the column one Face with that side, and the bottom of the block turned up by 48° about a line in it until it runs through the column above its lowest line; the skin held, and its solid was 1285 mm³ too small). The Edge between the side of the block and its Face below the column collapsed, and the skin closed the gap as it closes any: the bottom grew on until it met the column, and trimmed the column. But the bottom bounds the block alone; the column goes on below it, uncovered. The new Edge between the bottom and the column is convex: the solid fills less than half of the space around it, as where two Faces of one piece meet. A union never has that between two of its pieces: where a Face of one meets a Face of the other, both pieces lie around the Edge, and it is concave.
+
+**Rule: in the skin of a solid read by its pieces, two Faces that share no piece meet along concave Edges only. Where they meet along a convex Edge at a Face that changed, the skin fails with `Crosses` (the two Faces), and the solid is taken by its pieces.**
+
+- It holds in the solid given, by how its pieces are read: the Faces of a piece hang together across the Edges that are not concave. *A shared Face* is of every piece it borders and is asked against none.
+- *A smooth Edge is allowed:* two pieces that touch along a common tangent plane meet so in their union.
+- *An Edge at a step Face is not asked:* a step Face is the image of no Face.
+- It is the rule "the Loop keeps its kind" of the discs above, for what stands on a Loop across concave Edges, asked of every Edge instead of the Loops of feet: the column through a ball whose sphere the skin draws together with the planes of the column fails by either.
+
+| The solid | What moves | The Edge between the two pieces | Result |
+|---|---|---|---|
+| a block with a column flush in its side | the bottom of the block, turned up through the column | bottom and side of the column: convex | by pieces: the block cut by its bottom, the column whole |
+| the same | the bottom turned up, not as far as the column | none new | the skin |
+| a column through a ball | the ball, grown over the rims of the column | sphere and the planes of the column: convex | by pieces: the larger ball |
+
+**The three rules are one.** A solid read by its pieces is the union of its pieces, and its image is the union of their images. The skin keeps the topology the solid shows and cannot know what one piece hides of another, so it is the image only while it still is that union. The three rules are what can be asked of that without building the pieces: the disc under what stands on a Loop is cut by no new Face (what a piece hides of the Face it stands on), a Vertex of a cut stays within the sides of its piece (what a piece hides of the corners of another), and two pieces meet along concave Edges (no piece is cut by a Face of another). Where one fails, the pieces are built: the general case, which the skin is the special case of. `solid_offset::regularized` asks them in one place (`uncovered`, `sides::not_the_union`).
+
 **A foot** is a Loop that bounds a disc of the Surface of its Face on the side away from the Face: once the Loop is gone, the Face covers that disc. Computation 2 took the Loops of a Face other than its outer Loop, which leaves out every Face that has no outer Loop. By the rule:
 
 | The Face | Its Loops that are feet |

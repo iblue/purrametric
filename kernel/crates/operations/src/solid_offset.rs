@@ -1422,7 +1422,7 @@ fn regularized(
                         uncovered(world, body, images, &skin).map(|(face, other)| SkinError::Crosses(face, other))
                     })
                     .or_else(|| {
-                        sides::outgrown(world, body, &skin)
+                        sides::not_the_union(world, body, &skin)
                             .map(|(face, other)| SkinError::Crosses(SkinFace::Image(face), SkinFace::Image(other)))
                     }),
             };
@@ -1722,7 +1722,7 @@ fn shows_a_cap(world: &World, result: &[BodyId], solid: &Name) -> bool {
 }
 
 /// Whether the edge `edge` is concave in its middle: the solid fills more than half of the space around it there. The
-/// readings of a solid along its concave edges ask every edge so ([`concave_sets`], [`sides::outgrown`]).
+/// readings of a solid along its concave edges ask every edge so ([`concave_sets`], [`sides::not_the_union`]).
 ///
 /// # Cost
 /// The convexity of the edge at one place.

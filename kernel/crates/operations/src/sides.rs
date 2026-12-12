@@ -29,12 +29,18 @@
 //! sets of faces of the cut across several faces, two sets with faces on one surface facing one side joined, each
 //! with the shared faces that border it; one piece is the solid.
 //!
-//! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column.
+//! The same reading tells where a skin of the solid is no longer the union of the images of its pieces
+//! ([`not_the_union`]), without building them: a vertex of a cut that lies beyond the side of a face of its piece,
+//! two faces that share no piece and meet along a convex edge.
+//!
+//! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column; the
+//! questions of a skin take no boolean.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame, Implicit, Line, Plane, Surface};
 use pm_naming::Name;
@@ -316,6 +322,75 @@ fn against_side(face: FaceRef<'_>, vertex: VertexRef<'_>) -> Option<Comparison> 
     ))
 }
 
+/// The pieces of the solid `body` ([`pieces`]), each as a set of its faces.
+///
+/// # Cost
+/// That of [`pieces`] and one set per piece.
+fn piece_sets(world: &World, body: BodyId) -> Vec<BTreeSet<FaceId>> {
+    pieces(world, body)
+        .into_iter()
+        .map(|piece| piece.into_iter().collect())
+        .collect()
+}
+
+/// Two faces of the solid `body` between which `skin`, a skin of it, is no longer the union of the images of the pieces
+/// of the solid ([`pieces`]), both of `body`; none where the skin may be that union. A solid read by its pieces is the
+/// union of them, and its image the union of their images. The skin keeps the topology the solid shows and cannot
+/// know what one piece hides of another; asked without building the pieces, it is not their union where
+///
+/// - a vertex of a cut lies beyond the side of a face of its piece ([`outgrown`]): the skin has uncovered a corner of
+///   a piece that the solid hid, with the faces the solid showed;
+/// - two faces that share no piece meet along a convex edge ([`met_convexly`]): the skin has cut one piece by a face
+///   of another, where a union has them meet along concave edges.
+///
+/// Both hold in the solid given, by how its pieces are read: its faces hang together across the edges that are not
+/// concave.
+///
+/// # Preconditions
+/// `skin` is a skin of `body`, and `world` holds both.
+///
+/// # Cost
+/// The reading of the solid along its concave edges ([`pieces`]: the convexity of every edge at one place); then that
+/// of [`outgrown`] and of [`met_convexly`].
+pub(crate) fn not_the_union(world: &World, body: BodyId, skin: &Skin) -> Option<(FaceId, FaceId)> {
+    let pieces = piece_sets(world, body);
+    outgrown(world, body, skin, &pieces).or_else(|| met_convexly(world, skin, &pieces))
+}
+
+/// Two faces of a solid that share none of its pieces `pieces` and whose images in `skin`, a skin of the solid, meet
+/// along a convex edge at a face that changed ([`Skin::changed`]); none where no such edge is convex. The pieces of a
+/// solid are united: where a face of one meets a face of another across an edge, the solid fills more than half of the
+/// space around the edge. Along a convex edge the skin has cut one piece by a face of the other (the bottom of a block
+/// turned up into a column that lies flush in its side: the skin trims the column at the bottom, which bounds the
+/// block alone). A smooth edge is none: two pieces that touch along a common tangent plane meet so in their union.
+/// An edge at a step face is not asked: a step face is the image of no face.
+///
+/// # Cost
+/// Per edge of a face that changed its convexity at one place; per convex one the pieces of its two faces.
+fn met_convexly(world: &World, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Option<(FaceId, FaceId)> {
+    if pieces.len() < 2 {
+        return None;
+    }
+    let source_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().map(|&(old, new)| (new, old)).collect();
+    let changed = |face: FaceId| skin.changed.binary_search(&face).is_ok();
+    world.body(skin.body).edges().find_map(|edge| {
+        let mut sources = edge.lanes().map(|lane| source_of.get(&lane.face().id()).copied());
+        let (Some(Some(a)), Some(Some(b)), None) = (sources.next(), sources.next(), sources.next()) else {
+            return None;
+        };
+        if a == b || !(changed(a) || changed(b)) {
+            return None;
+        }
+        if pieces.iter().any(|piece| piece.contains(&a) && piece.contains(&b)) {
+            return None;
+        }
+        match edge.convexity((edge.t0() + edge.t1()) / 2.0) {
+            Convexity::Convex(_) => Some((a, b)),
+            Convexity::Concave(_) | Convexity::Smooth => None,
+        }
+    })
+}
+
 /// A vertex on a concave edge of the solid `body` that `skin`, a skin of it, puts beyond the side of a face of one of
 /// its pieces along its chain of concave edges, where the vertex lay within that side in the solid: a face of that
 /// piece at the vertex and the face whose side it left, both of `body`. None where every such vertex stays.
@@ -331,13 +406,13 @@ fn against_side(face: FaceRef<'_>, vertex: VertexRef<'_>) -> Option<Comparison> 
 /// at where no face that changed has a concave edge.
 ///
 /// # Preconditions
-/// `skin` is a skin of `body`, and `world` holds both.
+/// `skin` is a skin of `body`, and `world` holds both; `pieces` are the pieces of `body` ([`piece_sets`]).
 ///
 /// # Cost
 /// The convexity of every edge of the faces that changed, at one place; nothing more where none of them is concave.
-/// Else the reading of the solid along its concave edges ([`pieces`]), and per vertex of a chain with a face that
-/// changed and per face along that chain two signed distances.
-pub(crate) fn outgrown(world: &World, body: BodyId, skin: &Skin) -> Option<(FaceId, FaceId)> {
+/// Else that of every edge of the solid, and per vertex of a chain with a face that changed and per face along that
+/// chain two signed distances.
+fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Option<(FaceId, FaceId)> {
     let changed = |face: FaceId| skin.changed.binary_search(&face).is_ok();
     let touched = skin
         .changed
@@ -360,10 +435,6 @@ pub(crate) fn outgrown(world: &World, body: BodyId, skin: &Skin) -> Option<(Face
             }
         }
     }
-    let pieces: Vec<BTreeSet<FaceId>> = pieces(world, body)
-        .into_iter()
-        .map(|piece| piece.into_iter().collect())
-        .collect();
     let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
     let mut images_of: BTreeMap<VertexId, Vec<VertexId>> = BTreeMap::new();
     for &(old, new) in &skin.vertices {
@@ -866,10 +937,10 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_naming::Token;
-    use pm_numerics::{Transform, asin, cos, gauss_legendre, sin, tan};
+    use pm_numerics::{Transform, asin, atan, cos, gauss_legendre, sin, tan};
 
     use super::*;
-    use crate::boolean_tests::{ball, block, column_on, extruded, name_all};
+    use crate::boolean_tests::{ball, block, column_on, extruded, extruded_from, name_all};
     use crate::tests::segment;
 
     /// The names of the image as the skin gives them: every face keeps its own.
@@ -1625,7 +1696,8 @@ mod tests {
         let body = blocks_through_each_other(&mut world, -2.0);
         let near = plane_face(&world, body, away, sqrt(2.0));
         let skin = skin_of(&mut world, body, near, -1.5 / sqrt(2.0));
-        assert_eq!(outgrown(&world, body, &skin), None);
+        assert_eq!(outgrown(&world, body, &skin, &piece_sets(&world, body)), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
         assert_valid(&mut world, skin.body);
         let got = census(&world, &[skin.body]);
 
@@ -1647,7 +1719,9 @@ mod tests {
         let [right, back, top] = [(Vec3::X, 10.0), (Vec3::Y, 10.0), (Vec3::Z, 10.0)]
             .map(|(normal, at)| plane_face(&world, body, normal, at));
         let skin = skin_of(&mut world, body, near, -5.0 / sqrt(2.0));
-        let (beside, ending) = outgrown(&world, body, &skin).expect("a vertex beyond its piece");
+        let (beside, ending) =
+            outgrown(&world, body, &skin, &piece_sets(&world, body)).expect("a vertex beyond its piece");
+        assert_eq!(not_the_union(&world, body, &skin), Some((beside, ending)));
         assert_eq!(ending, right);
         assert!(beside == back || beside == top, "{beside:?}");
         assert_valid(&mut world, skin.body);
@@ -1708,12 +1782,126 @@ mod tests {
         assert_eq!(against_side(low_top, on_high), Some(Comparison::Greater));
 
         let skin = skin_of(&mut world, body, front, 1.0);
-        assert_eq!(outgrown(&world, body, &skin), None);
+        assert_eq!(outgrown(&world, body, &skin, &piece_sets(&world, body)), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
         assert_valid(&mut world, skin.body);
         let got = census(&world, &[skin.body]);
         let mut anew = World::new();
         let general = block_across_a_step(&mut anew, 2.0);
         assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    /// The block from (−22, −18, −16) to (22, 18, 16) with a column of radius 9 along x from x = −22 over 60, its axis
+    /// at y = 17 and z = 3: the column lies in the block and out of its side y = 18, and its start is one face with the
+    /// side x = −22 of the block. The bottom of the block lies on z = −16 − `slope` · x. Built of the two apart.
+    fn block_with_a_flush_column(world: &mut World, slope: f64) -> BodyId {
+        let (low, high) = (-16.0 + 22.0 * slope, -16.0 - 22.0 * slope);
+        let c = [
+            Vec3::new(-22.0, -18.0, 16.0),
+            Vec3::new(22.0, -18.0, 16.0),
+            Vec3::new(22.0, -18.0, high),
+            Vec3::new(-22.0, -18.0, low),
+        ];
+        let loops = [ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        }];
+        let front = Frame::new(Vec3::new(0.0, -18.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let block = extruded_from(world, 1, front, &loops, 36.0);
+        let along = Frame::new(Vec3::new(-22.0, 17.0, 3.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let column = column_on(world, 2, along, 9.0, 60.0);
+        let [body] = united(world, &[column], block)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    /// The skin of the block with a flush column with its bottom turned up about the line x = 0 in it until it lies on
+    /// z = −16 − `slope` · x, the solid, its bottom and the side of its column.
+    fn bottom_turned(world: &mut World, slope: f64) -> (Skin, BodyId, FaceId, FaceId) {
+        let body = block_with_a_flush_column(world, 0.0);
+        let bottom = plane_face(world, body, -Vec3::Z, 16.0);
+        let side = world
+            .body(body)
+            .faces()
+            .find(|face| matches!(face.surface(), Surface::Cylinder(_)))
+            .expect("the side of the column")
+            .id();
+        let turn = Transform::from_rotation_about(Vec3::new(0.0, 0.0, -16.0), Vec3::Y, atan(slope));
+        let face = world.face(bottom);
+        let plane = face
+            .surface()
+            .set_image(&turn, face.inner_point())
+            .expect("a plane turns")
+            .surface;
+        let moving = images(world, body, &[bottom], &FaceImage::moved(plane));
+        let skin = crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
+            .expect("the skin holds")
+            .expect("something is left");
+        (skin, body, bottom, side)
+    }
+
+    #[test]
+    fn a_face_of_one_piece_that_trims_another_meets_it_along_a_convex_edge() {
+        // The bottom turned up by 45°, onto z = −16 − x: at the side x = −22 it lies at z = 6, above the lowest line
+        // of the column at z = −6. The edge between that side and the face y = 18 of the block below the column
+        // collapses, and the skin lets the bottom grow on until it meets the column and trims it: a convex edge
+        // between the bottom, which bounds the block alone, and the side of the column. The solid is the block cut by
+        // the turned bottom united with the whole column.
+        let mut world = World::new();
+        let (skin, body, bottom, side) = bottom_turned(&mut world, 1.0);
+        let pieces = piece_sets(&world, body);
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        let met = met_convexly(&world, &skin, &pieces).expect("a convex edge between two pieces");
+        assert!(met == (bottom, side) || met == (side, bottom), "{met:?}");
+        assert_eq!(not_the_union(&world, body, &skin), Some(met));
+        assert_valid(&mut world, skin.body);
+        let too_small = volume(&world, skin.body);
+        world.remove_body(skin.body);
+
+        let turn = Transform::from_rotation_about(Vec3::new(0.0, 0.0, -16.0), Vec3::Y, atan(1.0));
+        let made = world
+            .move_faces(body, &[bottom], &turn, 0.0, keep)
+            .expect("the block cut and the column whole")
+            .expect("it moves");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+        let mut anew = World::new();
+        let general = block_with_a_flush_column(&mut anew, 1.0);
+        assert_same_census(&got, &census(&anew, &[general]));
+        assert!(too_small < got[0].3 - 1.0, "{too_small} against {got:?}");
+    }
+
+    #[test]
+    fn a_face_turned_short_of_another_piece_meets_no_face_of_it() {
+        // The bottom turned up by the slope 0.4: at the side x = −22 it lies at z = −7.2, below the lowest line of the
+        // column. No face of the block meets the column anew, and the skin is the image.
+        let mut world = World::new();
+        let (skin, body, ..) = bottom_turned(&mut world, 0.4);
+        assert_eq!(met_convexly(&world, &skin, &piece_sets(&world, body)), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        let got = census(&world, &[skin.body]);
+        let mut anew = World::new();
+        let general = block_with_a_flush_column(&mut anew, 0.4);
+        assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    #[test]
+    fn one_piece_has_no_other_to_meet() {
+        // The block across the step of a plate is a piece of its own, the stepped plate another; a block alone is one
+        // piece, and no edge of its skin is asked.
+        let mut world = World::new();
+        let alone = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        name_all(&mut world);
+        let top = plane_face(&world, alone, Vec3::Z, 10.0);
+        let skin = skin_of(&mut world, alone, top, 2.0);
+        let pieces = piece_sets(&world, alone);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(met_convexly(&world, &skin, &pieces), None);
     }
 
     #[test]
@@ -1725,11 +1913,11 @@ mod tests {
         name_all(&mut world);
         let top = plane_face(&world, alone, Vec3::Z, 10.0);
         let skin = skin_of(&mut world, alone, top, 2.0);
-        assert_eq!(outgrown(&world, alone, &skin), None);
+        assert_eq!(outgrown(&world, alone, &skin, &piece_sets(&world, alone)), None);
 
         let body = block_across_a_step(&mut world, 3.0);
         let top = plane_face(&world, body, Vec3::Z, 9.0);
         let skin = skin_of(&mut world, body, top, 2.0);
-        assert_eq!(outgrown(&world, body, &skin), None);
+        assert_eq!(outgrown(&world, body, &skin, &piece_sets(&world, body)), None);
     }
 }
