@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-12-180125. A bin with compartments, read from a STEP file: 182 faces, its opening narrowed by a lip under which the walls of the compartments end. Move Face raises the floor of one compartment by 14, past the tops of its two walls under the lip: the walls keep no region, and the floor meets the lip on both sides, 180 faces. The feature failed twice over. With the rounds of the file recognized as blends it aborted (a tolerance is finite and not negative, got inf): the patch of a candidate cut grew a face on a cone as far as its apex, where the change of the parameter around the axis that covers a reach has no bound, and the test that a curve stays on its surface took that change for a tolerance. Without them it failed with Crosses of the wall of the compartment and the wall of the next one on the same plane: the corner of the floor left that plane for the lip, and counted as a vertex of a cut that has left the side of a face of its piece, though its own wall, the face of that piece it lay on, had kept no region; behind that, the same of the two floors, one side of a piece of which one moved alone. The volume grows by 30761.78, the prism between the old floor and the new under the lip: 2202.656 x 12.335 + (80.98 x 1.665 - 1.665^2) x 27.2."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 180
+edges = 410
+vertices = 232
+genus = 0
+volume = 78124.75721051537
+area = 30741.62514158779
+centroid = [-0.0000000000001651818636695007, 1.4649750448706713, 8.980273386659421]

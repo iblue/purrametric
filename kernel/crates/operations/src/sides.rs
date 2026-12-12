@@ -767,10 +767,12 @@ fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>
         }
     }
     let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
+    let source_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().map(|&(old, new)| (new, old)).collect();
     let mut images_of: BTreeMap<VertexId, Vec<VertexId>> = BTreeMap::new();
     for &(old, new) in &skin.vertices {
         images_of.entry(old).or_default().push(new);
     }
+    let one_piece = |a: FaceId, b: FaceId| pieces.iter().any(|piece| piece.contains(&a) && piece.contains(&b));
     for chain in chains.groups() {
         let along: BTreeSet<FaceId> = chain
             .iter()
@@ -794,11 +796,7 @@ fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>
                     continue;
                 }
                 // A face at the vertex of a piece of the face: the vertex is a point of that piece.
-                let Some(&beside) = at.iter().find(|beside| {
-                    pieces
-                        .iter()
-                        .any(|piece| piece.contains(beside) && piece.contains(&face))
-                }) else {
+                let Some(&beside) = at.iter().find(|&&beside| one_piece(beside, face)) else {
                     continue;
                 };
                 // Only a vertex that lay within the side of the face in the solid is held to it.
@@ -809,21 +807,63 @@ fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>
                 let Some(&image) = image_of.get(&face) else {
                     continue;
                 };
+                // An image of the vertex is a point of that piece while it lies on the image of a face of it: where
+                // every such face at the vertex kept no region, the image lies on other pieces alone.
                 let left = images_of.get(&vertex.id()).is_some_and(|images| {
-                    images
-                        .iter()
-                        .any(|&point| match against_side(world.face(image), world.vertex(point)) {
-                            Some(Comparison::Greater) => true,
-                            Some(Comparison::Less | Comparison::Within) | None => false,
-                        })
+                    images.iter().any(|&point| {
+                        let point = world.vertex(point);
+                        let of_the_piece = point
+                            .faces()
+                            .filter_map(|on| source_of.get(&on.id()))
+                            .any(|&source| one_piece(source, face));
+                        of_the_piece
+                            && match against_side(world.face(image), point) {
+                                Some(Comparison::Greater) => true,
+                                Some(Comparison::Less | Comparison::Within) | None => false,
+                            }
+                    })
                 });
-                if left {
+                if left
+                    && pieces
+                        .iter()
+                        .filter(|piece| piece.contains(&beside) && piece.contains(&face))
+                        .all(|piece| keeps_its_sides(world, piece, &image_of))
+                {
                     return Some((beside, face));
                 }
             }
         }
     }
     None
+}
+
+/// Whether the faces of the piece `piece` that have one side in the solid ([`have_one_side`]) have one side under
+/// `image_of` as well, which gives per face of the solid its image in a skin of it; a face without an image, which
+/// kept no region, is not asked. Two faces of a piece on one surface facing one side are one side of it, the parts
+/// other pieces leave of it, and a piece is read by its sides only while each side has one image. Where one of two
+/// such faces moves alone (one of the two parts of a top that a bar crosses, raised), the piece has two sides where it
+/// had one: it is no longer what its sides say, and they tell nothing of where it ends.
+///
+/// # Cost
+/// Per pair of faces of the piece a comparison of their surfaces, and of those of their images where they have one
+/// side.
+fn keeps_its_sides(world: &World, piece: &BTreeSet<FaceId>, image_of: &BTreeMap<FaceId, FaceId>) -> bool {
+    let faces: Vec<FaceId> = piece.iter().copied().collect();
+    // The extent of the piece, over which directions count, found once and only where a direction decides.
+    let found = OnceCell::new();
+    let extent = || *found.get_or_init(|| extent_of(world, &faces));
+    let side_of = |face: FaceId| {
+        let face = world.face(face);
+        (face.surface(), face.facing())
+    };
+    faces.iter().enumerate().all(|(k, &a)| {
+        faces[k + 1..].iter().all(|&b| {
+            let (Some(&image_a), Some(&image_b)) = (image_of.get(&a), image_of.get(&b)) else {
+                return true;
+            };
+            !have_one_side(side_of(a), side_of(b), extent) || have_one_side(side_of(image_a), side_of(image_b), extent)
+        })
+    })
 }
 
 /// A point at which the face `face` of the piece of the faces `faces` bounds that piece: its inner point where the
@@ -2688,6 +2728,129 @@ mod tests {
         crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep, LoopsAsked::Changed)
             .expect("the skin holds")
             .expect("something is left")
+    }
+
+    /// The tray between the origin and (60, 30, 100), open towards +y, with two compartments along z, from 10 to 48
+    /// and from 52 to 90: the floor of each at the height `floors` gives it, its walls at x = 10 and x = 50 up to
+    /// y = 25, and a lip above them that narrows the opening to between x = 15 and x = 45 at the top. The wall between
+    /// the two ends at y = 28, under the top, so that the lips run on over it and the edges of the two compartments
+    /// hang together there. The walls of the two at x = 10 lie on one plane facing one side, as do those at x = 50
+    /// and, at one height, the floors. A floor above y = 25 lies between the lips, and its compartment has no walls.
+    fn tray(world: &mut World, floors: [f64; 2]) -> BodyId {
+        let whole = block(world, 1, Vec3::ZERO, Vec3::new(60.0, 30.0, 100.0));
+        // The space over the wall between the two is that of a compartment with its floor on the wall.
+        let spaces = [(10.0, 38.0, floors[0]), (52.0, 38.0, floors[1]), (47.0, 6.0, 28.0)];
+        let tools: Vec<BodyId> = spaces
+            .into_iter()
+            .zip(2..)
+            .map(|((z, length, floor), n)| {
+                let at = |x: f64, y: f64| Vec3::new(x, y, z);
+                // The section of the space, counterclockwise about z, on beyond the top of the block.
+                let above = [at(45.0, 30.0), at(45.0, 35.0), at(15.0, 35.0), at(15.0, 30.0)];
+                let mut c = if floor < 25.0 {
+                    vec![at(10.0, floor), at(50.0, floor), at(50.0, 25.0)]
+                } else {
+                    vec![at(floor - 15.0, floor), at(75.0 - floor, floor)]
+                };
+                c.extend(above);
+                if floor < 25.0 {
+                    c.push(at(10.0, 25.0));
+                }
+                let loops = [ProfileLoop {
+                    segments: (0..c.len())
+                        .map(|i| segment(c[i], c[(i + 1) % c.len()], i as u32 + 1))
+                        .collect(),
+                    corners: c.clone(),
+                }];
+                extruded(world, n, z, &loops, length)
+            })
+            .collect();
+        let done = world
+            .boolean(whole, &tools, BoolOp::Subtract)
+            .expect("two compartments");
+        world.merge_faces_along(&done.edges);
+        name_all(world);
+        done.bodies[0]
+    }
+
+    /// The face of the tray on the plane with the unit normal `normal` at the distance `at` from the origin along it,
+    /// in the first compartment (`first`) or in the second.
+    fn of_compartment(world: &World, body: BodyId, normal: Vec3, at: f64, first: bool) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|face| {
+                let uv = face.inner_point();
+                (face.normal(uv) - normal).length() < 1e-9
+                    && (face.point(uv).dot(normal) - at).abs() < 1e-9
+                    && (face.point(uv).z < 50.0) == first
+            })
+            .map(|face| face.id())
+            .expect("a face of the compartment")
+    }
+
+    #[test]
+    fn a_floor_raised_past_its_walls_is_held_to_the_sides_of_no_piece_it_has_left() {
+        // The floor of the first compartment raised from y = 10 to y = 27, past the tops of its walls at y = 25: the
+        // walls keep no region, and the floor meets the lips. A corner of the floor lay on the wall x = 10, one side
+        // with the wall of the second compartment on the same plane; its image lies on the lip at x = 12, in front of
+        // that plane, and on no face of that piece. The two floors were one side as well and are two now: their piece
+        // is not read by its sides under these images. Nothing was hidden and nothing is uncovered: the skin is the
+        // tray built so.
+        let mut world = World::new();
+        let body = tray(&mut world, [10.0, 10.0]);
+        let [floor, other_floor] = [true, false].map(|first| of_compartment(&world, body, Vec3::Y, 10.0, first));
+        let [wall, other_wall] = [true, false].map(|first| of_compartment(&world, body, Vec3::X, 10.0, first));
+        let pieces = piece_sets(&world, body);
+        let piece_of = |a: FaceId, b: FaceId| {
+            pieces
+                .iter()
+                .find(|piece| piece.contains(&a) && piece.contains(&b))
+                .expect("two faces on one surface facing one side are of one piece")
+        };
+        let skin = skin_of(&mut world, body, floor, 17.0);
+        let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
+        assert!(!image_of.contains_key(&wall), "the wall keeps no region");
+        assert!(keeps_its_sides(&world, piece_of(wall, other_wall), &image_of));
+        assert!(!keeps_its_sides(&world, piece_of(floor, other_floor), &image_of));
+        assert_eq!(outgrown(&world, body, &skin, &pieces), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        let got = census(&world, &[skin.body]);
+
+        let mut anew = World::new();
+        let general = tray(&mut anew, [27.0, 10.0]);
+        assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    #[test]
+    fn a_side_of_a_piece_in_two_parts_is_one_side_while_both_have_one_image() {
+        // The floor of the first compartment raised by 5, its walls staying: the two floors, one side of their piece
+        // in the solid, are two sides. With both floors raised alike the side keeps one image.
+        let mut world = World::new();
+        let body = tray(&mut world, [10.0, 10.0]);
+        let [floor, other_floor] = [true, false].map(|first| of_compartment(&world, body, Vec3::Y, 10.0, first));
+        let pieces = piece_sets(&world, body);
+        let piece = pieces
+            .iter()
+            .find(|piece| piece.contains(&floor) && piece.contains(&other_floor))
+            .expect("the two floors are of one piece");
+        for (moved, kept) in [(vec![floor], false), (vec![floor, other_floor], true)] {
+            let moving = images(&world, body, &moved, &FaceImage::offset(5.0));
+            let skin = crate::skin::solid_skin(
+                &mut world,
+                body,
+                |face| moving[&face].clone(),
+                keep,
+                LoopsAsked::Changed,
+            )
+            .expect("the skin holds")
+            .expect("something is left");
+            let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
+            assert_eq!(keeps_its_sides(&world, piece, &image_of), kept, "{moved:?}");
+            assert_eq!(outgrown(&world, body, &skin, &pieces), None, "{moved:?}");
+            world.remove_body(skin.body);
+        }
     }
 
     #[test]
