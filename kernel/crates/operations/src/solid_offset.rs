@@ -1065,13 +1065,14 @@ pub(crate) fn offset_solid(
 /// operation ([`crate::OperationsWorld::local_operation`], [`Reading::Pieces`]). The new solids, named by `name`.
 ///
 /// # Preconditions
-/// `body` is a solid; not every image is the identity.
+/// `body` is a solid; not every image is the identity; `name` gives the body a name it gives no face of `body`
+/// ([`SkinCell`]).
 ///
 /// # Errors
 /// Those of [`crate::OperationsWorld::offset_solid`].
 ///
 /// # Cost
-/// That of [`regularized`].
+/// That of [`regularized`], and the name of every face of `body` once.
 pub(crate) fn image_of_solid(
     world: &mut World,
     body: BodyId,
@@ -1087,6 +1088,14 @@ pub(crate) fn image_of_solid(
     assert!(
         !images.values().all(FaceImage::is_identity),
         "a local operation moves a face of the solid: not every image is the identity"
+    );
+    let whole = name(SkinCell::Body);
+    assert!(
+        world
+            .body(body)
+            .faces()
+            .all(|face| name(SkinCell::Face(face.id(), face.name())) != whole),
+        "the image of a solid names the body as none of its faces: what is no face of the solid carries that name"
     );
     regularized(world, body, &BTreeSet::new(), &images, &name, reading)
 }
@@ -1474,7 +1483,8 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// continued on its surfaces to the image of the foot). Each piece is taken by the same rule ([`regularized`]), with
 /// its caps and those of `body` (`caps`) as the cuts taken already; a piece of which nothing is left is left out of
 /// the union or the difference ([`combined`]). Without features, a cut across several faces ([`cut_across_faces`]).
-/// Where neither gives an image (none is found, the image of a piece fails, or their combination fails), the solid
+/// Where neither gives an image (none is found, the image of a piece fails, their combination fails, or a cap shows
+/// in it, [`shows_a_cap`]), the solid
 /// read as a union of pieces each the intersection of the sides of its faces ([`sides::image_as_union`]): every
 /// reading that holds gives the image of the solid, so the order decides only what is tried first. None where no
 /// reading gives an image: no piece helps, and the pieces made are removed; the failure of the reading by features or
@@ -1515,18 +1525,23 @@ fn decomposed(
             .collect()
     };
     // The image of a piece, which is removed, its faces from `kept` in their places; none where its skin fails and
-    // no piece of it helps.
+    // no piece of it helps. The image of a face that closes the piece at a foot of `feature` is named as the solid,
+    // not as the foot face it comes from: it is a cap, no face of the solid ([`shows_a_cap`]).
     let image_of = |world: &mut World,
                     piece: &Piece,
                     feature: Option<&Feature>,
                     kept: &[FaceId]|
      -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
+        let closing = piece.caps(&BTreeSet::new(), feature);
         let offset = regularized(
             world,
             piece.body,
             &piece.caps(caps, feature),
             &moved(piece, kept),
-            &|cell| name(piece.source_of(cell)),
+            &|cell| match cell {
+                SkinCell::Face(face, _) if closing.contains(&face) => name(SkinCell::Body),
+                cell => name(piece.source_of(cell)),
+            },
             reading,
         );
         world.remove_body(piece.body);
@@ -1667,15 +1682,37 @@ fn decomposed(
         }
         Ok(Some(result))
     };
+    // A combination in which a cap shows is no image: a piece closed by caps has left the rest elsewhere than at its
+    // foot. A piece with caps of its own keeps them until the solid it was taken from is combined.
+    let by_pieces = match by_pieces(world) {
+        Ok(Some(result)) if caps.is_empty() && shows_a_cap(world, &result, &name(SkinCell::Body)) => {
+            remove_all(world, &result);
+            Ok(None)
+        }
+        Ok(Some(result)) => return Ok(Some(result)),
+        failed => failed,
+    };
     // Where neither gives an image, a solid that is a union of pieces, each the intersection of the sides of its
     // faces, is that of the sides of their images: every reading that holds gives the image of the solid.
-    match by_pieces(world) {
-        Ok(Some(result)) => Ok(Some(result)),
-        failed => match sides::image_as_union(world, body, images, name) {
-            Some(result) => Ok(Some(result)),
-            None => failed,
-        },
+    match sides::image_as_union(world, body, images, name) {
+        Some(result) => Ok(Some(result)),
+        None => by_pieces,
     }
+}
+
+/// Whether a face of the solids `result`, the pieces of a solid combined, is the image of a cap: it carries `solid`,
+/// the name of the solid, as [`decomposed`] names the image of every face that closes a piece at a foot. A cap closes
+/// what the solid shows of a feature and lies hidden in the rest of the solid at the foot; it is no face of the
+/// solid. It shows where the image of the feature has left the image of the rest elsewhere than at its foot (a column
+/// lying along the side of another, lengthened out of the end of the other): the combination then has a face on the
+/// surface of the foot face that faces into it.
+///
+/// # Cost
+/// The names of the faces of the result.
+fn shows_a_cap(world: &World, result: &[BodyId], solid: &Name) -> bool {
+    result
+        .iter()
+        .any(|&made| world.body(made).faces().any(|face| face.name() == solid))
 }
 
 /// The faces of `body` read along its concave edges: the shared faces, each at a vertex where a chain of concave

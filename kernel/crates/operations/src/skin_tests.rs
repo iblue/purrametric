@@ -13,6 +13,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, extruded, name_all};
+use crate::local_sweep_tests::keep;
 use crate::prelude::*;
 use crate::tests::segment as side;
 use crate::tests::{segment, slot};
@@ -542,7 +543,7 @@ fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
     let body = world.knit(&[sides, bottom], true).expect("a closed surface").body;
     name_all(&mut world);
     let offset = world
-        .offset_solid(body, |_| FaceImage::offset(-1.0), |_| name(Token::Body, 9))
+        .offset_solid(body, |_| FaceImage::offset(-1.0), keep)
         .expect("the solid has an offset");
     let [offset] = offset.as_slice() else {
         panic!("one solid, got {offset:?}");
@@ -854,7 +855,7 @@ fn a_shell_turned_inside_out_leaves_nothing_and_a_cavity_keeps_pointing_into_its
                     FaceImage::identity()
                 }
             },
-            |_| name(Token::Body, 9),
+            keep,
         )
         .expect("a shorter column");
     // What is cut off lies above the ball.
@@ -913,7 +914,7 @@ fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out_and_nothing
     name_all(&mut world);
     let before = sizes(&world);
     let nothing = world
-        .offset_solid(body, |_| FaceImage::offset(-2.0), |_| name(Token::Body, 9))
+        .offset_solid(body, |_| FaceImage::offset(-2.0), keep)
         .expect("nothing is left");
     assert!(nothing.is_empty(), "{nothing:?}");
     assert_eq!(sizes(&world), before, "nothing is added to the world");
@@ -1146,7 +1147,7 @@ fn a_face_without_loops_is_its_image_on_the_whole_of_its_surface() {
     let skin = crate::skin::solid_skin(&mut world, body, |_| FaceImage::offset(-12.0), |_| name(Token::Body, 9));
     assert!(matches!(skin, Ok(None)), "{skin:?}");
     let nothing = world
-        .offset_solid(body, |_| FaceImage::offset(-12.0), |_| name(Token::Body, 9))
+        .offset_solid(body, |_| FaceImage::offset(-12.0), keep)
         .expect("nothing is left");
     assert!(nothing.is_empty(), "{nothing:?}");
     assert_eq!(sizes(&world), before, "nothing is added to the world");

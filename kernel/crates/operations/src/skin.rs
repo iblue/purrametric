@@ -469,6 +469,12 @@ impl Carry {
 /// What of a skin gets a name from the caller: each cell by the object of the world it comes from, with that object's
 /// name, so that a caller that split faces or made edges before the skin (whose pieces share a name, or have none yet)
 /// tells its cells apart by their IDs.
+///
+/// Where the image of a solid is taken ([`crate::OperationsWorld::offset_solid`],
+/// [`crate::OperationsWorld::local_operation`]), the caller gives the body a name it gives no face of the solid: a
+/// face that only closes a piece of the solid while it is taken apart (a cap at the foot of a feature, a face of the
+/// cube the sides of its faces are taken in) is no face of the solid; it carries the name of the body, and by that
+/// name the operation tells that such a face would be a face of the result.
 #[derive(Clone, Copy, Debug)]
 pub enum SkinCell<'a> {
     /// The new body.

@@ -1228,9 +1228,9 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 44] = [
-    2, 4, 6, 7, 8, 9, 10, 13, 20, 22, 23, 25, 30, 31, 32, 34, 37, 41, 44, 47, 49, 50, 53, 54, 55, 56, 58, 59, 60, 62,
-    64, 66, 70, 73, 75, 79, 81, 83, 85, 86, 87, 95, 98, 99,
+const PASSING: [usize; 49] = [
+    2, 4, 6, 7, 8, 9, 10, 13, 14, 18, 20, 22, 23, 25, 30, 31, 32, 34, 35, 37, 41, 43, 44, 47, 49, 50, 53, 54, 55, 56,
+    57, 58, 59, 60, 62, 64, 66, 70, 73, 75, 79, 81, 83, 85, 86, 87, 95, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1270,6 +1270,53 @@ fn the_layouts_50_to_74_that_pass_stay_passing() {
 #[test]
 fn the_layouts_75_to_99_that_pass_stay_passing() {
     assert_layouts_pass(75..GATE_LAYOUTS);
+}
+
+#[test]
+fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap() {
+    // A column of radius 12 along z from 0 to 60, and a column of radius 6 lying along its side, half in it, from
+    // (10, 0, 10) over 40 along a direction that leans a little: both its ends are cut by the side of the thick one.
+    // Its start moved out by 30 leaves the thick column through the end at z = 0. Read as a feature on the side of the
+    // thick column it is closed by a cap on that cylinder, which would show below z = 0; the result has no such face
+    // and is the two columns united, the thin one lengthened.
+    let lean = Vec3::new(0.1, 0.05, 1.0);
+    let axis = lean * (1.0 / lean.length());
+    let model = Model {
+        pieces: vec![
+            Piece::column(Vec3::ZERO, Vec3::Z, 12.0, 60.0),
+            Piece::column(Vec3::new(10.0, 0.0, 10.0), axis, 6.0, 40.0),
+        ],
+    };
+    assert_eq!(model.shows_all(), Ok(true));
+    let case = FuzzCase {
+        model: model.clone(),
+        rounds: Vec::new(),
+        radius: ROUND_RADIUS,
+        edits: vec![Edit {
+            face: (1, 1),
+            motion: Transform::IDENTITY,
+            distance: 30.0,
+        }],
+    };
+    let outcome = run(&case);
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+    // No face of what the operation gives faces into its piece.
+    let mut world = World::new();
+    let bodies = model.united(&mut world).expect("the union");
+    let start = model.faces(&world, bodies[0], (1, 1));
+    let moved = world
+        .move_faces(bodies[0], &start, &Transform::IDENTITY, 30.0, keep)
+        .expect("the column lengthened")
+        .expect("it moves");
+    let after = model.with_moved(&[(1, 1)], &Transform::IDENTITY, 30.0);
+    for face in moved.iter().flat_map(|&solid| world.body(solid).faces()) {
+        let against = after
+            .pieces
+            .iter()
+            .flat_map(|piece| piece.sides.iter())
+            .any(|side| side.lies_against(face));
+        assert!(!against, "{:?} faces into its piece", face.name());
+    }
 }
 
 /// Prints the faces of `bodies`: per solid its counts and volume, per face its surface, a point of it and its area.

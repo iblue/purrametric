@@ -1931,7 +1931,8 @@ pub trait OperationsWorld {
     /// of a decomposition of which nothing is left is left out of the union or the difference.
     ///
     /// # Preconditions
-    /// `body` is a solid; not every image is the identity.
+    /// `body` is a solid; not every image is the identity; `name` gives the body a name it gives no face of `body`
+    /// ([`SkinCell`]).
     ///
     /// # Errors
     /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where no decomposition helps: those of
@@ -1987,7 +1988,12 @@ pub trait OperationsWorld {
     ///
     /// // Only the top moves, up by 2: a plate of 10 × 10 × 5, the sides grown to the new top.
     /// let image = |face| if face == top { FaceImage::offset(2.0) } else { FaceImage::identity() };
-    /// let raised = world.offset_solid(plate, image, |_| name(6)).expect("a box has an offset");
+    /// let raised = world
+    ///     .offset_solid(plate, image, |cell| match cell {
+    ///         SkinCell::Body => name(6),
+    ///         SkinCell::Face(..) | SkinCell::Step(..) => name(7),
+    ///     })
+    ///     .expect("a box has an offset");
     /// let volume = world.body(raised[0]).mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 500.0).abs() < 1e-6);
     /// ```
@@ -2027,7 +2033,7 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// `body` is a solid; `chosen` is not empty and holds faces of `body`; the image of a face chosen that is no blend
-    /// is not the identity.
+    /// is not the identity; `name` gives the body a name it gives no face of `body` ([`SkinCell`]).
     ///
     /// # Errors
     /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend: nothing would change.
@@ -2168,7 +2174,8 @@ pub trait OperationsWorld {
     /// The new solids, as [`OperationsWorld::offset_solid`] gives them; `body` stays.
     ///
     /// # Preconditions
-    /// `body` is a solid of this world; every face of `faces` is one of its faces.
+    /// `body` is a solid of this world; every face of `faces` is one of its faces; `name` gives the body a name it
+    /// gives no face of `body` ([`SkinCell`]).
     ///
     /// # Errors
     /// [`DraftError::NoNeutralCurve`] and [`DraftError::NotDraftable`] with the first face whose surface has no drafted
@@ -2187,6 +2194,7 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::SkinCell;
     /// use pm_operations::prelude::*;
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{Facing, World};
@@ -2204,7 +2212,12 @@ pub trait OperationsWorld {
     /// let sides: Vec<_> =
     ///     world.body(plate).faces().filter(|f| f.normal(f.inner_point()).z.abs() < 0.5).map(|f| f.id()).collect();
     /// let draft = Draft::new(Vec3::ZERO, Vec3::Z, 5f64.to_radians());
-    /// let drafted = world.draft_faces(plate, &sides, &draft, |_| name(4)).expect("a frustum");
+    /// // The solid is named apart from its faces.
+    /// let named = |cell: SkinCell<'_>| match cell {
+    ///     SkinCell::Body => name(4),
+    ///     SkinCell::Face(..) | SkinCell::Step(..) => name(5),
+    /// };
+    /// let drafted = world.draft_faces(plate, &sides, &draft, named).expect("a frustum");
     /// let (a, b) = (10.0, 10.0 - 6.0 * 5f64.to_radians().tan());
     /// let volume = world.body(drafted[0]).mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - (a * a + a * b + b * b)).abs() < 1e-6);
@@ -2241,7 +2254,7 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// `body` is a solid of this world; every face of `faces` is one of its faces; `motion` is no reflection;
-    /// `distance` is finite.
+    /// `distance` is finite; `name` gives the body a name it gives no face of `body` ([`SkinCell`]).
     ///
     /// # Errors
     /// [`MoveFacesError::NoImage`] with the first face whose surface has no image, before anything changes;
@@ -2258,6 +2271,7 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Transform, Vec2, Vec3};
+    /// use pm_operations::SkinCell;
     /// use pm_operations::prelude::*;
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{Facing, World};
@@ -2272,12 +2286,17 @@ pub trait OperationsWorld {
     ///     .expect("corners apart");
     /// let plate = world.thicken(sheet, 3.0, 0.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
+    /// // The solid is named apart from its faces.
+    /// let named = |cell: SkinCell<'_>| match cell {
+    ///     SkinCell::Body => name(4),
+    ///     SkinCell::Face(..) | SkinCell::Step(..) => name(5),
+    /// };
     /// // Shifted in its plane the top stays where it is: nothing changes.
     /// let slide = Transform::from_translation(Vec3::new(4.0, -2.0, 0.0));
-    /// assert_eq!(world.move_faces(plate, &[top], &slide, 0.0, |_| name(4)), Ok(None));
+    /// assert_eq!(world.move_faces(plate, &[top], &slide, 0.0, named), Ok(None));
     /// // Shifted askew it moves by the part along its normal: the plate is 5 high.
     /// let lift = Transform::from_translation(Vec3::new(4.0, -2.0, 2.0));
-    /// let moved = world.move_faces(plate, &[top], &lift, 0.0, |_| name(4)).expect("a plate").expect("it moves");
+    /// let moved = world.move_faces(plate, &[top], &lift, 0.0, named).expect("a plate").expect("it moves");
     /// let volume = world.body(moved[0]).mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 500.0).abs() < 1e-6);
     /// ```
@@ -2325,8 +2344,8 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
-    /// use pm_operations::FaceImage;
     /// use pm_operations::prelude::*;
+    /// use pm_operations::{FaceImage, SkinCell};
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{Facing, World};
     ///
@@ -2341,7 +2360,12 @@ pub trait OperationsWorld {
     /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
     /// let image = |face| if face == top { FaceImage::identity() } else { FaceImage::offset(-1.0) };
-    /// let offset = world.offset_solid(plate, image, |_| name(4)).expect("a box has an offset");
+    /// let offset = world
+    ///     .offset_solid(plate, image, |cell| match cell {
+    ///         SkinCell::Body => name(4),
+    ///         SkinCell::Face(..) | SkinCell::Step(..) => name(5),
+    ///     })
+    ///     .expect("a box has an offset");
     ///
     /// assert!(world.subtract_nested(plate, offset[0]));
     /// let volume = world.body(plate).mass_properties(1e-9).expect("converges").volume;

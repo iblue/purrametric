@@ -826,12 +826,7 @@ fn block_and_column_moved(which: OfBlockAndColumn, distance: f64) -> Vec<Census>
     assert!(!faces.is_empty(), "{which:?}");
     name_all(&mut world);
     let result = world
-        .local_operation(
-            body,
-            &faces,
-            |_| FaceImage::offset(distance),
-            |_| name(Token::MoveFace, 9),
-        )
+        .local_operation(body, &faces, |_| FaceImage::offset(distance), keep)
         .unwrap_or_else(|error| panic!("{which:?} by {distance}: {error:?}"));
     name_all(&mut world);
     for &made in &result {
@@ -901,6 +896,22 @@ fn a_column_through_the_bottom_of_a_block_is_cut_from_it_across_several_faces() 
             block_and_column_moved(which, distance);
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "names the body as none of its faces")]
+fn a_solid_named_as_its_faces_is_refused_by_a_local_operation() {
+    // The callback gives the solid the name it gives every face: a face that only closes a piece of the solid could
+    // not be told from a face of the solid.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let top = world
+        .body(body)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).z > 0.5)
+        .expect("the top")
+        .id();
+    let _ = world.local_operation(body, &[top], |_| FaceImage::offset(1.0), |_| name(Token::MoveFace, 9));
 }
 
 #[test]
