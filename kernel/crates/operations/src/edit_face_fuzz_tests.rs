@@ -1,0 +1,1524 @@
+//! A fuzz of Edit Face ([`crate::OperationsWorld::move_faces`]) over solids built of pieces, as the reports of Edit
+//! Face have them: blocks, columns, balls and rings of a torus, united, also with a face that several pieces have (the
+//! bottom two rings stand on, the side of a block that the start of a column lies in). Each face of such a solid is
+//! moved by the motions of Edit Face (a shift, a turn or a scaling about the middle of the face, an offset, two of them
+//! in a row), with and without a round, each against the general case.
+//!
+//! A piece is the intersection of its sides ([`Side`]): a block of six planes, a column of a cylinder between two
+//! planes, a ball, a ring of a torus between two planes through its axis on a bottom plane. A torus is not convex, and
+//! a plane through its axis meets its tube twice; each of the two planes that end a ring ends it on its own half of
+//! the tube only, as the face on it does ([`Piece::ends`]). The general case is the
+//! solid built with the face already moved as the rule moves a surface taken as a set: every side the moved face lies
+//! on (one side of one piece, or one of each piece that has the face) replaced by its image, each piece built anew as
+//! the intersection of its sides, the pieces united, and the edges between the same faces rounded alike. A case passes
+//! as in the sweep of the local operation ([`Outcome::passes`]).
+//!
+//! The general case is the result only where the solid determines its pieces: a piece is known by the sides the solid
+//! shows of it, and of what the rest hides of a piece the solid knows only that it lies inside. A side is shown where a
+//! face on it meets a face on another side of its piece along an edge of the piece ([`Model::shows`]); a column whose
+//! start lies inside a block, or in the middle of a side of it without an edge, does not show its start. A case is one
+//! only where the solid its last motion is applied to shows every side of every piece.
+//!
+//! [`explore`] draws layouts from a seed, runs their cases and prints one line per case, chosen by the environment;
+//! the tests of this module run the layouts whose cases all pass.
+
+use std::f64::consts::{PI, TAU};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::{Transform, Vec3, acos, cos, sin, sqrt};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, Direction, FaceId, FaceRef, Facing, World};
+
+use crate::boolean_tests::{ball_in, block, column_on, name_all};
+use crate::face_motion_sweep_tests::{EndPlane, beyond, pivot_of};
+use crate::local_sweep_tests::{
+    Assembled, Measure, Outcome, Stream, abort_text, general_of, judged, keep, measures, rounded, run_all, shown_anew,
+};
+use crate::prelude::*;
+use crate::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+
+/// A side of a piece: a surface with the material of the piece on one side of it.
+///
+/// Invariant: `normal` and `axis` are unit vectors.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Side {
+    /// What lies behind the plane through `point` whose normal `normal` points out of the material.
+    Plane { point: Vec3, normal: Vec3 },
+    /// The inside of the cylinder of radius `radius` about the line through `origin` along `axis`.
+    Cylinder { origin: Vec3, axis: Vec3, radius: f64 },
+    /// The inside of the sphere of radius `radius` about `centre`.
+    Sphere { centre: Vec3, radius: f64 },
+    /// The inside of the tube of radius `minor` about the circle of radius `major` about `centre` across `axis`. `seam`
+    /// is a unit vector across the axis: the direction from the centre in which the tube of a ring is built in two
+    /// halves, the middle of its arc.
+    Torus {
+        centre: Vec3,
+        axis: Vec3,
+        seam: Vec3,
+        major: f64,
+        minor: f64,
+    },
+}
+
+/// How far a point may lie outside a side and still count as within it, and how far a surface of a face may lie from
+/// the surface of a side and still be it, in mm: far above the rounding of a built solid, far below every size of the
+/// fuzz.
+const ON: f64 = 1e-6;
+
+/// How far two unit vectors may differ and still be one direction: as [`ON`], for a direction.
+const ALONG: f64 = 1e-8;
+
+impl Side {
+    /// The side under `motion`, a similarity: the surface built from the images of its elements.
+    fn moved(self, motion: &Transform) -> Side {
+        let k = motion.length_factor();
+        match self {
+            Side::Plane { point, normal } => Side::Plane {
+                point: motion.apply_point(point),
+                normal: motion.apply_direction(normal),
+            },
+            Side::Cylinder { origin, axis, radius } => Side::Cylinder {
+                origin: motion.apply_point(origin),
+                axis: motion.apply_direction(axis),
+                radius: radius * k,
+            },
+            Side::Sphere { centre, radius } => Side::Sphere {
+                centre: motion.apply_point(centre),
+                radius: radius * k,
+            },
+            Side::Torus {
+                centre,
+                axis,
+                seam,
+                major,
+                minor,
+            } => Side::Torus {
+                centre: motion.apply_point(centre),
+                axis: motion.apply_direction(axis),
+                seam: motion.apply_direction(seam),
+                major: major * k,
+                minor: minor * k,
+            },
+        }
+    }
+
+    /// The side offset by `distance` out of the material.
+    fn offset(self, distance: f64) -> Side {
+        match self {
+            Side::Plane { point, normal } => Side::Plane {
+                point: point + normal * distance,
+                normal,
+            },
+            Side::Cylinder { origin, axis, radius } => Side::Cylinder {
+                origin,
+                axis,
+                radius: radius + distance,
+            },
+            Side::Sphere { centre, radius } => Side::Sphere {
+                centre,
+                radius: radius + distance,
+            },
+            Side::Torus {
+                centre,
+                axis,
+                seam,
+                major,
+                minor,
+            } => Side::Torus {
+                centre,
+                axis,
+                seam,
+                major,
+                minor: minor + distance,
+            },
+        }
+    }
+
+    /// How far `p` lies outside the side: negative within the material.
+    fn outside(self, p: Vec3) -> f64 {
+        match self {
+            Side::Plane { point, normal } => (p - point).dot(normal),
+            Side::Cylinder { origin, axis, radius } => {
+                let off = p - origin;
+                (off - axis * off.dot(axis)).length() - radius
+            }
+            Side::Sphere { centre, radius } => (p - centre).length() - radius,
+            Side::Torus {
+                centre,
+                axis,
+                major,
+                minor,
+                ..
+            } => {
+                let off = p - centre;
+                let up = off.dot(axis);
+                let out = (off - axis * up).length() - major;
+                sqrt(out * out + up * up) - minor
+            }
+        }
+    }
+
+    /// Whether the side bounds anything: a radius that is not positive leaves nothing of its piece.
+    fn is_there(self) -> bool {
+        match self {
+            Side::Plane { .. } => true,
+            Side::Cylinder { radius, .. } | Side::Sphere { radius, .. } => radius > 0.0,
+            Side::Torus { major, minor, .. } => minor > 0.0 && major > minor,
+        }
+    }
+
+    /// Whether `face` lies on the surface of the side, facing out of its material.
+    fn lies_on(self, face: FaceRef<'_>) -> bool {
+        self.lies_facing(face, true)
+    }
+
+    /// Whether `face` lies on the surface of the side, facing into its material: no face of a solid built of the piece
+    /// does; a face that closed a piece of the solid while it was taken apart would.
+    fn lies_against(self, face: FaceRef<'_>) -> bool {
+        self.lies_facing(face, false)
+    }
+
+    /// Whether `face` lies on the surface of the side, facing out of its material (`out`) or into it.
+    fn lies_facing(self, face: FaceRef<'_>, out: bool) -> bool {
+        let same = |a: f64, b: f64| (a - b).abs() <= ON;
+        let parallel = |a: Vec3, b: Vec3| a.cross(b).length() <= ALONG;
+        let outward = (face.facing() == Facing::Outward) == out;
+        match (self, face.surface()) {
+            (Side::Plane { point, normal }, Surface::Plane(_)) => {
+                let uv = face.inner_point();
+                let facing = if out { normal } else { -normal };
+                (face.normal(uv) - facing).length() <= ALONG && same((face.point(uv) - point).dot(normal), 0.0)
+            }
+            (Side::Cylinder { origin, axis, radius }, Surface::Cylinder(c)) => {
+                let off = c.frame().origin() - origin;
+                outward
+                    && same(c.radius(), radius)
+                    && parallel(c.frame().z(), axis)
+                    && same((off - axis * off.dot(axis)).length(), 0.0)
+            }
+            (Side::Sphere { centre, radius }, Surface::Sphere(s)) => {
+                outward && same(s.radius(), radius) && same((s.frame().origin() - centre).length(), 0.0)
+            }
+            (
+                Side::Torus {
+                    centre,
+                    axis,
+                    major,
+                    minor,
+                    ..
+                },
+                Surface::Torus(t),
+            ) => {
+                outward
+                    && same(t.major(), major)
+                    && same(t.minor(), minor)
+                    && parallel(t.frame().z(), axis)
+                    && same((t.frame().origin() - centre).length(), 0.0)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A piece of a solid: the intersection of its sides.
+///
+/// Invariant: at most one side is no plane; a piece without one is bounded by its planes (a block). `ends` are the
+/// places of two planes of a piece on a torus: the planes that end its tube, the first on the half of the tube before
+/// the seam of the torus (against the turn about its axis), the second on the half after it.
+#[derive(Clone, Debug)]
+pub(crate) struct Piece {
+    pub sides: Vec<Side>,
+    pub ends: Option<[usize; 2]>,
+}
+
+/// The half-size of the cube a block is cut from and the half-length of the column a cylinder is cut from, in mm:
+/// beyond every solid of the fuzz.
+const REACH: f64 = 300.0;
+
+/// The size of the box that takes away what lies beyond a plane, in mm: more than twice the √3 · [`REACH`] within which
+/// every point of the cube lies from its middle.
+const BEYOND_SIZE: f64 = 1400.0;
+
+/// How far a piece may reach from the middle of its solid and still be bounded, in mm: what reaches further holds a
+/// face of the cube or an end of the long column, and is unbounded.
+const BOUNDED: f64 = 0.9 * REACH;
+
+impl Piece {
+    /// A point about which the piece lies: the mean of a point of each of its sides.
+    fn middle(&self) -> Vec3 {
+        let sum = self.sides.iter().fold(Vec3::ZERO, |sum, side| {
+            sum + match *side {
+                Side::Plane { point, .. } => point,
+                Side::Cylinder { origin, .. } => origin,
+                Side::Sphere { centre, .. } | Side::Torus { centre, .. } => centre,
+            }
+        });
+        sum * (1.0 / self.sides.len() as f64)
+    }
+
+    /// A block about `centre` with the half-sizes `half` along the axes `axes`.
+    fn block(centre: Vec3, axes: [Vec3; 3], half: [f64; 3]) -> Piece {
+        let sides = (0..3)
+            .flat_map(|k| {
+                [1.0, -1.0].map(|sign| Side::Plane {
+                    point: centre + axes[k] * (sign * half[k]),
+                    normal: axes[k] * sign,
+                })
+            })
+            .collect();
+        Piece { sides, ends: None }
+    }
+
+    /// A column of radius `radius` from `start` along `axis` over `length`.
+    fn column(start: Vec3, axis: Vec3, radius: f64, length: f64) -> Piece {
+        Piece {
+            sides: vec![
+                Side::Cylinder {
+                    origin: start,
+                    axis,
+                    radius,
+                },
+                Side::Plane {
+                    point: start,
+                    normal: -axis,
+                },
+                Side::Plane {
+                    point: start + axis * length,
+                    normal: axis,
+                },
+            ],
+            ends: None,
+        }
+    }
+
+    /// A ball of radius `radius` about `centre`.
+    fn ball(centre: Vec3, radius: f64) -> Piece {
+        Piece {
+            sides: vec![Side::Sphere { centre, radius }],
+            ends: None,
+        }
+    }
+
+    /// A ring standing on the plane through `foot` across `axis`: the tube of radius `minor` about the circle of radius
+    /// `major` about the axis, its middle `lift` above the plane, over the angle `angle` about the direction `x`
+    /// across the axis, between two planes through the axis; what lies above the plane.
+    fn ring(foot: Vec3, axis: Vec3, x: Vec3, major: f64, minor: f64, lift: f64, angle: f64) -> Piece {
+        let y = axis.cross(x);
+        // The direction in which the angle grows at the angle `at`.
+        let along = |at: f64| y * cos(at) - x * sin(at);
+        Piece {
+            sides: vec![
+                Side::Torus {
+                    centre: foot + axis * lift,
+                    axis,
+                    seam: x,
+                    major,
+                    minor,
+                },
+                Side::Plane {
+                    point: foot,
+                    normal: -axis,
+                },
+                Side::Plane {
+                    point: foot,
+                    normal: -along(-angle / 2.0),
+                },
+                Side::Plane {
+                    point: foot,
+                    normal: along(angle / 2.0),
+                },
+            ],
+            ends: Some([2, 3]),
+        }
+    }
+
+    /// Whether `p` lies in the piece, within [`ON`] of each of its sides.
+    fn holds(&self, p: Vec3) -> bool {
+        self.sides.iter().all(|side| side.outside(p) <= ON)
+    }
+
+    /// Whether `face` bounds the piece somewhere: its inner point or the middle of one of its edges lies in the piece.
+    /// A face that several pieces have holds a point of each: the bottom two rings stand on has an edge with each.
+    fn is_bounded_by(&self, face: FaceRef<'_>) -> bool {
+        self.holds(face.point(face.inner_point())) || face.lanes().any(|lane| self.holds(lane.edge().middle()))
+    }
+
+    /// The piece as solids, built directly: the solid of its curved side (the ball, the whole torus, a long column) or
+    /// a cube, less a box beyond each of its planes. Named after `n`; the cube and the column lie about `about`.
+    /// Nothing where a side leaves nothing ([`Side::is_there`]) or the planes leave nothing.
+    ///
+    /// # Errors
+    /// The failure of the Boolean; a piece that is unbounded (it holds a face of the cube or an end of the column).
+    fn solids(&self, world: &mut World, n: u32, about: Vec3) -> Result<Vec<BodyId>, String> {
+        if !self.sides.iter().all(|side| side.is_there()) {
+            return Ok(Vec::new());
+        }
+        if let (Some(ends), Some(&Side::Torus { .. })) = (
+            self.ends,
+            self.sides.iter().find(|side| matches!(side, Side::Torus { .. })),
+        ) {
+            return self.ring_solids(world, n, about, ends);
+        }
+        let frame = |origin: Vec3, z: Vec3| {
+            Frame::new(origin, z, z.any_perpendicular()).expect("a direction across a unit vector")
+        };
+        let curved: Vec<Side> = self
+            .sides
+            .iter()
+            .copied()
+            .filter(|side| !matches!(side, Side::Plane { .. }))
+            .collect();
+        let whole = match curved[..] {
+            [] => {
+                let reach = Vec3::new(REACH, REACH, REACH);
+                block(world, n, about - reach, about + reach)
+            }
+            [Side::Sphere { centre, radius }] => ball_in(world, n, frame(centre, Vec3::Z), radius),
+            [Side::Cylinder { origin, axis, radius }] => {
+                let foot = origin + axis * (about - origin).dot(axis);
+                column_on(world, n, frame(foot - axis * REACH, axis), radius, 2.0 * REACH)
+            }
+            [
+                Side::Torus {
+                    centre,
+                    axis,
+                    major,
+                    minor,
+                    ..
+                },
+            ] => {
+                let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, n));
+                let shell = world.add_shell(body);
+                let torus = Surface::Torus(pm_geometry::Torus::new(frame(centre, axis), major, minor));
+                world.add_face(
+                    shell,
+                    torus,
+                    Facing::Outward,
+                    Name::numbered(None, Token::Side, n),
+                    None,
+                    vec![],
+                );
+                body
+            }
+            _ => return Err("a piece has one curved side at most".into()),
+        };
+        let boxes: Vec<BodyId> = self
+            .sides
+            .iter()
+            .enumerate()
+            .filter_map(|(k, side)| match *side {
+                Side::Plane { point, normal } => {
+                    let foot = about - normal * (about - point).dot(normal);
+                    let plane = EndPlane { point: foot, normal };
+                    Some(beyond(world, PIECE_NAMES * n + k as u32 + 1, plane, BEYOND_SIZE))
+                }
+                _ => None,
+            })
+            .collect();
+        if boxes.is_empty() {
+            return Ok(vec![whole]);
+        }
+        let cut = world
+            .boolean(whole, &boxes, BoolOp::Subtract)
+            .map_err(|error| format!("cut: {error:?}"))?
+            .bodies;
+        let unbounded = cut.iter().any(|&body| {
+            world.body(body).faces().any(|face| {
+                let bounds = face.space_box();
+                (bounds.min - about).max_norm() > BOUNDED || (bounds.max - about).max_norm() > BOUNDED
+            })
+        });
+        if unbounded {
+            return Err(UNBOUNDED.into());
+        }
+        Ok(cut)
+    }
+}
+
+impl Piece {
+    /// The solids of a ring ([`Piece::solids`]): its tube built in two halves from the seam of its torus, each over
+    /// [`HALF_TUBE`], each less a box beyond the plane that ends it (`ends`) and beyond every other plane of the piece
+    /// but the one that ends the other half; the halves united.
+    ///
+    /// # Errors
+    /// The failure of the revolve or of a Boolean; a half that its plane does not end (unbounded).
+    fn ring_solids(&self, world: &mut World, n: u32, about: Vec3, ends: [usize; 2]) -> Result<Vec<BodyId>, String> {
+        let Some(&Side::Torus {
+            centre,
+            axis,
+            seam,
+            major,
+            minor,
+        }) = self.sides.iter().find(|side| matches!(side, Side::Torus { .. }))
+        else {
+            return Err("a ring has a torus".into());
+        };
+        let numbered = |token: Token| Name::numbered(None, token, n);
+        let mut parts = Vec::new();
+        for (half, forward) in [(0, false), (1, true)] {
+            // The half is turned about `about`, from the seam towards `onward`.
+            let (turn, onward) = if forward {
+                (axis, axis.cross(seam))
+            } else {
+                (-axis, seam.cross(axis))
+            };
+            let in_plane = |origin: Vec3| Frame::new(origin, onward, seam).expect("the seam lies across the turn");
+            let circle = ProfileLoop {
+                segments: vec![ProfileSegment {
+                    curve: Curve::Circle(Circle::new(in_plane(centre + seam * major), minor)),
+                    t0: 0.0,
+                    t1: TAU,
+                    direction: Direction::Along,
+                    name: numbered(Token::Circle),
+                }],
+                corners: vec![],
+            };
+            let sheet = world
+                .planar_sheet(
+                    Plane::new(in_plane(centre)),
+                    &[circle],
+                    numbered(Token::Region),
+                    numbered(Token::Body),
+                )
+                .map_err(|error| format!("the section of a ring: {error:?}"))?;
+            let tube = world.revolve(
+                sheet,
+                &Line::new(centre, turn),
+                HALF_TUBE,
+                numbered(Token::Body),
+                |_, cell| {
+                    Some(match cell {
+                        SweepCell::Side(..) => numbered(Token::Side),
+                        SweepCell::Cap(_, SweepEnd::Start) => numbered(Token::Start),
+                        SweepCell::Cap(_, SweepEnd::End) => numbered(Token::End),
+                        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => return None,
+                    })
+                },
+            );
+            world.remove_body(sheet);
+            let tube = tube.map_err(|error| format!("the tube of a ring: {error:?}"))?;
+            let boxes: Vec<BodyId> = self
+                .sides
+                .iter()
+                .enumerate()
+                .filter(|&(k, _)| k != ends[1 - half])
+                .filter_map(|(k, side)| match *side {
+                    Side::Plane { point, normal } => {
+                        let foot = about - normal * (about - point).dot(normal);
+                        let plane = EndPlane { point: foot, normal };
+                        let name = PIECE_NAMES * (2 * n + half as u32) + k as u32 + 1;
+                        Some(beyond(world, name, plane, BEYOND_SIZE))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let cut = world
+                .boolean(tube, &boxes, BoolOp::Subtract)
+                .map_err(|error| format!("cut: {error:?}"))?
+                .bodies;
+            let unended = cut.iter().any(|&body| {
+                world
+                    .body(body)
+                    .faces()
+                    .any(|face| *face.name() == numbered(Token::End))
+            });
+            if unended {
+                return Err(UNBOUNDED.into());
+            }
+            parts.extend(cut);
+        }
+        match parts[..] {
+            [] | [_] => Ok(parts),
+            [first, ref rest @ ..] => {
+                let done = world
+                    .boolean(first, rest, BoolOp::Unite)
+                    .map_err(|error| format!("the halves of a ring: {error:?}"))?;
+                world.merge_faces_along(&done.edges);
+                Ok(done.bodies)
+            }
+        }
+    }
+}
+
+/// The angle over which each half of the tube of a ring is built from its seam, in rad: 175°, short of half a turn, so
+/// that a plane through the axis meets a half once.
+const HALF_TUBE: f64 = 175.0 * PI / 180.0;
+
+/// How many names a piece takes for the boxes beyond its planes: more than a piece has sides.
+const PIECE_NAMES: u32 = 10;
+
+/// The failure of a piece that its sides do not bound ([`Piece::solids`]).
+const UNBOUNDED: &str = "a piece is unbounded";
+
+/// A solid built of pieces: their union.
+#[derive(Clone, Debug)]
+pub(crate) struct Model {
+    pub pieces: Vec<Piece>,
+}
+
+/// A face of a model: the side `.1` of its piece `.0`.
+pub(crate) type Label = (usize, usize);
+
+impl Model {
+    /// A point about which the solid lies: the mean of the middles of its pieces.
+    fn middle(&self) -> Vec3 {
+        let sum = self.pieces.iter().fold(Vec3::ZERO, |sum, piece| sum + piece.middle());
+        sum * (1.0 / self.pieces.len() as f64)
+    }
+
+    /// The faces `label` and every other face of the model that lies on a face of `bodies` with it: the sides that a
+    /// motion of that face moves. A face that several pieces have is a side of each.
+    fn moved_with(&self, world: &World, bodies: &[BodyId], label: Label) -> Vec<Label> {
+        let of =
+            |label: Label| -> Vec<FaceId> { bodies.iter().flat_map(|&body| self.faces(world, body, label)).collect() };
+        let chosen = of(label);
+        self.parts()
+            .into_iter()
+            .filter(|&other| other == label || of(other).iter().any(|face| chosen.contains(face)))
+            .collect()
+    }
+
+    /// Whether `body` shows the side `label` of its piece: a face on it meets a face on another side of the piece
+    /// along an edge of the piece (the middle of the edge lies in the piece), which tells the solid that the two are
+    /// sides of one piece. A piece of one side (a ball) shows it wherever it has a face. A sharp solid is asked: a round
+    /// takes the edge between two sides away.
+    fn shows(&self, world: &World, body: BodyId, (piece, side): Label) -> bool {
+        let of = &self.pieces[piece];
+        if of.sides.len() == 1 {
+            return !self.faces(world, body, (piece, side)).is_empty();
+        }
+        let another = |face: FaceRef<'_>| {
+            of.sides
+                .iter()
+                .enumerate()
+                .any(|(k, other)| k != side && other.lies_on(face))
+        };
+        world.body(body).faces().any(|face| {
+            of.sides[side].lies_on(face)
+                && face.lanes().any(|lane| {
+                    of.holds(lane.edge().middle()) && lane.partner().is_some_and(|across| another(across.face()))
+                })
+        })
+    }
+
+    /// Whether the model united is one solid that shows every side of every piece ([`Model::shows`]): what a case of
+    /// the fuzz needs of the solid its last motion is applied to.
+    ///
+    /// # Errors
+    /// The failure to build the solid.
+    fn shows_all(&self) -> Result<bool, String> {
+        let mut world = World::new();
+        let bodies = self.united(&mut world)?;
+        let [body] = bodies[..] else {
+            return Ok(false);
+        };
+        Ok(self.parts().into_iter().all(|label| self.shows(&world, body, label)))
+    }
+
+    /// The model with the sides `labels` moved by `motion` and then offset by `distance` out of the material.
+    fn with_moved(&self, labels: &[Label], motion: &Transform, distance: f64) -> Model {
+        let pieces = self
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| {
+                if !labels.iter().any(|&(of, _)| of == i) {
+                    return piece.clone();
+                }
+                let sides = piece
+                    .sides
+                    .iter()
+                    .enumerate()
+                    .map(|(j, side)| match labels.contains(&(i, j)) {
+                        true => side.moved(motion).offset(distance),
+                        false => *side,
+                    })
+                    .collect();
+                Piece {
+                    sides,
+                    ends: piece.ends,
+                }
+            })
+            .collect();
+        Model { pieces }
+    }
+}
+
+impl Assembled for Model {
+    type Face = Label;
+
+    fn parts(&self) -> Vec<Label> {
+        self.pieces
+            .iter()
+            .enumerate()
+            .flat_map(|(i, piece)| (0..piece.sides.len()).map(move |j| (i, j)))
+            .collect()
+    }
+
+    /// The pieces united, the faces the union leaves side by side on one surface merged, as the features of a part
+    /// merge them.
+    fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String> {
+        let about = self.middle();
+        let mut all = Vec::new();
+        for (n, piece) in self.pieces.iter().enumerate() {
+            all.extend(piece.solids(world, n as u32 + 1, about)?);
+        }
+        let bodies = match all[..] {
+            [] | [_] => all,
+            [first, ref rest @ ..] => {
+                let done = world
+                    .boolean(first, rest, BoolOp::Unite)
+                    .map_err(|error| format!("unite: {error:?}"))?;
+                world.merge_faces_along(&done.edges);
+                done.bodies
+            }
+        };
+        name_all(world);
+        Ok(bodies)
+    }
+
+    /// The faces of `body` on the surface of the side that bound its piece somewhere, no blends.
+    fn faces(&self, world: &World, body: BodyId, (piece, side): Label) -> Vec<FaceId> {
+        let of = &self.pieces[piece];
+        world
+            .body(body)
+            .faces()
+            .filter(|face| face.blend().is_none() && of.sides[side].lies_on(*face) && of.is_bounded_by(*face))
+            .map(|face| face.id())
+            .collect()
+    }
+}
+
+/// One motion of a face: the face, the similarity, and the offset after it, out of the material.
+#[derive(Clone, Debug)]
+pub(crate) struct Edit {
+    pub face: Label,
+    pub motion: Transform,
+    pub distance: f64,
+}
+
+/// A case of the fuzz.
+#[derive(Clone, Debug)]
+pub(crate) struct FuzzCase {
+    /// The solid before the motions.
+    pub model: Model,
+    /// The pairs of faces whose edges are rounded; only with one motion.
+    pub rounds: Vec<[Label; 2]>,
+    /// The radius of the rounds.
+    pub radius: f64,
+    /// The motions, one after the other, each on the result of the one before.
+    pub edits: Vec<Edit>,
+}
+
+/// The models of `case` after each of its motions, built in general: the last is the solid the general case builds,
+/// the one before it the solid the last motion is applied to.
+///
+/// # Errors
+/// The failure to build the solid a motion is applied to.
+fn models_after(case: &FuzzCase) -> Result<Vec<Model>, String> {
+    let mut models = vec![case.model.clone()];
+    for edit in &case.edits {
+        let model = models.last().expect("the model given");
+        let mut world = World::new();
+        let bodies = model.united(&mut world)?;
+        let labels = model.moved_with(&world, &bodies, edit.face);
+        models.push(model.with_moved(&labels, &edit.motion, edit.distance));
+    }
+    Ok(models)
+}
+
+/// The operation of `case`: the solid built, rounded, and its motions made one after the other. The outer error is
+/// that of building the solid, of a motion before the last, or of a face that is not there: no case.
+fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
+    let mut world = World::new();
+    let bodies = case.model.united(&mut world)?;
+    let [_] = bodies[..] else {
+        return Err("the pieces are not one solid".into());
+    };
+    if !case.rounds.is_empty() && !rounded(&mut world, &case.model, &bodies, &case.rounds, case.radius)? {
+        return Err("no edge to round".into());
+    }
+    let mut model = case.model.clone();
+    let mut solids = bodies;
+    for (k, edit) in case.edits.iter().enumerate() {
+        let with: Vec<(BodyId, Vec<FaceId>)> = solids
+            .iter()
+            .map(|&body| (body, model.faces(&world, body, edit.face)))
+            .filter(|(_, faces)| !faces.is_empty())
+            .collect();
+        let [(body, chosen)] = &with[..] else {
+            return Err(format!("motion {k}: the face lies on {} solids", with.len()));
+        };
+        let labels = model.moved_with(&world, &solids, edit.face);
+        let last = k + 1 == case.edits.len();
+        match world.move_faces(*body, chosen, &edit.motion, edit.distance, keep) {
+            Ok(Some(result)) => {
+                solids.retain(|solid| solid != body);
+                solids.extend(result);
+            }
+            Ok(None) => {}
+            Err(error) if last => return Ok(Err(format!("{error:?}"))),
+            Err(error) => return Err(format!("motion {k} fails: {error:?}")),
+        }
+        model = model.with_moved(&labels, &edit.motion, edit.distance);
+    }
+    // With `EFUZZ_DIAGNOSE` set, a face of the result that faces into its piece is told as such, to class the cases
+    // that give another solid.
+    if std::env::var("EFUZZ_DIAGNOSE").is_ok() {
+        let against = solids
+            .iter()
+            .flat_map(|&solid| world.body(solid).faces())
+            .filter(|face| face.blend().is_none())
+            .filter(|&face| {
+                model
+                    .pieces
+                    .iter()
+                    .flat_map(|piece| piece.sides.iter())
+                    .any(|side| side.lies_against(face))
+            })
+            .count();
+        if against > 0 {
+            return Ok(Err(format!("DIAGNOSED {against} faces face into their piece")));
+        }
+        // A face of a piece whose vertex lies outside every piece that has the face: the face has grown beyond the
+        // sides of its piece. Asked of a sharp solid: beside a round the faces of a piece end at its contact curves.
+        let beyond = solids
+            .iter()
+            .flat_map(|&solid| world.body(solid).faces())
+            .filter(|face| face.blend().is_none() && case.rounds.is_empty())
+            .filter(|&face| {
+                let of: Vec<&Piece> = model
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.sides.iter().any(|side| side.lies_on(face)))
+                    .collect();
+                !of.is_empty()
+                    && face.lanes().any(|lane| {
+                        lane.start_vertex().is_some_and(|vertex| {
+                            !of.iter().any(|piece| {
+                                piece
+                                    .sides
+                                    .iter()
+                                    .all(|side| side.outside(vertex.point()) <= DIAGNOSED_BEYOND)
+                            })
+                        })
+                    })
+            })
+            .count();
+        if beyond > 0 {
+            return Ok(Err(format!("DIAGNOSED {beyond} faces reach beyond their piece")));
+        }
+    }
+    Ok(measures(&mut world, &solids))
+}
+
+/// Runs `case` against its general case.
+pub(crate) fn run(case: &FuzzCase) -> Outcome {
+    // The solid the last motion is applied to, and the solid after it.
+    let ends = || -> Result<(Model, Model), String> {
+        let mut models = models_after(case)?;
+        let after = models.pop().expect("the model given");
+        let before = models.pop().unwrap_or_else(|| after.clone());
+        Ok((before, after))
+    };
+    // The solid the last motion is applied to determines its pieces only where it shows every side of them.
+    match ends().and_then(|(before, _)| before.shows_all()) {
+        Ok(true) => {}
+        Ok(false) => return Outcome::NoCase("the solid before the last motion hides a side of a piece".into()),
+        Err(error) => return Outcome::NoCase(error),
+    }
+    // A piece that its sides no longer bound after the motion (a plane that ends a ring turned off its tube) has no
+    // solid built in general: no reference, no case.
+    let unbounded = catch_unwind(AssertUnwindSafe(|| {
+        ends().and_then(|(_, after)| after.united(&mut World::new()).map(|_| ()))
+    }));
+    if let Ok(Err(error)) = unbounded
+        && error == UNBOUNDED
+    {
+        return Outcome::NoCase(error);
+    }
+    judged(
+        || operated(case),
+        || {
+            let (before, after) = ends()?;
+            shown_anew(&before, &after)
+        },
+        || {
+            let (_, after) = ends()?;
+            general_of(&case.model, &after, &case.rounds, case.radius)
+        },
+        || None,
+    )
+}
+
+/// How far a vertex of a face lies outside its piece before the diagnosis of [`operated`] tells it, in mm: above the
+/// tolerance of any vertex of a round, below every size of the fuzz.
+const DIAGNOSED_BEYOND: f64 = 1e-2;
+
+/// One degree in radians.
+const DEGREE: f64 = PI / 180.0;
+
+/// The radius of the rounds of the fuzz, in mm.
+const ROUND_RADIUS: f64 = 3.0;
+
+/// The motions drawn per face of a layout.
+const MOTIONS_PER_FACE: usize = 2;
+
+/// The cases of two motions in a row drawn per layout.
+const SEQUENCES_PER_LAYOUT: usize = 3;
+
+impl Stream {
+    /// The next whole number below `below`.
+    fn index(&mut self, below: usize) -> usize {
+        ((self.next() * below as f64) as usize).min(below - 1)
+    }
+
+    /// The next point with each coordinate within `reach` of 0.
+    fn point(&mut self, reach: f64) -> Vec3 {
+        Vec3::new(
+            self.between(-reach, reach),
+            self.between(-reach, reach),
+            self.between(-reach, reach),
+        )
+    }
+
+    /// The next frame of three perpendicular unit vectors: those of the world for one draw in two, any otherwise.
+    fn axes(&mut self) -> [Vec3; 3] {
+        if self.next() < 0.5 {
+            return [Vec3::X, Vec3::Y, Vec3::Z];
+        }
+        let z = self.direction();
+        let x = self.across(z);
+        [x, z.cross(x), z]
+    }
+
+    /// The next block: half-sizes between 8 and 30, about a point within 15 of `near`.
+    fn block(&mut self, near: Vec3) -> Piece {
+        let half = [
+            self.between(8.0, 30.0),
+            self.between(8.0, 30.0),
+            self.between(8.0, 30.0),
+        ];
+        let centre = near + self.point(15.0);
+        Piece::block(centre, self.axes(), half)
+    }
+
+    /// The next column: a radius between 4 and 16 and a length between 30 and 80, its middle within 12 of `near`.
+    fn column(&mut self, near: Vec3) -> Piece {
+        let axis = self.axes()[2];
+        let (radius, length) = (self.between(4.0, 16.0), self.between(30.0, 80.0));
+        let middle = near + self.point(12.0);
+        Piece::column(middle - axis * (length / 2.0), axis, radius, length)
+    }
+
+    /// The next ball: a radius between 8 and 26 about a point within 15 of `near`.
+    fn ball(&mut self, near: Vec3) -> Piece {
+        let radius = self.between(8.0, 26.0);
+        Piece::ball(near + self.point(15.0), radius)
+    }
+
+    /// The next ring on the plane through `foot` across `axis`: a tube of a radius between 8 and 20 about a circle
+    /// larger by 15 to 50, its middle between half its radius below and above the plane, over 60° to 170°, the middle
+    /// of its arc at `through`.
+    fn ring(&mut self, foot: Vec3, axis: Vec3, through: Vec3) -> Piece {
+        let minor = self.between(8.0, 20.0);
+        let major = minor + self.between(15.0, 50.0);
+        let lift = minor * self.between(-0.5, 0.5);
+        let angle = self.between(60.0, 170.0) * DEGREE;
+        let x = self.across(axis);
+        // The axis stands so that the middle of the arc, at `major` along `x`, lies at `through`.
+        let on_plane = through - axis * (through - foot).dot(axis);
+        Piece::ring(on_plane - x * major, axis, x, major, minor, lift, angle)
+    }
+
+    /// The next model with the name of its family: two or three pieces that reach into each other about the origin.
+    fn model(&mut self) -> (&'static str, Model) {
+        let origin = Vec3::ZERO;
+        let (family, pieces) = match self.index(8) {
+            0 => ("block-column", vec![self.block(origin), self.column(origin)]),
+            1 => ("block-block", vec![self.block(origin), self.block(origin)]),
+            2 => ("column-column", vec![self.column(origin), self.column(origin)]),
+            3 => ("ball-block", vec![self.ball(origin), self.block(origin)]),
+            4 => {
+                // Two rings standing on one plane, the second crossing the first: the reports of two revolves.
+                let axis = self.axes()[2];
+                let first = self.ring(origin, axis, origin);
+                let second = self.ring(origin, axis, origin);
+                ("rings-on-a-plane", vec![first, second])
+            }
+            5 => {
+                let axis = self.axes()[2];
+                (
+                    "ring-column",
+                    vec![self.ring(origin, axis, origin), self.column(origin)],
+                )
+            }
+            6 => {
+                // A column whose start lies in a side of a block, one face with it: the reports of a column through
+                // the bottom of a block.
+                let axes = self.axes();
+                let half = [
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                ];
+                let (radius, length) = (self.between(4.0, 12.0), self.between(40.0, 90.0));
+                // The start straddles an edge of the side it lies in, so that the solid shows it: its middle within
+                // half its radius of that edge.
+                let off = axes[1] * (half[1] + radius * self.between(-0.5, 0.5))
+                    + axes[2] * self.between(-0.5 * half[2], 0.5 * half[2]);
+                let start = origin - axes[0] * half[0] + off;
+                (
+                    "block-flush-column",
+                    vec![
+                        Piece::block(origin, axes, half),
+                        Piece::column(start, axes[0], radius, length),
+                    ],
+                )
+            }
+            _ => (
+                "block-column-ball",
+                vec![self.block(origin), self.column(origin), self.ball(origin)],
+            ),
+        };
+        (family, Model { pieces })
+    }
+
+    /// The next motion of a face whose middle is `pivot` and whose normal there is `z`, with its kind: a shift along
+    /// the normal, a turn about an axis in the face, a scaling about the middle, a shift across the normal, an offset,
+    /// or a shift with a turn.
+    fn motion(&mut self, pivot: Vec3, z: Vec3) -> (&'static str, Transform, f64) {
+        let x = z.any_perpendicular();
+        let y = z.cross(x);
+        let signed = |stream: &mut Stream, lo: f64, hi: f64| {
+            let size = stream.between(lo, hi);
+            if stream.next() < 0.5 { -size } else { size }
+        };
+        match self.index(10) {
+            0..=2 => ("shift", Transform::from_translation(z * signed(self, 1.0, 40.0)), 0.0),
+            3 | 4 => {
+                let about = if self.next() < 0.5 { x } else { y };
+                let angle = signed(self, 2.0, 50.0) * DEGREE;
+                ("turn", Transform::from_rotation_about(pivot, about, angle), 0.0)
+            }
+            5 => ("scale", Transform::from_scale_about(pivot, self.between(0.6, 1.6)), 0.0),
+            6 => ("across", Transform::from_translation(x * signed(self, 1.0, 25.0)), 0.0),
+            7 | 8 => ("offset", Transform::IDENTITY, signed(self, 1.0, 20.0)),
+            _ => {
+                let shift = Transform::from_translation(z * signed(self, 1.0, 25.0));
+                let angle = signed(self, 2.0, 30.0) * DEGREE;
+                (
+                    "combined",
+                    shift.then(&Transform::from_rotation_about(pivot, x, angle)),
+                    0.0,
+                )
+            }
+        }
+    }
+}
+
+/// The stream of the layout `index` of the seed `seed`: every layout draws from its own, so that the cases of one do
+/// not depend on how many numbers another drew.
+fn stream_of(seed: u64, index: usize) -> Stream {
+    let mut stream = Stream(seed.wrapping_mul(LAYOUT_STRIDE).wrapping_add(index as u64));
+    // The first numbers of streams with near seeds lie near each other: a few are drawn and dropped.
+    for _ in 0..SETTLE {
+        stream.next();
+    }
+    stream
+}
+
+/// How far apart the seeds of the streams of two seeds of the fuzz lie: more than any number of layouts.
+const LAYOUT_STRIDE: u64 = 1_000_003;
+
+/// How many numbers a stream draws before its layout: enough for the bits of the seed to reach the upper bits.
+const SETTLE: usize = 4;
+
+/// The frame of a motion of the face `label` of `model` in `world`: the middle of its faces on `bodies` and the normal
+/// of the first of them at its inner point. None where the solid has no such face.
+fn handle(world: &World, model: &Model, bodies: &[BodyId], label: Label) -> Option<(Vec3, Vec3)> {
+    let faces: Vec<FaceId> = bodies
+        .iter()
+        .flat_map(|&body| model.faces(world, body, label))
+        .collect();
+    let first = world.face(*faces.first()?);
+    Some((pivot_of(world, &faces)?, first.normal(first.inner_point())))
+}
+
+/// The cases of the layout `index` of `seed` with the family of its model: per face the solid shows,
+/// [`MOTIONS_PER_FACE`] motions, the first of them also with a round on one edge of the solid, and
+/// [`SEQUENCES_PER_LAYOUT`] cases of two motions in a row. Each with a label; none where the pieces are not one solid.
+fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+    let mut stream = stream_of(seed, index);
+    let (family, model) = stream.model();
+    let mut cases = Vec::new();
+    let mut world = World::new();
+    let Ok(bodies) = model.united(&mut world) else {
+        return (family, model, cases);
+    };
+    let [body] = bodies[..] else {
+        return (family, model, cases);
+    };
+    if !model.parts().into_iter().all(|label| model.shows(&world, body, label)) {
+        return (family, model, cases);
+    }
+    // The faces the solid shows, a face that several pieces have once.
+    let mut seen: Vec<FaceId> = Vec::new();
+    let mut shown: Vec<Label> = Vec::new();
+    for label in model.parts() {
+        let faces = model.faces(&world, body, label);
+        if !faces.is_empty() && !faces.iter().any(|face| seen.contains(face)) {
+            seen.extend(faces);
+            shown.push(label);
+        }
+    }
+    // The pairs of faces with an edge between them, of which one is rounded.
+    let pairs: Vec<[Label; 2]> = shown
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &a)| shown[k + 1..].iter().map(move |&b| [a, b]))
+        .filter(|&pair| !model.edges_between(&world, body, pair).is_empty())
+        .collect();
+    let round = (!pairs.is_empty()).then(|| pairs[stream.index(pairs.len())]);
+    for &label in &shown {
+        let Some((pivot, normal)) = handle(&world, &model, &bodies, label) else {
+            continue;
+        };
+        for k in 0..MOTIONS_PER_FACE {
+            let (kind, motion, distance) = stream.motion(pivot, normal);
+            let edit = Edit {
+                face: label,
+                motion,
+                distance,
+            };
+            cases.push((
+                format!("sharp {label:?} {kind}#{k}"),
+                FuzzCase {
+                    model: model.clone(),
+                    rounds: Vec::new(),
+                    radius: ROUND_RADIUS,
+                    edits: vec![edit.clone()],
+                },
+            ));
+            if let (0, Some(pair)) = (k, round) {
+                cases.push((
+                    format!("round{pair:?} {label:?} {kind}#{k}"),
+                    FuzzCase {
+                        model: model.clone(),
+                        rounds: vec![pair],
+                        radius: ROUND_RADIUS,
+                        edits: vec![edit],
+                    },
+                ));
+            }
+        }
+    }
+    // Two motions in a row: the second is drawn in the frame its face has in the solid built with the first.
+    for k in 0..SEQUENCES_PER_LAYOUT {
+        if shown.is_empty() {
+            break;
+        }
+        let first = shown[stream.index(shown.len())];
+        let second = shown[stream.index(shown.len())];
+        let Some((pivot, normal)) = handle(&world, &model, &bodies, first) else {
+            continue;
+        };
+        let (kind, motion, distance) = stream.motion(pivot, normal);
+        let one = FuzzCase {
+            model: model.clone(),
+            rounds: Vec::new(),
+            radius: ROUND_RADIUS,
+            edits: vec![Edit {
+                face: first,
+                motion,
+                distance,
+            }],
+        };
+        let Ok(models) = models_after(&one) else {
+            continue;
+        };
+        let between = models.last().expect("the model after the motion");
+        let mut after = World::new();
+        let Ok(solids) = between.united(&mut after) else {
+            continue;
+        };
+        let Some((pivot, normal)) = handle(&after, between, &solids, second) else {
+            continue;
+        };
+        let (then, motion, distance) = stream.motion(pivot, normal);
+        let mut two = one;
+        two.edits.push(Edit {
+            face: second,
+            motion,
+            distance,
+        });
+        cases.push((format!("sharp {first:?} {kind}, {second:?} {then}#{k}"), two));
+    }
+    (family, model, cases)
+}
+
+/// The layouts [`explore`] draws where the environment names no number.
+const LAYOUTS: usize = 100;
+
+/// The threads [`explore`] runs on where the environment names none.
+const THREADS: usize = 6;
+
+/// The most characters of the detail of an outcome that [`explore`] prints.
+const DETAIL_SHOWN: usize = 400;
+
+/// Draws layouts from a seed and runs their cases ([`cases_of`]), each against its general case, and prints one line
+/// per case: not a test of its own. The environment chooses: `EFUZZ_SEED` the seed (1 where unset), `EFUZZ_LAYOUTS`
+/// the number of layouts, `EFUZZ_ONLY` the number of the one layout to run, `SWEEP_THREADS` the threads. The models of
+/// the layouts with a case that does not pass are printed at the end. A layout whose solid aborts while it is built in
+/// general, before any case, is printed as such: the abort is one of the construction, not of Edit Face.
+#[test]
+#[ignore = "an exploration that prints, chosen by the environment"]
+fn explore() {
+    let number = |key: &str, default: usize| std::env::var(key).map_or(default, |v| v.parse().expect("a number"));
+    let seed = number("EFUZZ_SEED", 1) as u64;
+    let only: Option<usize> = std::env::var("EFUZZ_ONLY").ok().map(|v| v.parse().expect("a number"));
+    let threads = number("SWEEP_THREADS", THREADS);
+    let mut told: Vec<(usize, &str, String)> = Vec::new();
+    let mut cases: Vec<FuzzCase> = Vec::new();
+    let mut models: Vec<(usize, Model)> = Vec::new();
+    std::panic::set_hook(Box::new(|_| {}));
+    for index in (0..number("EFUZZ_LAYOUTS", LAYOUTS)).filter(|index| only.is_none_or(|only| only == *index)) {
+        match catch_unwind(AssertUnwindSafe(|| cases_of(seed, index))) {
+            Ok((family, model, drawn)) => {
+                models.push((index, model));
+                for (label, case) in drawn {
+                    told.push((index, family, label));
+                    cases.push(case);
+                }
+            }
+            Err(payload) => {
+                let text: String = abort_text(payload).chars().take(DETAIL_SHOWN).collect();
+                println!("EFUZZ SETUP-ABORTS {seed}/{index} | {text}");
+            }
+        }
+    }
+    let results = run_all(&cases, threads, run);
+    let mut failing: Vec<usize> = Vec::new();
+    for ((index, family, label), (outcome, seconds)) in told.iter().zip(&results) {
+        let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+        println!(
+            "EFUZZ {:<14} {seconds:>6.2}s {seed}/{index} {family} {label} | {detail}",
+            outcome.kind()
+        );
+        if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) && !failing.contains(index) {
+            failing.push(*index);
+        }
+    }
+    for (index, model) in models.iter().filter(|(index, _)| failing.contains(index)) {
+        println!("EFUZZ layout {seed}/{index}: {model:?}");
+    }
+    let passed = results.iter().filter(|(outcome, _)| outcome.passes()).count();
+    println!("EFUZZ passed {passed} of {}", results.len());
+}
+
+/// The seed of the layouts that run with every build ([`PASSING`]).
+const GATE_SEED: u64 = 1;
+
+/// The layouts of [`GATE_SEED`] among which [`PASSING`] lists those that run with every build.
+const GATE_LAYOUTS: usize = 100;
+
+/// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
+/// is no case, and of which one at least is a case. A layout is added once all its cases pass.
+const PASSING: [usize; 44] = [
+    2, 4, 6, 7, 8, 9, 10, 13, 20, 22, 23, 25, 30, 31, 32, 34, 37, 41, 44, 47, 49, 50, 53, 54, 55, 56, 58, 59, 60, 62,
+    64, 66, 70, 73, 75, 79, 81, 83, 85, 86, 87, 95, 98, 99,
+];
+
+/// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
+fn assert_layouts_pass(numbers: std::ops::Range<usize>) {
+    let mut failed = Vec::new();
+    for index in numbers.filter(|index| PASSING.contains(index)) {
+        let (family, _, cases) = cases_of(GATE_SEED, index);
+        for (label, case) in cases {
+            let outcome = run(&case);
+            if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
+                let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
+                failed.push(format!(
+                    "{GATE_SEED}/{index} {family} {label}: {} {detail}",
+                    outcome.kind()
+                ));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn the_layouts_0_to_24_that_pass_stay_passing() {
+    assert_layouts_pass(0..25);
+}
+
+#[test]
+fn the_layouts_25_to_49_that_pass_stay_passing() {
+    assert_layouts_pass(25..50);
+}
+
+#[test]
+fn the_layouts_50_to_74_that_pass_stay_passing() {
+    assert_layouts_pass(50..75);
+}
+
+#[test]
+fn the_layouts_75_to_99_that_pass_stay_passing() {
+    assert_layouts_pass(75..GATE_LAYOUTS);
+}
+
+/// Prints the faces of `bodies`: per solid its counts and volume, per face its surface, a point of it and its area.
+fn print_solids(world: &mut World, bodies: &[BodyId]) {
+    name_all(world);
+    for &body in bodies {
+        let solid = world.body(body);
+        let volume = solid.mass_properties(1e-3).map(|m| m.volume);
+        println!(
+            "  solid: {} faces, {} edges, {} vertices, volume {volume:?}, check {:?}",
+            solid.faces().count(),
+            solid.edges().count(),
+            solid.vertices().count(),
+            world.deep_check(Some(body))
+        );
+        for face in solid.faces() {
+            let kind = match face.surface() {
+                Surface::Plane(_) => "plane".to_string(),
+                Surface::Cylinder(c) => format!("cylinder r={:.3}", c.radius()),
+                Surface::Sphere(s) => format!("sphere r={:.3}", s.radius()),
+                Surface::Torus(t) => format!("torus R={:.3} r={:.3}", t.major(), t.minor()),
+                _ => "other".to_string(),
+            };
+            let at = face.point(face.inner_point());
+            let n = face.normal(face.inner_point());
+            println!(
+                "    {kind:24} at ({:9.3},{:9.3},{:9.3}) n ({:6.3},{:6.3},{:6.3}) loops {} lanes {} area {:?}",
+                at.x,
+                at.y,
+                at.z,
+                n.x,
+                n.y,
+                n.z,
+                face.loops().count(),
+                face.lanes().count(),
+                face.area().ok(),
+            );
+        }
+    }
+}
+
+/// Prints one case in full: its model, what the operation gives and what the general case builds, each with its
+/// faces. Not a test of its own; the environment chooses the case: `EFUZZ_SEED`, `EFUZZ_ONLY` the layout, `EFUZZ_CASE`
+/// the label of the case as [`explore`] prints it.
+#[test]
+#[ignore = "an inspection that prints, chosen by the environment"]
+fn inspect() {
+    let number = |key: &str, default: usize| std::env::var(key).map_or(default, |v| v.parse().expect("a number"));
+    let seed = number("EFUZZ_SEED", 1) as u64;
+    let index = number("EFUZZ_ONLY", 0);
+    let wanted = std::env::var("EFUZZ_CASE").expect("EFUZZ_CASE");
+    let (family, model, cases) = cases_of(seed, index);
+    let (label, case) = cases
+        .into_iter()
+        .find(|(label, _)| *label == wanted)
+        .expect("a case of that label");
+    println!("{family} {label}");
+    for (k, piece) in model.pieces.iter().enumerate() {
+        println!("piece {k}: {:?}", piece.sides);
+    }
+    for edit in &case.edits {
+        println!("edit {:?} by {:?} offset {}", edit.face, edit.motion, edit.distance);
+    }
+    let mut world = World::new();
+    let bodies = model.united(&mut world).expect("the union");
+    println!("before:");
+    print_solids(&mut world, &bodies);
+    for label in model.parts() {
+        let faces: Vec<FaceId> = bodies.iter().flat_map(|&b| model.faces(&world, b, label)).collect();
+        println!(
+            "  side {label:?}: faces {faces:?}, shown {}",
+            model.shows(&world, bodies[0], label)
+        );
+    }
+    let mut solids = bodies.clone();
+    let mut current = model.clone();
+    for edit in &case.edits {
+        let with: Vec<(BodyId, Vec<FaceId>)> = solids
+            .iter()
+            .map(|&body| (body, current.faces(&world, body, edit.face)))
+            .filter(|(_, faces)| !faces.is_empty())
+            .collect();
+        let (body, chosen) = with.first().expect("the face").clone();
+        let labels = current.moved_with(&world, &solids, edit.face);
+        println!("moving {chosen:?} of {body:?}, the sides {labels:?}");
+        let result = world.move_faces(body, &chosen, &edit.motion, edit.distance, keep);
+        println!("operation: {result:?}");
+        if let Ok(Some(result)) = result {
+            solids.retain(|solid| *solid != body);
+            solids.extend(result);
+        }
+        current = current.with_moved(&labels, &edit.motion, edit.distance);
+        print_solids(&mut world, &solids);
+    }
+    let after = models_after(&case).expect("the models").pop().expect("a model");
+    for (k, piece) in after.pieces.iter().enumerate() {
+        println!("piece {k} after: {:?}", piece.sides);
+    }
+    let mut general = World::new();
+    let built = after.united(&mut general);
+    println!("general: {built:?}");
+    if let Ok(built) = built {
+        print_solids(&mut general, &built);
+    }
+}
+
+#[test]
+fn a_side_under_a_motion_is_the_surface_through_the_images_of_its_points() {
+    // Every point on a side lies on its image under a similarity, and a point inside stays inside: a shift with a
+    // turn and a scaling, for each kind of side.
+    let motion = Transform::from_translation(Vec3::new(3.0, -4.0, 5.0))
+        .then(&Transform::from_rotation_about(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(2.0, 1.0, 2.0) * (1.0 / 3.0),
+            40.0 * DEGREE,
+        ))
+        .then(&Transform::from_scale_about(Vec3::new(-2.0, 0.0, 1.0), 1.3));
+    let axis = Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0);
+    let across = axis.any_perpendicular();
+    let sides = [
+        // Each with a point on it and a point in its material.
+        (
+            Side::Plane {
+                point: Vec3::new(1.0, 1.0, 1.0),
+                normal: axis,
+            },
+            Vec3::new(1.0, 1.0, 1.0) + across * 7.0,
+            Vec3::new(1.0, 1.0, 1.0) - axis * 2.0,
+        ),
+        (
+            Side::Cylinder {
+                origin: Vec3::new(1.0, 1.0, 1.0),
+                axis,
+                radius: 5.0,
+            },
+            Vec3::new(1.0, 1.0, 1.0) + axis * 3.0 + across * 5.0,
+            Vec3::new(1.0, 1.0, 1.0) + axis * 3.0 + across * 2.0,
+        ),
+        (
+            Side::Sphere {
+                centre: Vec3::new(1.0, 1.0, 1.0),
+                radius: 5.0,
+            },
+            Vec3::new(1.0, 1.0, 1.0) + across * 5.0,
+            Vec3::new(1.0, 1.0, 1.0) + across * 2.0,
+        ),
+        (
+            Side::Torus {
+                centre: Vec3::new(1.0, 1.0, 1.0),
+                axis,
+                seam: across,
+                major: 20.0,
+                minor: 5.0,
+            },
+            Vec3::new(1.0, 1.0, 1.0) + across * 20.0 + axis * 5.0,
+            Vec3::new(1.0, 1.0, 1.0) + across * 21.0 + axis * 1.0,
+        ),
+    ];
+    for (side, on, inside) in sides {
+        assert!(side.outside(on).abs() < 1e-9, "{side:?}");
+        assert!(side.outside(inside) < 0.0, "{side:?}");
+        let image = side.moved(&motion);
+        assert!(image.outside(motion.apply_point(on)).abs() < 1e-9, "{side:?}");
+        assert!(image.outside(motion.apply_point(inside)) < 0.0, "{side:?}");
+        // Offset by 2 out of the material, the point on the side lies 2 inside.
+        assert!((side.offset(2.0).outside(on) + 2.0).abs() < 1e-9, "{side:?}");
+    }
+}
+
+#[test]
+fn a_model_shows_its_sides_as_the_faces_of_its_solid_and_a_shared_face_as_a_side_of_each_piece() {
+    // A block of 40 × 40 × 20 about the origin with a column of radius 5 along x that starts in its side x = −20, ends
+    // at x = 50 and pokes 2 out of the bottom z = −10: the start of the column lies in the side of the block, one face
+    // with it, and that face meets the side of the column below the bottom.
+    let model = flush_column(-7.0);
+    let mut world = World::new();
+    let bodies = model.united(&mut world).expect("the union");
+    let [body] = bodies[..] else {
+        panic!("one solid, got {bodies:?}");
+    };
+    let (side_at_x, start) = ((0, 1), (1, 1));
+    assert_eq!(
+        model.faces(&world, body, side_at_x),
+        model.faces(&world, body, start),
+        "one face is the side of the block and the start of the column"
+    );
+    assert_eq!(model.moved_with(&world, &bodies, start), vec![side_at_x, start]);
+    assert_eq!(
+        model.moved_with(&world, &bodies, (1, 2)),
+        vec![(1, 2)],
+        "the end moves alone"
+    );
+    for label in model.parts() {
+        assert!(model.shows(&world, body, label), "{label:?}");
+    }
+    assert_eq!(model.shows_all(), Ok(true));
+    // The same column along the middle of the block: its start lies in the side without an edge, and the solid does
+    // not show it; the side of the block and every other side are shown.
+    let hidden = flush_column(0.0);
+    let mut world = World::new();
+    let bodies = hidden.united(&mut world).expect("the union");
+    let [body] = bodies[..] else {
+        panic!("one solid, got {bodies:?}");
+    };
+    assert!(!hidden.shows(&world, body, start));
+    assert!(hidden.shows(&world, body, side_at_x));
+    assert_eq!(hidden.shows_all(), Ok(false));
+    // The shared face moved out by 5: the block and the column both reach to x = −25. The column of radius 5 about
+    // the line 3 above the bottom lies outside the block in a segment of its circle of the height 2.
+    let moved = model.with_moved(&[side_at_x, start], &Transform::IDENTITY, 5.0);
+    let mut after = World::new();
+    let solids = moved.united(&mut after).expect("the union");
+    let volume = measures(&mut after, &solids).expect("a solid")[0].volume;
+    let segment = 25.0 * acos(3.0 / 5.0) - 3.0 * 4.0;
+    let expected = 45.0 * 40.0 * 20.0 + (PI * 25.0 - segment) * 30.0 + segment * 75.0;
+    assert!(
+        (volume - expected).abs() < 1e-6 * expected,
+        "{volume} against {expected}"
+    );
+}
+
+/// A block of 40 × 40 × 20 about the origin with a column of radius 5 along x from its side x = −20 to x = 50, the
+/// axis of the column at the height `z`.
+fn flush_column(z: f64) -> Model {
+    Model {
+        pieces: vec![
+            Piece::block(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::Z], [20.0, 20.0, 10.0]),
+            Piece::column(Vec3::new(-20.0, 0.0, z), Vec3::X, 5.0, 70.0),
+        ],
+    }
+}
+
+#[test]
+fn a_shared_face_moved_by_edit_face_moves_every_piece_that_has_it() {
+    // The block with the column that pokes out of its bottom, the face that is the side of the block and the start of
+    // the column moved out by 5 and in by 5: against the pieces built so and united.
+    let model = flush_column(-7.0);
+    for distance in [5.0, -5.0] {
+        let case = FuzzCase {
+            model: model.clone(),
+            rounds: Vec::new(),
+            radius: ROUND_RADIUS,
+            edits: vec![Edit {
+                face: (1, 1),
+                motion: Transform::IDENTITY,
+                distance,
+            }],
+        };
+        let outcome = run(&case);
+        assert!(matches!(outcome, Outcome::Same), "by {distance}: {outcome:?}");
+    }
+}

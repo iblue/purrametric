@@ -519,7 +519,7 @@ fn operated(case: &Case) -> Result<Result<Vec<Measure>, String>, String> {
 }
 
 /// What an abort carried.
-fn abort_text(payload: Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn abort_text(payload: Box<dyn std::any::Any + Send>) -> String {
     if let Some(bug) = payload.downcast_ref::<BugPayload>() {
         let first: String = bug.detail.lines().take(2).collect::<Vec<_>>().join(" ");
         format!("bug {:?} {:?}: {first}", bug.kind, bug.module)

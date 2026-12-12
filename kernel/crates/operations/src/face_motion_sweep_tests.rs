@@ -212,7 +212,7 @@ impl BallAndColumn {
 
 /// A box on the side of the plane `p` away from the column, `size` wide and deep: a square in the plane about its point
 /// extruded along its normal. Named after `n`.
-fn beyond(world: &mut World, n: u32, p: EndPlane, size: f64) -> BodyId {
+pub(crate) fn beyond(world: &mut World, n: u32, p: EndPlane, size: f64) -> BodyId {
     let x = p.normal.any_perpendicular();
     let y = p.normal.cross(x);
     let half = size / 2.0;
