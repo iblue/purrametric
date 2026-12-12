@@ -210,7 +210,7 @@ export const SURFACE_SKETCH_FEATURE: FeatureModule<'surfaceSketch'> = {
   group: 'sketches',
   tabs: ON_BOTH_TABS,
   // Edit, hide and show are the commands of a sketch, which act on a sketch of every kind.
-  treeMenu: [],
+  treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
   placement: { command: 'surfaceSketch', spec: surfaceSketchOn },
   open: openSketcher,
 };

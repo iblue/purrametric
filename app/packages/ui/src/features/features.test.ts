@@ -1,9 +1,19 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { composeView, EMPTY_VIEW, type FaceMesh, type FeatureSpec, type Revived } from '@purrametric/protocol';
+import {
+  composeView,
+  EMPTY_VIEW,
+  type FaceMesh,
+  type FeatureSpec,
+  PROTOCOL_VERSION,
+  type Revived,
+} from '@purrametric/protocol';
 import { type AppState, createApp, memoryFonts, memoryLibrary, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
+import type { UiEnvironment } from '../commands/command';
+import { currentCommandContext } from '../commands/current-context';
+import { createUiStore } from '../ui-store';
 import { COMMANDS, commandById, commandsOnTab, featureMenu } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import {
@@ -2809,6 +2819,79 @@ describe('the transform feature', () => {
       motion: { type: 'between', from: { type: 'on', reference: 112 }, to: { type: 'on', reference: 113 } },
     });
   });
+});
+
+/** An environment that is never asked. */
+const NO_ENVIRONMENT: UiEnvironment = {
+  openFont: () => Promise.resolve({ kind: 'cancelled' }),
+  openFile: () => Promise.resolve({ kind: 'cancelled' }),
+  saveFile: () => undefined,
+  openPage: () => undefined,
+  confirm: () => false,
+  copyText: () => Promise.resolve(false),
+  nextFrame: () => () => undefined,
+  motion: () => 'full',
+  onMotionChange: () => () => undefined,
+};
+
+/** A sketch of every kind: in a plane, in space and on Faces. */
+const SKETCH_SPECS: readonly Revived<FeatureSpec>[] = [
+  { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
+  { type: 'spatialSketch' },
+  { type: 'surfaceSketch', faces: [1], origin: { type: 'near', face: 0, point: [0, 0, 0] } },
+];
+
+describe('the commands of a sketch in the tree', () => {
+  it.each(SKETCH_SPECS)(
+    'edit, hide and show a sketch of the kind $type, so that one hidden as consumed can be shown again',
+    async (spec) => {
+      expect(featureMenu(spec.type)).toEqual(expect.arrayContaining(['editSketch', 'hideSketch', 'showSketch']));
+      const emptyPart = {
+        features: [],
+        rollback: 0,
+        canUndo: false,
+        canRedo: false,
+        variables: [],
+        appearance: { part: null, features: [], faces: [] },
+      };
+      const transport = new ScriptedTransport((request) =>
+        request.body.type === 'hello'
+          ? { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] } }
+          : { kind: 'ok', body: { type: 'part', part: emptyPart, views: [], around: null } },
+      );
+      const app = createApp({
+        transport,
+        storage: null,
+        library: memoryLibrary(() => 0),
+        fonts: memoryFonts(),
+        now: () => 0,
+        specNames: SPEC_NAMES,
+        specNumbers: SPEC_NUMBERS,
+      });
+      await app.actions.start();
+      // The sketch as the kernel shows it once a later feature consumes it: hidden, inside that feature.
+      const sketch = {
+        name: 5,
+        spec,
+        drivers: [],
+        suppressed: false,
+        hidden: true,
+        consumedBy: 6,
+        status: { type: 'ok' as const },
+        warnings: [],
+      };
+      app.store.setState({ part: { ...emptyPart, features: [sketch], rollback: 1 }, selection: [5] });
+      const context = currentCommandContext(app, createUiStore('en'), NO_ENVIRONMENT, null, null, null);
+      expect(commandById('hideSketch').enabled(context)).toBe(false);
+      expect(commandById('editSketch').enabled(context)).toBe(true);
+      const show = commandById('showSketch');
+      expect(show.enabled(context)).toBe(true);
+      show.run(context);
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'hide', feature: 5, hidden: false }, quality: null },
+      ]);
+    },
+  );
 });
 
 describe('the context menu of a feature in the tree', () => {
