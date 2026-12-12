@@ -88,12 +88,14 @@ impl FeatureKind {
 /// Invariant: `faces` and the faces of `feet` are disjoint faces of one solid; every edge of a face of `faces` lies
 /// between two faces of `faces` or on a loop of `feet`; each foot is a cut of the solid ([`is_cut`]): a loop of its face
 /// that bounds a disc of the surface of the face on the side away from it ([`OrientedFaceRef::disc_loops`]), which lies
-/// inside the solid for a protrusion and outside it for a depression. Established by [`features`].
+/// inside the solid for a protrusion and outside it for a depression. `faces` and `feet` are sets, each ascending
+/// without repeats: a feature reached from two of its cuts, or joined of candidates that share a foot, is one value.
+/// Established by [`features`] ([`walked`], [`joined`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Feature {
     /// The faces beyond the feet, ascending.
     faces: Vec<FaceId>,
-    /// The feet: a face of the solid and the place of one of its loops among its stored loops.
+    /// The feet, ascending: a face of the solid and the place of one of its loops among its stored loops.
     feet: Vec<(FaceId, usize)>,
     kind: FeatureKind,
 }
@@ -304,9 +306,12 @@ fn joined(
             let mut faces: Vec<FaceId> = group.iter().flat_map(|&k| walks[k].faces.iter().copied()).collect();
             faces.sort_unstable();
             faces.dedup();
+            let mut feet: Vec<(FaceId, usize)> = group.iter().flat_map(|&k| walks[k].feet.iter().copied()).collect();
+            feet.sort_unstable();
+            feet.dedup();
             let together = Feature {
                 faces,
-                feet: group.iter().flat_map(|&k| walks[k].feet.iter().copied()).collect(),
+                feet,
                 kind: walks[first].kind,
             };
             let capped = feature_solid(world, body, &together);
@@ -393,6 +398,7 @@ fn walked(world: &World, face: FaceId, index: usize, is_foot: &dyn Fn(FaceId, us
         return None;
     }
     let kind = kind_of(world, &feet, no_kind)?;
+    feet.sort_unstable();
     Some(Feature {
         faces: faces.into_iter().collect(),
         feet,
@@ -2122,6 +2128,76 @@ mod tests {
             let volume = world.body(piece.body).mass_properties(1e-6).expect("converges").volume;
             assert!(volume < whole / 2.0, "a stub: {volume}");
         }
+    }
+
+    /// The block from the origin to (`width`, 40, 20) with a column of radius 5 through it along z at (20, 20), from
+    /// z = −10 to 35, and a ball of radius 9 about (32, 20, 27): the ball stands on the top of the block and bulges
+    /// into the side of the column above the block, in two loops that do not touch.
+    fn column_through_a_block_with_a_ball_beside_it(world: &mut World, width: f64) -> BodyId {
+        let base = block(world, 1, Vec3::ZERO, Vec3::new(width, 40.0, 20.0));
+        let through = column(world, 2, 20.0, 20.0, 5.0, -10.0, 45.0);
+        let sphere = ball(world, 3, Vec3::new(32.0, 20.0, 27.0), 9.0);
+        let done = world.boolean(base, &[through, sphere], BoolOp::Unite).expect("united");
+        let [body] = done.bodies[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    #[test]
+    fn a_feature_reached_from_two_of_its_cuts_is_one_candidate_with_each_foot_once() {
+        // The part of the column above the block stands on the top of the block and on the ball: two cuts, and the
+        // walk from each finds the same faces, with the two feet in the order of the walk. With the part below the
+        // block it is one column through the block; joined, each of its feet is closed by one cap.
+        let mut world = World::new();
+        let body = column_through_a_block_with_a_ball_beside_it(&mut world, 40.0);
+        let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
+        assert!(!found.is_empty());
+        for (k, (feature, _)) in found.iter().enumerate() {
+            let mut feet = feature.feet.clone();
+            feet.sort_unstable();
+            feet.dedup();
+            assert_eq!(feet, feature.feet, "the feet ascending, each once");
+            assert!(
+                found[..k].iter().all(|(other, _)| other.faces != feature.faces),
+                "a feature once: {:?}",
+                feature.faces
+            );
+        }
+    }
+
+    #[test]
+    fn a_side_moved_in_under_a_ball_beside_a_column_through_the_block_is_the_three_united() {
+        // The side x = 40 of the block moved in by 4.5 passes under the ball, whose foot on the top reaches to
+        // x = 37.7: the skin fails, and the solid is taken by its features, among them the column joined of its two
+        // parts. The general case: the three built with the narrower block and united.
+        let mut world = World::new();
+        let body = column_through_a_block_with_a_ball_beside_it(&mut world, 40.0);
+        let side = world
+            .body(body)
+            .faces()
+            .find(|f| f.normal(f.inner_point()).x > 0.5 && matches!(f.surface(), Surface::Plane(_)))
+            .expect("the side x = 40")
+            .id();
+        let made = world
+            .local_operation(body, &[side], |_| FaceImage::offset(-4.5), keep)
+            .expect("the three united");
+        let [one] = made[..] else {
+            panic!("one solid, got {made:?}");
+        };
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(one)), vec![]);
+        let volume = world.body(one).mass_properties(1e-6).expect("converges").volume;
+
+        let mut anew = World::new();
+        let general = column_through_a_block_with_a_ball_beside_it(&mut anew, 35.5);
+        let expected = anew.body(general).mass_properties(1e-6).expect("converges").volume;
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
+            "{volume} against {expected}"
+        );
+        assert_eq!(world.body(one).faces().count(), anew.body(general).faces().count());
     }
 
     /// The column of radius 12 along the z axis from −20 to 10 united with the ball of radius 10 about (4, 0, 3): the

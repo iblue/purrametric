@@ -1228,9 +1228,9 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 57] = [
-    2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 20, 21, 22, 23, 25, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43, 44, 47, 49, 50,
-    53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95, 98, 99,
+const PASSING: [usize; 58] = [
+    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 20, 21, 22, 23, 25, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43, 44, 47, 49,
+    50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
