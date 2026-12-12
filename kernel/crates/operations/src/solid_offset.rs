@@ -51,6 +51,7 @@ use pm_topology::{
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
 use crate::patch;
+use crate::sides;
 use crate::skin::{self, FaceImage, SkinCell, SkinError, SkinFace};
 
 /// Why a solid has no offset.
@@ -903,7 +904,7 @@ fn discs_apart(world: &mut World, body: BodyId, a: (FaceId, usize), b: (FaceId, 
 ///
 /// # Cost
 /// One boolean.
-fn leaves_nothing(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp) -> Option<bool> {
+pub(crate) fn leaves_nothing(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp) -> Option<bool> {
     let (left, nothing) = match crate::boolean::boolean(world, target, tools, op) {
         Ok(done) => {
             let nothing = done.bodies.is_empty();
@@ -1568,9 +1569,10 @@ fn decomposed(
     }
     let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
     if found.is_empty() {
-        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M.
+        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M. Without that either, a solid that is the
+        // intersection of the sides of its faces is that of the sides of their images.
         let Some((base, piece)) = cut_across_faces(world, body) else {
-            return Ok(None);
+            return Ok(sides::image_as_intersection(world, body, images, name));
         };
         let result = match image_of(world, &base, None, &[]) {
             Ok(Some(result)) => result,
@@ -1732,8 +1734,16 @@ fn cut_at(world: &mut World, body: BodyId, own: &[FaceId], shared: &BTreeSet<Fac
     if rest.is_empty() {
         return None;
     }
+    // Every face of a piece carries the name of the face of the solid it comes from: two faces the patch made one
+    // carry that of the first, as the faces made one over a foot do, so that what is named after the faces of the
+    // solid (the supports of its blends) finds them in the image.
     let piece = |world: &mut World, deleted: &[FaceId]| {
-        patch::patched_beside(world, deleted).ok().map(|patched| Piece {
+        let patched = patch::patched_beside(world, deleted).ok()?;
+        for (&new, &old) in &patched.faces {
+            let name = world.face(old).name().clone();
+            world.face_mut(new).set_name(name);
+        }
+        Some(Piece {
             body: patched.body,
             sources: patched.faces.iter().map(|(&new, &old)| (new, (old, false))).collect(),
             edges: patched.edges,

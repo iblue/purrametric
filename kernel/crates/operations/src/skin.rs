@@ -355,6 +355,33 @@ impl FaceImage {
             && compare_exact(self.distance, 0.0, "a distance as given: exactly zero moves nothing") == Ordering::Equal
     }
 
+    /// The surface of the image of `face` and how the image faces it: the base surface (the surface of the face where
+    /// none is given) offset by the distance along the normal of the face, in closed form, and the facing of the face,
+    /// the other one where μ mirrors the plane. None where the offset has no closed form or does not exist (a radius
+    /// that would not stay positive).
+    ///
+    /// # Cost
+    /// One offset of the base surface.
+    pub(crate) fn surface_of(&self, face: FaceRef<'_>) -> Option<(Surface, Facing)> {
+        let base = self.base.as_ref().unwrap_or(face.surface());
+        let facing = if self.carry.mirrors() {
+            face.facing().reversed()
+        } else {
+            face.facing()
+        };
+        let found = base
+            .offset(self.distance * sign_of(facing), self.carry.region(face.uv_box()))
+            .ok()?;
+        match compare_exact(
+            found.deviation,
+            0.0,
+            "the deviation of an offset is 0 exactly for a closed form",
+        ) {
+            Ordering::Equal => Some((found.surface, facing)),
+            Ordering::Less | Ordering::Greater => None,
+        }
+    }
+
     /// Whether this image and `other` are one image: the same base surface, the same map and the same distance. Two
     /// faces of one surface under one image are one face of the image where they are made one.
     pub(crate) fn is_same_as(&self, other: &FaceImage) -> bool {

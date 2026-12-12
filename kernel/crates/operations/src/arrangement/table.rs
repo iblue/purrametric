@@ -18,7 +18,7 @@ use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, CurveOverlap, CurveSurfacePoint, Hints, IntersectionBranch,
-    IntersectionPoint, Orientation, PointKind,
+    IntersectionPoint, Lying, Orientation, PointKind, Verify,
 };
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
@@ -905,7 +905,8 @@ impl Table {
     }
 
     /// The question of phase 3 for a pair of faces, from the events the table holds now: lying on each other if the
-    /// sections on the pair form a ring and the faces lie on each other inside it; otherwise the cut of the two
+    /// sections on the pair form a ring and the faces lie on each other inside it, or if both are the whole of their
+    /// closed surfaces and those are one ([`whole_surfaces_on_each_other`]); otherwise the cut of the two
     /// surfaces, with the events of the pair as points and the sections as known branches. The sections are the known
     /// branches of both questions, which bound the common region with their curves on both faces. `a` is of the
     /// participant with the smaller index. Changes nothing in the table, so that the questions of all pairs can be
@@ -932,6 +933,9 @@ impl Table {
         events: &[usize],
     ) -> Result<Cut, IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
+        if let Some(orientation) = whole_surfaces_on_each_other(fa, fb) {
+            return Ok(Cut::Coincident(orientation));
+        }
         let of = [side(participants.of_face(a)), side(participants.of_face(b))];
         let on_pair = self.sections_on(a, b);
         let mut through: Vec<usize> = events.to_vec();
@@ -1745,6 +1749,43 @@ fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
                 format!("the edge {edge:?} has no lane in the face {:?}", face.id()),
             )
         })
+}
+
+/// How the faces `a` and `b` lie on each other where both are the whole of a closed surface (faces without loops, a
+/// ball, a torus): where every sample of the domain of the surface of `a` lies within the linear resolution of the
+/// surface of `b`, the two are one, and their normals point the same way or opposite ways at the first sample. Empty
+/// where either face has a loop, which bounds the region the two may share (the ring of the sections on the pair),
+/// or the surfaces are apart. Two faces without loops have no edge whose sections could form that ring.
+///
+/// # Cost
+/// O(1) where a face has a loop; otherwise the samples of the domain of `a`, a projection onto `b` per sample.
+fn whole_surfaces_on_each_other(a: FaceRef<'_>, b: FaceRef<'_>) -> Option<Orientation> {
+    if a.loops().next().is_some() || b.loops().next().is_some() {
+        return None;
+    }
+    let (sa, sb) = (a.surface(), b.surface());
+    // The box of a face without loops in its parameter plane: one period of each periodic direction, the domain of
+    // the others.
+    let (ua, ub) = (a.uv_box(), b.uv_box());
+    let lying = sa.lying_at(
+        (sb, ub),
+        sa.sample_points(ua),
+        (|_| true, |_| true),
+        LINEAR_RESOLUTION,
+        Verify::EveryPoint,
+    );
+    let Lying::On(p, q) = lying else {
+        return None;
+    };
+    // The unit normals of surfaces that lie on each other are parallel: their dot product is ±1.
+    match compare_exact(
+        a.normal(p).dot(b.normal(q)),
+        0.0,
+        "unit normals of surfaces lying on each other, whose dot product is ±1",
+    ) {
+        Ordering::Less => Some(Orientation::Opposite),
+        Ordering::Equal | Ordering::Greater => Some(Orientation::Same),
+    }
 }
 
 /// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of the participants, each grown by its

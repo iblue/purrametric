@@ -5,14 +5,13 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Vec3;
-use pm_operations::SkinError;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::BodyKind;
 
 use crate::planar_tests::{box_walls, last};
 use crate::tests::block;
 use crate::tool_tests::reference;
-use crate::{FeatureError, HollowFeature, HollowSide, OperationError, ParameterError, Part, State};
+use crate::{FeatureError, HollowFeature, HollowSide, ParameterError, Part, State};
 
 /// Inserts a hollow feature opening the faces named `faces` and hollowing the bodies named `bodies` closed, and
 /// regenerates it; its index or the error.
@@ -163,18 +162,13 @@ fn a_thickness_that_is_not_positive_a_sheet_no_face_left_and_walls_too_thick_are
         matches!(&failed, Err(FeatureError::Parameter(ParameterError::EveryFaceOpen { body })) if *body == solid[0]),
         "{failed:?}"
     );
-    // Walls of 3 from both sides of the block 5 high: its top and its bottom would pass each other.
+    // Walls of 3 from both sides of the block 5 high: its top and its bottom would pass each other, and the offset
+    // inside, the intersection of the sides of the moved faces, has nothing left.
     let mut part = block().part;
     let solid = bodies(last(&part));
     let failed = hollow(&mut part, &[], &solid, 3.0, HollowSide::Inside);
     assert!(
-        matches!(
-            &failed,
-            Err(FeatureError::Operation(failure)) if matches!(
-                failure.error,
-                OperationError::Skin(SkinError::Collapses(_) | SkinError::LoopsPass(_))
-            ) && !failure.objects.is_empty()
-        ),
+        matches!(&failed, Err(FeatureError::Parameter(ParameterError::NoRoomForWalls { body })) if *body == solid[0]),
         "{failed:?}"
     );
 }

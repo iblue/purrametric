@@ -51,6 +51,7 @@ mod profile;
 mod projection;
 mod ruled;
 mod sheet;
+mod sides;
 mod skin;
 mod solid_offset;
 mod subd;

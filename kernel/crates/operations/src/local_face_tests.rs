@@ -585,16 +585,14 @@ fn the_chamfer_of_a_bore_raised_with_the_top_past_itself_drops_out_and_the_top_m
 }
 
 #[test]
-fn a_plate_whose_top_moves_through_its_bottom_collapses() {
-    // The plate 40 × 40 × 2, its top moved down by 3: by the rule nothing is left, which the skin does not build.
+fn a_plate_whose_top_moves_through_its_bottom_leaves_nothing() {
+    // The plate 40 × 40 × 2, its top moved down by 3: the skin keeps the topology and does not build it, the plate is
+    // the intersection of the sides of its faces, and the sides of their images hold nothing.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 2.0));
     let top = facing(&world, body, Vec3::Z);
-    let failed = moved(&mut world, body, &[top], -3.0);
-    assert!(
-        matches!(failed, Err(SolidOffsetError::Skin(SkinError::Collapses(_)))),
-        "{failed:?}"
-    );
+    let left = moved(&mut world, body, &[top], -3.0).expect("nothing left");
+    assert_eq!(left, vec![]);
 }
 
 #[test]
@@ -1038,10 +1036,10 @@ fn a_dome_on_a_plate_with_the_top_moved_is_the_same_solid_however_it_was_built()
 }
 
 #[test]
-fn a_half_ball_with_its_flat_face_moved_past_its_top_fails_and_short_of_it_is_cut() {
+fn a_half_ball_with_its_flat_face_moved_past_its_top_leaves_nothing_and_short_of_it_is_cut() {
     // The flat face moved up by 3 cuts the half ball 3 above its centre. Moved up by 11, past the top: the half ball
-    // is the ball less its other half, whose flat face moved past the top of the ball has no image either, and the
-    // skin of the solid fails.
+    // is the ball less its other half, and that half with its flat face moved past the top of the ball is the
+    // intersection of the sides of its faces, the whole ball: the ball less the whole ball leaves nothing.
     let mut world = World::new();
     let half = half_ball(&mut world, Vec3::ZERO, DOME_RADIUS);
     let flat = facing(&world, half, -Vec3::Z);
@@ -1055,8 +1053,8 @@ fn a_half_ball_with_its_flat_face_moved_past_its_top_fails_and_short_of_it_is_cu
     let mut world = World::new();
     let half = half_ball(&mut world, Vec3::ZERO, DOME_RADIUS);
     let flat = facing(&world, half, -Vec3::Z);
-    let failed = moved(&mut world, half, &[flat], -11.0);
-    assert!(matches!(failed, Err(SolidOffsetError::Skin(_))), "{failed:?}");
+    let left = moved(&mut world, half, &[flat], -11.0).expect("nothing left");
+    assert_eq!(left, vec![]);
 }
 
 #[test]

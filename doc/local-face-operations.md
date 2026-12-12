@@ -565,6 +565,8 @@ Signed off on 2026-12-12 by delegation of the user (the Move Face goal: "Don't a
 
 It is the rule of a protrusion read without feet: the two pieces are what the solid is made of, and the patch, which only grows Faces on their Surfaces, closes each without anything new; the three Booleans say that it is the decomposition. Both sides of the cut are candidates (the column on the block, the block on the column), and both give the same union.
 
+Every Face of a piece carries the name of the Face of the solid it comes from; two Faces the patch makes one (principle 5 of [delete-and-patch.md](delete-and-patch.md)) carry that of the first, as the Faces made one over a foot do. What is named after the Faces of the solid, the supports of its blends, then finds them in the image: the patch alone names a Face made one after all its parts (`Merged`), a name no support carries, and a blend whose supports were the two parts of the bottom of a block would find no Edge in the result and be dropped without an error (found on report 183453, the end of the column turned by 71° with the rounds of the part).
+
 | The solid | Shared Faces | Sets | Pieces |
 |---|---|---|---|
 | a column through the bottom of a block and beyond a side, its start one Face with a side of the block (170011) | the side the start is one Face with | the column's side and end; the rest of the block | the block, the whole column |
@@ -574,6 +576,26 @@ It is the rule of a protrusion read without feet: the two pieces are what the so
 | two balls united | none | each ball's Faces | the feature on feet is found first |
 
 **Not built:** the depression, a chain of convex Edges whose ring runs over several Faces (a groove across a corner): its piece is the region outside the solid, which the patch closes turned inside out. It stays the failure of the skin.
+
+#### A piece that is the intersection of the sides of its Faces
+
+Signed off on 2026-12-12 by delegation of the user (the Move Face goal), found on the reports 2026-12-11-183453 (the end of a column turned until its plane crosses the start of the column) and -185218 (both caps of a half torus moved out past the inner radius of the ring). In both, the piece that moves is a primitive: the column between its start and its end, the torus between its two caps. Its image changes its topology: the end and the start meet in a new Edge, the ring closes around its axis. The skin keeps the topology and fails, and the piece has no feature and no cut to be taken apart by.
+
+**Rule: the side of a Face is the region its Surface bounds on the side of the material: the half-space behind a plane, the inside of a cylinder, sphere or torus where the Face faces away from the axis or the centre, its outside where it faces towards them. A solid that is exactly the intersection of the sides of its Faces is the intersection of the sides of their images. It is asked where the skin of the solid fails and it has neither a feature on feet nor a cut across several Faces; the solid is that intersection where it lies in the side of each of its Faces (what lies outside each side leaves nothing of a copy, by the Boolean) and has its volume within its area times the linear resolution: a solid within a solid of its volume is that solid. The sides are taken within a cube about the solid that lies in the model space; an image that reaches the bounds of that cube is unbounded, no solid, and the operation fails with the failure of the skin.**
+
+Nothing new is defined: every Face of the image lies on the image of a Face of the solid, as in the skin. The Boolean of the solid with the intersection itself is not asked: every Face of the one lies on a Face of the other there, and the Boolean refuses a region all of whose Faces lie on the other operand (`Internal.Inconsistent`, open in the Boolean); each Boolean of the check has one Face of the solid on the boundary of its tool. A Face without Loops is the whole of its closed Surface and bounds a solid of one Shell alone, which lies in its side by its facing. Where the topology stays, the skin gives the same solid (the special case), so the rule is asked only where the skin fails. A Face of the image whose side holds the rest of the image goes, as a Face that vanishes in the skin; Faces whose sides together hold nothing leave nothing.
+
+| The solid (a piece) | The intersection of the sides of its Faces | Its image |
+|---|---|---|
+| a column: a cylinder between two planes | the column | the column with its moved Faces; the end turned until its plane crosses the start: the end and the start meet in a new Edge, and the side has one Loop (183453 at 71°) |
+| a revolve of half a torus: its two caps in one plane | the half torus | the caps moved out past the inner radius: the torus less what lies beyond the moved plane, its ring closed around its axis (185218) |
+| a ball, a block, a slab of a ball between planes | itself | the intersection of the moved sides |
+| a stub of a column closed by a cap on a sphere | the stub and the column beyond the ball | not taken: not the intersection |
+| an L-shaped block, a block with a hole or a boss | more than the solid | not taken |
+| a Face on another Surface (a cone, a NURBS or swept Surface) | not asked | not taken: the failure of the skin |
+| the image turned until it no longer closes (the end of a column turned past parallel to its axis) | reaches the bounds of the cube | the failure of the skin |
+
+**Not built:** the side of a cone (its two nappes), of a torus whose tube crosses its axis, and of a Surface without an inside.
 
 ### What the rule gives and the skin does not build
 

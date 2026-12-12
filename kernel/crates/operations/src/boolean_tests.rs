@@ -1567,6 +1567,52 @@ pub(crate) fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
     ball_in(world, n, Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"), r)
 }
 
+#[test]
+fn two_balls_on_one_sphere_lie_on_each_other_whatever_their_frames() {
+    // Two faces without loops on one sphere, the second in a turned frame: each is the whole sphere, and the two lie
+    // on each other with the same orientation. The one less the other leaves nothing; united or intersected they are
+    // one ball.
+    let r = 10.0;
+    let centre = Vec3::new(1.0, 2.0, 3.0);
+    let turned = Frame::new(centre, Vec3::new(1.0, 1.0, 0.0), Vec3::Z).expect("not parallel");
+    for (op, left) in [(BoolOp::Subtract, 0), (BoolOp::Unite, 1), (BoolOp::Intersect, 1)] {
+        let mut world = World::new();
+        let a = ball(&mut world, 1, centre, r);
+        let b = ball_in(&mut world, 2, turned, r);
+        let done = world.boolean(a, &[b], op).expect("the balls lie on each other");
+        assert_eq!(done.bodies.len(), left, "{op:?}");
+        for &body in &done.bodies {
+            assert_eq!(world.body(body).faces().count(), 1, "{op:?}");
+            let volume = world.body(body).mass_properties(1e-6).expect("converges").volume;
+            assert!(
+                (volume - 4.0 / 3.0 * PI * r * r * r).abs() < 1e-6 * volume,
+                "{op:?}: {volume}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_ball_less_a_larger_ball_about_its_centre_leaves_nothing_and_the_other_way_a_shell() {
+    // Two whole spheres apart: no face lies on the other, and the boolean cuts nothing.
+    let mut world = World::new();
+    let small = ball(&mut world, 1, Vec3::ZERO, 5.0);
+    let large = ball(&mut world, 2, Vec3::ZERO, 8.0);
+    assert_eq!(
+        world.boolean(small, &[large], BoolOp::Subtract).expect("inside").bodies,
+        vec![]
+    );
+    let mut world = World::new();
+    let small = ball(&mut world, 1, Vec3::ZERO, 5.0);
+    let large = ball(&mut world, 2, Vec3::ZERO, 8.0);
+    let shell = world
+        .boolean(large, &[small], BoolOp::Subtract)
+        .expect("a shell")
+        .bodies;
+    assert_eq!(shell.len(), 1);
+    assert_eq!(world.body(shell[0]).shells().count(), 2);
+}
+
 /// [`ball`] on the sphere of the frame `frame` about its origin: its poles on the axis of the frame.
 pub(crate) fn ball_in(world: &mut World, n: u32, frame: Frame, r: f64) -> BodyId {
     let body = world.add_body(pm_topology::BodyKind::Solid, name(Token::Body, n));
