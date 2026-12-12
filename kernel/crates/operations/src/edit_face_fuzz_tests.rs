@@ -4,7 +4,9 @@
 //! moved by the motions of Edit Face (a shift, a turn or a scaling about the middle of the face, an offset, two of them
 //! in a row), with and without a round, each against the general case. The faces of one piece are also moved together,
 //! as a boss or a slot is moved with Edit Face: shifted, and turned about an axis through its middle by up to half a
-//! turn ([`piece_cases_of`]).
+//! turn ([`piece_cases_of`]). A piece may also be cut out of the others ([`Piece::cut`]: a slot through a plate, a
+//! pocket, a notch, a hole): its faces are those on its sides that face into it, and the solid is the others united
+//! less the piece.
 //!
 //! A piece is the intersection of its sides ([`Side`]): a block of six planes, a column of a cylinder between two
 //! planes, a ball, a ring of a torus between two planes through its axis on a bottom plane. A torus is not convex, and
@@ -186,6 +188,12 @@ impl Side {
         self.lies_facing(face, false)
     }
 
+    /// Whether `face` lies on the surface of the side as a face of a solid built with the piece of the side does:
+    /// facing out of the material of the piece, or into it where the piece is cut out of the solid (`cut`).
+    fn bounds(self, face: FaceRef<'_>, cut: bool) -> bool {
+        self.lies_facing(face, !cut)
+    }
+
     /// Whether `face` lies on the surface of the side, facing out of its material (`out`) or into it.
     fn lies_facing(self, face: FaceRef<'_>, out: bool) -> bool {
         let same = |a: f64, b: f64| (a - b).abs() <= ON;
@@ -228,15 +236,17 @@ impl Side {
     }
 }
 
-/// A piece of a solid: the intersection of its sides.
+/// A piece of a solid: the intersection of its sides, united with the other pieces of the solid or cut out of them.
 ///
 /// Invariant: at most one side is no plane; a piece without one is bounded by its planes (a block). `ends` are the
 /// places of two planes of a piece on a torus: the planes that end its tube, the first on the half of the tube before
-/// the seam of the torus (against the turn about its axis), the second on the half after it.
+/// the seam of the torus (against the turn about its axis), the second on the half after it. `cut` tells a piece that
+/// is cut out of the solid: the solid holds what the pieces united hold less the pieces cut out.
 #[derive(Clone, Debug)]
 pub(crate) struct Piece {
     pub sides: Vec<Side>,
     pub ends: Option<[usize; 2]>,
+    pub cut: bool,
 }
 
 /// The half-size of the cube a block is cut from and the half-length of the column a cylinder is cut from, in mm:
@@ -274,7 +284,11 @@ impl Piece {
                 })
             })
             .collect();
-        Piece { sides, ends: None }
+        Piece {
+            sides,
+            ends: None,
+            cut: false,
+        }
     }
 
     /// A column of radius `radius` from `start` along `axis` over `length`.
@@ -296,6 +310,7 @@ impl Piece {
                 },
             ],
             ends: None,
+            cut: false,
         }
     }
 
@@ -304,6 +319,7 @@ impl Piece {
         Piece {
             sides: vec![Side::Sphere { centre, radius }],
             ends: None,
+            cut: false,
         }
     }
 
@@ -337,7 +353,13 @@ impl Piece {
                 },
             ],
             ends: Some([2, 3]),
+            cut: false,
         }
+    }
+
+    /// The piece cut out of its solid instead of united with it.
+    fn cut_out(self) -> Piece {
+        Piece { cut: true, ..self }
     }
 
     /// Whether `p` lies in the piece, within [`ON`] of each of its sides.
@@ -410,7 +432,7 @@ impl Piece {
     /// a long column) or a cube, less a box beyond each of its planes ([`Piece::solids`]).
     ///
     /// # Errors
-    /// The failure of the Boolean; a piece that is unbounded ([`UNBOUNDED`]).
+    /// The failure of the Boolean; a piece united into its solid that is unbounded ([`UNBOUNDED`]).
     fn within_its_sides(&self, world: &mut World, n: u32, about: Vec3) -> Result<Vec<BodyId>, String> {
         let frame = |origin: Vec3, z: Vec3| {
             Frame::new(origin, z, z.any_perpendicular()).expect("a direction across a unit vector")
@@ -481,7 +503,8 @@ impl Piece {
                 (bounds.min - about).max_norm() > BOUNDED || (bounds.max - about).max_norm() > BOUNDED
             })
         });
-        if unbounded {
+        // What is cut out of a solid may reach as far as its sides let it: it takes away only what is there.
+        if unbounded && !self.cut {
             return Err(UNBOUNDED.into());
         }
         Ok(cut)
@@ -603,6 +626,9 @@ const PIECE_NAMES: u32 = 10;
 /// The failure of a piece that its sides do not bound ([`Piece::solids`]).
 const UNBOUNDED: &str = "a piece is unbounded";
 
+/// The failure of a model whose cut pieces are cut out of pieces that are not one solid.
+const APART: &str = "a piece is cut out of pieces that lie apart";
+
 /// The failure of a ring that its sides do not tell ([`Piece::solids`]).
 const AMBIGUOUS: &str = "a ring is not told by its sides";
 
@@ -656,11 +682,12 @@ impl Model {
 
     /// Whether `body` shows the side `label` of its piece: a face on it meets a face on another side of the piece
     /// along an edge of the piece (the middle of the edge lies in the piece), which tells the solid that the two are
-    /// sides of one piece. A piece of one side (a ball) shows it wherever it has a face. A sharp solid is asked: a round
-    /// takes the edge between two sides away.
+    /// sides of one piece. A piece of one side (a ball) shows it wherever it has a face, and so does a piece that is
+    /// cut out: its side bounds what is cut away wherever it has a face, and where it has none it lies outside the
+    /// solid and bounds nothing. A sharp solid is asked: a round takes the edge between two sides away.
     fn shows(&self, world: &World, body: BodyId, (piece, side): Label) -> bool {
         let of = &self.pieces[piece];
-        if of.sides.len() == 1 {
+        if of.cut || of.sides.len() == 1 {
             return !self.faces(world, body, (piece, side)).is_empty();
         }
         let another = |face: FaceRef<'_>| {
@@ -677,7 +704,56 @@ impl Model {
         })
     }
 
-    /// Whether the model united is one solid that shows every side of every piece ([`Model::shows`]): what a case of
+    /// Whether `body` determines the pieces of the model: it shows every side of every piece united into it, and a
+    /// side at least of every piece cut out of it ([`Model::shows`]). A side of a cut piece that the solid does not
+    /// show lies outside it and bounds nothing.
+    fn is_determined_by(&self, world: &World, body: BodyId) -> bool {
+        self.pieces.iter().enumerate().all(|(i, piece)| {
+            let mut sides = (0..piece.sides.len()).map(|j| (i, j));
+            if piece.cut {
+                sides.any(|label| self.shows(world, body, label))
+            } else {
+                sides.all(|label| self.shows(world, body, label))
+            }
+        })
+    }
+
+    /// The model without the sides of its cut pieces that its solid does not show: such a side lies outside the solid
+    /// and bounds nothing of it, so the solid tells nothing of it, and what is cut out reaches as far as the sides the
+    /// solid shows let it (a slot through a plate is its four walls, a pocket its walls and its floor). A cut piece
+    /// the solid shows no side of is kept as it is. The model as it is where its solid is not one.
+    ///
+    /// # Errors
+    /// The failure to build the solid.
+    fn without_hidden_cuts(&self) -> Result<Model, String> {
+        let mut world = World::new();
+        let bodies = self.united(&mut world)?;
+        let [body] = bodies[..] else {
+            return Ok(self.clone());
+        };
+        let pieces = self
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| {
+                let shown: Vec<Side> = (0..piece.sides.len())
+                    .filter(|&j| !self.faces(&world, body, (i, j)).is_empty())
+                    .map(|j| piece.sides[j])
+                    .collect();
+                if !piece.cut || shown.is_empty() {
+                    return piece.clone();
+                }
+                Piece {
+                    sides: shown,
+                    ends: None,
+                    cut: true,
+                }
+            })
+            .collect();
+        Ok(Model { pieces })
+    }
+
+    /// Whether the model united is one solid that determines its pieces ([`Model::is_determined_by`]): what a case of
     /// the fuzz needs of the solid its last motion is applied to.
     ///
     /// # Errors
@@ -688,10 +764,11 @@ impl Model {
         let [body] = bodies[..] else {
             return Ok(false);
         };
-        Ok(self.parts().into_iter().all(|label| self.shows(&world, body, label)))
+        Ok(self.is_determined_by(&world, body))
     }
 
-    /// The model with the sides `labels` moved by `motion` and then offset by `distance` out of the material.
+    /// The model with the sides `labels` moved by `motion` and then offset by `distance` out of the material of the
+    /// solid: out of a piece united into it, into a piece cut out of it.
     fn with_moved(&self, labels: &[Label], motion: &Transform, distance: f64) -> Model {
         let pieces = self
             .pieces
@@ -706,13 +783,14 @@ impl Model {
                     .iter()
                     .enumerate()
                     .map(|(j, side)| match labels.contains(&(i, j)) {
-                        true => side.moved(motion).offset(distance),
+                        true => side.moved(motion).offset(if piece.cut { -distance } else { distance }),
                         false => *side,
                     })
                     .collect();
                 Piece {
                     sides,
                     ends: piece.ends,
+                    cut: piece.cut,
                 }
             })
             .collect();
@@ -731,15 +809,23 @@ impl Assembled for Model {
             .collect()
     }
 
-    /// The pieces united, the faces the union leaves side by side on one surface merged, as the features of a part
-    /// merge them.
+    /// The pieces united, less the pieces that are cut out ([`Piece::cut`]); the faces the Booleans leave side by
+    /// side on one surface merged, as the features of a part merge them.
+    ///
+    /// # Errors
+    /// Those of the pieces and of the Booleans; [`APART`] where a piece is cut out of pieces that are not one solid.
     fn united(&self, world: &mut World) -> Result<Vec<BodyId>, String> {
         let about = self.middle();
-        let mut all = Vec::new();
+        let (mut all, mut cuts) = (Vec::new(), Vec::new());
         for (n, piece) in self.pieces.iter().enumerate() {
-            all.extend(piece.solids(world, n as u32 + 1, about)?);
+            let solids = piece.solids(world, n as u32 + 1, about)?;
+            if piece.cut {
+                cuts.extend(solids);
+            } else {
+                all.extend(solids);
+            }
         }
-        let bodies = match all[..] {
+        let mut bodies = match all[..] {
             [] | [_] => all,
             [first, ref rest @ ..] => {
                 let done = world
@@ -749,17 +835,35 @@ impl Assembled for Model {
                 done.bodies
             }
         };
+        if !cuts.is_empty() {
+            let body = match bodies[..] {
+                // Nothing is left to cut from: nothing is left.
+                [] => {
+                    for cut in cuts {
+                        world.remove_body(cut);
+                    }
+                    return Ok(Vec::new());
+                }
+                [body] => body,
+                _ => return Err(APART.into()),
+            };
+            let done = world
+                .boolean(body, &cuts, BoolOp::Subtract)
+                .map_err(|error| format!("cut: {error:?}"))?;
+            world.merge_faces_along(&done.edges);
+            bodies = done.bodies;
+        }
         name_all(world);
         Ok(bodies)
     }
 
-    /// The faces of `body` on the surface of the side that bound its piece somewhere, no blends.
+    /// The faces of `body` on the surface of the side that bound its piece somewhere ([`Side::bounds`]), no blends.
     fn faces(&self, world: &World, body: BodyId, (piece, side): Label) -> Vec<FaceId> {
         let of = &self.pieces[piece];
         world
             .body(body)
             .faces()
-            .filter(|face| face.blend().is_none() && of.sides[side].lies_on(*face) && of.is_bounded_by(*face))
+            .filter(|face| face.blend().is_none() && of.sides[side].bounds(*face, of.cut) && of.is_bounded_by(*face))
             .map(|face| face.id())
             .collect()
     }
@@ -850,6 +954,7 @@ fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
                 model
                     .pieces
                     .iter()
+                    .filter(|piece| !piece.cut)
                     .flat_map(|piece| piece.sides.iter())
                     .any(|side| side.lies_against(face))
             })
@@ -867,7 +972,7 @@ fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
                 let of: Vec<&Piece> = model
                     .pieces
                     .iter()
-                    .filter(|piece| piece.sides.iter().any(|side| side.lies_on(face)))
+                    .filter(|piece| !piece.cut && piece.sides.iter().any(|side| side.lies_on(face)))
                     .collect();
                 !of.is_empty()
                     && face.lanes().any(|lane| {
@@ -1061,6 +1166,108 @@ impl Stream {
         (family, Model { pieces })
     }
 
+    /// The next model with a piece cut out of it, with the name of its family: a block about the origin and the block
+    /// or column cut out of it, as the reports of a slot have it.
+    ///
+    /// | Family | The piece cut out |
+    /// |---|---|
+    /// | `plate-slot` | a block through a plate, turned in it by any angle |
+    /// | `plate-column-slot` | the same, with a column united with the plate before the slot is cut |
+    /// | `block-pocket` | a block that enters the top of a block and ends in it |
+    /// | `block-notch` | the same over an edge of the top |
+    /// | `block-hole` | a column along the height of a block, through it or ending in it |
+    fn cut_model(&mut self) -> (&'static str, Model) {
+        let origin = Vec3::ZERO;
+        let axes = self.axes();
+        let (family, pieces) = match self.index(6) {
+            kind @ (0..=2) => {
+                let half = [
+                    self.between(30.0, 45.0),
+                    self.between(30.0, 45.0),
+                    self.between(4.0, 8.0),
+                ];
+                let angle = self.between(0.0, PI);
+                let along = axes[0] * cos(angle) + axes[1] * sin(angle);
+                let slot = [
+                    self.between(8.0, 16.0),
+                    self.between(3.0, 7.0),
+                    half[2] + self.between(2.0, 6.0),
+                ];
+                let centre = origin + axes[0] * self.between(-6.0, 6.0) + axes[1] * self.between(-6.0, 6.0);
+                let plate = Piece::block(origin, axes, half);
+                let cut = Piece::block(centre, [along, axes[2].cross(along), axes[2]], slot).cut_out();
+                if kind == 2 {
+                    ("plate-column-slot", vec![plate, self.column(origin), cut])
+                } else {
+                    ("plate-slot", vec![plate, cut])
+                }
+            }
+            kind @ (3 | 4) => {
+                let half = [
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                ];
+                let pocket = [
+                    self.between(5.0, 12.0),
+                    self.between(5.0, 12.0),
+                    self.between(4.0, 10.0),
+                ];
+                // How deep the pocket reaches below the top; the rest of it stands out of the block.
+                let depth = self.between(2.0, 2.0 * pocket[2] - 1.0);
+                let over_edge = kind == 4;
+                let across = if over_edge {
+                    half[0]
+                } else {
+                    (half[0] - pocket[0] - 2.0) * self.between(-1.0, 1.0)
+                };
+                let centre = origin
+                    + axes[2] * (half[2] - depth + pocket[2])
+                    + axes[0] * across
+                    + axes[1] * ((half[1] - pocket[1] - 2.0) * self.between(-1.0, 1.0));
+                let block = Piece::block(origin, axes, half);
+                let cut = Piece::block(centre, axes, pocket).cut_out();
+                (if over_edge { "block-notch" } else { "block-pocket" }, vec![block, cut])
+            }
+            _ => {
+                let half = [
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                    self.between(15.0, 30.0),
+                ];
+                let radius = self.between(3.0, 8.0);
+                let at = origin
+                    + axes[0] * ((half[0] - radius - 2.0) * self.between(-1.0, 1.0))
+                    + axes[1] * ((half[1] - radius - 2.0) * self.between(-1.0, 1.0));
+                // Through the block, or from within it out of its top.
+                let (start, length) = if self.next() < 0.5 {
+                    (at - axes[2] * (half[2] + 5.0), 2.0 * half[2] + 10.0)
+                } else {
+                    let depth = self.between(3.0, 2.0 * half[2] - 3.0);
+                    (at + axes[2] * (half[2] - depth), depth + 5.0)
+                };
+                let block = Piece::block(origin, axes, half);
+                (
+                    "block-hole",
+                    vec![block, Piece::column(start, axes[2], radius, length).cut_out()],
+                )
+            }
+        };
+        (family, Model { pieces })
+    }
+
+    /// The next model of the layout `index`: a union of pieces below [`CUT_LAYOUTS_FROM`] ([`Stream::model`]), a solid
+    /// with a piece cut out of it from there on ([`Stream::cut_model`]), the cut piece by the sides the solid shows.
+    fn model_of(&mut self, index: usize) -> (&'static str, Model) {
+        if index < CUT_LAYOUTS_FROM {
+            return self.model();
+        }
+        // What is cut out is bounded by the sides the solid shows of it ([`Model::without_hidden_cuts`]).
+        let (family, model) = self.cut_model();
+        let shown = model.without_hidden_cuts().unwrap_or_else(|_| model.clone());
+        (family, shown)
+    }
+
     /// The next motion of a face whose middle is `pivot` and whose normal there is `z`, with its kind: a shift along
     /// the normal, a turn about an axis in the face, a scaling about the middle, a shift across the normal, an offset,
     /// or a shift with a turn.
@@ -1154,7 +1361,7 @@ fn handle(world: &World, model: &Model, bodies: &[BodyId], label: Label) -> Opti
 /// [`SEQUENCES_PER_LAYOUT`] cases of two motions in a row. Each with a label; none where the pieces are not one solid.
 fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
     let mut stream = stream_of(seed, index);
-    let (family, model) = stream.model();
+    let (family, model) = stream.model_of(index);
     let mut cases = Vec::new();
     let mut world = World::new();
     let Ok(bodies) = model.united(&mut world) else {
@@ -1163,7 +1370,7 @@ fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzC
     let [body] = bodies[..] else {
         return (family, model, cases);
     };
-    if !model.parts().into_iter().all(|label| model.shows(&world, body, label)) {
+    if !model.is_determined_by(&world, body) {
         return (family, model, cases);
     }
     // The faces the solid shows, a face that several pieces have once.
@@ -1272,9 +1479,10 @@ const PIECE_SEEDS: u64 = 500_009;
 /// its model, which is that of [`cases_of`]: per piece [`MOTIONS_PER_PIECE`] motions of all the faces the solid shows
 /// of it ([`Stream::piece_motion`]), the first of them also with the round of [`cases_of`]'s kind on one edge of the
 /// solid. The general case moves every side of the piece, and with it every side of another piece that lies on a
-/// moved face ([`Model::moved_with`]). None where the pieces are not one solid that shows every side.
+/// moved face ([`Model::moved_with`]). None where the pieces are not one solid that determines them
+/// ([`Model::is_determined_by`]).
 fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
-    let (family, model) = stream_of(seed, index).model();
+    let (family, model) = stream_of(seed, index).model_of(index);
     let mut stream = stream_of(seed.wrapping_add(PIECE_SEEDS), index);
     let mut cases = Vec::new();
     let mut world = World::new();
@@ -1284,7 +1492,7 @@ fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String,
     let [body] = bodies[..] else {
         return (family, model, cases);
     };
-    if !model.parts().into_iter().all(|label| model.shows(&world, body, label)) {
+    if !model.is_determined_by(&world, body) {
         return (family, model, cases);
     }
     let shown: Vec<Label> = model
@@ -1336,8 +1544,23 @@ fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String,
     (family, model, cases)
 }
 
+/// Every case of the layout `index` of `seed`, with the family of its model: those of [`cases_of`], then those of
+/// [`piece_cases_of`].
+fn every_case_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+    let (family, model, mut cases) = cases_of(seed, index);
+    cases.extend(piece_cases_of(seed, index).2);
+    (family, model, cases)
+}
+
 /// The layouts [`explore`] draws where the environment names no number.
 const LAYOUTS: usize = 100;
+
+/// The number of the first layout with a piece cut out: the layouts below it are unions of pieces, those from it on
+/// a solid with a piece cut out of it ([`Stream::model_of`]). Above every number of a union that is drawn.
+const CUT_LAYOUTS_FROM: usize = 1000;
+
+/// The layouts with a piece cut out that [`explore`] draws where the environment names no number.
+const CUT_LAYOUTS: usize = 60;
 
 /// The threads [`explore`] runs on where the environment names none.
 const THREADS: usize = 6;
@@ -1345,9 +1568,11 @@ const THREADS: usize = 6;
 /// The most characters of the detail of an outcome that [`explore`] prints.
 const DETAIL_SHOWN: usize = 400;
 
-/// Draws layouts from a seed and runs their cases ([`cases_of`], then [`piece_cases_of`]), each against its general
-/// case, and prints one line per case: not a test of its own. The environment chooses: `EFUZZ_SEED` the seed (1 where unset), `EFUZZ_LAYOUTS`
-/// the number of layouts, `EFUZZ_ONLY` the number of the one layout to run, `SWEEP_THREADS` the threads. The models of
+/// Draws layouts from a seed and runs their cases ([`every_case_of`]), each against its general case, and prints one
+/// line per case: not a test of its own. The environment chooses: `EFUZZ_SEED` the seed (1 where
+/// unset), `EFUZZ_LAYOUTS` the number of layouts of unions, `EFUZZ_CUTS` that of the layouts with a piece cut out
+/// (numbered from [`CUT_LAYOUTS_FROM`]), `EFUZZ_ONLY` the number of the one layout to run, `SWEEP_THREADS` the
+/// threads. The models of
 /// the layouts with a case that does not pass are printed at the end. A layout whose solid aborts while it is built in
 /// general, before any case, is printed as such: the abort is one of the construction, not of Edit Face.
 #[test]
@@ -1361,13 +1586,13 @@ fn explore() {
     let mut cases: Vec<FuzzCase> = Vec::new();
     let mut models: Vec<(usize, Model)> = Vec::new();
     std::panic::set_hook(Box::new(|_| {}));
-    for index in (0..number("EFUZZ_LAYOUTS", LAYOUTS)).filter(|index| only.is_none_or(|only| only == *index)) {
-        let both = || {
-            let (family, model, mut drawn) = cases_of(seed, index);
-            drawn.extend(piece_cases_of(seed, index).2);
-            (family, model, drawn)
-        };
-        match catch_unwind(AssertUnwindSafe(both)) {
+    let unions = 0..number("EFUZZ_LAYOUTS", LAYOUTS);
+    let cuts = CUT_LAYOUTS_FROM..CUT_LAYOUTS_FROM + number("EFUZZ_CUTS", CUT_LAYOUTS);
+    for index in unions
+        .chain(cuts)
+        .filter(|index| only.is_none_or(|only| only == *index))
+    {
+        match catch_unwind(AssertUnwindSafe(|| every_case_of(seed, index))) {
             Ok((family, model, drawn)) => {
                 models.push((index, model));
                 for (label, case) in drawn {
@@ -1423,7 +1648,16 @@ const PASSING_WHOLE: [usize; 76] = [
     73, 75, 76, 78, 79, 80, 81, 83, 85, 86, 89, 90, 92, 95, 97, 98, 99,
 ];
 
-/// The cases of a layout of a seed, with the family of its model: [`cases_of`] or [`piece_cases_of`].
+/// The numbers of the layouts with a piece cut out drawn from [`GATE_SEED`], among the first [`CUT_LAYOUTS`] of them,
+/// whose every case ([`every_case_of`]) passes or is no case, and of which one at least is a case. A layout is added
+/// once all its cases pass.
+const PASSING_CUTS: [usize; 38] = [
+    1001, 1006, 1007, 1008, 1009, 1011, 1012, 1013, 1014, 1016, 1017, 1020, 1023, 1024, 1026, 1027, 1029, 1030, 1032,
+    1033, 1034, 1036, 1039, 1040, 1041, 1042, 1043, 1044, 1046, 1047, 1049, 1050, 1051, 1052, 1054, 1056, 1057, 1058,
+];
+
+/// The cases of a layout of a seed, with the family of its model: [`cases_of`], [`piece_cases_of`] or both
+/// ([`every_case_of`]).
 type CasesOf = fn(u64, usize) -> (&'static str, Model, Vec<(String, FuzzCase)>);
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1435,6 +1669,13 @@ fn assert_layouts_pass(numbers: std::ops::Range<usize>) {
 /// passes or is no case.
 fn assert_pieces_pass(numbers: std::ops::Range<usize>) {
     assert_cases_pass(numbers, &PASSING_WHOLE, piece_cases_of);
+}
+
+/// Asserts that every case of the layouts of [`PASSING_CUTS`] whose number among the layouts with a piece cut out
+/// (from 0) lies in `numbers` passes or is no case.
+fn assert_cuts_pass(numbers: std::ops::Range<usize>) {
+    let numbers = CUT_LAYOUTS_FROM + numbers.start..CUT_LAYOUTS_FROM + numbers.end;
+    assert_cases_pass(numbers, &PASSING_CUTS, every_case_of);
 }
 
 /// Asserts that every case `cases_of` draws for the layouts of `passing` with a number in `numbers` passes or is no
@@ -1533,6 +1774,26 @@ fn the_pieces_of_the_layouts_80_to_99_moved_whole_stay_passing() {
 }
 
 #[test]
+fn the_layouts_with_a_piece_cut_out_0_to_14_that_pass_stay_passing() {
+    assert_cuts_pass(0..15);
+}
+
+#[test]
+fn the_layouts_with_a_piece_cut_out_15_to_29_that_pass_stay_passing() {
+    assert_cuts_pass(15..30);
+}
+
+#[test]
+fn the_layouts_with_a_piece_cut_out_30_to_44_that_pass_stay_passing() {
+    assert_cuts_pass(30..45);
+}
+
+#[test]
+fn the_layouts_with_a_piece_cut_out_45_to_59_that_pass_stay_passing() {
+    assert_cuts_pass(45..CUT_LAYOUTS);
+}
+
+#[test]
 fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap() {
     // A column of radius 12 along z from 0 to 60, and a column of radius 6 lying along its side, half in it, from
     // (10, 0, 10) over 40 along a direction that leans a little: both its ends are cut by the side of the thick one.
@@ -1581,7 +1842,7 @@ fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap()
 
 /// Runs the case `label` of the layout `index` drawn from [`GATE_SEED`], as [`explore`] prints it.
 fn outcome_of(index: usize, label: &str) -> Outcome {
-    let (_, _, cases) = cases_of(GATE_SEED, index);
+    let (_, _, cases) = every_case_of(GATE_SEED, index);
     let (_, case) = cases
         .into_iter()
         .find(|(of, _)| of == label)
@@ -1622,6 +1883,34 @@ fn a_column_through_a_block_is_read_by_its_sides_after_its_side_was_turned() {
     // block, where the skin fails; the solid is still the union of the block and the column by their sides, the two
     // faces of the side one side.
     let outcome = outcome_of(91, "sharp (1, 0) turn, (1, 2) offset#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_slot_turned_until_its_walls_lie_the_other_way_round_is_cut_out_anew() {
+    // Layout 1006: a slot through a plate, its four walls turned together by 153° about an axis that is not the
+    // normal of the plate. The slot comes to lie through the plate the other way round: around the hole in the top its
+    // walls follow each other in the opposite order, a solid the skin does not reach. The slot is a depression, the
+    // space it takes away is read by its sides, and the plate less that space is the result.
+    let outcome = outcome_of(1006, "sharp piece 1 turn#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_block_turned_about_its_hole_is_cut_by_the_hole_as_far_as_its_side_reaches() {
+    // Layout 1035: a hole in a block, and the six faces of the block turned together about its middle. The caps that
+    // close the space of the hole go with the faces they lie on and no longer end it: what is taken away reaches as
+    // far as its sides let it, and takes away what of the turned block lies in the cylinder.
+    let outcome = outcome_of(1035, "sharp piece 0 turn#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_slot_turned_into_the_plane_of_its_plate_is_a_channel_along_it() {
+    // Layout 1009: the walls of a slot turned together by a quarter turn about an axis in the plate. Two of them come
+    // to lie along the faces of the plate, and the space between the four ends nowhere along the plate: a channel as
+    // long as the plate.
+    let outcome = outcome_of(1009, "sharp piece 1 quarters#0");
     assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
 }
 
@@ -1687,8 +1976,7 @@ fn inspect() {
     let seed = number("EFUZZ_SEED", 1) as u64;
     let index = number("EFUZZ_ONLY", 0);
     let wanted = std::env::var("EFUZZ_CASE").expect("EFUZZ_CASE");
-    let (family, model, mut cases) = cases_of(seed, index);
-    cases.extend(piece_cases_of(seed, index).2);
+    let (family, model, cases) = every_case_of(seed, index);
     let (label, case) = cases
         .into_iter()
         .find(|(label, _)| *label == wanted)
