@@ -1384,7 +1384,9 @@ impl Surface {
     /// domain ([`Surface::parameter_reach`]): it runs past no pole and beyond no other end of the surface. A curve that
     /// runs on straight beyond a pole of a sphere (a meridian beyond v = π/2) names points of the surface that lie
     /// across the pole, at u + π, by parameters outside the domain: no curve of a lane, which has to change its u at the
-    /// pole. A curve that ends on a pole lies in the domain.
+    /// pole. A curve that ends on a pole lies in the domain, also where the step across the pole has no length at all
+    /// there (a ruling of a cone that ends exactly on its apex), so that the change that covers the reach has no bound
+    /// in that direction.
     ///
     /// # Parameters
     /// - `reach`: how far in space the curve may lie beyond an end, e.g. the tolerance of its edge, which covers the
@@ -1425,10 +1427,15 @@ impl Surface {
             return false;
         }
         let slack = self.parameter_reach([range.min, range.max], reach);
-        // How far the curve lies beyond a side of the domain, against the change that covers the reach there.
-        let held = |beyond: f64, slack: f64| match classify(beyond, slack) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
+        // How far the curve lies beyond a side of the domain, against the change that covers the reach there. That
+        // change has no bound across a pole whose step has no length (around the axis at the apex of a cone): every
+        // change stays within the reach there, and nothing lies beyond.
+        let held = |beyond: f64, slack: f64| {
+            !slack.is_finite()
+                || match classify(beyond, slack) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
         };
         held(range.min.x - bounds.min.x, slack.x)
             && held(bounds.max.x - range.max.x, slack.x)
@@ -3617,6 +3624,26 @@ mod tests {
         // A plane has no end.
         let plane = Surface::Plane(Plane::new(axes()));
         assert!(plane.holds_pcurve(&meridian, (-1e6, 1e6), 0.0));
+    }
+
+    #[test]
+    fn a_ruling_of_a_cone_is_held_down_to_its_apex_and_not_past_it() {
+        use crate::line2::Line2;
+
+        // The cone with its apex at v = 0, where a step in u has no length at all: the change of u that covers a
+        // reach there has no bound. A ruling that ends exactly on the apex is held like one that ends just above it,
+        // where that change is large and finite; one that runs on past the apex is not.
+        let cone = pointed_cone();
+        let reach = 1e-5;
+        let ruling = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.0), Vec2::new(0.0, 1.0)));
+        assert_eq!(cone.parameter_reach([Vec2::new(0.3, 0.0)], reach).x, f64::INFINITY);
+        assert!(cone.holds_pcurve(&ruling, (0.0, 2.0), reach));
+        assert!(cone.holds_pcurve(&ruling, (1e-9, 2.0), reach));
+        assert!(cone.holds_pcurve(&ruling, (-reach / 2.0, 2.0), reach));
+        assert!(!cone.holds_pcurve(&ruling, (-0.1, 2.0), reach));
+        // A circle around the apex itself, where every u is the same point, is held as well.
+        let around = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+        assert!(cone.holds_pcurve(&around, (0.0, 1.0), reach));
     }
 
     #[test]
