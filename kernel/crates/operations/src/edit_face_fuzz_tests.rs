@@ -1651,9 +1651,10 @@ const PASSING_WHOLE: [usize; 76] = [
 /// The numbers of the layouts with a piece cut out drawn from [`GATE_SEED`], among the first [`CUT_LAYOUTS`] of them,
 /// whose every case ([`every_case_of`]) passes or is no case, and of which one at least is a case. A layout is added
 /// once all its cases pass.
-const PASSING_CUTS: [usize; 38] = [
-    1001, 1006, 1007, 1008, 1009, 1011, 1012, 1013, 1014, 1016, 1017, 1020, 1023, 1024, 1026, 1027, 1029, 1030, 1032,
-    1033, 1034, 1036, 1039, 1040, 1041, 1042, 1043, 1044, 1046, 1047, 1049, 1050, 1051, 1052, 1054, 1056, 1057, 1058,
+const PASSING_CUTS: [usize; 47] = [
+    1000, 1001, 1002, 1003, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1016, 1017, 1019, 1020, 1023, 1024,
+    1026, 1027, 1028, 1029, 1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1039, 1040, 1041, 1042, 1043, 1044, 1046,
+    1047, 1049, 1050, 1051, 1052, 1054, 1056, 1057, 1058,
 ];
 
 /// The cases of a layout of a seed, with the family of its model: [`cases_of`], [`piece_cases_of`] or both
@@ -1911,6 +1912,34 @@ fn a_slot_turned_into_the_plane_of_its_plate_is_a_channel_along_it() {
     // to lie along the faces of the plate, and the space between the four ends nowhere along the plate: a channel as
     // long as the plate.
     let outcome = outcome_of(1009, "sharp piece 1 quarters#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_notch_shifted_out_of_its_block_leaves_the_block_whole() {
+    // Layout 1000: a notch over an edge of a block, its four faces shifted together along the edge of the block it
+    // opens to until it lies outside the block. The notch stands on no loop of one face and is no feature; the solid
+    // is read as what the sides of the block hold less what those of the notch hold, and the moved notch takes
+    // nothing away: the block of six faces.
+    let outcome = outcome_of(1000, "sharp piece 1 shift#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_notch_turned_by_a_quarter_turn_opens_to_another_side_of_its_block() {
+    // Layout 1031: the four faces of a notch turned together by a quarter turn about an axis along the block. Its
+    // floor comes to stand as a wall and a wall to lie as its floor, and it opens to the block where its faces let
+    // it: the skin loses the edge between two of them, the reading by the sides gives the block less the turned notch.
+    let outcome = outcome_of(1031, "sharp piece 1 quarters#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
+#[test]
+fn a_face_of_a_block_turned_through_its_notch_is_cut_by_the_notch_where_it_passes() {
+    // Layout 1048: the face of the block the notch is cut into, turned by about 50° about an axis in it. The turned
+    // plane passes through the notch and cuts its walls anew; images of faces that were no neighbours cross, where the
+    // skin stops.
+    let outcome = outcome_of(1048, "sharp (0, 4) turn#1");
     assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
 }
 

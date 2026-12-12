@@ -990,20 +990,32 @@ fn is_the_same(
     rest: &Name,
     whole: &Name,
 ) -> bool {
-    // A face without loops is the whole of its closed surface and bounds the solid of one shell alone: the solid
-    // lies in its side by its facing.
-    let loopless: Vec<FaceId> = world
-        .body(body)
-        .faces()
-        .filter(|face| face.loops().next().is_none())
-        .map(|face| face.id())
-        .collect();
     let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+    lies_in_the_sides(world, body, &faces, sides, cube, rest, whole) && has_the_volume_of(world, body, &[sides_of])
+}
+
+/// Whether the solid `body` lies in the side of each of its faces `faces`, whose sides are `sides` in that order,
+/// within `cube`: what lies outside each side leaves nothing of a copy of the solid. A side taken already is asked
+/// once ([`have_one_side`]); a face without loops is the whole of its closed surface and bounds the solid of one
+/// shell alone, which lies in its side by its facing, and is not asked. False where a side is not taken or a boolean
+/// fails. Each boolean has one face of the solid on the boundary of its tool.
+///
+/// # Cost
+/// Per face a boolean of a copy of the solid with its side.
+fn lies_in_the_sides(
+    world: &mut World,
+    body: BodyId,
+    faces: &[FaceId],
+    sides: &[(Surface, Facing, Name)],
+    cube: Cube,
+    rest: &Name,
+    whole: &Name,
+) -> bool {
     for (k, (surface, facing, name)) in sides.iter().enumerate() {
         let taken = sides[..k]
             .iter()
             .any(|(s, f, _)| have_one_side((s, *f), (surface, *facing), || cube.diagonal()));
-        if taken || loopless.contains(&faces[k]) {
+        if taken || world.face(faces[k]).loops().next().is_none() {
             continue;
         }
         let Some(side) = side_of(world, surface, *facing, cube, name, rest, whole) else {
@@ -1022,7 +1034,7 @@ fn is_the_same(
             return false;
         }
     }
-    has_the_volume_of(world, body, &[sides_of])
+    true
 }
 
 /// Whether the solids `others` together have the volume of the solid `body` within its area times the linear
@@ -1205,7 +1217,6 @@ pub(crate) fn image_as_union(
     let solid = world.body(body);
     let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
     let cube = Cube::about(bounds)?;
-    let named = |face: FaceRef<'_>| name(SkinCell::Face(face.id(), face.name()));
     let pieces = pieces(world, body);
     let in_its_sides = pieces.iter().enumerate().all(|(k, faces)| {
         // The faces of the piece that another piece has as well.
@@ -1223,28 +1234,11 @@ pub(crate) fn image_as_union(
     }
     let before: Vec<Vec<(Surface, Facing, Name)>> = pieces
         .iter()
-        .map(|faces| {
-            faces
-                .iter()
-                .map(|&face| {
-                    let face = world.face(face);
-                    (face.surface().clone(), face.facing(), named(face))
-                })
-                .collect()
-        })
-        .collect();
+        .map(|faces| sides_of_faces(world, faces, None, false, name))
+        .collect::<Option<_>>()?;
     let after: Vec<Vec<(Surface, Facing, Name)>> = pieces
         .iter()
-        .map(|faces| {
-            faces
-                .iter()
-                .map(|&face| {
-                    let face = world.face(face);
-                    let (surface, facing) = images[&face.id()].surface_of(face)?;
-                    Some((surface, facing, named(face)))
-                })
-                .collect::<Option<Vec<_>>>()
-        })
+        .map(|faces| sides_of_faces(world, faces, Some(images), false, name))
         .collect::<Option<_>>()?;
     // Sides that leave a direction open bound no solid: no boolean is needed to tell. The solid is bounded; its
     // image has to be only where it stays.
@@ -1286,6 +1280,267 @@ pub(crate) fn image_as_union(
         return Some(image);
     }
     crate::solid_offset::combined(world, image[..1].to_vec(), image[1..].to_vec(), BoolOp::Unite).ok()
+}
+
+/// The sides of the faces `faces` as [`intersection`] takes them: per face its surface, how it faces it and its name
+/// as `name` gives it to the face. Under `images`, the surface of the image of each face and how the image faces it
+/// ([`FaceImage::surface_of`]); none where one has no closed form. With `turned`, each side faces the other way: the
+/// sides of the space the faces bound from outside, a piece that is cut out.
+///
+/// # Preconditions
+/// `images` holds an image per face of `faces`.
+///
+/// # Cost
+/// Per face a copy of its surface, or one offset of it.
+fn sides_of_faces(
+    world: &World,
+    faces: &[FaceId],
+    images: Option<&BTreeMap<FaceId, FaceImage>>,
+    turned: bool,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+) -> Option<Vec<(Surface, Facing, Name)>> {
+    faces
+        .iter()
+        .map(|&face| {
+            let face = world.face(face);
+            let (surface, facing) = match images {
+                Some(images) => images[&face.id()].surface_of(face)?,
+                None => (face.surface().clone(), face.facing()),
+            };
+            let facing = if turned { facing.reversed() } else { facing };
+            Some((surface, facing, name(SkinCell::Face(face.id(), face.name()))))
+        })
+        .collect()
+}
+
+/// The faces `faces` of a solid by what they bound ([`image_less_cuts`]): the faces whose side holds the solid, and
+/// the others in groups, each the faces of one piece that is cut out. A face holds the solid where the inner point
+/// of every other face lies in its side within the linear resolution; faces on one surface facing one side have one
+/// side ([`have_one_side`]) and are not asked against each other. The faces that do not hold the solid are joined
+/// along the concave edges between them ([`is_concave`]): around a convex space that is cut out, its faces meet
+/// along concave edges of the solid, and the faces of two such spaces that cross meet along convex ones. None where a
+/// face has no side ([`side_of_face`]), and where the faces that hold the solid are not those of one piece: joined
+/// along the edges between them that are not concave, or on one surface facing one side ([`have_one_side`]). A face
+/// belongs to one piece and bounds that piece alone; the end of a column standing through a plate holds the plate
+/// between its planes and does not bound it, and a solid of several pieces is not read so.
+///
+/// The points sort the faces and prove nothing: whether the solid is what the sides of the two kinds say is asked of
+/// the booleans ([`is_less_its_cuts`]).
+///
+/// # Cost
+/// A point per face and a signed distance per pair of faces; the lanes of the faces that do not hold the solid.
+fn held_and_cut(world: &World, faces: &[FaceId]) -> Option<(Vec<FaceId>, Vec<Vec<FaceId>>)> {
+    // The extent of the solid, over which directions count, found once and only where a direction decides.
+    let found = OnceCell::new();
+    let extent = || *found.get_or_init(|| extent_of(world, faces));
+    let mut sides: Vec<(Implicit<'_>, Facing, &Surface, Vec3)> = Vec::with_capacity(faces.len());
+    for &face in faces {
+        let face = world.face(face);
+        sides.push((
+            side_of_face(face)?,
+            face.facing(),
+            face.surface(),
+            face.point(face.inner_point()),
+        ));
+    }
+    let holds = |k: usize| {
+        let (implicit, facing, surface, _) = &sides[k];
+        sides.iter().enumerate().all(|(other, (_, of, on, point))| {
+            other == k
+                || have_one_side((on, *of), (surface, *facing), extent)
+                || match classify(beyond_side(implicit, *facing, *point), LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
+        })
+    };
+    let (held, cut): (Vec<FaceId>, Vec<FaceId>) = {
+        let holding: Vec<bool> = (0..faces.len()).map(holds).collect();
+        let of = |wanted: bool| {
+            faces
+                .iter()
+                .zip(&holding)
+                .filter(|&(_, &holds)| holds == wanted)
+                .map(|(&face, _)| face)
+                .collect()
+        };
+        (of(true), of(false))
+    };
+    // The faces `of` joined along the edges between them that are concave (`along_concave`) or not.
+    let joined_along = |of: &[FaceId], along_concave: bool| {
+        let mut joined = DisjointSets::new(of.len());
+        for (k, &face) in of.iter().enumerate() {
+            for lane in world.face(face).lanes() {
+                let across = lane
+                    .partner()
+                    .and_then(|across| of.iter().position(|&other| other == across.face().id()));
+                if let Some(other) = across
+                    && is_concave(lane.edge()) == along_concave
+                {
+                    joined.union(k, other);
+                }
+            }
+        }
+        joined
+    };
+    // The faces that hold the solid are those of one piece: joined along the edges between them that are not concave,
+    // and where two lie on one surface facing one side (the two parts of a top that a channel runs through).
+    let mut one_piece = joined_along(&held, false);
+    let side_of = |face: FaceId| {
+        let face = world.face(face);
+        (face.surface(), face.facing())
+    };
+    for i in 0..held.len() {
+        for j in i + 1..held.len() {
+            if have_one_side(side_of(held[i]), side_of(held[j]), extent) {
+                one_piece.union(i, j);
+            }
+        }
+    }
+    if one_piece.groups().len() > 1 {
+        return None;
+    }
+    let groups = joined_along(&cut, true)
+        .groups()
+        .iter()
+        .map(|members| members.iter().map(|&k| cut[k]).collect())
+        .collect();
+    Some((held, groups))
+}
+
+/// Whether the solid `body` is the intersection of the sides `held` of its faces `faces`, less the pieces `cuts`,
+/// each the intersection of its sides, within `cube`: what the sides `held` hold is bounded, the solid lies in each
+/// of them ([`lies_in_the_sides`]) and in none of the pieces (a copy of it and a piece have nothing in common), and
+/// what the sides hold less the pieces has the volume of the solid ([`has_the_volume_of`]). A solid within a solid of
+/// its volume is that solid. False where a side is not taken, a boolean fails or a measure does not converge: that the
+/// two are one is not known.
+///
+/// # Preconditions
+/// `held` are the sides of `faces` in that order; one piece at least.
+///
+/// # Cost
+/// The intersections of the sides, per face of `faces` and per piece a boolean with a copy of the solid, the
+/// difference, the volumes and the area of the solid.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the solid, the sides of its two kinds of faces and the cube and names of the construction"
+)]
+fn is_less_its_cuts(
+    world: &mut World,
+    body: BodyId,
+    faces: &[FaceId],
+    held: &[(Surface, Facing, Name)],
+    cuts: &[Vec<(Surface, Facing, Name)>],
+    cube: Cube,
+    rest: &Name,
+    whole: &Name,
+) -> bool {
+    if !lies_in_the_sides(world, body, faces, held, cube, rest, whole) {
+        return false;
+    }
+    let Some(kept) = intersection(world, held, cube, rest, whole) else {
+        return false;
+    };
+    if kept.iter().any(|&made| is_unbounded(world, made, cube)) {
+        remove_all(world, &kept);
+        return false;
+    }
+    let mut taken: Vec<BodyId> = Vec::new();
+    for sides in cuts {
+        let Some(pieces) = intersection(world, sides, cube, rest, whole) else {
+            remove_all(world, &kept);
+            remove_all(world, &taken);
+            return false;
+        };
+        // The solid and what is cut out of it have nothing in common.
+        let apart = pieces.iter().all(|&piece| {
+            let (target, tool) = (world.copy_body(body), world.copy_body(piece));
+            crate::solid_offset::leaves_nothing(world, target, &[tool], BoolOp::Intersect) == Some(true)
+        });
+        taken.extend(pieces);
+        if !apart {
+            remove_all(world, &kept);
+            remove_all(world, &taken);
+            return false;
+        }
+    }
+    let Ok(left) = crate::solid_offset::combined(world, kept, taken, BoolOp::Subtract) else {
+        return false;
+    };
+    let same = has_the_volume_of(world, body, &left);
+    remove_all(world, &left);
+    same
+}
+
+/// The image of the solid `body` as what the sides of the images of its faces hold, less the pieces cut out of it,
+/// where the solid is so: the faces whose side holds the solid bound it from outside, and the others, in groups along
+/// the concave edges between them, each bound a piece that is cut out, the intersection of their sides turned
+/// ([`held_and_cut`], [`is_less_its_cuts`]). A notch over an edge, a step, a slot open at an end, and a slot, a pocket
+/// or a hole as well: a solid that is no union of pieces and whose cuts stand on no loop of one face. The image is the
+/// intersection of the sides of the images of the first, less the same pieces of the images of the others; what is
+/// cut out reaches as far as its sides let it, and what stays is bounded where the solid stays
+/// ([`Extent`]). Per face of the solid its image in `images`, whose surface has a closed form
+/// ([`FaceImage::surface_of`]). The faces of the image are named by `name` as the skin names them; the bodies by it
+/// too. Empty where nothing is left. None where every face holds the solid (it is one piece, [`image_as_union`]), a
+/// face has no side or no image surface, the solid is not so, a boolean fails, or what stays is unbounded where it
+/// must not be.
+///
+/// # Cost
+/// Two intersections of the sides of each kind of faces and of each piece, each a boolean per face; a boolean per
+/// face that holds the solid and per piece that compares the solid with it; two differences.
+pub(crate) fn image_less_cuts(
+    world: &mut World,
+    body: BodyId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+    extent: Extent,
+) -> Option<Vec<BodyId>> {
+    let solid = world.body(body);
+    let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
+    let cube = Cube::about(bounds)?;
+    let faces: Vec<FaceId> = solid.faces().map(|face| face.id()).collect();
+    let (held, cuts) = held_and_cut(world, &faces)?;
+    if cuts.is_empty() {
+        return None;
+    }
+    // The sides of the faces that hold the solid as they face, those of what is cut out turned.
+    let held_before = sides_of_faces(world, &held, None, false, name)?;
+    let held_after = sides_of_faces(world, &held, Some(images), false, name)?;
+    let cuts_before: Vec<Vec<(Surface, Facing, Name)>> = cuts
+        .iter()
+        .map(|of| sides_of_faces(world, of, None, true, name))
+        .collect::<Option<_>>()?;
+    let cuts_after: Vec<Vec<(Surface, Facing, Name)>> = cuts
+        .iter()
+        .map(|of| sides_of_faces(world, of, Some(images), true, name))
+        .collect::<Option<_>>()?;
+    // What stays is a solid: its sides leave no direction open, nor do those of its image where it has to be bounded.
+    let size = cube.diagonal();
+    if leave_a_direction_open(&held_before, size)
+        || (extent == Extent::Bounded && leave_a_direction_open(&held_after, size))
+    {
+        return None;
+    }
+    let rest = name(SkinCell::Body);
+    let whole = rest.clone();
+    if !is_less_its_cuts(world, body, &held, &held_before, &cuts_before, cube, &rest, &whole) {
+        return None;
+    }
+    let kept = intersection(world, &held_after, cube, &rest, &whole)?;
+    if extent == Extent::Bounded && kept.iter().any(|&made| is_unbounded(world, made, cube)) {
+        remove_all(world, &kept);
+        return None;
+    }
+    let mut taken: Vec<BodyId> = Vec::new();
+    for sides in &cuts_after {
+        let Some(pieces) = intersection(world, sides, cube, &rest, &whole) else {
+            remove_all(world, &kept);
+            remove_all(world, &taken);
+            return None;
+        };
+        taken.extend(pieces);
+    }
+    crate::solid_offset::combined(world, kept, taken, BoolOp::Subtract).ok()
 }
 
 #[cfg(test)]
@@ -1692,6 +1947,184 @@ mod tests {
             "{}",
             volume(&world, wedge)
         );
+    }
+
+    /// The block 40 × 30 × 20 with a notch over its edge between the top and the side x = 40: the box from
+    /// (30, 10, 12) to (45, 20, 25) cut out. With the solid the faces of the notch: its wall across x, its two walls
+    /// across y and its floor.
+    fn notched_block(world: &mut World) -> (BodyId, [FaceId; 4]) {
+        let whole = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+        let tool = block(world, 2, Vec3::new(30.0, 10.0, 12.0), Vec3::new(45.0, 20.0, 25.0));
+        let done = world.boolean(whole, &[tool], BoolOp::Subtract).expect("a notch");
+        world.merge_faces_along(&done.edges);
+        let body = done.bodies[0];
+        let at = |point: Vec3, normal: Vec3| {
+            world
+                .body(body)
+                .faces()
+                .find(|face| {
+                    let uv = face.inner_point();
+                    face.normal(uv).coincides(normal, 1e-9) && (face.point(uv) - point).dot(normal).abs() < 1e-9
+                })
+                .expect("a face of the notch")
+                .id()
+        };
+        let notch = [
+            at(Vec3::new(30.0, 15.0, 16.0), Vec3::X),
+            at(Vec3::new(35.0, 10.0, 16.0), Vec3::Y),
+            at(Vec3::new(35.0, 20.0, 16.0), -Vec3::Y),
+            at(Vec3::new(35.0, 15.0, 12.0), Vec3::Z),
+        ];
+        (body, notch)
+    }
+
+    #[test]
+    fn the_faces_of_a_notch_are_those_that_do_not_hold_the_solid_joined_along_their_concave_edges() {
+        // The six faces of the block hold the solid; the four of the notch do not, and meet along concave edges: one
+        // piece that is cut out. A plate with a column through it is two pieces: the ends of the column hold the plate
+        // between their planes, the sides of the plate hold the column, and the two kinds share no edge that is not
+        // concave. Such a solid is not read as one piece less what is cut out.
+        let mut world = World::new();
+        let (body, notch) = notched_block(&mut world);
+        let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+        let (held, cuts) = held_and_cut(&world, &faces).expect("every face has a side");
+        assert_eq!(held.len(), 6);
+        let [cut] = &cuts[..] else {
+            panic!("one piece cut out, got {cuts:?}");
+        };
+        let mut expected = notch.to_vec();
+        expected.sort();
+        let mut found = cut.clone();
+        found.sort();
+        assert_eq!(found, expected);
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::new(-30.0, -30.0, 0.0), Vec3::new(30.0, 30.0, 8.0));
+        let frame = Frame::new(Vec3::new(0.0, 0.0, -10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let column = column_on(&mut world, 2, frame, 5.0, 30.0);
+        let done = world.boolean(plate, &[column], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let faces: Vec<FaceId> = world.body(done.bodies[0]).faces().map(|face| face.id()).collect();
+        assert_eq!(held_and_cut(&world, &faces), None);
+    }
+
+    #[test]
+    fn a_block_with_a_notch_is_what_its_sides_hold_less_the_notch_and_so_is_its_image() {
+        // The notched block read as the block less the space of the notch, against the block less the box built with
+        // the moved faces: as it is; the floor of the notch lowered by 3; its wall across x moved back by 5; and its
+        // two walls across y shifted by 15 until the notch runs out over the side y = 0 of the block as well, where
+        // the skin of the solid does not follow.
+        let general = |low: Vec3, high: Vec3| {
+            let mut world = World::new();
+            let whole = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+            let tool = block(&mut world, 2, low, high);
+            let done = world.boolean(whole, &[tool], BoolOp::Subtract).expect("a notch");
+            world.merge_faces_along(&done.edges);
+            (volume(&world, done.bodies[0]), counts(&world, done.bodies[0]))
+        };
+        let (low, high) = (Vec3::new(30.0, 10.0, 12.0), Vec3::new(45.0, 20.0, 25.0));
+        let shift = Vec3::new(0.0, -15.0, 0.0);
+        type Moved = fn(&[FaceId; 4]) -> Vec<(FaceId, FaceImage)>;
+        let cases: [(&str, Moved, Vec3, Vec3); 4] = [
+            ("as it is", |_| Vec::new(), low, high),
+            (
+                "the floor lowered",
+                |notch| vec![(notch[3], FaceImage::offset(-3.0))],
+                Vec3::new(30.0, 10.0, 9.0),
+                high,
+            ),
+            (
+                "the wall moved back",
+                |notch| vec![(notch[0], FaceImage::offset(-5.0))],
+                Vec3::new(25.0, 10.0, 12.0),
+                high,
+            ),
+            (
+                "the walls across y shifted",
+                |notch| {
+                    vec![
+                        (notch[1], FaceImage::offset(-15.0)),
+                        (notch[2], FaceImage::offset(15.0)),
+                    ]
+                },
+                low + shift,
+                high + shift,
+            ),
+        ];
+        for (what, moved, low, high) in cases {
+            let mut world = World::new();
+            let (body, notch) = notched_block(&mut world);
+            let mut images = images(&world, body, &[], &FaceImage::identity());
+            images.extend(moved(&notch));
+            let made = image_less_cuts(&mut world, body, &images, &keep, Extent::Bounded).expect("read by its sides");
+            let [one] = made[..] else {
+                panic!("{what}: one solid, got {made:?}");
+            };
+            assert_valid(&mut world, one);
+            let (expected, same_counts) = general(low, high);
+            assert!(
+                (volume(&world, one) - expected).abs() < 1e-6,
+                "{what}: {}",
+                volume(&world, one)
+            );
+            assert_eq!(counts(&world, one), same_counts, "{what}");
+        }
+        // The union of pieces does not take the notched block: it is one piece, and more than its sides hold.
+        let mut world = World::new();
+        let (body, _) = notched_block(&mut world);
+        let identity = images(&world, body, &[], &FaceImage::identity());
+        assert_eq!(
+            image_as_union(&mut world, body, &identity, &keep, Extent::Bounded),
+            None
+        );
+    }
+
+    #[test]
+    fn a_solid_whose_faces_all_hold_it_is_not_read_as_a_piece_less_cuts() {
+        // A block: every face holds it, nothing is cut out, and the reading of one piece by its sides is the one
+        // that takes it.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let identity = images(&world, body, &[], &FaceImage::identity());
+        let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
+        assert_eq!(
+            image_less_cuts(&mut world, body, &identity, &keep, Extent::Bounded),
+            None
+        );
+        assert_eq!(
+            left_over(&world, &before),
+            vec![],
+            "nothing of the construction is left"
+        );
+    }
+
+    #[test]
+    fn a_hole_through_a_block_is_a_side_of_one_piece_and_one_that_ends_in_it_a_piece_cut_out() {
+        // The block 40 × 30 × 20 with a hole of radius 5 along z. Through the block, the outside of the cylinder holds
+        // the block: every face holds the solid, which is one piece, the intersection of its sides. From the top down
+        // to z = 10, the bottom of the block lies under the hole, outside the side of its wall: the wall and the floor
+        // of the hole bound a piece that is cut out.
+        for (from, height, through) in [(-5.0, 30.0, true), (10.0, 20.0, false)] {
+            let mut world = World::new();
+            let whole = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+            let frame = Frame::new(Vec3::new(20.0, 15.0, from), Vec3::Z, Vec3::X).expect("not parallel");
+            let tool = column_on(&mut world, 2, frame, 5.0, height);
+            let done = world.boolean(whole, &[tool], BoolOp::Subtract).expect("a hole");
+            world.merge_faces_along(&done.edges);
+            let body = done.bodies[0];
+            let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+            let (held, cuts) = held_and_cut(&world, &faces).expect("every face has a side");
+            let cut: Vec<usize> = cuts.iter().map(Vec::len).collect();
+            let identity = images(&world, body, &[], &FaceImage::identity());
+            let as_one = image_as_union(&mut world, body, &identity, &keep, Extent::Bounded);
+            let less_cuts = image_less_cuts(&mut world, body, &identity, &keep, Extent::Bounded);
+            if through {
+                assert_eq!((held.len(), cut), (7, vec![]));
+                assert!(as_one.is_some() && less_cuts.is_none());
+            } else {
+                assert_eq!((held.len(), cut), (6, vec![2]));
+                assert!(as_one.is_none() && less_cuts.is_some());
+            }
+        }
     }
 
     #[test]

@@ -1496,8 +1496,10 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// intersection of the sides of its faces ([`sides::image_as_union`]): pieces closed by their own faces are known
 /// whole and are the image, and so is a depression closed by a cap, beyond which lies nothing it could take away; of
 /// a protrusion closed by a cap the solid shows no more than lies beyond its foot, and the sides, where they hold,
-/// tell it whole. None where no reading gives an image: no piece helps, and the pieces made
-/// are removed; the failure of the reading by features or by the cut where one was found.
+/// tell it whole. Where no reading so far gives an image, the solid read as what the sides of the faces that hold it
+/// hold, less the pieces cut out of it ([`sides::image_less_cuts`]): a notch over an edge, a step, whose cut stands on
+/// no loop of one face. None where no reading gives an image: no piece helps, and the pieces made are removed; the
+/// failure of the reading by features or by the cut where one was found.
 ///
 /// `extent` tells how far the image may reach ([`Extent`]): a lump, B₀, the two parts of a cut and a protrusion reach
 /// as far as `body` may; a cavity and a depression are taken away and may reach as far as their sides let them, and
@@ -1510,8 +1512,10 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// # Cost
 /// Per piece a copy of the body and the image of the piece; per feature its closure ([`feature_piece`]) and one
 /// boolean that combines it; where a feature has a cap whose foot face moves, a copy of B₀ and one boolean per kind of
-/// such features. Where those give no image, the reading by the sides: a signed distance per pair of faces of a piece,
-/// and the booleans of [`sides::image_as_union`] only where every face lies in the sides of its piece.
+/// such features. Where those give no image, the readings by the sides: a signed distance per pair of faces of a piece,
+/// and the booleans of [`sides::image_as_union`] only where every face lies in the sides of its piece; then a signed
+/// distance per pair of faces of the solid, and the booleans of [`sides::image_less_cuts`] only where the faces that
+/// hold the solid are those of one piece and others are left.
 fn decomposed(
     world: &mut World,
     body: BodyId,
@@ -1726,14 +1730,23 @@ fn decomposed(
     // A solid that is a union of pieces, each the intersection of the sides of its faces, is that of the sides of
     // their images. It is asked where the pieces give no image, and where a protrusion is closed by a cap: the sides
     // tell the feature whole, the cap only as far as its foot.
-    match (sides::image_as_union(world, body, images, name, extent), by_pieces) {
+    let by_pieces = match (sides::image_as_union(world, body, images, name, extent), by_pieces) {
         (Some(result), by_pieces) => {
             if let Ok(Some(capped)) = by_pieces {
                 remove_all(world, &capped);
             }
-            Ok(Some(result))
+            return Ok(Some(result));
         }
         (None, by_pieces) => by_pieces,
+    };
+    // A solid of which no reading gives an image: what the sides of the faces that hold it hold, less the pieces cut
+    // out of it.
+    match by_pieces {
+        Ok(Some(result)) => Ok(Some(result)),
+        none => match sides::image_less_cuts(world, body, images, name, extent) {
+            Some(result) => Ok(Some(result)),
+            None => none,
+        },
     }
 }
 
