@@ -111,27 +111,27 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 1560,
+        "CurveEvaluations": 1440,
         "FaceIntersections": 8,
         "LeafCopies": 13,
         "NewtonSolves": 192,
         "NewtonSteps": 40,
         "Projections": 192,
-        "SurfaceEvaluations": 2548,
+        "SurfaceEvaluations": 2788,
         "SurfaceIntersections": 32
       }
     },
     {
       "feature": "Lip 1",
       "counters": {
-        "Classifications": 30,
-        "CurveEvaluations": 3904,
+        "Classifications": 54,
+        "CurveEvaluations": 4036,
         "FaceIntersections": 8,
         "LeafCopies": 98,
         "NewtonSolves": 80,
         "NewtonSteps": 32,
         "Projections": 760,
-        "SurfaceEvaluations": 7990,
+        "SurfaceEvaluations": 8116,
         "SurfaceIntersections": 16
       }
     }

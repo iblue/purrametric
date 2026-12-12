@@ -1,5 +1,5 @@
-//! The sides of the faces of a solid, and a solid taken as the intersection of the sides of its faces or as a union of
-//! such intersections.
+//! The sides of the faces of a solid, and a solid taken as the intersection of the sides of its faces, as a union of
+//! such intersections, or as one of them less pieces cut out of it.
 //!
 //! The side of a face is the region its surface bounds on the side of the material: the half-space behind a plane,
 //! the inside of a cylinder, a sphere or a torus where the face faces away from the axis or the centre (its normal is
@@ -31,13 +31,19 @@
 //! with the shared faces that border it; one piece is the solid. One surface is one set of points, whatever values
 //! reach it ([`have_one_side`]): the faces of an image each take their surface for themselves.
 //!
-//! The same reading tells where a skin of the solid is no longer the union of the images of its pieces
-//! ([`not_the_union`]), without building them: a vertex of a cut that lies beyond the side of a face of its piece,
-//! two faces that share no piece and meet along a convex edge, a corner of a piece that lay inside another and lies
-//! outside every other.
+//! A solid that is one such piece less pieces cut out of it (a block with a notch over an edge, a step) is read by
+//! what its faces bound ([`image_less_cuts`]): the faces whose side holds the solid bound it from outside, and the
+//! others, joined along the concave edges between them, bound the pieces cut out, each the intersection of the sides
+//! of its faces turned.
+//!
+//! The reading by pieces tells where a skin of the solid is no longer the union of the images of its pieces. Of
+//! single cells without building the pieces ([`not_the_union`]): a vertex of a cut that lies beyond the side of a face
+//! of its piece, two faces that share no piece and meet along a convex edge, a corner of a piece that lay inside
+//! another and lies outside every other. And of all cells at once ([`skin_left_the_union`]): the skin is asked what
+//! shows the solid to be the union of its pieces, with the sides of the images.
 //!
 //! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column; the
-//! questions of a skin take no boolean.
+//! questions of single cells of a skin take no boolean, the question of the union the booleans of the reading twice.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -839,10 +845,7 @@ fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>
 
 /// Whether the faces of the piece `piece` that have one side in the solid ([`have_one_side`]) have one side under
 /// `image_of` as well, which gives per face of the solid its image in a skin of it; a face without an image, which
-/// kept no region, is not asked. Two faces of a piece on one surface facing one side are one side of it, the parts
-/// other pieces leave of it, and a piece is read by its sides only while each side has one image. Where one of two
-/// such faces moves alone (one of the two parts of a top that a bar crosses, raised), the piece has two sides where it
-/// had one: it is no longer what its sides say, and they tell nothing of where it ends.
+/// kept no region, is not asked ([`sides_keep_one_image`]).
 ///
 /// # Cost
 /// Per pair of faces of the piece a comparison of their surfaces, and of those of their images where they have one
@@ -856,12 +859,38 @@ fn keeps_its_sides(world: &World, piece: &BTreeSet<FaceId>, image_of: &BTreeMap<
         let face = world.face(face);
         (face.surface(), face.facing())
     };
-    faces.iter().enumerate().all(|(k, &a)| {
-        faces[k + 1..].iter().all(|&b| {
-            let (Some(&image_a), Some(&image_b)) = (image_of.get(&a), image_of.get(&b)) else {
+    let before: Vec<(&Surface, Facing)> = faces.iter().map(|&face| side_of(face)).collect();
+    let after: Vec<Option<(&Surface, Facing)>> = faces
+        .iter()
+        .map(|face| image_of.get(face).map(|&image| side_of(image)))
+        .collect();
+    sides_keep_one_image(&before, &after, extent)
+}
+
+/// Whether the faces of a piece that have one side ([`have_one_side`]) have one side under their images as well:
+/// `before` holds per face its surface and how it faces it, `after` those of its image, none for a face without one,
+/// which is not asked; `extent` gives the extent over which directions count. Two faces of a piece on one surface
+/// facing one side are one side of it, the parts other pieces leave of it, and a piece is read by its sides only while
+/// each side has one image. Where one of two such faces moves alone (one of the two parts of a top that a bar crosses,
+/// raised), the piece has two sides where it had one: it is no longer what its sides say, and they tell nothing of
+/// where it ends.
+///
+/// # Preconditions
+/// `before` and `after` hold the same faces in the same order.
+///
+/// # Cost
+/// Per pair of faces a comparison of their surfaces, and of those of their images where they have one side.
+fn sides_keep_one_image(
+    before: &[(&Surface, Facing)],
+    after: &[Option<(&Surface, Facing)>],
+    extent: impl Fn() -> f64,
+) -> bool {
+    (0..before.len()).all(|a| {
+        (a + 1..before.len()).all(|b| {
+            let (Some(image_a), Some(image_b)) = (after[a], after[b]) else {
                 return true;
             };
-            !have_one_side(side_of(a), side_of(b), extent) || have_one_side(side_of(image_a), side_of(image_b), extent)
+            !have_one_side(before[a], before[b], &extent) || have_one_side(image_a, image_b, &extent)
         })
     })
 }
@@ -1227,21 +1256,139 @@ fn is_the_union(
     same
 }
 
+/// A solid read as a union of pieces by the sides of its faces ([`UnionReading::of`]): what the booleans are asked
+/// about, of the solid ([`UnionReading::holds`]), of its image ([`image_as_union`]) and of a skin of it
+/// ([`skin_left_the_union`]).
+///
+/// Invariant: `faces` are the pieces of the solid ([`pieces`]); `before` and `after` hold, per piece and in the order
+/// of its faces, the sides of its faces and those of the images of its faces. Every piece lies in its own sides
+/// ([`lies_in_its_sides`]), the sides of none leave a direction open ([`leave_a_direction_open`]), and the faces of
+/// a piece that have one side have one side under the images ([`sides_keep_one_image`]). `cube` holds the solid with
+/// room around it ([`Cube::about`]). Established by [`UnionReading::of`].
+struct UnionReading {
+    cube: Cube,
+    faces: Vec<Vec<FaceId>>,
+    before: Vec<Vec<(Surface, Facing, Name)>>,
+    after: Vec<Vec<(Surface, Facing, Name)>>,
+    /// The name of the bodies of the construction and of its faces that are no sides.
+    rest: Name,
+}
+
+impl UnionReading {
+    /// The reading of the solid `body` under `images`, the faces of the construction named by `name` as the skin
+    /// names them, without a boolean. None where the solid has none: a face has no side ([`side_of_face`]: its
+    /// surface has none, or it is a blend) or no image surface in closed form ([`FaceImage::surface_of`]), a piece
+    /// does not lie in its own sides, a face that several pieces have asked where it bounds each, the sides of a
+    /// piece leave a direction open (a boss with parallel sides, whose start is no face), or two faces of a piece that
+    /// have one side get two images ([`sides_keep_one_image`]: one of the two parts of a top that a bar crosses,
+    /// moved alone).
+    ///
+    /// # Cost
+    /// The reading along the concave edges ([`pieces`]); a point per face and a signed distance per pair of faces of
+    /// a piece; per face a copy of its surface and one offset of it.
+    fn of(
+        world: &World,
+        body: BodyId,
+        images: &BTreeMap<FaceId, FaceImage>,
+        name: &dyn Fn(SkinCell<'_>) -> Name,
+    ) -> Option<UnionReading> {
+        let solid = world.body(body);
+        let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
+        let cube = Cube::about(bounds)?;
+        let faces = pieces(world, body);
+        let in_its_sides = faces.iter().enumerate().all(|(k, piece)| {
+            // The faces of the piece that another piece has as well.
+            let held_twice = |face: &FaceId| {
+                faces
+                    .iter()
+                    .enumerate()
+                    .any(|(other, of)| other != k && of.contains(face))
+            };
+            let shared: Vec<FaceId> = piece.iter().copied().filter(held_twice).collect();
+            lies_in_its_sides(world, piece, &shared)
+        });
+        if !in_its_sides {
+            return None;
+        }
+        let before: Vec<Vec<(Surface, Facing, Name)>> = faces
+            .iter()
+            .map(|piece| sides_of_faces(world, piece, None, false, name))
+            .collect::<Option<_>>()?;
+        let after: Vec<Vec<(Surface, Facing, Name)>> = faces
+            .iter()
+            .map(|piece| sides_of_faces(world, piece, Some(images), false, name))
+            .collect::<Option<_>>()?;
+        // Sides that leave a direction open bound no solid, and the solid is bounded: no boolean is needed to tell.
+        let size = cube.diagonal();
+        if before.iter().any(|sides| leave_a_direction_open(sides, size)) {
+            return None;
+        }
+        // A side in several parts has one image: with two, the piece is not what the sides of the images say.
+        fn sides(of: &[(Surface, Facing, Name)]) -> Vec<(&Surface, Facing)> {
+            of.iter().map(|(surface, facing, _)| (surface, *facing)).collect()
+        }
+        let one_image_each = before.iter().zip(&after).all(|(was, is)| {
+            let is: Vec<Option<(&Surface, Facing)>> = sides(is).into_iter().map(Some).collect();
+            sides_keep_one_image(&sides(was), &is, || size)
+        });
+        if !one_image_each {
+            return None;
+        }
+        Some(UnionReading {
+            cube,
+            faces,
+            before,
+            after,
+            rest: name(SkinCell::Body),
+        })
+    }
+
+    /// Whether the sides of the images of a piece leave a direction open ([`leave_a_direction_open`]): the image of
+    /// that piece is no bounded solid, which no boolean is needed to tell.
+    fn opens(&self) -> bool {
+        let size = self.cube.diagonal();
+        self.after.iter().any(|sides| leave_a_direction_open(sides, size))
+    }
+
+    /// Whether the solid `body` is what the reading says: as one piece the intersection of the sides of its faces
+    /// ([`is_the_same`]), as several their union ([`is_the_union`]).
+    ///
+    /// # Preconditions
+    /// The reading is that of `body`.
+    ///
+    /// # Cost
+    /// An intersection of the sides of the faces of each piece, a boolean per face; for one piece a boolean per face
+    /// that compares the solid with its side, for several a boolean per piece and their union.
+    fn holds(&self, world: &mut World, body: BodyId) -> bool {
+        let (cube, rest) = (self.cube, &self.rest);
+        match &self.before[..] {
+            [one] => {
+                let Some(sides) = intersection(world, one, cube, rest, rest) else {
+                    return false;
+                };
+                let is_it = match sides[..] {
+                    [sides_of] => is_the_same(world, body, sides_of, one, cube, rest, rest),
+                    _ => false,
+                };
+                remove_all(world, &sides);
+                is_it
+            }
+            several => is_the_union(world, body, several, cube, rest, rest),
+        }
+    }
+}
+
 /// The image of the solid `body` as the union of the intersections of the sides of the images of the faces of its
-/// pieces, where the solid is such a union ([`pieces`]): per face of it its image in `images`, whose surface has a
-/// closed form ([`FaceImage::surface_of`]). Each piece first lies in its own sides ([`lies_in_its_sides`]), a face
-/// that several pieces have asked where it bounds each, and neither its sides nor those of its images leave a
-/// direction open ([`leave_a_direction_open`]: a boss with parallel sides, whose start is no face), both without a
-/// boolean. One piece is the solid as the intersection of
-/// the sides of its faces
-/// ([`is_the_same`]); several are its pieces where it is their union ([`is_the_union`]), and the images of the pieces
-/// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
-/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side
-/// ([`side_of_face`]: its surface has none, or it is a blend) or no image surface, the solid is not so, a boolean
-/// fails, or the image of a piece is unbounded where the solid stays ([`Extent::Bounded`]): a face of it lies on a
-/// face of the cube. The image of a solid that is taken away ([`Extent::AsFarAsItsSides`]) may be unbounded: it is
-/// what its sides hold within the cube, which holds the solid with room around it ([`Cube::about`]), so it takes
-/// away what the whole would.
+/// pieces, where the solid is such a union ([`UnionReading`]): per face of it its image in `images`, whose surface
+/// has a closed form ([`FaceImage::surface_of`]). One piece is the solid as the intersection of the sides of its
+/// faces; several are its pieces where it is their union ([`UnionReading::holds`]), and the images of the pieces are
+/// united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
+/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where the solid has no such
+/// reading or is not what it says, a boolean fails, or the image of a piece is unbounded where the solid stays
+/// ([`Extent::Bounded`]): its sides leave a direction open ([`UnionReading::opens`]), or a face of it lies on a face
+/// of the cube. The image of a solid that is taken away ([`Extent::AsFarAsItsSides`]) may be unbounded: it is what
+/// its sides hold within the cube, which holds the solid with room around it ([`Cube::about`]), so it takes away what
+/// the whole would.
 ///
 /// # Cost
 /// Two intersections of the sides of the faces of each piece, each a boolean per face; for one piece a boolean per
@@ -1254,59 +1401,15 @@ pub(crate) fn image_as_union(
     name: &dyn Fn(SkinCell<'_>) -> Name,
     extent: Extent,
 ) -> Option<Vec<BodyId>> {
-    let solid = world.body(body);
-    let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
-    let cube = Cube::about(bounds)?;
-    let pieces = pieces(world, body);
-    let in_its_sides = pieces.iter().enumerate().all(|(k, faces)| {
-        // The faces of the piece that another piece has as well.
-        let held_twice = |face: &FaceId| {
-            pieces
-                .iter()
-                .enumerate()
-                .any(|(other, of)| other != k && of.contains(face))
-        };
-        let shared: Vec<FaceId> = faces.iter().copied().filter(held_twice).collect();
-        lies_in_its_sides(world, faces, &shared)
-    });
-    if !in_its_sides {
+    let reading = UnionReading::of(world, body, images, name)?;
+    // The solid is bounded; its image has to be only where it stays.
+    if (extent == Extent::Bounded && reading.opens()) || !reading.holds(world, body) {
         return None;
     }
-    let before: Vec<Vec<(Surface, Facing, Name)>> = pieces
-        .iter()
-        .map(|faces| sides_of_faces(world, faces, None, false, name))
-        .collect::<Option<_>>()?;
-    let after: Vec<Vec<(Surface, Facing, Name)>> = pieces
-        .iter()
-        .map(|faces| sides_of_faces(world, faces, Some(images), false, name))
-        .collect::<Option<_>>()?;
-    // Sides that leave a direction open bound no solid: no boolean is needed to tell. The solid is bounded; its
-    // image has to be only where it stays.
-    let size = cube.diagonal();
-    let open = |pieces: &[Vec<(Surface, Facing, Name)>]| pieces.iter().any(|sides| leave_a_direction_open(sides, size));
-    if open(&before) || (extent == Extent::Bounded && open(&after)) {
-        return None;
-    }
-    let rest = name(SkinCell::Body);
-    let whole = rest.clone();
-    let is_it = match &before[..] {
-        [one] => {
-            let sides = intersection(world, one, cube, &rest, &whole)?;
-            let is_it = match sides[..] {
-                [sides_of] => is_the_same(world, body, sides_of, one, cube, &rest, &whole),
-                _ => false,
-            };
-            remove_all(world, &sides);
-            is_it
-        }
-        several => is_the_union(world, body, several, cube, &rest, &whole),
-    };
-    if !is_it {
-        return None;
-    }
+    let (cube, rest) = (reading.cube, &reading.rest);
     let mut image = Vec::new();
-    for sides in &after {
-        let Some(made) = intersection(world, sides, cube, &rest, &whole) else {
+    for sides in &reading.after {
+        let Some(made) = intersection(world, sides, cube, rest, rest) else {
             remove_all(world, &image);
             return None;
         };
@@ -1316,10 +1419,63 @@ pub(crate) fn image_as_union(
         remove_all(world, &image);
         return None;
     }
-    if after.len() < 2 || image.len() < 2 {
+    if reading.after.len() < 2 || image.len() < 2 {
         return Some(image);
     }
     crate::solid_offset::combined(world, image[..1].to_vec(), image[1..].to_vec(), BoolOp::Unite).ok()
+}
+
+/// Two faces of the solid `body` between which the solid `skin`, a skin of it under `images`, is not the image of
+/// the solid read as a union of pieces by the sides of its faces; none where the skin is that image, and where that
+/// is not known.
+///
+/// A solid that is the union of pieces, each the intersection of the sides of its faces, has as its image the union
+/// of the same pieces of the sides of the images ([`image_as_union`]). Each piece shows a part of its boundary and
+/// hides the rest in other pieces, and a skin keeps what the solid shows: it is the image while every cell of every
+/// piece keeps its state, shown or hidden. The union of the pieces tells that of all cells at once, so the skin is
+/// asked what the solid is asked ([`is_the_union`]), with the sides of the images: every piece of them lies in the
+/// skin, and their union has its volume. [`not_the_union`] asks the same of single cells without a boolean and is
+/// asked first; this is the general case, which it is tested against.
+///
+/// Not known, and none: the solid is one piece, which hides nothing; it has no such reading ([`UnionReading::of`]);
+/// or it is not the union the reading says ([`UnionReading::holds`]), which is asked only where the skin is not the
+/// union of the pieces of the images: a skin that is that union is the image by either reading. The faces named are
+/// a face whose image is not the identity and a face of another piece: where the image of the one piece cuts the
+/// other anew is what the union of the pieces builds.
+///
+/// # Preconditions
+/// `skin` is a solid in `world`, a skin of `body` under `images`; `images` holds an image per face of `body`.
+///
+/// # Cost
+/// The reading alone where the solid is one piece or has none. Else, for the skin: per piece an intersection of its
+/// sides (a boolean per face) and a boolean with a copy of the skin, the union of the pieces and the volumes; and the
+/// same once more for the solid only where the skin is not that union.
+pub(crate) fn skin_left_the_union(
+    world: &mut World,
+    body: BodyId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    skin: BodyId,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+) -> Option<(FaceId, FaceId)> {
+    let reading = UnionReading::of(world, body, images, name)?;
+    if reading.faces.len() < 2 {
+        return None;
+    }
+    // The skin is asked first. Where it is the union of the pieces of the images it is the image, whatever the solid
+    // is; only where it is not does it matter whether the solid is the union of its pieces.
+    if is_the_union(world, skin, &reading.after, reading.cube, &reading.rest, &reading.rest)
+        || !reading.holds(world, body)
+    {
+        return None;
+    }
+    // A face that moved, and a face of another piece than the first that holds it.
+    let all = || reading.faces.iter().flatten().copied();
+    let moved = all()
+        .find(|face| !images[face].is_identity())
+        .or_else(|| all().next())?;
+    let of = reading.faces.iter().find(|piece| piece.contains(&moved))?;
+    let other = all().find(|face| !of.contains(face))?;
+    Some((moved, other))
 }
 
 /// The sides of the faces `faces` as [`intersection`] takes them: per face its surface, how it faces it and its name
@@ -2851,6 +3007,135 @@ mod tests {
             assert_eq!(outgrown(&world, body, &skin, &pieces), None, "{moved:?}");
             world.remove_body(skin.body);
         }
+    }
+
+    /// The block from the origin to (40, 40, 20) united with the ball of radius 12 about (20, 20, 14): the ball shows
+    /// a cap above the top of the block, around a ring without vertices, and hides the rest inside the block, where
+    /// it reaches from x = 8 to x = 32 at the height of its centre.
+    fn block_with_a_ball_in_it(world: &mut World, from_x: f64) -> BodyId {
+        let whole = block(world, 1, Vec3::new(from_x, 0.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
+        let inside = ball(world, 2, Vec3::new(20.0, 20.0, 14.0), 12.0);
+        let [body] = united(world, &[inside], whole)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    #[test]
+    fn a_skin_that_uncovers_what_no_single_cell_shows_is_told_by_the_union_of_the_pieces() {
+        // The side x = 0 of the block moved in to x = 9: past the ball inside, which reaches to x = 8, and short of
+        // the ring where the ball leaves the top, which reaches to x = 9.6. In the union of the pieces a small cap of
+        // the ball stands out of the moved side, an island in the middle of that face. No vertex of the solid moves
+        // past anything, no edge changes its kind, and the block has no corner inside the ball: the cells asked one
+        // by one show nothing, and the skin, a valid solid, is the block cut back with the ball cut off flush. The
+        // union of the pieces of the sides of the images tells it: the ball does not lie in the skin.
+        let mut world = World::new();
+        let body = block_with_a_ball_in_it(&mut world, 0.0);
+        let side = plane_face(&world, body, -Vec3::X, 0.0);
+        let sphere = world
+            .body(body)
+            .faces()
+            .find(|face| matches!(face.surface(), Surface::Sphere(_)))
+            .expect("the cap of the ball")
+            .id();
+        let moving = images(&world, body, &[side], &FaceImage::offset(-9.0));
+        let skin = skin_of(&mut world, body, side, -9.0);
+        assert_valid(&mut world, skin.body);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_eq!(
+            skin_left_the_union(&mut world, body, &moving, skin.body, &keep),
+            Some((side, sphere))
+        );
+        let cut_flush = volume(&world, skin.body);
+        world.remove_body(skin.body);
+        // The image of the solid by its pieces is the block from x = 9 united with the whole ball.
+        let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("a union of pieces");
+        let mut anew = World::new();
+        let general = block_with_a_ball_in_it(&mut anew, 9.0);
+        assert_same_census(&census(&world, &made), &census(&anew, &[general]));
+        // What stands out of the side: the cap of the ball beyond x = 9, of height 1.
+        let cap = PI * (12.0 - 1.0 / 3.0);
+        assert!((volume(&world, made[0]) - cut_flush - cap).abs() < 1e-6, "{cut_flush}");
+    }
+
+    #[test]
+    fn a_skin_that_keeps_what_the_solid_hides_is_the_union_of_the_pieces() {
+        // The same side moved in to x = 5, short of the ball: nothing comes out, and the skin is the image. The
+        // special case against the general one: the union of the pieces of the sides of the images is the same solid.
+        let mut world = World::new();
+        let body = block_with_a_ball_in_it(&mut world, 0.0);
+        let side = plane_face(&world, body, -Vec3::X, 0.0);
+        let moving = images(&world, body, &[side], &FaceImage::offset(-5.0));
+        let skin = skin_of(&mut world, body, side, -5.0);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_eq!(skin_left_the_union(&mut world, body, &moving, skin.body, &keep), None);
+        let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("a union of pieces");
+        assert_same_census(&census(&world, &made), &census(&world, &[skin.body]));
+    }
+
+    #[test]
+    fn a_solid_of_one_piece_or_without_a_reading_by_its_sides_is_not_asked_of_a_union() {
+        // A block alone is one piece, which hides nothing. The tray of two compartments has pieces that do not lie in
+        // their own sides: its walls face each other across the space they bound.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        name_all(&mut world);
+        let side = plane_face(&world, body, -Vec3::X, 0.0);
+        let moving = images(&world, body, &[side], &FaceImage::offset(-5.0));
+        let skin = skin_of(&mut world, body, side, -5.0);
+        let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
+        assert_eq!(skin_left_the_union(&mut world, body, &moving, skin.body, &keep), None);
+        assert_eq!(
+            left_over(&world, &before),
+            vec![],
+            "nothing of the construction is left"
+        );
+
+        let mut world = World::new();
+        let body = tray(&mut world, [10.0, 10.0]);
+        let floor = of_compartment(&world, body, Vec3::Y, 10.0, true);
+        let moving = images(&world, body, &[floor], &FaceImage::offset(5.0));
+        assert!(UnionReading::of(&world, body, &moving, &keep).is_none());
+        let skin = skin_of(&mut world, body, floor, 5.0);
+        assert_eq!(skin_left_the_union(&mut world, body, &moving, skin.body, &keep), None);
+    }
+
+    #[test]
+    fn a_side_in_two_parts_of_which_one_moves_alone_has_no_reading_by_the_sides() {
+        // The block from the origin to (40, 40, 10) with a bar across its top, from (−10, 15, 5) to (50, 25, 20): the
+        // top of the block is in two parts, one side of it. Both raised by 2, the block is 12 high under the bar.
+        // One raised alone, the block would have two tops: the intersection of its sides would keep the lower one and
+        // lose the motion, so the solid is not read by its sides under these images.
+        let build = |world: &mut World, height: f64| {
+            let low = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, height));
+            let bar = block(world, 2, Vec3::new(-10.0, 15.0, 5.0), Vec3::new(50.0, 25.0, 20.0));
+            let [body] = united(world, &[bar], low)[..] else {
+                panic!("one solid");
+            };
+            name_all(world);
+            body
+        };
+        let mut world = World::new();
+        let body = build(&mut world, 10.0);
+        let tops: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|face| {
+                let uv = face.inner_point();
+                (face.normal(uv) - Vec3::Z).length() < 1e-9 && (face.point(uv).z - 10.0).abs() < 1e-9
+            })
+            .map(|face| face.id())
+            .collect();
+        assert_eq!(tops.len(), 2);
+        let alone = images(&world, body, &tops[..1], &FaceImage::offset(2.0));
+        assert!(UnionReading::of(&world, body, &alone, &keep).is_none());
+        assert_eq!(image_as_union(&mut world, body, &alone, &keep, Extent::Bounded), None);
+        let both = images(&world, body, &tops, &FaceImage::offset(2.0));
+        let made = image_as_union(&mut world, body, &both, &keep, Extent::Bounded).expect("a union of pieces");
+        let mut anew = World::new();
+        let general = build(&mut anew, 12.0);
+        assert_same_census(&census(&world, &made), &census(&anew, &[general]));
     }
 
     #[test]

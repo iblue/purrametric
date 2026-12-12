@@ -364,6 +364,57 @@ fn a_face_tilted_until_it_cuts_off_a_corner_becomes_the_neighbour_of_the_face_ac
     }
 }
 
+#[test]
+fn a_side_moved_in_past_a_ball_hidden_in_its_block_lets_the_ball_stand_out_of_it() {
+    // The block from the origin to (40, 40, 20) united with the ball of radius 12 about (20, 20, 14), which shows a
+    // cap above the top and reaches to x = 8 inside. The side x = 0 moved in by 9: the skin holds and cuts the ball
+    // off flush, since nothing the solid shows meets anything anew. The solid is the union of its two pieces, so its
+    // image is the union of their images: the block from x = 9 with the whole ball, a cap of the ball standing out of
+    // the moved side as an island. Against the same moved in by 5, short of the ball, where the skin is that union.
+    let build = |world: &mut World, from_x: f64| {
+        let whole = block(world, 1, Vec3::new(from_x, 0.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
+        let inside = ball(world, 2, Vec3::new(20.0, 20.0, 14.0), 12.0);
+        let done = world.boolean(whole, &[inside], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        name_all(world);
+        done.bodies[0]
+    };
+    let measured = |world: &World, body: BodyId| {
+        let solid = world.body(body);
+        (
+            (solid.faces().count(), solid.edges().count(), solid.vertices().count()),
+            solid.mass_properties(1e-9).expect("converges").volume,
+        )
+    };
+    for by in [5.0, 9.0] {
+        let mut world = World::new();
+        let body = build(&mut world, 0.0);
+        let side = facing(&world, body, -Vec3::X);
+        let made = moved(
+            &mut world,
+            body,
+            &[side],
+            &Transform::from_translation(Vec3::X * by),
+            0.0,
+        )
+        .expect("the side moves")
+        .expect("something is left");
+        let [one] = made[..] else {
+            panic!("{by}: one solid, got {made:?}");
+        };
+        let mut anew = World::new();
+        let general = build(&mut anew, by);
+        let (got, expected) = (measured(&world, one), measured(&anew, general));
+        assert_eq!(got.0, expected.0, "{by}");
+        assert!(
+            (got.1 - expected.1).abs() < 1e-6,
+            "{by}: {} against {}",
+            got.1,
+            expected.1
+        );
+    }
+}
+
 /// The plate 144 × 128 × 10 with a slot 116 × 22 through it about (4, 3), turned by `angle` about the vertical through
 /// its middle: the plate less the box of the slot, turned.
 fn slotted_plate(world: &mut World, angle: f64) -> BodyId {

@@ -1052,7 +1052,7 @@ pub(crate) enum Reading {
     /// The solid is what it is made of: a face belongs to one piece of it and moves that piece alone (the end of a
     /// column standing in a ball shortens the column and leaves the ball whole). Its skin is its image only while
     /// the loops of every face that changed bound a region ([`skin::Skin::crossed`]) and it is still the union of the
-    /// images of the pieces ([`uncovered`], [`sides::not_the_union`]).
+    /// images of the pieces ([`uncovered`], [`sides::not_the_union`], [`sides::skin_left_the_union`]).
     Pieces,
 }
 
@@ -1387,7 +1387,8 @@ fn uncovered(
 /// The regularized image of `body`, each face under its image in `images`: its skin, with the faces it brings side by
 /// side on one surface merged ([`brought_together`]) and its shells combined ([`shells_combined`]), where the skin
 /// holds and, for a solid read by its pieces (`reading`), is still the union of the images of its pieces
-/// ([`uncovered`], [`sides::not_the_union`]); else its pieces taken and combined ([`decomposed`]), each read alike. A
+/// ([`uncovered`], [`sides::not_the_union`], and of a solid that is a union of pieces by the sides of its faces
+/// [`sides::skin_left_the_union`]); else its pieces taken and combined ([`decomposed`]), each read alike. A
 /// piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin leaves nothing
 /// of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as a piece, none
 /// for a solid that is no piece. Read by its pieces ([`Reading::Pieces`]), the skin is asked the loops of the faces
@@ -1421,10 +1422,12 @@ fn regularized(
         Ok(Some(skin)) => {
             let failure = match reading {
                 Reading::Boundary => None,
+                // The cells asked one by one without a boolean, then all at once of the union of the pieces.
                 Reading::Pieces => uncovered(world, body, images, &skin)
                     .map(|(face, other)| SkinError::Crosses(face, other))
                     .or_else(|| {
                         sides::not_the_union(world, body, &skin)
+                            .or_else(|| sides::skin_left_the_union(world, body, images, skin.body, name))
                             .map(|(face, other)| SkinError::Crosses(SkinFace::Image(face), SkinFace::Image(other)))
                     }),
             };
