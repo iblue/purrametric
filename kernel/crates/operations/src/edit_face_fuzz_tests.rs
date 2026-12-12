@@ -1943,6 +1943,15 @@ fn a_face_of_a_block_turned_through_its_notch_is_cut_by_the_notch_where_it_passe
     assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
 }
 
+#[test]
+fn a_column_offset_inwards_by_more_than_its_radius_is_gone_from_its_block() {
+    // Layout 40: a column through a block, its side offset inwards by more than its radius. The image of the side has
+    // no surface, and the faces around it do not close the gap in the skin; read by its sides, the inside of nothing is
+    // nothing, the column is gone, and the block is left.
+    let outcome = outcome_of(40, "sharp (1, 0) offset#0");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
 /// Prints the faces of `bodies`: per solid its counts and volume, per face its surface, a point of it and its area.
 fn print_solids(world: &mut World, bodies: &[BodyId]) {
     name_all(world);

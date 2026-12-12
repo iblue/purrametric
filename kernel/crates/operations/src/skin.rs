@@ -385,6 +385,23 @@ impl FaceImage {
         }
     }
 
+    /// Whether the image of `face` is turned inside out everywhere: the distance uses the base surface up on the side
+    /// the face moves to ([`GeometricAlgorithmsSurface::inverted_by`]: a cylinder towards its axis by its radius or
+    /// more, a sphere towards its centre, a torus towards the middle circle of its tube). Such an image has no surface
+    /// ([`FaceImage::surface_of`] is none), and the face keeps no region.
+    ///
+    /// # Cost
+    /// O(1); for a round one cross section.
+    pub(crate) fn inverts(&self, face: FaceRef<'_>) -> bool {
+        let base = self.base.as_ref().unwrap_or(face.surface());
+        let facing = if self.carry.mirrors() {
+            face.facing().reversed()
+        } else {
+            face.facing()
+        };
+        base.inverted_by(self.distance * sign_of(facing))
+    }
+
     /// Whether this image and `other` are one image: the same base surface, the same map and the same distance. Two
     /// faces of one surface under one image are one face of the image where they are made one.
     pub(crate) fn is_same_as(&self, other: &FaceImage) -> bool {

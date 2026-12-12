@@ -860,37 +860,63 @@ fn keeps_its_sides(world: &World, piece: &BTreeSet<FaceId>, image_of: &BTreeMap<
         (face.surface(), face.facing())
     };
     let before: Vec<(&Surface, Facing)> = faces.iter().map(|&face| side_of(face)).collect();
-    let after: Vec<Option<(&Surface, Facing)>> = faces
+    let after: Vec<SideAfter<'_>> = faces
         .iter()
-        .map(|face| image_of.get(face).map(|&image| side_of(image)))
+        .map(|face| match image_of.get(face) {
+            Some(&image) => {
+                let (surface, facing) = side_of(image);
+                SideAfter::On(surface, facing)
+            }
+            None => SideAfter::NotAsked,
+        })
         .collect();
     sides_keep_one_image(&before, &after, extent)
 }
 
+/// Whether the faces of a piece with the sides `before` that have one side have one image in `images_of`, the sides
+/// of their images in the same order ([`sides_keep_one_image`]); `size` is the extent over which directions count.
+fn one_image_each(before: &[(Surface, Facing, Name)], images_of: &[ImageSide], size: f64) -> bool {
+    let was: Vec<(&Surface, Facing)> = before.iter().map(|(surface, facing, _)| (surface, *facing)).collect();
+    let is: Vec<SideAfter<'_>> = images_of.iter().map(ImageSide::after).collect();
+    sides_keep_one_image(&was, &is, || size)
+}
+
+/// The image of the side of a face, as [`sides_keep_one_image`] compares it.
+#[derive(Clone, Copy)]
+enum SideAfter<'a> {
+    /// The face has no image to ask: it kept no region in a skin.
+    NotAsked,
+    /// The distance has used the surface of the face up ([`FaceImage::inverts`]).
+    UsedUp,
+    /// The side of this surface, faced so.
+    On(&'a Surface, Facing),
+}
+
 /// Whether the faces of a piece that have one side ([`have_one_side`]) have one side under their images as well:
-/// `before` holds per face its surface and how it faces it, `after` those of its image, none for a face without one,
-/// which is not asked; `extent` gives the extent over which directions count. Two faces of a piece on one surface
-/// facing one side are one side of it, the parts other pieces leave of it, and a piece is read by its sides only while
-/// each side has one image. Where one of two such faces moves alone (one of the two parts of a top that a bar crosses,
-/// raised), the piece has two sides where it had one: it is no longer what its sides say, and they tell nothing of
-/// where it ends.
+/// `before` holds per face its surface and how it faces it, `after` its image ([`SideAfter`]); `extent` gives the
+/// extent over which directions count. Two faces of a piece on one surface facing one side are one side of it, the
+/// parts other pieces leave of it, and a piece is read by its sides only while each side has one image: both on one
+/// surface facing one side, or both used up. Where one of two such faces moves alone (one of the two parts of a top
+/// that a bar crosses, raised), the piece has two sides where it had one: it is no longer what its sides say, and
+/// they tell nothing of where it ends. A face that is not asked agrees with every other.
 ///
 /// # Preconditions
 /// `before` and `after` hold the same faces in the same order.
 ///
 /// # Cost
 /// Per pair of faces a comparison of their surfaces, and of those of their images where they have one side.
-fn sides_keep_one_image(
-    before: &[(&Surface, Facing)],
-    after: &[Option<(&Surface, Facing)>],
-    extent: impl Fn() -> f64,
-) -> bool {
+fn sides_keep_one_image(before: &[(&Surface, Facing)], after: &[SideAfter<'_>], extent: impl Fn() -> f64) -> bool {
     (0..before.len()).all(|a| {
         (a + 1..before.len()).all(|b| {
-            let (Some(image_a), Some(image_b)) = (after[a], after[b]) else {
-                return true;
+            let one_image = match (after[a], after[b]) {
+                (SideAfter::NotAsked, _) | (_, SideAfter::NotAsked) => return true,
+                (SideAfter::UsedUp, SideAfter::UsedUp) => true,
+                (SideAfter::On(first, facing), SideAfter::On(second, other)) => {
+                    have_one_side((first, facing), (second, other), &extent)
+                }
+                (SideAfter::UsedUp, SideAfter::On(..)) | (SideAfter::On(..), SideAfter::UsedUp) => false,
             };
-            !have_one_side(before[a], before[b], &extent) || have_one_side(image_a, image_b, &extent)
+            one_image || !have_one_side(before[a], before[b], &extent)
         })
     })
 }
@@ -1260,11 +1286,12 @@ fn is_the_union(
 /// about, of the solid ([`UnionReading::holds`]), of its image ([`image_as_union`]) and of a skin of it
 /// ([`skin_left_the_union`]).
 ///
-/// Invariant: `faces` are the pieces of the solid ([`pieces`]); `before` and `after` hold, per piece and in the order
-/// of its faces, the sides of its faces and those of the images of its faces. Every piece lies in its own sides
+/// Invariant: `faces` are the pieces of the solid ([`pieces`]); `before` holds, per piece and in the order of its
+/// faces, the sides of its faces; `after` holds, per piece of whose image something is left ([`bounding`]) and in
+/// their order, the sides of the images of its faces that bound it. Every piece lies in its own sides
 /// ([`lies_in_its_sides`]), the sides of none leave a direction open ([`leave_a_direction_open`]), and the faces of
-/// a piece that have one side have one side under the images ([`sides_keep_one_image`]). `cube` holds the solid with
-/// room around it ([`Cube::about`]). Established by [`UnionReading::of`].
+/// a piece that have one side have one image ([`sides_keep_one_image`]). `cube` holds the solid with room around it
+/// ([`Cube::about`]). Established by [`UnionReading::of`].
 struct UnionReading {
     cube: Cube,
     faces: Vec<Vec<FaceId>>,
@@ -1281,7 +1308,8 @@ impl UnionReading {
     /// does not lie in its own sides, a face that several pieces have asked where it bounds each, the sides of a
     /// piece leave a direction open (a boss with parallel sides, whose start is no face), or two faces of a piece that
     /// have one side get two images ([`sides_keep_one_image`]: one of the two parts of a top that a bar crosses,
-    /// moved alone).
+    /// moved alone). An image whose surface the distance uses up is none of these: its side holds nothing or the
+    /// whole space ([`sides_of_images`]).
     ///
     /// # Cost
     /// The reading along the concave edges ([`pieces`]); a point per face and a signed distance per pair of faces of
@@ -1312,11 +1340,11 @@ impl UnionReading {
         }
         let before: Vec<Vec<(Surface, Facing, Name)>> = faces
             .iter()
-            .map(|piece| sides_of_faces(world, piece, None, false, name))
-            .collect::<Option<_>>()?;
-        let after: Vec<Vec<(Surface, Facing, Name)>> = faces
+            .map(|piece| sides_of_faces(world, piece, false, name))
+            .collect();
+        let images_of: Vec<Vec<ImageSide>> = faces
             .iter()
-            .map(|piece| sides_of_faces(world, piece, Some(images), false, name))
+            .map(|piece| sides_of_images(world, piece, images, false, name))
             .collect::<Option<_>>()?;
         // Sides that leave a direction open bound no solid, and the solid is bounded: no boolean is needed to tell.
         let size = cube.diagonal();
@@ -1324,16 +1352,15 @@ impl UnionReading {
             return None;
         }
         // A side in several parts has one image: with two, the piece is not what the sides of the images say.
-        fn sides(of: &[(Surface, Facing, Name)]) -> Vec<(&Surface, Facing)> {
-            of.iter().map(|(surface, facing, _)| (surface, *facing)).collect()
-        }
-        let one_image_each = before.iter().zip(&after).all(|(was, is)| {
-            let is: Vec<Option<(&Surface, Facing)>> = sides(is).into_iter().map(Some).collect();
-            sides_keep_one_image(&sides(was), &is, || size)
-        });
-        if !one_image_each {
+        if !before
+            .iter()
+            .zip(&images_of)
+            .all(|(was, is)| one_image_each(was, is, size))
+        {
             return None;
         }
+        // A piece of whose image nothing is left is no piece of the image.
+        let after: Vec<Vec<(Surface, Facing, Name)>> = images_of.into_iter().filter_map(bounding).collect();
         Some(UnionReading {
             cube,
             faces,
@@ -1382,9 +1409,11 @@ impl UnionReading {
 /// pieces, where the solid is such a union ([`UnionReading`]): per face of it its image in `images`, whose surface
 /// has a closed form ([`FaceImage::surface_of`]). One piece is the solid as the intersection of the sides of its
 /// faces; several are its pieces where it is their union ([`UnionReading::holds`]), and the images of the pieces are
-/// united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
-/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where the solid has no such
-/// reading or is not what it says, a boolean fails, or the image of a piece is unbounded where the solid stays
+/// united, with the faces the union leaves side by side on one surface merged. A piece one of whose sides the distance
+/// uses up is gone, and a side used up to the whole space bounds its piece no more ([`sides_of_images`]). The faces
+/// of the image are named by `name` as the skin names them; the bodies by it too. Empty where nothing is left. None
+/// where the solid has no such reading or is not what it says, a boolean fails, or the image of a piece is unbounded
+/// where the solid stays
 /// ([`Extent::Bounded`]): its sides leave a direction open ([`UnionReading::opens`]), or a face of it lies on a face
 /// of the cube. The image of a solid that is taken away ([`Extent::AsFarAsItsSides`]) may be unbounded: it is what
 /// its sides hold within the cube, which holds the solid with room around it ([`Cube::about`]), so it takes away what
@@ -1407,6 +1436,7 @@ pub(crate) fn image_as_union(
         return None;
     }
     let (cube, rest) = (reading.cube, &reading.rest);
+    // Where nothing is left of the image of any piece, nothing is left.
     let mut image = Vec::new();
     for sides in &reading.after {
         let Some(made) = intersection(world, sides, cube, rest, rest) else {
@@ -1463,9 +1493,10 @@ pub(crate) fn skin_left_the_union(
     }
     // The skin is asked first. Where it is the union of the pieces of the images it is the image, whatever the solid
     // is; only where it is not does it matter whether the solid is the union of its pieces.
-    if is_the_union(world, skin, &reading.after, reading.cube, &reading.rest, &reading.rest)
-        || !reading.holds(world, body)
-    {
+    // The union of no pieces is nothing, which no skin is.
+    let is_the_image = !reading.after.is_empty()
+        && is_the_union(world, skin, &reading.after, reading.cube, &reading.rest, &reading.rest);
+    if is_the_image || !reading.holds(world, body) {
         return None;
     }
     // A face that moved, and a face of another piece than the first that holds it.
@@ -1479,34 +1510,109 @@ pub(crate) fn skin_left_the_union(
 }
 
 /// The sides of the faces `faces` as [`intersection`] takes them: per face its surface, how it faces it and its name
-/// as `name` gives it to the face. Under `images`, the surface of the image of each face and how the image faces it
-/// ([`FaceImage::surface_of`]); none where one has no closed form. With `turned`, each side faces the other way: the
-/// sides of the space the faces bound from outside, a piece that is cut out.
+/// as `name` gives it to the face. With `turned`, each side faces the other way: the sides of the space the faces
+/// bound from outside, a piece that is cut out.
+///
+/// # Cost
+/// Per face a copy of its surface.
+fn sides_of_faces(
+    world: &World,
+    faces: &[FaceId],
+    turned: bool,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+) -> Vec<(Surface, Facing, Name)> {
+    faces
+        .iter()
+        .map(|&face| {
+            let face = world.face(face);
+            let facing = if turned {
+                face.facing().reversed()
+            } else {
+                face.facing()
+            };
+            (
+                face.surface().clone(),
+                facing,
+                name(SkinCell::Face(face.id(), face.name())),
+            )
+        })
+        .collect()
+}
+
+/// The side of the image of a face, as its piece takes it ([`sides_of_images`]).
+enum ImageSide {
+    /// The side of this surface, with how the image faces it and the name its face gets.
+    On(Surface, Facing, Name),
+    /// The distance has used the surface up ([`FaceImage::inverts`]), and the side was the inside of it: the inside of
+    /// nothing, which holds nothing.
+    Nothing,
+    /// The same where the side was the outside of it: the outside of nothing, which holds the whole space.
+    Everything,
+}
+
+impl ImageSide {
+    /// The side as [`sides_keep_one_image`] compares it.
+    fn after(&self) -> SideAfter<'_> {
+        match self {
+            ImageSide::On(surface, facing, _) => SideAfter::On(surface, *facing),
+            ImageSide::Nothing | ImageSide::Everything => SideAfter::UsedUp,
+        }
+    }
+}
+
+/// The sides of the images of the faces `faces` under `images`, per face and in their order: the surface of the image
+/// and how the image faces it ([`FaceImage::surface_of`]), named as `name` gives it to the face; or, where the
+/// distance uses the surface of the face up ([`FaceImage::inverts`]: a column offset inwards by its radius or more),
+/// what is left of its side: nothing of an inside, the whole space of an outside. With `turned`, each side faces the
+/// other way, as for [`sides_of_faces`]. None where an image has no surface in closed form otherwise.
 ///
 /// # Preconditions
 /// `images` holds an image per face of `faces`.
 ///
 /// # Cost
-/// Per face a copy of its surface, or one offset of it.
-fn sides_of_faces(
+/// Per face one offset of its surface.
+fn sides_of_images(
     world: &World,
     faces: &[FaceId],
-    images: Option<&BTreeMap<FaceId, FaceImage>>,
+    images: &BTreeMap<FaceId, FaceImage>,
     turned: bool,
     name: &dyn Fn(SkinCell<'_>) -> Name,
-) -> Option<Vec<(Surface, Facing, Name)>> {
+) -> Option<Vec<ImageSide>> {
     faces
         .iter()
         .map(|&face| {
             let face = world.face(face);
-            let (surface, facing) = match images {
-                Some(images) => images[&face.id()].surface_of(face)?,
-                None => (face.surface().clone(), face.facing()),
-            };
-            let facing = if turned { facing.reversed() } else { facing };
-            Some((surface, facing, name(SkinCell::Face(face.id(), face.name()))))
+            let image = &images[&face.id()];
+            let turned_if = |facing: Facing| if turned { facing.reversed() } else { facing };
+            if image.inverts(face) {
+                // The side of a face that faces away from the axis or the centre is the inside of its surface.
+                return Some(match turned_if(face.facing()) {
+                    Facing::Outward => ImageSide::Nothing,
+                    Facing::Inward => ImageSide::Everything,
+                });
+            }
+            let (surface, facing) = image.surface_of(face)?;
+            Some(ImageSide::On(
+                surface,
+                turned_if(facing),
+                name(SkinCell::Face(face.id(), face.name())),
+            ))
         })
         .collect()
+}
+
+/// The sides of `sides` that bound their piece, in their order: a side that holds the whole space bounds nothing and
+/// is left out. None where a side holds nothing: nothing is left of the piece.
+fn bounding(sides: Vec<ImageSide>) -> Option<Vec<(Surface, Facing, Name)>> {
+    let mut bounding = Vec::with_capacity(sides.len());
+    for side in sides {
+        match side {
+            ImageSide::On(surface, facing, name) => bounding.push((surface, facing, name)),
+            ImageSide::Everything => {}
+            ImageSide::Nothing => return None,
+        }
+    }
+    Some(bounding)
 }
 
 /// The faces `faces` of a solid by what they bound ([`image_less_cuts`]): the faces whose side holds the solid, and
@@ -1676,7 +1782,8 @@ fn is_less_its_cuts(
 /// intersection of the sides of the images of the first, less the same pieces of the images of the others; what is
 /// cut out reaches as far as its sides let it, and what stays is bounded where the solid stays
 /// ([`Extent`]). Per face of the solid its image in `images`, whose surface has a closed form
-/// ([`FaceImage::surface_of`]). The faces of the image are named by `name` as the skin names them; the bodies by it
+/// ([`FaceImage::surface_of`]) or is used up by the distance ([`sides_of_images`]: a hole that closes is a piece cut
+/// out of which nothing is left). A side in several parts has one image ([`sides_keep_one_image`]). The faces of the image are named by `name` as the skin names them; the bodies by it
 /// too. Empty where nothing is left. None where every face holds the solid (it is one piece, [`image_as_union`]), a
 /// face has no side or no image surface, the solid is not so, a boolean fails, or what stays is unbounded where it
 /// must not be.
@@ -1700,20 +1807,33 @@ pub(crate) fn image_less_cuts(
         return None;
     }
     // The sides of the faces that hold the solid as they face, those of what is cut out turned.
-    let held_before = sides_of_faces(world, &held, None, false, name)?;
-    let held_after = sides_of_faces(world, &held, Some(images), false, name)?;
-    let cuts_before: Vec<Vec<(Surface, Facing, Name)>> = cuts
+    let held_before = sides_of_faces(world, &held, false, name);
+    let held_images = sides_of_images(world, &held, images, false, name)?;
+    let cuts_before: Vec<Vec<(Surface, Facing, Name)>> =
+        cuts.iter().map(|of| sides_of_faces(world, of, true, name)).collect();
+    let cuts_images: Vec<Vec<ImageSide>> = cuts
         .iter()
-        .map(|of| sides_of_faces(world, of, None, true, name))
+        .map(|of| sides_of_images(world, of, images, true, name))
         .collect::<Option<_>>()?;
-    let cuts_after: Vec<Vec<(Surface, Facing, Name)>> = cuts
-        .iter()
-        .map(|of| sides_of_faces(world, of, Some(images), true, name))
-        .collect::<Option<_>>()?;
-    // What stays is a solid: its sides leave no direction open, nor do those of its image where it has to be bounded.
+    // A side in several parts has one image: with two, a piece is not what the sides of the images say.
     let size = cube.diagonal();
+    if !one_image_each(&held_before, &held_images, size)
+        || !cuts_before
+            .iter()
+            .zip(&cuts_images)
+            .all(|(was, is)| one_image_each(was, is, size))
+    {
+        return None;
+    }
+    // Of what stays nothing may be left; a piece cut out of which nothing is left takes nothing away.
+    let held_after = bounding(held_images);
+    let cuts_after: Vec<Vec<(Surface, Facing, Name)>> = cuts_images.into_iter().filter_map(bounding).collect();
+    // What stays is a solid: its sides leave no direction open, nor do those of its image where it has to be bounded.
     if leave_a_direction_open(&held_before, size)
-        || (extent == Extent::Bounded && leave_a_direction_open(&held_after, size))
+        || (extent == Extent::Bounded
+            && held_after
+                .as_ref()
+                .is_some_and(|sides| leave_a_direction_open(sides, size)))
     {
         return None;
     }
@@ -1722,6 +1842,9 @@ pub(crate) fn image_less_cuts(
     if !is_less_its_cuts(world, body, &held, &held_before, &cuts_before, cube, &rest, &whole) {
         return None;
     }
+    let Some(held_after) = held_after else {
+        return Some(Vec::new());
+    };
     let kept = intersection(world, &held_after, cube, &rest, &whole)?;
     if extent == Extent::Bounded && kept.iter().any(|&made| is_unbounded(world, made, cube)) {
         remove_all(world, &kept);
@@ -3099,6 +3222,86 @@ mod tests {
         assert!(UnionReading::of(&world, body, &moving, &keep).is_none());
         let skin = skin_of(&mut world, body, floor, 5.0);
         assert_eq!(skin_left_the_union(&mut world, body, &moving, skin.body, &keep), None);
+    }
+
+    /// The faces of `body` on a cylinder.
+    fn on_a_cylinder(world: &World, body: BodyId) -> Vec<FaceId> {
+        world
+            .body(body)
+            .faces()
+            .filter(|face| matches!(face.surface(), Surface::Cylinder(_)))
+            .map(|face| face.id())
+            .collect()
+    }
+
+    #[test]
+    fn a_column_whose_side_the_distance_uses_up_is_gone_and_its_block_is_left() {
+        // The block from the origin to (40, 40, 20) with the column of radius 8 about the line along z through
+        // (20, 20), from z = −10 to z = 30, through it: the side of the column shows above and below the block, two
+        // faces of one side. Offset inwards by 9, more than its radius, its image has no surface; its inside is
+        // nothing, so nothing is left of the column, and the image is the block alone. One of the two faces offset
+        // alone would leave one side with two images: no reading.
+        let mut world = World::new();
+        let whole = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let frame = Frame::new(Vec3::new(20.0, 20.0, -10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let through = column_on(&mut world, 2, frame, 8.0, 40.0);
+        let [body] = united(&mut world, &[through], whole)[..] else {
+            panic!("one solid");
+        };
+        name_all(&mut world);
+        let side = on_a_cylinder(&world, body);
+        assert_eq!(side.len(), 2);
+        let alone = images(&world, body, &side[..1], &FaceImage::offset(-9.0));
+        assert!(UnionReading::of(&world, body, &alone, &keep).is_none());
+        let both = images(&world, body, &side, &FaceImage::offset(-9.0));
+        let made = image_as_union(&mut world, body, &both, &keep, Extent::Bounded).expect("a union of pieces");
+        let [one] = made[..] else {
+            panic!("one solid, got {made:?}");
+        };
+        assert_valid(&mut world, one);
+        assert_eq!(counts(&world, one), (6, 12, 8));
+        assert!((volume(&world, one) - 40.0 * 40.0 * 20.0).abs() < 1e-6);
+        // Against the general case: inwards by 3 the column of radius 5 is left, through the block.
+        let narrower = images(&world, body, &side, &FaceImage::offset(-3.0));
+        let made = image_as_union(&mut world, body, &narrower, &keep, Extent::Bounded).expect("a union of pieces");
+        let by_hand = 40.0 * 40.0 * 20.0 + PI * 25.0 * 20.0;
+        assert!(
+            (volume(&world, made[0]) - by_hand).abs() < 1e-6,
+            "{}",
+            volume(&world, made[0])
+        );
+    }
+
+    #[test]
+    fn a_hole_whose_wall_the_distance_uses_up_bounds_its_solid_no_more() {
+        // The block 40 × 30 × 20 with a hole of radius 5 along z. Its wall faces its axis; moved along its normal by
+        // 6, more than its radius, the hole has closed: the outside of nothing is the whole space. Through the block
+        // the wall is a side of the one piece and is left out of its sides; ending in the block at z = 10 it is, with
+        // its floor, a piece cut out, of which nothing is left. Either way the image is the block.
+        for (from, height) in [(-5.0, 30.0), (10.0, 20.0)] {
+            let mut world = World::new();
+            let whole = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+            let frame = Frame::new(Vec3::new(20.0, 15.0, from), Vec3::Z, Vec3::X).expect("not parallel");
+            let tool = column_on(&mut world, 2, frame, 5.0, height);
+            let done = world.boolean(whole, &[tool], BoolOp::Subtract).expect("a hole");
+            world.merge_faces_along(&done.edges);
+            let body = done.bodies[0];
+            let wall = on_a_cylinder(&world, body);
+            let closing = images(&world, body, &wall, &FaceImage::offset(6.0));
+            let through = from < 0.0;
+            let made = if through {
+                image_as_union(&mut world, body, &closing, &keep, Extent::Bounded)
+            } else {
+                image_less_cuts(&mut world, body, &closing, &keep, Extent::Bounded)
+            }
+            .expect("read by its sides");
+            let [one] = made[..] else {
+                panic!("one solid, got {made:?}");
+            };
+            assert_valid(&mut world, one);
+            assert_eq!(counts(&world, one), (6, 12, 8), "from {from}");
+            assert!((volume(&world, one) - 40.0 * 30.0 * 20.0).abs() < 1e-6, "from {from}");
+        }
     }
 
     #[test]
