@@ -1136,6 +1136,21 @@ impl Moving {
         let at = self.carry.point(uv);
         self.surface.normal(at.x, at.y) * sign_of(self.facing)
     }
+
+    /// The unit direction of the edge of `lane`, a lane of the face, as the image carries it at the place `t` of the
+    /// edge (`uv` on the face): the tangent of the curve of the lane carried to the base surface, in the direction of
+    /// the edge (not of the lane). The image of an edge under a turn is the edge turned, whatever the angle; under an
+    /// offset on the surface of the face it runs as the edge does. None where the lane has no direction on the base
+    /// surface there.
+    ///
+    /// # Cost
+    /// The first derivatives of the curve of the lane and of the base surface.
+    fn carried_tangent(&self, lane: LaneRef<'_>, t: f64, uv: Vec2) -> Option<Vec3> {
+        let direction = self.carry.direction(lane.pcurve().derivatives(t, 1).at(1));
+        let at = self.carry.point(uv);
+        let d = self.surface.derivatives(at.x, at.y, 1);
+        (d.at(1, 0) * direction.x + d.at(0, 1) * direction.y).normalized()
+    }
 }
 
 /// The faces an edge joins: one on either side of it.
@@ -1160,6 +1175,8 @@ enum EdgeKind {
 struct PlaceImages {
     /// The parameter of the place on the edge.
     t: f64,
+    /// (u, v) of the place on each face, in the order of the lanes.
+    uv: [Vec2; 2],
     /// The point of the image of each face, in the order of the lanes.
     points: [Vec3; 2],
     /// The larger of the distances by which the two images move the place.
@@ -1172,6 +1189,7 @@ impl PlaceImages {
         let uv = [lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t)];
         PlaceImages {
             t,
+            uv,
             points: [0, 1].map(|k| point + moving[k].displacement(uv[k])),
             lever: lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])),
         }
@@ -1202,25 +1220,24 @@ impl PlaceImages {
     }
 
     /// Whether the two image surfaces touch at the place, whose images agree ([`PlaceImages::agree`]), rather than
-    /// cross there: the normals of the image surfaces of the faces `moving` of the lanes `lanes` of `edge` point the
-    /// same way over `room`, the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
+    /// cross there: the normals of the image surfaces of the faces `moving` of the lanes of `edge` point the same way
+    /// over `room`, the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
     /// Where no image moves a place of the edge (`room` 0), the images are the faces themselves, which touch where
     /// the solid records the edge smooth: over no room the normals tell nothing.
     ///
     /// # Cost
     /// The normals of both image surfaces where `room` is not 0; O(1) otherwise.
-    fn touch(&self, edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2], room: f64) -> bool {
+    fn touch(&self, edge: EdgeRef<'_>, [a, b]: [&Moving; 2], room: f64) -> bool {
         match compare_exact(
             room,
             0.0,
             "the room of an edge is 0 exactly where no image moves a place of it",
         ) {
             Ordering::Equal => edge.is_smooth(),
-            Ordering::Less | Ordering::Greater => a.normal_of(lanes[0].pcurve().eval(self.t)).is_same_direction_within(
-                b.normal_of(lanes[1].pcurve().eval(self.t)),
-                room,
-                LINEAR_RESOLUTION,
-            ),
+            Ordering::Less | Ordering::Greater => {
+                a.normal_of(self.uv[0])
+                    .is_same_direction_within(b.normal_of(self.uv[1]), room, LINEAR_RESOLUTION)
+            }
         }
     }
 }
@@ -1288,17 +1305,10 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
     }
     let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
     if places.iter().all(PlaceImages::agree) {
-        return agreeing(
-            places
-                .iter()
-                .all(|place| place.touch(edge, [*first, *second], [a, b], lever)),
-        );
+        return agreeing(places.iter().all(|place| place.touch(edge, [a, b], lever)));
     }
     let normals_agree = places.iter().all(|place| {
-        let (na, nb) = (
-            a.normal_of(first.pcurve().eval(place.t)),
-            b.normal_of(second.pcurve().eval(place.t)),
-        );
+        let (na, nb) = (a.normal_of(place.uv[0]), b.normal_of(place.uv[1]));
         na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
     });
     if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp }
@@ -1372,35 +1382,125 @@ struct Beside {
     tangent: bool,
 }
 
+/// How the two faces of a sharp edge carry it at a place of it, each in the order of the lanes of the edge.
+///
+/// A face carries the edge with its image: the place to its image of the place, the tangent of the edge to the
+/// direction of its lane on its image. The new curve of the edge lies on the images of both faces, so the edge as a
+/// face carries it is the new curve as far as it stays on the image of the other face.
+///
+/// Invariant: `tangents` and `normals` are unit vectors; `leaves` is not negative, and has a value exactly where
+/// `tangents` has one. Established by [`Carried::at`].
+struct Carried {
+    /// The direction of the edge as the image of each face carries it ([`Moving::carried_tangent`]); None where the
+    /// face carries no direction there.
+    tangents: [Option<Vec3>; 2],
+    /// The normal of the image of each face at its image of the place.
+    normals: [Vec3; 2],
+    /// Per face how far the edge as it carries it leaves the image of the other face beside the place, to first
+    /// order: the distance of its image of the place from the tangent plane of the other image at the other image of
+    /// the place, and the rate at which its direction leaves that plane, over the room of the edge.
+    leaves: [Option<f64>; 2],
+}
+
+impl Carried {
+    /// How the faces `moving` of the lanes `lanes` carry their edge at the place whose images are `images`; `room` is
+    /// the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
+    ///
+    /// # Cost
+    /// Per face a normal and the first derivatives of the curve of its lane and of its base surface.
+    fn at(images: &PlaceImages, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2], room: f64) -> Carried {
+        let normals = [0, 1].map(|k| moving[k].normal_of(images.uv[k]));
+        let tangents = [0, 1].map(|k| moving[k].carried_tangent(lanes[k], images.t, images.uv[k]));
+        let apart = images.points[0] - images.points[1];
+        let leaves = [0, 1].map(|k| {
+            let other = normals[1 - k];
+            tangents[k].map(|tangent| apart.dot(other).abs() + tangent.dot(other).abs() * room)
+        });
+        Carried {
+            tangents,
+            normals,
+            leaves,
+        }
+    }
+
+    /// Which face carries the edge whose places are `places` (0 or 1, in the order of its lanes): the one whose image
+    /// of the edge stays nearer to the image of the other face, by the largest of [`Carried::leaves`] over the
+    /// places. The plane across the edge as that face carries it is the one of the two that lies more across the new
+    /// curve, and nearer to it.
+    ///
+    /// | The edge as its two faces carry it | Carrier |
+    /// |---|---|
+    /// | one stays nearer to the image of the other face | that face |
+    /// | both alike within the linear resolution | the first |
+    /// | only one carries a direction of the edge at every place | that face |
+    /// | neither carries a direction at every place | the first; a place without a direction has no point |
+    ///
+    /// A face turned or shifted against one that keeps its place stays nearer: the edge moves with it. Offsets of
+    /// both faces carry the edge alike, within the plane across it.
+    ///
+    /// # Cost
+    /// O(places).
+    fn carrier(places: &[Carried]) -> usize {
+        let most = |k: usize| {
+            places
+                .iter()
+                .try_fold(0.0, |most, place| place.leaves[k].map(|leaves| lever(most, leaves)))
+        };
+        match (most(0), most(1)) {
+            (Some(first), Some(second)) => match classify(second - first, LINEAR_RESOLUTION) {
+                Comparison::Less => 1,
+                Comparison::Greater | Comparison::Within => 0,
+            },
+            (None, Some(_)) => 1,
+            (Some(_), None) | (None, None) => 0,
+        }
+    }
+}
+
 /// The points of the new curve of the sharp edge `edge` beside its places: [`EDGE_PLACES`] parts with both ends, each
-/// the point at the distances of the faces `a` and `b` of its lanes `first` and `second` in the plane across the old
-/// edge there, sought beside the images of the place under the two faces ([`MeetingPoint::beside_feet`]). At a place whose images under the two faces agree, the point is that
-/// image and nothing is sought there; it is a touch ([`Beside::tangent`]) where the normals of the two image surfaces
-/// agree there as well, over the room of the edge (where no image moves a place of the edge, the ring of a met pair
-/// between faces that keep their place, where the solid records the edge smooth), and otherwise an ordinary point of
-/// the branch, which may leave the
-/// image across the old edge. None for a place whose images differ and do not meet in the plane across it. With the
-/// points the room the edge needs beside it: the longest distance by which an image moves one of its places
-/// ([`PlaceImages::along`]).
+/// the point at the distances of the faces `a` and `b` of its lanes `first` and `second` in the plane across the edge
+/// as a face carries it, sought beside the images of the place under the two faces ([`MeetingPoint::beside_feet`]).
+/// That plane lies at the image of the place under the face that carries the edge ([`Carried::carrier`]), across its
+/// image of the tangent of the edge there ([`Moving::carried_tangent`]). For images that are offsets of the faces it
+/// is the plane across the old edge at the place, which holds both images of the place. An image that turns or shifts
+/// one face against the other (the walls of a slot turned in its plate) moves the edge with it, by any angle and
+/// distance, and the plane across the old edge may run along the new curve or miss it.
+///
+/// At a place whose images under the two faces agree, the point is that image and nothing is sought there; it is a
+/// touch ([`Beside::tangent`]) where the normals of the two image surfaces agree there as well, over the room of the
+/// edge (where no image moves a place of the edge, the ring of a met pair between faces that keep their place, where
+/// the solid records the edge smooth), and otherwise an ordinary point of the branch, which may leave the image
+/// across the old edge. None for a place whose images differ and do not meet in the plane across it, or at which the
+/// carrier has no direction of the edge. With the points the room the edge needs beside it: the longest distance by
+/// which an image moves one of its places ([`PlaceImages::along`]).
 ///
 /// # Cost
-/// Per place the images of both faces, and one point at three distances where they differ.
+/// Per place the images of both faces and how each carries the edge ([`Carried::at`]), and one point at three
+/// distances where the images differ.
 fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> (Vec<Option<Beside>>, f64) {
     let (images, room) = PlaceImages::along(edge, [first, second], [a, b]);
+    let carried: Vec<Carried> = images
+        .iter()
+        .map(|images| Carried::at(images, [first, second], [a, b], room))
+        .collect();
+    let carrier = Carried::carrier(&carried);
     let points = images
         .iter()
-        .map(|images| {
-            let t = images.t;
-            let uv = [first.pcurve().eval(t), second.pcurve().eval(t)];
-            let on = edge.curve().derivatives(t, 1);
+        .zip(&carried)
+        .map(|(images, carried)| {
+            let uv = images.uv;
             if images.agree() {
                 return Some(Beside {
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
-                    tangent: images.touch(edge, [first, second], [a, b], room),
+                    tangent: images.touch(edge, [a, b], room),
                 });
             }
-            let across = plane_across(on.at(0), on.at(1), normal_at(first.face(), uv[0]))?;
+            let across = plane_across(
+                images.points[carrier],
+                carried.tangents[carrier]?,
+                carried.normals[carrier],
+            )?;
             let in_plane = AtDistance {
                 surface: &across,
                 distance: 0.0,
@@ -1480,12 +1580,11 @@ fn grows_to(lane: LaneRef<'_>, moving: &Moving, t: f64, uv: Vec2, point: Vec3, t
         Direction::Along => 1.0,
         Direction::Against => -1.0,
     };
-    // The direction of the lane in the parameter plane of the base surface, and on the base surface there.
-    let dir = moving.carry.direction(lane.pcurve().derivatives(t, 1).at(1)) * sense;
-    let at = moving.carry.point(uv);
-    let d = moving.surface.derivatives(at.x, at.y, 1);
-    let tangent = d.at(1, 0) * dir.x + d.at(0, 1) * dir.y;
-    let Some(into) = moving.normal_of(uv).cross(tangent).normalized() else {
+    // The direction of the lane on the base surface at the image of the place.
+    let Some(tangent) = moving.carried_tangent(lane, t, uv) else {
+        return true;
+    };
+    let Some(into) = moving.normal_of(uv).cross(tangent * sense).normalized() else {
         return true;
     };
     match classify((point - moving.image_of(uv)).dot(into), tol) {
@@ -2083,6 +2182,34 @@ fn lever(da: f64, db: f64) -> f64 {
     )
 }
 
+/// The direction of a sharp edge at a point of its new curve: along the crossing of the images of its two faces
+/// there, the product of their normals `images`, in the sense in which the old tangent `old` of the edge runs along
+/// the product of the normals `before` of the two faces at a place of the edge (all normals in the order of its
+/// lanes, each on the side its face faces). An edge keeps the side of each of its faces it runs on and stays as
+/// convex as it was, so that sense is the same before and after, whatever the angle by which an image turns the edge
+/// against where it was (the walls of a slot turned in its plate by half a turn: the new edge runs against the old).
+/// For images that are offsets of the faces it is the old direction.
+///
+/// None where the normals of the faces at the place, or those of the images, tell no crossing (they agree within the
+/// angular resolution), or the old tangent has no direction or runs across the product of the normals of its faces.
+///
+/// # Cost
+/// Two cross products.
+fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec3> {
+    if before[0].is_parallel_within(before[1], 1.0, ANGULAR_RESOLUTION)
+        || images[0].is_parallel_within(images[1], 1.0, ANGULAR_RESOLUTION)
+    {
+        return None;
+    }
+    let was = before[0].cross(before[1]).normalized()?;
+    let now = images[0].cross(images[1]).normalized()?;
+    match old.normalized()?.side_within(was, 1.0, ANGULAR_RESOLUTION) {
+        Comparison::Greater => Some(now),
+        Comparison::Less => Some(-now),
+        Comparison::Within => None,
+    }
+}
+
 /// The new geometry of `edge` ([`EdgePlan`]) by what it is (`kind`): its image for an edge of one face of the skin or
 /// between two faces whose images of it agree; for a step its image on the offset of each of its faces; for a sharp
 /// one the branch of the intersection of the offsets of its two faces through the points of it that are known,
@@ -2210,9 +2337,20 @@ fn edge_plan(
         (None, false) => return Err(lost),
     };
     let along = if of_drawn == 0 {
-        edge.curve()
-            .derivatives(part_bound(range.0, range.1, EDGE_PLACES, k), 1)
-            .at(1)
+        let t = part_bound(range.0, range.1, EDGE_PLACES, k);
+        let old = edge.curve().derivatives(t, 1).at(1);
+        // Both faces meet along the edge itself, unless a face of two edges draws another edge into it: then the
+        // second lane lies on that other edge, and the edge runs on as its old tangent says. So it does where the
+        // faces or their images tell no crossing.
+        let both_here = first.edge().id() == edge.id() && second.edge().id() == edge.id();
+        both_here
+            .then(|| {
+                let before = [first, second].map(|lane| normal_at(lane.face(), lane.pcurve().eval(t)));
+                let images = [a.normal(from.uv[0] + a.shift), b.normal(from.uv[1] + b.shift)];
+                kept_direction(old, before, images)
+            })
+            .flatten()
+            .unwrap_or(old)
     } else {
         let other = lanes[1].edge();
         let sense = if lanes[0].direction() == lanes[1].direction() {
@@ -5790,5 +5928,212 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The two lanes of the edge between the faces `a` and `b`, in the order of the lanes of the edge.
+    fn lanes_between(world: &World, a: FaceId, b: FaceId) -> [LaneRef<'_>; 2] {
+        let edge = world
+            .face(a)
+            .lanes()
+            .map(|lane| lane.edge())
+            .find(|edge| edge.lanes().any(|lane| lane.face().id() == b))
+            .expect("an edge between the two faces");
+        let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+        lanes.try_into().expect("an edge between two faces has two lanes")
+    }
+
+    /// The face of `body` whose normal at its inner point is `normal`.
+    fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|face| face.normal(face.inner_point()).coincides(normal, 1e-9))
+            .expect("a face of that normal")
+            .id()
+    }
+
+    /// The image of the face `face` moved by `motion` where it is `moved`, and the identity otherwise.
+    fn moved_or_kept(face: FaceRef<'_>, moved: FaceId, motion: &Transform) -> FaceImage {
+        if face.id() == moved {
+            let image = face
+                .surface()
+                .set_image(motion, face.inner_point())
+                .expect("the image of the surface");
+            FaceImage::moved(image.surface)
+        } else {
+            FaceImage::identity()
+        }
+    }
+
+    #[test]
+    fn an_edge_is_carried_by_the_face_whose_image_of_it_stays_on_the_image_of_the_other() {
+        // The side y = 0 of the block 20 × 10 × 10 turned about the vertical through (10, 0, 5), the top at rest:
+        // their edge ran along x, and the new one runs in the turned plane, after a quarter turn along y in the plane
+        // x = 10. The side carries each place of the edge to a point of the new edge, the tangent to its direction;
+        // the top keeps the place, which the turned side has left, and a tangent that runs out of the turned side.
+        // Offsets of both faces are the general case of old: both carry the edge within the plane across it, and the
+        // first does.
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        let (side, top) = (face_facing(&world, body, -Vec3::Y), face_facing(&world, body, Vec3::Z));
+        let lanes = lanes_between(&world, side, top);
+        let edge = lanes[0].edge();
+        let of_side = lanes
+            .iter()
+            .position(|lane| lane.face().id() == side)
+            .expect("a lane of the side");
+        let pivot = Vec3::new(10.0, 0.0, 5.0);
+        for angle in [0.3, TAU / 4.0, 2.0, 3.0 * TAU / 4.0] {
+            let turn = Transform::from_rotation_about(pivot, Vec3::Z, angle);
+            let turned_normal = turn.apply_direction(-Vec3::Y);
+            let moving = lanes.map(|lane| Moving::of(lane.face(), &moved_or_kept(lane.face(), side, &turn)));
+            let (images, room) = PlaceImages::along(edge, lanes, [&moving[0], &moving[1]]);
+            let carried: Vec<Carried> = images
+                .iter()
+                .map(|images| Carried::at(images, lanes, [&moving[0], &moving[1]], room))
+                .collect();
+            assert_eq!(Carried::carrier(&carried), of_side, "{angle}");
+            for (images, carried) in images.iter().zip(&carried) {
+                let old = edge
+                    .curve()
+                    .derivatives(images.t, 1)
+                    .at(1)
+                    .normalized()
+                    .expect("a tangent");
+                let by_side = carried.tangents[of_side].expect("the side carries the edge");
+                let by_top = carried.tangents[1 - of_side].expect("the top carries the edge");
+                assert!(by_side.coincides(turn.apply_direction(old), 1e-12), "{by_side:?}");
+                assert!(by_top.coincides(old, 1e-12), "{by_top:?}");
+                let leaves = carried.leaves.map(|leaves| leaves.expect("a direction on both"));
+                assert!(leaves[of_side].abs() < 1e-9, "{leaves:?}");
+            }
+            // Every place has its point: the image of the place under the side, which lies on the new edge, in
+            // the turned plane at the height of the top.
+            let (points, _) = beside(edge, lanes, [&moving[0], &moving[1]]);
+            for (images, point) in images.iter().zip(&points) {
+                let point = point.expect("a point beside the place").position;
+                let expected = images.points[of_side];
+                assert!(point.coincides(expected, 1e-9), "{angle}: {point:?} {expected:?}");
+                assert!((point - pivot).dot(turned_normal).abs() < 1e-9 && (point.z - 10.0).abs() < 1e-9);
+            }
+        }
+        let moving = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(2.0)));
+        let (images, room) = PlaceImages::along(edge, lanes, [&moving[0], &moving[1]]);
+        let carried: Vec<Carried> = images
+            .iter()
+            .map(|images| Carried::at(images, lanes, [&moving[0], &moving[1]], room))
+            .collect();
+        assert_eq!(Carried::carrier(&carried), 0);
+        let (points, _) = beside(edge, lanes, [&moving[0], &moving[1]]);
+        for (images, point) in images.iter().zip(&points) {
+            let expected = edge.curve().eval(images.t) + Vec3::new(0.0, -2.0, 2.0);
+            let point = point.expect("a point beside the place");
+            assert!(
+                point.position.coincides(expected, 1e-9),
+                "{:?} {expected:?}",
+                point.position
+            );
+        }
+    }
+
+    #[test]
+    fn an_edge_moves_with_the_face_that_is_shifted_along_the_one_that_stays() {
+        // The side of the column of radius 5 shifted by 15 across its axis, its end at rest: the circle between them
+        // moves with the side, three radii beside where it was. Both faces carry the tangent alike; the side carries
+        // each place onto the end, the end keeps places the shifted side has left. The planes across the old circle,
+        // through its old axis, miss the new one at most places.
+        let mut world = World::new();
+        let body = crate::boolean_tests::column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let side = world
+            .body(body)
+            .faces()
+            .find(|face| matches!(face.surface(), Surface::Cylinder(_)))
+            .expect("the side")
+            .id();
+        let end = face_facing(&world, body, Vec3::Z);
+        let lanes = lanes_between(&world, side, end);
+        let edge = lanes[0].edge();
+        let of_side = lanes
+            .iter()
+            .position(|lane| lane.face().id() == side)
+            .expect("a lane of the side");
+        let by = Vec3::new(15.0, 0.0, 0.0);
+        let shift = Transform::from_translation(by);
+        let moving = lanes.map(|lane| Moving::of(lane.face(), &moved_or_kept(lane.face(), side, &shift)));
+        let (images, room) = PlaceImages::along(edge, lanes, [&moving[0], &moving[1]]);
+        let carried: Vec<Carried> = images
+            .iter()
+            .map(|images| Carried::at(images, lanes, [&moving[0], &moving[1]], room))
+            .collect();
+        assert_eq!(Carried::carrier(&carried), of_side);
+        let (points, _) = beside(edge, lanes, [&moving[0], &moving[1]]);
+        for (images, point) in images.iter().zip(&points) {
+            let expected = edge.curve().eval(images.t) + by;
+            let point = point.expect("a point beside the place");
+            assert!(
+                point.position.coincides(expected, 1e-9),
+                "{:?} {expected:?}",
+                point.position
+            );
+        }
+    }
+
+    #[test]
+    fn the_carrier_of_an_edge_is_the_face_that_leaves_the_other_image_least() {
+        // The places of an edge by how far each face leaves the image of the other with it: the largest over the
+        // places decides, alike within the resolution is the first, and a face without a direction at a place does
+        // not carry the edge.
+        let place = |tangents: [Option<Vec3>; 2], leaves: [Option<f64>; 2]| Carried {
+            tangents,
+            normals: [Vec3::Y, Vec3::Z],
+            leaves,
+        };
+        let both = [Some(Vec3::X), Some(Vec3::X)];
+        let leaving = |first: f64, second: f64| place(both, [Some(first), Some(second)]);
+        assert_eq!(Carried::carrier(&[leaving(0.0, 3.0), leaving(0.0, 1.0)]), 0);
+        assert_eq!(Carried::carrier(&[leaving(2.0, 0.0), leaving(0.0, 0.5)]), 1);
+        // The largest over the places, not the sum: 2 against 1.5 at their worst.
+        assert_eq!(
+            Carried::carrier(&[leaving(2.0, 1.5), leaving(0.0, 1.5), leaving(0.0, 1.5)]),
+            1
+        );
+        assert_eq!(Carried::carrier(&[leaving(1.0, 1.0)]), 0);
+        assert_eq!(Carried::carrier(&[leaving(1.0, 1.0 - LINEAR_RESOLUTION / 2.0)]), 0);
+        let only_second = place([None, Some(Vec3::X)], [None, Some(4.0)]);
+        assert_eq!(Carried::carrier(&[leaving(0.0, 9.0), only_second]), 1);
+        let only_first = place([Some(Vec3::X), None], [Some(4.0), None]);
+        assert_eq!(Carried::carrier(&[leaving(9.0, 0.0), only_first]), 0);
+        let neither = place([None, None], [None, None]);
+        assert_eq!(Carried::carrier(&[leaving(9.0, 0.0), neither]), 0);
+    }
+
+    #[test]
+    fn an_edge_keeps_its_direction_along_the_crossing_of_its_faces() {
+        // An edge along x between a face up (z) and a face to the front (−y): z × (−y) = x, the edge runs along the
+        // product of its normals. Images with the same normals (offsets) keep the direction.
+        let before = [Vec3::Z, -Vec3::Y];
+        let along = |old: Vec3, images: [Vec3; 2]| kept_direction(old, before, images);
+        assert_eq!(along(Vec3::X, before), Some(Vec3::X));
+        assert_eq!(along(-Vec3::X, before), Some(-Vec3::X));
+        // The front turned by a quarter turn about z faces x: the edge runs along z × x = y. By half a turn it
+        // faces y, and the edge runs against where it ran.
+        assert_eq!(along(Vec3::X, [Vec3::Z, Vec3::X]), Some(Vec3::Y));
+        assert_eq!(along(-Vec3::X, [Vec3::Z, Vec3::X]), Some(-Vec3::Y));
+        assert_eq!(along(Vec3::X, [Vec3::Z, Vec3::Y]), Some(-Vec3::X));
+        // The general case: the turn of the front by any angle about z, carried by the turn itself.
+        for angle in [0.3, 1.2, 2.0, 3.0, 4.5, 6.0] {
+            let turn = Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, angle);
+            let turned = along(Vec3::X, [Vec3::Z, turn.apply_direction(-Vec3::Y)]).expect("the faces cross");
+            assert!(
+                turned.coincides(turn.apply_direction(Vec3::X), 1e-12),
+                "{angle}: {turned:?}"
+            );
+        }
+        // No crossing tells a direction: faces that touched along the edge, images that touch, or a tangent that
+        // has no direction or runs across the product of the normals.
+        assert_eq!(kept_direction(Vec3::X, [Vec3::Z, Vec3::Z], [Vec3::Z, Vec3::X]), None);
+        assert_eq!(along(Vec3::X, [Vec3::Z, Vec3::Z]), None);
+        assert_eq!(along(Vec3::ZERO, before), None);
+        assert_eq!(along(Vec3::Y, before), None);
     }
 }

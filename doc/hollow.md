@@ -93,9 +93,9 @@ The side of a loop relative to another is read at the nearest point of the other
 
 The rule for a sharp edge:
 
-1. **Points.** At five places of the old edge (start, end, three in between) the point at the distances of its two faces in the plane through the place perpendicular to the tangent of the old edge (`beside`, `MeetingPoint::beside_feet`: three equations in the three coordinates, the Jacobian matrix are the three normals). It is sought beside the images of the place: each image carries the place to a point of its own, around which it is its tangent plane to first order, and Newton starts where the two tangent planes meet in the plane across. The old point is no start: where an image moves the place by more than its radius of curvature, the old point lies nearer to another meeting of the three (the foot of a boss that stands out of a side by a sliver, moved across by more than its radius: the old place lies inside the moved cylinder beyond its axis, nearest to the arc opposite the one sought, and the Edge would be followed from there around the wrong side). Where the two tangent planes do not meet in the plane across within the model space, the place has no point. Where the faces are tangent at a place and have the same distance, the point is the image of the place.
+1. **Points.** At five places of the old edge (start, end, three in between) the point at the distances of its two faces in the plane across the edge as a face carries it there ([The plane across an edge that its faces carry](#the-plane-across-an-edge-that-its-faces-carry); for an offset the plane through the place perpendicular to the tangent of the old edge) (`beside`, `MeetingPoint::beside_feet`: three equations in the three coordinates, the Jacobian matrix are the three normals). It is sought beside the images of the place: each image carries the place to a point of its own, around which it is its tangent plane to first order, and Newton starts where the two tangent planes meet in the plane across. The old point is no start: where an image moves the place by more than its radius of curvature, the old point lies nearer to another meeting of the three (the foot of a boss that stands out of a side by a sliver, moved across by more than its radius: the old place lies inside the moved cylinder beyond its axis, nearest to the arc opposite the one sought, and the Edge would be followed from there around the wrong side). Where the two tangent planes do not meet in the plane across within the model space, the place has no point. Where the faces are tangent at a place and have the same distance, the point is the image of the place.
 2. **Regions.** Each piece of the old curve of the edge between two places, moved by how far the point at each of its ends lies from it, plus the foot points of the points of the vertices: this determines over which region each surface is offset. Beyond that the surface gets room for tracing as far as its offset has it (`offset_with_room`): all of it; otherwise for a closed form what it has of it (a cone up to the apex), and for a proven or fitted offset the largest share of the room on each side over which it is a surface, searched to an eighth of the room. In a direction in which the region thereby covers a period of the surface (next to a pole a step along the pole has no length), it is exactly one period around the middle of what is held.
-3. **Curve.** From the point near the middle the branch is traced to both sides up to the end of the regions, without search, with the proofs every traced intersection curve has (`GeometricAlgorithmsSurface::branch_near`).
+3. **Curve.** From the point near the middle the branch is traced to both sides up to the end of the regions, without search, with the proofs every traced intersection curve has (`GeometricAlgorithmsSurface::branch_near`). The new edge runs along the branch in the direction that keeps the side of each of its faces it ran on ([The direction of a new edge](#the-direction-of-a-new-edge)).
 4. **Ends.** From the vertices.
 
 There is no choice among branches, because only the one arises.
@@ -114,6 +114,36 @@ There is no choice among branches, because only the one arises.
 | sharp, the branch leaves the region between two known points (the edge moves differently in between than at its points) | – | what follows fails at `VertexSplits` or `EdgeLost` |
 
 The search remains the general case against which `branch_near` is tested. Offset Surface and Thicken use the same `skin`.
+
+### The plane across an edge that its faces carry
+
+A point of the new edge needs a third condition beside the two images of its faces: a plane that the new curve crosses. For an offset the plane across the old edge at the place is that plane: an offset moves the place along the normals of the two faces, which lie in it, and keeps the direction of the edge. An image of another kind does not: the walls of a slot turned in its plate by a quarter turn turn their edges with the top of the plate with them, and the plane across the old edge then runs along the new one and holds no point of it (`EdgeLost`); a torus shifted by more than its small radius moves its circle on a cap that stays, and the planes across the old circle, through its old axis, miss the new one.
+
+**Rule: a face carries its edge with its image, the place to its image of the place and the tangent of the edge to the direction of its lane on its image. The new curve lies on the images of both faces, so the edge as a face carries it is the new curve as far as it stays on the image of the other face. The plane across is taken across the edge as the face carries it whose image of the edge stays nearer to the image of the other face: at its image of the place, across its image of the tangent.**
+
+How far the edge as face k carries it leaves the image of the other face is measured to first order at each place: the distance of its image of the place from the tangent plane of the other image (at the other image of the place), plus the rate at which its image of the tangent leaves that plane (the sine of their angle) over the room of the edge, the longest distance by which an image moves one of its places. The first term tells a face that has shifted the edge away from where the other image is, the second one that has turned it out of the other image. The largest value over the five places counts, and one face carries the whole edge (`Carried::carrier`), so that the points of the places follow each other along the new curve as the places do along the old.
+
+| The edge as its two faces carry it | Carrier | Example |
+|---|---|---|
+| one stays nearer to the image of the other face | that face | a wall of a slot turned in its plate against the top, which stays: the wall carries the edge onto the top, the top keeps it where the wall no longer is. A torus shifted along a cap that stays: the same |
+| both alike, within the linear resolution | the first | offsets of both faces: both carry the edge within the plane across the old edge, the plane of the rule as it was |
+| only one face carries a direction of the edge at every place | that face | |
+| neither does | the first; a place without a direction has no point | |
+
+Where the images cross across the edge as both faces carry it (a round drafted alone beside the side it was tangent to: above the neutral plane the two images do not meet along the edge), either plane lies along the crossing, no place finds a point, and the edge is lost, as before.
+
+### The direction of a new edge
+
+The branch of the intersection has two directions, and the new edge runs along one of them. An image may turn the edge by any angle against where it was (the walls of the slot by half a turn: every new edge runs against the old one), so the old tangent does not tell which.
+
+**Rule: an edge keeps the side of each of its faces it runs on, and stays as convex as it was. The new edge runs along the crossing of the images of its two faces, n_a′ × n_b′ at the point it is followed from, in the sense in which the old edge ran along n_a × n_b at the place of that point** (`kept_direction`).
+
+| The faces and their images at the place | Direction of the new edge |
+|---|---|
+| the faces cross along the edge, and so do their images | s · (n_a′ × n_b′), with s the sign of the old tangent along n_a × n_b |
+| the faces touched along the edge (a smooth edge that becomes sharp), or the place is one whose second lane lies on the edge drawn into this one | the old tangent: no crossing before tells a sense |
+
+For an offset both rules give what was built before: the plane across the old edge, and the old direction.
 
 ## Edges with a tangent end
 

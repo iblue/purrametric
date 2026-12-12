@@ -55,7 +55,7 @@ The Dome is not in this table: its map is the identity on the boundary of the Fa
 
 An Edge of a sheet with one Face is its image (sheets are a stage not built, see the open points).
 
-For a sharp Edge the points beside its places are found as today, with one reading made general: **at a place whose images agree, the point of the new Edge is that image, and nothing is searched there.** What the new Edge does at such a place follows from the normals of the two image Surfaces there:
+For a sharp Edge the points beside its places are found as today, with one reading made general: **at a place whose images agree, the point of the new Edge is that image, and nothing is searched there.** Where the images differ, the point is sought in the plane across the Edge as one of its Faces carries it, and the new Edge runs in the direction that keeps the sides of its Faces: an image that turns or shifts a Face against its neighbour moves their Edge by any angle and distance ([hollow.md](hollow.md#the-plane-across-an-edge-that-its-faces-carry)). What the new Edge does at such a place follows from the normals of the two image Surfaces there:
 
 | At a place of a sharp Edge whose images agree | The new Edge there |
 |---|---|

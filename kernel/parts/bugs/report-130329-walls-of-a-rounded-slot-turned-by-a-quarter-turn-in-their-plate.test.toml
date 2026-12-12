@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Report 2026-12-12-130329: a plate 143.6 × 128.2 × 10 with a slot 115.5 × 22.1 through it, the four vertical Edges of the slot rounded with 6, then an Edit Face that turns the four walls of the slot by a quarter turn about the vertical through the middle of the slot (the frame of the first wall, its axis y). The slot turns in the plate: 14 Faces, 36 Edges, 24 Vertices, genus 1, and the volume 158823.5918 and the area 39850.6731 of the part before the turn, which the turn keeps; the walls lie at x = ±11.06 and y = ±57.76 afterwards. The general case agrees to the last digit: the same Edit Face made on the sharp slot, with the Fillet after it. The rounds are taken out, the sharp slot is turned by the skin and the rounds are built again. Failed with Operation.Offset.EdgeLost before: the point of a new Edge beside a place of the old one was sought in the plane across the old Edge, which after a quarter turn runs along the new Edge between a wall and the top of the plate; angles from 91 to 180 degrees failed with Collapses, because the direction of the new Edge was read from the old tangent. Now the plane is taken across the Edge as the Face carries it whose image of the Edge stays on the image of the other Face (here the wall), and the new Edge runs in the direction that keeps the sides of its Faces."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 1
+volume = 158823.5917686439
+area = 39850.67307871045
+centroid = [0.0000000000000000588968158136252, -0.0000000000000005285057689173957, 5.0]

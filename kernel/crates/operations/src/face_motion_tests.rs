@@ -17,7 +17,7 @@ use crate::draft_tests::spline_wall;
 use crate::local::tests::rounded_block;
 use crate::local_face_tests::holed;
 use crate::prelude::*;
-use crate::{LocalOperationError, MoveFacesError, SkinCell};
+use crate::{BoolOp, LocalOperationError, MoveFacesError, SkinCell};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -361,5 +361,78 @@ fn a_face_tilted_until_it_cuts_off_a_corner_becomes_the_neighbour_of_the_face_ac
         let (volume, counts) = tilted(degrees);
         assert!((volume - by_hand(degrees)).abs() < 1e-6, "{degrees}: {volume}");
         assert_eq!(counts, (6, 12, 8, 5), "{degrees}: the top has an edge with the bottom");
+    }
+}
+
+/// The plate 144 × 128 × 10 with a slot 116 × 22 through it about (4, 3), turned by `angle` about the vertical through
+/// its middle: the plate less the box of the slot, turned.
+fn slotted_plate(world: &mut World, angle: f64) -> BodyId {
+    let plate = block(world, 1, Vec3::new(-72.0, -64.0, 0.0), Vec3::new(72.0, 64.0, 10.0));
+    let slot = block(world, 2, Vec3::new(-54.0, -8.0, -1.0), Vec3::new(62.0, 14.0, 11.0));
+    world
+        .transform_body(slot, &Transform::from_rotation_about(SLOT_MIDDLE, Vec3::Z, angle))
+        .expect("a box turns");
+    world
+        .boolean(plate, &[slot], BoolOp::Subtract)
+        .expect("a slot through the plate")
+        .bodies[0]
+}
+
+/// The middle of the slot of [`slotted_plate`].
+const SLOT_MIDDLE: Vec3 = Vec3::new(4.0, 3.0, 5.0);
+
+#[test]
+fn the_walls_of_a_slot_turned_in_their_plate_give_the_slot_cut_turned_at_every_angle() {
+    // The four walls of the slot turned about the vertical through its middle, by less than a quarter turn, a quarter
+    // turn, more, half a turn (each wall comes to lie where the one across was) and three quarter turns. The general
+    // case is the plate with the slot cut turned: the same counts and volume, and every corner of the turned slot a
+    // vertex of the solid. The edges between the walls and the top and bottom of the plate turn with the walls, by
+    // any angle against where they were.
+    let half = Vec3::new(58.0, 11.0, 5.0);
+    for degrees in [30.0_f64, 90.0, 135.0, 180.0, 270.0] {
+        let angle = degrees.to_radians();
+        let turn = Transform::from_rotation_about(SLOT_MIDDLE, Vec3::Z, angle);
+        let mut world = World::new();
+        let body = slotted_plate(&mut world, 0.0);
+        let walls: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|face| {
+                let at = face.point(face.inner_point()) - SLOT_MIDDLE;
+                at.x.abs() < half.x + 1.0 && at.y.abs() < half.y + 1.0 && face.normal(face.inner_point()).z.abs() < 0.5
+            })
+            .map(|face| face.id())
+            .collect();
+        assert_eq!(walls.len(), 4, "the four walls of the slot");
+        let result = moved(&mut world, body, &walls, &turn, 0.0).expect("the slot turns");
+        let made = result.as_deref().expect("it moves")[0];
+        let mut general = World::new();
+        let cut = slotted_plate(&mut general, angle);
+        let counts = |world: &World, body: BodyId| {
+            let body = world.body(body);
+            (body.faces().count(), body.edges().count(), body.vertices().count())
+        };
+        assert_eq!(counts(&world, made), (10, 24, 16), "{degrees}");
+        assert_eq!(counts(&world, made), counts(&general, cut), "{degrees}");
+        let volume = |world: &World, body: BodyId| world.body(body).mass_properties(1e-9).expect("converges").volume;
+        assert!(near(volume(&world, made), volume(&general, cut)), "{degrees}");
+        assert!(
+            near(volume(&world, made), 144.0 * 128.0 * 10.0 - 116.0 * 22.0 * 10.0),
+            "{degrees}"
+        );
+        for corner in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            for z in [0.0, 10.0] {
+                let at = turn.apply_point(SLOT_MIDDLE + Vec3::new(corner.0 * half.x, corner.1 * half.y, z - 5.0));
+                for (world, body) in [(&world, made), (&general, cut)] {
+                    assert!(
+                        world
+                            .body(body)
+                            .vertices()
+                            .any(|vertex| vertex.point().coincides(at, 1e-9)),
+                        "{degrees}: a corner of the turned slot at {at:?}"
+                    );
+                }
+            }
+        }
     }
 }

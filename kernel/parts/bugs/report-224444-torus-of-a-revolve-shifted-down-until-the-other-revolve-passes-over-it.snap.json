@@ -12,21 +12,21 @@
       "edges": 18,
       "vertices": 12,
       "genus": 0,
-      "volume": 3825850.2613535053,
-      "area": 256393.7661895747,
+      "volume": 3825850.2614661064,
+      "area": 256393.76619704647,
       "centroid": [
-        -9.137655858707776,
-        -63.16687015728914,
-        20.446624561851056
+        -9.137655859166697,
+        -63.16687015442306,
+        20.446624562213294
       ],
       "min": [
-        -239.54389774995988,
-        -239.790153166535,
-        -9.220214494121137e-7
+        -239.5438977499605,
+        -239.79015316701225,
+        -6.106116501314318e-9
       ],
       "max": [
-        235.59592921665404,
-        240.47411748173826,
+        235.5959292166583,
+        240.47411748220895,
         48.38132311309944
       ],
       "faceNames": [
@@ -35,8 +35,8 @@
         "Revolve 1 · Side(Sketch 2 / Arc 1)",
         "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
         "Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
-        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹MoveFace 8: Piece, Around(Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
-        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹MoveFace 8: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
         "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
       ]
     }
@@ -88,41 +88,38 @@
       "feature": "MoveFace 7",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 5605,
+        "CurveEvaluations": 5637,
         "FaceIntersections": 1,
-        "IsolationParts": 2346,
+        "IsolationParts": 2352,
         "LeafCopies": 47,
-        "MarchingSteps": 184,
-        "NewtonSolves": 515,
-        "NewtonSteps": 862,
-        "Projections": 491,
+        "MarchingSteps": 200,
+        "NewtonSolves": 545,
+        "NewtonSteps": 855,
+        "Projections": 489,
         "QuadratureIntervals": 271,
         "RootSteps": 93,
-        "SurfaceEvaluations": 23722,
+        "SurfaceEvaluations": 23897,
         "SurfaceIntersections": 10
       }
     },
     {
       "feature": "MoveFace 8",
       "counters": {
-        "BandParts": 110,
-        "CandidatePairs": 702,
-        "Classifications": 1084,
-        "CurveEvaluations": 54184,
-        "CurveSurfaceIntersections": 334,
-        "FaceIntersections": 124,
-        "IsolationParts": 30326,
+        "Classifications": 2,
+        "CurveEvaluations": 5675,
+        "CurveSurfaceIntersections": 6,
+        "FaceIntersections": 2,
+        "IsolationParts": 1110,
         "LeafCopies": 38,
-        "MarchingSteps": 904,
-        "NewtonSolves": 2508,
-        "NewtonSteps": 3751,
-        "NotConverged": 3,
-        "Projections": 10389,
-        "QuadratureIntervals": 1674,
-        "RootSteps": 3999,
-        "SubdivisionPairs": 437,
-        "SurfaceEvaluations": 132095,
-        "SurfaceIntersections": 133
+        "MarchingSteps": 648,
+        "NewtonSolves": 1477,
+        "NewtonSteps": 2257,
+        "Projections": 465,
+        "QuadratureIntervals": 358,
+        "RootSteps": 80,
+        "SubdivisionPairs": 1,
+        "SurfaceEvaluations": 38833,
+        "SurfaceIntersections": 11
       }
     }
   ]
