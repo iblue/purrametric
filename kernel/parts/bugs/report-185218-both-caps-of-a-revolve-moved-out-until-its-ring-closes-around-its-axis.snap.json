@@ -91,16 +91,16 @@
       "feature": "MoveFace 5",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 404,
+        "CurveEvaluations": 503,
         "IsolationParts": 196,
         "MarchingSteps": 176,
         "NewtonSolves": 508,
         "NewtonSteps": 795,
         "NotConverged": 6,
         "Projections": 41,
-        "QuadratureIntervals": 39,
+        "QuadratureIntervals": 67,
         "RootSteps": 16,
-        "SurfaceEvaluations": 9229,
+        "SurfaceEvaluations": 9465,
         "SurfaceIntersections": 4
       }
     }
