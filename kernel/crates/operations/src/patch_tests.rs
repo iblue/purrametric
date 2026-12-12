@@ -560,6 +560,106 @@ fn a_lens_between_two_faces_gives_their_edge_back_and_its_vertices_go() {
 }
 
 #[test]
+fn a_notch_at_an_edge_closes_along_the_edge() {
+    // A block of 10 × 10 × 4 with a notch of 2 × 2 × 2 cut out of the middle of the edge between its top and its side
+    // at y = 0: a floor, a back and two walls. Deleted, only the top and the side lie around the gap, a closed fan of
+    // two faces: they meet along their edge, whose two pieces are one edge again. The block.
+    let mut world = World::new();
+    let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
+    let tool = block(&mut world, 2, Vec3::new(4.0, -1.0, 2.0), Vec3::new(6.0, 2.0, 5.0));
+    world.boolean(solid, &[tool], BoolOp::Subtract).expect("the notch");
+    assert_eq!(counts(&world, solid), (10, 24, 16));
+    let notch = [
+        face_at(&world, solid, 2, 2.0),
+        face_at(&world, solid, 1, 2.0),
+        face_at(&world, solid, 0, 4.0),
+        face_at(&world, solid, 0, 6.0),
+    ];
+    let patched = world
+        .delete_and_patch_faces(&notch)
+        .expect("the top and the side meet along their edge");
+    assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
+}
+
+#[test]
+fn a_groove_across_a_face_closes_and_the_two_parts_of_the_face_are_one() {
+    // The same block with a groove 2 wide and 2 deep across its top from the side at y = 0 to the side at y = 10: a
+    // floor and two walls, which part the top in two. Deleted, the two parts of the top lie around the gap with the two
+    // sides between them: faces on one surface are one face across the gap, and each side meets it along its edge.
+    let mut world = World::new();
+    let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
+    let tool = block(&mut world, 2, Vec3::new(4.0, -1.0, 2.0), Vec3::new(6.0, 11.0, 5.0));
+    world.boolean(solid, &[tool], BoolOp::Subtract).expect("the groove");
+    assert_eq!(counts(&world, solid), (10, 24, 16));
+    let groove = [
+        face_at(&world, solid, 2, 2.0),
+        face_at(&world, solid, 0, 4.0),
+        face_at(&world, solid, 0, 6.0),
+    ];
+    let patched = world
+        .delete_and_patch_faces(&groove)
+        .expect("the top closes across the groove");
+    assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
+}
+
+/// A block of 40 × 80 × 60 united with a column of radius 15 and length 70 along x from its side at x = 0, whose axis
+/// lies 14.5 above the bottom: the column pokes 0.5 out of the bottom and 30 out of the side at x = 40, and its start
+/// is one face with the side of the block at x = 0. The body, the side of the column and its end.
+fn block_with_a_column_through_its_bottom(world: &mut World) -> (BodyId, FaceId, FaceId) {
+    let solid = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 80.0, 60.0));
+    let frame = pm_geometry::Frame::new(Vec3::new(0.0, 40.0, 14.5), Vec3::X, Vec3::Y).expect("not parallel");
+    let tool = crate::boolean_tests::column_on(world, 2, frame, 15.0, 70.0);
+    let done = world
+        .boolean(solid, &[tool], BoolOp::Unite)
+        .expect("the block with the column");
+    world.merge_faces_along(&done.edges);
+    let body = done.bodies[0];
+    let side = faces_on(world, body, |s| matches!(s, Surface::Cylinder(_)));
+    let [side] = side[..] else {
+        panic!("one side of the column, got {side:?}");
+    };
+    (body, side, face_at(world, body, 0, 70.0))
+}
+
+#[test]
+fn a_column_through_the_bottom_of_a_block_deleted_leaves_the_block() {
+    // The ring between the column and the block runs over the two parts of the bottom, the side at x = 40 and the side
+    // at x = 0, which the block shares with the start of the column. Without the column the two parts of the bottom
+    // are one face, and the sides meet it along their edges.
+    let mut world = World::new();
+    let (body, side, end) = block_with_a_column_through_its_bottom(&mut world);
+    assert_eq!(counts(&world, body), (9, 19, 12));
+    let patched = world
+        .delete_and_patch_faces(&[side, end])
+        .expect("the bottom closes across the column");
+    assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(40.0 * 80.0 * 60.0));
+}
+
+#[test]
+fn a_block_around_a_column_deleted_leaves_the_column() {
+    // The same body without every face of the block but the one it shares with the start of the column: only the side
+    // of the column and that face lie around the gap, and they meet along the circle of the start, of which the body
+    // had an arc. The arc closes to the ring: the whole column.
+    let mut world = World::new();
+    let (body, side, end) = block_with_a_column_through_its_bottom(&mut world);
+    let start = face_at(&world, body, 0, 0.0);
+    let rest: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .map(|face| face.id())
+        .filter(|face| ![side, end, start].contains(face))
+        .collect();
+    let patched = world
+        .delete_and_patch_faces(&rest)
+        .expect("the side and the start meet along the circle");
+    assert_eq!(counts(&world, patched[0]), (3, 2, 0));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(PI * 15.0 * 15.0 * 70.0));
+}
+
+#[test]
 fn a_column_standing_in_a_ball_deleted_leaves_the_whole_ball() {
     // The side, the start and the end of the column stand on the one loop of the sphere, which reaches beyond it: the
     // loop bounds a disc of the sphere away from it, and the sphere covers it. One face without edges, 4/3 · π · 30³.

@@ -49,6 +49,22 @@ The unknown is a point x, the equations are the signed distances of x from the t
 
 What the points mean for the fan, which triangulation is taken and where a new edge runs is the rule of [hollow.md](hollow.md), unchanged. The starts before this rule were the vertices of the gap, then the points the corners end at, each tried in turn until one converged: a chain whose order decided which of several roots a triple got. Every operation test and every part test builds the same shapes as before; the counters of the part test of the pebble's cap fall (Newton solves 15827 to 961), because it no longer tries up to eight starts per triple.
 
+### 5. Two faces that are one where they meet, and a fan of two
+
+Signed off on 2026-12-12 by delegation of the user (the Move Face goal: "Don't ask for document signoff, sign them off yourself"), found on the reports 2026-12-11-170011, -170200 and -183453: a column united with a block whose ring runs over four faces of the block (two parts of the bottom, which the column splits, and two sides). Taking the column apart from the block needs the block without the column and the column without the block, and neither closed by principle 1 as it was: around the gap of the column lie two faces of one plane (the parts of the bottom) and two sides, and around the gap of the block only the side of the column and the face it shares with the block.
+
+**Rule: two faces around a gap on one surface, facing one side, under one image, are one face where the gap is closed: the triangulation of the fan joins them, the new edge between them is any curve on their surface between its two points (straight in its parameter plane), and once the body is built they are merged into one face along it, which takes the edge and the vertices that carry no shape away. A point of three faces two of which are one is where their surface meets the third, the point of that curve nearest the middle of the node (in the plane through the middle across the curve), or the point the corner of the third face ends at. A corner across a gap whose two edges run on along one curve, with one face beyond both or two that are one, ends at the middle of the run of that curve through the gap; the point carries no shape and the edges are one edge. An edge that joins two vertices of one node and is alone at it closes on itself.**
+
+All three are principle 1 read for surfaces that coincide: the intersection of two faces that are one is their whole common surface, so the edge between them has no place of its own and goes; the point of a face and two faces that are one lies anywhere on a curve, and every choice gives the same body once the edge goes; two faces that meet along one curve on both sides of the gap meet along it through the gap. Nothing is chosen that the result shows.
+
+| The gap | Faces around it | Closed |
+|---|---|---|
+| a notch at an edge of a box (floor, back, two walls) | the top and the side: a closed fan of two | the edge between them runs through the gap: one edge again |
+| a groove across the top of a box | the two parts of the top, one face of the image, and the two sides | the two parts are one face; each side meets it along its edge |
+| the column through the bottom of a block (side and end) | the two parts of the bottom, the side at its end, the side its start is one face with | the block: the bottom one face, each side one edge with it |
+| the block around such a column (all faces but the side, the end and the face of the start) | the side of the column and the face of its start | the arc of the circle of the start is alone at its node: it closes to the ring, the whole column |
+| two faces of one surface with different images | two faces | not one: their offsets meet along a branch, as before |
+
 ## Cases
 
 | What is deleted | Region | Result |
@@ -70,6 +86,7 @@ What the points mean for the fan, which triangulation is taken and where a new e
 | the cap of a column where a ball cut it beside its start: a disk on the sphere between the side and the start, two edges that share their two vertices | a lens | the side and the start meet again along the circle of the start, and its two vertices go: the whole column, 3 faces, 2 ring edges, no vertex |
 | the side, the start and the end of a column standing in a ball | standing on the one loop of the sphere, which reaches beyond it | the whole ball, one face without edges |
 | faces of several bodies | per body | each body patched; one failure leaves all as they were |
+| a notch at an edge, a groove across a face, the column through the bottom of a block, the block around it | a disk whose faces around are two, or hold two of one surface | principle 5 |
 
 ## Errors of the feature
 

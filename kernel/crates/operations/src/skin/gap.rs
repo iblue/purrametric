@@ -64,7 +64,9 @@
 //! |---|---|---|
 //! | a face with three neighbours | 3 | the point the three meet in |
 //! | a strip between two faces with two ends | 4 | the two faces become neighbours: a point at each end and the edge between them |
-//! | a face with k neighbours, or several faces that are a disk together | k | the split of a vertex with k faces |
+//! | a face with k neighbours, or several faces that are a disk together | k | the split of a vertex with k faces; two faces on one surface facing one side under one image are joined by it, and are one face once the body is built |
+//! | a disk with two faces around it whose edges at it run on along one curve | 2 | a point on that curve in the gap, which carries no shape: the edges are one |
+//! | a disk at whose node one edge alone ends, at both of its ends | 2 | none: the edge runs on along its curve into itself, a ring |
 //! | a band between two rings whose faces across meet where it was | 2 | the edge between the two faces across the rings |
 //! | a lens: one loop of two sides between the same two corners | 2 | the edge between the two faces across its sides, between its two corners |
 //! | a face of one ring, of two rings with one face across, or a band whose faces across do not meet | 1 per ring | none: each ring closes on its face |
@@ -73,7 +75,7 @@
 //!
 //! Not covered, and failing with what showed the gap: a face of more than two loops, or of two loops that are not one
 //! ring edge each; a gap at the boundary of the faces of the skin or at a step; a gap that is no disk (a face around it
-//! loses every edge, or an edge outside it joins two of its vertices).
+//! loses every edge, or an edge outside it joins two of its vertices beside another edge at that node).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -18,7 +18,7 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, classify, compare_exact, compare_parameters,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters,
     compare_with_tolerance, larger_tolerance, part_bounds, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
@@ -492,25 +492,14 @@ fn continuation(
             return Some((o.t0(), true, None));
         }
     }
-    let window = match (curve, o.curve(), curve.period()) {
-        (Curve::Line(_), Curve::Line(_), _) => (f64::NEG_INFINITY, f64::INFINITY),
-        (Curve::Circle(_), Curve::Circle(_), Some(p)) if at_end => (at, at + p),
-        (Curve::Circle(_), Curve::Circle(_), Some(p)) => (at - p, at),
-        _ => return None,
-    };
     let far = if starts_here { o.end() } else { o.start() }?.point();
     let tol = k.tolerance() + o.tolerance();
-    let (t, distance) = curve.project(far, window.0, window.1);
-    // Beyond the vertex by more than the parameter resolution, on the side of `other`.
-    let beyond = compare_parameters(t, at) == if at_end { Comparison::Greater } else { Comparison::Less };
-    // Within the sum of the tolerances, the far end lies on the curve. A distance is not negative.
+    let t = beyond_on(curve, o.curve(), at, at_end, far, tol)?;
+    // Within the sum of the tolerances, a point lies on the curve. A distance is not negative.
     let off = |distance: f64| match classify(distance, tol) {
         Comparison::Less | Comparison::Within => false,
         Comparison::Greater => true,
     };
-    if off(distance) || !beyond {
-        return None;
-    }
     if !matches!(
         o.curve().max_distance_to_curve(curve, o.t0(), o.t1(), tol),
         DistanceCheck::Within(_)
@@ -527,6 +516,89 @@ fn continuation(
         }
     }
     Some((t, false, None))
+}
+
+/// The parameter on `curve` of `point`, a point of `other`, beyond the place `at` of `curve` (after it where `forward`,
+/// before it otherwise): on a line anywhere, on a circle within one period beyond `at`. None where the two are not two
+/// lines or two circles, the point lies farther from `curve` than `tol`, or it does not lie beyond `at` by more than
+/// the resolution of the parameter.
+///
+/// # Cost
+/// One projection in closed form.
+fn beyond_on(curve: &Curve, other: &Curve, at: f64, forward: bool, point: Vec3, tol: f64) -> Option<f64> {
+    let window = match (curve, other, curve.period()) {
+        (Curve::Line(_), Curve::Line(_), _) => (f64::NEG_INFINITY, f64::INFINITY),
+        (Curve::Circle(_), Curve::Circle(_), Some(p)) if forward => (at, at + p),
+        (Curve::Circle(_), Curve::Circle(_), Some(p)) => (at - p, at),
+        _ => return None,
+    };
+    let (t, distance) = curve.project(point, window.0, window.1);
+    let beyond = compare_parameters(t, at) == if forward { Comparison::Greater } else { Comparison::Less };
+    match classify(distance, tol) {
+        Comparison::Less | Comparison::Within => beyond.then_some(t),
+        Comparison::Greater => None,
+    }
+}
+
+/// Where `other` runs on along the curve of `keep` beyond a gap between the two: the parameter on the curve of `keep`
+/// of the end `other_end` of `other` (0 its start, 1 its end), the end nearer to the end `keep_end` of `keep`, which
+/// it lies beyond. None where `other` does not run on so.
+///
+/// - **One edge and its two ends:** an edge on a closed curve that is shorter than a period runs on into itself: its
+///   other end lies a period on from that end, less its own length.
+/// - **Pieces of one curve:** both have the same curve (equal values): the parameter of that end of `other`, on a
+///   periodic curve in the period beyond the end of `keep`; the far end of `other` lies beyond it.
+/// - **The same curve twice:** two lines or two circles, `other` lying on the curve of `keep` within the sum of their
+///   tolerances, its near end beyond the end of `keep` and its far end beyond the near one, on a circle within one
+///   period; as for two edges that meet in a vertex ([`continuation`]).
+///
+/// The special case of the pieces of one curve gives the same parameter as the general one, up to the projection.
+///
+/// # Preconditions
+/// `keep_end` and `other_end` are 0 or 1; for one edge they differ.
+///
+/// # Cost
+/// O(1) closed forms and two projections.
+pub(crate) fn across_gap(world: &World, keep: EdgeId, keep_end: usize, other: EdgeId, other_end: usize) -> Option<f64> {
+    let (k, o) = (world.edge(keep), world.edge(other));
+    let curve = k.curve();
+    let forward = keep_end == 1;
+    let at = [k.t0(), k.t1()][keep_end];
+    // Beyond `from` by more than the parameter resolution, on the side away from `keep`.
+    let beyond =
+        |t: f64, from: f64| compare_parameters(t, from) == if forward { Comparison::Greater } else { Comparison::Less };
+    if keep == other {
+        assert!(
+            keep_end != other_end,
+            "an edge runs on into itself from one end to the other"
+        );
+        let period = curve.period()?;
+        let t = if forward { k.t0() + period } else { k.t1() - period };
+        return beyond(t, at).then_some(t);
+    }
+    let (near, far) = ([o.t0(), o.t1()][other_end], [o.t1(), o.t0()][other_end]);
+    if curve == o.curve() {
+        // The turn of the periodic curve in which the end of `other` lies beyond that of `keep`.
+        let turns = |t: f64| match curve.period() {
+            Some(period) if forward => at + (t - at).rem_euclid(period),
+            Some(period) => at - (at - t).rem_euclid(period),
+            None => t,
+        };
+        let (t, t_far) = (turns(near), turns(near) + (far - near));
+        return (beyond(t, at) && beyond(t_far, t)).then_some(t);
+    }
+    let ends = [o.start()?.point(), o.end()?.point()];
+    let tol = k.tolerance() + o.tolerance();
+    let t = beyond_on(curve, o.curve(), at, forward, ends[other_end], tol)?;
+    let t_far = beyond_on(curve, o.curve(), at, forward, ends[1 - other_end], tol)?;
+    if !beyond(t_far, t) {
+        return None;
+    }
+    matches!(
+        o.curve().max_distance_to_curve(curve, o.t0(), o.t1(), tol),
+        DistanceCheck::Within(_)
+    )
+    .then_some(t)
 }
 
 /// The curve of `k` joined with that of `o` where both edges are traces of one branch of an intersection that meet at
@@ -588,6 +660,80 @@ mod tests {
             .map(|e| e.id())
             .collect();
         (world, data)
+    }
+
+    /// An edge on `curve` over [t0, t1] between new vertices at its ends.
+    fn edge_on(world: &mut World, curve: Curve, t0: f64, t1: f64) -> EdgeId {
+        let (p, q) = (curve.eval(t0), curve.eval(t1));
+        let (start, end) = (world.add_vertex(p, None, None), world.add_vertex(q, None, None));
+        world.add_edge(curve, t0, t1, Some(start), Some(end), None, None)
+    }
+
+    #[test]
+    fn an_edge_runs_on_across_a_gap_along_the_curve_of_another() {
+        // Two lines along x: [0, 2] and [5, 8]. From the end of the first the second lies beyond, its start at 5; from
+        // the start of the second the first lies before it, its end at 2 on the second line. Not from the other ends.
+        let mut world = World::new();
+        let line = |origin: Vec3| Curve::Line(pm_geometry::Line::new(origin, Vec3::X));
+        let a = edge_on(&mut world, line(Vec3::ZERO), 0.0, 2.0);
+        let b = edge_on(&mut world, line(Vec3::new(5.0, 0.0, 0.0)), 0.0, 3.0);
+        let t = across_gap(&world, a, 1, b, 0).expect("the second runs on beyond the first");
+        assert!((t - 5.0).abs() < 1e-12, "{t}");
+        let s = across_gap(&world, b, 0, a, 1).expect("the first runs on before the second");
+        assert!((s + 3.0).abs() < 1e-12, "{s}");
+        assert_eq!(across_gap(&world, a, 0, b, 1), None);
+        // A line beside it does not run on.
+        let c = edge_on(&mut world, line(Vec3::new(5.0, 1.0, 0.0)), 0.0, 3.0);
+        assert_eq!(across_gap(&world, a, 1, c, 0), None);
+    }
+
+    #[test]
+    fn pieces_of_one_curve_run_on_across_a_gap_by_their_parameters() {
+        // Two pieces of one circle, [0, 1] and [2, 3]: the special case of the same curve gives the parameter of the
+        // general one, the projection; beyond the end of the first the second starts at 2, and before the start of the
+        // first it ends at 3 − 2π.
+        let mut world = World::new();
+        let frame = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(pm_geometry::Circle::new(frame, 2.0));
+        let a = edge_on(&mut world, circle.clone(), 0.0, 1.0);
+        let b = edge_on(&mut world, circle.clone(), 2.0, 3.0);
+        let t = across_gap(&world, a, 1, b, 0).expect("beyond the end");
+        assert!((t - 2.0).abs() < 1e-12, "{t}");
+        let s = across_gap(&world, a, 0, b, 1).expect("before the start");
+        assert!((s - (3.0 - std::f64::consts::TAU)).abs() < 1e-12, "{s}");
+        // The general case: a circle of its own on the same place.
+        let c = edge_on(
+            &mut world,
+            Curve::Circle(pm_geometry::Circle::new(frame, 2.0)),
+            2.0,
+            3.0,
+        );
+        let general = across_gap(&world, a, 1, c, 0).expect("the same circle");
+        assert!((general - t).abs() < 1e-9, "{general} against {t}");
+    }
+
+    #[test]
+    fn an_edge_on_a_closed_curve_runs_on_into_itself() {
+        // An arc of [0, 5] on a circle: from its end it runs on into its start a period on, at 2π; a line does not.
+        let mut world = World::new();
+        let frame = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let arc = edge_on(
+            &mut world,
+            Curve::Circle(pm_geometry::Circle::new(frame, 2.0)),
+            0.0,
+            5.0,
+        );
+        let t = across_gap(&world, arc, 1, arc, 0).expect("into itself");
+        assert!((t - std::f64::consts::TAU).abs() < 1e-12, "{t}");
+        let s = across_gap(&world, arc, 0, arc, 1).expect("into itself the other way");
+        assert!((s - (5.0 - std::f64::consts::TAU)).abs() < 1e-12, "{s}");
+        let line = edge_on(
+            &mut world,
+            Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+            0.0,
+            1.0,
+        );
+        assert_eq!(across_gap(&world, line, 1, line, 0), None);
     }
 
     #[test]

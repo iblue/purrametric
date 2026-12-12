@@ -13,6 +13,7 @@
 //! | open | the corners of two neighbours end at different points of their edge | their edge ends at the first of the two; from there to the other one the face that reaches further is bounded by a free edge on the same curve |
 //! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours; where the two points are one, the new neighbours meet in it only |
 //! | closed, of three faces | end at different points | none: three faces have one common point, or the curves do not belong together |
+//! | closed, with two faces that are one face of the image (one surface, one facing, one image) | end at different points | the triangulations that join the two: their new edge is a curve on their surface, straight in its parameter plane, and the two are merged along it once the body is built; a triple of them and a third face meets where their surface meets the third, nearest the middle of the node |
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
 //! edges for its sides; a triangulation of it names the triples that meet in a point and, with its diagonals, the new
@@ -25,10 +26,11 @@
 //! kind, or with several (faces that form a saddle), is not split.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
-use pm_geometry::{Carrier, Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometric_algorithms::{AtDistance, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
+use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, smaller_exact,
@@ -37,7 +39,8 @@ use pm_topology::{EdgeId, FaceId, LaneRef, VertexId};
 
 use super::{
     Corner, CornerPlan, CornerPoint, EdgeKind, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
-    VertexPoints, at_point, corners_at, lane_end, lanes_of_new_edge, own_end, passes, place, search_region,
+    VertexPoints, at_point, corners_at, lane_end, lanes_of_new_edge, own_end, passes, place, plane_across,
+    search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -143,9 +146,31 @@ pub(super) fn triples(
                     (point.position, at, point.feet.clone())
                 });
                 let met = of_corner.or_else(|| {
-                    let sides = [a, b, c].map(|i| of(i).side(at_vertex(i, start)));
+                    let three = [a, b, c];
+                    let sides = three.map(|i| of(i).side(at_vertex(i, start)));
+                    // Two faces that are one face of the image meet the third along a curve: its point nearest the
+                    // middle of the node, in the plane through the middle across the curve.
+                    let one = [(0, 1, 2), (0, 2, 1), (1, 2, 0)]
+                        .into_iter()
+                        .find(|&(p, q, _)| of(three[p]).is_one_with(of(three[q])));
+                    if let Some((p, _, r)) = one {
+                        let normal = |i: usize| {
+                            let uv = at_vertex(i, start);
+                            of(i).surface.normal(uv.x, uv.y)
+                        };
+                        let along = normal(three[p]).cross(normal(three[r]));
+                        let across = plane_across(start, along, normal(three[p]))?;
+                        let in_plane = AtDistance {
+                            surface: &across,
+                            distance: 0.0,
+                            near: Vec2::ZERO,
+                        };
+                        let met = MeetingPoint::at_distances([sides[p], sides[r], in_plane], start).ok()?;
+                        let feet = [(three[p], met.feet[0]), (three[r], met.feet[1])];
+                        return Some((met.position, Vec::new(), feet.map(|(i, uv)| (fan[i].face, uv)).to_vec()));
+                    }
                     MeetingPoint::at_distances(sides, start).ok().map(|met| {
-                        let feet = [a, b, c].into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
+                        let feet = three.into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
                         (met.position, Vec::new(), feet.collect())
                     })
                 });
@@ -281,6 +306,7 @@ pub(super) fn split_vertex_plan(
                 .collect::<Option<_>>()
                 .ok_or(splits)?,
             triples: &at.triples,
+            ones: &at.ones,
         };
         return fan.split().ok_or(splits);
     }
@@ -477,11 +503,13 @@ struct ClosedFan<'a> {
     sides: Vec<Side<'a>>,
     /// The points its triples of faces meet in.
     triples: &'a Triples,
+    /// The pairs of its faces that are one face of the image, the lower ID first.
+    ones: &'a BTreeSet<(FaceId, FaceId)>,
 }
 
 impl ClosedFan<'_> {
-    /// The split of the fan ([`split_vertex_plan`]): the one triangulation that turns no face over. None where there
-    /// is none or more than one.
+    /// The split of the fan ([`split_vertex_plan`]): the one triangulation that turns no face over and joins every
+    /// two faces that are one face of the image. None where there is none or more than one.
     fn split(&self) -> Option<VertexPlan> {
         let k = self.corners.len();
         if !(4..=SPLIT_FACES_MAX).contains(&k) {
@@ -490,6 +518,10 @@ impl ClosedFan<'_> {
         // Triangulations that differ in edges of no length are one split.
         let mut found: Option<Split> = None;
         for triangles in triangulations(0, k - 1) {
+            let joined = |i: usize, j: usize| triangles.iter().any(|t| t.contains(&i) && t.contains(&j));
+            if (0..k).any(|i| (i + 1..k).any(|j| self.is_one(i, j) && !joined(i, j))) {
+                continue;
+            }
             let Some((diagonals, plan)) = self.by(&triangles) else {
                 continue;
             };
@@ -500,6 +532,12 @@ impl ClosedFan<'_> {
             }
         }
         found.map(|(_, plan)| plan)
+    }
+
+    /// Whether the faces `i` and `j` of the fan are one face of the image.
+    fn is_one(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (self.corners[i].face, self.corners[j].face);
+        self.ones.contains(&(a.min(b), a.max(b)))
     }
 
     /// The pair (i, j), i < j, as a side of the polygon: the number of the side, between it and the next face.
@@ -605,14 +643,36 @@ impl ClosedFan<'_> {
     /// the intersection of their offsets, followed from the one where they cut more steeply and straight through the
     /// one where they are tangent. The offsets are tangent at an end where their normals there are parallel within
     /// the tolerance of the edge over its length, the distance between its ends: over that extent a smaller angle
-    /// moves no point of it by more than its tolerance. None where the faces are one, a point lies beyond the region
-    /// of an offset, or the offsets are tangent at both or do not meet so.
+    /// moves no point of it by more than its tolerance. Between two faces that are one face of the image, the curve
+    /// on their offset straight in its parameter plane from the one point to the other: the two faces become one
+    /// along it, and it goes. None where the faces are one, a point lies beyond the region of an offset, or the
+    /// offsets are tangent at both or do not meet so.
     fn diagonal(&self, pair: (usize, usize), ends: [&TriplePoint; 2]) -> Option<Diagonal> {
         let (i, j) = pair;
         if self.corners[i].face == self.corners[j].face {
             return None;
         }
         let (a, b) = (self.plans[i], self.plans[j]);
+        if self.is_one(i, j) {
+            let tol = floored_tolerance(self.tolerance);
+            let on = |k: usize| {
+                let (from, to) = (self.uv_on(k, ends[0])?, self.uv_on(k, ends[1])?);
+                if !self.holds(k, from) || !self.holds(k, to) {
+                    return None;
+                }
+                let along = to - from;
+                along.normalized()?;
+                Some(PCurve::Line2(Line2::new(from, along)))
+            };
+            let (first, second) = (on(i)?, on(j)?);
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(a.surface.clone(), first.clone())));
+            return Some(Diagonal {
+                curve,
+                on: [first, second],
+                range: (0.0, 1.0),
+                tol,
+            });
+        }
         let tol = floored_tolerance(larger_tolerance(
             self.tolerance,
             larger_tolerance(a.deviation, b.deviation),
