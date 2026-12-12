@@ -100,7 +100,7 @@ All are failures of the model, not bugs; each names the face or edge where it wa
 |---|---|
 | `DoesNotClose` (face) | the faces around a deleted face meet neither in one point nor in the points every three of them meet in with edges between them, or no face is left |
 | `OpenWound` (face) | a deleted face of a sheet has a boundary edge of the sheet |
-| `NotCovered` (face) | the region is neither beyond inner loops nor a disk with corners nor an annulus nor a band between two rings of one edge each (a face of three loops) |
+| `NotCovered` (face) | the region is neither beyond inner loops nor a disk with corners nor an annulus nor a band between two rings of one edge each (a face of three loops; a band or a lens deleted together with a face across one of its two edges, e.g. the wall of a hole with the round on its rim) |
 | `Crosses` (two faces) | two faces of the patched body that share no edge and no vertex cut each other |
 | `SurfaceEnds`, `EdgeEnds`, `Collapses` | a surface or an edge cannot grow as far as the patch needs, or an edge keeps no length (the failures of the skin) |
 

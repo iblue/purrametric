@@ -84,7 +84,9 @@
 //! | the faces around it do not meet so | | the failure that showed the gap |
 //!
 //! Not covered, and failing with what showed the gap: a face of more than two loops; a gap at the boundary of the
-//! faces of the skin or at a step; a gap that is neither a disk nor an annulus (a face around it loses every edge at a
+//! faces of the skin or at a step; a face of two edges beside another face that vanishes, unless a ring between the
+//! two closes with both (the wall of a hole and the round on its rim are together a band between the two outer rings,
+//! which is not told); a gap that is neither a disk nor an annulus (a face around it loses every edge at a
 //! node where no other face has a corner, more than two cycles, or an edge outside it joins two of its vertices beside
 //! another edge at a node that is no annulus); an annulus whose corners do not close by the triangulation between its
 //! cycles (a corner whose edge runs on into the next one without meeting the other ring).
@@ -542,6 +544,15 @@ impl Gaps {
         self.pairs.get(&edge).map(|&(drawn, _)| drawn)
     }
 
+    /// Whether `edge` is one of the two edges of a face of two edges that vanishes: the one that stays
+    /// ([`Gaps::drawn_into`]) or the one drawn into it ([`Gaps::kept_of`]).
+    ///
+    /// # Cost
+    /// O(faces of two edges).
+    fn is_of_a_pair(&self, edge: EdgeId) -> bool {
+        self.pairs.contains_key(&edge) || self.kept_of(edge) != edge
+    }
+
     /// The failure that showed the face of two edges whose edges are drawn into `edge`; none for an edge no edge is
     /// drawn into.
     pub(super) fn drawn_cause(&self, edge: EdgeId) -> Option<SkinError> {
@@ -589,7 +600,9 @@ impl Gaps {
     /// None where the rule does not cover it: it vanishes already, has more than two loops left, a ring has no face
     /// across it among the faces of the skin (`index` by their IDs) or the face across is the face itself or a gap of
     /// an earlier round, a ring that closes leaves the gap open ([`Gaps::closing`]), or as a disk or an annulus an edge
-    /// of it has one vertex only or no second face among the faces of the skin, the boundary of the skin.
+    /// of it has one vertex only, no second face among the faces of the skin (the boundary of the skin), or a face of
+    /// two edges that vanishes across it. A face of two edges and a face beside it vanish together in neither order:
+    /// the two are one gap of another shape, which is not told.
     ///
     /// # Cost
     /// O(lanes of the face + vertices of the gaps + faces of two edges); per ring that closes the topology of the
@@ -648,10 +661,11 @@ impl Gaps {
     /// The gaps with the edges of `lanes`, lanes of a face that vanishes as a disk or an annulus, gone and all their
     /// vertices drawn together into one node; a ring among them, an edge without vertices, goes and draws nothing. None
     /// where an edge has one vertex only, or no second face among the faces of the skin (`index` by their IDs), the
-    /// boundary of the skin.
+    /// boundary of the skin, or is an edge of a face of two edges that vanishes ([`Gaps::is_of_a_pair`]): that edge
+    /// stays or is drawn into the one that stays, with the face across it a face of the skin, and does not go.
     ///
     /// # Cost
-    /// O(lanes + vertices of the gaps).
+    /// O(lanes × faces of two edges + vertices of the gaps).
     fn drawn_with<'w>(
         mut self,
         index: &BTreeMap<FaceId, usize>,
@@ -665,7 +679,7 @@ impl Gaps {
                 [None, None] => {}
                 _ => return None,
             }
-            if lanes_in(edge, index).len() != 2 {
+            if lanes_in(edge, index).len() != 2 || self.is_of_a_pair(edge.id()) {
                 return None;
             }
             self.edges.insert(edge.id());
@@ -1308,7 +1322,7 @@ mod tests {
         assert_eq!((gaps.drawn_into(low), gaps.drawn_into(high)), (Some(high), None));
         assert_eq!((gaps.drawn_cause(low), gaps.drawn_cause(high)), (Some(why), None));
         assert_eq!(gaps.first_cause(), Some(why));
-        // The band vanishes once, and a face across it does not vanish beside it.
+        // The band vanishes once.
         assert!(gaps.with(&world, &index, band, why, &[]).is_none());
         let top = world
             .edge(low)
@@ -1316,6 +1330,22 @@ mod tests {
             .chain(world.edge(high).faces())
             .find(|face| face.id() != band && face.loops().count() == 2)
             .expect("the top, of its outer loop and the ring");
+        // A face across the band does not vanish beside it, whatever its shape: the top, an annulus one of whose
+        // edges is a ring of the band, and the wall of the hole, whose rings are that of the band and the one at the
+        // bottom. The rings of the band stay, each with a face of the skin across it.
+        let wall = world
+            .edge(low)
+            .faces()
+            .chain(world.edge(high).faces())
+            .find(|face| face.id() != band && face.id() != top.id())
+            .expect("the wall of the hole");
+        assert!(gaps.with(&world, &index, top.id(), why, &[]).is_none());
+        assert!(gaps.with(&world, &index, wall.id(), why, &[]).is_none());
+        // Nor the band beside a face across it that vanished before it.
+        for first in [top.id(), wall.id()] {
+            let before = none.with(&world, &index, first, why, &[]).expect("a gap alone");
+            assert!(before.with(&world, &index, band, why, &[]).is_none());
+        }
         // The top, of its outer loop of four edges and the ring, is no band but an annulus: every edge of both loops
         // goes, and the four corners are one node.
         let annulus = none
