@@ -90,18 +90,23 @@
     {
       "feature": "MoveFace 5",
       "counters": {
-        "Classifications": 3,
-        "CurveEvaluations": 503,
-        "IsolationParts": 196,
-        "MarchingSteps": 176,
-        "NewtonSolves": 508,
-        "NewtonSteps": 795,
+        "BandParts": 14,
+        "CandidatePairs": 117,
+        "Classifications": 179,
+        "CurveEvaluations": 3655,
+        "CurveSurfaceIntersections": 69,
+        "FaceIntersections": 35,
+        "IsolationParts": 3505,
+        "MarchingSteps": 352,
+        "NewtonSolves": 863,
+        "NewtonSteps": 1276,
         "NotConverged": 6,
-        "Projections": 41,
+        "Projections": 849,
         "QuadratureIntervals": 67,
-        "RootSteps": 16,
-        "SurfaceEvaluations": 9465,
-        "SurfaceIntersections": 4
+        "RootSteps": 446,
+        "SubdivisionPairs": 115,
+        "SurfaceEvaluations": 12497,
+        "SurfaceIntersections": 39
       }
     }
   ]

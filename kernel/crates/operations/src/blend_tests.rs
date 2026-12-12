@@ -7560,3 +7560,64 @@ fn the_bands_at_a_corner_record_their_supports_and_the_corner_records_none() {
     }
     assert_eq!(bands, 3);
 }
+
+/// The block of 42 × 80 × 60 united with a column of radius 15.5 along x from its side at x = 0 up to `length`, whose
+/// axis lies at y = 36 and z = 15: the column pokes 0.5 out of the bottom, nearer the side at y = 0 than the one at
+/// y = 80, and its start is one face with the side at x = 0. The body, every cell named.
+pub(crate) fn block_with_a_column_along_its_bottom(world: &mut World, length: f64) -> BodyId {
+    let solid = block(world, 1, Vec3::ZERO, Vec3::new(42.0, 80.0, 60.0));
+    let column = column_on(world, 2, column_along_the_bottom(), 15.5, length);
+    let done = world
+        .boolean(solid, &[column], BoolOp::Unite)
+        .expect("the block with the column");
+    world.merge_faces_along(&done.edges);
+    name_all(world);
+    let [body] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    body
+}
+
+/// The frame of the column of [`block_with_a_column_along_its_bottom`]: its axis along x through (0, 36, 15).
+fn column_along_the_bottom() -> Frame {
+    Frame::new(Vec3::new(0.0, 36.0, 15.0), Vec3::X, Vec3::Y).expect("not parallel")
+}
+
+#[test]
+fn a_round_that_the_end_of_a_column_cuts_along_its_length_is_one_face() {
+    // The column ends at x = 38 inside the block, the edge of the bottom at x = 42 rounded with 18: the ball runs over
+    // the part of the column below the bottom, whose end grows up to the round and cuts it at x = 38 along its whole
+    // length, past the column up to the side at y = 0. The round borders that part of the cut nowhere and is one
+    // face. The column keeps its material in the corner the round takes: the general case is the block rounded first
+    // and then united with the column.
+    let mut world = World::new();
+    let body = block_with_a_column_along_its_bottom(&mut world, 38.0);
+    let edge = edge_between(&world, body, Vec3::new(42.0, 0.0, 0.0), Vec3::new(42.0, 80.0, 0.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 18.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert!(!boolean_tests::has_faces_side_by_side(&world, body));
+
+    let mut apart = World::new();
+    let solid = block(&mut apart, 1, Vec3::ZERO, Vec3::new(42.0, 80.0, 60.0));
+    name_all(&mut apart);
+    let edge = edge_between(&apart, solid, Vec3::new(42.0, 0.0, 0.0), Vec3::new(42.0, 80.0, 0.0));
+    fillet(&mut apart, solid, &[(vec![edge], 18.0)]).expect("the block rounded");
+    let column = column_on(&mut apart, 2, column_along_the_bottom(), 15.5, 38.0);
+    let done = apart.boolean(solid, &[column], BoolOp::Unite).expect("united");
+    apart.merge_faces_along(&done.edges);
+    let [general] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    let counts = |world: &World, body: BodyId| {
+        let body = world.body(body);
+        (body.faces().count(), body.edges().count(), body.vertices().count())
+    };
+    assert_eq!(counts(&world, body), (10, 24, 16));
+    assert_eq!(counts(&world, body), counts(&apart, general));
+    let volume = apart
+        .body(general)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    assert_valid_with_volume(&mut world, body, volume);
+}

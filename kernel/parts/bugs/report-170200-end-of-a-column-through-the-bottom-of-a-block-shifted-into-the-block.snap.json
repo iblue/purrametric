@@ -8,16 +8,16 @@
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 18,
-      "vertices": 12,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
       "genus": 0,
-      "volume": 231928.35085077796,
-      "area": 23561.344954891,
+      "volume": 226825.9816255553,
+      "area": 22908.23291746985,
       "centroid": [
-        20.999152009532132,
-        -39.897165803034746,
-        34.571397354080354
+        20.6115527295337,
+        -39.89024593083948,
+        35.25536007461986
       ],
       "min": [
         0.0,
@@ -25,18 +25,20 @@
         -0.49669984854766014
       ],
       "max": [
-        42.0,
+        42.00000000000001,
         0.0,
         69.17229214230099
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))› ‹MoveFace 8: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2))›",
+        "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))› ‹MoveFace 8: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4))›",
         "Extrude 1 · Side(Sketch 1 / Line 2)",
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
         "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
         "Extrude 2 · Side(Sketch 2 / Circle 1)",
-        "Merged(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))›)",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2))›)",
         "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))"
       ]
     }
@@ -98,21 +100,24 @@
     {
       "feature": "MoveFace 8",
       "counters": {
-        "CandidatePairs": 777,
-        "Classifications": 551,
-        "CurveEvaluations": 11810,
-        "CurveSurfaceIntersections": 205,
-        "FaceIntersections": 80,
-        "IsolationParts": 5686,
-        "LeafCopies": 78,
-        "NewtonSolves": 80,
-        "NewtonSteps": 188,
+        "BandParts": 53,
+        "CandidatePairs": 875,
+        "Classifications": 808,
+        "CurveEvaluations": 20448,
+        "CurveSurfaceIntersections": 314,
+        "FaceIntersections": 118,
+        "IsolationParts": 7873,
+        "LeafCopies": 115,
+        "MarchingSteps": 374,
+        "NewtonSolves": 977,
+        "NewtonSteps": 1311,
         "NotConverged": 2,
-        "Projections": 5272,
+        "Projections": 7002,
         "QuadratureIntervals": 108,
-        "RootSteps": 18,
-        "SurfaceEvaluations": 8440,
-        "SurfaceIntersections": 85
+        "RootSteps": 712,
+        "SubdivisionPairs": 153,
+        "SurfaceEvaluations": 17140,
+        "SurfaceIntersections": 127
       }
     }
   ]

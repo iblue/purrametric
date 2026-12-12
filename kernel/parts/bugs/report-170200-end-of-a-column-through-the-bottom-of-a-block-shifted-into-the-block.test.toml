@@ -1,12 +1,12 @@
-description = "Report 2026-12-11-170200: the block with the column through its bottom of report 170011 (the column of radius 15.519 about the axis at y = -36.40, z = 15.02 pokes 0.497 out of the bottom and from x = 42 to 74 out of the side). Its end shifted by 36 into the block, to x = 38: the column no longer reaches the side at x = 42. Cut along its concave Edges into the block and the column, each moved, united: the block with the sliver of the column below its bottom from x = 0 to 38, 8 Faces, 18 Edges, 12 Vertices, volume 231928.3508508 (the block 231830.0143354 and the circular segment of height 0.4967 and area 2.5878030 over 38). Failed with LoopsPass before."
+description = "Report 2026-12-11-170200: the block with the column through its bottom of report 170011 (the column of radius 15.519 about the axis at y = -36.40, z = 15.02 pokes 0.497 out of the bottom and from x = 42 to 74 out of the side), whose edge of the bottom at x = 42, cut in two by the column, is rounded with 18 on both parts. Its end shifted by 36 into the block, to x = 38: the column no longer reaches the side at x = 42, and the two parts of the bottom are one Face. Cut along its concave Edges into the block and the column, each moved, united; the round, the blend of the Edge between its supports in the result, runs over the whole edge, and the column keeps its material in the corner the round takes: 10 Faces (one round), 24 Edges, 16 Vertices, volume 226825.98163, the block with the column up to 38 rounded along that edge, the same as the block rounded first and united with the column (226825.98162). Failed with LoopsPass before; then built without the rounds, whose supports carried the name the patch gave the Face it made one."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 8
-edges = 18
-vertices = 12
+faces = 10
+edges = 24
+vertices = 16
 genus = 0
-volume = 231928.35085077796
-area = 23561.344954891
-centroid = [20.999152009532132, -39.897165803034746, 34.571397354080354]
+volume = 226825.9816255553
+area = 22908.23291746985
+centroid = [20.6115527295337, -39.89024593083948, 35.25536007461986]

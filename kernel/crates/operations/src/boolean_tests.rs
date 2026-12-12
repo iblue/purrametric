@@ -1886,6 +1886,18 @@ fn a_union_of_bodies_that_only_touch_at_one_point_ends_with_all_of_them() {
     run(&mut world, a, &[b, c], BoolOp::Unite, &[1000.0, 1000.0, 1000.0]);
 }
 
+/// True if two different faces of `body` across one of its edges are what merging after a boolean would make one
+/// ([`OperationsWorld::merges_faces`]): faces side by side on one surface, which no result leaves.
+pub(crate) fn has_faces_side_by_side(world: &World, body: BodyId) -> bool {
+    world.body(body).edges().any(|e| {
+        let mut faces = e.faces();
+        match (faces.next(), faces.next()) {
+            (Some(a), Some(b)) => a.id() != b.id() && world.merges_faces(a.id(), b.id()),
+            _ => false,
+        }
+    })
+}
+
 /// The faces, edges and vertices of the body.
 fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
     let b = world.body(body);

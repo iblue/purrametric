@@ -449,14 +449,10 @@ fn assert_moves_as_boolean(
         counts(&built, boolean),
         "{distance}: the faces, edges and vertices"
     );
-    let side_by_side = world.body(lip).edges().any(|e| {
-        let mut faces = e.faces();
-        match (faces.next(), faces.next()) {
-            (Some(a), Some(b)) => a.id() != b.id() && world.merges_faces(a.id(), b.id()),
-            _ => false,
-        }
-    });
-    assert!(!side_by_side, "{distance}: faces side by side on one surface");
+    assert!(
+        !crate::boolean_tests::has_faces_side_by_side(&world, lip),
+        "{distance}: faces side by side on one surface"
+    );
     for &corner in corners {
         assert!(has_vertex(&world, lip, corner), "{distance}: the vertex at {corner:?}");
         assert!(

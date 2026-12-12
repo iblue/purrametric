@@ -41,7 +41,8 @@
 //!   changes only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face
 //!   grew over) goes, a region in the wedge of another blend goes, at a cut with another piece outside a mitre inside
 //!   a common support the region on the side of the edge of that piece goes, and from there every place of an edge
-//!   asks for exactly two lanes that run against each other, counted over the edge and its counterpart.
+//!   asks for exactly two lanes that run against each other, counted over the edge and its counterpart. Two regions
+//!   of one piece that both stay are one face across their cut, which bounds nothing there.
 //! - **C7 Assembly:** the regions that go and the lost faces removed, the rest of the sheet joined to the body along
 //!   the pairs and moved into it, the edges nobody uses removed, the tangential edges marked smooth.
 //!
@@ -1587,7 +1588,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for (g, face) in grown {
         world.merge_faces(g, face, Vec::new());
     }
-    merge_regions_of_chords(world, traced, &mut faces);
+    merge_regions_of_one_piece(world, &mut faces);
     let created: Vec<EdgeId> = curve_edges
         .iter()
         .copied()
@@ -2083,43 +2084,37 @@ fn growing_faces(world: &World, body: BodyId, imprinted: &Imprinted, barriers: &
         .collect()
 }
 
-/// Merges the regions of a chord that stayed on both sides of a cut: a cut between two regions of one piece bounds no
-/// face. It is what a face grown from the search leaves on the continuation of its surface beyond its rim: a plane cuts
-/// a cylinder in a whole ellipse, whose part beyond the round it ends on runs across the band, and the round borders it
-/// nowhere. A circle touches its supports, and such a branch ends where it would cross the rim; a chord crosses them.
-/// The vertices the cut left on the rim of the band go with it. Runs after the choice of the regions, which keeps both
-/// sides of such a cut.
+/// Merges the regions of a piece that stayed on both sides of a cut: a cut between two regions of one piece bounds no
+/// face. It is what a face grown from the search leaves on the continuation of its surface beyond its rim, wherever
+/// that continuation runs on over the band: a plane cuts a cylinder in a whole ellipse, whose part beyond the round it
+/// ends on runs across the band of a chamfer, and a plane along the axis of a round (the end of a column the round
+/// passes) cuts it along its length up to an end of the band, beyond the part where the face that grew borders it. The
+/// round borders that part of the cut nowhere. The regions are merged as faces side by side on one surface after a
+/// boolean ([`OperationsWorld::merge_faces_along`]): their loops aligned where the surface is periodic (a round on a
+/// torus), and the vertices the cut left on the rim of the band gone with it. Runs after the choice of the regions,
+/// which keeps both sides of such a cut; `faces` keeps the regions that remain.
 ///
 /// # Cost
-/// O(faces² · edges) of one piece for a chord; O(faces) otherwise.
-fn merge_regions_of_chords(world: &mut World, traced: &Traced, faces: &mut Vec<(usize, FaceId)>) {
-    let mut at = 0;
-    while at < faces.len() {
-        let (piece, face) = faces[at];
-        at += 1;
-        if traced.pieces.get(piece).is_none_or(|p| p.blended.contacts_tangential()) {
-            continue;
-        }
-        let shared = world.face(face).lanes().find_map(|lane| {
-            let other = lane.partner()?.face().id();
-            (other != face && faces.contains(&(piece, other))).then_some(other)
-        });
-        let Some(other) = shared else {
-            continue;
-        };
-        let left = world.merge_faces(face, other, Vec::new());
-        faces.retain(|&f| f != (piece, other));
-        for v in left {
-            if world
-                .vertices()
-                .try_get(v)
-                .is_some_and(|vertex| !vertex.edges().is_empty())
-            {
-                crate::merge::merge_edges_at(world, v);
-            }
-        }
-        at = 0;
+/// O(lanes of the regions · log) to find the cuts; where there is one, the merge along them.
+fn merge_regions_of_one_piece(world: &mut World, faces: &mut Vec<(usize, FaceId)>) {
+    let piece_of: BTreeMap<FaceId, usize> = faces.iter().map(|&(piece, face)| (face, piece)).collect();
+    let mut cuts: Vec<EdgeId> = faces
+        .iter()
+        .flat_map(|&(piece, face)| {
+            let piece_of = &piece_of;
+            world.face(face).lanes().filter_map(move |lane| {
+                let other = lane.partner()?.face().id();
+                (other != face && piece_of.get(&other) == Some(&piece)).then(|| lane.edge().id())
+            })
+        })
+        .collect();
+    if cuts.is_empty() {
+        return;
     }
+    cuts.sort_unstable();
+    cuts.dedup();
+    world.merge_faces_along(&cuts);
+    faces.retain(|&(_, face)| world.faces().try_get(face).is_some());
 }
 
 /// Merges the continuation `extension` of the edge `x` over [t0, t1] back into the piece of `x` (after the splits, `x`

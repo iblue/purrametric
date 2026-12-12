@@ -1579,3 +1579,73 @@ fn a_solid_with_a_cavity_keeps_it_beside_a_moved_face_and_opens_it_where_the_fac
     assert_eq!(world.body(opened[0]).shells().count(), 1);
     assert!(near(volume_of_one(&world, &opened), 35200.0 - (ball_volume - cap)));
 }
+
+#[test]
+fn the_end_of_a_column_moved_into_a_block_lets_the_round_beside_it_run_over_the_whole_edge() {
+    // The layout of report 2026-12-11-170200: the column along the bottom of the block reaches 32 out of its side at
+    // x = 42 and cuts the edge of the bottom there in two, each part rounded with 18. The end moved in by 36 to x = 38:
+    // the column no longer reaches the edge, and the two parts of the bottom are one face. Named alike, the two rounds
+    // are one blend that runs over the whole edge; named apart, as the feature that cut the bottom names its parts, the
+    // face carries the name of one of them, whose round runs over the whole edge, and the other is gone with the name
+    // of its support. Both are the general case: the block with the column up to 38, its edge rounded.
+    let mut general = World::new();
+    let body = crate::blend_tests::block_with_a_column_along_its_bottom(&mut general, 38.0);
+    let edge = crate::blend_tests::edge_between(&general, body, Vec3::new(42.0, 0.0, 0.0), Vec3::new(42.0, 80.0, 0.0));
+    crate::blend_tests::fillet(&mut general, body, &[(vec![edge], 18.0)]).expect("the edge rounded");
+    let expected = census(&general, &[body]);
+    for apart in [false, true] {
+        let mut world = World::new();
+        let body = crate::blend_tests::block_with_a_column_along_its_bottom(&mut world, 74.0);
+        let on_edge = |p: Vec3| near(p.x, 42.0) && near(p.z, 0.0);
+        let parts: Vec<pm_topology::EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| matches!(e.curve(), Curve::Line(_)))
+            .filter(|e| e.start().is_some_and(|v| on_edge(v.point())) && e.end().is_some_and(|v| on_edge(v.point())))
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(parts.len(), 2, "the edge cut in two by the column");
+        if apart {
+            let beyond = world
+                .body(body)
+                .faces()
+                .find(|f| {
+                    let p = f.point(f.inner_point());
+                    near(p.z, 0.0) && p.y > 40.0
+                })
+                .map(|f| f.id())
+                .expect("the part of the bottom beyond the column");
+            world.face_mut(beyond).set_name(name(Token::Side, 7));
+        }
+        crate::blend_tests::fillet(&mut world, body, &[(parts, 18.0)]).expect("both parts rounded");
+        name_all(&mut world);
+        let end = world
+            .body(body)
+            .faces()
+            .find(|f| near(f.point(f.inner_point()).x, 74.0))
+            .map(|f| f.id())
+            .expect("the end of the column");
+        let result = world
+            .local_operation(body, &[end], |_| FaceImage::offset(-36.0), keep)
+            .unwrap_or_else(|error| panic!("named apart {apart}: {error:?}"));
+        let [moved] = result[..] else {
+            panic!("named apart {apart}: one solid, got {result:?}");
+        };
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(moved)), vec![], "named apart {apart}");
+        assert!(
+            !crate::boolean_tests::has_faces_side_by_side(&world, moved),
+            "named apart {apart}"
+        );
+        let got = census(&world, &result);
+        assert_eq!(
+            (got[0].0, got[0].1, got[0].2),
+            (expected[0].0, expected[0].1, expected[0].2),
+            "named apart {apart}"
+        );
+        assert!(
+            (got[0].3 - expected[0].3).abs() < 1e-6 * expected[0].3,
+            "named apart {apart}: {got:?} against {expected:?}"
+        );
+    }
+}

@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 2,
     "name": "MoveFace 1",
-    "error": "Operation.Offset.Collapses"
+    "error": "Parameter.NothingLeft"
   },
   "bodies": [
     {
@@ -52,19 +52,24 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 384,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CurveEvaluations": 153,
+        "CandidatePairs": 158,
+        "Classifications": 293,
+        "CurveEvaluations": 2107,
+        "CurveSurfaceIntersections": 76,
+        "FaceIntersections": 52,
         "NewtonSolves": 59,
-        "NewtonSteps": 52,
-        "Projections": 46,
-        "SurfaceEvaluations": 561,
-        "SurfaceIntersections": 7
+        "NewtonSteps": 22,
+        "Projections": 1373,
+        "QuadratureIntervals": 108,
+        "SurfaceEvaluations": 5965,
+        "SurfaceIntersections": 59
       }
     }
   ]

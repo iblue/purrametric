@@ -1,11 +1,11 @@
-description = "The plate of 40 by 40 by 2 with its top moved 3 into the material: by the rule nothing is left; the skin fails cleanly at a side edge."
+description = "The plate of 40 by 40 by 2 with its top moved 3 into the material: by the rule nothing is left. The skin keeps the topology and does not build it; the plate is the intersection of the sides of its Faces, and the sides of their images hold nothing, which the feature reports."
 
-# By the rule nothing is left (the top would lie below the bottom); the skin fails where the sides keep no
-# length. The plate before it: 40 · 40 · 2 = 3200.
+# Nothing is left (the top would lie below the bottom): the feature fails with NothingLeft and keeps the plate
+# before it, 40 · 40 · 2 = 3200.
 
 [fails]
 feature = "MoveFace 1"
-error = "Operation.Offset.Collapses"
+error = "Parameter.NothingLeft"
 
 [[bodies]]
 name = "Extrude 1 · Body()"
