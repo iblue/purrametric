@@ -183,7 +183,12 @@ fn a_body_that_fails_the_check_fails_the_import() {
     let text = file_of(&[(0.0, 0.0, 4.0, 2.0)]);
     let first = text.find("FACE_BOUND").expect("a face has a bound");
     let end = first + text[first..].find(';').expect("the instance ends");
-    let turned = format!("{}{}{}", &text[..first], text[first..end].replace(".T.)", ".F.)"), &text[end..]);
+    let turned = format!(
+        "{}{}{}",
+        &text[..first],
+        text[first..end].replace(".T.)", ".F.)"),
+        &text[end..]
+    );
     assert_ne!(turned, text, "the bound was turned");
     assert!(matches!(
         import_failure(&turned),

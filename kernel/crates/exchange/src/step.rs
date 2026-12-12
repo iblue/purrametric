@@ -19,8 +19,10 @@
 //!   cannot go, in either direction, becomes one face per patch between them ([`crate::kinks`]). Surfaces of extrusion
 //!   or revolution are refused ([`StepError::Unsupported`]); no file of the library (CADFS writes them
 //!   as B-spline surfaces) has needed them.
-//! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel; an edge
-//!   on a B-spline curve with such knots becomes one edge per piece between them it runs through.
+//! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel, and a
+//!   surface curve (`SURFACE_CURVE`, `SEAM_CURVE`, `INTERSECTION_CURVE`, `BOUNDED_SURFACE_CURVE`) as its curve in
+//!   space, whose curves on the surfaces the import fits itself; an edge on a B-spline curve with such knots becomes
+//!   one edge per piece between them it runs through.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
 //!
@@ -121,6 +123,8 @@ mod position {
     pub(super) const LINE_VECTOR: usize = 2;
     /// The direction of a `VECTOR`.
     pub(super) const VECTOR_DIRECTION: usize = 1;
+    /// `curve_3d` of a surface curve ([`super::SURFACE_CURVES`]): the curve in space.
+    pub(super) const CURVE_3D: usize = 1;
     /// The number of attributes a simple instance of a B-spline curve or surface lists before those of
     /// `B_SPLINE_CURVE` or `B_SPLINE_SURFACE`: the name.
     pub(super) const SPLINE_NAME_ATTRIBUTES: usize = 1;
@@ -186,6 +190,15 @@ mod position {
     /// The placement a `REPRESENTATION_MAP` maps from.
     pub(super) const MAPPING_ORIGIN: usize = 0;
 }
+
+/// The entities of a curve on surfaces (ISO 10303-42): `SURFACE_CURVE` and its subtypes. Each holds a curve in space,
+/// `curve_3d`, and the same curve in the parameter planes of one or two surfaces.
+const SURFACE_CURVES: [&str; 4] = [
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+    "BOUNDED_SURFACE_CURVE",
+];
 
 /// Why a STEP file cannot be read.
 #[derive(Clone, Debug, PartialEq)]
@@ -855,13 +868,32 @@ impl Reader<'_> {
         Ok((surface, facing))
     }
 
-    /// A curve: one curve of the kernel, or the pieces of a B-spline curve with kinks.
+    /// A curve: one curve of the kernel, or the pieces of a B-spline curve with kinks. A surface curve
+    /// ([`SURFACE_CURVES`]) is its curve in space, `curve_3d`; the curves in the parameter planes of its surfaces are not
+    /// read, as the import fits the lanes of every edge on its faces itself and measures how far they lie from the
+    /// curve.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] for a surface curve whose `curve_3d` is a surface curve or a `PCURVE`, which the
+    /// standard does not allow; [`StepError::Unsupported`] for a kind of curve the reader does not read.
     fn curve(&self, number: u64) -> Result<SplineCurve, StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
         if instance.part("B_SPLINE_CURVE_WITH_KNOTS").is_some() {
             return self.spline(number, instance);
         }
         let (name, attributes) = Attributes::simple_entity(number, instance, "the parameters of a curve")?;
+        if SURFACE_CURVES.contains(&name) {
+            let in_space = attributes.named("a surface curve").reference(position::CURVE_3D)?;
+            let on_surface = |entity: &str| SURFACE_CURVES.contains(&entity) || entity == "PCURVE";
+            let of_curve = self.file.get(in_space).ok_or(StepError::Missing(in_space))?;
+            if of_curve.parts().iter().any(|(entity, _)| on_surface(entity)) {
+                return Err(StepError::Malformed(
+                    number,
+                    "a curve in space, no surface curve or pcurve",
+                ));
+            }
+            return self.curve(in_space);
+        }
         let frame = || self.placement_frame(attributes);
         let size = |index: usize| self.length(attributes, index);
         Ok(SplineCurve::Whole(match name {
@@ -2491,6 +2523,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_surface_curve_is_its_curve_in_space() {
+        let line = "#1=CARTESIAN_POINT('',(1.,2.,3.));\n#2=DIRECTION('',(0.,0.,2.));\n#3=VECTOR('',#2,1.);\n\
+                    #4=LINE('',#1,#3);\n";
+        let plain = geometry(line);
+        let expected = whole(reader(&plain).curve(4).expect("a line reads"));
+        for entity in SURFACE_CURVES {
+            let file = geometry(&format!("{line}#5={entity}('',#4,(#6,#7),.PCURVE_S1.);\n"));
+            assert_eq!(whole(reader(&file).curve(5).expect("reads")), expected, "{entity}");
+        }
+        // A pcurve alone has no curve in space.
+        let pcurve = geometry(&format!("{line}#5=PCURVE('',#8,#9);\n"));
+        assert_eq!(
+            reader(&pcurve).curve(5).err(),
+            Some(StepError::Unsupported(5, "PCURVE".to_string()))
+        );
+    }
+
     /// A point, a placement and a plane the cases of the errors build on.
     const BASE: &str = "#90=CARTESIAN_POINT('',(0.,0.,0.));\n#91=AXIS2_PLACEMENT_3D('',#90,$,$);\n#92=PLANE('',#91);\n";
 
@@ -2561,6 +2611,19 @@ mod tests {
             ("#1=LINE('',$,#2);".into(), curve, 1, "LINE"),
             ("#1=LINE('',#90,$);".into(), curve, 1, "LINE"),
             ("#1=LINE('',#90,#2);#2=VECTOR('',$,1.);".into(), curve, 2, "VECTOR"),
+            ("#1=SURFACE_CURVE('',$,(),.CURVE_3D.);".into(), curve, 1, "a surface curve"),
+            (
+                "#1=SEAM_CURVE('',#2,(),.CURVE_3D.);#2=PCURVE('',#92,#3);".into(),
+                curve,
+                1,
+                "a curve in space, no surface curve or pcurve",
+            ),
+            (
+                "#1=SURFACE_CURVE('',#2,(),.CURVE_3D.);#2=INTERSECTION_CURVE('',#1,(),.CURVE_3D.);".into(),
+                curve,
+                1,
+                "a curve in space, no surface curve or pcurve",
+            ),
             (spline("#90", ".F."), curve, 1, "control points"),
             (spline("(1,#90)", ".F."), curve, 1, "control points"),
             (spline("(#90,#90)", "$"), curve, 1, "the closed flag of a B-spline curve"),
