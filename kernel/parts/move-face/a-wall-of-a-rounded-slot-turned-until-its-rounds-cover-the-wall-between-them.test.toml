@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The plate with the rounded slot of report 2026-12-12-130216 (slot 115.5 × 22.1 through a plate 143.6 × 128.2 × 10, its four vertical Edges rounded with 6), one long wall of the slot turned by -15 degrees about the vertical through its middle. At the narrow end the short wall is left 6.65 long, and the two rounds beside it need 6 and 4.60 of it: built again on the turned wall they cover the short wall whole and are cut by each other where it was. 13 Faces, 33 Edges, 22 Vertices, volume 158844.6264. The general case agrees to the last digit: the same Edit Face made on the sharp slot, with the Fillet of 6 after it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 33
+vertices = 22
+genus = 1
+volume = 158844.6263735825
+area = 39886.41540681397
+centroid = [2.131408783958089, -0.27971894131688757, 5.0]
