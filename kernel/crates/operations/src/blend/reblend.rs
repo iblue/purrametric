@@ -1107,26 +1107,26 @@ pub(crate) fn left_lanes(world: &World, edges: &[EdgeId], left: impl Fn(FaceId) 
         .collect()
 }
 
-/// The path of a chain through a body, band after band: `pairs` holds per band of the chain, in its order, the lanes of
-/// its left support on the edges between its two supports ([`left_lanes`]). The path of a band is the run of those
+/// The paths of a chain through a body, band after band: `pairs` holds per band of the chain, in its order, the lanes
+/// of its left support on the edges between its two supports ([`left_lanes`]). The path of a band is the run of those
 /// lanes that starts where the path of the band before ended, each starting where the one before ended, as the left
 /// support of the chain lies on the left of the chain; the path of the first band starts at the start of one of its
 /// lanes that no lane of its own ends at. The edges between two supports that a band does not take, as the same pair
 /// of supports further along the chain, or another edge they share elsewhere, are not its own. A chain that closes ends
 /// where it started: of one band, a ring or a closed edge from its vertex round to it is such a path by itself, beside
-/// the other edges of its supports, and a ring of several edges of one band starts at its lowest edge. This is how the
-/// edges of a run of a course are read in order ([`Spine::in_run_order`]), and how a local operation finds the edges of
-/// a chain in its result.
+/// the other edges of its supports, and a ring of several edges of one band starts at its lowest edge.
 ///
 /// # Returns
-/// Per band its edges in the order of the chain; none where no path or more than one path goes through every band (a
-/// band without an edge, a branch, an end the chain does not close at, two pieces of a support that share an edge with
-/// the other support each, both open or both rings).
+/// Every path that goes through every band, per band its edges in the order of the chain, ascending and each once:
+/// none (a band without an edge, a branch, an end the chain does not close at), one, or several (two pieces of a
+/// support that share an edge with the other support each, both open or both rings).
 ///
 /// # Cost
 /// Per start O(lanes²) of the chain; starts at most the lanes of the first band.
-pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<EdgeId>>> {
-    let first = pairs.first()?;
+pub(crate) fn paths_of(pairs: &[Vec<LeftLane>], closed: bool) -> Vec<Vec<Vec<EdgeId>>> {
+    let Some(first) = pairs.first() else {
+        return Vec::new();
+    };
     let rings = first
         .iter()
         .filter(|l| closed && pairs.len() == 1 && l.1 == l.2)
@@ -1171,7 +1171,20 @@ pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<E
     let mut found: Vec<Vec<Vec<EdgeId>>> = rings.chain(starts.into_iter().filter_map(walk)).collect();
     found.sort_unstable();
     found.dedup();
-    let [path] = <[Vec<Vec<EdgeId>>; 1]>::try_from(found).ok()?;
+    found
+}
+
+/// The path of a chain through a body where it has one ([`paths_of`]). This is how the edges of a run of a course are
+/// read in order ([`Spine::in_run_order`]); a local operation finds the edges of a chain in its result by its paths
+/// and, among several, by the faces at its ends.
+///
+/// # Returns
+/// Per band its edges in the order of the chain; none where no path or more than one path goes through every band.
+///
+/// # Cost
+/// That of [`paths_of`].
+pub(crate) fn path_of(pairs: &[Vec<LeftLane>], closed: bool) -> Option<Vec<Vec<EdgeId>>> {
+    let [path] = <[Vec<Vec<EdgeId>>; 1]>::try_from(paths_of(pairs, closed)).ok()?;
     Some(path)
 }
 
@@ -3285,7 +3298,12 @@ mod tests {
         // Two edges between the supports of one band, apart: two paths, as two pieces of a support of one name each
         // share an edge with the other support.
         let apart = vec![(e[0], Some(v[0]), Some(v[1])), (e[1], Some(v[2]), Some(v[3]))];
-        assert_eq!(path_of(&[apart], false), None);
+        assert_eq!(path_of(std::slice::from_ref(&apart), false), None);
+        // They are two paths, which the names of the supports do not tell apart.
+        let mut both = vec![vec![vec![e[0]]], vec![vec![e[1]]]];
+        both.sort_unstable();
+        assert_eq!(paths_of(&[apart], false), both);
+        assert_eq!(paths_of(&[], false), Vec::<Vec<Vec<EdgeId>>>::new());
         // A band of the chain without an edge that goes on from the one before.
         let pairs = [
             vec![(e[0], Some(v[0]), Some(v[1]))],

@@ -124,7 +124,7 @@ pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, Se
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
 pub(crate) use reblend::{
-    BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, path_of, unblend, unblend_beside,
+    BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, paths_of, unblend, unblend_beside,
 };
 use stitch::Sewn;
 #[cfg(test)]
