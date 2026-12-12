@@ -20,10 +20,11 @@ import type { UiState } from '../ui-store';
 /** What the browser provides for files, pages and questions; replaced in tests. */
 export interface UiEnvironment {
   /**
-   * Lets the user choose a part file and resolves with its name and content, or with why there is none: the user
-   * cancelled, or the file could not be read.
+   * Lets the user choose a file of text and resolves with its name and content, or with why there is none: the user
+   * cancelled, or the file could not be read. `accept` lists the extensions the chooser offers, separated by commas
+   * (e.g. `.step,.stp`).
    */
-  openFile(): Promise<OpenedFile>;
+  openFile(accept: string): Promise<OpenedFile>;
   /**
    * Lets the user choose a font file and resolves with its name and bytes, or with why there are none. A file larger
    * than a font the kernel takes is not read.

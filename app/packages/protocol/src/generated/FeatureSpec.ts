@@ -636,4 +636,12 @@ sketch: NameId | null, } | { "type": "subd",
 /**
  * Whether a face of the result may reach across the edges of the cage.
  */
-faces: SubdFaces, };
+faces: SubdFaces, } | { "type": "import", 
+/**
+ * The name of the file, as the user chose it; shown, never read.
+ */
+file: string, 
+/**
+ * The content of the file; none keeps the content of the import the spec is applied to.
+ */
+text: string | null, };

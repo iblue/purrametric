@@ -471,6 +471,15 @@ pub enum FeatureSpec {
         /// Whether a face of the result may reach across the edges of the cage.
         faces: SubdFaces,
     },
+    /// The solids and sheets of a STEP file as new bodies. The text of the file is sent where it changes: to insert the
+    /// feature, or to replace its file. Applying the spec without text to an existing import keeps the text it holds;
+    /// a view of the feature never carries the text, since the part is in many replies.
+    Import {
+        /// The name of the file, as the user chose it; shown, never read.
+        file: String,
+        /// The content of the file; none keeps the content of the import the spec is applied to.
+        text: Option<String>,
+    },
 }
 
 /// Whether the faces of the bodies of a Subd feature may reach across the edges of its cage.

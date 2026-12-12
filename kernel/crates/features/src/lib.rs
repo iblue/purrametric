@@ -23,8 +23,8 @@
 //! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope; Extrude, Revolve and Sweep also as a surface, sheets from
 //! the contours of regions and curves), the boolean feature, the fillet, the chamfer, the hole with its cosmetic
-//! thread, the construction plane, the mirror of bodies, the linear and circular patterns of bodies and the transform
-//! that moves or copies bodies.
+//! thread, the construction plane, the mirror of bodies, the linear and circular patterns of bodies, the transform
+//! that moves or copies bodies and the import of the bodies of a STEP file.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod appearance;
@@ -50,6 +50,7 @@ mod freeform;
 mod helix_feature;
 mod hole;
 mod hollow;
+mod import;
 mod index;
 mod knit;
 mod lip;
@@ -119,6 +120,7 @@ pub use freeform::{
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
+pub use import::{ImportFailure, ImportFeature};
 pub use index::{IndexChange, IndexEntry, NameIndex};
 pub use knit::{KnitFeature, KnitResult};
 pub use lip::{LipFeature, LipKind};
@@ -207,6 +209,8 @@ mod helix_tests;
 mod hole_tests;
 #[cfg(test)]
 mod hollow_tests;
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]

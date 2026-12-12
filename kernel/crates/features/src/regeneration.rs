@@ -18,6 +18,7 @@ use crate::error::{
     CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind,
 };
 use crate::feature::Feature;
+use crate::import::ImportFailure;
 use crate::namer::Namer;
 use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 use crate::state::State;
@@ -41,6 +42,8 @@ pub struct Regeneration<'a> {
     operation: &'a Cell<Option<OperationKind>>,
     /// True for the context that began the scope of the feature in the world of its state.
     owns_scope: bool,
+    /// The bodies the feature read from a file, in the order of the file ([`Regeneration::read_from_file`]).
+    read: Vec<BodyId>,
 }
 
 impl<'a> Regeneration<'a> {
@@ -90,6 +93,7 @@ impl<'a> Regeneration<'a> {
             references,
             operation,
             owns_scope: false,
+            read: Vec::new(),
         }
     }
 
@@ -315,14 +319,23 @@ impl<'a> Regeneration<'a> {
         });
     }
 
+    /// Notes that the feature read `bodies` from a file, in the order of the file. The kernel does not build them, so a
+    /// finding of the check at the end of the feature on one of them is a defect of the file
+    /// ([`ImportFailure::Invalid`]), not a bug of an operation.
+    pub(crate) fn read_from_file(&mut self, bodies: Vec<BodyId>) {
+        self.read = bodies;
+    }
+
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body that differs
     /// from the input in any of its objects ([`World::changed_bodies`]), repeated for the objects whose check reads
     /// what the feature changed ([`AnalysisWorld::deep_check_since`] after the input, which passed it). The part
     /// calls it after every feature; a feature does not call it itself.
     ///
     /// # Errors
-    /// [`FeatureError::Check`] for the first body with edges below the minimum size. Every other finding of the check
-    /// is a bug of the operation that left it ([`BugKind::Check`]).
+    /// [`FeatureError::Import`] with [`ImportFailure::Invalid`] for the first body read from a file with any finding,
+    /// whose maker is the file; [`FeatureError::Check`] for the first other body with edges below the minimum size or
+    /// with loops that coincide or cross. Every other finding of the check on a body the kernel built is a bug of the
+    /// operation that left it ([`BugKind::Check`]).
     pub(crate) fn finish(&mut self) -> Result<(), FeatureError> {
         Namer::finish(self);
         let touched = self.state.world().changed_bodies(self.input.world());
@@ -351,6 +364,11 @@ impl<'a> Regeneration<'a> {
         let findings = world.deep_check_since(self.input.world(), Some(body));
         #[cfg(any(test, feature = "verify-special-cases"))]
         self.verify_check(body, &findings);
+        if let Some(index) = self.read.iter().position(|&read| read == body)
+            && !findings.is_empty()
+        {
+            return Err(FeatureError::Import(ImportFailure::Invalid { body: index, findings }));
+        }
         let mut violations = Vec::new();
         let mut bugs = Vec::new();
         for error in findings {

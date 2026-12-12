@@ -39,6 +39,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 mod assembly;
 mod evaluate;
 mod extrude_curves;
+mod import_codes;
 mod shared_stretches;
 mod subd;
 mod subd_codes;
@@ -11196,6 +11197,101 @@ fn export_step(bodies: Vec<NamedBody>) -> RequestBody {
         product: "Block".to_string(),
         bodies,
     }
+}
+
+/// The request that inserts an import of the file `text`.
+fn insert_import(text: Option<&str>) -> RequestBody {
+    RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Import {
+                file: "block.step".to_string(),
+                text: text.map(str::to_string),
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }
+}
+
+#[test]
+fn an_import_reads_the_solids_of_a_step_file_keeps_its_text_and_survives_the_file() {
+    let mut exporter = Ui::new();
+    let (_, _, views) = block(&mut exporter, 10.0);
+    let body = NamedBody {
+        body: views[0].bodies[0].name,
+        name: "Block".to_string(),
+    };
+    let ReplyBody::StepFile { content } = exporter.send(export_step(vec![body])) else {
+        panic!("a STEP file");
+    };
+    let mut ui = Ui::new();
+    // A new import without its text is a bad request: there is nothing to keep.
+    assert!(matches!(
+        ui.refused(insert_import(None)),
+        RequestError::BadRequest { .. }
+    ));
+    let (inserted, views) = part(ui.send(insert_import(Some(&content))));
+    assert_eq!(inserted.features[0].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+    // The view names the file but does not carry its text.
+    let spec = FeatureSpec::Import {
+        file: "block.step".to_string(),
+        text: None,
+    };
+    assert_eq!(inserted.features[0].spec, spec);
+    // Applied without text, the spec keeps the text of the import; the name of the file is the one given.
+    let import = inserted.features[0].name;
+    let renamed = FeatureSpec::Import {
+        file: "renamed.step".to_string(),
+        text: None,
+    };
+    let (replaced, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: import,
+            spec: renamed.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(replaced.features[0].status, FeatureStatus::Ok);
+    assert_eq!(replaced.features[0].spec, renamed);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+    // Saved and opened again, the part holds the text of the file.
+    let ReplyBody::PartFile { content: saved } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(saved.contains("MANIFOLD_SOLID_BREP"));
+    let (opened, opened_views) = part(Ui::new().send(RequestBody::OpenPart {
+        content: saved,
+        quality: None,
+    }));
+    assert_eq!(opened.features[0].spec, renamed);
+    assert_eq!(opened.features[0].status, FeatureStatus::Ok);
+    assert_eq!(opened_views[0].bodies[0].faces.len(), 6);
+}
+
+#[test]
+fn an_import_of_a_file_the_reader_refuses_fails_with_the_code_of_the_reader() {
+    let failure = |text: &str| {
+        let mut ui = Ui::new();
+        let (inserted, _) = part(ui.send(insert_import(Some(text))));
+        let FeatureStatus::Failed { error } = &inserted.features[0].status else {
+            panic!("the import fails: {:?}", inserted.features[0].status);
+        };
+        (error.code.clone(), error.numbers.clone())
+    };
+    assert_eq!(
+        failure("solid cube\nendsolid cube\n"),
+        ("Import.Step.Syntax".to_string(), vec![0.0])
+    );
+    let empty = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    assert_eq!(failure(empty).0, "Import.Step.NoBody");
+    let undefined =
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#7=MANIFOLD_SOLID_BREP('',#8);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let (code, numbers) = failure(undefined);
+    assert!(code.starts_with("Import.Step."), "{code}");
+    assert!(!numbers.is_empty(), "the instance the reader names: {code}");
 }
 
 #[test]

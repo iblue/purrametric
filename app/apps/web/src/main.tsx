@@ -4,15 +4,7 @@ import '@purrametric/ui/styles.css';
 
 import { keyValueAutosave, safeStorage } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
-import {
-  browserEnvironment,
-  browserFonts,
-  indexedDbLibrary,
-  PART_FILE_EXTENSION,
-  Shell,
-  SPEC_NAMES,
-  SPEC_NUMBERS,
-} from '@purrametric/ui';
+import { browserEnvironment, browserFonts, indexedDbLibrary, Shell, SPEC_NAMES, SPEC_NUMBERS } from '@purrametric/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -50,7 +42,7 @@ createRoot(root).render(
     <Shell
       app={app}
       createViewer={createWebViewer}
-      environment={browserEnvironment(PART_FILE_EXTENSION)}
+      environment={browserEnvironment()}
       preferences={storage}
       languages={navigator.languages}
       debugger={createDevelopmentDebugger()}

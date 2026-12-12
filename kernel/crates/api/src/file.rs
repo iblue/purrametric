@@ -38,15 +38,15 @@ use pm_features::{
     EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
     FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
     FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature,
-    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LipFeature,
-    LipKind, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part,
-    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense,
-    RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature,
-    SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool,
-    UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, ImportFeature, KnitFeature, KnitResult, LinearDirection,
+    LipFeature, LipKind, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature,
+    MirrorFeature, ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
+    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
+    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -892,6 +892,18 @@ enum FeatureFile {
         /// written.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         matches: Vec<SubdMatchFile>,
+    },
+    Import {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        /// The name of the file the text was read from.
+        file: String,
+        /// The content of the file, so that the part is whole without it.
+        text: String,
     },
     Hole {
         name: NameIndex,
@@ -4148,6 +4160,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
         },
+        Feature::Import(f) => FeatureFile::Import {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            file: f.file().to_string(),
+            text: f.text().to_string(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -6419,6 +6438,11 @@ impl<'f> NameReader<'f> {
                     .collect::<Result<Vec<_>, Refusal>>()?;
                 Feature::Subd(SubdFeature::new(name, Arc::new(cage), faces).with_matches(matches))
             }
+            FeatureFile::Import { name, file, text, .. } => Feature::Import(ImportFeature::new(
+                self.at(*name)?,
+                file.clone(),
+                Arc::from(text.as_str()),
+            )),
             FeatureFile::Hole {
                 name,
                 locations,
@@ -6585,6 +6609,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::Subd {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Import {
             suppressed, drivers, ..
         }
         | FeatureFile::Hole {

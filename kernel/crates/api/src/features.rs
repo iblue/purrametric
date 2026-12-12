@@ -17,12 +17,12 @@ use pm_features::{
     FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
     FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
     HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
-    LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary,
-    MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion,
-    MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo,
-    OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
-    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    HollowSide as KernelHollowSide, ImportFeature, KnitFeature, KnitResult as KernelKnitResult,
+    LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature,
+    LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    Motion as KernelMotion, MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
     ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
@@ -504,6 +504,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 SubdFaces::Merged => WireSubdFaces::Merged,
                 SubdFaces::PerCageFace => WireSubdFaces::PerCageFace,
             },
+        },
+        Feature::Import(f) => FeatureSpec::Import {
+            file: f.file().to_string(),
+            text: None,
         },
         Feature::TrimSurface(f) => FeatureSpec::TrimSurface {
             targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
@@ -1185,6 +1189,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
+        FeatureSpec::Import { .. } => Token::Import,
     }
 }
 
@@ -1672,6 +1677,19 @@ pub fn build_feature(
                 WireSubdFaces::PerCageFace => SubdFaces::PerCageFace,
             };
             Ok(Feature::Subd(SubdFeature::new(name, cage, faces)))
+        }
+        FeatureSpec::Import { file, text } => {
+            // The text is sent only where it changes: without it, the import keeps the text it holds.
+            let text: Arc<str> = match (text, previous) {
+                (Some(text), _) => Arc::from(text.as_str()),
+                (None, Some(Feature::Import(f))) => f.text().clone(),
+                (None, _) => {
+                    return Err(Refusal::BadRequest(
+                        "a new import needs the text of its file".to_string(),
+                    ));
+                }
+            };
+            Ok(Feature::Import(ImportFeature::new(name, file.clone(), text)))
         }
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", input, names)?;
@@ -2563,7 +2581,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
         Some(FeatureSpec::SplitLine { sketch }) => found.extend(sketch),
-        Some(FeatureSpec::Subd { .. }) => {}
+        Some(FeatureSpec::Subd { .. }) | Some(FeatureSpec::Import { .. }) => {}
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);
             found.extend(motion.names());

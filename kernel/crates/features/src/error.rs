@@ -27,6 +27,7 @@ use pm_trace::Module;
 
 use crate::curves::CurveFailure;
 use crate::feature::Feature;
+use crate::import::ImportFailure;
 use crate::reference::ReferenceError;
 use crate::state::State;
 use crate::subd::SubdFailure;
@@ -60,6 +61,8 @@ pub enum FeatureError {
     Internal(BugReport),
     /// The cage of a Subd feature does not convert into bodies.
     Subd(SubdFailure),
+    /// An import feature creates no bodies from its file.
+    Import(ImportFailure),
     /// A curve feature cannot make its curve.
     Curve(CurveFailure),
     /// Pattern, mirror: a seed feature failed in its copy, the instance with this index of a pattern (none for the
@@ -858,6 +861,8 @@ pub enum OperationKind {
     Imprint,
     /// The bodies of the surface of a cage.
     SubdBodies,
+    /// The bodies of a file read into the world.
+    Import,
     /// The projection of a curve onto Faces.
     Projection,
 }

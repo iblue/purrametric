@@ -35,7 +35,7 @@ import {
 } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 
-import { DOCUMENT_TEXTS, nameOfFile } from '../commands/part-document';
+import { DOCUMENT_TEXTS, nameOfFile, PART_FILE_EXTENSION } from '../commands/part-document';
 import { InterferenceList, regionMarks } from '../components/evaluate/InterferenceList';
 import { commandAction, PageHeader } from '../components/PageHeader';
 import { useCommandContext } from '../components/use-commands';
@@ -212,7 +212,7 @@ function SourceChooser({ chosen, choose, inAssembly, note }: SourceChooserProps)
     }
   };
   const fromFile = async () => {
-    const opened = await environment.openFile();
+    const opened = await environment.openFile(PART_FILE_EXTENSION);
     if (opened.kind === 'read') {
       const label = nameOfFile(opened.name) ?? t(DOCUMENT_TEXTS[documentKind(opened.content)].unnamed);
       choose({ source: { type: 'file', content: opened.content, label, library: null }, label });

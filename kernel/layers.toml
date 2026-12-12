@@ -26,8 +26,8 @@ assembly = [
   "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 features = [
-  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font", "expression",
-  "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+  "exchange", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font",
+  "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 exchange = [
   "operations", "analysis", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",

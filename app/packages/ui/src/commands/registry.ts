@@ -1253,6 +1253,7 @@ export const TITLE_COMMANDS: readonly string[] = [
   'openPart',
   'savePart',
   'downloadPart',
+  'importStep',
   'exportStep',
   'exportStl',
   SEPARATOR,

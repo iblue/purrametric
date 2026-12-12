@@ -33,6 +33,7 @@ import { FILLET_FEATURE } from './fillet-feature';
 import { HELIX_FEATURE } from './helix-feature';
 import { HOLE_FEATURE } from './hole-feature';
 import { HOLLOW_FEATURE } from './hollow-feature';
+import { IMPORT_FEATURE } from './import-feature';
 import { KNIT_FEATURE } from './knit-feature';
 import { THICKEN_FEATURE } from './thicken-feature';
 import { LINEAR_PATTERN_FEATURE } from './linear-pattern-feature';
@@ -99,6 +100,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   deleteBody: DELETE_BODY_FEATURE,
   splitLine: SPLIT_LINE_FEATURE,
   subd: SUBD_FEATURE,
+  import: IMPORT_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -186,6 +188,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.splitLine, spec);
     case 'subd':
       return apply(FEATURES.subd, spec);
+    case 'import':
+      return apply(FEATURES.import, spec);
   }
 }
 

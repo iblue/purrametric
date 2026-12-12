@@ -68,6 +68,7 @@ export const en = {
 
   'pm.empty': 'Choose a command or double-click a feature in the tree to edit it.',
   'pm.removeItem': 'Remove',
+  'pm.chooseFile': 'Choose file…',
   'pm.removeSymbol': '×',
   'pm.parameters': 'Parameters',
   'pm.reverse': 'Reverse direction',
@@ -78,6 +79,7 @@ export const en = {
   'command.openPart': 'Open…',
   'command.savePart': 'Save',
   'command.downloadPart': 'Download',
+  'command.importStep': 'Import STEP',
   'command.exportStep': 'Export STEP',
   'command.exportStl': 'Export STL',
   'command.undo': 'Undo',
@@ -235,6 +237,8 @@ export const en = {
   'tip.openPart': 'Open a part stored in the browser, or a file.',
   'tip.savePart': 'Store the part in the browser under its name.',
   'tip.downloadPart': 'Download the part as a file named after it.',
+  'tip.importStep':
+    'Import the solids and sheets of a STEP file as new bodies of the part. The part keeps the file, so it opens without it.',
   'tip.exportStep': 'Export the solid bodies of the part as a STEP file named after it, for other CAD systems.',
   'tip.exportStl': 'Export solid bodies of the part as a closed mesh of triangles (STL), e.g. for 3D printing.',
   'tip.undo': 'Undo the last change.',
@@ -986,6 +990,9 @@ export const en = {
   'deleteBody.section': 'Bodies to delete',
   'deleteBody.bodies': 'Bodies',
   'deleteBody.bodiesHint': 'Pick a face of each body to remove.',
+  'import.section': 'File',
+  'import.file': 'STEP file',
+  'import.chooseFileHint': 'Choose another STEP file: the import reads its bodies from it.',
   'splitLine.section': 'Sketch to split along',
   'splitLine.sketch': 'Surface sketch',
   'splitLine.sketchHint': 'Pick a surface sketch in the tree, or one of its curves or regions.',
@@ -1886,6 +1893,36 @@ export const en = {
   'error.Curve.WeightNotPositive': 'The weight of a control point must be greater than 0.',
   'error.Curve.EditedCurveSingular':
     'The edited curve stands still at the marked point, where its control points coincide. Move them apart or lay them into another plane.',
+  'error.Import.Step.Syntax':
+    'The file is not a STEP file the import can read: its text does not follow the syntax of ISO 10303-21 (at byte {n0}).',
+  'error.Import.Step.Missing': 'The file refers to the instance #{n0}, which it does not contain.',
+  'error.Import.Step.Malformed': 'The instance #{n0} of the file does not have the form its place needs.',
+  'error.Import.Step.Unsupported':
+    'The instance #{n0} of the file is of a kind the import does not support, e.g. the placement of a part in an assembly or a surface of extrusion.',
+  'error.Import.Step.Units': 'The file measures lengths or angles in units the import does not know.',
+  'error.Import.Step.NoBody': 'The file contains no solid and no sheet.',
+  'error.Import.Step.Nurbs': 'The B-spline of the instance #{n0} breaks the rules for its knots or weights.',
+  'error.Import.Step.Import.VertexOffCurve':
+    'A vertex of the file lies {n1} mm from the curve of its edge, more than the kernel allows (the largest tolerance).',
+  'error.Import.Step.Import.EmptyEdge': 'An edge of the file has no length on its curve.',
+  'error.Import.Step.Import.UnsupportedCurve':
+    'An edge of the file lies on a kind of curve the import does not support.',
+  'error.Import.Step.Import.UnsupportedSurface':
+    'A face of the file lies on a kind of surface the import does not support.',
+  'error.Import.Step.Import.Seam':
+    'A face of the file runs through the same edge twice (a seam), which the import does not support.',
+  'error.Import.Step.Import.Fit': 'The boundary of a face of the file could not be laid onto its surface.',
+  'error.Import.Step.Import.Unbounded':
+    'A face of the file has no boundary on a surface that does not close by itself.',
+  'error.Import.Step.Import.OutOfTolerance.Body':
+    'A body of the file deviates by {n1} mm, more than the kernel allows (the largest tolerance).',
+  'error.Import.Step.Import.OutOfTolerance.Face':
+    'A face of the file lies {n1} mm off its surface, more than the kernel allows (the largest tolerance).',
+  'error.Import.Step.Import.OutOfTolerance.Edge':
+    'An edge of the file lies {n1} mm off its faces, more than the kernel allows (the largest tolerance).',
+  'error.Import.Step.Import.OutOfTolerance.Vertex':
+    'A vertex of the file lies {n1} mm off its edges, more than the kernel allows (the largest tolerance).',
+  'error.Import.Invalid': 'A body of the file is not valid: its faces do not form the boundary of a body.',
   'error.Subd.Fold':
     'The surface of the cage folds over itself at {objects}: move the vertices of these faces apart or smooth them.',
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',
@@ -3072,7 +3109,6 @@ export const en = {
   'subd.endTool': 'End tool',
   'subd.takeSelection': 'Take selection',
   'subd.clearTaken': 'Clear',
-  'subd.chooseFile': 'Choose file…',
   'subd.fileRead': 'File read',
   'subd.hint.chooseFile': 'Choose an OBJ file.',
   'subd.hint.chooseTool': 'Choose a tool in the SubD tab, or drag a handle of the manipulator at the selection.',

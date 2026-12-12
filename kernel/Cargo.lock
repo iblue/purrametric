@@ -386,6 +386,7 @@ dependencies = [
  "pm-arena",
  "pm-cache",
  "pm-errors",
+ "pm-exchange",
  "pm-expression",
  "pm-face-algorithms",
  "pm-geometric-algorithms",

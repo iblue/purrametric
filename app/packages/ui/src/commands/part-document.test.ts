@@ -4,6 +4,7 @@ import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purram
 import type { Motion } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
+import { importFromFile, STEP_FILE_EXTENSIONS } from '../features/import-feature';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
@@ -18,6 +19,7 @@ import {
   namedSolids,
   nameOfFile,
   openFromFile,
+  PART_FILE_EXTENSION,
   partFileName,
   renameTo,
   stepFileName,
@@ -68,7 +70,10 @@ class Environment implements UiEnvironment {
     public confirms = true,
     public opened: OpenedFile = { kind: 'cancelled' },
   ) {}
-  openFile(): Promise<OpenedFile> {
+  /** The extensions each choice of a file offered, in order. */
+  readonly accepted: string[] = [];
+  openFile(accept: string): Promise<OpenedFile> {
+    this.accepted.push(accept);
     return Promise.resolve(this.opened);
   }
   openFont(): Promise<OpenedFont> {
@@ -314,5 +319,30 @@ describe('openFromFile', () => {
     environment.opened = { kind: 'cancelled' };
     await openFromFile(context());
     expect(app.store.getState().notices).toHaveLength(2);
+    expect(environment.accepted).toEqual([PART_FILE_EXTENSION, PART_FILE_EXTENSION, PART_FILE_EXTENSION]);
+  });
+});
+
+describe('importFromFile', () => {
+  it('opens the page of an import of the chosen STEP file, tells of a file it cannot read, and ignores a cancel', async () => {
+    const { app, environment, context } = await started();
+    environment.opened = { kind: 'read', name: 'bracket.step', content: 'ISO-10303-21;' };
+    await importFromFile(context());
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' ? mode.draft.spec : null).toEqual({
+      type: 'import',
+      file: 'bracket.step',
+      text: 'ISO-10303-21;',
+    });
+    expect(mode.kind === 'editFeature' ? mode.draft.previewable : null).toBe(true);
+    await app.actions.cancelFeature();
+    environment.opened = { kind: 'unreadable' };
+    await importFromFile(context());
+    expect(app.store.getState().notices.map((notice) => notice.message)).toContainEqual({ kind: 'fileUnreadable' });
+    expect(app.store.getState().mode.kind).not.toBe('editFeature');
+    environment.opened = { kind: 'cancelled' };
+    await importFromFile(context());
+    expect(app.store.getState().mode.kind).not.toBe('editFeature');
+    expect(environment.accepted).toEqual([STEP_FILE_EXTENSIONS, STEP_FILE_EXTENSIONS, STEP_FILE_EXTENSIONS]);
   });
 });

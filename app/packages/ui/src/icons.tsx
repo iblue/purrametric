@@ -104,6 +104,10 @@ const BODIES = {
   exportStep:
     `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +
     `<path d="M10.5 16h10M17 12.5l3.5 3.5-3.5 3.5" stroke="${A}" stroke-width="1.8"/>`,
+  // The file of exportStep with its arrow turned: it leads from another system into the file.
+  importStep:
+    `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +
+    `<path d="M20.5 16h-10M14 12.5l-3.5 3.5 3.5 3.5" stroke="${A}" stroke-width="1.8"/>`,
   // The file and the arrow of exportStep, with a strip of three triangles of a mesh in the file.
   exportStl:
     `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +

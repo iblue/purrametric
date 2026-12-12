@@ -18,22 +18,22 @@
 use pm_analysis::MeasureError;
 use pm_assembly::{AssemblyError, BuildFailure, Malformed, MateError, MateParameterError, Moved};
 use pm_errors::{BugKind, BugPayload};
-use pm_exchange::{StepWriteError, StlWriteError};
+use pm_exchange::{ImportCell, StepError, StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
     BugReport, CheckError, CheckFailure, CurveFailure, DriverRefusal, FeatureError,
-    FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure,
-    ParameterError, ReferenceError, ReorderError, SubdFailure, VariableRefusal,
+    FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, ImportFailure, LookError, OperationError,
+    OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError,
-    NoChartReason, PatchError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
-    Undecided,
+    BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
+    LoftError, MeowError, NoChartReason, PatchError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
+    SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -126,6 +126,10 @@ impl Coded for FeatureError {
                 data.segment("Subd");
                 failure.describe(data);
             }
+            FeatureError::Import(failure) => {
+                data.segment("Import");
+                failure.describe(data);
+            }
             FeatureError::Curve(failure) => {
                 data.segment("Curve");
                 failure.describe(data);
@@ -146,6 +150,104 @@ impl Coded for FeatureError {
             }
         }
     }
+}
+
+/// `Step` with the error of the reader, `Invalid` with the index of the body in the file and the number of findings of
+/// the check.
+impl Coded for ImportFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            ImportFailure::Step(error) => {
+                data.segment("Step");
+                error.describe(data);
+            }
+            ImportFailure::Invalid { body, findings } => {
+                data.segment("Invalid").index(*body).index(findings.len());
+            }
+        }
+    }
+}
+
+/// The number of the instance of the file where the reader names one (`Missing`, `Malformed`, `Unsupported`,
+/// `Nurbs`), the byte offset of a `Syntax` error; the texts for the developer are not on the wire.
+impl Coded for StepError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            StepError::Syntax(error) => {
+                data.segment("Syntax").index(error.offset);
+            }
+            StepError::Missing(instance) => {
+                data.segment("Missing").number(instance_number(*instance));
+            }
+            StepError::Malformed(instance, _) => {
+                data.segment("Malformed").number(instance_number(*instance));
+            }
+            StepError::Unsupported(instance, _) => {
+                data.segment("Unsupported").number(instance_number(*instance));
+            }
+            StepError::Units(_) => {
+                data.segment("Units");
+            }
+            StepError::NoBody => {
+                data.segment("NoBody");
+            }
+            StepError::Nurbs(instance, _) => {
+                data.segment("Nurbs").number(instance_number(*instance));
+            }
+            StepError::Import(error) => {
+                data.segment("Import");
+                error.describe(data);
+            }
+        }
+    }
+}
+
+/// The index of the edge, face or vertex in the boundary description of the file, and a measured distance or deviation
+/// after it; `OutOfTolerance` with the kind of the object as a segment of its own.
+impl Coded for ImportError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            ImportError::VertexOffCurve { edge, distance } => {
+                data.segment("VertexOffCurve").index(*edge).number(*distance);
+            }
+            ImportError::EmptyEdge(edge) => {
+                data.segment("EmptyEdge").index(*edge);
+            }
+            ImportError::UnsupportedCurve(edge) => {
+                data.segment("UnsupportedCurve").index(*edge);
+            }
+            ImportError::UnsupportedSurface(face) => {
+                data.segment("UnsupportedSurface").index(*face);
+            }
+            ImportError::Seam(face) => {
+                data.segment("Seam").index(*face);
+            }
+            ImportError::Fit { face, .. } => {
+                data.segment("Fit").index(*face);
+            }
+            ImportError::Unbounded(face) => {
+                data.segment("Unbounded").index(*face);
+            }
+            ImportError::OutOfTolerance { cell, deviation } => {
+                let (kind, index) = match cell {
+                    ImportCell::Body(i) => ("Body", i),
+                    ImportCell::Face(i) => ("Face", i),
+                    ImportCell::Edge(i) => ("Edge", i),
+                    ImportCell::Vertex(i) => ("Vertex", i),
+                };
+                data.segment("OutOfTolerance")
+                    .segment(kind)
+                    .index(*index)
+                    .number(*deviation);
+            }
+        }
+    }
+}
+
+/// The number of an instance of a STEP file as a number of the data of an error. The numbers of a file a model is read
+/// from lie far below 2⁵³, where `f64` stops being exact.
+fn instance_number(instance: u64) -> f64 {
+    instance as f64
 }
 
 /// The places of `TurnsBack`, `SourceAlongDirection`, `ProjectionSeveral` and `ProjectionBranches` are the position of

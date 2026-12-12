@@ -70,6 +70,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'pm.empty': 'Einen Befehl wählen oder ein Feature im Baum doppelklicken, um es zu bearbeiten.',
   'pm.removeItem': 'Entfernen',
+  'pm.chooseFile': 'Datei wählen…',
   'pm.removeSymbol': '×',
   'pm.parameters': 'Parameter',
   'pm.reverse': 'Richtung umkehren',
@@ -80,6 +81,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.openPart': 'Öffnen…',
   'command.savePart': 'Speichern',
   'command.downloadPart': 'Herunterladen',
+  'command.importStep': 'STEP importieren',
   'command.exportStep': 'STEP exportieren',
   'command.exportStl': 'STL exportieren',
   'command.undo': 'Rückgängig',
@@ -240,6 +242,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.openPart': 'Ein im Browser gespeichertes Bauteil oder eine Datei öffnen.',
   'tip.savePart': 'Das Bauteil unter seinem Namen im Browser speichern.',
   'tip.downloadPart': 'Das Bauteil als Datei mit seinem Namen herunterladen.',
+  'tip.importStep':
+    'Die Volumenkörper und Flächenkörper einer STEP-Datei als neue Körper des Teils importieren. Das Teil behält die Datei und öffnet sich ohne sie.',
   'tip.exportStep':
     'Die Volumenkörper des Bauteils als STEP-Datei mit seinem Namen exportieren, für andere CAD-Systeme.',
   'tip.exportStl':
@@ -1019,6 +1023,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
+  'import.section': 'Datei',
+  'import.file': 'STEP-Datei',
+  'import.chooseFileHint': 'Eine andere STEP-Datei wählen: der Import liest seine Körper aus ihr.',
   'splitLine.section': 'Skizze, an der geteilt wird',
   'splitLine.sketch': 'Flächenskizze',
   'splitLine.sketchHint': 'Eine Flächenskizze im Baum wählen, oder eine ihrer Kurven oder Bereiche.',
@@ -1969,6 +1976,36 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Curve.WeightNotPositive': 'Das Gewicht eines Kontrollpunkts muss größer als 0 sein.',
   'error.Curve.EditedCurveSingular':
     'Die bearbeitete Kurve steht am markierten Punkt still, wo ihre Kontrollpunkte zusammenfallen. Sie auseinanderschieben oder in eine andere Ebene legen.',
+  'error.Import.Step.Syntax':
+    'Die Datei ist keine STEP-Datei, die der Import lesen kann: ihr Text folgt nicht der Syntax von ISO 10303-21 (bei Byte {n0}).',
+  'error.Import.Step.Missing': 'Die Datei verweist auf die Instanz #{n0}, die sie nicht enthält.',
+  'error.Import.Step.Malformed': 'Die Instanz #{n0} der Datei hat nicht die Form, die ihre Stelle verlangt.',
+  'error.Import.Step.Unsupported':
+    'Die Instanz #{n0} der Datei ist von einer Art, die der Import nicht unterstützt, z. B. die Platzierung eines Teils in einer Baugruppe oder eine Extrusionsfläche.',
+  'error.Import.Step.Units': 'Die Datei misst Längen oder Winkel in Einheiten, die der Import nicht kennt.',
+  'error.Import.Step.NoBody': 'Die Datei enthält keinen Volumenkörper und keinen Flächenkörper.',
+  'error.Import.Step.Nurbs': 'Der B-Spline der Instanz #{n0} verletzt die Regeln für seine Knoten oder Gewichte.',
+  'error.Import.Step.Import.VertexOffCurve':
+    'Ein Eckpunkt der Datei liegt {n1} mm von der Kurve seiner Kante entfernt, mehr als der Kern zulässt (die größte Toleranz).',
+  'error.Import.Step.Import.EmptyEdge': 'Eine Kante der Datei hat auf ihrer Kurve keine Länge.',
+  'error.Import.Step.Import.UnsupportedCurve':
+    'Eine Kante der Datei liegt auf einer Art Kurve, die der Import nicht unterstützt.',
+  'error.Import.Step.Import.UnsupportedSurface':
+    'Eine Fläche der Datei liegt auf einer Art Fläche, die der Import nicht unterstützt.',
+  'error.Import.Step.Import.Seam':
+    'Eine Fläche der Datei läuft zweimal durch dieselbe Kante (eine Naht), was der Import nicht unterstützt.',
+  'error.Import.Step.Import.Fit': 'Der Rand einer Fläche der Datei ließ sich nicht auf ihre Fläche legen.',
+  'error.Import.Step.Import.Unbounded':
+    'Eine Fläche der Datei hat keinen Rand auf einer Fläche, die sich nicht von selbst schließt.',
+  'error.Import.Step.Import.OutOfTolerance.Body':
+    'Ein Körper der Datei weicht um {n1} mm ab, mehr als der Kern zulässt (die größte Toleranz).',
+  'error.Import.Step.Import.OutOfTolerance.Face':
+    'Eine Fläche der Datei liegt {n1} mm neben ihrer Fläche, mehr als der Kern zulässt (die größte Toleranz).',
+  'error.Import.Step.Import.OutOfTolerance.Edge':
+    'Eine Kante der Datei liegt {n1} mm neben ihren Flächen, mehr als der Kern zulässt (die größte Toleranz).',
+  'error.Import.Step.Import.OutOfTolerance.Vertex':
+    'Ein Eckpunkt der Datei liegt {n1} mm neben seinen Kanten, mehr als der Kern zulässt (die größte Toleranz).',
+  'error.Import.Invalid': 'Ein Körper der Datei ist ungültig: seine Flächen bilden nicht den Rand eines Körpers.',
   'error.Subd.Fold':
     'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
   'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',
@@ -3212,7 +3249,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.endTool': 'Werkzeug beenden',
   'subd.takeSelection': 'Auswahl übernehmen',
   'subd.clearTaken': 'Leeren',
-  'subd.chooseFile': 'Datei wählen…',
   'subd.fileRead': 'Datei gelesen',
   'subd.hint.chooseFile': 'Eine OBJ-Datei wählen.',
   'subd.hint.chooseTool': 'Ein Werkzeug im Reiter SubD wählen oder einen Griff des Manipulators an der Auswahl ziehen.',

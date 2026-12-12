@@ -167,6 +167,9 @@ impl Instance {
     }
 }
 
+/// The keyword an exchange structure begins with, followed by a semicolon.
+const EXCHANGE_STRUCTURE_START: &str = "ISO-10303-21";
+
 /// The data section of an exchange structure: the instances by their number.
 ///
 /// Invariant: every number occurs once. Established by [`Part21::parse`].
@@ -185,17 +188,28 @@ pub struct SyntaxError {
 }
 
 impl Part21 {
-    /// Reads the data sections of an exchange structure. The header section is skipped; comments are allowed
-    /// anywhere between tokens. Strings may contain any bytes; they are kept as far as they are text.
+    /// Reads the data sections of an exchange structure. It begins with `ISO-10303-21;`, as the standard requires,
+    /// which tells it from text of other kinds; the header section is skipped; comments are allowed anywhere between
+    /// tokens. Strings may contain any bytes; they are kept as far as they are text.
     ///
     /// # Errors
-    /// [`SyntaxError`] at the first place that does not follow the syntax, or for an instance number that occurs
-    /// twice.
+    /// [`SyntaxError`] at the first place that does not follow the syntax, at the start for a text that does not
+    /// begin as an exchange structure, or for an instance number that occurs twice.
     ///
     /// # Cost
     /// O(bytes); one record per instance.
     pub fn parse(text: &[u8]) -> Result<Part21, SyntaxError> {
         let mut lexer = Lexer { text, at: 0 };
+        lexer.skip()?;
+        let start = lexer.at;
+        let begins = matches!(lexer.next(), Ok(Token::Keyword(k)) if k == EXCHANGE_STRUCTURE_START);
+        if !begins {
+            return Err(SyntaxError {
+                offset: start,
+                expected: "ISO-10303-21 at the start of an exchange structure",
+            });
+        }
+        lexer.expect(Token::Semicolon, "';' after ISO-10303-21")?;
         let mut instances = BTreeMap::new();
         while let Some(data) = lexer.find_keyword(b"DATA")? {
             lexer.at = data;
@@ -293,7 +307,7 @@ impl Part21 {
     /// assert_eq!(Part21::parse(text.as_bytes()).expect("well formed").instances().count(), 1);
     /// ```
     pub fn to_text(&self, header: &[Instance]) -> String {
-        let mut text = String::from("ISO-10303-21;\nHEADER;\n");
+        let mut text = format!("{EXCHANGE_STRUCTURE_START};\nHEADER;\n");
         for instance in header {
             writeln!(text, "{instance};").expect("writing to a string does not fail");
         }
@@ -748,7 +762,7 @@ END-ISO-10303-21;
 
     #[test]
     fn a_binary_is_a_parameter_of_its_own() {
-        let file = Part21::parse(b"DATA;\n#1=A(\"0F3\",'0F3');\nENDSEC;").expect("parses");
+        let file = Part21::parse(b"ISO-10303-21;\nDATA;\n#1=A(\"0F3\",'0F3');\nENDSEC;").expect("parses");
         assert_eq!(
             file.get(1).expect("#1").first_part().1,
             &[
@@ -773,6 +787,20 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn text_that_does_not_begin_as_an_exchange_structure_is_an_error_at_its_start() {
+        for text in [&b"solid cube\nendsolid cube\n"[..], b"  DATA;\n#1=A();\nENDSEC;", b""] {
+            let error = Part21::parse(text).expect_err("fails");
+            let start = text.iter().take_while(|b| b.is_ascii_whitespace()).count();
+            assert_eq!(error.offset, start, "{text:?}");
+            assert_eq!(error.expected, "ISO-10303-21 at the start of an exchange structure");
+        }
+        let unended = Part21::parse(b"ISO-10303-21\nDATA;").expect_err("fails");
+        assert_eq!(unended.expected, "';' after ISO-10303-21");
+        // Comments and white space may stand before it.
+        assert!(Part21::parse(b"/* written by hand */\n ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;").is_ok());
+    }
+
+    #[test]
     fn a_file_without_data_has_no_instances() {
         let file = Part21::parse(b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n").expect("parses");
         assert_eq!(file.instances().count(), 0);
@@ -780,24 +808,24 @@ END-ISO-10303-21;
 
     #[test]
     fn syntax_errors_name_the_place() {
-        let broken = b"DATA;\n#1=LINE('',#2,#3;\nENDSEC;";
+        let broken = b"ISO-10303-21;\nDATA;\n#1=LINE('',#2,#3;\nENDSEC;";
         let error = Part21::parse(broken).expect_err("fails");
         assert_eq!(error.expected, "',' or ')' after a parameter");
-        let twice = b"DATA;\n#1=A();\n#1=B();\nENDSEC;";
+        let twice = b"ISO-10303-21;\nDATA;\n#1=A();\n#1=B();\nENDSEC;";
         assert_eq!(
             Part21::parse(twice).expect_err("fails").expected,
             "an instance number that occurs once"
         );
-        let unclosed = b"DATA;\n#1=A('open);\nENDSEC;";
+        let unclosed = b"ISO-10303-21;\nDATA;\n#1=A('open);\nENDSEC;";
         assert!(Part21::parse(unclosed).is_err());
     }
 
     #[test]
     fn a_real_beyond_the_range_of_f64_is_a_syntax_error() {
-        let overflowing = b"DATA;\n#1=CARTESIAN_POINT('',(1.E999,0.,0.));\nENDSEC;";
+        let overflowing = b"ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(1.E999,0.,0.));\nENDSEC;";
         let error = Part21::parse(overflowing).expect_err("fails");
         assert_eq!(error.expected, "a real number within the range of f64");
-        let large = b"DATA;\n#1=CARTESIAN_POINT('',(1.E300,-1.E-300,0.));\nENDSEC;";
+        let large = b"ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(1.E300,-1.E-300,0.));\nENDSEC;";
         assert!(Part21::parse(large).is_ok(), "finite reals of any size are read");
     }
 

@@ -4,7 +4,6 @@ export { browserEnvironment } from './browser-environment';
 export { browserFonts } from './browser-fonts';
 export { indexedDbLibrary, LIBRARY_DATABASE } from './browser-library';
 export type { UiEnvironment } from './commands/command';
-export { PART_FILE_EXTENSION } from './commands/part-document';
 export { SPEC_NAMES, SPEC_NUMBERS } from './features/registry';
 export { Shell, type ShellProps } from './components/Shell';
 export type { ViewerFactory } from './context';

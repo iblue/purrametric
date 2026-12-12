@@ -12,6 +12,7 @@ import {
   CheckField,
   ChoiceField,
   CountField,
+  FileField,
   MeasureField,
   Section,
   SelectionBox,
@@ -116,39 +117,25 @@ function ElementsField({
 }
 
 /** The field that reads a file of text: the button, and the name of the file read. */
-function FileField({
+function ToolFileField({
   spec,
   values,
   change,
 }: ParameterFieldProps & { readonly spec: Extract<ParameterSpec, { kind: 'file' }> }) {
   const t = useTranslate();
-  const { environment } = useUiContext();
   const [name, setName] = useState<string | null>(null);
   const text = values[spec.id];
   return (
-    <div className="pm-row">
-      <span className="pm-label">{t(spec.label)}</span>
-      <span className="pm-field">
-        <button
-          type="button"
-          className="pm-btn"
-          title={t(spec.hint)}
-          onClick={() =>
-            void environment.openFile().then((opened) => {
-              if (opened.kind === 'read') {
-                setName(opened.name);
-                change({ [spec.id]: opened.content });
-              }
-            })
-          }
-        >
-          {t('subd.chooseFile')}
-        </button>
-        <span className="pm-li-value">
-          {typeof text === 'string' && text !== '' ? (name ?? t('subd.fileRead')) : ''}
-        </span>
-      </span>
-    </div>
+    <FileField
+      label={spec.label}
+      hint={spec.hint}
+      accept={spec.accept}
+      shown={typeof text === 'string' && text !== '' ? (name ?? t('subd.fileRead')) : ''}
+      read={(read, content) => {
+        setName(read);
+        change({ [spec.id]: content });
+      }}
+    />
   );
 }
 
@@ -274,7 +261,7 @@ function ParameterField(props: ParameterFieldProps) {
     case 'elements':
       return <ElementsField {...props} spec={spec} />;
     case 'file':
-      return <FileField {...props} spec={spec} />;
+      return <ToolFileField {...props} spec={spec} />;
     case 'objects':
       return <ObjectsField {...props} spec={spec} />;
     case 'sections':

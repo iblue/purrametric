@@ -118,8 +118,8 @@ export type ParameterSpec =
   | (ParameterBase & { readonly kind: 'flag'; readonly default: boolean })
   /** Elements of the cage taken from the selection by a button, for what the selection alone cannot tell apart. */
   | (ParameterBase & { readonly kind: 'elements'; readonly elements: SubdKind; readonly hint: MessageKey })
-  /** The text of a file the user chooses. */
-  | (ParameterBase & { readonly kind: 'file'; readonly hint: MessageKey })
+  /** The text of a file the user chooses, of one of the extensions `accept` lists (separated by commas). */
+  | (ParameterBase & { readonly kind: 'file'; readonly hint: MessageKey; readonly accept: string })
   /**
    * Objects of the model picked in the 3D view while the field is active, in the order picked; a pick toggles one. The
    * value is the list of their names.

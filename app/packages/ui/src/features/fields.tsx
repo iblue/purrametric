@@ -660,6 +660,50 @@ export function ValueRow({ label, value }: ValueRowProps) {
   );
 }
 
+/** Properties of a field that reads a file of text. */
+export interface FileFieldProps {
+  readonly label: MessageKey;
+  /** What choosing a file does, the tooltip of the button. */
+  readonly hint: MessageKey;
+  /** The extensions the chooser offers, separated by commas (e.g. `.step,.stp`). */
+  readonly accept: string;
+  /** What the field shows beside the button: what the file read is called, empty before one is read. */
+  readonly shown: string;
+  /** Takes the file the user chose: its name and its content. */
+  readonly read: (name: string, content: string) => void;
+}
+
+/**
+ * The field that reads a file of text: the button that lets the user choose one, and what the file read is called. A
+ * choice that is cancelled, or a file the browser cannot read, changes nothing.
+ */
+export function FileField({ label, hint, accept, shown, read }: FileFieldProps) {
+  const t = useTranslate();
+  const { environment } = useUiContext();
+  return (
+    <div className="pm-row">
+      <span className="pm-label">{t(label)}</span>
+      <span className="pm-field">
+        <button
+          type="button"
+          className="pm-btn"
+          title={t(hint)}
+          onClick={() =>
+            void environment.openFile(accept).then((opened) => {
+              if (opened.kind === 'read') {
+                read(opened.name, opened.content);
+              }
+            })
+          }
+        >
+          {t('pm.chooseFile')}
+        </button>
+        <span className="pm-li-value">{shown}</span>
+      </span>
+    </div>
+  );
+}
+
 /** An option of a choice. */
 export interface ChoiceOption<T extends string> {
   readonly value: T;

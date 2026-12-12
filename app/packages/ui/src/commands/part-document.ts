@@ -284,7 +284,7 @@ export async function askName({ app, ui, t }: CommandContext, purpose: NamingPur
  * None.
  */
 export async function openFromFile({ app, environment }: CommandContext): Promise<void> {
-  const opened = await environment.openFile();
+  const opened = await environment.openFile(PART_FILE_EXTENSION);
   switch (opened.kind) {
     case 'read':
       return app.actions.openPart(opened.content, nameOfFile(opened.name));

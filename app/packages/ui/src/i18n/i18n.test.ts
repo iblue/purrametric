@@ -80,6 +80,35 @@ describe('the dictionaries', () => {
   });
 });
 
+describe('the codes of an import', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Import.Invalid',
+      ...['Syntax', 'Missing', 'Malformed', 'Unsupported', 'Units', 'NoBody', 'Nurbs'].map(
+        (code) => `Import.Step.${code}`,
+      ),
+      ...[
+        'VertexOffCurve',
+        'EmptyEdge',
+        'UnsupportedCurve',
+        'UnsupportedSurface',
+        'Seam',
+        'Fit',
+        'Unbounded',
+        'OutOfTolerance.Body',
+        'OutOfTolerance.Face',
+        'OutOfTolerance.Edge',
+        'OutOfTolerance.Vertex',
+      ].map((code) => `Import.Step.Import.${code}`),
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a meowNURBS fill', () => {
   it('have a text in both languages', () => {
     const codes = [

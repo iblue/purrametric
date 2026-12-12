@@ -217,13 +217,14 @@ impl Seed {
 
 /// Whether `feature` has something that moves with a copy: it changes bodies (it is no construction feature,
 /// [`Feature::is_construction`]: no sketch, no construction plane, point or curve), and it holds content in space
-/// itself that the copy carries ([`Feature::carry`]: the cage of a Subd feature), or one of its references names an
-/// object of a sketch (rule 1) or an object of one of `before`, the seed features before it (rule 2).
+/// itself that the copy carries ([`Feature::holds_content_in_space`]: the cage of a Subd feature, the bodies of an
+/// import), or one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed
+/// features before it (rule 2).
 fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
     if feature.is_construction() {
         return false;
     }
-    if matches!(feature, Feature::Subd(_)) {
+    if feature.holds_content_in_space() {
         return true;
     }
     feature.references().iter().any(|reference| {

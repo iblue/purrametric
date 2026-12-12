@@ -48,7 +48,7 @@ function reducedMotionQuery(reduced: boolean): (reduced: boolean) => void {
 describe('browserEnvironment', () => {
   it('asks for the motion the user set in the system, and tells its changes until told to stop', () => {
     const change = reducedMotionQuery(true);
-    const environment = browserEnvironment('.purr');
+    const environment = browserEnvironment();
     expect(environment.motion()).toBe('reduced');
     const told: string[] = [];
     const stop = environment.onMotionChange((motion) => told.push(motion));
@@ -63,13 +63,26 @@ describe('browserEnvironment', () => {
 
   it('opens a page in a new tab that cannot reach the app', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    browserEnvironment('.purr').openPage('/debug/docs/');
+    browserEnvironment().openPage('/debug/docs/');
     expect(open).toHaveBeenCalledWith('/debug/docs/', '_blank', 'noopener');
   });
 
-  it('reads the file the user chooses, with its name', async () => {
+  it('reads the file the user chooses, with its name, offering the extensions asked for', async () => {
+    const offered: string[] = [];
+    vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      offered.push(this.accept);
+      Object.defineProperty(this, 'files', { value: [new File(['the part'], 'a.step')] });
+      this.dispatchEvent(new Event('change'));
+    });
+    await expect(browserEnvironment().openFile('.step,.stp')).resolves.toEqual({
+      kind: 'read',
+      name: 'a.step',
+      content: 'the part',
+    });
+    expect(offered).toEqual(['.step,.stp']);
+    vi.restoreAllMocks();
     choose(new File(['the part'], 'a.purr'));
-    await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({
+    await expect(browserEnvironment().openFile('.purr')).resolves.toEqual({
       kind: 'read',
       name: 'a.purr',
       content: 'the part',
@@ -78,26 +91,26 @@ describe('browserEnvironment', () => {
 
   it('tells a cancelled choice from a file that cannot be read', async () => {
     choose('cancel');
-    await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'cancelled' });
+    await expect(browserEnvironment().openFile('.purr')).resolves.toEqual({ kind: 'cancelled' });
     vi.restoreAllMocks();
     choose({ name: 'a.purr', text: () => Promise.reject(new Error('the file was removed')) });
-    await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'unreadable' });
+    await expect(browserEnvironment().openFile('.purr')).resolves.toEqual({ kind: 'unreadable' });
   });
 
   it('reads the font the user chooses, with its name, and none that is too large for the kernel', async () => {
     const font = { name: 'A.ttf', size: 3, arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer) };
     choose(font);
     const read = { kind: 'read', name: 'A.ttf', bytes: new Uint8Array([1, 2, 3]) };
-    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual(read);
+    await expect(browserEnvironment().openFont()).resolves.toEqual(read);
     vi.restoreAllMocks();
     choose({ ...font, size: 32 * 1024 * 1024 + 1 });
-    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'tooLarge' });
+    await expect(browserEnvironment().openFont()).resolves.toEqual({ kind: 'tooLarge' });
     vi.restoreAllMocks();
     choose({ ...font, arrayBuffer: () => Promise.reject(new Error('the file was removed')) });
-    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'unreadable' });
+    await expect(browserEnvironment().openFont()).resolves.toEqual({ kind: 'unreadable' });
     vi.restoreAllMocks();
     choose('cancel');
-    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'cancelled' });
+    await expect(browserEnvironment().openFont()).resolves.toEqual({ kind: 'cancelled' });
   });
 
   it('offers content as a download under its name', () => {
@@ -110,7 +123,7 @@ describe('browserEnvironment', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       downloads.push(`${this.download} ${this.href}`);
     });
-    browserEnvironment('.purr').saveFile('the part', 'Part.purr');
+    browserEnvironment().saveFile('the part', 'Part.purr');
     expect(downloads).toEqual(['Part.purr blob:part']);
     expect(urls.revoked).toBe('blob:part');
   });
@@ -125,14 +138,14 @@ describe('browserEnvironment', () => {
       revokeObjectURL: () => undefined,
     });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    browserEnvironment('.purr').saveFile(new Uint8Array([0, 1, 254, 255]), 'Part.stl');
+    browserEnvironment().saveFile(new Uint8Array([0, 1, 254, 255]), 'Part.stl');
     const contents = await Promise.all(blobs.map(async (blob) => Array.from(new Uint8Array(await blob.arrayBuffer()))));
     expect(contents).toEqual([[0, 1, 254, 255]]);
   });
 
   it('asks the browser to confirm', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    expect(browserEnvironment('.purr').confirm('Sure?')).toBe(true);
+    expect(browserEnvironment().confirm('Sure?')).toBe(true);
     expect(window.confirm).toHaveBeenCalledWith('Sure?');
   });
 });

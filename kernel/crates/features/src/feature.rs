@@ -21,6 +21,7 @@ use crate::freeform::FreeformFeature;
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
+use crate::import::ImportFeature;
 use crate::knit::KnitFeature;
 use crate::lip::LipFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
@@ -197,6 +198,8 @@ pub enum Feature {
     SplitLine(SplitLineFeature),
     /// The bodies of the surface of a control cage.
     Subd(SubdFeature),
+    /// The solids and sheets of a STEP file.
+    Import(ImportFeature),
 }
 
 impl Feature {
@@ -237,6 +240,7 @@ impl Feature {
             Feature::Draft(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
             Feature::Subd(f) => f.header(),
+            Feature::Import(f) => f.header(),
         }
     }
 
@@ -286,6 +290,7 @@ impl Feature {
             Feature::Draft(_) => Token::Draft,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
+            Feature::Import(_) => Token::Import,
         }
     }
 
@@ -336,6 +341,7 @@ impl Feature {
             Feature::Draft(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
             Feature::Subd(f) => f.header_mut(),
+            Feature::Import(f) => f.header_mut(),
         }
     }
 
@@ -396,6 +402,7 @@ impl Feature {
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
+            | Feature::Import(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -469,6 +476,7 @@ impl Feature {
             Feature::Draft(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(f) => f.references(),
+            Feature::Import(_) => Vec::new(),
         }
     }
 
@@ -513,6 +521,7 @@ impl Feature {
             Feature::Draft(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
             Feature::Subd(f) => f.set_reference(index, reference),
+            Feature::Import(f) => panic!("{} has no references, none at {index}", f.header().name().to_text()),
         }
     }
 
@@ -666,7 +675,8 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
             | Feature::SplitLine(_)
-            | Feature::Subd(_) => Vec::new(),
+            | Feature::Subd(_)
+            | Feature::Import(_) => Vec::new(),
         }
     }
 
@@ -710,16 +720,25 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
-            | Feature::Subd(_) => {}
+            | Feature::Subd(_)
+            | Feature::Import(_) => {}
         }
     }
 
+    /// Whether the feature holds content in space itself, which its copy carries ([`Feature::carry`]): the cage of a
+    /// Subd feature and the bodies of an import.
+    pub(crate) fn holds_content_in_space(&self) -> bool {
+        matches!(self, Feature::Subd(_) | Feature::Import(_))
+    }
+
     /// Carries what the feature holds in space by `motion`, a rigid motion or a reflection, for its copy: the cage of a
-    /// Subd feature moves ([`SubdFeature::moved`]). Every other feature places what it builds by a sketch, a face, an
-    /// edge or a body, which move with the state of the copy, so it holds nothing to carry.
+    /// Subd feature moves ([`SubdFeature::moved`]), the bodies of an import are moved after it reads them
+    /// ([`ImportFeature::moved`]). Every other feature places what it builds by a sketch, a face, an edge or a body,
+    /// which move with the state of the copy, so it holds nothing to carry.
     pub(crate) fn carry(&mut self, motion: &Transform) {
         match self {
             Feature::Subd(f) => f.moved(motion),
+            Feature::Import(f) => f.moved(motion),
             Feature::Sketch(_)
             | Feature::Extrude(_)
             | Feature::Revolve(_)
@@ -794,7 +813,8 @@ impl Feature {
             | Feature::Lip(_)
             | Feature::Draft(_)
             | Feature::SplitLine(_)
-            | Feature::Subd(_) => Vec::new(),
+            | Feature::Subd(_)
+            | Feature::Import(_) => Vec::new(),
         }
     }
 
@@ -884,6 +904,7 @@ impl Feature {
             Feature::MeowNurbs(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(_)
+            | Feature::Import(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -966,6 +987,7 @@ impl Feature {
             Feature::Draft(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
             Feature::Subd(f) => f.regenerate(ctx),
+            Feature::Import(f) => f.regenerate(ctx),
         }
     }
 
@@ -1022,6 +1044,7 @@ impl Feature {
             | Feature::Draft(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
+            | Feature::Import(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }

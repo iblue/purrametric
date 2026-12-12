@@ -36,9 +36,9 @@ function chosenFile(accept: string): Promise<File | null> {
  * # Preconditions
  * Runs in a browser with a document.
  */
-export function browserEnvironment(accept: string): UiEnvironment {
+export function browserEnvironment(): UiEnvironment {
   return {
-    async openFile() {
+    async openFile(accept) {
       const file = await chosenFile(accept);
       if (file === null) {
         return { kind: 'cancelled' };

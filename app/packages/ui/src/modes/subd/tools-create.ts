@@ -118,6 +118,9 @@ export const FACE_TOOL: SubdTool = {
   },
 };
 
+/** The extension of the OBJ files Import Mesh offers to read. */
+export const OBJ_FILE_EXTENSION = '.obj';
+
 /** The tool Import Mesh: the faces of an OBJ file become components of the cage. */
 export const IMPORT_MESH_TOOL: SubdTool = {
   id: 'importMesh',
@@ -126,7 +129,7 @@ export const IMPORT_MESH_TOOL: SubdTool = {
   needs: [{}],
   preview: false,
   parameters: [
-    { kind: 'file', id: 'text', label: 'subd.param.file', hint: 'subd.hint.chooseFile' },
+    { kind: 'file', id: 'text', label: 'subd.param.file', hint: 'subd.hint.chooseFile', accept: OBJ_FILE_EXTENSION },
     flagParameter('creases', 'subd.param.unweldedCreases'),
   ],
   build(_selected, values) {
