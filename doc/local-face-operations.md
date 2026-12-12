@@ -617,7 +617,10 @@ Nothing new is defined: every Face of the image lies on the image of a Face of t
 | a stub of a column closed by a cap on a sphere | the stub and the column beyond the ball | not taken: not the intersection |
 | an L-shaped block, a block with a hole or a boss | more than the solid | not taken |
 | a Face on another Surface (a cone, a NURBS or swept Surface) | not asked | not taken: the failure of the skin |
+| a solid with a blend left in it (a round on a torus or a cylinder, whose Surface alone has a side) | not asked | not taken: a blend is no Face with a side of its own. The reach widens until the blends are taken out ([The blends left in the solid](#rounds-and-chamfers)), the sharp solid is read by its sides, and the blends are built again |
 | the image turned until it no longer closes (the end of a column turned past parallel to its axis) | reaches the bounds of the cube | the failure of the skin |
+
+**A blend has no side.** A round or a chamfer is the blend of the Edge between its supports ([Rounds and chamfers](#rounds-and-chamfers)), built again on whatever that Edge becomes; read as a side, its Surface would stay where it is while its supports move. Found by a random layout once the check of the pieces asked a shared Face where it bounds each piece: a ball and a column with the round between the sphere and the end left in, the side of the column moved out. The solid passed as a union of the sides of its Faces, the torus of the round among them, and the part of the round along the longer Edge between the sphere and the wider end was missing, without a failure (the volume 0.6 below the general case, one Face fewer). So a solid with a blend left in it is not read by its sides (`sides::side_of_face`); test `a_round_left_in_a_solid_is_no_side_of_a_piece_and_is_built_again_on_what_its_edge_becomes`.
 
 **Not built:** the side of a cone (its two nappes), of a torus whose tube crosses its axis, and of a Surface without an inside.
 

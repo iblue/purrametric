@@ -22,6 +22,7 @@
 //! | a sphere | the ball, or the cube less it |
 //! | a torus whose tube does not reach its axis | the solid of the torus, or the cube less it |
 //! | any other surface, a torus whose tube reaches its axis, a side that would leave the model space | none: the solid is not taken so |
+//! | a blend (a round, a chamfer, a corner or an end of blends), whatever its surface | none: it is the blend of the edge between its supports, no face with a side of its own; the solid is read so once its blends are taken out |
 //!
 //! A solid that is a union of such pieces (two revolves of which the second passes through the first) is the union of
 //! the intersections of the sides of their images. Its pieces are read along its concave edges ([`pieces`]): the
@@ -241,6 +242,17 @@ fn with_side(surface: &Surface) -> Option<Implicit<'_>> {
     }
 }
 
+/// The side of the face `face` ([`with_side`]): that of its surface, and none for a blend. A round, a chamfer and the
+/// corner and end faces of blends are no faces with a shape of their own but the blend of the edge between their
+/// supports, which is built again on whatever that edge becomes; read as a side, the surface of a round would stay
+/// where it is while its supports move. A solid with a blend left in it is not read by its sides.
+fn side_of_face(face: FaceRef<'_>) -> Option<Implicit<'_>> {
+    if face.blend().is_some() {
+        return None;
+    }
+    with_side(face.surface())
+}
+
 /// Whether every face of `faces`, the faces of a piece, has a side and lies in the side of every other face of `faces`
 /// at a point where it bounds the piece, within the linear resolution: what holds where the faces bound the
 /// intersection of their sides, each on its boundary. It needs no boolean and rules most readings out before them: a
@@ -263,7 +275,7 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool
     let mut sides: Vec<(Implicit<'_>, Facing, &Surface)> = Vec::with_capacity(faces.len());
     for &face in faces {
         let face = world.face(face);
-        let Some(implicit) = with_side(face.surface()) else {
+        let Some(implicit) = side_of_face(face) else {
             return false;
         };
         sides.push((implicit, face.facing(), face.surface()));
@@ -632,9 +644,9 @@ fn is_the_union(
 /// the sides of its faces
 /// ([`is_the_same`]); several are its pieces where it is their union ([`is_the_union`]), and the images of the pieces
 /// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
-/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side or
-/// no image surface, the solid is not so, a boolean fails, or the image of a piece is unbounded: a face of it lies on a
-/// face of the cube.
+/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side
+/// ([`side_of_face`]: its surface has none, or it is a blend) or no image surface, the solid is not so, a boolean
+/// fails, or the image of a piece is unbounded: a face of it lies on a face of the cube.
 ///
 /// # Cost
 /// Two intersections of the sides of the faces of each piece, each a boolean per face; for one piece a boolean per
@@ -1272,9 +1284,9 @@ mod tests {
     #[test]
     fn a_face_outside_the_side_of_another_of_its_piece_rules_the_reading_out_before_any_boolean() {
         // A block and a ball lie in the sides of their faces. The top of the foot of an L lies in front of the plane of
-        // its leg, and the faces of a block with a rounded edge outside the cylinder of the round: neither lies in its
-        // sides, and the general case agrees (the intersection of the sides is not the solid, `image_as_union` takes
-        // neither).
+        // its leg; a block with a rounded edge has a blend, which has no side although its cylinder has one: neither
+        // lies in its sides, and the general case agrees (the intersection of the sides is not the solid,
+        // `image_as_union` takes neither).
         let mut world = World::new();
         let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
         let round = ball(&mut world, 2, Vec3::new(4.0, -2.0, 1.0), 7.0);
@@ -1292,6 +1304,22 @@ mod tests {
         let edge =
             crate::blend_tests::edge_between(&world, rounded, Vec3::new(0.0, 0.0, 5.0), Vec3::new(20.0, 0.0, 5.0));
         crate::blend_tests::fillet(&mut world, rounded, &[(vec![edge], 2.0)]).expect("the edge rounded");
+        let round = world
+            .body(rounded)
+            .faces()
+            .find(|f| f.blend().is_some())
+            .expect("the round");
+        assert!(
+            with_side(round.surface()).is_some(),
+            "the cylinder of the round has a side"
+        );
+        assert!(side_of_face(round).is_none(), "the round has none");
+        let beside = world
+            .body(rounded)
+            .faces()
+            .find(|f| f.blend().is_none())
+            .expect("a face of the block");
+        assert!(side_of_face(beside).is_some());
         for body in [l, rounded] {
             let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
             assert!(!lies_in_its_sides(&world, &faces, &[]));

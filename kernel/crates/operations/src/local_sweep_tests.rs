@@ -984,6 +984,42 @@ fn a_ball_and_a_column_whose_features_give_no_image_are_the_union_of_the_sides_o
     }
 }
 
+/// Layout 115 of the fuzz with seed 1: a ball of radius 29.3 and a column of radius 9.5 that starts outside it and
+/// runs through it.
+fn fuzz_layout_1_115() -> Layout {
+    Layout {
+        centre: Vec3::new(-16.472613630519078, -11.072207140639028, -26.40641826284771),
+        radius: 29.280390893007624,
+        start: Vec3::new(1.0829792319830176, -14.133328579808184, 3.360765729618194),
+        along: Vec3::new(-0.6047240492817364, 0.11353205605826854, -0.7883015263637909),
+        seam: Vec3::new(0.6992340701003826, -0.39817135333723774, -0.5937434535154437),
+        width: 9.518739348035204,
+        length: 62.271318777389,
+    }
+}
+
+#[test]
+fn a_round_left_in_a_solid_is_no_side_of_a_piece_and_is_built_again_on_what_its_edge_becomes() {
+    // The round between the sphere and the end is a torus, a surface that has a side. With the side of the column
+    // moved out, the solid with that round left in it has no skin; read as a union of the sides of its faces, the
+    // round among them, its torus would stay where it is, and the part of the round along the longer edge between the
+    // sphere and the wider end would be missing without a failure. A blend has no side: the round is taken out, the
+    // sharp solid is read by its sides, and the round is built again on the whole of its edge. Against the general
+    // case, the ball and the wider column united and rounded.
+    let layout = fuzz_layout_1_115();
+    for distance in [9.252, 25.492] {
+        let case = Case {
+            layout,
+            rounds: vec![[Part::Sphere, Part::End]],
+            radius: ROUND_RADIUS,
+            part: Part::Side,
+            distance,
+        };
+        let outcome = run(&case);
+        assert!(matches!(outcome, Outcome::Same), "the side by {distance}: {outcome:?}");
+    }
+}
+
 /// The solids of the ball on the side of the column, the ball in the frame about `axis` from `x`, with the round
 /// between the sphere and the side.
 fn ball_on_side_rounded(layout: Layout, axis: Vec3, x: Vec3) -> Vec<Measure> {
