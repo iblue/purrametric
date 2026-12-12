@@ -58,7 +58,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeRef, FaceId, FaceRef, Facing,
 use crate::boolean::boolean;
 use crate::prelude::*;
 use crate::skin::Skin;
-use crate::solid_offset::is_concave;
+use crate::solid_offset::{Extent, is_concave};
 use crate::{BoolOp, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SweepCell, SweepEnd};
 
 /// How far the farthest point of a solid of the construction lies from the centre of the cube, in half-sizes of the
@@ -119,6 +119,20 @@ impl Cube {
     /// The diagonal of the cube: the extent of what is built within it.
     fn diagonal(&self) -> f64 {
         2.0 * self.half * sqrt(3.0)
+    }
+
+    /// Whether `face`, a face of a solid built within the cube, lies on a face of the cube: its inner point lies on
+    /// the boundary of the cube within the linear resolution. A side of a face of the model lies inside the cube,
+    /// which holds the solid with room around it ([`Cube::about`]).
+    ///
+    /// # Cost
+    /// The inner point of the face.
+    fn holds_on_its_boundary(&self, face: FaceRef<'_>) -> bool {
+        let reach = (face.point(face.inner_point()) - self.centre).max_norm();
+        match compare_with_tolerance(reach, self.half, LINEAR_RESOLUTION) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        }
     }
 
     /// The cube as a solid, every face named `rest`, the body named `body`.
@@ -1043,9 +1057,11 @@ fn has_the_volume_of(world: &World, body: BodyId, others: &[BodyId]) -> bool {
     }
 }
 
-/// Whether a face of the solid `made` lies on a face of the cube, named `rest`: the solid is unbounded within it.
-fn is_unbounded(world: &World, made: BodyId, rest: &Name) -> bool {
-    world.body(made).faces().any(|face| *face.name() == *rest)
+/// Whether a face of the solid `made`, built within `cube`, lies on a face of the cube
+/// ([`Cube::holds_on_its_boundary`]): the solid is unbounded within it. Told by where the face lies, not by its name:
+/// the faces of the cube carry the name of the solid, and so may a face of the model (the cap that closes a feature).
+fn is_unbounded(world: &World, made: BodyId, cube: Cube) -> bool {
+    world.body(made).faces().any(|face| cube.holds_on_its_boundary(face))
 }
 
 /// Removes those of `bodies` the world still has.
@@ -1140,7 +1156,7 @@ fn is_the_union(
         made.extend(solids.iter().copied());
         let within = !solids.is_empty()
             && solids.iter().all(|&solid| {
-                if is_unbounded(world, solid, rest) {
+                if is_unbounded(world, solid, cube) {
                     return false;
                 }
                 let (target, tool) = (world.copy_body(solid), world.copy_body(body));
@@ -1170,7 +1186,10 @@ fn is_the_union(
 /// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
 /// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side
 /// ([`side_of_face`]: its surface has none, or it is a blend) or no image surface, the solid is not so, a boolean
-/// fails, or the image of a piece is unbounded: a face of it lies on a face of the cube.
+/// fails, or the image of a piece is unbounded where the solid stays ([`Extent::Bounded`]): a face of it lies on a
+/// face of the cube. The image of a solid that is taken away ([`Extent::AsFarAsItsSides`]) may be unbounded: it is
+/// what its sides hold within the cube, which holds the solid with room around it ([`Cube::about`]), so it takes
+/// away what the whole would.
 ///
 /// # Cost
 /// Two intersections of the sides of the faces of each piece, each a boolean per face; for one piece a boolean per
@@ -1181,6 +1200,7 @@ pub(crate) fn image_as_union(
     body: BodyId,
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
+    extent: Extent,
 ) -> Option<Vec<BodyId>> {
     let solid = world.body(body);
     let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
@@ -1226,13 +1246,11 @@ pub(crate) fn image_as_union(
                 .collect::<Option<Vec<_>>>()
         })
         .collect::<Option<_>>()?;
-    // Sides that leave a direction open bound no solid, before or after the images: no boolean is needed to tell.
-    let extent = cube.diagonal();
-    if before
-        .iter()
-        .chain(&after)
-        .any(|sides| leave_a_direction_open(sides, extent))
-    {
+    // Sides that leave a direction open bound no solid: no boolean is needed to tell. The solid is bounded; its
+    // image has to be only where it stays.
+    let size = cube.diagonal();
+    let open = |pieces: &[Vec<(Surface, Facing, Name)>]| pieces.iter().any(|sides| leave_a_direction_open(sides, size));
+    if open(&before) || (extent == Extent::Bounded && open(&after)) {
         return None;
     }
     let rest = name(SkinCell::Body);
@@ -1260,7 +1278,7 @@ pub(crate) fn image_as_union(
         };
         image.extend(made);
     }
-    if image.iter().any(|&made| is_unbounded(world, made, &rest)) {
+    if extent == Extent::Bounded && image.iter().any(|&made| is_unbounded(world, made, cube)) {
         remove_all(world, &image);
         return None;
     }
@@ -1510,7 +1528,7 @@ mod tests {
         ];
         for body in solids {
             let identity = images(&world, body, &[], &FaceImage::identity());
-            let made = image_as_union(&mut world, body, &identity, &keep).expect("its own sides");
+            let made = image_as_union(&mut world, body, &identity, &keep, Extent::Bounded).expect("its own sides");
             let [one] = made[..] else {
                 panic!("one solid, got {made:?}");
             };
@@ -1565,7 +1583,7 @@ mod tests {
             .expect("a plane turns")
             .surface;
         let images = images(&world, body, &[end], &FaceImage::moved(plane));
-        let general = image_as_union(&mut world, body, &images, &keep).expect("its own sides");
+        let general = image_as_union(&mut world, body, &images, &keep, Extent::Bounded).expect("its own sides");
         let skin = world
             .move_faces(body, &[end], &turn, 0.0, keep)
             .expect("the skin")
@@ -1592,11 +1610,87 @@ mod tests {
             .surface;
         let images = images(&world, body, &[end], &FaceImage::moved(plane));
         let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
-        assert_eq!(image_as_union(&mut world, body, &images, &keep), None);
+        assert_eq!(image_as_union(&mut world, body, &images, &keep, Extent::Bounded), None);
         assert_eq!(
             left_over(&world, &before),
             vec![],
             "nothing of the construction is left"
+        );
+    }
+
+    /// The face of `body` whose normal at its inner point is `normal`.
+    fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|face| face.normal(face.inner_point()).coincides(normal, 1e-9))
+            .expect("a face of that normal")
+            .id()
+    }
+
+    #[test]
+    fn a_face_named_as_the_solid_does_not_make_its_solid_unbounded() {
+        // The block 20 × 20 × 10 with its side x = 20 moved out by 5. Its top is named as the solid, as the cap that
+        // closes a feature is: the faces of the cube the sides are cut from carry that name too, and the image is
+        // bounded all the same, since no face of it lies on the cube.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let (side, top) = (facing(&world, body, Vec3::X), facing(&world, body, Vec3::Z));
+        let images = images(&world, body, &[side], &FaceImage::offset(5.0));
+        let capped = |cell: SkinCell<'_>| match cell {
+            SkinCell::Face(face, _) if face == top => keep(SkinCell::Body),
+            cell => keep(cell),
+        };
+        let made = image_as_union(&mut world, body, &images, &capped, Extent::Bounded).expect("its own sides");
+        let [one] = made[..] else {
+            panic!("one solid, got {made:?}");
+        };
+        assert!((volume(&world, one) - 25.0 * 20.0 * 10.0).abs() < 1e-6);
+        assert_eq!(counts(&world, one), (6, 12, 8));
+    }
+
+    #[test]
+    fn the_image_of_what_is_taken_away_reaches_as_far_as_its_sides_let_it() {
+        // The block 20 × 20 × 10, the space of a pocket, with its top turned by a third of a turn about the line along
+        // x through its middle: the turned plane faces down and towards −y, and above it the sides of the block end
+        // nothing. Where the solid stays that is no solid. Where it is taken away, it is what the sides hold: taken
+        // out of a column 20 × 20 × 40 on the same foot, it leaves the wedge under the turned plane, z below
+        // 10 − √3 · (y − 10).
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let top = world.face(facing(&world, body, Vec3::Z));
+        let turn = Transform::from_rotation_about(Vec3::new(10.0, 10.0, 10.0), Vec3::X, 2.0 * PI / 3.0);
+        let turned = top
+            .surface()
+            .set_image(&turn, top.inner_point())
+            .expect("the image of a plane")
+            .surface;
+        let images = images(&world, body, &[top.id()], &FaceImage::moved(turned));
+        let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
+        assert_eq!(image_as_union(&mut world, body, &images, &keep, Extent::Bounded), None);
+        assert_eq!(
+            left_over(&world, &before),
+            vec![],
+            "nothing of the construction is left"
+        );
+        let made = image_as_union(&mut world, body, &images, &keep, Extent::AsFarAsItsSides).expect("its own sides");
+        let [open] = made[..] else {
+            panic!("one solid, got {made:?}");
+        };
+        let column = block(&mut world, 2, Vec3::ZERO, Vec3::new(20.0, 20.0, 40.0));
+        let left = world
+            .boolean(column, &[open], BoolOp::Subtract)
+            .expect("the column less what the sides hold")
+            .bodies;
+        let [wedge] = left[..] else {
+            panic!("one solid, got {left:?}");
+        };
+        let root = sqrt(3.0);
+        let by_hand = 20.0 * (10.0 + 10.0 * root) * (10.0 + 10.0 / root) / 2.0;
+        assert!(
+            (volume(&world, wedge) - by_hand).abs() < 1e-6,
+            "{}",
+            volume(&world, wedge)
         );
     }
 
@@ -1611,7 +1705,10 @@ mod tests {
         let body = done.bodies[0];
         let identity = images(&world, body, &[], &FaceImage::identity());
         let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
-        assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
+        assert_eq!(
+            image_as_union(&mut world, body, &identity, &keep, Extent::Bounded),
+            None
+        );
         assert_eq!(
             left_over(&world, &before),
             vec![],
@@ -1629,7 +1726,7 @@ mod tests {
         let (body, caps) = half_torus(&mut world);
         assert_eq!(caps.len(), 2);
         let images = images(&world, body, &caps, &FaceImage::offset(d));
-        let made = image_as_union(&mut world, body, &images, &keep).expect("its own sides");
+        let made = image_as_union(&mut world, body, &images, &keep, Extent::Bounded).expect("its own sides");
         let [one] = made[..] else {
             panic!("one solid, got {made:?}");
         };
@@ -1826,7 +1923,7 @@ mod tests {
         );
         assert_eq!(sizes(&world, turned), vec![4, 6], "one piece still");
         let identity = images(&world, turned, &[], &FaceImage::identity());
-        let read = image_as_union(&mut world, turned, &identity, &keep).expect("read by its sides");
+        let read = image_as_union(&mut world, turned, &identity, &keep, Extent::Bounded).expect("read by its sides");
         let [image] = read[..] else {
             panic!("one solid");
         };
@@ -1841,7 +1938,7 @@ mod tests {
         let mut world = World::new();
         let (body, end) = crossing_columns(&mut world);
         let moving = images(&world, body, &[end], &FaceImage::moved(turned(&world, end, -80.0)));
-        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("the union of the pieces");
         for &one in &made {
             assert_valid(&mut world, one);
         }
@@ -1851,7 +1948,8 @@ mod tests {
         let (along_x, along_y) = columns_apart(&mut apart);
         let end = end_at(&apart, along_x, 25.0);
         let alone = images(&apart, along_x, &[end], &FaceImage::moved(turned(&apart, end, -80.0)));
-        let moved = image_as_union(&mut apart, along_x, &alone, &keep).expect("the column turned alone");
+        let moved =
+            image_as_union(&mut apart, along_x, &alone, &keep, Extent::Bounded).expect("the column turned alone");
         let general = united(&mut apart, &moved, along_y);
         assert_same_census(&got, &census(&apart, &general));
     }
@@ -1883,7 +1981,7 @@ mod tests {
             .collect();
         assert_eq!(caps.len(), 2, "the caps of the half torus");
         let moving = images(&world, body, &caps, &FaceImage::offset(25.0));
-        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("the union of the pieces");
         for &one in &made {
             assert_valid(&mut world, one);
         }
@@ -1892,7 +1990,8 @@ mod tests {
         let mut apart = World::new();
         let (torus, caps) = half_torus(&mut apart);
         let alone = images(&apart, torus, &caps, &FaceImage::offset(25.0));
-        let moved = image_as_union(&mut apart, torus, &alone, &keep).expect("the half torus moved alone");
+        let moved =
+            image_as_union(&mut apart, torus, &alone, &keep, Extent::Bounded).expect("the half torus moved alone");
         let column = column_of(&mut apart);
         let general = united(&mut apart, &moved, column);
         assert_same_census(&got, &census(&apart, &general));
@@ -1913,7 +2012,10 @@ mod tests {
         assert_eq!(pieces(&world, body).len(), 2);
         let identity = images(&world, body, &[], &FaceImage::identity());
         let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
-        assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
+        assert_eq!(
+            image_as_union(&mut world, body, &identity, &keep, Extent::Bounded),
+            None
+        );
         assert_eq!(
             left_over(&world, &before),
             vec![],
@@ -1985,7 +2087,10 @@ mod tests {
             let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
             assert!(!lies_in_its_sides(&world, &faces, &[]));
             let identity = images(&world, body, &[], &FaceImage::identity());
-            assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
+            assert_eq!(
+                image_as_union(&mut world, body, &identity, &keep, Extent::Bounded),
+                None
+            );
         }
     }
 
@@ -2087,7 +2192,7 @@ mod tests {
         let mut world = World::new();
         let (body, _, top) = columns_on_one_bottom(&mut world);
         let moving = images(&world, body, &[top], &FaceImage::offset(10.0 - NARROW_HEIGHT));
-        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("the union of the pieces");
         for &one in &made {
             assert_valid(&mut world, one);
         }
@@ -2620,7 +2725,7 @@ mod tests {
             pm_trace::TraceLevel::Spans,
             "sides".to_string(),
             pm_trace::monotonic_clock,
-            || image_as_union(&mut world, body, &identity, &keep),
+            || image_as_union(&mut world, body, &identity, &keep, Extent::Bounded),
         );
         assert_eq!(image, None);
         let counters = record.expect("recorded").counters;
@@ -2639,7 +2744,7 @@ mod tests {
             pm_trace::TraceLevel::Spans,
             "sides".to_string(),
             pm_trace::monotonic_clock,
-            || image_as_union(&mut through, body, &identity, &keep),
+            || image_as_union(&mut through, body, &identity, &keep, Extent::Bounded),
         );
         assert!(image.is_some());
         assert!(

@@ -1056,6 +1056,16 @@ pub(crate) enum Reading {
     Pieces,
 }
 
+/// How far the image of a solid may reach ([`regularized`], [`decomposed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// The solid stays: its image is a solid, bounded.
+    Bounded,
+    /// The solid is taken away from another (a depression, a cavity, and every piece of one): its image takes away
+    /// only what is there, so it may reach as far as its sides let it, bounded or not.
+    AsFarAsItsSides,
+}
+
 /// See [`crate::OperationsWorld::offset_solid`].
 pub(crate) fn offset_solid(
     world: &mut World,
@@ -1103,7 +1113,7 @@ pub(crate) fn image_of_solid(
             .all(|face| name(SkinCell::Face(face.id(), face.name())) != whole),
         "the image of a solid names the body as none of its faces: what is no face of the solid carries that name"
     );
-    regularized(world, body, &BTreeSet::new(), &images, &name, reading)
+    regularized(world, body, &BTreeSet::new(), &images, &name, reading, Extent::Bounded)
 }
 
 /// The edges of the skin `skin` across which it brings faces side by side on one surface where the solid given did not
@@ -1396,6 +1406,7 @@ fn regularized(
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
     reading: Reading,
+    extent: Extent,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
     if images.values().all(FaceImage::is_identity) {
         return Ok(vec![unchanged(world, body, name)]);
@@ -1431,7 +1442,7 @@ fn regularized(
         }
         Err(error) => error,
     };
-    decomposed(world, body, caps, images, name, reading)?.ok_or(SolidOffsetError::Skin(failure))
+    decomposed(world, body, caps, images, name, reading, extent)?.ok_or(SolidOffsetError::Skin(failure))
 }
 
 /// The solid `body`, a skin as it is built, with its shells combined: itself where it has one shell. The skin keeps
@@ -1488,6 +1499,10 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// tell it whole. None where no reading gives an image: no piece helps, and the pieces made
 /// are removed; the failure of the reading by features or by the cut where one was found.
 ///
+/// `extent` tells how far the image may reach ([`Extent`]): a lump, B₀, the two parts of a cut and a protrusion reach
+/// as far as `body` may; a cavity and a depression are taken away and may reach as far as their sides let them, and
+/// so may every piece of them.
+///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails; the bodies made are
 /// removed then.
@@ -1504,6 +1519,7 @@ fn decomposed(
     images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
     reading: Reading,
+    extent: Extent,
 ) -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
     // A face of a piece takes the image of the face it comes from, along the other normal where it is turned; a face
     // that comes from one of `kept` keeps its place.
@@ -1528,7 +1544,8 @@ fn decomposed(
     let image_of = |world: &mut World,
                     piece: &Piece,
                     feature: Option<&Feature>,
-                    kept: &[FaceId]|
+                    kept: &[FaceId],
+                    extent: Extent|
      -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
         let closing = piece.caps(&BTreeSet::new(), feature);
         let offset = regularized(
@@ -1541,6 +1558,7 @@ fn decomposed(
                 cell => name(piece.source_of(cell)),
             },
             reading,
+            extent,
         );
         world.remove_body(piece.body);
         match offset {
@@ -1557,17 +1575,24 @@ fn decomposed(
     if world.body(body).shells().count() > 1 {
         let (lumps, cavities) = shell_pieces(world, body);
         // The lumps united, then every cavity taken away.
-        let pieces: Vec<(&Piece, BoolOp)> = lumps
+        let pieces: Vec<(&Piece, BoolOp, Extent)> = lumps
             .iter()
-            .map(|lump| (lump, BoolOp::Unite))
-            .chain(cavities.iter().map(|cavity| (cavity, BoolOp::Subtract)))
+            .map(|lump| (lump, BoolOp::Unite, extent))
+            .chain(
+                cavities
+                    .iter()
+                    .map(|cavity| (cavity, BoolOp::Subtract, Extent::AsFarAsItsSides)),
+            )
             .collect();
         let mut result: Vec<BodyId> = Vec::new();
-        for (k, &(piece, op)) in pieces.iter().enumerate() {
+        for (k, &(piece, op, extent)) in pieces.iter().enumerate() {
             let left = |world: &mut World| {
-                remove_all(world, &pieces[k + 1..].iter().map(|(p, _)| p.body).collect::<Vec<_>>());
+                remove_all(
+                    world,
+                    &pieces[k + 1..].iter().map(|(p, _, _)| p.body).collect::<Vec<_>>(),
+                );
             };
-            let parts = match image_of(world, piece, None, &[]) {
+            let parts = match image_of(world, piece, None, &[], extent) {
                 Ok(Some(parts)) => parts,
                 failed => {
                     left(world);
@@ -1599,14 +1624,14 @@ fn decomposed(
             let Some((base, piece)) = cut_across_faces(world, body) else {
                 return Ok(None);
             };
-            let result = match image_of(world, &base, None, &[]) {
+            let result = match image_of(world, &base, None, &[], extent) {
                 Ok(Some(result)) => result,
                 failed => {
                     world.remove_body(piece.body);
                     return failed;
                 }
             };
-            let parts = match image_of(world, &piece, None, &[]) {
+            let parts = match image_of(world, &piece, None, &[], extent) {
                 Ok(Some(parts)) => parts,
                 failed => {
                     remove_all(world, &result);
@@ -1639,7 +1664,7 @@ fn decomposed(
         };
         let asked = found.iter().any(|(feature, piece)| capped(feature, piece));
         let before = asked.then(|| world.copy_body(base.body));
-        let mut result = match image_of(world, &base, None, &[]) {
+        let mut result = match image_of(world, &base, None, &[], extent) {
             Ok(Some(result)) => result,
             failed => {
                 remove_all(world, &pieces);
@@ -1664,17 +1689,18 @@ fn decomposed(
             let stays = hidden.iter().any(|&(kind, keeps)| kind == feature.kind && keeps);
             let feet: Vec<FaceId> = feature.feet.iter().map(|&(face, _)| face).collect();
             let kept: &[FaceId] = if stays { &feet } else { &[] };
-            let parts = match image_of(world, piece, Some(feature), kept) {
+            // A protrusion stays as the solid does; a depression is taken away.
+            let (op, of_feature) = match feature.kind {
+                FeatureKind::Protrusion => (BoolOp::Unite, extent),
+                FeatureKind::Depression => (BoolOp::Subtract, Extent::AsFarAsItsSides),
+            };
+            let parts = match image_of(world, piece, Some(feature), kept, of_feature) {
                 Ok(Some(parts)) => parts,
                 failed => {
                     remove_all(world, &pieces[k + 1..]);
                     remove_all(world, &result);
                     return failed;
                 }
-            };
-            let op = match feature.kind {
-                FeatureKind::Protrusion => BoolOp::Unite,
-                FeatureKind::Depression => BoolOp::Subtract,
             };
             result = match combined(world, result, parts, op) {
                 Ok(result) => result,
@@ -1700,7 +1726,7 @@ fn decomposed(
     // A solid that is a union of pieces, each the intersection of the sides of its faces, is that of the sides of
     // their images. It is asked where the pieces give no image, and where a protrusion is closed by a cap: the sides
     // tell the feature whole, the cap only as far as its foot.
-    match (sides::image_as_union(world, body, images, name), by_pieces) {
+    match (sides::image_as_union(world, body, images, name, extent), by_pieces) {
         (Some(result), by_pieces) => {
             if let Ok(Some(capped)) = by_pieces {
                 remove_all(world, &capped);
