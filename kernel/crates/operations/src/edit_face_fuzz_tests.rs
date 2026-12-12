@@ -1285,10 +1285,10 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 70] = [
-    1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39,
-    41, 42, 43, 44, 47, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 68, 70, 72, 73, 75, 79, 81, 83,
-    85, 86, 87, 89, 92, 93, 95, 97, 98, 99,
+const PASSING: [usize; 72] = [
+    1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34, 35, 37, 38,
+    39, 41, 42, 43, 44, 47, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68, 70, 72, 73, 75, 79,
+    81, 83, 85, 86, 87, 89, 92, 93, 95, 97, 98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1519,6 +1519,10 @@ fn inspect() {
     }
     let mut world = World::new();
     let bodies = model.united(&mut world).expect("the union");
+    if !case.rounds.is_empty() {
+        let done = rounded(&mut world, &case.model, &bodies, &case.rounds, case.radius);
+        println!("rounds {:?}: {done:?}", case.rounds);
+    }
     println!("before:");
     print_solids(&mut world, &bodies);
     for label in model.parts() {
@@ -1556,6 +1560,10 @@ fn inspect() {
     let built = after.united(&mut general);
     println!("general: {built:?}");
     if let Ok(built) = built {
+        if !case.rounds.is_empty() {
+            let done = rounded(&mut general, &after, &built, &case.rounds, case.radius);
+            println!("rounds of the general case: {done:?}");
+        }
         print_solids(&mut general, &built);
     }
 }

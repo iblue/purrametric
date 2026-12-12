@@ -13,7 +13,8 @@
 //! from the cube and takes one side after the other by the boolean. A plane trims by a sheet over the cube, which
 //! keeps what lies behind it; a cylinder, a sphere and a torus give a solid of their own, the column of the cylinder
 //! through the cube, the ball, the solid of the torus, and the side is that solid or the cube less it. What reaches a
-//! face of the cube or an end of a column is unbounded within the cube and no solid.
+//! face of the cube or an end of a column is unbounded within the cube and no solid; sides that leave a direction
+//! open (a cylinder and the plane of one end) are told so before any boolean ([`leave_a_direction_open`]).
 //!
 //! | The surface of a face | Its side within the cube |
 //! |---|---|
@@ -31,7 +32,8 @@
 //!
 //! The same reading tells where a skin of the solid is no longer the union of the images of its pieces
 //! ([`not_the_union`]), without building them: a vertex of a cut that lies beyond the side of a face of its piece,
-//! two faces that share no piece and meet along a convex edge.
+//! two faces that share no piece and meet along a convex edge, a corner of a piece that lay inside another and lies
+//! outside every other.
 //!
 //! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column; the
 //! questions of a skin take no boolean.
@@ -109,6 +111,11 @@ impl Cube {
             Comparison::Less | Comparison::Within => false,
         };
         (misses, signed)
+    }
+
+    /// The diagonal of the cube: the extent of what is built within it.
+    fn diagonal(&self) -> f64 {
+        2.0 * self.half * sqrt(3.0)
     }
 
     /// The cube as a solid, every face named `rest`, the body named `body`.
@@ -304,6 +311,55 @@ fn lies_in_its_sides(world: &World, faces: &[FaceId], shared: &[FaceId]) -> bool
     })
 }
 
+/// Whether the sides `sides`, each the surface and the facing of a face, leave a direction open: one along which
+/// what they hold in common ends nowhere, within the linear resolution over the extent `size`. Such sides bound no
+/// solid, which is told here without a boolean. A ball and the solid of a torus end every direction; the inside of a
+/// cylinder ends every direction but the two along its axis; a half-space ends the directions that leave it; the
+/// outside of a cylinder, a sphere or a torus ends none. So a direction is open where no side is a ball or the solid
+/// of a torus, and
+///
+/// - the insides of cylinders have one axis, and along it or against it no half-space ends, or
+/// - no side is the inside of a cylinder, and the half-spaces leave a direction open ([`Vec3::open_direction`]).
+///
+/// False is no promise that the sides bound a solid within the cube: what ends beyond the cube is unbounded within
+/// it, and nothing may be left at all; the booleans tell.
+///
+/// # Preconditions
+/// `size` ≥ 0.
+///
+/// # Cost
+/// O(n³) dot products for n planes, one vector per plane and per cylinder.
+fn leave_a_direction_open(sides: &[(Surface, Facing, Name)], size: f64) -> bool {
+    let mut outward: Vec<Vec3> = Vec::new();
+    let mut axes: Vec<Vec3> = Vec::new();
+    for (surface, facing, _) in sides {
+        match (surface, facing) {
+            (Surface::Sphere(_) | Surface::Torus(_), Facing::Outward) => return false,
+            (Surface::Plane(plane), Facing::Outward) => outward.push(plane.frame().z()),
+            (Surface::Plane(plane), Facing::Inward) => outward.push(-plane.frame().z()),
+            (Surface::Cylinder(cylinder), Facing::Outward) => axes.push(cylinder.frame().z()),
+            _ => {}
+        }
+    }
+    let Some((&axis, rest)) = axes.split_first() else {
+        return Vec3::open_direction(&outward, size, LINEAR_RESOLUTION).is_some();
+    };
+    if !rest
+        .iter()
+        .all(|other| axis.is_parallel_within(*other, size, LINEAR_RESOLUTION))
+    {
+        return false;
+    }
+    [axis, -axis].into_iter().any(|direction| {
+        outward
+            .iter()
+            .all(|normal| match normal.side_within(direction, size, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            })
+    })
+}
+
 /// How far the point `point` lies beyond the side of a face with the signed distance `implicit` of its surface and the
 /// facing `facing`: positive in front of the face, negative in its side. The material lies on the side away from the
 /// normal of the face: below the surface where the face faces as the surface does.
@@ -341,9 +397,11 @@ fn piece_sets(world: &World, body: BodyId) -> Vec<BTreeSet<FaceId>> {
 /// - a vertex of a cut lies beyond the side of a face of its piece ([`outgrown`]): the skin has uncovered a corner of
 ///   a piece that the solid hid, with the faces the solid showed;
 /// - two faces that share no piece meet along a convex edge ([`met_convexly`]): the skin has cut one piece by a face
-///   of another, where a union has them meet along concave edges.
+///   of another, where a union has them meet along concave edges;
+/// - a corner of a piece on a face that moved lay inside another piece and lies outside every other piece
+///   ([`uncovered_corner`]): the corner has come out of the piece that hid it, where the skin has no face to cut.
 ///
-/// Both hold in the solid given, by how its pieces are read: its faces hang together across the edges that are not
+/// All hold in the solid given, by how its pieces are read: its faces hang together across the edges that are not
 /// concave.
 ///
 /// # Preconditions
@@ -351,10 +409,195 @@ fn piece_sets(world: &World, body: BodyId) -> Vec<BTreeSet<FaceId>> {
 ///
 /// # Cost
 /// The reading of the solid along its concave edges ([`pieces`]: the convexity of every edge at one place); then that
-/// of [`outgrown`] and of [`met_convexly`].
+/// of [`outgrown`], of [`met_convexly`] and of [`uncovered_corner`].
 pub(crate) fn not_the_union(world: &World, body: BodyId, skin: &Skin) -> Option<(FaceId, FaceId)> {
     let pieces = piece_sets(world, body);
-    outgrown(world, body, skin, &pieces).or_else(|| met_convexly(world, skin, &pieces))
+    outgrown(world, body, skin, &pieces)
+        .or_else(|| met_convexly(world, skin, &pieces))
+        .or_else(|| uncovered_corner(world, skin, &pieces))
+}
+
+/// The sides of the faces of a piece, each with the facing of its face, in the order of the faces.
+type Sides<'w> = Vec<(Implicit<'w>, Facing)>;
+
+/// The sides of `faces` ([`side_of_face`]); none where one of them has none.
+fn sides_of<'w>(faces: &[FaceRef<'w>]) -> Option<Sides<'w>> {
+    faces
+        .iter()
+        .map(|&face| side_of_face(face).map(|side| (side, face.facing())))
+        .collect()
+}
+
+/// Where `point` lies to the piece with the sides `sides`, within `tol`: `Less` in every side, `Greater` beyond one,
+/// `Within` otherwise, on the boundary of the piece.
+fn against_sides(sides: &Sides<'_>, point: Vec3, tol: f64) -> Comparison {
+    let mut on_the_boundary = false;
+    for (side, facing) in sides {
+        match classify(beyond_side(side, *facing, point), tol) {
+            Comparison::Less => {}
+            Comparison::Within => on_the_boundary = true,
+            Comparison::Greater => return Comparison::Greater,
+        }
+    }
+    if on_the_boundary {
+        Comparison::Within
+    } else {
+        Comparison::Less
+    }
+}
+
+/// The plane of the face `face`; none where its surface is another.
+fn plane_of<'w>(face: FaceRef<'w>) -> Option<&'w Plane> {
+    match face.surface() {
+        Surface::Plane(plane) => Some(plane),
+        _ => None,
+    }
+}
+
+/// The corner of a piece bounded by the planes `planes`, with the sides `sides` in the same order, where its faces
+/// `three` meet: the point where the three planes meet ([`Plane::meeting_point`]) and the tolerance it is known
+/// within, the linear resolution times the lever of the point. None where the planes meet in no point or the point
+/// lies beyond the side of another face of the piece: the three faces have no corner of the piece.
+fn corner_of(planes: &[&Plane], sides: &Sides<'_>, three: [usize; 3]) -> Option<(Vec3, f64)> {
+    let [a, b, c] = three;
+    let (point, lever) = planes[a].meeting_point(planes[b], planes[c])?;
+    let tol = LINEAR_RESOLUTION * lever;
+    let held = sides
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| !three.contains(k))
+        .all(
+            |(_, (side, facing))| match classify(beyond_side(side, *facing, point), tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            },
+        );
+    held.then_some((point, tol))
+}
+
+/// A face that moved in `skin`, a skin of a solid with the pieces `pieces`, and another face of its piece, where a
+/// corner of that piece on the two lay inside another piece and lies outside every other piece after the images; none
+/// where every corner the solid hid stays hidden. A corner of a piece is the point where three of its faces meet,
+/// within the sides of all its other faces ([`corner_of`]). One that lies inside another piece is no vertex of the
+/// solid, and stays inside a piece in the image: where a face of the corner moves it out of every other piece, the
+/// solid has a vertex there that the skin has not, with new faces and edges around it (the corner of a block inside
+/// another, pushed out through a face of the other that the block did not touch).
+///
+/// Asked of the corners on a face whose surface changed, of a piece whose faces are flat before and after. Inside is
+/// within every side of another piece by more than the tolerance of the corner, outside is beyond one side of every
+/// other piece by more than it; a corner on the boundary of a piece is neither. A corner that lay inside no piece is
+/// not asked: the solid did not hide it (a piece need not be the intersection of the sides of its faces). Where a
+/// corner is found, every piece is asked whether it lies in the sides of its own faces in the solid given
+/// ([`lies_in_its_sides`]); where one does not, or a face of another piece has no side or no image, what the pieces
+/// hold is not known by their sides, and no corner is named.
+///
+/// # Preconditions
+/// `skin` is a skin of the solid whose pieces `pieces` are ([`piece_sets`]), and `world` holds both.
+///
+/// # Cost
+/// Nothing where the solid is one piece or no face moved. Else per face that moved and pair of other faces of its
+/// piece two points where three planes meet and a signed distance per face of the solid, without an evaluation of a
+/// face; where a corner is found, a point per face and a signed distance per pair of faces of each piece.
+fn uncovered_corner(world: &World, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Option<(FaceId, FaceId)> {
+    if pieces.len() < 2 {
+        return None;
+    }
+    let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
+    let moved = |face: &FaceId| {
+        image_of
+            .get(face)
+            .is_some_and(|&image| world.face(image).surface() != world.face(*face).surface())
+    };
+    if !pieces.iter().any(|piece| piece.iter().any(moved)) {
+        return None;
+    }
+    // The faces of every piece before and after the images, and their sides; none after where a face has no image.
+    let before: Vec<Vec<FaceRef<'_>>> = pieces
+        .iter()
+        .map(|piece| piece.iter().map(|&face| world.face(face)).collect())
+        .collect();
+    let after: Vec<Option<Vec<FaceRef<'_>>>> = pieces
+        .iter()
+        .map(|piece| {
+            piece
+                .iter()
+                .map(|face| image_of.get(face).map(|&image| world.face(image)))
+                .collect()
+        })
+        .collect();
+    let sides_before: Vec<Option<Sides<'_>>> = before.iter().map(|faces| sides_of(faces)).collect();
+    let sides_after: Vec<Option<Sides<'_>>> = after
+        .iter()
+        .map(|faces| faces.as_ref().and_then(|faces| sides_of(faces)))
+        .collect();
+    // Whether every piece lies in the sides of its own faces in the solid given.
+    let read_by_their_sides = || {
+        (0..pieces.len()).all(|k| {
+            let faces: Vec<FaceId> = pieces[k].iter().copied().collect();
+            let shared: Vec<FaceId> = faces
+                .iter()
+                .copied()
+                .filter(|face| {
+                    pieces
+                        .iter()
+                        .enumerate()
+                        .any(|(j, other)| j != k && other.contains(face))
+                })
+                .collect();
+            lies_in_its_sides(world, &faces, &shared)
+        })
+    };
+    for k in (0..pieces.len()).filter(|&k| pieces[k].iter().any(moved)) {
+        let (Some(own_before), Some(own_after), Some(faces_after)) = (&sides_before[k], &sides_after[k], &after[k])
+        else {
+            continue;
+        };
+        let planes_before: Option<Vec<&Plane>> = before[k].iter().map(|&face| plane_of(face)).collect();
+        let planes_after: Option<Vec<&Plane>> = faces_after.iter().map(|&face| plane_of(face)).collect();
+        let (Some(planes_before), Some(planes_after)) = (planes_before, planes_after) else {
+            continue;
+        };
+        // The other pieces by their sides before and after; none where one of them has a face without a side.
+        let others: Option<Vec<(&Sides<'_>, &Sides<'_>)>> = (0..pieces.len())
+            .filter(|&j| j != k)
+            .map(|j| Some((sides_before[j].as_ref()?, sides_after[j].as_ref()?)))
+            .collect();
+        let Some(others) = others else {
+            continue;
+        };
+        let sources: Vec<FaceId> = pieces[k].iter().copied().collect();
+        for m in (0..sources.len()).filter(|&m| moved(&sources[m])) {
+            for g in (0..sources.len()).filter(|&g| g != m) {
+                for h in (g + 1..sources.len()).filter(|&h| h != m) {
+                    let Some((was, known_within)) = corner_of(&planes_before, own_before, [m, g, h]) else {
+                        continue;
+                    };
+                    let was_hidden = others
+                        .iter()
+                        .any(|(other, _)| match against_sides(other, was, known_within) {
+                            Comparison::Less => true,
+                            Comparison::Within | Comparison::Greater => false,
+                        });
+                    if !was_hidden {
+                        continue;
+                    }
+                    let Some((is, known_within)) = corner_of(&planes_after, own_after, [m, g, h]) else {
+                        continue;
+                    };
+                    let is_shown = others
+                        .iter()
+                        .all(|(_, other)| match against_sides(other, is, known_within) {
+                            Comparison::Greater => true,
+                            Comparison::Less | Comparison::Within => false,
+                        });
+                    if is_shown {
+                        return read_by_their_sides().then_some((sources[m], sources[g]));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Two faces of a solid that share none of its pieces `pieces` and whose images in `skin`, a skin of the solid, meet
@@ -834,8 +1077,10 @@ fn is_the_union(
 
 /// The image of the solid `body` as the union of the intersections of the sides of the images of the faces of its
 /// pieces, where the solid is such a union ([`pieces`]): per face of it its image in `images`, whose surface has a
-/// closed form ([`FaceImage::surface_of`]). Each piece first lies in its own sides ([`lies_in_its_sides`]), without a
-/// boolean, a face that several pieces have asked where it bounds each. One piece is the solid as the intersection of
+/// closed form ([`FaceImage::surface_of`]). Each piece first lies in its own sides ([`lies_in_its_sides`]), a face
+/// that several pieces have asked where it bounds each, and neither its sides nor those of its images leave a
+/// direction open ([`leave_a_direction_open`]: a boss with parallel sides, whose start is no face), both without a
+/// boolean. One piece is the solid as the intersection of
 /// the sides of its faces
 /// ([`is_the_same`]); several are its pieces where it is their union ([`is_the_union`]), and the images of the pieces
 /// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
@@ -897,6 +1142,15 @@ pub(crate) fn image_as_union(
                 .collect::<Option<Vec<_>>>()
         })
         .collect::<Option<_>>()?;
+    // Sides that leave a direction open bound no solid, before or after the images: no boolean is needed to tell.
+    let extent = cube.diagonal();
+    if before
+        .iter()
+        .chain(&after)
+        .any(|sides| leave_a_direction_open(sides, extent))
+    {
+        return None;
+    }
     let rest = name(SkinCell::Body);
     let whole = rest.clone();
     let is_it = match &before[..] {
@@ -1903,6 +2157,288 @@ mod tests {
         let pieces = piece_sets(&world, alone);
         assert_eq!(pieces.len(), 1);
         assert_eq!(met_convexly(&world, &skin, &pieces), None);
+    }
+
+    /// A square bar along y from 10 to 20, turned by 45° about its axis so that an edge of it points down: between
+    /// the planes x + z = 17 and 33 and x − z = −3 and `right`. With `right` = 13 its lowest edge lies at x = 15 and
+    /// z = 2.
+    fn bar_on_edge(world: &mut World, right: f64) -> BodyId {
+        // The corner where x + z = s and x − z = d, on the plane y = 10.
+        let corner = |s: f64, d: f64| Vec3::new((s + d) / 2.0, 10.0, (s - d) / 2.0);
+        let c = [
+            corner(17.0, right),
+            corner(17.0, -3.0),
+            corner(33.0, -3.0),
+            corner(33.0, right),
+        ];
+        let loops = [ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        }];
+        let front = Frame::new(Vec3::new(0.0, 10.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        extruded_from(world, 2, front, &loops, 10.0)
+    }
+
+    /// The plate from the origin to (30, 30, 4) with [`bar_on_edge`] dipping into its top: the lowest edge of the bar
+    /// and the two corners at its ends lie inside the plate, and the bar leaves the plate through its top alone.
+    fn bar_dipping_into_a_plate(world: &mut World, right: f64) -> BodyId {
+        let plate = block(world, 1, Vec3::ZERO, Vec3::new(30.0, 30.0, 4.0));
+        let bar = bar_on_edge(world, right);
+        let [body] = united(world, &[bar], plate)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    /// The face of the bar on the plane x − z = 13, which faces down and towards +x.
+    fn lower_right(world: &World, body: BodyId) -> FaceId {
+        plane_face(
+            world,
+            body,
+            Vec3::new(1.0, 0.0, -1.0) * (1.0 / sqrt(2.0)),
+            13.0 / sqrt(2.0),
+        )
+    }
+
+    #[test]
+    fn a_corner_moved_within_the_piece_that_hides_it_stays_hidden() {
+        // The lower right face of the bar moved out from x − z = 13 to 15: the lowest edge of the bar goes to x = 16
+        // and z = 1, still inside the plate. The skin is the image.
+        let mut world = World::new();
+        let body = bar_dipping_into_a_plate(&mut world, 13.0);
+        let face = lower_right(&world, body);
+        let skin = skin_of(&mut world, body, face, 2.0 / sqrt(2.0));
+        assert_eq!(uncovered_corner(&world, &skin, &piece_sets(&world, body)), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        let got = census(&world, &[skin.body]);
+        let mut anew = World::new();
+        let general = bar_dipping_into_a_plate(&mut anew, 15.0);
+        assert_same_census(&got, &census(&anew, &[general]));
+    }
+
+    #[test]
+    fn a_corner_moved_out_of_the_piece_that_hides_it_is_no_vertex_of_the_skin() {
+        // The face moved out to x − z = 19: the lowest edge of the bar goes to x = 18 and z = −1, below the plate, and
+        // its two ends with it. They are corners of the bar on the moved face, the solid shows neither, and the plate
+        // no longer holds them: the bar comes out through the bottom of the plate, which it did not touch. The skin
+        // moves the foot of the bar on the top and nothing else; it is 10 short, a prism of 2 × 1 / 2 over 10.
+        let mut world = World::new();
+        let body = bar_dipping_into_a_plate(&mut world, 13.0);
+        let face = lower_right(&world, body);
+        let lower_left = plane_face(
+            &world,
+            body,
+            Vec3::new(-1.0, 0.0, -1.0) * (1.0 / sqrt(2.0)),
+            -17.0 / sqrt(2.0),
+        );
+        let ends = [(-Vec3::Y, -10.0), (Vec3::Y, 20.0)].map(|(normal, at)| plane_face(&world, body, normal, at));
+        let skin = skin_of(&mut world, body, face, 6.0 / sqrt(2.0));
+        let pieces = piece_sets(&world, body);
+        assert_eq!(outgrown(&world, body, &skin, &pieces), None);
+        assert_eq!(met_convexly(&world, &skin, &pieces), None);
+        let (moved, other) = uncovered_corner(&world, &skin, &pieces).expect("a corner out of the plate");
+        assert_eq!(moved, face);
+        assert!(other == lower_left || ends.contains(&other), "{other:?}");
+        assert_eq!(not_the_union(&world, body, &skin), Some((moved, other)));
+        assert_valid(&mut world, skin.body);
+        let short = volume(&world, skin.body);
+        world.remove_body(skin.body);
+
+        let made = world
+            .local_operation(body, &[face], |_| FaceImage::offset(6.0 / sqrt(2.0)), keep)
+            .expect("the bar through the plate");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+        let mut anew = World::new();
+        let general = bar_dipping_into_a_plate(&mut anew, 19.0);
+        assert_same_census(&got, &census(&anew, &[general]));
+        assert!((got[0].3 - short - 10.0).abs() < 1e-6, "{short} against {got:?}");
+    }
+
+    #[test]
+    fn a_corner_beside_a_piece_that_does_not_lie_in_its_own_sides_is_not_asked() {
+        // The bar dips into a stepped plate, whose upper level lies outside the side of its lower top: what the plate
+        // holds is not told by the sides of its faces, and a corner of the bar is not asked against it.
+        let mut world = World::new();
+        let low = block(&mut world, 1, Vec3::ZERO, Vec3::new(30.0, 30.0, 4.0));
+        let high = block(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 30.0, 8.0));
+        let bar = bar_on_edge(&mut world, 13.0);
+        let [plate] = united(&mut world, &[high], low)[..] else {
+            panic!("one plate");
+        };
+        let [body] = united(&mut world, &[bar], plate)[..] else {
+            panic!("one solid");
+        };
+        name_all(&mut world);
+        let face = lower_right(&world, body);
+        let skin = skin_of(&mut world, body, face, 6.0 / sqrt(2.0));
+        assert_eq!(uncovered_corner(&world, &skin, &piece_sets(&world, body)), None);
+    }
+
+    #[test]
+    fn a_corner_that_the_solid_never_hid_is_not_asked() {
+        // The bar stands on a plate from z = 3 to 4, and what the union has below the plate is cut away: the lowest
+        // edge of the bar, at z = 2, would lie in the air below the plate. The planes of the bar meet there, but the
+        // solid has nothing there and hides nothing: it is not the union of the sides of its pieces. Moving the lower
+        // face moves that point of the planes, which says nothing about the solid, and the skin is its image.
+        let mut world = World::new();
+        let plate = block(&mut world, 1, Vec3::new(0.0, 0.0, 3.0), Vec3::new(30.0, 30.0, 4.0));
+        let bar = bar_on_edge(&mut world, 13.0);
+        let [whole] = united(&mut world, &[bar], plate)[..] else {
+            panic!("one solid");
+        };
+        let below = block(
+            &mut world,
+            3,
+            Vec3::new(-10.0, -10.0, -10.0),
+            Vec3::new(40.0, 40.0, 3.0),
+        );
+        let cut = world
+            .boolean(whole, &[below], BoolOp::Subtract)
+            .expect("cut below the plate");
+        world.merge_faces_along(&cut.edges);
+        let [body] = cut.bodies[..] else {
+            panic!("one solid");
+        };
+        name_all(&mut world);
+        assert_eq!(counts(&world, body), (12, 27, 18), "the plate with the bar above it");
+        let face = lower_right(&world, body);
+        let skin = skin_of(&mut world, body, face, 6.0 / sqrt(2.0));
+        let pieces = piece_sets(&world, body);
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(uncovered_corner(&world, &skin, &pieces), None);
+        assert_eq!(not_the_union(&world, body, &skin), None);
+        assert_valid(&mut world, skin.body);
+        // The same solid with the plate down to z = 0 hides the corner, and the same motion uncovers it.
+        let mut hiding = World::new();
+        let thick = bar_dipping_into_a_plate(&mut hiding, 13.0);
+        let face = lower_right(&hiding, thick);
+        let skin = skin_of(&mut hiding, thick, face, 6.0 / sqrt(2.0));
+        assert!(uncovered_corner(&hiding, &skin, &piece_sets(&hiding, thick)).is_some());
+    }
+
+    /// The side of a face on the plane through `origin` with the outer normal `normal`.
+    fn half_space(origin: Vec3, normal: Vec3) -> (Surface, Facing, Name) {
+        let frame = Frame::new(origin, normal, normal.any_perpendicular()).expect("not parallel");
+        (
+            Surface::Plane(Plane::new(frame)),
+            Facing::Outward,
+            Name::numbered(None, Token::Side, 1),
+        )
+    }
+
+    /// The side of a face on the cylinder of radius 5 about the line through `origin` along `axis`, facing `facing`.
+    fn round_side(origin: Vec3, axis: Vec3, facing: Facing) -> (Surface, Facing, Name) {
+        let frame = Frame::new(origin, axis, axis.any_perpendicular()).expect("not parallel");
+        (
+            Surface::Cylinder(pm_geometry::Cylinder::new(frame, 5.0)),
+            facing,
+            Name::numbered(None, Token::Side, 2),
+        )
+    }
+
+    #[test]
+    fn sides_leave_a_direction_open_where_nothing_ends_what_they_hold_along_it() {
+        let extent = 100.0;
+        let top = half_space(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let bottom = half_space(Vec3::ZERO, -Vec3::Z);
+        let walls = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y].map(|normal| half_space(normal * 8.0, normal));
+        let shaft = round_side(Vec3::ZERO, Vec3::Z, Facing::Outward);
+        let hole = round_side(Vec3::ZERO, Vec3::Z, Facing::Inward);
+        let across = round_side(Vec3::ZERO, Vec3::X, Facing::Outward);
+        let with = |sides: &[&(Surface, Facing, Name)]| -> Vec<(Surface, Facing, Name)> {
+            sides.iter().map(|&side| side.clone()).collect()
+        };
+        let block: Vec<&(Surface, Facing, Name)> = walls.iter().chain([&top, &bottom]).collect();
+        // A block is bounded; without its top it is open upwards; a hole through it ends nothing and opens nothing.
+        assert!(!leave_a_direction_open(&with(&block), extent));
+        assert!(leave_a_direction_open(&with(&block[..5]), extent));
+        let mut drilled = block.clone();
+        drilled.push(&hole);
+        assert!(!leave_a_direction_open(&with(&drilled), extent));
+        assert!(leave_a_direction_open(&with(&[&hole]), extent));
+        // A column is bounded by its two ends; with one end it is open along its axis away from that end, whichever
+        // end it is; a boss with parallel sides and a top is a column with one end.
+        assert!(!leave_a_direction_open(&with(&[&shaft, &top, &bottom]), extent));
+        assert!(leave_a_direction_open(&with(&[&shaft, &top]), extent));
+        assert!(leave_a_direction_open(&with(&[&shaft, &bottom]), extent));
+        assert!(leave_a_direction_open(&with(&[&shaft]), extent));
+        // An end along the axis ends neither direction of it; a wall across the axis does not help.
+        assert!(leave_a_direction_open(&with(&[&shaft, &walls[0]]), extent));
+        // Two cylinders across each other hold a bounded region; two along one axis are one shaft.
+        assert!(!leave_a_direction_open(&with(&[&shaft, &across]), extent));
+        let beside = round_side(Vec3::new(2.0, 0.0, 0.0), Vec3::Z, Facing::Outward);
+        assert!(leave_a_direction_open(&with(&[&shaft, &beside, &top]), extent));
+        // A ball and the solid of a torus end every direction, whatever else there is.
+        let ball_frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let ball = (
+            Surface::Sphere(pm_geometry::Sphere::new(ball_frame, 5.0)),
+            Facing::Outward,
+            Name::numbered(None, Token::Side, 3),
+        );
+        let ring = (
+            Surface::Torus(pm_geometry::Torus::new(ball_frame, 20.0, 5.0)),
+            Facing::Outward,
+            Name::numbered(None, Token::Side, 4),
+        );
+        assert!(!leave_a_direction_open(&with(&[&ball]), extent));
+        assert!(!leave_a_direction_open(&with(&[&ring, &top]), extent));
+        // The outside of a ball ends nothing.
+        let hollow = (ball.0.clone(), Facing::Inward, ball.2.clone());
+        assert!(leave_a_direction_open(&with(&[&hollow, &top]), extent));
+    }
+
+    #[test]
+    fn a_boss_with_parallel_sides_is_ruled_out_without_a_boolean() {
+        // The column standing in a block: its start is no face, and the sides of its faces, a cylinder and the plane
+        // of its top, leave the direction down its axis open. The general case, which builds the column through the
+        // cube and finds it on a face of the cube, agrees; here no boolean is taken.
+        let mut world = World::new();
+        let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let frame = Frame::new(Vec3::new(20.0, 20.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let column = column_on(&mut world, 2, frame, 5.0, 30.0);
+        let done = world.boolean(solid, &[column], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let body = done.bodies[0];
+        name_all(&mut world);
+        let identity = images(&world, body, &[], &FaceImage::identity());
+        let (image, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "sides".to_string(),
+            pm_trace::monotonic_clock,
+            || image_as_union(&mut world, body, &identity, &keep),
+        );
+        assert_eq!(image, None);
+        let counters = record.expect("recorded").counters;
+        assert_eq!(counters.get(pm_trace::Counter::FaceIntersections), 0);
+        // The block and a column through it, both ends shown, are read so, with booleans.
+        let mut through = World::new();
+        let solid = block(&mut through, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let frame = Frame::new(Vec3::new(20.0, 20.0, -10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let column = column_on(&mut through, 2, frame, 5.0, 40.0);
+        let done = through.boolean(solid, &[column], BoolOp::Unite).expect("united");
+        through.merge_faces_along(&done.edges);
+        let body = done.bodies[0];
+        name_all(&mut through);
+        let identity = images(&through, body, &[], &FaceImage::identity());
+        let (image, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "sides".to_string(),
+            pm_trace::monotonic_clock,
+            || image_as_union(&mut through, body, &identity, &keep),
+        );
+        assert!(image.is_some());
+        assert!(
+            record
+                .expect("recorded")
+                .counters
+                .get(pm_trace::Counter::FaceIntersections)
+                > 0
+        );
     }
 
     #[test]

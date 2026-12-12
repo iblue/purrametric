@@ -33,6 +33,7 @@
 //! The pieces are temporary bodies of the world, removed once their offsets exist; the offset may be empty (a ring
 //! thinner than twice the distance) or fall into several solids.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1480,11 +1481,12 @@ fn shells_combined(world: &mut World, body: BodyId) -> Result<Vec<BodyId>, Solid
 /// its caps and those of `body` (`caps`) as the cuts taken already; a piece of which nothing is left is left out of
 /// the union or the difference ([`combined`]). Without features, a cut across several faces ([`cut_across_faces`]).
 /// Where neither gives an image (none is found, the image of a piece fails, their combination fails, or a cap shows
-/// in it, [`shows_a_cap`]), the solid
-/// read as a union of pieces each the intersection of the sides of its faces ([`sides::image_as_union`]): every
-/// reading that holds gives the image of the solid, so the order decides only what is tried first. None where no
-/// reading gives an image: no piece helps, and the pieces made are removed; the failure of the reading by features or
-/// by the cut where one was found.
+/// in it, [`shows_a_cap`]), and where a protrusion is closed by a cap, the solid read as a union of pieces each the
+/// intersection of the sides of its faces ([`sides::image_as_union`]): pieces closed by their own faces are known
+/// whole and are the image, and so is a depression closed by a cap, beyond which lies nothing it could take away; of
+/// a protrusion closed by a cap the solid shows no more than lies beyond its foot, and the sides, where they hold,
+/// tell it whole. None where no reading gives an image: no piece helps, and the pieces made
+/// are removed; the failure of the reading by features or by the cut where one was found.
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean that combines the images of the pieces fails; the bodies made are
@@ -1583,9 +1585,15 @@ fn decomposed(
         }
         return Ok(Some(result));
     }
+    // Whether a protrusion of the solid is closed by a cap: of such a feature the solid shows no more than lies beyond
+    // its foot. A depression closed by a cap is known whole: beyond its cap lies nothing it could take away.
+    let capped_feature = Cell::new(false);
     // The solid taken by its features or by a cut across several faces, the pieces each moved and combined.
     let by_pieces = |world: &mut World| -> Result<Option<Vec<BodyId>>, SolidOffsetError> {
         let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
+        capped_feature.set(found.iter().any(|(feature, piece)| {
+            feature.kind == FeatureKind::Protrusion && !piece.caps(&BTreeSet::new(), Some(feature)).is_empty()
+        }));
         if found.is_empty() {
             // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M.
             let Some((base, piece)) = cut_across_faces(world, body) else {
@@ -1685,14 +1693,21 @@ fn decomposed(
             remove_all(world, &result);
             Ok(None)
         }
-        Ok(Some(result)) => return Ok(Some(result)),
-        failed => failed,
+        // Every piece is known whole: its own faces close it.
+        Ok(Some(result)) if !capped_feature.get() => return Ok(Some(result)),
+        other => other,
     };
-    // Where neither gives an image, a solid that is a union of pieces, each the intersection of the sides of its
-    // faces, is that of the sides of their images: every reading that holds gives the image of the solid.
-    match sides::image_as_union(world, body, images, name) {
-        Some(result) => Ok(Some(result)),
-        None => by_pieces,
+    // A solid that is a union of pieces, each the intersection of the sides of its faces, is that of the sides of
+    // their images. It is asked where the pieces give no image, and where a protrusion is closed by a cap: the sides
+    // tell the feature whole, the cap only as far as its foot.
+    match (sides::image_as_union(world, body, images, name), by_pieces) {
+        (Some(result), by_pieces) => {
+            if let Ok(Some(capped)) = by_pieces {
+                remove_all(world, &capped);
+            }
+            Ok(Some(result))
+        }
+        (None, by_pieces) => by_pieces,
     }
 }
 

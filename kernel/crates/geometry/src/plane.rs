@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
-    compare_exact, compare_with_tolerance,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3,
+    classify, compare_exact, compare_with_tolerance, sqrt,
 };
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
@@ -100,6 +100,53 @@ impl Plane {
             Comparison::Greater => Frame::new(origin, x.cross(beside - origin), x).map(Plane::new),
             Comparison::Less | Comparison::Within => None,
         }
+    }
+
+    /// The point where this plane and the planes `second` and `third` meet, with its lever: how far the point moves at
+    /// most for each unit the three planes move along their normals.
+    ///
+    /// The point x lies on each plane, (x − oᵢ) · nᵢ = 0 with the origin oᵢ and the normal nᵢ of the plane: N · x = d
+    /// with the normals as the rows of N and dᵢ = oᵢ · nᵢ, so x = N⁻¹ · d. Planes moved along their normals by the
+    /// distances δ move the point by N⁻¹ · δ, by no more than |N⁻¹| · |δ| with the Frobenius norm |N⁻¹|: the lever.
+    /// It is √3 for three planes at right angles and grows without bound as the three normals come to lie in one
+    /// plane. Whoever compares the point takes the tolerance of the planes times the lever.
+    ///
+    /// # Returns
+    /// The point and the lever. None where the three normals lie in one plane (two of the planes are parallel, or the
+    /// three hold one direction), exactly or so nearly that the point or the lever is not finite: the planes meet in
+    /// no point.
+    ///
+    /// # Cost
+    /// O(1): the inverse of a 3 × 3 matrix.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The planes x = 2, y = 3 and z = 1 meet in (2, 3, 1); two planes z = const and a third meet nowhere.
+    /// let plane = |origin: Vec3, normal: Vec3| {
+    ///     Plane::new(Frame::new(origin, normal, normal.any_perpendicular()).expect("not parallel"))
+    /// };
+    /// let (wall, side, floor) = (
+    ///     plane(Vec3::new(2.0, 0.0, 0.0), Vec3::X),
+    ///     plane(Vec3::new(0.0, 3.0, 0.0), Vec3::Y),
+    ///     plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z),
+    /// );
+    /// let (corner, lever) = wall.meeting_point(&side, &floor).expect("three planes across each other");
+    /// assert!(corner.dist(Vec3::new(2.0, 3.0, 1.0)) < 1e-12);
+    /// assert!((lever - 3.0_f64.sqrt()).abs() < 1e-12);
+    /// let ceiling = plane(Vec3::new(0.0, 0.0, 5.0), Vec3::Z);
+    /// assert!(wall.meeting_point(&floor, &ceiling).is_none());
+    /// ```
+    pub fn meeting_point(&self, second: &Plane, third: &Plane) -> Option<(Vec3, f64)> {
+        let planes = [self, second, third];
+        let normals = planes.map(|plane| plane.frame.z());
+        let inverse = Mat3::from_rows(normals[0], normals[1], normals[2]).inverse()?;
+        let at = planes.map(|plane| plane.frame.origin().dot(plane.frame.z()));
+        let point = inverse * Vec3::new(at[0], at[1], at[2]);
+        let lever = sqrt(inverse.values.iter().map(|entry| entry * entry).sum::<f64>());
+        (point.is_finite() && lever.is_finite()).then_some((point, lever))
     }
 
     /// Whether `point` lies on the plane within `tol`: its distance from it is at most `tol`.
@@ -352,6 +399,67 @@ impl AnalyticSurface for Plane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The plane through `origin` with the unit normal `normal`.
+    fn plane_at(origin: Vec3, normal: Vec3) -> Plane {
+        Plane::new(Frame::new(origin, normal, normal.any_perpendicular()).expect("not parallel"))
+    }
+
+    #[test]
+    fn three_planes_across_each_other_meet_in_the_point_that_lies_on_each() {
+        // Three planes through (1, -2, 3) with normals that are neither at right angles nor of one hand: the point
+        // lies on each, whatever the origins of the planes are, and the order of the planes does not change it.
+        let through = Vec3::new(1.0, -2.0, 3.0);
+        let normals = [
+            Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0),
+            Vec3::new(2.0, -1.0, 2.0) * (1.0 / 3.0),
+            Vec3::new(0.0, 0.6, -0.8),
+        ];
+        let planes = normals.map(|normal| plane_at(through + normal.any_perpendicular() * 7.0, normal));
+        let (point, lever) = planes[0]
+            .meeting_point(&planes[1], &planes[2])
+            .expect("three planes across each other");
+        assert!(point.dist(through) < 1e-12, "{point:?}");
+        assert!(planes.iter().all(|plane| plane.holds(point, 1e-12)));
+        let (again, same_lever) = planes[2]
+            .meeting_point(&planes[0], &planes[1])
+            .expect("the same planes");
+        assert!(again.dist(point) < 1e-12 && (same_lever - lever).abs() < 1e-12);
+        // Three planes at right angles are the special case with the lever √3.
+        let square = [Vec3::X, Vec3::Y, Vec3::Z].map(|normal| plane_at(through, normal));
+        let (corner, lever) = square[0].meeting_point(&square[1], &square[2]).expect("a corner");
+        assert!(corner.dist(through) < 1e-12 && (lever - sqrt(3.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_lever_of_a_meeting_point_bounds_how_far_it_moves_with_its_planes() {
+        // Two walls 10° apart and a floor: the point lies far along the wedge, and moving the planes by δ moves it by
+        // up to the lever times |δ|, far more than |δ|.
+        let (sin, cos) = pm_numerics::sin_cos(10.0_f64.to_radians());
+        let normals = [Vec3::Y, Vec3::new(sin, -cos, 0.0), Vec3::Z];
+        let planes = normals.map(|normal| plane_at(Vec3::ZERO, normal));
+        let (point, lever) = planes[0].meeting_point(&planes[1], &planes[2]).expect("a point");
+        assert!(point.dist(Vec3::ZERO) < 1e-12);
+        assert!(lever > 5.0, "{lever}");
+        let moved_by = [0.3, -0.2, 0.1];
+        let moved = [0, 1, 2].map(|k| plane_at(normals[k] * moved_by[k], normals[k]));
+        let (moved_point, _) = moved[0].meeting_point(&moved[1], &moved[2]).expect("a point");
+        let step = sqrt(moved_by.iter().map(|d| d * d).sum::<f64>());
+        let went = moved_point.dist(point);
+        assert!(went > step && went <= lever * step, "{went} against {lever} · {step}");
+    }
+
+    #[test]
+    fn planes_whose_normals_lie_in_one_plane_meet_in_no_point() {
+        let floor = plane_at(Vec3::ZERO, Vec3::Z);
+        let ceiling = plane_at(Vec3::new(0.0, 0.0, 5.0), Vec3::Z);
+        let wall = plane_at(Vec3::ZERO, Vec3::X);
+        assert!(floor.meeting_point(&ceiling, &wall).is_none());
+        // Three walls of a shaft hold its axis.
+        let third = plane_at(Vec3::new(4.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0));
+        let back = plane_at(Vec3::new(0.0, 9.0, 0.0), Vec3::Y);
+        assert!(wall.meeting_point(&back, &third).is_none());
+    }
 
     #[test]
     fn a_plane_is_laid_through_points_that_span_one_and_holds_those_within_the_tolerance() {

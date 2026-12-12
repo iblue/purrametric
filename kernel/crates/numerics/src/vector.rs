@@ -798,6 +798,66 @@ impl Vec3 {
             .expect("a unit vector is not parallel to the axis along which it is smallest")
     }
 
+    /// A direction that none of the half-spaces with the outer unit normals `outward` ends, within the tolerance `tol`
+    /// over the extent `size`: a unit vector d with n · d · size ≤ `tol` for every n of `outward`
+    /// ([`Vec3::side_within`], `Less` or `Within`). What the half-spaces hold in common is unbounded along it. Where
+    /// there is none, the half-spaces end every direction: their normals span the space with positive weights, as
+    /// those of the faces of a box do.
+    ///
+    /// The directions that no half-space ends are a cone. A cone that holds more than its tip holds a direction along
+    /// two of the planes, n × m or m × n for two normals n and m that are not parallel; where all normals lie along
+    /// one line, it holds every direction across that line, and without a normal every direction. Those are the
+    /// candidates, tried in the order of `outward`.
+    ///
+    /// # Returns
+    /// The first candidate that no half-space ends; none where each is ended by one.
+    ///
+    /// # Preconditions
+    /// Every vector of `outward` has length 1 ([`Vec3::is_unit`]); `size` ≥ 0.
+    ///
+    /// # Cost
+    /// O(n³) dot products for n normals, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The faces of a box end every direction; without its top it is open upwards.
+    /// let box_faces = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
+    /// assert_eq!(Vec3::open_direction(&box_faces, 100.0, 1e-6), None);
+    /// assert_eq!(Vec3::open_direction(&box_faces[..5], 100.0, 1e-6), Some(-Vec3::Z));
+    /// ```
+    pub fn open_direction(outward: &[Vec3], size: f64, tol: f64) -> Option<Vec3> {
+        let is_open = |direction: Vec3| {
+            outward
+                .iter()
+                .all(|normal| match normal.side_within(direction, size, tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                })
+        };
+        let mut across_each_other = false;
+        for (i, normal) in outward.iter().enumerate() {
+            for other in &outward[i + 1..] {
+                if normal.is_parallel_within(*other, size, tol) {
+                    continue;
+                }
+                let Some(along) = normal.cross(*other).normalized() else {
+                    continue;
+                };
+                across_each_other = true;
+                if let Some(open) = [along, -along].into_iter().find(|&direction| is_open(direction)) {
+                    return Some(open);
+                }
+            }
+        }
+        if across_each_other {
+            return None;
+        }
+        // Every normal lies along one line: nothing ends a direction across it.
+        Some(outward.first().map_or(Vec3::Z, |normal| normal.any_perpendicular()))
+    }
+
     /// The angle between the directions of `self` and `other`, in [0, π]; 0 if one of them is zero. As
     /// atan2(|self × other|, self · other): accurate also for small angles, where the arccosine of the dot product
     /// loses half the digits, and without normalizing.
@@ -1021,6 +1081,92 @@ const HALF: f64 = 0.5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The outer normals of the faces of a box along the axes.
+    const BOX_FACES: [Vec3; 6] = [
+        Vec3::X,
+        Vec3 {
+            x: -1.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        Vec3::Y,
+        Vec3 {
+            x: 0.0,
+            y: -1.0,
+            z: 0.0,
+        },
+        Vec3::Z,
+        Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: -1.0,
+        },
+    ];
+
+    /// Whether no half-space of `outward` ends the direction `direction`, by the dot products themselves.
+    fn ends_nowhere(outward: &[Vec3], direction: Vec3) -> bool {
+        outward.iter().all(|normal| normal.dot(direction) <= 1e-12)
+    }
+
+    #[test]
+    fn the_faces_of_a_box_end_every_direction_and_without_one_face_it_is_open_towards_it() {
+        assert_eq!(Vec3::open_direction(&BOX_FACES, 100.0, 1e-6), None);
+        for missing in 0..6 {
+            let rest: Vec<Vec3> = (0..6).filter(|&k| k != missing).map(|k| BOX_FACES[k]).collect();
+            let open = Vec3::open_direction(&rest, 100.0, 1e-6).expect("open towards the missing face");
+            assert!(open.dist(BOX_FACES[missing]) < 1e-12, "{open:?} for {missing}");
+        }
+    }
+
+    #[test]
+    fn four_faces_whose_normals_span_the_space_with_positive_weights_end_every_direction() {
+        // The faces of a tetrahedron: three walls leaning in over a floor. Any three of them leave a direction open.
+        let wall = |turn: f64| {
+            let (sin, cos) = crate::math::sin_cos(turn);
+            Vec3::new(cos, sin, 0.5).normalized().expect("not zero")
+        };
+        let third = std::f64::consts::TAU / 3.0;
+        let faces = [wall(0.0), wall(third), wall(2.0 * third), -Vec3::Z];
+        assert_eq!(Vec3::open_direction(&faces, 100.0, 1e-6), None);
+        for missing in 0..4 {
+            let rest: Vec<Vec3> = (0..4).filter(|&k| k != missing).map(|k| faces[k]).collect();
+            let open = Vec3::open_direction(&rest, 100.0, 1e-6).expect("three faces bound nothing");
+            assert!(open.is_unit() && ends_nowhere(&rest, open), "{open:?} for {missing}");
+            assert!(faces[missing].dot(open) > 0.0, "the missing face would end it");
+        }
+    }
+
+    #[test]
+    fn normals_in_one_plane_leave_the_direction_across_it_open_and_normals_along_one_line_every_direction_across() {
+        // The four walls of a shaft along z: open along z, whichever way.
+        let shaft = &BOX_FACES[..4];
+        let open = Vec3::open_direction(shaft, 100.0, 1e-6).expect("a shaft is open along its axis");
+        assert!(open.dist(Vec3::Z) < 1e-12 || open.dist(-Vec3::Z) < 1e-12, "{open:?}");
+        // A slab between two parallel planes, one half-space and no half-space at all.
+        for normals in [&[Vec3::Z, -Vec3::Z][..], &[Vec3::Z][..], &[][..]] {
+            let open = Vec3::open_direction(normals, 100.0, 1e-6).expect("open");
+            assert!(
+                open.is_unit() && ends_nowhere(normals, open),
+                "{open:?} for {normals:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_face_that_ends_a_direction_by_less_than_the_tolerance_over_the_extent_leaves_it_open() {
+        // A box whose top leans by 1e-9: over an extent of 100 it closes the shaft below it by 1e-7 across, less than
+        // the tolerance 1e-6, so the direction along the lean stays open; over an extent of 1e5 it ends it.
+        let lean = 1e-9;
+        let top = Vec3::new(lean, 0.0, 1.0).normalized().expect("not zero");
+        let faces = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, -Vec3::Z, top];
+        assert_eq!(Vec3::open_direction(&faces, 1e5, 1e-6), None);
+        let without_a_wall = [-Vec3::X, Vec3::Y, -Vec3::Y, -Vec3::Z, top];
+        let open = Vec3::open_direction(&without_a_wall, 100.0, 1e-6).expect("open towards the missing wall");
+        assert!(open.dot(Vec3::X) > 0.99, "{open:?}");
+        // The exact direction along the top and the floor is ended by neither; the top ends +x by `lean` only.
+        assert!(top.dot(Vec3::X) > 0.0);
+    }
 
     #[test]
     fn the_centroid_of_one_point_is_that_point_and_of_several_their_mean() {
