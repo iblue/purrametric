@@ -1721,7 +1721,9 @@ fn put_cuts_on_seam(
 /// Cuts a chain at the places `cut` where the seam a (modulo the period p) crosses it: a sample of one of its lanes, or
 /// a point put on a side along a pole at the line of the seam at or after its lower end ([`Cut::Pole`]). Its pieces
 /// between them, each moved by whole periods into the band between the seam and its copy, follow each other in the
-/// chain, which is then no polygon of its own but boundary of the band ([`polygons`]). A place on the seam occurs
+/// chain, which is then no polygon of its own but boundary of the band ([`polygons`]). A piece goes into the period
+/// into which it leaves the line its cut lies on, read from its first side that ends off that line within the
+/// parameter resolution: a cut lies on the line within it, and so may the sample after it. A place on the seam occurs
 /// twice, at the end of one piece and at the start of the next, one period apart; inside a lane it has both chain
 /// indices.
 ///
@@ -1821,7 +1823,13 @@ fn cut_chain(c: &mut Chain, mut at: Vec<usize>, d: usize, a: f64, p: f64) {
     };
     for (k, &from) in at.iter().enumerate() {
         let to = at.get(k + 1).copied().unwrap_or(at[0] + m);
-        let middle = (old(from).uv.component(d) + old(from + 1).uv.component(d)) / 2.0;
+        // The piece lies in the period into which it leaves the line of the seam its cut lies on, within the parameter
+        // resolution by which the cut was put there: the side to its first point off that line lies in it.
+        let line = a + periods_between(a, old(from).uv.component(d), p) * p;
+        let leaves = (from + 1..=to)
+            .find(|&i| !same_parameter(old(i).uv.component(d), line))
+            .unwrap_or(to);
+        let middle = (old(leaves - 1).uv.component(d) + old(leaves).uv.component(d)) / 2.0;
         let by = -((middle - reference) / p).floor() * p;
         let first = points.len();
         depart[from] = first;
@@ -3171,7 +3179,7 @@ mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
     use pm_geometry::{Cone, Cylinder, Frame, KnotVector, NurbsSurface, Sphere, Torus};
-    use pm_numerics::Newton;
+    use pm_numerics::{Newton, parameter_resolution_at};
 
     use super::*;
 
@@ -3808,6 +3816,50 @@ mod tests {
         ];
         let result = sew_runs(&runs, 0, 0.0, 10.0, &mut Vec::new(), &mut Vec::new(), &mut Vec::new());
         assert_eq!(result, Err(TriangulationError::Crossing));
+    }
+
+    #[test]
+    fn a_piece_goes_into_the_period_it_leaves_its_line_into_also_past_a_sample_beside_the_line() {
+        // A chain once around a strip of the period 10 whose seam lies at u = δ, a tenth of the parameter resolution
+        // at the line: a sample on the line at its start and at its copy, and in the special case one more sample
+        // just before the copy, at u = 10, on which the cut lies within the resolution. The side from it to the copy
+        // lies within the resolution of the line, and the piece goes into the period it leaves the line into: the
+        // same as the general case, the chain without that sample cut at its start.
+        let delta = parameter_resolution_at(10.0) / 10.0;
+        let at = |u: f64| ChainPoint {
+            uv: Vec2::new(u, 1.0),
+            pole_side: false,
+        };
+        let chain_of = |us: &[f64]| Chain {
+            points: us.iter().map(|&u| at(u)).collect(),
+            places: vec![(0, (0..us.len()).map(|i| vec![i]).collect())],
+            winding: 1,
+            pieces: Vec::new(),
+        };
+        let mut special = chain_of(&[delta, 3.0, 6.0, 10.0, 10.0 + delta]);
+        cut_chain(&mut special, vec![3], 0, delta, 10.0);
+        let mut general = chain_of(&[delta, 3.0, 6.0, 10.0 + delta]);
+        cut_chain(&mut general, vec![0], 0, delta, 10.0);
+        let us = |c: &Chain| c.points.iter().map(|q| q.uv.x).collect::<Vec<f64>>();
+        assert_eq!(us(&general), vec![delta, 3.0, 6.0, 10.0 + delta]);
+        let expected = [0.0, delta, 3.0, 6.0, 10.0];
+        assert!(
+            us(&special).len() == expected.len()
+                && us(&special).iter().zip(expected).all(|(&u, e)| (u - e).abs() < 1e-14),
+            "{:?}",
+            us(&special)
+        );
+        // Both lie in the period of the strip, up to the resolution at its lines.
+        let resolution = parameter_resolution_at(10.0);
+        for c in [&special, &general] {
+            assert!(
+                us(c)
+                    .iter()
+                    .all(|&u| (delta - resolution..=10.0 + delta + resolution).contains(&u)),
+                "{:?} lies in the period of the strip",
+                us(c)
+            );
+        }
     }
 
     #[test]
