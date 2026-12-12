@@ -11,10 +11,8 @@ import { useTranslate, useUi } from '../context';
 import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { CommandMenu } from './CommandMenu';
+import { MENU_MARGIN, placedWithin } from './menu-place';
 import { useCommandContext } from './use-commands';
-
-/** The space kept between a menu and the edge of the window, in CSS pixels. */
-export const MENU_MARGIN = 8;
 
 /** Properties of a panel. */
 export interface PanelViewProps {
@@ -41,7 +39,7 @@ function PanelMenu({ entry, tab, anchor, onClose }: PanelMenuProps) {
   const [left, setLeft] = useState(anchor.left);
   useLayoutEffect(() => {
     const width = place.current?.offsetWidth ?? 0;
-    setLeft(Math.max(MENU_MARGIN, Math.min(anchor.left, window.innerWidth - width - MENU_MARGIN)));
+    setLeft(placedWithin(anchor.left, width, window.innerWidth));
   }, [anchor]);
   const { ui, t } = context;
   return (

@@ -17,7 +17,7 @@ import {
 } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
 import { encodeEnvelope, type EvaluationView, type PartTestResult, type Request } from '@purrametric/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
@@ -26,6 +26,7 @@ import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfe
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
+import { MENU_MARGIN } from './menu-place';
 import { answer, barCommand, CREATED_NAMES, NAMES, renderShell, TANGENT_CHAIN, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
@@ -97,6 +98,11 @@ function offsetDistances(ops: readonly { readonly ops: readonly unknown[] }[]): 
   return ops.flatMap((request) =>
     request.ops.map((op) => (typeof op === 'object' && op !== null && 'kind' in op ? op.kind : null)),
   );
+}
+
+/** Where the open menu stands on the page: the element that holds it. */
+function menuPlace(): HTMLElement | null {
+  return screen.getByRole('menu').parentElement;
 }
 
 /** The item of the open context menu with a label. */
@@ -282,6 +288,29 @@ describe('Shell', () => {
         { type: 'edit', edit: { type: 'insert', spec: { type: 'spatialSketch' }, expressions: [] }, quality: null },
       ]),
     );
+  });
+
+  it('moves a context menu that would pass the bottom or the right edge of the window back inside it', async () => {
+    // jsdom lays nothing out: the menu has the size given here, the window its default size.
+    const size = { width: 220, height: 300 };
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('ctx-place') ? new DOMRect(0, 0, size.width, size.height) : new DOMRect();
+    });
+    renderShell();
+    fireEvent.contextMenu(await row(feature('Extrude', 1)), { clientX: 40, clientY: 50 });
+    expect([menuPlace()?.style.left, menuPlace()?.style.top]).toEqual(['40px', '50px']);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.contextMenu(await row(feature('Extrude', 1)), {
+      clientX: window.innerWidth - 10,
+      clientY: window.innerHeight - 10,
+    });
+    expect([menuPlace()?.style.left, menuPlace()?.style.top]).toEqual([
+      `${window.innerWidth - size.width - MENU_MARGIN}px`,
+      `${window.innerHeight - size.height - MENU_MARGIN}px`,
+    ]);
+    measured.mockRestore();
   });
 
   it('hides a sketch from its context menu, which offers it for sketches only', async () => {
