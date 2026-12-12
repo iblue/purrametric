@@ -13,7 +13,8 @@
 //! | a band between two rings, each one edge without vertices with a different face across (the round at the foot of a boss, a fillet on the rim of a cylinder) | the two faces across are drawn together along one ring edge, the branch of the intersection of their surfaces near the band | likewise |
 //! | a lens: a face of one loop of two edges that share their two vertices, with a different face across each (the cap of a column where a ball cut it beside its start) | the two faces across are drawn together along one edge between the two vertices, the branch of the intersection of their surfaces near the lens; a vertex that then carries no shape goes, its two edges merged into one | likewise |
 //! | a region with an edge of the boundary of a sheet | the hole is open on one side | [`PatchError::OpenWound`] |
-//! | any other shape: a band whose rings have vertices, a region of several loops that are no feet | | not built: [`PatchError::NotCovered`] |
+//! | an annulus: a region whose boundary is two loops, its rings, each over one face without corners or over several faces with corners (a round on the rim of a column whose end is cut by a plane, a band whose rings have vertices) | per ring a cycle of faces; the edge at each corner of a cycle grows until it meets a face of the other cycle, and between two such points a face of each cycle meet along a new edge | likewise |
+//! | any other shape: a region of more than two loops that are no feet | | not built: [`PatchError::NotCovered`] |
 //!
 //! The two ways to close follow from one rule, each face grows on its surface until it meets another: a loop on one
 //! face meets no other face, so the face covers it alone; a loop over several faces is closed where they meet.
@@ -44,8 +45,8 @@ pub enum PatchError {
     /// The deleted face has an edge of the boundary of its sheet: the hole is open on one side.
     OpenWound(FaceId),
     /// The deleted faces that hang together with this one have a shape whose patch is not built: neither faces standing
-    /// on feet, nor a disk whose boundary has vertices, nor a band between two rings of one edge each (a band whose
-    /// rings have vertices, a face of three loops).
+    /// on feet, nor a disk whose boundary has vertices, nor an annulus, nor a band between two rings of one edge each
+    /// (a face of three loops).
     NotCovered(FaceId),
     /// Two faces of the patched body that share no edge and no vertex cut each other: a face that grew runs through
     /// another one. The faces of the body given.

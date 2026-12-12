@@ -7,16 +7,16 @@ use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::{AtDistance, MeetingPoint};
-use pm_geometry::{Surface, SurfaceEval};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sqrt};
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, VertexId, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, VertexId, World};
 
 use crate::blend_tests::{chamfer, chamfered_hole, edge_between, fillet, ring_at};
-use crate::boolean_tests::{block, column, cube, name_all, prism_at};
+use crate::boolean_tests::{block, column, cube, extruded_from, name_all, prism_at};
 use crate::prelude::*;
-use crate::tests::{faces_only, name, rectangle, sheet};
-use crate::{BoolOp, PatchError};
+use crate::tests::{faces_only, name, rectangle, segment, sheet};
+use crate::{BoolOp, PatchError, ProfileLoop, ProfileSegment};
 
 /// The relative target of the volumes.
 const VOLUME_TARGET: f64 = 1e-9;
@@ -557,6 +557,179 @@ fn a_lens_between_two_faces_gives_their_edge_back_and_its_vertices_go() {
         BodyKind::Solid,
         Some(PI * radius * radius * length),
     );
+}
+
+/// The radius of the columns of the tests of an annulus, in mm.
+const COLUMN_RADIUS: f64 = 10.0;
+
+/// The height of the columns of the tests of an annulus, in mm.
+const COLUMN_HEIGHT: f64 = 20.0;
+
+/// The radius of the round on the rim of their ends, in mm: well inside the end and the side.
+const RIM_ROUND: f64 = 1.5;
+
+/// The column of [`COLUMN_RADIUS`] and [`COLUMN_HEIGHT`] about the z axis from z = 0, its side one face, or two halves
+/// joined along the lines x = ±10, y = 0 (`halves`), each ring of the side then two arcs.
+fn standing_column(world: &mut World, halves: bool) -> BodyId {
+    if !halves {
+        return column(world, 1, 0.0, 0.0, COLUMN_RADIUS, 0.0, COLUMN_HEIGHT);
+    }
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, COLUMN_RADIUS));
+    let half = |t0: f64, n: u32| ProfileSegment {
+        curve: circle.clone(),
+        t0,
+        t1: t0 + PI,
+        direction: Direction::Along,
+        name: Name::numbered(None, pm_naming::Token::Circle, n),
+    };
+    let loops = [ProfileLoop {
+        segments: vec![half(0.0, 1), half(PI, 2)],
+        corners: vec![Vec3::new(COLUMN_RADIUS, 0.0, 0.0), Vec3::new(-COLUMN_RADIUS, 0.0, 0.0)],
+    }];
+    extruded_from(world, 1, frame, &loops, COLUMN_HEIGHT)
+}
+
+/// `body`, a column of [`standing_column`], less the prism of the triangle (4, 21), (14, 21), (14, 11) in the plane
+/// y = 0 along y: the plane z = 25 − x cuts its end, which keeps the part x ≤ 5, and meets its side in an arc of an
+/// ellipse from the end down to z = 15 at x = 10.
+fn cut_by_a_plane(world: &mut World, body: BodyId) -> BodyId {
+    let reach = 2.0 * COLUMN_RADIUS;
+    let frame = Frame::new(Vec3::new(0.0, -reach, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let corners: Vec<Vec3> = [(4.0, 21.0), (14.0, 21.0), (14.0, 11.0)]
+        .iter()
+        .map(|&(x, z)| Vec3::new(x, -reach, z))
+        .collect();
+    let loops = [ProfileLoop {
+        segments: (0..3)
+            .map(|i| segment(corners[i], corners[(i + 1) % 3], i as u32 + 1))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    let prism = extruded_from(world, 2, frame, &loops, 2.0 * reach);
+    world
+        .boolean(body, &[prism], BoolOp::Subtract)
+        .expect("the column less the prism")
+        .bodies[0]
+}
+
+/// The edges of the rim of the end of `body`, a column of [`standing_column`], maybe cut by a plane: those between a
+/// face of its side and a face of its end, above half its height.
+fn rim_of(world: &World, body: BodyId) -> Vec<EdgeId> {
+    let on_side = |lane: pm_topology::LaneRef<'_>| matches!(lane.face().surface(), Surface::Cylinder(_));
+    world
+        .body(body)
+        .edges()
+        .filter(|e| e.lanes().filter(|lane| on_side(*lane)).count() == 1)
+        .filter(|e| e.curve().eval((e.t0() + e.t1()) / 2.0).z > COLUMN_HEIGHT / 2.0)
+        .map(|e| e.id())
+        .collect()
+}
+
+/// Asserts that `patched` is the solid `built` of `reference`, built directly: the same faces, edges and vertices,
+/// the volume within 1e-6 of it relatively, and the full check empty.
+fn assert_same_solid(world: &mut World, patched: BodyId, reference: &World, built: BodyId) {
+    assert_eq!(counts(world, patched), counts(reference, built));
+    let volume = reference
+        .body(built)
+        .mass_properties(VOLUME_TARGET * COLUMN_RADIUS * COLUMN_RADIUS * COLUMN_HEIGHT)
+        .expect("converges")
+        .volume;
+    assert_valid(world, patched, BodyKind::Solid, Some(volume));
+}
+
+/// Rounds the rim of `body` by [`RIM_ROUND`], deletes the round and patches it: the patched body.
+fn rim_rounded_and_patched(world: &mut World, body: BodyId) -> Result<BodyId, PatchError> {
+    let rim = rim_of(world, body);
+    let round = fillet(world, body, &[(rim, RIM_ROUND)]).expect("the round of the rim");
+    assert!(
+        round.faces.len() > 1,
+        "the round is a ring of bands, got {:?}",
+        round.faces
+    );
+    Ok(world.delete_and_patch_faces(&round.faces)?[0])
+}
+
+#[test]
+fn a_round_on_the_rim_of_a_column_whose_end_is_cut_gives_the_sharp_rim_back() {
+    // The rim runs over the end and the plane that cuts it: two edges, joined where the edge between the end and the
+    // plane arrives. The round is two bands around it; deleted, it leaves an annulus between the ring on the side, one
+    // face without corners, and the ring on the end and the plane, a cycle of two faces with a corner at each end of
+    // their edge. That edge runs on into the gap until it meets the side, at each end a point of three faces, and the
+    // side meets the end and the plane along new edges between those points: the column cut by the plane.
+    let mut reference = World::new();
+    let column = standing_column(&mut reference, false);
+    let built = cut_by_a_plane(&mut reference, column);
+    assert_eq!(counts(&reference, built), (4, 4, 2));
+    let mut world = World::new();
+    let column = standing_column(&mut world, false);
+    let cut = cut_by_a_plane(&mut world, column);
+    let patched = rim_rounded_and_patched(&mut world, cut).expect("the side meets the end and the plane again");
+    assert_same_solid(&mut world, patched, &reference, built);
+}
+
+#[test]
+fn a_band_between_two_rings_with_vertices_gives_the_sharp_rim_back() {
+    // The column whose side is two halves: each ring of the side is two arcs between the lines where the halves meet,
+    // and the round of the rim is two bands, one beside each half. Deleted, it leaves an annulus between the ring on
+    // the end, one face without corners, and the ring on the two halves, a cycle with a corner at each line. Each line
+    // runs on up to the end, and the end meets each half along a new edge between those points: the column, its side
+    // still two halves.
+    let mut reference = World::new();
+    let built = standing_column(&mut reference, true);
+    assert_eq!(counts(&reference, built), (4, 6, 4));
+    let mut world = World::new();
+    let column = standing_column(&mut world, true);
+    let patched = rim_rounded_and_patched(&mut world, column).expect("the end meets the halves again");
+    assert_same_solid(&mut world, patched, &reference, built);
+}
+
+#[test]
+fn a_ring_of_bands_between_rings_without_corners_is_the_band_between_two_rings() {
+    // The column whose rim is split into two arcs at two vertices that carry no shape: its round is two bands with an
+    // edge across at each vertex. Deleted, they leave an annulus around which the end and the side are each one face
+    // without corners: the band between two rings, drawn together to one ring edge between them, as the round of one
+    // band on the whole rim is (the case built before). Both give the column.
+    let mut reference = World::new();
+    let built = standing_column(&mut reference, false);
+    assert_eq!(counts(&reference, built), (3, 2, 0));
+    // The round of one band on the whole rim.
+    let mut world = World::new();
+    let column = standing_column(&mut world, false);
+    let rim = ring_at(&world, column, COLUMN_HEIGHT);
+    let round = fillet(&mut world, column, &[(vec![rim], RIM_ROUND)]).expect("the round of the rim");
+    assert_eq!(round.faces.len(), 1);
+    let patched = world
+        .delete_and_patch_faces(&round.faces)
+        .expect("the band between two rings")[0];
+    assert_same_solid(&mut world, patched, &reference, built);
+    // The rim split at x = ±10: two arcs between the end and the side, the round two bands.
+    let mut world = World::new();
+    let column = standing_column(&mut world, false);
+    let rim = ring_at(&world, column, COLUMN_HEIGHT);
+    for (x, t) in [(COLUMN_RADIUS, 0.0), (-COLUMN_RADIUS, PI)] {
+        let vertex = world.add_vertex(Vec3::new(x, 0.0, COLUMN_HEIGHT), None, None);
+        world.split_edge(rim, t, vertex);
+    }
+    assert_eq!(counts(&world, column), (3, 3, 2));
+    let patched = rim_rounded_and_patched(&mut world, column).expect("the band between two rings");
+    assert_same_solid(&mut world, patched, &reference, built);
+}
+
+#[test]
+fn two_cycles_with_corners_close_by_the_triangulation_between_them() {
+    // The column of two halves cut by the plane: the ring on the side runs over both halves, with a corner where each
+    // line between them arrives, the one at x = 10 on the plane and the one at x = −10 on the end; the ring on the end
+    // runs over the end and the plane, with a corner at each end of their edge. Of the interleavings of the four
+    // corners one turns no face over: the column of two halves cut by the plane.
+    let mut reference = World::new();
+    let column = standing_column(&mut reference, true);
+    let built = cut_by_a_plane(&mut reference, column);
+    let mut world = World::new();
+    let column = standing_column(&mut world, true);
+    let cut = cut_by_a_plane(&mut world, column);
+    let patched = rim_rounded_and_patched(&mut world, cut).expect("both cycles close");
+    assert_same_solid(&mut world, patched, &reference, built);
 }
 
 #[test]

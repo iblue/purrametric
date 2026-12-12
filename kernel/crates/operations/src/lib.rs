@@ -1634,6 +1634,7 @@ pub trait OperationsWorld {
     /// | faces beyond inner loops of the faces around them (a hole, a pocket, a boss) | each face covers the disc of its loop on its surface |
     /// | a disk whose boundary has vertices (a fillet, a chamfer, a face with corners) | the faces around meet in one point, or in the points every three of them meet in, with new edges between them |
     /// | a band between two rings, each one edge without vertices (a fillet or a chamfer on the rim of a cylinder) | the two faces across meet in one ring edge |
+    /// | an annulus, between two rings over several faces or with vertices (a round on a rim whose end is cut by a plane) | the edge at each corner of the faces around one ring grows until it meets a face around the other, and new edges between such points join them |
     /// | any other shape | [`PatchError::NotCovered`] |
     ///
     /// The patched body is a new body that takes the place of the old one: its faces have new IDs, and keep their

@@ -6,7 +6,9 @@
 //! the next over the edge between them; it is open where it runs from one boundary edge of the faces of the skin to
 //! another, and closed where it runs around. The vertex is a node ([`super::gap`]): where a gap draws several vertices
 //! together, the fan runs around the gap, which the rule for a closed fan then closes; an open fan around a gap is
-//! not covered.
+//! not covered. Where the gap is an **annulus**, a region with two boundary loops, its rings, the faces around it are
+//! two **cycles**, one around each ring ([`Around`]): faces with corners, each the neighbour of the next, or one face
+//! without corners whose loop lies wholly on the ring, an **inner** face.
 //!
 //! | Fan | Its corners | The new vertex |
 //! |---|---|---|
@@ -14,33 +16,42 @@
 //! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours; where the two points are one, the new neighbours meet in it only |
 //! | closed, of three faces | end at different points | none: three faces have one common point, or the curves do not belong together |
 //! | closed, with two faces that are one face of the image (one surface, one facing, one image) | end at different points | the triangulations that join the two: their new edge is a curve on their surface, straight in its parameter plane, and the two are merged along it once the body is built; a triple of them and a third face meets where their surface meets the third, nearest the middle of the node |
+//! | two cycles around an annulus, at least one with corners | – | a triangulation between the two cycles: each triangle a side of one cycle (the edge at a corner of it) and a face of the other, the point where that edge, run on into the gap, meets that face; between two triangles that follow each other a new edge between a face of each cycle. An inner face is bounded by those new edges alone |
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
 //! edges for its sides; a triangulation of it names the triples that meet in a point and, with its diagonals, the new
 //! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in the
 //! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces,
-//! sought from the middle of the node ([`super::gap::Node::middle`]).
+//! sought from the middle of the node ([`super::gap::Node::middle`]). An annulus is closed by a triangulation between
+//! its two cycles: walking around it, each triangle steps on along one cycle over one of its sides, so that a
+//! triangulation is an interleaving of the sides of the two cycles, whose triangles each hold one side ([`between`]).
+//! The point of such a triangle is where the edge of its side grows along its curve until it meets the third face, by
+//! principle 1 of Delete and Patch. A cycle of one inner face has no side: every triangle holds it. The new edge between
+//! a face of each cycle is the branch of the intersection of their surfaces between the points of the two triangles at
+//! it, which runs along the rings wherever it goes (`drawn_region` of the skin); of a closed branch the arc along which
+//! the ring of a face of it with a corner runs, in the order of its loop ([`Closure::arc`]). Each face of a cycle needs
+//! its surface out to the ring of the other cycle ([`held_across`]).
 //! The triangulation taken is the one in which no face is turned over: the path of every face around the vertex, from
 //! the edge that arrives over the new edges to the edge that leaves, each of the two from the place of its other end,
-//! does not cross itself. A vertex with none of that
-//! kind, or with several (faces that form a saddle), is not split.
+//! does not cross itself; for an inner face the closed path of its new edges. A vertex with none of that kind, or with
+//! several (faces that form a saddle), is not split.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
+use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
-    larger_tolerance, smaller_exact,
+    larger_tolerance, part_bound, smaller_exact,
 };
-use pm_topology::{EdgeId, FaceId, LaneRef, VertexId};
+use pm_topology::{Direction, EdgeId, FaceId, LaneRef, VertexId};
 
 use super::{
-    Corner, CornerPlan, CornerPoint, EdgeKind, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
-    VertexPoints, at_point, corners_at, lane_end, lanes_of_new_edge, own_end, passes, place, plane_across,
-    search_region,
+    Beside, Corner, CornerPlan, CornerPoint, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, Inner,
+    Moving, Node, SkinError, VertexPlan, VertexPoints, at_point, corners_at, drawn_region, inner_loops_at, lane_end,
+    lanes_of_new_edge, own_end, passes, place, plane_across, search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -50,16 +61,21 @@ type Split = (BTreeSet<(usize, usize)>, VertexPlan);
 /// between, and its range between them.
 type Kept = BTreeMap<(usize, usize), ([usize; 2], (f64, f64))>;
 
-/// The most faces of a closed fan that is split: eight, whose polygon has 132 triangulations. More faces than that at
-/// one vertex come from no operation on a part; the number of triangulations grows by a factor of about four per face.
+/// The most faces of a closed fan, or of the two cycles of an annulus together, that are split: eight, whose polygon
+/// has 132 triangulations, and whose cycles are walked in at most 280 interleavings of their sides. More faces than
+/// that at one vertex come from no operation on a part; the number of triangulations grows by a factor of about four
+/// per face.
 const SPLIT_FACES_MAX: usize = 8;
 
-/// The point three faces of a closed fan meet in, with (u, v) of its foot on the surface of each.
+/// The fewest faces of a closed fan that is split: four. Three faces have one common point, and fewer meet in no point.
+const SPLIT_FAN_MIN: usize = 4;
+
+/// The point three faces of a split vertex meet in, with (u, v) of its foot on the surface of each.
 pub(super) struct TriplePoint {
     pub(super) position: Vec3,
     pub(super) feet: Vec<(FaceId, Vec2)>,
-    /// The parameter of the point on a side of the polygon (its two faces, the lower first) that keeps an image, where
-    /// the corner that found the point found it on that image.
+    /// The parameter of the point on a side (its two faces, the lower first) that keeps an image, where the corner or
+    /// the edge that found the point found it on that image.
     at: Vec<((usize, usize), f64)>,
 }
 
@@ -70,73 +86,514 @@ impl TriplePoint {
     }
 }
 
-/// The points three faces of a closed fan meet in, per triple of their numbers in the fan, ascending.
-pub(super) type Triples = BTreeMap<[usize; 3], TriplePoint>;
+/// A triangle of the split of a vertex: three of its faces that meet in a point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Triangle {
+    /// Three faces of a closed fan, by their numbers in the fan, ascending.
+    Of([usize; 3]),
+    /// A side of a cycle of an annulus and a face of the other cycle, by their numbers ([`Layout::of_annulus`]).
+    AtSide(usize, usize),
+}
 
-/// The points every three faces of the closed fan at `vertex` meet in ([`Triples`]), from the old geometry alone: for
-/// three faces that follow each other in the fan the point the corner of the middle one ends at (`points`, in the order
-/// of `corners`); for any other three, and where that corner has no point, the point at the distances of the three
-/// faces ([`MeetingPoint::at_distances`]), sought from the middle of the node ([`super::gap::Node::middle`]): the
-/// first step there is the point of the tangent planes of the three faces at their feet, which a vertex of a gap, where
-/// the faces beside it touch, does not give. A triple without a point is left out. Empty for an open fan and for a
-/// closed one of fewer than four or more than [`SPLIT_FACES_MAX`] faces.
+/// The points three faces of a split vertex meet in, per triangle.
+pub(super) type Triples = BTreeMap<Triangle, TriplePoint>;
+
+/// A point three faces meet in as it is found: its position, its parameters on the sides it was found on (by their two
+/// faces, the lower first) and the feet on the faces it was found with.
+type Found = (Vec3, Vec<((usize, usize), f64)>, Vec<(FaceId, Vec2)>);
+
+/// The faces of the skin around a node as its split reads them.
+pub(super) enum Around<'w> {
+    /// One fan: its corners in its order, each the neighbour of the next over the edge its path leaves along, and
+    /// whether it is closed.
+    Fan(Vec<Corner<'w>>, bool),
+    /// An annulus: the two cycles of faces around its rings.
+    Annulus([Cycle<'w>; 2]),
+}
+
+/// The faces around one ring of an annulus.
+pub(super) enum Cycle<'w> {
+    /// Faces with corners at the node, in the order of the cycle, closed: each the neighbour of the next over the edge
+    /// its path leaves along.
+    Corners(Vec<Corner<'w>>),
+    /// One face without corners whose loop lies wholly on the ring.
+    Inner(Inner<'w>),
+}
+
+impl Cycle<'_> {
+    /// The faces of the cycle.
+    fn faces(&self) -> usize {
+        match self {
+            Cycle::Corners(corners) => corners.len(),
+            Cycle::Inner(_) => 1,
+        }
+    }
+}
+
+/// The faces of the skin around `node` (`index` by their IDs) as its split reads them ([`Around`]): its corners
+/// ([`corners_at`]) followed from one face to the next over the edge between them, and its inner loops
+/// ([`inner_loops_at`]).
+///
+/// | The corners and the inner loops | Around |
+/// |---|---|
+/// | one open fan of all corners, no inner loop | an open fan |
+/// | one closed cycle of all corners, no inner loop | a closed fan |
+/// | two closed cycles, no inner loop | an annulus of two cycles with corners |
+/// | one closed cycle and one inner loop | an annulus of a cycle with corners and an inner face |
+///
+/// None for anything else: several open fans, an open fan beside a cycle or an inner loop, more than two cycles, an
+/// edge with more than two faces.
 ///
 /// # Cost
-/// Per triple of faces one point problem and three feet.
+/// O(corners² + lanes of the faces that vanish into the node and of the loops across them).
+pub(super) fn around<'w>(node: &Node<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Option<Around<'w>> {
+    let corners = corners_at(node, index, gaps);
+    let inner = inner_loops_at(node, index, gaps);
+    let beside = |lane: LaneRef<'w>| {
+        let mut others = lanes_of_new_edge(lane.edge(), index, gaps)
+            .into_iter()
+            .filter(|l| l.id() != lane.id());
+        let other = others.next();
+        others.next().is_none().then_some(other)
+    };
+    // The corner whose lane that arrives lies beside the lane `out`; none at the boundary of the faces.
+    let next = |out: LaneRef<'w>| -> Option<Option<usize>> {
+        let Some(lane) = beside(out)? else {
+            return Some(None);
+        };
+        corners.iter().position(|c| c.into.id() == lane.id()).map(Some)
+    };
+    let mut open = None;
+    for (k, corner) in corners.iter().enumerate() {
+        if beside(corner.into)?.is_none() {
+            match open {
+                None => open = Some(k),
+                Some(_) => return None,
+            }
+        }
+    }
+    if let Some(start) = open {
+        let mut order = vec![corners[start]];
+        while let Some(k) = next(order[order.len() - 1].out)? {
+            if order.len() == corners.len() {
+                return None;
+            }
+            order.push(corners[k]);
+        }
+        return (inner.is_empty() && order.len() == corners.len()).then_some(Around::Fan(order, false));
+    }
+    // The closed cycles of the corners.
+    let mut cycles: Vec<Vec<Corner<'w>>> = Vec::new();
+    let mut seen = vec![false; corners.len()];
+    for first in 0..corners.len() {
+        if seen[first] {
+            continue;
+        }
+        seen[first] = true;
+        let mut cycle = vec![corners[first]];
+        loop {
+            let k = next(cycle[cycle.len() - 1].out)??;
+            if k == first {
+                break;
+            }
+            if seen[k] {
+                return None;
+            }
+            seen[k] = true;
+            cycle.push(corners[k]);
+        }
+        cycles.push(cycle);
+    }
+    let mut inner = inner.into_iter();
+    match (cycles.len(), inner.next(), inner.next()) {
+        (1, None, None) => cycles.pop().map(|cycle| Around::Fan(cycle, true)),
+        (2, None, None) => {
+            let second = cycles.pop()?;
+            let first = cycles.pop()?;
+            Some(Around::Annulus([Cycle::Corners(first), Cycle::Corners(second)]))
+        }
+        (1, Some(loop_), None) => cycles
+            .pop()
+            .map(|cycle| Around::Annulus([Cycle::Corners(cycle), Cycle::Inner(loop_)])),
+        _ => None,
+    }
+}
+
+/// A face of a split, by its number: the face, the corner it has at the node, or its inner loop where it has none.
+struct Member<'a, 'w> {
+    face: FaceId,
+    corner: Option<&'a Corner<'w>>,
+    inner: Option<&'a Inner<'w>>,
+}
+
+/// The faces of a closed fan or of an annulus numbered for its split, and its sides, the edges at the node between two
+/// faces of a cycle that follow each other.
+///
+/// Invariant: side s runs between `sides[s].0`, whose corner leaves the node along it, and `sides[s].1`, whose corner
+/// arrives along it; every face with a corner is the first face of one side and the second of one; an inner face is
+/// on no side. Established by [`Layout::of_fan`] and [`Layout::of_annulus`].
+struct Layout<'a, 'w> {
+    faces: Vec<Member<'a, 'w>>,
+    sides: Vec<(usize, usize)>,
+    /// Per cycle of an annulus: the number of its first face, its faces, the number of its first side and its sides.
+    cycles: Vec<(usize, usize, usize, usize)>,
+}
+
+impl<'a, 'w> Layout<'a, 'w> {
+    /// The closed fan of `corners`, in its order: face i and side i, between face i and face i + 1.
+    fn of_fan(corners: &'a [Corner<'w>]) -> Layout<'a, 'w> {
+        let k = corners.len();
+        Layout {
+            faces: corners
+                .iter()
+                .map(|corner| Member {
+                    face: corner.face,
+                    corner: Some(corner),
+                    inner: None,
+                })
+                .collect(),
+            sides: (0..k).map(|i| (i, (i + 1) % k)).collect(),
+            cycles: vec![(0, k, 0, k)],
+        }
+    }
+
+    /// The annulus of `cycles`: the faces of the first cycle, then those of the second, each in the order of its cycle;
+    /// the sides of a cycle with corners likewise, side s between a face and the next one of its cycle.
+    fn of_annulus(cycles: &'a [Cycle<'w>; 2]) -> Layout<'a, 'w> {
+        let mut layout = Layout {
+            faces: Vec::new(),
+            sides: Vec::new(),
+            cycles: Vec::with_capacity(cycles.len()),
+        };
+        for cycle in cycles {
+            let (first, first_side) = (layout.faces.len(), layout.sides.len());
+            match cycle {
+                Cycle::Corners(corners) => {
+                    let k = corners.len();
+                    layout.faces.extend(corners.iter().map(|corner| Member {
+                        face: corner.face,
+                        corner: Some(corner),
+                        inner: None,
+                    }));
+                    layout.sides.extend((0..k).map(|i| (first + i, first + (i + 1) % k)));
+                }
+                Cycle::Inner(loop_) => layout.faces.push(Member {
+                    face: loop_.face,
+                    corner: None,
+                    inner: Some(loop_),
+                }),
+            }
+            layout
+                .cycles
+                .push((first, cycle.faces(), first_side, layout.sides.len() - first_side));
+        }
+        layout
+    }
+
+    /// The triangles of the triangulation of the closed fan of `self` given by `triples` of faces, ascending.
+    fn fan_triangles(&self, triples: &[[usize; 3]]) -> Vec<Tri> {
+        let k = self.faces.len();
+        triples
+            .iter()
+            .map(|&faces| {
+                let sides = pairs(&faces)
+                    .into_iter()
+                    .filter_map(|(i, j)| {
+                        if j == i + 1 {
+                            Some(i)
+                        } else if i == 0 && j == k - 1 {
+                            Some(j)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                Tri {
+                    key: Triangle::Of(faces),
+                    faces,
+                    sides,
+                }
+            })
+            .collect()
+    }
+
+    /// The triangle of the side `side` of a cycle of an annulus and the face `apex` of the other cycle.
+    fn at_side(&self, side: usize, apex: usize) -> Tri {
+        let (a, b) = self.sides[side];
+        Tri {
+            key: Triangle::AtSide(side, apex),
+            faces: [a, b, apex],
+            sides: vec![side],
+        }
+    }
+
+    /// The triangles at the sides of the annulus of `self` that can belong to a triangulation between its cycles: each
+    /// side of one cycle with each face of the other.
+    fn annulus_triangles(&self) -> Vec<Tri> {
+        let mut all = Vec::new();
+        for (c, &(_, _, first_side, sides)) in self.cycles.iter().enumerate() {
+            let (other, faces, _, _) = self.cycles[1 - c];
+            for side in first_side..first_side + sides {
+                all.extend((other..other + faces).map(|apex| self.at_side(side, apex)));
+            }
+        }
+        all
+    }
+
+    /// The triangulations between the two cycles of the annulus of `self` ([`between`]).
+    fn interleavings(&self) -> Vec<Vec<Tri>> {
+        let [(fa, na, sa, ka), (fb, nb, sb, kb)] = [self.cycles[0], self.cycles[1]];
+        between((na, ka), (nb, kb))
+            .into_iter()
+            .map(|steps| {
+                steps
+                    .into_iter()
+                    .map(|step| match step {
+                        Step::First(side, apex) => self.at_side(sa + side, fb + apex),
+                        Step::Second(side, apex) => self.at_side(sb + side, fa + apex),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Whether the layout is that of an annulus.
+    fn is_annulus(&self) -> bool {
+        self.cycles.len() == 2
+    }
+
+    /// The lanes of the face `i` along the ring of its cycle, in the order of its loop: those on edges of the gaps
+    /// between the lane of its corner into the node and the one out of it, or the lanes of its inner loop.
+    fn ring(&self, i: usize) -> Vec<LaneRef<'w>> {
+        match (self.faces[i].corner, self.faces[i].inner) {
+            (Some(corner), _) => {
+                let lanes: Vec<LaneRef<'w>> = corner.into.r#loop().lanes().collect();
+                let from = lanes
+                    .iter()
+                    .position(|lane| lane.id() == corner.into.id())
+                    .expect("the lane of a corner lies on its loop");
+                (1..lanes.len())
+                    .map(|k| lanes[(from + k) % lanes.len()])
+                    .take_while(|lane| lane.id() != corner.out.id())
+                    .collect()
+            }
+            (None, Some(inner)) => inner.lanes.clone(),
+            (None, None) => unreachable!("a face of a split has a corner or an inner loop"),
+        }
+    }
+
+    /// (u, v) on the base surface of the face `i` (moving as `moving`) nearest to `position` among the ends of its
+    /// lanes at the node: for a face with a corner the image of where its lane that arrives ends or, across a gap, of
+    /// where the one that leaves starts; for an inner face the ends of the lanes of its loop.
+    ///
+    /// # Cost
+    /// Per end an evaluation of the curve of its lane and of the surface.
+    fn near(&self, i: usize, moving: &Moving, position: Vec3) -> Vec2 {
+        let end = |lane: LaneRef<'_>, entering: bool| {
+            let edge = lane.edge();
+            moving
+                .carry
+                .point(lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)]))
+        };
+        let ends: Vec<Vec2> = match (self.faces[i].corner, self.faces[i].inner) {
+            (Some(corner), _) => vec![end(corner.into, true), end(corner.out, false)],
+            (None, Some(inner)) => inner.lanes.iter().map(|&lane| end(lane, true)).collect(),
+            (None, None) => unreachable!("a face of a split has a corner or an inner loop"),
+        };
+        let off = |uv: Vec2| moving.surface.eval(uv.x, uv.y).dist(position);
+        ends.into_iter()
+            .reduce(|best, uv| {
+                match compare_exact(
+                    off(uv),
+                    off(best),
+                    "distances of the ends of the lanes of a face from a point, the nearest of which is taken; a tie \
+                     keeps the first",
+                ) {
+                    std::cmp::Ordering::Less => uv,
+                    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => best,
+                }
+            })
+            .expect("a face of a split has the ends of a corner or of a loop")
+    }
+
+    /// The direction in which the ring of the face `i` ([`Layout::ring`]) runs beside `position`, in the order of the
+    /// loop of the face: the unit tangent of the curve of its lane nearest to the point, at the place nearest to it,
+    /// along the lane. None where it has no direction there.
+    ///
+    /// # Cost
+    /// Per lane of the ring a projection onto its curve.
+    fn ring_direction(&self, i: usize, position: Vec3) -> Option<Vec3> {
+        let nearest = self
+            .ring(i)
+            .into_iter()
+            .map(|lane| {
+                let edge = lane.edge();
+                let (t, off) = edge.curve().project(position, edge.t0(), edge.t1());
+                (lane, t, off)
+            })
+            .reduce(|best, other| {
+                match compare_exact(
+                    other.2,
+                    best.2,
+                    "distances of the lanes of a ring from a point, the nearest of which is taken; a tie keeps the \
+                     first",
+                ) {
+                    std::cmp::Ordering::Less => other,
+                    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => best,
+                }
+            })?;
+        let (lane, t, _) = nearest;
+        let tangent = lane.edge().curve().derivatives(t, 1).at(1).normalized()?;
+        Some(match lane.direction() {
+            Direction::Along => tangent,
+            Direction::Against => -tangent,
+        })
+    }
+
+    /// Where the new edges of the face `i` hang in its loops: after the lane of its corner into the node, or in the
+    /// loop that replaces its inner loop.
+    fn hang(&self, i: usize) -> Hang {
+        match (self.faces[i].corner, self.faces[i].inner) {
+            (Some(corner), _) => Hang::After(corner.into.id()),
+            (None, Some(inner)) => Hang::Around(inner.id()),
+            (None, None) => unreachable!("a face of a split has a corner or an inner loop"),
+        }
+    }
+}
+
+/// A step of a triangulation between the two cycles of an annulus: a triangle at a side of one cycle, by its number in
+/// its cycle, and a face of the other cycle, by its number in its cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    /// A side of the first cycle and a face of the second.
+    First(usize, usize),
+    /// A side of the second cycle and a face of the first.
+    Second(usize, usize),
+}
+
+/// The triangulations between the two cycles of an annulus, the first of `first.0` faces with `first.1` sides, the
+/// second likewise; a cycle of one inner face has no side. Walking around the annulus, a new edge joins a face of each
+/// cycle, and each triangle steps it on along one cycle over one side: from the faces (a, b) over the side a → a + 1 of
+/// the first cycle to (a + 1, b), or over the side b − 1 → b of the second to (a, b − 1). The two cycles run around
+/// their rings in opposite senses, each with the gap on the right of its faces' loops, so that walking around the
+/// annulus steps forward along the first and backward along the second. A triangulation is one interleaving of all
+/// sides of both from one first new edge; each is given once, as its steps sorted.
+///
+/// | The cycles | Triangulations |
+/// |---|---|
+/// | one with sides, the other an inner face | one: each side with the inner face |
+/// | both with sides, m and n | the interleavings of m and n sides, from each first new edge |
+/// | both inner faces | none: the band between two rings ([`super::gap`]) |
+///
+/// # Cost
+/// For m and n sides, n · C(m + n, m) walks of m + n steps.
+fn between(first: (usize, usize), second: (usize, usize)) -> Vec<Vec<Step>> {
+    let ((na, ka), (nb, kb)) = (first, second);
+    match (ka, kb) {
+        (0, 0) => return Vec::new(),
+        (0, _) => return vec![(0..kb).map(|side| Step::Second(side, 0)).collect()],
+        (_, 0) => return vec![(0..ka).map(|side| Step::First(side, 0)).collect()],
+        _ => {}
+    }
+    let mut found: BTreeSet<Vec<Step>> = BTreeSet::new();
+    let steps = ka + kb;
+    for start in 0..nb {
+        // Each choice of the steps along the first cycle among all steps, as the bits of a number.
+        for choice in 0..(1_u32 << steps) {
+            if choice.count_ones() as usize != ka {
+                continue;
+            }
+            let (mut a, mut b) = (0, start);
+            let mut walk = Vec::with_capacity(steps);
+            for k in 0..steps {
+                if choice & (1 << k) != 0 {
+                    walk.push(Step::First(a, b));
+                    a = (a + 1) % na;
+                } else {
+                    let back = (b + nb - 1) % nb;
+                    walk.push(Step::Second(back, a));
+                    b = back;
+                }
+            }
+            walk.sort();
+            found.insert(walk);
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// What is known at a node before its points of three faces: the kind of each edge (`kinds`), the points of the sharp
+/// edges beside their places (`places`), and the corners of the node ([`corners_at`]) with the points they end at
+/// (`points`, in the order of `corners`).
+pub(super) struct Known<'a, 'w> {
+    pub(super) kinds: &'a BTreeMap<EdgeId, EdgeKind>,
+    pub(super) places: &'a BTreeMap<EdgeId, Vec<Option<Beside>>>,
+    pub(super) corners: &'a [Corner<'w>],
+    pub(super) points: &'a [Option<CornerPoint>],
+}
+
+/// The points three faces around `vertex` meet in ([`Triples`]), from the old geometry alone, by how the faces lie
+/// around it (`around`):
+///
+/// | Around | The triangles | Their points |
+/// |---|---|---|
+/// | a closed fan of four to [`SPLIT_FACES_MAX`] faces | every three faces of the fan | for three that follow each other the point the corner of the middle one ends at (`known.points`); for any other three, and where that corner has no point, the point at the distances of the three faces ([`MeetingPoint::at_distances`]), sought from the middle of the node ([`super::gap::Node::middle`]): the first step there is the point of the tangent planes of the three faces at their feet, which a vertex of a gap, where the faces beside it touch, does not give |
+/// | an annulus of at most [`SPLIT_FACES_MAX`] faces | every side of a cycle with every face of the other | where the edge of the side meets the face ([`edge_meets`]) |
+/// | anything else | none | |
+///
+/// A triangle without a point is left out.
+///
+/// # Cost
+/// Per triangle one point problem and three feet.
 pub(super) fn triples(
     vertex: &Node<'_>,
     gaps: &Gaps,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
-    corners: &[Corner<'_>],
-    points: &[Option<CornerPoint>],
+    around: &Around<'_>,
+    known: &Known<'_, '_>,
 ) -> Triples {
     let mut found = Triples::new();
-    let Some((fan, true)) = fan(vertex, index, gaps) else {
-        return found;
+    let layout = match around {
+        Around::Fan(fan, true) if (SPLIT_FAN_MIN..=SPLIT_FACES_MAX).contains(&fan.len()) => Layout::of_fan(fan),
+        Around::Annulus(cycles) => Layout::of_annulus(cycles),
+        Around::Fan(..) => return found,
     };
-    let k = fan.len();
-    if !(4..=SPLIT_FACES_MAX).contains(&k) {
+    if layout.faces.len() > SPLIT_FACES_MAX {
         return found;
     }
-    let of = |i: usize| &moving[index[&fan[i].face]];
-    // (u, v) on the base surface of the face of a corner of the vertex nearest to `position`: the image of where its
-    // lane that arrives ends or, across a gap, of where the one that leaves starts.
-    let at_vertex = |i: usize, position: Vec3| {
-        let end = |lane: LaneRef<'_>, entering: bool| {
-            let edge = lane.edge();
-            of(i)
-                .carry
-                .point(lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)]))
-        };
-        let (into, out) = (end(fan[i].into, true), end(fan[i].out, false));
-        let off = |uv: Vec2| of(i).surface.eval(uv.x, uv.y).dist(position);
-        match compare_exact(
-            off(out),
-            off(into),
-            "distances of the two ends of a corner from a point, the nearer of which is taken; a tie keeps the first",
-        ) {
-            std::cmp::Ordering::Less => out,
-            std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => into,
+    let of = |i: usize| &moving[index[&layout.faces[i].face]];
+    let near = |i: usize, position: Vec3| layout.near(i, of(i), position);
+    let triangles: Vec<Tri> = match around {
+        Around::Annulus(_) => layout.annulus_triangles(),
+        Around::Fan(..) => {
+            let k = layout.faces.len();
+            let all: Vec<[usize; 3]> = (0..k)
+                .flat_map(|a| (a + 1..k).flat_map(move |b| (b + 1..k).map(move |c| [a, b, c])))
+                .collect();
+            layout.fan_triangles(&all)
         }
     };
     let corner_point = |i: usize| {
-        let at = corners.iter().position(|corner| corner.into.id() == fan[i].into.id())?;
-        points[at].as_ref()
+        let into = layout.faces[i].corner?.into.id();
+        let at = known.corners.iter().position(|corner| corner.into.id() == into)?;
+        known.points[at].as_ref()
     };
     // Where a point at distances is sought from: the middle of the node, where the first step of the search is the
     // point of the tangent planes of the three faces at their feet.
     let start = vertex.middle();
-    for a in 0..k {
-        for b in a + 1..k {
-            for c in b + 1..k {
+    for triangle in triangles {
+        let met = match triangle.key {
+            Triangle::AtSide(side, apex) => edge_meets(&layout, side, apex, gaps, index, moving, known, &near),
+            Triangle::Of([a, b, c]) => {
+                let k = layout.faces.len();
                 // The middle of three faces that follow each other around the fan, if they do.
                 let middle = [(a, b, c), (b, c, a), (c, a, b)]
                     .into_iter()
                     .find(|&(before, middle, after)| (before + 1) % k == middle && (middle + 1) % k == after)
                     .map(|(_, middle, _)| middle);
-                // Where the corner of the middle one ends, with its parameters on the side before it and on its own, and
-                // the feet it was found with.
+                // Where the corner of the middle one ends, with its parameters on the side before it and on its own,
+                // and the feet it was found with.
                 let of_corner = middle.and_then(|m| Some((m, corner_point(m)?))).map(|(m, point)| {
                     let before = (m + k - 1) % k;
                     let at = [(before, point.at[0]), ((m + 1) % k, point.at[1])]
@@ -145,9 +602,9 @@ pub(super) fn triples(
                         .collect();
                     (point.position, at, point.feet.clone())
                 });
-                let met = of_corner.or_else(|| {
+                of_corner.or_else(|| {
                     let three = [a, b, c];
-                    let sides = three.map(|i| of(i).side(at_vertex(i, start)));
+                    let sides = three.map(|i| of(i).side(near(i, start)));
                     // Two faces that are one face of the image meet the third along a curve: its point nearest the
                     // middle of the node, in the plane through the middle across the curve.
                     let one = [(0, 1, 2), (0, 2, 1), (1, 2, 0)]
@@ -155,7 +612,7 @@ pub(super) fn triples(
                         .find(|&(p, q, _)| of(three[p]).is_one_with(of(three[q])));
                     if let Some((p, _, r)) = one {
                         let normal = |i: usize| {
-                            let uv = at_vertex(i, start);
+                            let uv = near(i, start);
                             of(i).surface.normal(uv.x, uv.y)
                         };
                         let along = normal(three[p]).cross(normal(three[r]));
@@ -167,47 +624,179 @@ pub(super) fn triples(
                         };
                         let met = MeetingPoint::at_distances([sides[p], sides[r], in_plane], start).ok()?;
                         let feet = [(three[p], met.feet[0]), (three[r], met.feet[1])];
-                        return Some((met.position, Vec::new(), feet.map(|(i, uv)| (fan[i].face, uv)).to_vec()));
+                        return Some((
+                            met.position,
+                            Vec::new(),
+                            feet.map(|(i, uv)| (layout.faces[i].face, uv)).to_vec(),
+                        ));
                     }
                     MeetingPoint::at_distances(sides, start).ok().map(|met| {
-                        let feet = three.into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
+                        let feet = three
+                            .into_iter()
+                            .zip(met.feet)
+                            .map(|(i, uv)| (layout.faces[i].face, uv));
                         (met.position, Vec::new(), feet.collect())
                     })
-                });
-                let Some((position, at, known)) = met else { continue };
-                // The foot the point was found with, where it was found on that face; else its foot from the vertex.
-                let feet: Option<Vec<(FaceId, Vec2)>> = [a, b, c]
-                    .into_iter()
-                    .map(|i| {
-                        let face = fan[i].face;
-                        if let Some(&foot) = known.iter().find(|(of, _)| *of == face) {
-                            return Some(foot);
-                        }
-                        let surface = &of(i).surface;
-                        let region = surface.domain(Box2::unbounded()).range;
-                        surface
-                            .foot(position, at_vertex(i, position), region, PROJECTION_TARGET)
-                            .ok()
-                            .map(|uv| (face, uv))
-                    })
-                    .collect();
-                if let Some(feet) = feet {
-                    found.insert([a, b, c], TriplePoint { position, feet, at });
-                }
+                })
             }
+        };
+        let Some((position, at, known_feet)) = met else {
+            continue;
+        };
+        // The foot the point was found with, where it was found on that face; else its foot from the node.
+        let feet: Option<Vec<(FaceId, Vec2)>> = triangle
+            .faces
+            .into_iter()
+            .map(|i| {
+                let face = layout.faces[i].face;
+                if let Some(&foot) = known_feet.iter().find(|(of, _)| *of == face) {
+                    return Some(foot);
+                }
+                let surface = &of(i).surface;
+                let region = surface.domain(Box2::unbounded()).range;
+                surface
+                    .foot(position, near(i, position), region, PROJECTION_TARGET)
+                    .ok()
+                    .map(|uv| (face, uv))
+            })
+            .collect();
+        if let Some(feet) = feet {
+            found.insert(triangle.key, TriplePoint { position, feet, at });
         }
     }
     found
 }
 
-/// Gives the points `triples` of the closed fan at `vertex` their parameters on the sides of the fan that keep an
-/// image (`kinds`): a point of three faces of which two are neighbours in the fan lies on the new edge between them,
-/// and on an image its parameter is that of its foot on the image ([`LiftedCurve::foot_of`], sought from the end of
-/// the edge at the vertex). A point farther from the image than the tolerance of the vertex lies on another crossing
-/// of the three faces and gets none. Points that have the parameter from their corner keep it.
+/// Where the edge of the side `side` of a cycle of the annulus `layout` meets the face `apex` of the other cycle: the
+/// edge between the two faces of the side, grown on from the node along its curve until it meets the surface of the
+/// third face (principle 1 of Delete and Patch), as a corner of a face ends where its image reaches the face beyond
+/// its other edge ([`super::corner_point`]):
+///
+/// | The edge | The point |
+/// |---|---|
+/// | keeps its image | where its image on the face before the side, from its end at the node, reaches the distance of the third face ([`LiftedCurve::reaching`]); its parameter there is that of the point on the side |
+/// | sharp | the point at the distances of the three faces ([`MeetingPoint::at_distances`]), sought from the point of its new curve beside its end at the node (`known.places`) |
+/// | a step | none |
+///
+/// The point with its parameters on the side and the feet it was found with; `near` gives (u, v) on the base surface
+/// of a face near a point. None where it has none.
+///
+/// # Cost
+/// One point problem.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout, the side, the third face and what the skin knows of them"
+)]
+fn edge_meets(
+    layout: &Layout<'_, '_>,
+    side: usize,
+    apex: usize,
+    gaps: &Gaps,
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    known: &Known<'_, '_>,
+    near: &dyn Fn(usize, Vec3) -> Vec2,
+) -> Option<Found> {
+    let (before, after) = layout.sides[side];
+    let lane = layout.faces[before].corner?.out;
+    let of = |i: usize| &moving[index[&layout.faces[i].face]];
+    let edge = lane.edge();
+    let end = own_end(lane, false);
+    let t = [edge.t0(), edge.t1()][end];
+    let none = BTreeSet::new();
+    let (image, at_end) = lane_end(lane, false, &none, gaps);
+    let here = of(before).image_of(lane.pcurve().eval(t));
+    match known.kinds[&image.edge()] {
+        EdgeKind::Image => {
+            let lifted = LiftedCurve {
+                carrier: Carrier {
+                    surface: &of(before).surface,
+                    pcurve: of(before).carry.pcurve(lane.pcurve()),
+                },
+                lift: of(before).signed,
+            };
+            let found = lifted.reaching(of(apex).side(near(apex, here)), t).ok()?;
+            let foot = of(before).carry.point(lane.pcurve().eval(found.t));
+            Some((
+                found.position,
+                vec![((before.min(after), before.max(after)), found.t)],
+                vec![(layout.faces[before].face, foot), (layout.faces[apex].face, found.foot)],
+            ))
+        }
+        EdgeKind::Sharp => {
+            let from = known.places.get(&image.edge())?[at_end * EDGE_PLACES]?;
+            let sides = [before, after, apex].map(|i| of(i).side(near(i, from.position)));
+            let met = MeetingPoint::at_distances(sides, from.position).ok()?;
+            let feet = [before, after, apex]
+                .into_iter()
+                .zip(met.feet)
+                .map(|(i, uv)| (layout.faces[i].face, uv));
+            Some((met.position, Vec::new(), feet.collect()))
+        }
+        EdgeKind::Step => None,
+    }
+}
+
+/// The places the faces around an annulus need their offsets over beyond their own boxes: each face of a cycle the
+/// feet on its base surface of the places of the ring of the other cycle ([`Layout::ring`], [`EDGE_PLACES`] parts of
+/// each lane with both ends, at their images under their own faces). The new edges between the faces of the two
+/// cycles run between the rings, as the edge between the faces across a band runs between its rings, which hold the
+/// points beside the other ring. Empty around a fan, and for a place without a foot.
+///
+/// # Cost
+/// Per face and place of the lanes of the other ring one foot on its base surface.
+pub(super) fn held_across(
+    around: &Around<'_>,
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+) -> Vec<(FaceId, Vec2)> {
+    let Around::Annulus(cycles) = around else {
+        return Vec::new();
+    };
+    let layout = Layout::of_annulus(cycles);
+    let of = |i: usize| &moving[index[&layout.faces[i].face]];
+    // The places of the ring of each cycle, at their images.
+    let places: Vec<Vec<Vec3>> = layout
+        .cycles
+        .iter()
+        .map(|&(first, faces, _, _)| {
+            (first..first + faces)
+                .flat_map(|i| {
+                    layout.ring(i).into_iter().flat_map(move |lane| {
+                        let edge = lane.edge();
+                        (0..=EDGE_PLACES).map(move |place| {
+                            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, place);
+                            of(i).image_of(lane.pcurve().eval(t))
+                        })
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    let mut held = Vec::new();
+    for (c, &(first, faces, _, _)) in layout.cycles.iter().enumerate() {
+        for i in first..first + faces {
+            let surface = &of(i).surface;
+            let region = surface.domain(Box2::unbounded()).range;
+            for &position in &places[1 - c] {
+                if let Ok(uv) = surface.foot(position, layout.near(i, of(i), position), region, PROJECTION_TARGET) {
+                    held.push((layout.faces[i].face, uv));
+                }
+            }
+        }
+    }
+    held
+}
+
+/// Gives the points `triples` of the closed fan at `vertex` (`around`) their parameters on the sides of the fan that
+/// keep an image (`kinds`): a point of three faces of which two are neighbours in the fan lies on the new edge between
+/// them, and on an image its parameter is that of its foot on the image ([`LiftedCurve::foot_of`], sought from the end
+/// of the edge at the vertex). A point farther from the image than the tolerance of the vertex lies on another
+/// crossing of the three faces and gets none. Points that have the parameter from their corner keep it, and so do the
+/// points of an annulus, each found on the edge of its side ([`edge_meets`]).
 ///
 /// # Preconditions
-/// `triples` are points of the fan at `vertex` ([`triples`]), those that are kept.
+/// `triples` are points of the faces `around` the vertex ([`triples`]), those that are kept.
 ///
 /// # Cost
 /// Per point and side of the fan between two of its faces that keeps an image, one foot on the image: Newton with a
@@ -219,13 +808,15 @@ pub(super) fn placed_on_images(
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
     kinds: &BTreeMap<EdgeId, EdgeKind>,
+    around: &Around<'_>,
 ) {
-    let Some((fan, true)) = fan(vertex, index, gaps) else {
+    let Around::Fan(fan, true) = around else {
         return;
     };
     let k = fan.len();
     let of = |i: usize| &moving[index[&fan[i].face]];
-    for (&[a, b, c], triple) in triples.iter_mut() {
+    for (key, triple) in triples.iter_mut() {
+        let &Triangle::Of([a, b, c]) = key else { continue };
         for (i, j) in [(a, b), (b, c), (c, a)] {
             let first = if (i + 1) % k == j {
                 i
@@ -261,8 +852,8 @@ pub(super) fn placed_on_images(
 }
 
 /// The new points of `vertex` where its corners end at different points ([`VertexPlan`]), by the rule of the module,
-/// with the points its corners end at and those every three faces of a closed fan meet in (`at`), the faces of the skin
-/// `faces` (`index` by their IDs) and their new edges `edges`.
+/// with the points its corners end at and those three of its faces meet in (`at`), the faces of the skin `faces`
+/// (`index` by their IDs) and their new edges `edges`.
 ///
 /// # Preconditions
 /// No edge at the vertex is a step.
@@ -272,7 +863,8 @@ pub(super) fn placed_on_images(
 ///
 /// # Cost
 /// Per corner the parameters of its point on its two new edges; for a closed fan of k faces, per triangulation of a
-/// polygon of k corners k − 3 branches of intersections and a closest approach per pair of pieces of the path of a face.
+/// polygon of k corners k − 3 branches of intersections and a closest approach per pair of pieces of the path of a face;
+/// for an annulus likewise per triangulation between its cycles.
 pub(super) fn split_vertex_plan(
     vertex: &Node<'_>,
     gaps: &Gaps,
@@ -282,7 +874,6 @@ pub(super) fn split_vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
-    let (corners, closed) = fan(vertex, index, gaps).ok_or(splits)?;
     let none = BTreeSet::new();
     let ends = |corner: &Corner<'_>| {
         (
@@ -290,33 +881,54 @@ pub(super) fn split_vertex_plan(
             lane_end(corner.out, false, &none, gaps),
         )
     };
-    if closed {
-        let fan = ClosedFan {
-            tolerance: vertex.tolerance(),
-            corners: &corners,
-            plans: corners.iter().map(|c| &faces[index[&c.face]].1).collect(),
-            sides: corners
-                .iter()
-                .enumerate()
-                .map(|(i, corner)| {
-                    let key = ends(corner).1;
-                    let next = &corners[(i + 1) % corners.len()];
-                    side(key, edges, corner.out, next.into, vertex, gaps)
-                })
-                .collect::<Option<_>>()
-                .ok_or(splits)?,
-            triples: &at.triples,
-            ones: &at.ones,
-        };
-        return fan.split().ok_or(splits);
-    }
+    let corners = match at.around.as_ref().ok_or(splits)? {
+        Around::Fan(corners, false) => corners,
+        closed => {
+            let layout = match closed {
+                Around::Fan(corners, _) => Layout::of_fan(corners),
+                Around::Annulus(cycles) => Layout::of_annulus(cycles),
+            };
+            let closure = Closure {
+                tolerance: vertex.tolerance(),
+                plans: layout
+                    .faces
+                    .iter()
+                    .map(|member| &faces[index[&member.face]].1)
+                    .collect(),
+                sides: layout
+                    .sides
+                    .iter()
+                    .map(|&(before, after)| {
+                        let (out, into) = (layout.faces[before].corner?.out, layout.faces[after].corner?.into);
+                        let key = lane_end(out, false, &none, gaps);
+                        side(key, edges, out, into, vertex, gaps)
+                    })
+                    .collect::<Option<_>>()
+                    .ok_or(splits)?,
+                layout: &layout,
+                triples: &at.triples,
+                ones: &at.ones,
+            };
+            let triangulations = match closed {
+                Around::Fan(corners, _) if (SPLIT_FAN_MIN..=SPLIT_FACES_MAX).contains(&corners.len()) => {
+                    triangulations(0, corners.len() - 1)
+                        .iter()
+                        .map(|triples| layout.fan_triangles(triples))
+                        .collect()
+                }
+                Around::Annulus(_) if layout.faces.len() <= SPLIT_FACES_MAX => layout.interleavings(),
+                _ => Vec::new(),
+            };
+            return closure.split(&triangulations).ok_or(splits);
+        }
+    };
     if vertex.is_drawn() {
         return Err(splits);
     }
     // Where every corner ends, with its parameters on the edge that arrives and on the one that leaves.
     let mut points = Vec::new();
     let mut met = Vec::with_capacity(corners.len());
-    for corner in &corners {
+    for corner in corners {
         let found = at.of_corner(corner.into.id()).ok_or(splits)?;
         let (into, out) = ends(corner);
         let (t, off_into) = at_point(edges[&into.0], into.1, found.position, found.at[0]).ok_or(splits)?;
@@ -361,7 +973,7 @@ pub(super) fn split_vertex_plan(
             ends: [lo.0, hi.0],
             curve: edge.curve.clone(),
             range: (lo.1, hi.1),
-            faces: vec![(reaching.face, reaching.into.id(), pcurve.clone())],
+            faces: vec![(reaching.face, Hang::After(reaching.into.id()), pcurve.clone())],
             steps: Vec::new(),
             tol: edge.tol,
         });
@@ -373,46 +985,6 @@ pub(super) fn split_vertex_plan(
     })
 }
 
-/// The corners of the faces of the skin at `vertex` in the order of its fan, each the neighbour of the next over the
-/// edge its path leaves along, and whether the fan is closed. None where the faces form several fans or an edge has more
-/// than two faces.
-fn fan<'w>(vertex: &Node<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Option<(Vec<Corner<'w>>, bool)> {
-    let corners = corners_at(vertex, index, gaps);
-    let beside = |lane: LaneRef<'w>| {
-        let mut others = lanes_of_new_edge(lane.edge(), index, gaps)
-            .into_iter()
-            .filter(|l| l.id() != lane.id());
-        let other = others.next();
-        others.next().is_none().then_some(other)
-    };
-    let mut open = None;
-    for (k, corner) in corners.iter().enumerate() {
-        if beside(corner.into)?.is_none() {
-            match open {
-                None => open = Some(k),
-                Some(_) => return None,
-            }
-        }
-    }
-    let start = open.unwrap_or(0);
-    let mut order = vec![*corners.get(start)?];
-    loop {
-        let last = order[order.len() - 1];
-        let Some(next) = beside(last.out)? else {
-            // The far boundary of an open fan.
-            return (open.is_some() && order.len() == corners.len()).then_some((order, false));
-        };
-        let corner = corners.iter().find(|c| c.into.id() == next.id())?;
-        if corner.into.id() == order[0].into.id() {
-            return (order.len() == corners.len()).then_some((order, true));
-        }
-        if order.len() == corners.len() {
-            return None;
-        }
-        order.push(*corner);
-    }
-}
-
 /// The curve of `edge` on the offset of the face of its lane `lane`.
 fn lane_curve<'e>(edge: &'e EdgePlan, lane: LaneRef<'_>) -> Option<&'e PCurve> {
     edge.lanes
@@ -421,7 +993,7 @@ fn lane_curve<'e>(edge: &'e EdgePlan, lane: LaneRef<'_>) -> Option<&'e PCurve> {
         .map(|(_, pcurve)| pcurve)
 }
 
-/// A side of the polygon of a closed fan: the new edge between a face and the next one.
+/// A side of a split: the new edge between a face and the next one of its cycle.
 struct Side<'e> {
     /// The end of the edge at the vertex.
     key: (Image, usize),
@@ -475,7 +1047,7 @@ fn side<'e>(
     Some(Side { key, edge, far })
 }
 
-/// A new edge between two faces apart in a closed fan.
+/// A new edge between two faces of a split that were no neighbours.
 struct Diagonal {
     curve: Curve,
     /// Its curves on the offsets of the face named first and of the other.
@@ -484,22 +1056,68 @@ struct Diagonal {
     tol: f64,
 }
 
-/// The place of a triple of faces: where its point lies and its parameters on the sides of the polygon and on the
-/// diagonals that meet there.
+/// What a point of a triangle lies on: a side, by its number, or a new edge, by its two faces, the lower first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Along {
+    Side(usize),
+    New((usize, usize)),
+}
+
+/// A triangle of a triangulation: its key among the points of three faces, its three faces by their numbers, and the
+/// sides it holds, each between two of them.
+struct Tri {
+    key: Triangle,
+    faces: [usize; 3],
+    sides: Vec<usize>,
+}
+
+impl Tri {
+    /// The three pairs of faces of the triangle, each the lower first, with what it lies on: one of the sides of the
+    /// triangle between the two (`sides` of the layout), or a new edge.
+    fn pairs(&self, sides: &[(usize, usize)]) -> [((usize, usize), Along); 3] {
+        let mut faces = self.faces;
+        faces.sort_unstable();
+        pairs(&faces).map(|pair| {
+            let side = self.sides.iter().copied().find(|&s| {
+                let (a, b) = sides[s];
+                (a.min(b), a.max(b)) == pair
+            });
+            (pair, side.map_or(Along::New(pair), Along::Side))
+        })
+    }
+
+    /// The two of [`Tri::pairs`] that hold the face `i`.
+    fn of_face(&self, sides: &[(usize, usize)], i: usize) -> Vec<Along> {
+        self.pairs(sides)
+            .into_iter()
+            .filter(|((a, b), _)| *a == i || *b == i)
+            .map(|(_, along)| along)
+            .collect()
+    }
+
+    /// Whether the triangle holds the new edge `pair`.
+    fn holds_new(&self, sides: &[(usize, usize)], pair: (usize, usize)) -> bool {
+        self.pairs(sides).iter().any(|&(_, along)| along == Along::New(pair))
+    }
+}
+
+/// The place of a triple of faces: where its point lies and its parameters on the sides and on the new edges that
+/// meet there.
 struct Triple {
     point: Vec3,
     tol: f64,
-    /// Per side or diagonal (its two faces, the lower first) the parameter of the point.
-    at: BTreeMap<(usize, usize), f64>,
+    /// Per side or new edge the parameter of the point.
+    at: BTreeMap<Along, f64>,
 }
 
-/// A closed fan as it is split: its faces are the corners of a polygon, numbered in the order of the fan.
-struct ClosedFan<'a> {
+/// A closed fan or an annulus as it is split: its faces numbered by its layout.
+struct Closure<'a> {
     /// The tolerance of the vertex.
     tolerance: f64,
-    corners: &'a [Corner<'a>],
+    layout: &'a Layout<'a, 'a>,
+    /// The offset of each face.
     plans: Vec<&'a FacePlan>,
-    /// Side i lies between the faces i and i + 1.
+    /// Per side of the layout, its edge.
     sides: Vec<Side<'a>>,
     /// The points its triples of faces meet in.
     triples: &'a Triples,
@@ -507,22 +1125,19 @@ struct ClosedFan<'a> {
     ones: &'a BTreeSet<(FaceId, FaceId)>,
 }
 
-impl ClosedFan<'_> {
-    /// The split of the fan ([`split_vertex_plan`]): the one triangulation that turns no face over and joins every
-    /// two faces that are one face of the image. None where there is none or more than one.
-    fn split(&self) -> Option<VertexPlan> {
-        let k = self.corners.len();
-        if !(4..=SPLIT_FACES_MAX).contains(&k) {
-            return None;
-        }
+impl Closure<'_> {
+    /// The split of the vertex ([`split_vertex_plan`]): the one triangulation of `triangulations` that turns no face
+    /// over and joins every two faces that are one face of the image. None where there is none or more than one.
+    fn split(&self, triangulations: &[Vec<Tri>]) -> Option<VertexPlan> {
+        let k = self.layout.faces.len();
         // Triangulations that differ in edges of no length are one split.
         let mut found: Option<Split> = None;
-        for triangles in triangulations(0, k - 1) {
-            let joined = |i: usize, j: usize| triangles.iter().any(|t| t.contains(&i) && t.contains(&j));
+        for triangles in triangulations {
+            let joined = |i: usize, j: usize| triangles.iter().any(|t| t.faces.contains(&i) && t.faces.contains(&j));
             if (0..k).any(|i| (i + 1..k).any(|j| self.is_one(i, j) && !joined(i, j))) {
                 continue;
             }
-            let Some((diagonals, plan)) = self.by(&triangles) else {
+            let Some((diagonals, plan)) = self.by(triangles) else {
                 continue;
             };
             match &found {
@@ -534,22 +1149,15 @@ impl ClosedFan<'_> {
         found.map(|(_, plan)| plan)
     }
 
-    /// Whether the faces `i` and `j` of the fan are one face of the image.
-    fn is_one(&self, i: usize, j: usize) -> bool {
-        let (a, b) = (self.corners[i].face, self.corners[j].face);
-        self.ones.contains(&(a.min(b), a.max(b)))
+    /// The face `i`.
+    fn face(&self, i: usize) -> FaceId {
+        self.layout.faces[i].face
     }
 
-    /// The pair (i, j), i < j, as a side of the polygon: the number of the side, between it and the next face.
-    fn side_of(&self, (i, j): (usize, usize)) -> Option<usize> {
-        let k = self.corners.len();
-        if j == i + 1 {
-            Some(i)
-        } else if i == 0 && j == k - 1 {
-            Some(j)
-        } else {
-            None
-        }
+    /// Whether the faces `i` and `j` of the split are one face of the image.
+    fn is_one(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (self.face(i), self.face(j));
+        self.ones.contains(&(a.min(b), a.max(b)))
     }
 
     /// The unit normal of the offset of the face `i` on the side its image faces, at (u, v).
@@ -565,7 +1173,7 @@ impl ClosedFan<'_> {
 
     /// (u, v) of the point `triple` on the offset of the face `i` of it.
     fn uv_on(&self, i: usize, triple: &TriplePoint) -> Option<Vec2> {
-        let face = self.corners[i].face;
+        let face = self.face(i);
         triple
             .feet
             .iter()
@@ -573,25 +1181,40 @@ impl ClosedFan<'_> {
             .map(|&(_, uv)| uv + self.plans[i].shift)
     }
 
-    /// The split by the triangulation `triangles`, with the pairs of its new neighbours whose edge has a length. None
-    /// where a triple has no point, two new neighbours no edge between their points, a side or a new edge does not run
-    /// through a point of it, or a face is turned over.
-    fn by(&self, triangles: &[[usize; 3]]) -> Option<Split> {
+    /// The split by the triangles `triangles`, with the pairs of its new neighbours whose edge has a length. None
+    /// where a triangle has no point, two new neighbours no edge between their points, a side or a new edge does not
+    /// run through a point of it, or a face is turned over.
+    fn by(&self, triangles: &[Tri]) -> Option<Split> {
+        let sides = &self.layout.sides;
         let points: Vec<&TriplePoint> = triangles
             .iter()
-            .map(|triangle| self.triples.get(triangle))
+            .map(|triangle| self.triples.get(&triangle.key))
             .collect::<Option<_>>()?;
-        // The new edges: between the points of the two triples at each pair of new neighbours. Where the two points
+        // The new edges: between the points of the two triangles at each pair of new neighbours. Where the two points
         // are one within their tolerances, the new neighbours meet in that point only, and no edge lies between them.
         let mut diagonals: BTreeMap<(usize, usize), Diagonal> = BTreeMap::new();
         let mut in_a_point: BTreeSet<(usize, usize)> = BTreeSet::new();
         for (n, triangle) in triangles.iter().enumerate() {
-            for pair in pairs(triangle) {
-                if self.side_of(pair).is_some() || diagonals.contains_key(&pair) || in_a_point.contains(&pair) {
+            for (pair, along) in triangle.pairs(sides) {
+                if along != Along::New(pair) || diagonals.contains_key(&pair) || in_a_point.contains(&pair) {
                     continue;
                 }
-                let other = (0..triangles.len()).find(|&m| m != n && pairs(&triangles[m]).contains(&pair))?;
+                let other = (0..triangles.len()).find(|&m| m != n && triangles[m].holds_new(sides, pair))?;
                 let ends = [points[n], points[other]];
+                // Around an annulus the new edge runs along the ring of a face of it with a corner, from the point
+                // its walk crosses the edge from.
+                let along = match self.layout.is_annulus() {
+                    true => {
+                        let face = [pair.0, pair.1]
+                            .into_iter()
+                            .find(|&f| self.layout.faces[f].corner.is_some())?;
+                        let steps = self.walk(face, triangles)?;
+                        let (from, _) = steps.into_iter().find(|&(_, along)| along == Along::New(pair))?;
+                        let first = if from == n { ends } else { [ends[1], ends[0]] };
+                        Some((face, first))
+                    }
+                    false => None,
+                };
                 if ends[0]
                     .position
                     .coincides(ends[1].position, self.tolerance + self.tolerance)
@@ -599,7 +1222,7 @@ impl ClosedFan<'_> {
                     in_a_point.insert(pair);
                     continue;
                 }
-                diagonals.insert(pair, self.diagonal(pair, ends)?);
+                diagonals.insert(pair, self.diagonal(pair, ends, along)?);
             }
         }
         // The parameters of every point on the sides and the new edges that meet in it.
@@ -610,15 +1233,16 @@ impl ClosedFan<'_> {
                 tol: self.tolerance,
                 at: BTreeMap::new(),
             };
-            for pair in pairs(triangle).into_iter().filter(|pair| !in_a_point.contains(pair)) {
-                let (t, off, tol) = match self.side_of(pair) {
-                    Some(i) => {
-                        let edge = self.sides[i].edge;
+            for (pair, along) in triangle.pairs(sides) {
+                let (t, off, tol) = match along {
+                    Along::Side(s) => {
+                        let edge = self.sides[s].edge;
                         let known = found.at.iter().find(|(side, _)| *side == pair).map(|&(_, t)| t);
-                        let (t, off) = at_point(edge, self.sides[i].key.1, triple.point, known)?;
+                        let (t, off) = at_point(edge, self.sides[s].key.1, triple.point, known)?;
                         (t, off, edge.tol)
                     }
-                    None => {
+                    Along::New(pair) if in_a_point.contains(&pair) => continue,
+                    Along::New(pair) => {
                         let diagonal = &diagonals[&pair];
                         let t = diagonal
                             .curve
@@ -632,24 +1256,31 @@ impl ClosedFan<'_> {
                     Comparison::Greater => return None,
                 }
                 triple.tol = larger_tolerance(triple.tol, off);
-                triple.at.insert(pair, t);
+                triple.at.insert(along, t);
             }
             triples.push(triple);
         }
         self.assembled(triangles, triples, diagonals)
     }
 
-    /// The new edge between the faces `pair` through the points `ends` of the two triples at its ends: the branch of
+    /// The new edge between the faces `pair` through the points `ends` of the two triangles at its ends: the branch of
     /// the intersection of their offsets, followed from the one where they cut more steeply and straight through the
     /// one where they are tangent. The offsets are tangent at an end where their normals there are parallel within
     /// the tolerance of the edge over its length, the distance between its ends: over that extent a smaller angle
     /// moves no point of it by more than its tolerance. Between two faces that are one face of the image, the curve
     /// on their offset straight in its parameter plane from the one point to the other: the two faces become one
     /// along it, and it goes. None where the faces are one, a point lies beyond the region of an offset, or the
-    /// offsets are tangent at both or do not meet so.
-    fn diagonal(&self, pair: (usize, usize), ends: [&TriplePoint; 2]) -> Option<Diagonal> {
+    /// offsets are tangent at both or do not meet so. Around an annulus (`along`: a face of the pair with a corner, and
+    /// the two points in the order of its walk) a closed branch has two arcs between the points, and the new edge is
+    /// the one along the ring of that face ([`Closure::arc`]).
+    fn diagonal(
+        &self,
+        pair: (usize, usize),
+        ends: [&TriplePoint; 2],
+        along: Option<(usize, [&TriplePoint; 2])>,
+    ) -> Option<Diagonal> {
         let (i, j) = pair;
-        if self.corners[i].face == self.corners[j].face {
+        if self.face(i) == self.face(j) {
             return None;
         }
         let (a, b) = (self.plans[i], self.plans[j]);
@@ -713,13 +1344,20 @@ impl ClosedFan<'_> {
             }
         }
         let (guess, _) = start?;
-        let region = search_region(a, b)?;
+        // A new edge of an annulus runs along the rings, far from its points: as for a face of two edges.
+        let region = match along {
+            Some(_) => drawn_region(a, b)?,
+            None => search_region(a, b)?,
+        };
         let found = a
             .surface
             .branch_near(&b.surface, &region, &guess, &through, tol)
             .ok()??;
         let branch = found.branch;
-        let range = (branch.t0, branch.t1);
+        let mut range = (branch.t0, branch.t1);
+        if let (Some((face, ordered)), BranchEnds::Closed) = (along, branch.ends) {
+            range = self.arc(face, &branch.curve, range, ordered, tol)?;
+        }
         Some(Diagonal {
             on: [
                 a.surface.unrolled_pcurve(&branch.pcurve_a, found.at, guess.uv_a),
@@ -731,37 +1369,61 @@ impl ClosedFan<'_> {
         })
     }
 
-    /// The split with the points `triples` of `triangles` and the new edges `diagonals`; none where a face is turned over.
+    /// The arc of the closed branch `curve`, over `range` one turn of it, from the point `ends[0]` to the point
+    /// `ends[1]` that a new edge of the face `i` of an annulus runs along, in the order of the loop of the face: its new
+    /// edges run beside its ring, so the arc leaves the first point in the direction in which the ring of the face runs
+    /// beside it ([`Layout::ring_direction`]). The range from the parameter of the one point to that of the other in
+    /// that direction, ascending, the far end a turn on where it lies before the near one. None where the ring runs
+    /// across the branch there within `tol` over the distance between the points, or the two points have one
+    /// parameter.
+    ///
+    /// # Cost
+    /// Two projections onto the curve, and a projection per lane of the ring of the face.
+    fn arc(&self, i: usize, curve: &Curve, range: (f64, f64), ends: [&TriplePoint; 2], tol: f64) -> Option<(f64, f64)> {
+        let period = range.1 - range.0;
+        let [from, to] = ends.map(|end| curve.project(end.position, range.0, range.1).0);
+        let leaving = curve.derivatives(from, 1).at(1).normalized()?;
+        let along = self.layout.ring_direction(i, ends[0].position)?;
+        let size = ends[0].position.dist(ends[1].position);
+        // The range from `lo` up to `hi`, a turn on where `hi` lies before it.
+        let up = |lo: f64, hi: f64| match compare_parameters(hi, lo) {
+            Comparison::Greater => Some((lo, hi)),
+            Comparison::Less => Some((lo, hi + period)),
+            Comparison::Within => None,
+        };
+        match leaving.side_within(along, size, tol) {
+            Comparison::Greater => up(from, to),
+            Comparison::Less => up(to, from),
+            Comparison::Within => None,
+        }
+    }
+
+    /// The split with the points `triples` of `triangles` and the new edges `diagonals`; none where a face is turned
+    /// over.
     fn assembled(
         &self,
-        triangles: &[[usize; 3]],
+        triangles: &[Tri],
         triples: Vec<Triple>,
         diagonals: BTreeMap<(usize, usize), Diagonal>,
     ) -> Option<(BTreeSet<(usize, usize)>, VertexPlan)> {
-        let k = self.corners.len();
+        let sides = &self.layout.sides;
         let mut points = Vec::new();
         let place_of: Vec<usize> = triples.iter().map(|t| place(&mut points, t.point, t.tol)).collect();
-        // The triangles at a side or a diagonal.
-        let at = |pair: (usize, usize)| {
-            (0..triangles.len()).filter(move |&n| triangles[n].contains(&pair.0) && triangles[n].contains(&pair.1))
-        };
         // Where every side ends, and the new edges of a length.
-        let mut ends = Vec::with_capacity(k);
+        let mut ends = Vec::with_capacity(self.sides.len());
         let mut on = BTreeMap::new();
-        for (i, side) in self.sides.iter().enumerate() {
-            let next = (i + 1) % k;
-            let pair = (i.min(next), i.max(next));
-            let n = at(pair).next()?;
-            let t = triples[n].at[&pair];
+        for (s, side) in self.sides.iter().enumerate() {
+            let n = triangles.iter().position(|triangle| triangle.sides.contains(&s))?;
+            let t = triples[n].at[&Along::Side(s)];
             ends.push(t);
             on.insert(side.key, (place_of[n], t));
         }
         let mut kept: Kept = BTreeMap::new();
         for &pair in diagonals.keys() {
-            let mut met = Vec::with_capacity(2);
-            for n in at(pair) {
-                met.push((place_of[n], triples[n].at[&pair]));
-            }
+            let met: Vec<(usize, f64)> = (0..triangles.len())
+                .filter(|&n| triangles[n].holds_new(sides, pair))
+                .map(|n| (place_of[n], triples[n].at[&Along::New(pair)]))
+                .collect();
             let [first, second] = met[..] else {
                 return None;
             };
@@ -775,7 +1437,7 @@ impl ClosedFan<'_> {
             };
             kept.insert(pair, ([lo.0, hi.0], (lo.1, hi.1)));
         }
-        if (0..k).any(|i| self.turned_over(i, &ends, &kept, &diagonals)) {
+        if (0..self.layout.faces.len()).any(|i| self.turned_over(i, triangles, &ends, &kept, &diagonals)) {
             return None;
         }
         let pairs = kept.keys().copied().collect();
@@ -783,10 +1445,7 @@ impl ClosedFan<'_> {
             .into_iter()
             .map(|((i, j), (ends, range))| {
                 let Diagonal { curve, on, tol, .. } = &diagonals[&(i, j)];
-                let on_face = |k: usize, pcurve: &PCurve| {
-                    let corner = &self.corners[k];
-                    (corner.face, corner.into.id(), pcurve.clone())
-                };
+                let on_face = |k: usize, pcurve: &PCurve| (self.face(k), self.layout.hang(k), pcurve.clone());
                 CornerPlan {
                     ends,
                     curve: curve.clone(),
@@ -800,30 +1459,98 @@ impl ClosedFan<'_> {
         Some((pairs, VertexPlan { points, on, corners }))
     }
 
+    /// The walk of the face `i` around the vertex through `triangles`: from the triangle at its side that arrives,
+    /// entered by that side, from triangle to triangle over its new edges, to the one it leaves by its side that
+    /// leaves; for an inner face from a triangle that holds it around back to that one. Per step the triangle and the
+    /// pair it is left by, in the order of the loop of the face. None where the triangles do not lead so.
+    ///
+    /// # Cost
+    /// O(triangles²).
+    fn walk(&self, i: usize, triangles: &[Tri]) -> Option<Vec<(usize, Along)>> {
+        let sides = &self.layout.sides;
+        let arriving = sides.iter().position(|&(_, after)| after == i);
+        let leaving = sides.iter().position(|&(before, _)| before == i);
+        // The triangle the walk starts in and the pair of the face it enters it by.
+        let (start, entered) = match arriving {
+            Some(a) => (
+                triangles.iter().position(|triangle| triangle.sides.contains(&a))?,
+                Along::Side(a),
+            ),
+            None => {
+                let n = triangles.iter().position(|triangle| triangle.faces.contains(&i))?;
+                (n, *triangles[n].of_face(sides, i).first()?)
+            }
+        };
+        let mut steps = Vec::new();
+        let (mut at, mut came) = (start, entered);
+        for _ in 0..=triangles.len() {
+            let next = triangles[at]
+                .of_face(sides, i)
+                .into_iter()
+                .find(|&along| along != came)?;
+            steps.push((at, next));
+            match next {
+                Along::Side(l) => return (Some(l) == leaving).then_some(steps),
+                Along::New(_) if arriving.is_none() && next == entered => return Some(steps),
+                Along::New(pair) => {
+                    let m = (0..triangles.len()).find(|&m| m != at && triangles[m].holds_new(sides, pair))?;
+                    (at, came) = (m, next);
+                }
+            }
+        }
+        None
+    }
+
     /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it, the
-    /// new edges `kept` of the face and its edge that leaves. Two pieces that follow each other share a point, and so
-    /// do the edge that arrives and the one that leaves where both come from one other vertex; any other two that meet
-    /// cross.
-    fn turned_over(&self, i: usize, ends: &[f64], kept: &Kept, diagonals: &BTreeMap<(usize, usize), Diagonal>) -> bool {
-        let k = self.corners.len();
-        let before = (i + k - 1) % k;
+    /// new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an inner
+    /// face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the edge
+    /// that arrives and the one that leaves where both come from one other vertex or are the two halves of one edge
+    /// whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
+    /// meet cross. A face the triangles do not lead around is turned over as well.
+    fn turned_over(
+        &self,
+        i: usize,
+        triangles: &[Tri],
+        ends: &[f64],
+        kept: &Kept,
+        diagonals: &BTreeMap<(usize, usize), Diagonal>,
+    ) -> bool {
+        let sides = &self.layout.sides;
         let of_side = |j: usize| {
             let side = &self.sides[j];
             (&side.edge.curve, side.part(ends[j]), side.edge.tol)
         };
-        // The neighbours of the face around the polygon, from the face before it to the one after.
-        let mut path = vec![of_side(before)];
-        for step in (2..k - 1).rev() {
-            let j = (i + step) % k;
-            let pair = (i.min(j), i.max(j));
-            if let Some(&(_, range)) = kept.get(&pair) {
-                let diagonal = &diagonals[&pair];
-                path.push((&diagonal.curve, range, diagonal.tol));
+        let Some(steps) = self.walk(i, triangles) else {
+            return true;
+        };
+        let arriving = sides.iter().position(|&(_, after)| after == i);
+        let leaving = sides.iter().position(|&(before, _)| before == i);
+        let mut path = Vec::with_capacity(steps.len() + 1);
+        if let Some(a) = arriving {
+            path.push(of_side(a));
+        }
+        for (_, along) in steps {
+            match along {
+                Along::Side(l) => path.push(of_side(l)),
+                Along::New(pair) => {
+                    if let Some(&(_, range)) = kept.get(&pair) {
+                        let diagonal = &diagonals[&pair];
+                        path.push((&diagonal.curve, range, diagonal.tol));
+                    }
+                }
             }
         }
-        path.push(of_side(i));
-        // The two edges of a face with one other vertex follow each other there: the path is the whole loop.
-        let closes = self.sides[before].far.is_some() && self.sides[before].far == self.sides[i].far;
+        // The two edges of a face with one other vertex follow each other there, so do the two halves of one edge whose
+        // both ends lie at the vertex, at its middle, and the last and the first new edge of an inner face: the path is
+        // the whole loop.
+        let closes = match (arriving, leaving) {
+            (Some(a), Some(l)) => match (self.sides[a].far, self.sides[l].far) {
+                (Some(from), Some(to)) => from == to,
+                (None, None) => self.sides[a].key.0 == self.sides[l].key.0,
+                (Some(_), None) | (None, Some(_)) => false,
+            },
+            _ => true,
+        };
         (0..path.len()).any(|m| {
             (m + 2..path.len()).any(|n| {
                 if closes && m == 0 && n + 1 == path.len() {
@@ -938,6 +1665,63 @@ mod tests {
             for triangles in all {
                 assert_eq!(triangles.len(), corners - 2);
                 assert!(triangles.iter().all(|t| t[0] < t[1] && t[1] < t[2]));
+            }
+        }
+    }
+
+    #[test]
+    fn the_triangulations_between_two_cycles_hold_every_side_once() {
+        // A cycle of one inner face has no side: one triangulation, each side of the other cycle with that face.
+        assert_eq!(
+            between((1, 0), (3, 3)),
+            vec![vec![Step::Second(0, 0), Step::Second(1, 0), Step::Second(2, 0)]]
+        );
+        assert_eq!(
+            between((2, 2), (1, 0)),
+            vec![vec![Step::First(0, 0), Step::First(1, 0)]]
+        );
+        // Two inner faces: none, the band between two rings.
+        assert!(between((1, 0), (1, 0)).is_empty());
+        // Two cycles of two faces each: the six interleavings of their sides, counted by hand from each first new
+        // edge, e.g. both sides of the first cycle with the face 0 of the second and both of the second with the face
+        // 0 of the first.
+        let all = between((2, 2), (2, 2));
+        assert_eq!(all.len(), 6);
+        assert!(all.contains(&vec![
+            Step::First(0, 0),
+            Step::First(1, 0),
+            Step::Second(0, 0),
+            Step::Second(1, 0)
+        ]));
+        for (first, second) in [((2, 2), (2, 2)), ((3, 3), (2, 2)), ((4, 4), (4, 4)), ((1, 0), (5, 5))] {
+            for steps in between(first, second) {
+                // Every side of each cycle once, with a face of the other cycle.
+                let mut of_first: Vec<usize> = steps
+                    .iter()
+                    .filter_map(|step| match *step {
+                        Step::First(side, apex) => Some((side, apex)),
+                        Step::Second(..) => None,
+                    })
+                    .map(|(side, apex)| {
+                        assert!(apex < second.0);
+                        side
+                    })
+                    .collect();
+                let mut of_second: Vec<usize> = steps
+                    .iter()
+                    .filter_map(|step| match *step {
+                        Step::Second(side, apex) => Some((side, apex)),
+                        Step::First(..) => None,
+                    })
+                    .map(|(side, apex)| {
+                        assert!(apex < first.0);
+                        side
+                    })
+                    .collect();
+                of_first.sort_unstable();
+                of_second.sort_unstable();
+                assert_eq!(of_first, (0..first.1).collect::<Vec<_>>());
+                assert_eq!(of_second, (0..second.1).collect::<Vec<_>>());
             }
         }
     }
