@@ -1207,6 +1207,67 @@ fn loop_findings(world: &World) -> Vec<DeepCheckError> {
 }
 
 #[test]
+fn an_edge_that_runs_back_over_another_of_its_face_crosses_it() {
+    // A rectangle of 10 × 8 with a notch in its right side between y = 4 and 6, whose upper corner is drawn down past
+    // the notch to y = 2: the edge from (10, 6) to (10, 2) runs back over the notch and over the edge from (10, 0) to
+    // (10, 4), from y = 4 to 2, where it ends inside that edge. The two share no vertex, and no point of either lies
+    // across the other: the boundary of the face runs twice over one line.
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let mut world = World::new();
+    let (face, edges) = polygons(
+        &mut world,
+        &[&[
+            at(0.0, 0.0),
+            at(10.0, 0.0),
+            at(10.0, 4.0),
+            at(8.0, 4.0),
+            at(8.0, 6.0),
+            at(10.0, 6.0),
+            at(10.0, 2.0),
+            at(0.0, 2.0),
+        ]],
+    );
+    let (up, back) = (edges[1], edges[5]);
+    assert_eq!(
+        world.face(face).loop_crossings(),
+        vec![DeepCheckError::LoopsCross {
+            face,
+            edges: [up, back]
+        }]
+    );
+    // With the corner left at (10, 8) the face is the rectangle with its notch: no edge runs over another.
+    let mut whole = World::new();
+    let (face, _) = polygons(
+        &mut whole,
+        &[&[
+            at(0.0, 0.0),
+            at(10.0, 0.0),
+            at(10.0, 4.0),
+            at(8.0, 4.0),
+            at(8.0, 6.0),
+            at(10.0, 6.0),
+            at(10.0, 8.0),
+            at(0.0, 8.0),
+        ]],
+    );
+    assert_eq!(whole.face(face).loop_crossings(), vec![]);
+}
+
+#[test]
+fn two_edges_that_leave_a_vertex_along_one_line_meet_at_that_vertex_alone() {
+    // The right side of a square in two edges, split at its middle: the two lie on one line and meet at the vertex
+    // between them, where the stretch they have within their tolerances belongs to the vertex.
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let mut world = World::new();
+    let (face, _) = polygons(
+        &mut world,
+        &[&[at(0.0, 0.0), at(4.0, 0.0), at(4.0, 2.0), at(4.0, 4.0), at(0.0, 4.0)]],
+    );
+    assert_eq!(world.face(face).loop_crossings(), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+}
+
+#[test]
 fn a_hole_across_a_side_of_its_face_crosses_it() {
     // The hole of radius 1 about (0.5, 2) crosses the side x = 0 at y = 2 ± √0.75, inside both edges. The square is
     // found to cross wherever the hole lies across its boundary, and nowhere else.

@@ -1228,10 +1228,10 @@ const GATE_LAYOUTS: usize = 100;
 
 /// The numbers of the layouts drawn from [`GATE_SEED`], among the first [`GATE_LAYOUTS`], whose every case passes or
 /// is no case, and of which one at least is a case. A layout is added once all its cases pass.
-const PASSING: [usize; 60] = [
-    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43, 44,
-    47, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95, 98,
-    99,
+const PASSING: [usize; 61] = [
+    1, 2, 4, 6, 7, 8, 9, 10, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 28, 30, 31, 32, 33, 34, 35, 37, 41, 42, 43,
+    44, 47, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 62, 64, 66, 70, 72, 73, 75, 79, 81, 83, 85, 86, 87, 89, 92, 93, 95,
+    98, 99,
 ];
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
@@ -1375,12 +1375,25 @@ fn a_skin_with_a_gap_and_a_face_whose_loops_cross_fails_before_its_shells_are_as
     }
 }
 
+#[test]
+fn a_side_moved_past_a_column_across_an_edge_of_its_block_leaves_the_two_apart() {
+    // Layout 28: a column that lies across an edge of a block, in a notch of the top and of a side that both run to
+    // that edge, and another side of the block moved in past the column. The vertex of the three sides is drawn along
+    // the edge past the vertex of the notch; the skin puts an edge between the two along the old edge, back over the
+    // notch and over the edge before it. The loops of the top and of the side run twice over one line; asked, the skin
+    // fails, and by its pieces the solid is the block and the column apart.
+    let outcome = outcome_of(28, "sharp (0, 2) shift#1");
+    assert!(matches!(outcome, Outcome::Same), "{outcome:?}");
+}
+
 /// Prints the faces of `bodies`: per solid its counts and volume, per face its surface, a point of it and its area.
 fn print_solids(world: &mut World, bodies: &[BodyId]) {
     name_all(world);
     for &body in bodies {
         let solid = world.body(body);
-        let volume = solid.mass_properties(1e-3).map(|m| m.volume);
+        // A solid that is no solid may abort its measure; its faces are printed all the same.
+        let volume =
+            catch_unwind(AssertUnwindSafe(|| solid.mass_properties(1e-3).map(|m| m.volume))).map_err(abort_text);
         println!(
             "  solid: {} faces, {} edges, {} vertices, volume {volume:?}, check {:?}",
             solid.faces().count(),
@@ -1408,7 +1421,7 @@ fn print_solids(world: &mut World, bodies: &[BodyId]) {
                 n.z,
                 face.loops().count(),
                 face.lanes().count(),
-                face.area().ok(),
+                catch_unwind(AssertUnwindSafe(|| face.area().ok())).ok().flatten(),
             );
             // With `EFUZZ_LOOPS` set, the start of every lane and the face across it.
             if std::env::var("EFUZZ_LOOPS").is_ok() {
