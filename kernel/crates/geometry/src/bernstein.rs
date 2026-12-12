@@ -33,15 +33,27 @@ pub const SEGMENT_CAPACITY: usize = 2 * MAX_NURBS_DEGREE;
 /// A piece of a curve fits the Bernstein forms that the numerics evaluate on the stack.
 const _: () = assert!(SEGMENT_CAPACITY <= BERNSTEIN_CAPACITY);
 
+/// The highest degree of a [`Patch`] in one direction. A knot interval of a surface has at most
+/// [`MAX_NURBS_DEGREE`]; the transition of the extension of a rational surface of the degree q has 3q along its side,
+/// the degree of the side data over the common denominator w³, and is itself rational. So 3 · [`MAX_NURBS_DEGREE`].
+pub const MAX_PATCH_DEGREE: usize = 3 * MAX_NURBS_DEGREE;
+
+/// The places of a [`Patch`] in one direction, a row or a column of its coefficients, and of a factor of a product of
+/// patches ([`Grid::product`]): one more than [`MAX_PATCH_DEGREE`].
+pub const PATCH_POINTS: usize = MAX_PATCH_DEGREE + 1;
+
+/// A row of a patch fits the Bernstein forms that the numerics evaluate on the stack.
+const _: () = assert!(PATCH_POINTS <= BERNSTEIN_CAPACITY);
+
 /// The most coefficients a numerator of the normal ([`NormalBuffer`]) has in one direction: the numerator of a rational
-/// patch of the degree p has the degree 3p − 1 (a polynomial one 2p − 1).
-pub const NORMAL_POINTS: usize = 3 * MAX_NURBS_DEGREE;
+/// patch of the degree p has the degree 3p − 1 (a polynomial one 2p − 1), so 3 · [`MAX_PATCH_DEGREE`].
+pub const NORMAL_POINTS: usize = 3 * MAX_PATCH_DEGREE;
 
 /// The places of a [`Patch`]: a knot interval has (p + 1)(q + 1) control points, the transition of the extension of a
 /// rational surface (3 + 1)(3q + 1). The larger of both for p = q = [`MAX_NURBS_DEGREE`].
 pub const PATCH_CAPACITY: usize = {
     let interval = (MAX_NURBS_DEGREE + 1) * (MAX_NURBS_DEGREE + 1);
-    let transition = 4 * (3 * MAX_NURBS_DEGREE + 1);
+    let transition = 4 * PATCH_POINTS;
     if interval > transition { interval } else { transition }
 };
 
@@ -1429,10 +1441,10 @@ impl Patch {
         let (wu, wv) = (r.max.x - r.min.x, r.max.y - r.min.y);
         let (x, y) = ((u - r.min.x) / wu, (v - r.min.y) / wv);
         let (p, q) = (self.degree_u, self.degree_v);
-        let mut h = [Vec3::ZERO; MAX_NURBS_DEGREE + 1];
-        let mut hv = [Vec3::ZERO; MAX_NURBS_DEGREE + 1];
-        let mut w = [0.0; MAX_NURBS_DEGREE + 1];
-        let mut w_v = [0.0; MAX_NURBS_DEGREE + 1];
+        let mut h = [Vec3::ZERO; PATCH_POINTS];
+        let mut hv = [Vec3::ZERO; PATCH_POINTS];
+        let mut w = [0.0; PATCH_POINTS];
+        let mut w_v = [0.0; PATCH_POINTS];
         for i in 0..=p {
             let row = &self.points[self.index(i, 0)..=self.index(i, q)];
             let weights = &self.weights[self.index(i, 0)..=self.index(i, q)];
@@ -1833,8 +1845,8 @@ impl Patch {
         out.degree_u = self.degree_u;
         out.degree_v = self.degree_v;
         out.rational = self.rational;
-        let mut points = [Vec3::ZERO; SEGMENT_CAPACITY];
-        let mut weights = [1.0; SEGMENT_CAPACITY];
+        let mut points = [Vec3::ZERO; PATCH_POINTS];
+        let mut weights = [1.0; PATCH_POINTS];
         let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
         let (weighted_u, weighted_v) = if self.rational { (nu, nv) } else { (0, 0) };
         let along_u = (self.region.min.x, self.region.max.x);
@@ -2018,17 +2030,13 @@ impl Patch {
     }
 }
 
-/// The most coefficients a factor of a product of Bernstein polynomials has in one direction ([`Grid::product`]): one
-/// more than the largest degree of a patch.
-const FACTOR_POINTS: usize = MAX_NURBS_DEGREE + 1;
-
 /// Adds to `values` the Bernstein coefficients of the product of two Bernstein polynomials in two parameters of the
 /// degrees `f` and `g`, whose coefficients combine by `pair` (coefficient (i1, j1) of the first with (i2, j2) of the
 /// second): degree f + g, coefficient (i, j) at i · (f.1 + g.1 + 1) + j. The weights of the pairs in v are found once,
 /// not per pair in u.
 ///
 /// # Preconditions
-/// `values` has at least (f.0 + g.0 + 1)(f.1 + g.1 + 1) places; f.1 and g.1 below [`FACTOR_POINTS`].
+/// `values` has at least (f.0 + g.0 + 1)(f.1 + g.1 + 1) places; f.1 and g.1 below [`PATCH_POINTS`].
 ///
 /// # Cost
 /// A call of `pair` and a weighted sum per pair of coefficients; the weights on the stack, no allocation.
@@ -2040,11 +2048,11 @@ fn add_product(
 ) {
     let (nu, nv) = (f.0 + g.0, f.1 + g.1);
     assert!(
-        (nu + 1) * (nv + 1) <= values.len() && f.1 < FACTOR_POINTS && g.1 < FACTOR_POINTS,
+        (nu + 1) * (nv + 1) <= values.len() && f.1 < PATCH_POINTS && g.1 < PATCH_POINTS,
         "a product of degree ({nu}, {nv}) fits {} places",
         values.len()
     );
-    let mut weights_v = [[0.0; FACTOR_POINTS]; FACTOR_POINTS];
+    let mut weights_v = [[0.0; PATCH_POINTS]; PATCH_POINTS];
     for (j1, row) in weights_v.iter_mut().enumerate().take(f.1 + 1) {
         for (j2, w) in row.iter_mut().enumerate().take(g.1 + 1) {
             *w = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
@@ -2076,7 +2084,7 @@ impl Grid {
     /// ([`add_product`]): degree f + g.
     ///
     /// # Preconditions
-    /// f.1 and g.1 below [`FACTOR_POINTS`].
+    /// f.1 and g.1 below [`PATCH_POINTS`].
     ///
     /// # Cost
     /// That of [`add_product`]; one allocation of the places of the product.

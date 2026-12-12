@@ -113,6 +113,44 @@ fn a_rational_surface_of_degree_two_is_the_cylinder() {
     }
 }
 
+/// A rational Bézier patch of the degree `degree` in both directions over [0, 1]²: a gently curved sheet over the unit
+/// square, its weights rising evenly from 1 to 1.5 across it.
+fn rational_patch(degree: usize) -> NurbsSurface {
+    let n = degree + 1;
+    let mut points = Vec::with_capacity(n * n);
+    let mut weights = Vec::with_capacity(n * n);
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (i as f64 / degree as f64, j as f64 / degree as f64);
+            points.push(Vec3::new(x, y, 0.2 * x * (1.0 - y) + 0.1 * y * y));
+            weights.push(1.0 + 0.25 * (x + y));
+        }
+    }
+    NurbsSurface::new(clamped(degree, &[]), clamped(degree, &[]), points, weights).expect("a regular patch")
+}
+
+#[test]
+fn the_extension_of_a_rational_surface_of_any_degree_has_its_regular_range_and_its_derivatives() {
+    // Along a side, the transition of a rational surface of the degree q is a rational patch of the degree 3q, and its
+    // normal has the numerator of the degree 9q − 1: up to 33 and 98 at the highest degree of a NURBS.
+    for degree in [4, 6, crate::MAX_NURBS_DEGREE] {
+        let s = rational_patch(degree);
+        let range = s.regular_range();
+        assert!(
+            range.length.iter().all(|&reach| reach > 0.0),
+            "degree {degree}: {range:?}"
+        );
+        // Near the patch, where its normal stays close to the one in its middle: half a width on every side.
+        let near = RegularRange {
+            length: range.length.map(|reach| reach.min(0.5)),
+        };
+        assert_regular_over(&format!("degree {degree}"), &s, near, 0.5);
+        for (u, v) in [(0.4, 0.6), (1.05, 0.5), (0.5, -0.05), (-0.05, 1.05)] {
+            check_surface_derivatives(&s, u, v);
+        }
+    }
+}
+
 #[test]
 fn derivatives_match_differences_inside_and_in_the_extension() {
     let s = wave();

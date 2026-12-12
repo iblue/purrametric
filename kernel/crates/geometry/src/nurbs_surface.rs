@@ -79,7 +79,7 @@ use pm_numerics::{
 };
 
 use crate::approximation::HigherDerivativeBounds;
-use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
+use crate::bernstein::{NormalBuffer, PATCH_POINTS, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -116,8 +116,9 @@ const PROOF_PRECISION: f64 = 1.0 / (1u64 << REGULARITY_MAX_DEPTH) as f64;
 /// What the proofs of one regular range keep: the reach of a side along a piece, by the side, its end and the piece.
 type ProofMemo = std::collections::BTreeMap<(usize, usize, (u8, usize), [i64; 4]), f64>;
 
-/// The places of a polynomial along a side over the common denominator w³: degree 3q, so 3 · [`MAX_NURBS_DEGREE`] + 1.
-const SIDE_CAPACITY: usize = 3 * MAX_NURBS_DEGREE + 1;
+/// The places of a polynomial along a side over the common denominator w³: degree 3q, the degree of the transition
+/// along the side, so [`PATCH_POINTS`].
+const SIDE_CAPACITY: usize = PATCH_POINTS;
 
 /// A table of partial derivatives, `[i][j]` = ∂u^i ∂v^j S.
 pub(crate) type Table = [[Vec3; TABLE]; TABLE];
