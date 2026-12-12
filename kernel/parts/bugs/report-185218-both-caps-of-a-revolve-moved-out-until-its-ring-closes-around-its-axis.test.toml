@@ -1,9 +1,4 @@
-# Proposed from the result of the kernel: check every value against what the part should be.
-description = "Report 2026-12-11-185218: two revolves united; both planar caps of the first, a torus segment of about 180 degrees, moved out by 121, more than the inner radius of the ring (the inner circle of the bottom has the radius 110.2, the inner equator of the tube 108.3). By the rule the ring closes around its axis: the caps meet each other in a new Edge and the two inner arcs of the bottom close to one ring. The skin keeps the topology and does not build that: VertexSplits where the inner arc meets the cap, whose image the circle no longer reaches. Not built; the same edit on the first revolve alone fails the same way (VertexSplits from 111, Collapses at 109 and 110, builds up to 108, there with the same numbers as the edit on the revolve alone)."
-
-[fails]
-feature = "MoveFace 5"
-error = "Operation.Offset.VertexSplits"
+description = "Report 2026-12-11-185218: two revolves united; both planar caps of the first, a torus segment of about 180 degrees, moved out by 121, more than the inner radius of the ring (the inner circle of the bottom has the radius 110.2, the inner equator of the tube 108.3). By the rule the ring closes around its axis: the caps meet each other in a new Edge inside the tube and the two inner arcs of the bottom close to one ring. The skin keeps the topology and does not build that (VertexSplits where the inner arc meets the cap), and the cut across several Faces has no candidate (the second revolve passes through the first). Built as a union of pieces, each the intersection of the sides of its Faces: the first revolve with the bottom, the second (its torus two Faces) with the bottom; the image of the first, its ring closed, united with the second. 8 Faces, 18 Edges, 12 Vertices, genus 1, volume 8300394.2067: the first revolve moved alone (the intersection of its sides, against a quadrature to 2e-8) united with the second by the Boolean gives the same counts and 8300394.2068."
 
 [[bodies]]
 name = "Revolve 1 · Body()"
@@ -11,7 +6,7 @@ shells = 1
 faces = 8
 edges = 18
 vertices = 12
-genus = 0
-volume = 5904024.636656849
-area = 293508.4768328498
-centroid = [-5.497187486945003, -81.30210202332239, 31.71254574002768]
+genus = 1
+volume = 8300394.206686501
+area = 407585.55110413244
+centroid = [-3.9069263314696214, -142.10808407916272, 32.54991534952886]

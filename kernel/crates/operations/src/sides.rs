@@ -1,4 +1,5 @@
-//! The sides of the faces of a solid, and a solid taken as the intersection of the sides of its faces.
+//! The sides of the faces of a solid, and a solid taken as the intersection of the sides of its faces or as a union of
+//! such intersections.
 //!
 //! The side of a face is the region its surface bounds on the side of the material: the half-space behind a plane,
 //! the inside of a cylinder, a sphere or a torus where the face faces away from the axis or the centre (its normal is
@@ -22,15 +23,23 @@
 //! | a torus whose tube does not reach its axis | the solid of the torus, or the cube less it |
 //! | any other surface, a torus whose tube reaches its axis, a side that would leave the model space | none: the solid is not taken so |
 //!
+//! A solid that is a union of such pieces (two revolves of which the second passes through the first) is the union of
+//! the intersections of the sides of their images. Its pieces are read along its concave edges ([`pieces`]): the
+//! sets of faces of the cut across several faces, two sets with faces on one surface facing one side joined, each
+//! with the shared faces that border it; one piece is the solid.
+//!
 //! Cost: per face one boolean of the solids so far with its side, and per plane or cylinder a sheet or a column.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{Circle, Curve, Frame, Implicit, Line, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_with_tolerance, sqrt};
+use pm_numerics::{
+    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_with_tolerance, sqrt,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, FaceId, FaceRef, Facing, World};
 
@@ -138,6 +147,7 @@ fn side_of(
     rest: &Name,
     body: &Name,
 ) -> Option<Side> {
+    with_side(surface)?;
     // The normal of the face points out of the material; that of the surface points away from an axis or a centre.
     let outward = facing == Facing::Outward;
     match surface {
@@ -206,11 +216,7 @@ fn side_of(
             })
         }
         Surface::Torus(torus) => {
-            let ring = match compare_with_tolerance(torus.minor(), torus.major(), LINEAR_RESOLUTION) {
-                Comparison::Less => true,
-                Comparison::Within | Comparison::Greater => false,
-            };
-            if !ring || !in_model_space(torus.frame().origin(), torus.major() + torus.minor()) {
+            if !in_model_space(torus.frame().origin(), torus.major() + torus.minor()) {
                 return None;
             }
             Some(Side::Solid {
@@ -220,6 +226,55 @@ fn side_of(
         }
         _ => None,
     }
+}
+
+/// The surface as one that has a side ([`side_of`]), with its signed distance: a plane, a cylinder, a sphere, a torus
+/// whose tube does not reach its axis. None for every other surface.
+fn with_side(surface: &Surface) -> Option<Implicit<'_>> {
+    match surface {
+        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Sphere(_) => surface.implicit(),
+        Surface::Torus(torus) => match compare_with_tolerance(torus.minor(), torus.major(), LINEAR_RESOLUTION) {
+            Comparison::Less => surface.implicit(),
+            Comparison::Within | Comparison::Greater => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether every face of `faces` has a side and lies in the side of every other face of `faces` at its inner point,
+/// within the linear resolution: what holds where the faces bound the intersection of their sides, each on its
+/// boundary. It needs no boolean and rules most readings out before them: a face outside the side of another (the top
+/// of the foot of an L in front of the plane of its leg, a face of a block outside the cylinder of a round on it).
+/// Faces on one surface facing one side have one side and are not asked against each other.
+///
+/// # Cost
+/// An inner point per face and a signed distance per pair of faces.
+fn lies_in_its_sides(world: &World, faces: &[FaceId]) -> bool {
+    let mut sides: Vec<(Implicit<'_>, Facing, &Surface)> = Vec::with_capacity(faces.len());
+    for &face in faces {
+        let face = world.face(face);
+        let Some(implicit) = with_side(face.surface()) else {
+            return false;
+        };
+        sides.push((implicit, face.facing(), face.surface()));
+    }
+    faces.iter().zip(&sides).all(|(&face, (_, facing, surface))| {
+        let face = world.face(face);
+        let point = face.point(face.inner_point());
+        sides
+            .iter()
+            .filter(|(_, other, on)| !(other == facing && on == surface))
+            .all(|(implicit, other, _)| {
+                // The material lies on the side away from the normal of the face: below the surface where the face
+                // faces as the surface does.
+                let (distance, _) = implicit.signed_distance(point);
+                let out = if *other == Facing::Outward { distance } else { -distance };
+                match classify(out, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
+            })
+    })
 }
 
 /// Whether every point within `reach` of `centre` lies in the model space.
@@ -298,13 +353,6 @@ fn intersection(
     body: &Name,
 ) -> Option<Vec<BodyId>> {
     let mut solids = vec![cube.solid(world, rest, body)?];
-    let remove_all = |world: &mut World, bodies: &[BodyId]| {
-        for &made in bodies {
-            if world.bodies().try_get(made).is_some() {
-                world.remove_body(made);
-            }
-        }
-    };
     for (k, (surface, facing, name)) in sides.iter().enumerate() {
         // A side taken already is taken once: two faces on one surface facing one side have one side.
         if sides[..k].iter().any(|(s, f, _)| s == surface && f == facing) {
@@ -401,32 +449,168 @@ fn is_the_same(
             return false;
         }
     }
+    has_the_volume_of(world, body, &[sides_of])
+}
+
+/// Whether the solids `others` together have the volume of the solid `body` within its area times the linear
+/// resolution, the most two boundaries that agree within that resolution enclose apart. False where a measure does
+/// not converge.
+///
+/// # Preconditions
+/// `others` lie apart: their volumes add up.
+///
+/// # Cost
+/// The area of the solid and the volume of each.
+fn has_the_volume_of(world: &World, body: BodyId, others: &[BodyId]) -> bool {
     let solid = world.body(body);
     let Ok(area) = solid.area(AREA_ACCURACY) else {
         return false;
     };
     let tol = area * LINEAR_RESOLUTION;
-    let (Ok(own), Ok(theirs)) = (solid.mass_properties(tol), world.body(sides_of).mass_properties(tol)) else {
+    let Ok(own) = solid.mass_properties(tol) else {
         return false;
     };
+    let mut theirs = 0.0;
+    for &other in others {
+        let Ok(measured) = world.body(other).mass_properties(tol) else {
+            return false;
+        };
+        theirs += measured.volume;
+    }
     // Each volume measured within the tolerance, and the two apart by at most it.
-    match compare_with_tolerance(own.volume, theirs.volume, tol + tol + tol) {
+    match compare_with_tolerance(own.volume, theirs, tol + tol + tol) {
         Comparison::Within => true,
         Comparison::Less | Comparison::Greater => false,
     }
 }
 
-/// The image of the solid `body` as the intersection of the sides of the images of its faces, where the solid is the
-/// intersection of the sides of its faces: per face of it its image in `images`, whose surface has a closed form
-/// ([`FaceImage::surface_of`]). The faces of the image are named by `name` as the skin names them; the bodies by it too.
-/// Empty where nothing is left. None where a face has no side or no image surface, the solid is not the intersection
-/// of the sides of its faces ([`is_the_same`]), a boolean fails, or the image is unbounded: a face of it lies on a face
-/// of the cube.
+/// Whether a face of the solid `made` lies on a face of the cube, named `rest`: the solid is unbounded within it.
+fn is_unbounded(world: &World, made: BodyId, rest: &Name) -> bool {
+    world.body(made).faces().any(|face| *face.name() == *rest)
+}
+
+/// Removes those of `bodies` the world still has.
+fn remove_all(world: &mut World, bodies: &[BodyId]) {
+    for &made in bodies {
+        if world.bodies().try_get(made).is_some() {
+            world.remove_body(made);
+        }
+    }
+}
+
+/// The pieces the solid `body` is read in as a union of intersections of the sides of their faces
+/// ([`image_as_union`]): the sets of its faces along its concave edges ([`crate::solid_offset::concave_sets`]), two
+/// sets with faces on one surface facing one side joined (one surface has one side), each with the shared faces that
+/// border it (share an edge with a face of the set), every piece in the order of the faces of the body. One piece of
+/// every face where the body has no concave edge or its sets join into one.
 ///
 /// # Cost
-/// Two intersections of the sides of the faces, each a boolean per face, and per face a boolean that compares the
-/// solid with its side ([`is_the_same`]).
-pub(crate) fn image_as_intersection(
+/// The reading along the concave edges; per two sets a comparison of the surfaces of their faces; per shared face its
+/// lanes.
+fn pieces(world: &World, body: BodyId) -> Vec<Vec<FaceId>> {
+    let faces: Vec<FaceId> = world.body(body).faces().map(|face| face.id()).collect();
+    let Some((sets, shared)) = crate::solid_offset::concave_sets(world, body) else {
+        return vec![faces];
+    };
+    let on_one_side = |a: FaceId, b: FaceId| {
+        let (a, b) = (world.face(a), world.face(b));
+        a.facing() == b.facing() && a.surface() == b.surface()
+    };
+    let mut joined = DisjointSets::new(sets.len());
+    for i in 0..sets.len() {
+        for j in i + 1..sets.len() {
+            if sets[i].iter().any(|&a| sets[j].iter().any(|&b| on_one_side(a, b))) {
+                joined.union(i, j);
+            }
+        }
+    }
+    let groups = joined.groups();
+    if groups.len() < 2 {
+        return vec![faces];
+    }
+    groups
+        .iter()
+        .map(|members| {
+            let mut own: BTreeSet<FaceId> = members.iter().flat_map(|&k| sets[k].iter().copied()).collect();
+            let bordering: Vec<FaceId> = shared
+                .iter()
+                .copied()
+                .filter(|&face| {
+                    world
+                        .face(face)
+                        .lanes()
+                        .any(|lane| lane.partner().is_some_and(|across| own.contains(&across.face().id())))
+                })
+                .collect();
+            own.extend(bordering);
+            faces.iter().copied().filter(|face| own.contains(face)).collect()
+        })
+        .collect()
+}
+
+/// Whether the solid `body` is the union of the intersections of the sides of the pieces `pieces` within `cube`:
+/// every piece is bounded (no face of it lies on the cube) and lies in the solid (it less a copy of the solid leaves
+/// nothing), and the union of the pieces has the volume of the solid ([`has_the_volume_of`]). A union within the solid
+/// that has its volume is the solid. False where a side is not taken, a boolean fails or a measure does not
+/// converge: that the two are one is not known. Every boolean has a piece and the solid that differ.
+///
+/// # Preconditions
+/// Two pieces at least, each the sides of its faces.
+///
+/// # Cost
+/// Per piece an intersection of its sides and a boolean of a copy of it with a copy of the solid; the union of the
+/// pieces; the volumes and the area of the solid.
+fn is_the_union(
+    world: &mut World,
+    body: BodyId,
+    pieces: &[Vec<(Surface, Facing, Name)>],
+    cube: Cube,
+    rest: &Name,
+    whole: &Name,
+) -> bool {
+    let mut made: Vec<BodyId> = Vec::new();
+    for sides in pieces {
+        let Some(solids) = intersection(world, sides, cube, rest, whole) else {
+            remove_all(world, &made);
+            return false;
+        };
+        made.extend(solids.iter().copied());
+        let within = !solids.is_empty()
+            && solids.iter().all(|&solid| {
+                if is_unbounded(world, solid, rest) {
+                    return false;
+                }
+                let (target, tool) = (world.copy_body(solid), world.copy_body(body));
+                crate::solid_offset::leaves_nothing(world, target, &[tool], BoolOp::Subtract) == Some(true)
+            });
+        if !within {
+            remove_all(world, &made);
+            return false;
+        }
+    }
+    let Ok(union) = crate::solid_offset::combined(world, made[..1].to_vec(), made[1..].to_vec(), BoolOp::Unite) else {
+        return false;
+    };
+    let same = has_the_volume_of(world, body, &union);
+    remove_all(world, &union);
+    same
+}
+
+/// The image of the solid `body` as the union of the intersections of the sides of the images of the faces of its
+/// pieces, where the solid is such a union ([`pieces`]): per face of it its image in `images`, whose surface has a
+/// closed form ([`FaceImage::surface_of`]). Each piece first lies in its own sides ([`lies_in_its_sides`]), without a
+/// boolean. One piece is the solid as the intersection of the sides of its faces
+/// ([`is_the_same`]); several are its pieces where it is their union ([`is_the_union`]), and the images of the pieces
+/// are united, with the faces the union leaves side by side on one surface merged. The faces of the image are named by
+/// `name` as the skin names them; the bodies by it too. Empty where nothing is left. None where a face has no side or
+/// no image surface, the solid is not so, a boolean fails, or the image of a piece is unbounded: a face of it lies on a
+/// face of the cube.
+///
+/// # Cost
+/// Two intersections of the sides of the faces of each piece, each a boolean per face; for one piece a boolean per
+/// face that compares the solid with its side, for several a boolean per piece and their union, and the union of the
+/// images.
+pub(crate) fn image_as_union(
     world: &mut World,
     body: BodyId,
     images: &BTreeMap<FaceId, FaceImage>,
@@ -436,48 +620,74 @@ pub(crate) fn image_as_intersection(
     let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
     let cube = Cube::about(bounds)?;
     let named = |face: FaceRef<'_>| name(SkinCell::Face(face.id(), face.name()));
-    let before: Vec<(Surface, Facing, Name)> = solid
-        .faces()
-        .map(|face| (face.surface().clone(), face.facing(), named(face)))
+    let pieces = pieces(world, body);
+    if !pieces.iter().all(|faces| lies_in_its_sides(world, faces)) {
+        return None;
+    }
+    let before: Vec<Vec<(Surface, Facing, Name)>> = pieces
+        .iter()
+        .map(|faces| {
+            faces
+                .iter()
+                .map(|&face| {
+                    let face = world.face(face);
+                    (face.surface().clone(), face.facing(), named(face))
+                })
+                .collect()
+        })
         .collect();
-    let after: Vec<(Surface, Facing, Name)> = solid
-        .faces()
-        .map(|face| {
-            let (surface, facing) = images[&face.id()].surface_of(face)?;
-            Some((surface, facing, named(face)))
+    let after: Vec<Vec<(Surface, Facing, Name)>> = pieces
+        .iter()
+        .map(|faces| {
+            faces
+                .iter()
+                .map(|&face| {
+                    let face = world.face(face);
+                    let (surface, facing) = images[&face.id()].surface_of(face)?;
+                    Some((surface, facing, named(face)))
+                })
+                .collect::<Option<Vec<_>>>()
         })
         .collect::<Option<_>>()?;
     let rest = name(SkinCell::Body);
     let whole = rest.clone();
-    let sides = intersection(world, &before, cube, &rest, &whole)?;
-    let is_it = match sides[..] {
-        [one] => is_the_same(world, body, one, &before, cube, &rest, &whole),
-        _ => false,
+    let is_it = match &before[..] {
+        [one] => {
+            let sides = intersection(world, one, cube, &rest, &whole)?;
+            let is_it = match sides[..] {
+                [sides_of] => is_the_same(world, body, sides_of, one, cube, &rest, &whole),
+                _ => false,
+            };
+            remove_all(world, &sides);
+            is_it
+        }
+        several => is_the_union(world, body, several, cube, &rest, &whole),
     };
-    for made in sides {
-        world.remove_body(made);
-    }
     if !is_it {
         return None;
     }
-    let image = intersection(world, &after, cube, &rest, &whole)?;
-    let unbounded = image
-        .iter()
-        .any(|&made| world.body(made).faces().any(|face| *face.name() == rest));
-    if unbounded {
-        for made in image {
-            world.remove_body(made);
-        }
+    let mut image = Vec::new();
+    for sides in &after {
+        let Some(made) = intersection(world, sides, cube, &rest, &whole) else {
+            remove_all(world, &image);
+            return None;
+        };
+        image.extend(made);
+    }
+    if image.iter().any(|&made| is_unbounded(world, made, &rest)) {
+        remove_all(world, &image);
         return None;
     }
-    Some(image)
+    if after.len() < 2 || image.len() < 2 {
+        return Some(image);
+    }
+    crate::solid_offset::combined(world, image[..1].to_vec(), image[1..].to_vec(), BoolOp::Unite).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
 
-    use pm_face_algorithms::prelude::*;
     use pm_naming::Token;
     use pm_numerics::{Transform, asin, cos, gauss_legendre, sin, tan};
 
@@ -555,6 +765,138 @@ mod tests {
         (body, end)
     }
 
+    /// The radius of the circle the tube of [`half_torus`] runs about.
+    const HALF_TORUS_MAJOR: f64 = 30.0;
+
+    /// The radius of the tube of [`half_torus`].
+    const HALF_TORUS_MINOR: f64 = 10.0;
+
+    /// The tube of radius 10 about the circle of radius 30 about z, turned by π from the plane y = 0 towards +y: both
+    /// caps lie on that plane and face −y. The body and its caps.
+    fn half_torus(world: &mut World) -> (BodyId, Vec<FaceId>) {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+        let circle = ProfileLoop {
+            segments: vec![ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::new(HALF_TORUS_MAJOR, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel"),
+                    HALF_TORUS_MINOR,
+                )),
+                t0: 0.0,
+                t1: TAU,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            }],
+            corners: vec![],
+        };
+        let sheet = world
+            .planar_sheet(
+                Plane::new(frame),
+                &[circle],
+                Name::numbered(None, Token::Region, 1),
+                Name::numbered(None, Token::Body, 1),
+            )
+            .expect("a disc");
+        let body = world
+            .revolve(
+                sheet,
+                &Line::new(Vec3::ZERO, Vec3::Z),
+                PI,
+                Name::numbered(None, Token::Body, 2),
+                |_, cell| {
+                    Some(match cell {
+                        SweepCell::Side(..) => Name::numbered(None, Token::Side, 3),
+                        SweepCell::Cap(_, SweepEnd::Start) => Name::numbered(None, Token::Start, 3),
+                        SweepCell::Cap(_, SweepEnd::End) => Name::numbered(None, Token::End, 3),
+                        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => return None,
+                    })
+                },
+            )
+            .expect("half a torus");
+        world.remove_body(sheet);
+        let caps: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Plane(_)))
+            .map(|f| f.id())
+            .collect();
+        (body, caps)
+    }
+
+    /// The column of radius 10 along x from −25 to 25 united with the column of radius 6 along y from −20 to 20, both
+    /// about the origin: the second passes through the first, and its side is two faces, one on each side. The body and
+    /// the end of the first column at x = 25.
+    fn crossing_columns(world: &mut World) -> (BodyId, FaceId) {
+        let (along_x, along_y) = columns_apart(world);
+        let done = world
+            .boolean(along_x, &[along_y], BoolOp::Unite)
+            .expect("the columns crossing");
+        world.merge_faces_along(&done.edges);
+        let [body] = done.bodies[..] else {
+            panic!("one solid, got {:?}", done.bodies);
+        };
+        (body, end_at(world, body, 25.0))
+    }
+
+    /// The two columns of [`crossing_columns`], apart.
+    fn columns_apart(world: &mut World) -> (BodyId, BodyId) {
+        let x = Frame::new(Vec3::new(-25.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let y = Frame::new(Vec3::new(0.0, -20.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        (column_on(world, 1, x, 10.0, 50.0), column_on(world, 2, y, 6.0, 40.0))
+    }
+
+    /// The face of `body` on the plane x = `x`.
+    fn end_at(world: &World, body: BodyId, x: f64) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Plane(p) if (p.frame().origin().x - x).abs() < 1e-9))
+            .expect("a face on that plane")
+            .id()
+    }
+
+    /// The plane of the face `end` turned by `degrees` about the y axis through (x, 0, 0) of its origin.
+    fn turned(world: &World, end: FaceId, degrees: f64) -> Surface {
+        let face = world.face(end);
+        let Surface::Plane(plane) = face.surface() else {
+            panic!("an end on a plane");
+        };
+        let pivot = Vec3::new(plane.frame().origin().x, 0.0, 0.0);
+        let turn = Transform::from_rotation_about(pivot, Vec3::Y, degrees.to_radians());
+        face.surface()
+            .set_image(&turn, face.inner_point())
+            .expect("a plane turns")
+            .surface
+    }
+
+    /// The census of `bodies`: per solid its faces, edges, vertices and volume, ordered by the volume.
+    fn census(world: &World, bodies: &[BodyId]) -> Vec<(usize, usize, usize, f64)> {
+        let mut all: Vec<(usize, usize, usize, f64)> = bodies
+            .iter()
+            .map(|&b| {
+                let (f, e, v) = counts(world, b);
+                (f, e, v, volume(world, b))
+            })
+            .collect();
+        all.sort_by(|a, b| a.3.total_cmp(&b.3));
+        all
+    }
+
+    /// Asserts that two censuses agree: the counts exactly, the volumes to a millionth.
+    fn assert_same_census(got: &[(usize, usize, usize, f64)], general: &[(usize, usize, usize, f64)]) {
+        assert_eq!(got.len(), general.len(), "{got:?} against {general:?}");
+        for (a, b) in got.iter().zip(general) {
+            assert_eq!((a.0, a.1, a.2), (b.0, b.1, b.2), "{got:?} against {general:?}");
+            assert!((a.3 - b.3).abs() < 1e-6 * b.3, "{got:?} against {general:?}");
+        }
+    }
+
+    /// `moved` united with `other` as the boolean unites them, the faces it leaves side by side on one surface merged.
+    fn united(world: &mut World, moved: &[BodyId], other: BodyId) -> Vec<BodyId> {
+        let done = world.boolean(other, moved, BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        done.bodies
+    }
+
     #[test]
     fn the_cube_about_a_solid_holds_it_within_the_model_space() {
         let small = Box3::new(Vec3::new(-10.0, 0.0, 5.0), Vec3::new(10.0, 20.0, 30.0));
@@ -580,7 +922,7 @@ mod tests {
         ];
         for body in solids {
             let identity = images(&world, body, &[], &FaceImage::identity());
-            let made = image_as_intersection(&mut world, body, &identity, &keep).expect("its own sides");
+            let made = image_as_union(&mut world, body, &identity, &keep).expect("its own sides");
             let [one] = made[..] else {
                 panic!("one solid, got {made:?}");
             };
@@ -635,7 +977,7 @@ mod tests {
             .expect("a plane turns")
             .surface;
         let images = images(&world, body, &[end], &FaceImage::moved(plane));
-        let general = image_as_intersection(&mut world, body, &images, &keep).expect("its own sides");
+        let general = image_as_union(&mut world, body, &images, &keep).expect("its own sides");
         let skin = world
             .move_faces(body, &[end], &turn, 0.0, keep)
             .expect("the skin")
@@ -662,7 +1004,7 @@ mod tests {
             .surface;
         let images = images(&world, body, &[end], &FaceImage::moved(plane));
         let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
-        assert_eq!(image_as_intersection(&mut world, body, &images, &keep), None);
+        assert_eq!(image_as_union(&mut world, body, &images, &keep), None);
         assert_eq!(
             left_over(&world, &before),
             vec![],
@@ -681,7 +1023,7 @@ mod tests {
         let body = done.bodies[0];
         let identity = images(&world, body, &[], &FaceImage::identity());
         let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
-        assert_eq!(image_as_intersection(&mut world, body, &identity, &keep), None);
+        assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
         assert_eq!(
             left_over(&world, &before),
             vec![],
@@ -694,56 +1036,12 @@ mod tests {
         // The tube of radius 10 about the circle of radius 30 about z, turned by π from the plane y = 0: both caps lie
         // on that plane and face −y. Moved by 25 along their normal, past the inner radius 20, the plane cuts the torus
         // in one region: the ring closes around its axis, the torus less what lies beyond y = −25.
-        let (big, small, d) = (30.0_f64, 10.0_f64, 25.0_f64);
+        let (big, small, d) = (HALF_TORUS_MAJOR, HALF_TORUS_MINOR, 25.0_f64);
         let mut world = World::new();
-        let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
-        let circle = ProfileLoop {
-            segments: vec![ProfileSegment {
-                curve: Curve::Circle(Circle::new(
-                    Frame::new(Vec3::new(big, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel"),
-                    small,
-                )),
-                t0: 0.0,
-                t1: TAU,
-                direction: Direction::Along,
-                name: Name::numbered(None, Token::Circle, 1),
-            }],
-            corners: vec![],
-        };
-        let sheet = world
-            .planar_sheet(
-                Plane::new(frame),
-                &[circle],
-                Name::numbered(None, Token::Region, 1),
-                Name::numbered(None, Token::Body, 1),
-            )
-            .expect("a disc");
-        let body = world
-            .revolve(
-                sheet,
-                &Line::new(Vec3::ZERO, Vec3::Z),
-                PI,
-                Name::numbered(None, Token::Body, 2),
-                |_, cell| {
-                    Some(match cell {
-                        SweepCell::Side(..) => Name::numbered(None, Token::Side, 3),
-                        SweepCell::Cap(_, SweepEnd::Start) => Name::numbered(None, Token::Start, 3),
-                        SweepCell::Cap(_, SweepEnd::End) => Name::numbered(None, Token::End, 3),
-                        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => return None,
-                    })
-                },
-            )
-            .expect("half a torus");
-        world.remove_body(sheet);
-        let caps: Vec<FaceId> = world
-            .body(body)
-            .faces()
-            .filter(|f| matches!(f.surface(), Surface::Plane(_)))
-            .map(|f| f.id())
-            .collect();
+        let (body, caps) = half_torus(&mut world);
         assert_eq!(caps.len(), 2);
         let images = images(&world, body, &caps, &FaceImage::offset(d));
-        let made = image_as_intersection(&mut world, body, &images, &keep).expect("its own sides");
+        let made = image_as_union(&mut world, body, &images, &keep).expect("its own sides");
         let [one] = made[..] else {
             panic!("one solid, got {made:?}");
         };
@@ -777,5 +1075,187 @@ mod tests {
         );
         assert_eq!(counts(&world, one).0, 2, "the torus and one cap");
         assert_valid(&mut world, one);
+    }
+
+    #[test]
+    fn a_block_with_a_column_through_its_bottom_is_read_in_the_block_and_the_column_with_the_side_they_share() {
+        // The start of the column is one face with the side of the block at x = 0: it lies at the ends of the chain of
+        // concave edges along the column, and both pieces have it.
+        let mut world = World::new();
+        let (body, side, end) = crate::patch_tests::block_with_a_column_through_its_bottom(&mut world);
+        let pieces = pieces(&world, body);
+        assert_eq!(pieces.len(), 2);
+        let shared: Vec<FaceId> = pieces[0].iter().copied().filter(|f| pieces[1].contains(f)).collect();
+        let [start] = shared[..] else {
+            panic!("one shared face, got {shared:?}");
+        };
+        let face = world.face(start);
+        assert!(face.point(face.inner_point()).x.abs() < 1e-9, "the side at x = 0");
+        let column = pieces
+            .iter()
+            .find(|p| p.contains(&side))
+            .expect("the piece of the column");
+        assert_eq!(column.len(), 3, "the side, the end and the start");
+        assert!(column.contains(&end));
+        let block = pieces
+            .iter()
+            .find(|p| !p.contains(&side))
+            .expect("the piece of the block");
+        assert_eq!(block.len(), 7, "the six sides of the block, the bottom in two");
+    }
+
+    #[test]
+    fn the_two_faces_of_a_column_that_another_passes_through_are_one_piece_with_its_caps() {
+        // The concave edges are the two rings where the sides meet; the faces fall into three sets, the column along x
+        // and each half of the column along y, and the two halves have faces on one surface: one piece.
+        let mut world = World::new();
+        let (body, _) = crossing_columns(&mut world);
+        let mut sizes: Vec<usize> = pieces(&world, body).iter().map(Vec::len).collect();
+        sizes.sort_unstable();
+        assert_eq!(
+            sizes,
+            vec![3, 4],
+            "the column along x; the two halves of the side along y with its caps"
+        );
+    }
+
+    #[test]
+    fn a_column_turned_where_another_crosses_it_is_the_union_of_the_turned_column_and_the_other() {
+        // The end of the column along x turned by 80° until its plane crosses the start: each piece is the intersection
+        // of the sides of its faces, and the image is the union of the turned column, cut by both planes, with the
+        // other. The general case: the column turned alone and united with the other.
+        let mut world = World::new();
+        let (body, end) = crossing_columns(&mut world);
+        let moving = images(&world, body, &[end], &FaceImage::moved(turned(&world, end, -80.0)));
+        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+
+        let mut apart = World::new();
+        let (along_x, along_y) = columns_apart(&mut apart);
+        let end = end_at(&apart, along_x, 25.0);
+        let alone = images(&apart, along_x, &[end], &FaceImage::moved(turned(&apart, end, -80.0)));
+        let moved = image_as_union(&mut apart, along_x, &alone, &keep).expect("the column turned alone");
+        let general = united(&mut apart, &moved, along_y);
+        assert_same_census(&got, &census(&apart, &general));
+    }
+
+    #[test]
+    fn both_caps_of_half_a_torus_a_column_passes_through_close_its_ring_and_keep_the_column() {
+        // The column of radius 4 along y through the tube of the half torus where it runs along x, from y = 12 to 48:
+        // its side is two faces, inside and outside the ring. Both caps moved by 25 past the inner radius 20: the ring
+        // closes around its axis, and the column stays. The general case: the half torus moved alone and united with
+        // the column.
+        let column_of = |world: &mut World| {
+            let frame = Frame::new(Vec3::new(0.0, 12.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+            column_on(world, 4, frame, 4.0, 36.0)
+        };
+        let mut world = World::new();
+        let (torus, _) = half_torus(&mut world);
+        let column = column_of(&mut world);
+        let done = world.boolean(torus, &[column], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let [body] = done.bodies[..] else {
+            panic!("one solid, got {:?}", done.bodies);
+        };
+        assert_eq!(pieces(&world, body).len(), 2);
+        let caps: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Plane(p) if p.frame().origin().y.abs() < 1e-9))
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(caps.len(), 2, "the caps of the half torus");
+        let moving = images(&world, body, &caps, &FaceImage::offset(25.0));
+        let made = image_as_union(&mut world, body, &moving, &keep).expect("the union of the pieces");
+        for &one in &made {
+            assert_valid(&mut world, one);
+        }
+        let got = census(&world, &made);
+
+        let mut apart = World::new();
+        let (torus, caps) = half_torus(&mut apart);
+        let alone = images(&apart, torus, &caps, &FaceImage::offset(25.0));
+        let moved = image_as_union(&mut apart, torus, &alone, &keep).expect("the half torus moved alone");
+        let column = column_of(&mut apart);
+        let general = united(&mut apart, &moved, column);
+        assert_same_census(&got, &census(&apart, &general));
+    }
+
+    #[test]
+    fn a_column_standing_in_a_block_is_not_read_as_a_union_of_sides() {
+        // The column of radius 5 from z = 10 inside the block 40 × 40 × 20 up to 40: its start lies inside the block
+        // and is no face, so the side of the column runs on to the bounds of the cube. Not taken; the cut across several
+        // faces takes it.
+        let mut world = World::new();
+        let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let frame = Frame::new(Vec3::new(20.0, 20.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let column = column_on(&mut world, 2, frame, 5.0, 30.0);
+        let done = world.boolean(solid, &[column], BoolOp::Unite).expect("united");
+        world.merge_faces_along(&done.edges);
+        let body = done.bodies[0];
+        assert_eq!(pieces(&world, body).len(), 2);
+        let identity = images(&world, body, &[], &FaceImage::identity());
+        let before: Vec<BodyId> = world.bodies().iter().map(|(b, _)| b).collect();
+        assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
+        assert_eq!(
+            left_over(&world, &before),
+            vec![],
+            "nothing of the construction is left"
+        );
+    }
+
+    #[test]
+    fn a_plane_a_cylinder_a_sphere_and_a_ring_torus_have_sides_and_a_cone_and_a_spindle_torus_none() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let with = [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(pm_geometry::Cylinder::new(frame, 4.0)),
+            Surface::Sphere(pm_geometry::Sphere::new(frame, 4.0)),
+            Surface::Torus(pm_geometry::Torus::new(frame, 10.0, 4.0)),
+        ];
+        for surface in &with {
+            assert!(with_side(surface).is_some(), "{surface:?}");
+        }
+        let without = [
+            Surface::Cone(pm_geometry::Cone::new(frame, 4.0, 0.3)),
+            Surface::Torus(pm_geometry::Torus::new(frame, 4.0, 10.0)),
+        ];
+        for surface in &without {
+            assert!(with_side(surface).is_none(), "{surface:?}");
+        }
+    }
+
+    #[test]
+    fn a_face_outside_the_side_of_another_of_its_piece_rules_the_reading_out_before_any_boolean() {
+        // A block and a ball lie in the sides of their faces. The top of the foot of an L lies in front of the plane of
+        // its leg, and the faces of a block with a rounded edge outside the cylinder of the round: neither lies in its
+        // sides, and the general case agrees (the intersection of the sides is not the solid, `image_as_union` takes
+        // neither).
+        let mut world = World::new();
+        let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+        let round = ball(&mut world, 2, Vec3::new(4.0, -2.0, 1.0), 7.0);
+        for body in [solid, round] {
+            let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+            assert!(lies_in_its_sides(&world, &faces));
+        }
+        let foot = block(&mut world, 3, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+        let leg = block(&mut world, 4, Vec3::ZERO, Vec3::new(5.0, 10.0, 20.0));
+        let done = world.boolean(foot, &[leg], BoolOp::Unite).expect("the L");
+        world.merge_faces_along(&done.edges);
+        let l = done.bodies[0];
+        let rounded = block(&mut world, 5, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+        name_all(&mut world);
+        let edge =
+            crate::blend_tests::edge_between(&world, rounded, Vec3::new(0.0, 0.0, 5.0), Vec3::new(20.0, 0.0, 5.0));
+        crate::blend_tests::fillet(&mut world, rounded, &[(vec![edge], 2.0)]).expect("the edge rounded");
+        for body in [l, rounded] {
+            let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+            assert!(!lies_in_its_sides(&world, &faces));
+            let identity = images(&world, body, &[], &FaceImage::identity());
+            assert_eq!(image_as_union(&mut world, body, &identity, &keep), None);
+        }
     }
 }

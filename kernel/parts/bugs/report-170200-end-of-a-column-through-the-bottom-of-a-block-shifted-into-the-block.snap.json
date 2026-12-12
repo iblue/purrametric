@@ -100,24 +100,22 @@
     {
       "feature": "MoveFace 8",
       "counters": {
-        "BandParts": 53,
-        "CandidatePairs": 875,
-        "Classifications": 808,
-        "CurveEvaluations": 20448,
-        "CurveSurfaceIntersections": 314,
-        "FaceIntersections": 118,
-        "IsolationParts": 7873,
+        "CandidatePairs": 777,
+        "Classifications": 592,
+        "CurveEvaluations": 15310,
+        "CurveSurfaceIntersections": 241,
+        "FaceIntersections": 80,
+        "IsolationParts": 6222,
         "LeafCopies": 115,
-        "MarchingSteps": 374,
-        "NewtonSolves": 977,
-        "NewtonSteps": 1311,
+        "MarchingSteps": 64,
+        "NewtonSolves": 238,
+        "NewtonSteps": 379,
         "NotConverged": 2,
-        "Projections": 7002,
+        "Projections": 5686,
         "QuadratureIntervals": 108,
-        "RootSteps": 712,
-        "SubdivisionPairs": 153,
-        "SurfaceEvaluations": 17140,
-        "SurfaceIntersections": 127
+        "RootSteps": 368,
+        "SurfaceEvaluations": 11637,
+        "SurfaceIntersections": 89
       }
     }
   ]

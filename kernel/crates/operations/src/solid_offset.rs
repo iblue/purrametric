@@ -1569,10 +1569,10 @@ fn decomposed(
     }
     let mut found = features(world, body, caps, &|a, b| images[&a].is_same_as(&images[&b]));
     if found.is_empty() {
-        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M. Without that either, a solid that is the
-        // intersection of the sides of its faces is that of the sides of their images.
+        // Without a cut by discs, a cut along the concave edges: B = B₀ ∪ M. Without that either, a solid that is a
+        // union of pieces, each the intersection of the sides of its faces, is that of the sides of their images.
         let Some((base, piece)) = cut_across_faces(world, body) else {
-            return Ok(sides::image_as_intersection(world, body, images, name));
+            return Ok(sides::image_as_union(world, body, images, name));
         };
         let result = match image_of(world, &base, None, &[]) {
             Ok(Some(result)) => result,
@@ -1662,17 +1662,15 @@ fn decomposed(
     Ok(Some(result))
 }
 
-/// The cut of `body` across several faces, where it has no cut by discs: B₀ and M with B = B₀ ∪ M, the pieces a
-/// protrusion that stands on the rest across a chain of concave edges whose ring runs over several faces is made of
-/// (the column through the bottom of a block, its start one face with a side of the block). The faces of the body
-/// without its shared faces fall into sets that hang together across edges that are not concave; a shared face lies
-/// at a vertex where a chain of concave edges ends (one concave edge at the vertex) and not along that edge. Each set,
-/// in the order of its lowest face, is a candidate ([`cut_at`]); the first that holds is taken. None where there are
-/// fewer than two sets or no candidate holds.
+/// The faces of `body` read along its concave edges: the shared faces, each at a vertex where a chain of concave
+/// edges ends (one concave edge at the vertex) and not along that edge, and the sets the other faces fall into, which
+/// hang together across edges that are not concave. Each set in the order of the faces of the body, the sets in the
+/// order of their lowest face. None where the body has no concave edge. The pieces of a cut across several faces and
+/// of a union of the sides of faces are read so ([`cut_across_faces`], [`crate::sides`]).
 ///
 /// # Cost
-/// Per edge its convexity at one place; per candidate two patches of the body and three booleans of copies.
-fn cut_across_faces(world: &mut World, body: BodyId) -> Option<(Piece, Piece)> {
+/// Per edge its convexity at one place; per vertex its edges; a union of disjoint sets per edge.
+pub(crate) fn concave_sets(world: &World, body: BodyId) -> Option<(Vec<Vec<FaceId>>, BTreeSet<FaceId>)> {
     let solid = world.body(body);
     let concave: BTreeSet<EdgeId> = solid
         .edges()
@@ -1709,10 +1707,24 @@ fn cut_across_faces(world: &mut World, body: BodyId) -> Option<(Piece, Piece)> {
         }
     }
     let mut groups = sets.groups_of(&own);
+    groups.sort_unstable();
+    Some((groups, shared))
+}
+
+/// The cut of `body` across several faces, where it has no cut by discs: B₀ and M with B = B₀ ∪ M, the pieces a
+/// protrusion that stands on the rest across a chain of concave edges whose ring runs over several faces is made of
+/// (the column through the bottom of a block, its start one face with a side of the block). The faces of the body
+/// without its shared faces fall into sets along its concave edges ([`concave_sets`]). Each set, in the order of its
+/// lowest face, is a candidate ([`cut_at`]); the first that holds is taken. None where there are fewer than two sets
+/// or no candidate holds.
+///
+/// # Cost
+/// Per edge its convexity at one place; per candidate two patches of the body and three booleans of copies.
+fn cut_across_faces(world: &mut World, body: BodyId) -> Option<(Piece, Piece)> {
+    let (groups, shared) = concave_sets(world, body)?;
     if groups.len() < 2 {
         return None;
     }
-    groups.sort_unstable();
     groups.iter().find_map(|group| cut_at(world, body, group, &shared))
 }
 
@@ -1830,7 +1842,7 @@ fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Nam
 ///
 /// # Errors
 /// [`SolidOffsetError::Boolean`] where a boolean fails; the bodies are removed then.
-fn combined(
+pub(crate) fn combined(
     world: &mut World,
     target: Vec<BodyId>,
     parts: Vec<BodyId>,

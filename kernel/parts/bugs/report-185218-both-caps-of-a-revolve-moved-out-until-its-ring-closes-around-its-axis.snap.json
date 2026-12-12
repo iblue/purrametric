@@ -1,10 +1,7 @@
 {
   "test": "bugs/report-185218-both-caps-of-a-revolve-moved-out-until-its-ring-closes-around-its-axis",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 4,
-    "name": "MoveFace 5",
-    "error": "Operation.Offset.VertexSplits"
+    "type": "built"
   },
   "bodies": [
     {
@@ -14,23 +11,23 @@
       "faces": 8,
       "edges": 18,
       "vertices": 12,
-      "genus": 0,
-      "volume": 5904024.636656849,
-      "area": 293508.4768328498,
+      "genus": 1,
+      "volume": 8300394.206686501,
+      "area": 407585.55110413244,
       "centroid": [
-        -5.497187486945003,
-        -81.30210202332239,
-        31.71254574002768
+        -3.9069263314696214,
+        -142.10808407916272,
+        32.54991534952886
       ],
       "min": [
-        -239.68881953436582,
-        -239.79141788026476,
-        -6.350248327180452e-9
+        -239.72471095136405,
+        -465.51247390368496,
+        -9.22051597740392e-7
       ],
       "max": [
-        237.59395015845925,
-        240.47538238811276,
-        80.38132311309946
+        237.6029973525421,
+        240.47538238763525,
+        80.42449678159436
       ],
       "faceNames": [
         "Merged(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 2 · Side(Sketch 1 / Line 1))",
@@ -38,8 +35,8 @@
         "Revolve 1 · Side(Sketch 2 / Arc 1)",
         "Revolve 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Arc 1 Right)›)",
         "Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
-        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
-        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹MoveFace 5: Piece, Around(Revolve 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
+        "Revolve 2 · Side(Sketch 1 / Arc 1) ‹Revolve 2: Twin, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))› ‹MoveFace 5: Piece, Around(Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›))›",
         "Revolve 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)"
       ]
     }
@@ -90,23 +87,24 @@
     {
       "feature": "MoveFace 5",
       "counters": {
-        "BandParts": 14,
-        "CandidatePairs": 117,
-        "Classifications": 179,
-        "CurveEvaluations": 3655,
-        "CurveSurfaceIntersections": 69,
-        "FaceIntersections": 35,
-        "IsolationParts": 3505,
-        "MarchingSteps": 352,
-        "NewtonSolves": 863,
-        "NewtonSteps": 1276,
+        "BandParts": 92,
+        "CandidatePairs": 701,
+        "Classifications": 1062,
+        "CurveEvaluations": 46815,
+        "CurveSurfaceIntersections": 366,
+        "FaceIntersections": 118,
+        "IsolationParts": 22285,
+        "LeafCopies": 47,
+        "MarchingSteps": 548,
+        "NewtonSolves": 1798,
+        "NewtonSteps": 2409,
         "NotConverged": 6,
-        "Projections": 849,
-        "QuadratureIntervals": 67,
-        "RootSteps": 446,
-        "SubdivisionPairs": 115,
-        "SurfaceEvaluations": 12497,
-        "SurfaceIntersections": 39
+        "Projections": 12072,
+        "QuadratureIntervals": 1087,
+        "RootSteps": 3460,
+        "SubdivisionPairs": 395,
+        "SurfaceEvaluations": 88872,
+        "SurfaceIntersections": 122
       }
     }
   ]

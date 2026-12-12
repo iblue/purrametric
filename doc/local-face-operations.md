@@ -597,6 +597,23 @@ Nothing new is defined: every Face of the image lies on the image of a Face of t
 
 **Not built:** the side of a cone (its two nappes), of a torus whose tube crosses its axis, and of a Surface without an inside.
 
+#### A solid that is a union of such pieces
+
+Signed off on 2026-12-12 by delegation of the user (the Move Face goal), found on report 2026-12-11-185218 as reported: the half torus whose caps move is united with a second revolve that passes through it, so that the second torus is two Faces, one on each side of the first. The cut across several Faces has no candidate there: Delete and Patch cannot take the first revolve out (the second torus would have to close through it), and each half of the second revolve alone has no cap where the first cut it.
+
+**Rule: a solid that is the union of pieces, each the intersection of the sides of its Faces, is the union of the intersections of the sides of their images. The pieces are read along the concave Edges as for the cut across several Faces: the Faces that are not shared fall into sets that hang together across Edges that are not concave, two sets with Faces on one Surface facing one side are one set (one Surface, one side: the two Faces of the second torus), and a piece is a set with the shared Faces that border it. The solid is that union where every piece lies in the solid (it less the solid leaves nothing, by the Boolean) and the union of the pieces has the volume of the solid within its area times the linear resolution: a union within the solid that has its volume is the solid. One piece is the rule of the intersection above, with its check.** The image of a piece none of whose Faces moves is the piece; a piece whose image is empty adds nothing; an image of a piece that reaches the bounds of the cube makes the operation fail with the failure of the skin, as for one piece.
+
+The check is what makes the reading safe: a piece read wrongly is larger than its part of the solid (a column whose start lies inside a block it stands on has no Face there, and its side runs on to the bounds of the cube) or smaller (two primitives that share a Surface taken as one), and the solid is not taken so. Both checks have a piece and the solid that differ: the Boolean of the solid with a solid that is the same everywhere is not asked.
+
+| The solid | Its pieces | Its image |
+|---|---|---|
+| one piece | the solid | the rule of the intersection above |
+| two revolves united, the second passing through the first (185218) | the first with the bottom; the two Faces of the second torus with its caps and the bottom | the caps of the first moved out past the inner radius: its ring closed, united with the second |
+| two columns crossing each other, the end of one turned until its plane crosses its start | each column with its caps | the turned column cut by both planes, united with the other |
+| a block with a column through its bottom (170011, 170200) | the block, the column with the side it shares | taken by the cut across several Faces before |
+| a column standing on a block, its start inside the block | the column without its start | not taken: the side of the column runs on to the bounds of the cube; the cut takes it |
+| an L-shaped block | one piece: the Faces across the concave Edge hang together over the sides that both parts share | not taken, as above |
+
 ### What the rule gives and the skin does not build
 
 The rule defines a result in every row below. The skin builds only raw images that keep the topology, with the changes [hollow.md](hollow.md) lists; the rest fails with the object that shows it and stays open there, for every operation on the skin at once. No feature gets a rule of its own for it.
