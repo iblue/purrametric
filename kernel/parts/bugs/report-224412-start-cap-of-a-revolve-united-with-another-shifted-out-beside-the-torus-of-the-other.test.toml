@@ -1,0 +1,12 @@
+description = "Report 2026-12-11-224412: two revolves united, each a torus segment standing on the plane z = 0, the second passing through the first; the start cap of the second, which stands out of the torus of the first, shifted out by 18 along its normal. The same kind of edit as report 2026-12-11-183914: a Vertex of the cap moves along an Edge of the union between Faces that do not move, beyond the end of the data of its curve, and the Edge is the branch of the intersection of its Faces (VertexSplits before that rule). 8 Faces, 18 Edges, 12 Vertices, volume 5958386.6063: the same shift made on the second revolve alone, with the first united after it, gives the same counts, 5958386.6064, the same area (295593.8222) and the same centroid."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 5958386.606292566
+area = 295593.8221786924
+centroid = [-6.161444284294845, -82.45950189229146, 31.615879111563356]
