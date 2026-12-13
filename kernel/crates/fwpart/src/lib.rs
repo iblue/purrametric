@@ -10,7 +10,7 @@
 //! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, a solid not of a 3D sketch and not along a direction; an end up to a face at the located face; a `surfaceExtrude` of `curves`, Edges and curve features, of a 3D sketch or of a sketch along a picked `direction`, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
 //! | `sweep` | Sweep |
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
-//! | `fillet`, `chamfer` | Fillet, Chamfer: a chamfer with the mitre of the old one where three of its chamfers close a corner |
+//! | `fillet`, `chamfer` | Fillet, Chamfer: the distances of a chamfer, also the one of an equal chamfer, as lengths along the faces from the edge, and the mitre of the old one where three of its chamfers close a corner |
 //! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit (module `surfaces`) |
 //! | `cutWithSurface` | Cut With Surface of every solid at the sheet, which stays; the old fallback for a sheet that does not divide the solid (the sheet thickened far into a tool) is not built |

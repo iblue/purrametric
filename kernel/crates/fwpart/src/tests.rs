@@ -300,6 +300,48 @@ fn a_chamfer_of_three_edges_at_a_corner_keeps_the_mitre_of_the_old_one() {
     assert_volumes(&translation, &[1000.0 - (19.0 + 9.0 + 4.0) / 2.0 - 0.75]);
 }
 
+#[test]
+fn an_equal_chamfer_at_a_slanted_edge_cuts_its_distance_along_both_faces() {
+    // The trapezoid (0, 0), (20, 0), (15, 10), (0, 10) extruded by 5; its side edge at (20, 0) opens by the angle a of
+    // the sketch there, cos a = 1/√5, sin a = 2/√5. Lengths of 2 along both faces cut the triangle 2 · 2 · sin a / 2
+    // over the height 5: the 866.0557 of the earlier kernel. Equal offsets of 2 would put the contacts 2 · cot(a/2)
+    // from the edge, 3.24, and cut 2.6 times as much.
+    let features = vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [
+                {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 20, "y": 0},
+                {"id": "p3", "x": 15, "y": 10}, {"id": "p4", "x": 0, "y": 10}
+            ],
+            "entities": [
+                {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+                {"id": "e3", "type": "line", "p1": "p3", "p2": "p4"}, {"id": "e4", "type": "line", "p1": "p4", "p2": "p1"}
+            ],
+            "constraints": []
+        }),
+        json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1"}),
+        json!({
+            "id": "F3", "type": "chamfer", "distance": 2,
+            "edges": [{"faces": ["F2.S.e1", "F2.S.e2"], "at": [20, 0, 2.5]}]
+        }),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok());
+    let Feature::Chamfer(chamfer) = &translation.part.features()[2] else {
+        panic!("a chamfer");
+    };
+    assert_eq!(
+        chamfer.sets()[0].measure,
+        pm_features::ChamferMeasure::TwoOffsets {
+            first: 2.0,
+            second: 2.0,
+            flip: false
+        }
+    );
+    let sin_a = 2.0 / pm_numerics::sqrt(5.0);
+    assert_volumes(&translation, &[175.0 * 5.0 - 2.0 * 2.0 * sin_a / 2.0 * 5.0]);
+}
+
 /// The control values of the one set of the fillet of `translation`, the third feature, with the points of their
 /// vertices in the state before it.
 fn variable_controls(translation: &Translated) -> Vec<(Vec3, Option<f64>, Option<f64>)> {

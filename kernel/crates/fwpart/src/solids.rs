@@ -1314,9 +1314,12 @@ impl Builder {
         })
     }
 
-    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer with the corner of the old
-    /// feature; tangent edges are taken along unless `propagate` is `false`. Where three of its chamfers close a corner
-    /// they cut each other in a point ([`ChamferCorner::Mitre`]).
+    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer with the measures and the
+    /// corner of the old feature; tangent edges are taken along unless `propagate` is `false`. Its distances are lengths
+    /// along the two faces from the edge, also the one distance of an equal chamfer: two lengths of the kernel
+    /// ([`ChamferMeasure::TwoOffsets`]), never equal offsets, which put the contacts elsewhere where the faces do not
+    /// meet at a right angle. Where three of its chamfers close a corner they cut each other in a point
+    /// ([`ChamferCorner::Mitre`]).
     pub(super) fn chamfer(&mut self, f: &OldFeature<'_>) -> Step {
         let targets = f
             .edges("edges")?
@@ -1331,7 +1334,11 @@ impl Builder {
         let measure = match f.text("chamferType").unwrap_or("equal") {
             "equal" => {
                 f.unused(&["distance2", "angle"]);
-                ChamferMeasure::Equal { width }
+                ChamferMeasure::TwoOffsets {
+                    first: width,
+                    second: width,
+                    flip: false,
+                }
             }
             "distance" | "distances" => {
                 f.unused(&["angle"]);
