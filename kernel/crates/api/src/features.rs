@@ -10,29 +10,29 @@ use pm_features::{
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, ControlMove as KernelControlMove, ControlPlace as KernelControlPlace,
-    Coordinate as KernelCoordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
-    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature,
-    ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
-    FaceScope, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl,
-    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
-    FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
-    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, ImportFeature, KnitFeature, KnitResult as KernelKnitResult,
-    LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature,
-    LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame,
-    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
-    ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
-    RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State,
-    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
-    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
-    Vary as KernelVary, resolve_faces, seed_numbers,
+    Coordinate as KernelCoordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
+    DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft, DraftFeature, EditCurveFeature,
+    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
+    ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion, FaceScope, Feature, FeatureError, FeatureFailure,
+    FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame as KernelFreeformFrame, HelixFeature,
+    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
+    ImportFeature, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature,
+    LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature,
+    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, MotionSpace as KernelMotionSpace,
+    MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
+    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
+    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
+    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
+    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
@@ -511,18 +511,13 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::TrimSurface(f) => FeatureSpec::TrimSurface {
             targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
-            tool: match f.tool() {
-                KernelTrimTool::Bodies(bodies) => TrimTool::Bodies {
-                    bodies: bodies.iter().map(|r| names.id(r.name())).collect(),
-                },
-                KernelTrimTool::Plane(plane) => TrimTool::Plane {
-                    plane: choice_view(plane, names),
-                },
-            },
-            keep: match f.keep() {
-                KernelTrimKeep::Front => TrimKeep::Front,
-                KernelTrimKeep::Behind => TrimKeep::Behind,
-            },
+            tool: trim_tool_view(f.tool(), names),
+            keep: trim_keep_view(f.keep()),
+        },
+        Feature::CutWithSurface(f) => FeatureSpec::CutWithSurface {
+            targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
+            tool: trim_tool_view(f.tool(), names),
+            keep: trim_keep_view(f.keep()),
         },
         Feature::ExtendSurface(f) => FeatureSpec::ExtendSurface {
             edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
@@ -1078,6 +1073,26 @@ fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
     }
 }
 
+/// The wire form of the tool of a trim surface or a cut with surface feature.
+fn trim_tool_view(tool: &KernelTrimTool, names: &mut NameTable) -> TrimTool {
+    match tool {
+        KernelTrimTool::Bodies(bodies) => TrimTool::Bodies {
+            bodies: bodies.iter().map(|r| names.id(r.name())).collect(),
+        },
+        KernelTrimTool::Plane(plane) => TrimTool::Plane {
+            plane: choice_view(plane, names),
+        },
+    }
+}
+
+/// The wire form of the side a trim surface or a cut with surface feature keeps.
+fn trim_keep_view(keep: KernelTrimKeep) -> TrimKeep {
+    match keep {
+        KernelTrimKeep::Front => TrimKeep::Front,
+        KernelTrimKeep::Behind => TrimKeep::Behind,
+    }
+}
+
 /// The wire form of what a feature builds from its profile.
 fn result_view(result: &KernelResult, names: &mut NameTable) -> ProfileResult {
     match result {
@@ -1175,6 +1190,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::DeleteFace { .. } => Token::DeleteFace,
         FeatureSpec::DeleteBody { .. } => Token::DeleteBody,
         FeatureSpec::TrimSurface { .. } => Token::TrimSurface,
+        FeatureSpec::CutWithSurface { .. } => Token::CutWithSurface,
         FeatureSpec::ExtendSurface { .. } => Token::ExtendSurface,
         FeatureSpec::OffsetSurface { .. } => Token::OffsetSurface,
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
@@ -1698,20 +1714,33 @@ pub fn build_feature(
         }
         FeatureSpec::TrimSurface { targets, tool, keep } => {
             let targets = references(targets, "a trim surface feature trims at least one sheet", input, names)?;
-            let tool = match tool {
-                TrimTool::Bodies { bodies } => KernelTrimTool::Bodies(references(
-                    bodies,
-                    "a trim surface feature trims at one body at least",
-                    input,
-                    names,
-                )?),
-                TrimTool::Plane { plane } => KernelTrimTool::Plane(kernel_choice(plane, input, names)?),
-            };
-            let keep = match keep {
-                TrimKeep::Front => KernelTrimKeep::Front,
-                TrimKeep::Behind => KernelTrimKeep::Behind,
-            };
-            Ok(Feature::TrimSurface(TrimSurfaceFeature::new(name, targets, tool, keep)))
+            let tool = kernel_trim_tool(tool, "a trim surface feature trims at one body at least", input, names)?;
+            Ok(Feature::TrimSurface(TrimSurfaceFeature::new(
+                name,
+                targets,
+                tool,
+                kernel_trim_keep(*keep),
+            )))
+        }
+        FeatureSpec::CutWithSurface { targets, tool, keep } => {
+            let targets = references(
+                targets,
+                "a cut with surface feature cuts at least one solid",
+                input,
+                names,
+            )?;
+            let tool = kernel_trim_tool(
+                tool,
+                "a cut with surface feature cuts at one body at least",
+                input,
+                names,
+            )?;
+            Ok(Feature::CutWithSurface(CutWithSurfaceFeature::new(
+                name,
+                targets,
+                tool,
+                kernel_trim_keep(*keep),
+            )))
         }
         FeatureSpec::ExtendSurface { edges, distance } => {
             let edges = references(edges, "an extend surface feature moves at least one edge", input, names)?;
@@ -2171,6 +2200,30 @@ fn kernel_choice(choice: &PlaneChoice, input: &mut Input<'_>, names: &NameTable)
     })
 }
 
+/// The kernel's tool of a trim surface or a cut with surface feature, its references made in `input`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] with `empty` for a tool of no bodies; those of [`reference`].
+fn kernel_trim_tool(
+    tool: &TrimTool,
+    empty: &str,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<KernelTrimTool, Refusal> {
+    Ok(match tool {
+        TrimTool::Bodies { bodies } => KernelTrimTool::Bodies(references(bodies, empty, input, names)?),
+        TrimTool::Plane { plane } => KernelTrimTool::Plane(kernel_choice(plane, input, names)?),
+    })
+}
+
+/// The kernel's side of a trim surface or a cut with surface feature.
+fn kernel_trim_keep(keep: TrimKeep) -> KernelTrimKeep {
+    match keep {
+        TrimKeep::Front => KernelTrimKeep::Front,
+        TrimKeep::Behind => KernelTrimKeep::Behind,
+    }
+}
+
 /// The kernel's choice of a direction or an axis, its reference made in `input`.
 ///
 /// # Errors
@@ -2586,7 +2639,8 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(bodies);
             found.extend(motion.names());
         }
-        Some(FeatureSpec::TrimSurface { targets, tool, .. }) => {
+        Some(FeatureSpec::TrimSurface { targets, tool, .. })
+        | Some(FeatureSpec::CutWithSurface { targets, tool, .. }) => {
             found.extend(tool.references());
             found.extend(targets);
         }

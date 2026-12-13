@@ -311,6 +311,16 @@ pub enum FeatureSpec {
         /// Which pieces of them remain.
         keep: TrimKeep,
     },
+    /// Solids cut at a tool, of which the part on one side of the tool remains, closed by the pieces of the tool
+    /// inside it. The tool stays as it is.
+    CutWithSurface {
+        /// The solids to cut; at least one.
+        targets: Vec<NameId>,
+        /// What they are cut at: a sheet or a plane.
+        tool: TrimTool,
+        /// Which part of them remains.
+        keep: TrimKeep,
+    },
     /// Boundary edges of sheets moved outward across the surfaces of their faces, which grow up to them. What joins a
     /// moved edge at its ends runs on along its own curve up to it.
     ExtendSurface {
@@ -616,7 +626,7 @@ pub enum KnitResult {
     Solid,
 }
 
-/// What a trim surface feature trims at.
+/// What a trim surface feature or a cut with surface feature trims at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -644,14 +654,14 @@ impl TrimTool {
     }
 }
 
-/// Which pieces of a trimmed sheet remain.
+/// Which pieces of a trimmed sheet, or which part of a cut solid, remain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum TrimKeep {
-    /// The pieces in front of the tool: on the side the normals of a sheet or a plane point to, outside a solid.
+    /// What lies in front of the tool: on the side the normals of a sheet or a plane point to, outside a solid.
     Front,
-    /// The pieces behind the tool.
+    /// What lies behind the tool.
     Behind,
 }
 

@@ -6793,6 +6793,108 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     assert!(!views[0].bodies[0].solid);
 }
 
+#[test]
+fn a_solid_is_cut_at_a_plane_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 over x from 0 to 20; a plane 5 beyond Right cuts it across.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Offset {
+                    base: PlaneChoice::Base {
+                        plane: BasePlane::Right,
+                    },
+                    distance: 5.0,
+                    reverse: false,
+                },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let plane = with_plane.features[2].name;
+    let cut = |targets: Vec<NameId>, keep: TrimKeep| FeatureSpec::CutWithSurface {
+        targets,
+        tool: TrimTool::Plane {
+            plane: PlaneChoice::On { reference: plane },
+        },
+        keep,
+    };
+    let spec = cut(vec![body], TrimKeep::Front);
+    let (done, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(done.features[3].status, FeatureStatus::Ok);
+    assert_eq!(done.features[3].spec, spec);
+    assert_eq!(ui.text(done.features[3].name), "CutWithSurface 1");
+    assert_eq!(
+        views[0].bodies.len(),
+        1,
+        "the sheet in the plane is no body of the part"
+    );
+    assert_eq!(views[0].bodies[0].name, body, "the body stays the body it was");
+    assert!(views[0].bodies[0].solid);
+    assert_eq!(
+        views[0].bodies[0].faces.len(),
+        6,
+        "five pieces of the faces of the block and the one in the plane"
+    );
+
+    // A solid is not its own tool, and the feature names it.
+    let (both, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::CutWithSurface {
+                targets: vec![body],
+                tool: TrimTool::Bodies { bodies: vec![body] },
+                keep: TrimKeep::Behind,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &both.features[4].status else {
+        panic!("a solid is not its own tool: {:?}", both.features[4].status);
+    };
+    assert_eq!(error.code, "Parameter.BodyInBothRoles");
+    assert_eq!(error.objects, vec![body]);
+
+    // Without a solid or without a tool it is no feature.
+    for spec in [
+        cut(Vec::new(), TrimKeep::Front),
+        FeatureSpec::CutWithSurface {
+            targets: vec![body],
+            tool: TrimTool::Bodies { bodies: Vec::new() },
+            keep: TrimKeep::Front,
+        },
+    ] {
+        let refused = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        });
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"cutWithSurface""#) && content.contains(r#""keep":"front""#));
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 4);
+    assert_eq!(reopened.features[3].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(views[0].bodies[0].solid);
+}
+
 /// The edges of the faces of a view, each with how many faces have it: one for a boundary edge of a sheet.
 fn edges_of(view: &ModelView) -> Vec<(NameId, usize)> {
     let mut edges: Vec<(NameId, usize)> = Vec::new();

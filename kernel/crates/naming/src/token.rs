@@ -242,10 +242,12 @@ pub enum Token {
     /// Feature: Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved, the
     /// held Edges kept with their continuity (also Rebuild Face, without moves).
     Freeform = 109,
+    /// Feature: solids cut at a tool, a sheet or a plane, of which the part on one side remains.
+    CutWithSurface = 110,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Freeform as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::CutWithSurface as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -359,6 +361,7 @@ impl Token {
         Token::Rib,
         Token::Lip,
         Token::Freeform,
+        Token::CutWithSurface,
     ];
 
     /// The stored value.
@@ -493,6 +496,7 @@ impl Token {
             Token::Rib => "Rib",
             Token::Lip => "Lip",
             Token::Freeform => "Freeform",
+            Token::CutWithSurface => "CutWithSurface",
         }
     }
 }
@@ -568,7 +572,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 109] = [
+    const STORED: [(Token, u16); 110] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -678,6 +682,7 @@ mod tests {
         (Token::Rib, 107),
         (Token::Lip, 108),
         (Token::Freeform, 109),
+        (Token::CutWithSurface, 110),
     ];
 
     #[test]

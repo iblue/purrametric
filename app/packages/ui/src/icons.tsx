@@ -930,6 +930,16 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M17.2 10L20.66 12L12 17L8.54 15Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  // The cube of `part` cut by a sheet across its middle: the lower part stays grey, the sheet in the accent reaches
+  // beyond it, and the upper part that goes is a dashed outline in the accent.
+  cutWithSurface:
+    `<path d="M3.34 12L12 17L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 12L12 17L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 12L3.34 17L12 22L20.66 17L20.66 12M12 17L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 5.65L23 12L12 18.35L1 12Z" fill="${ACCENT_LIGHT}" fill-opacity="0.75" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 9.5L3.34 7L12 2L20.66 7L20.66 9.5M3.34 7L12 12L20.66 7" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
   extendSurface:
     `<path d="M4 20L17 12.5L17 6.5L4 14Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M4 14L17 6.5L17 2.5L4 10Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +

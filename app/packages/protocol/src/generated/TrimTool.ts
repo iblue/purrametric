@@ -3,7 +3,7 @@ import type { NameId } from "./NameId";
 import type { PlaneChoice } from "./PlaneChoice";
 
 /**
- * What a trim surface feature trims at.
+ * What a trim surface feature or a cut with surface feature trims at.
  */
 export type TrimTool = { "type": "bodies", 
 /**

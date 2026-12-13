@@ -11,7 +11,8 @@
 //! | `sweep`, `loft` | Sweep, Loft |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
 //! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
-//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken |
+//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit (module `surfaces`) |
+//! | `cutWithSurface` | Cut With Surface of every solid at the sheet, which stays; the old fallback for a sheet that does not divide the solid (the sheet thickened far into a tool) is not built |
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
 //! | `draft` | Draft: one per group of faces drafted to one angle, the old angle relative to each face made absolute |
@@ -86,7 +87,7 @@
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
 //! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) joins the solids it touches
 //! by a Boolean, as the old solid took it. A feature type, an option or a sketch entity the kernel lacks makes its
-//! feature unsupported: among them trimming both surfaces (`mutual`), a mirror of a sheet that lies on its own image
+//! feature unsupported: among them a mutual trim of several surfaces, a mirror of a sheet that lies on its own image
 //! (which the old mirror trims again), a plane of a curve without three points that span it (a circular edge without
 //! vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
 //!
@@ -518,6 +519,7 @@ impl Builder {
             "fill" => self.fill(f),
             "knit" => self.knit(f),
             "trimSurface" => self.trim_surface(f),
+            "cutWithSurface" => self.cut_with_surface(f),
             "thicken" => self.thicken(f),
             "surfacePlanar" => self.planar_surface(f),
             "surfaceOffset" => self.offset_surface(f),

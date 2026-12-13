@@ -90,7 +90,9 @@ import {
   overflowAtFault,
   overflowOptions,
 } from './fillet-feature';
-import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
+import { newTrimSurface, pickedSheet } from './trim-surface-feature';
+import { withToolKind } from './trim-tool';
+import { newCutWithSurface } from './cut-with-surface-feature';
 import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
@@ -1299,7 +1301,7 @@ describe('the registry of features', () => {
       [['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']],
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
-      [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
+      [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
   });
 
@@ -1311,7 +1313,7 @@ describe('the registry of features', () => {
       [['planarSurface', 'meowNurbs']],
       [['offsetSurface', 'extendSurface', 'freeform', 'rebuildFace', 'trimSurface', 'knit', 'thicken']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
-      [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
+      [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
   });
 
@@ -1840,6 +1842,67 @@ describe('the trim surface feature', () => {
       ...atBodies,
       targets: [111],
       tool: { type: 'bodies', bodies: [109] },
+    });
+  });
+});
+
+describe('the cut with surface feature', () => {
+  const atBodies = {
+    type: 'cutWithSurface' as const,
+    targets: [9],
+    tool: { type: 'bodies' as const, bodies: [11] },
+    keep: 'front' as const,
+  };
+  const atPlane = {
+    ...atBodies,
+    tool: { type: 'plane' as const, plane: { type: 'base' as const, plane: 'Right' as const } },
+  };
+
+  it('starts from the solids of the selected faces, at bodies still to pick, keeping the front', () => {
+    // 1 is a face of the solid 9, 3 the face of the surface body 11.
+    expect(newCutWithSurface(stateWithFaces([1, 3], true))).toEqual({
+      ...atBodies,
+      tool: { type: 'bodies', bodies: [] },
+    });
+    expect(newCutWithSurface(stateWithFaces([3], true)).targets).toEqual([]);
+  });
+
+  it('is complete with a solid to cut and a body or a plane to cut it at, and shows the result in full', () => {
+    expect(FEATURES.cutWithSurface.complete(atBodies)).toBe(true);
+    expect(FEATURES.cutWithSurface.complete({ ...atBodies, targets: [] })).toBe(false);
+    expect(FEATURES.cutWithSurface.complete({ ...atBodies, tool: { type: 'bodies', bodies: [] } })).toBe(false);
+    expect(FEATURES.cutWithSurface.previewable(atPlane)).toBe(true);
+    expect(FEATURES.cutWithSurface.defaultPreview(atBodies)).toBe('full');
+  });
+
+  it('picks solids to cut by a face, and a body or a plane to cut at in the one field of the tool', () => {
+    const state = stateWithFaces([], true);
+    const empty = { ...atBodies, targets: [], tool: { type: 'bodies' as const, bodies: [] } };
+    const [targets, tool] = FEATURES.cutWithSurface.fields(empty);
+    expect(targets?.pick(empty, { kind: 'face', name: 1 }, state)).toEqual({ ...empty, targets: [9] });
+    expect(targets?.pick(empty, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(tool?.pick(empty, { kind: 'face', name: 3 }, state)).toEqual({
+      ...empty,
+      tool: { type: 'bodies', bodies: [11] },
+    });
+    expect(tool?.pick(empty, { kind: 'basePlane', plane: 'Right' }, state)).toEqual({ ...empty, tool: atPlane.tool });
+    const [, plane] = FEATURES.cutWithSurface.fields(atPlane);
+    expect(plane?.id).toBe(tool?.id);
+    expect(withToolKind(atPlane, 'bodies').tool).toEqual({ type: 'bodies', bodies: [] });
+  });
+
+  it('is listed on both tabs of features among what combines bodies', () => {
+    expect(FEATURES.cutWithSurface.tabs).toEqual(['features', 'surfaces']);
+    expect(FEATURES.cutWithSurface.group).toBe('combine');
+  });
+
+  it('holds its names in its fields, those of the tool of either kind', () => {
+    expect(SPEC_NAMES.names(atBodies)).toEqual([9, 11]);
+    expect(SPEC_NAMES.names(atPlane)).toEqual([9]);
+    expect(SPEC_NAMES.renamed(atBodies, (name) => name + 100)).toEqual({
+      ...atBodies,
+      targets: [109],
+      tool: { type: 'bodies', bodies: [111] },
     });
   });
 });

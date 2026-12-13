@@ -1,25 +1,28 @@
-//! The translation of the old features of sheets: fills, deleted faces, knits, trims, thickening, planar and offset
-//! surfaces, extended surfaces.
+//! The translation of the old features of sheets: fills, deleted faces, knits, trims, cuts of solids at sheets,
+//! thickening, planar and offset surfaces, extended surfaces.
 //!
 //! The side of a sheet (the front its normals point to) decides a trim, a thickening and an offset. The two kernels
 //! need not orient a sheet alike, so the side is carried by the normals: the block `located` gives the old normal at
 //! points of the sheet or the face, and where the face of this kernel there faces the other way, the side is turned.
 
+use std::cmp::Ordering;
+
 use pm_analysis::prelude::*;
-use pm_face_algorithms::FaceAlgorithmsEdgeRef;
+use pm_face_algorithms::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
 use pm_features::Located;
 use pm_features::{
-    BooleanFeature, BooleanSpec, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, ExtendSurfaceFeature, Feature,
-    FeatureFailure, KnitFeature, KnitResult, MeowBoundary, MeowNurbsFeature, OffsetSurfaceFeature,
-    PlanarSurfaceFeature, ThickenFeature, ThickenSide, TrimKeep, TrimSurfaceFeature, TrimTool,
+    BooleanFeature, BooleanSpec, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
+    ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary, MeowNurbsFeature, Motion,
+    OffsetSurfaceFeature, PlanarSurfaceFeature, ThickenFeature, ThickenSide, TransformFeature, TrimKeep,
+    TrimSurfaceFeature, TrimTool,
 };
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::Continuity;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance};
 use pm_operations::MEOW_STRENGTH_DEFAULT;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, Closedness, EdgeId, FaceId, VertexId};
+use pm_topology::{BodyId, BodyKind, Closedness, EdgeId, FaceId, VertexId};
 
 use super::document::{OldFeature, continuity};
 use super::{Builder, Step, locate, reference, unsupported};
@@ -40,10 +43,42 @@ impl Builder {
     /// # Errors
     /// [`TranslationError::Unresolved`] if a point names no face, or the faces face both ways.
     fn facing(&self, located: &[(Vec3, Vec3)]) -> Result<Facing, TranslationError> {
+        self.facing_by(located, locate::face_at)
+    }
+
+    /// How the sheets `sheets` face against the old sheet whose points and normals `located` gives, compared at the
+    /// face of the sheets nearest to each point. The sheets are those the key of the old sheet became, so a point only
+    /// tells where to compare, not which face is meant, and it may lie off the sheets by what the two kernels build
+    /// differently, the surface of a fill.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] if a sheet is not there, a normal stands across the old one, or the faces face
+    /// both ways.
+    fn sheet_facing(&self, sheets: &[Reference], located: &[(Vec3, Vec3)]) -> Result<Facing, TranslationError> {
+        let bodies = sheets
+            .iter()
+            .map(|r| {
+                self.body_named(r.name())
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no sheet {}", r.name().to_text())))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.facing_by(located, |state, at| nearest_face(state, &bodies, at))
+    }
+
+    /// How the faces `face_of` gives at the points `located` (each with its old normal) face against the old ones.
+    ///
+    /// # Errors
+    /// Those of `face_of`; [`TranslationError::Unresolved`] if a normal stands across the old one or the faces face
+    /// both ways.
+    fn facing_by(
+        &self,
+        located: &[(Vec3, Vec3)],
+        face_of: impl Fn(&pm_features::State, Vec3) -> Result<FaceId, TranslationError>,
+    ) -> Result<Facing, TranslationError> {
         let state = self.state();
         let mut found: Option<Facing> = None;
         for &(at, old) in located {
-            let face = state.world().face(locate::face_at(state, at)?);
+            let face = state.world().face(face_of(state, at)?);
             let (uv, _) = face.surface().project(at, face.uv_box());
             let facing = match compare_with_tolerance(face.normal(uv).dot(old), 0.0, LINEAR_RESOLUTION) {
                 Comparison::Greater => Facing::Same,
@@ -503,57 +538,58 @@ impl Builder {
         }
     }
 
-    /// An old `trimSurface` of sheets at a sheet or a plane as a Trim Surface, the side the old tool faces kept
-    /// (the other with `flip`); the tool sheet deleted after it with `deleteTool`. Trimming the tool too (`mutual`)
-    /// the kernel does not.
+    /// An old `trimSurface`: the sheets of its keys (`surfaces`, or `surface` in old files) trimmed at the sheet
+    /// `toolSurface`, else at the `plane`, as a Trim Surface that keeps the pieces on the side the old tool faces (the
+    /// other with `flip`); with `mutual` and a tool sheet both sheets trimmed at each other ([`Builder::trim_mutual`]).
+    /// With `deleteTool` a tool sheet is deleted after the trim; a plane is no body, and the old regeneration only took
+    /// it from later references, which then failed there. `flipTool` concerns the tool of a mutual trim only, and a
+    /// `plane` beside a tool sheet is not used, as in the old regeneration.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] for a key without sheets, a trim without a tool or a side that is not read;
+    /// those of [`Builder::plane_choice`] and [`Builder::trim_mutual`].
     pub(super) fn trim_surface(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.flag("mutual") {
-            return Err(unsupported("a trim of both surfaces (mutual)"));
+        let keys = trimmed_keys(f);
+        let (flip, flip_tool, mutual, delete_tool) = (
+            f.flag("flip"),
+            f.flag("flipTool"),
+            f.flag("mutual"),
+            f.flag("deleteTool"),
+        );
+        let tool_surface = f.text("toolSurface");
+        if tool_surface.is_some() {
+            // A plane the old trim read only without a tool surface.
+            f.unused(&["plane"]);
         }
-        let mut keys: Vec<&str> = f.strings("surfaces");
-        if keys.is_empty() {
-            keys.extend(f.text("surface"));
-        } else {
-            // The one surface of a part from before the list, which the old trim read only without the list.
-            f.unused(&["surface"]);
-        }
-        // Which side of the tool the old trim kept of the tool, which it read only trimming both (refused above).
-        f.unused(&["flipTool"]);
-        let mut targets = Vec::new();
-        for key in &keys {
-            targets.extend(self.surface(key)?);
-        }
-        let target_names: Vec<Name> = targets.iter().map(|r| r.name().clone()).collect();
-        let (tool, facing, tool_key) = match f.text("toolSurface") {
-            Some(key) => {
-                // A plane the old trim read only without a tool surface.
-                f.unused(&["plane"]);
-                let facing = self.facing(&f.sheet_normals(key)?)?;
-                (TrimTool::Bodies(self.surface(key)?), facing, Some(key))
+        let (tool, facing, tool_key) = match tool_surface {
+            Some(tool_key) if mutual => return self.trim_mutual(f, &keys, tool_key, flip, flip_tool),
+            Some(tool_key) => {
+                let tools = self.surface(tool_key)?;
+                let facing = self.sheet_facing(&tools, &f.sheet_normals(tool_key)?)?;
+                (TrimTool::Bodies(tools), facing, Some(tool_key))
             }
             None => {
                 let plane = f
                     .get("plane")
                     .ok_or_else(|| TranslationError::Unresolved("a trim without a tool".into()))?;
                 let (choice, turned) = self.plane_choice(f, plane)?;
-                (
-                    TrimTool::Plane(choice),
-                    if turned { Facing::Opposite } else { Facing::Same },
-                    None,
-                )
+                let facing = if turned { Facing::Opposite } else { Facing::Same };
+                (TrimTool::Plane(choice), facing, None)
             }
         };
+        let mut targets = Vec::new();
+        for key in &keys {
+            targets.extend(self.surface(key)?);
+        }
+        let target_names: Vec<Name> = targets.iter().map(|r| r.name().clone()).collect();
         let tool_bodies = match &tool {
             TrimTool::Bodies(b) => b.clone(),
             TrimTool::Plane(_) => Vec::new(),
         };
-        let keep = match (f.flag("flip"), facing) {
-            (false, Facing::Same) | (true, Facing::Opposite) => TrimKeep::Front,
-            (true, Facing::Same) | (false, Facing::Opposite) => TrimKeep::Behind,
-        };
         let name = self.part.new_feature_name(Token::TrimSurface);
         let before = self.body_names();
-        if let Err(failure) = self.add(Feature::TrimSurface(TrimSurfaceFeature::new(name, targets, tool, keep))) {
+        let trim = TrimSurfaceFeature::new(name, targets, tool, kept_side(flip, facing));
+        if let Err(failure) = self.add(Feature::TrimSurface(trim)) {
             return Ok(Err(failure));
         }
         for key in &keys {
@@ -561,12 +597,114 @@ impl Builder {
         }
         let made = self.left(&before, &target_names);
         self.surfaces.insert(f.id().to_string(), made);
-        if let (true, Some(key)) = (f.flag("deleteTool"), tool_key) {
+        if let (true, Some(key)) = (delete_tool, tool_key) {
             self.surfaces.remove(key);
             let name = self.part.new_feature_name(Token::DeleteBody);
             return Ok(self.add(Feature::DeleteBody(DeleteBodyFeature::new(name, tool_bodies))));
         }
         Ok(Ok(()))
+    }
+
+    /// An old mutual trim of the sheet `key` and the tool sheet `tool_key`: each keeps its pieces on the side of the
+    /// other that its flag names (the target the side the tool faces, the other with `flip`; the tool the side the
+    /// target faces, the other with `flip_tool`), and the two are joined into one sheet. As features of the kernel: a
+    /// copy of the target in place (Transform), Trim Surface of the target at the tool, Trim Surface of the tool at the
+    /// copy, Delete Body of the copy, and a Knit of both into a sheet. Where one sheet does not divide the other, the
+    /// old trim left that one whole and joined the two where they met; here its Trim Surface fails, since a Knit does
+    /// not join a rim that ends inside a face.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for several sheets to trim, which the old regeneration refused as well;
+    /// [`TranslationError::Unresolved`] for a key without sheets or a side that is not read.
+    fn trim_mutual(&mut self, f: &OldFeature<'_>, keys: &[&str], tool_key: &str, flip: bool, flip_tool: bool) -> Step {
+        let [key] = keys else {
+            return Err(unsupported("a mutual trim of several surfaces"));
+        };
+        let targets = self.surface(key)?;
+        let tools = self.surface(tool_key)?;
+        let target_facing = self.sheet_facing(&targets, &f.sheet_normals(key)?)?;
+        let tool_facing = self.sheet_facing(&tools, &f.sheet_normals(tool_key)?)?;
+        let target_names: Vec<Name> = targets.iter().map(|r| r.name().clone()).collect();
+        let tool_names: Vec<Name> = tools.iter().map(|r| r.name().clone()).collect();
+        let name = self.part.new_feature_name(Token::Transform);
+        let before = self.body_names();
+        let in_place = Motion::Translate(Vec3::new(0.0, 0.0, 0.0));
+        let copy = TransformFeature::new(name, targets.clone(), in_place, true);
+        if let Err(failure) = self.add(Feature::Transform(copy)) {
+            return Ok(Err(failure));
+        }
+        let copies = self.references_to(&self.left(&before, &[]))?;
+        let name = self.part.new_feature_name(Token::TrimSurface);
+        let before = self.body_names();
+        let trim = TrimSurfaceFeature::new(name, targets, TrimTool::Bodies(tools), kept_side(flip, tool_facing));
+        if let Err(failure) = self.add(Feature::TrimSurface(trim)) {
+            return Ok(Err(failure));
+        }
+        let mut sheets = self.left(&before, &target_names);
+        let name = self.part.new_feature_name(Token::TrimSurface);
+        let before = self.body_names();
+        let tool = TrimTool::Bodies(copies.clone());
+        let trim = TrimSurfaceFeature::new(
+            name,
+            self.references_to(&tool_names)?,
+            tool,
+            kept_side(flip_tool, target_facing),
+        );
+        if let Err(failure) = self.add(Feature::TrimSurface(trim)) {
+            return Ok(Err(failure));
+        }
+        sheets.extend(self.left(&before, &tool_names));
+        let name = self.part.new_feature_name(Token::DeleteBody);
+        if let Err(failure) = self.add(Feature::DeleteBody(DeleteBodyFeature::new(name, copies))) {
+            return Ok(Err(failure));
+        }
+        self.surfaces.remove(*key);
+        self.surfaces.remove(tool_key);
+        let name = self.part.new_feature_name(Token::Knit);
+        let before = self.body_names();
+        let knit = KnitFeature::new(name, self.references_to(&sheets)?, KnitResult::Sheet);
+        if let Err(failure) = self.add(Feature::Knit(knit)) {
+            return Ok(Err(failure));
+        }
+        let made = self.left(&before, &sheets);
+        self.surfaces.insert(f.id().to_string(), made);
+        Ok(Ok(()))
+    }
+
+    /// An old `cutWithSurface`: the solids cut at the sheet `surface`, as a Cut With Surface that keeps the part
+    /// behind the side the old sheet faces (in front of it with `flip`). The sheet stays.
+    ///
+    /// # Errors
+    /// [`TranslationError::Malformed`] for a cut without a sheet; [`TranslationError::Unresolved`] for a key without
+    /// sheets, a part without a solid or a side that is not read.
+    pub(super) fn cut_with_surface(&mut self, f: &OldFeature<'_>) -> Step {
+        let key = f
+            .text("surface")
+            .ok_or_else(|| TranslationError::Malformed("the surface of a cut with surface".into()))?;
+        let tools = self.surface(key)?;
+        let facing = self.sheet_facing(&tools, &f.sheet_normals(key)?)?;
+        let targets = self.solids()?;
+        if targets.is_empty() {
+            return Err(TranslationError::Unresolved(
+                "a cut with surface without a solid".into(),
+            ));
+        }
+        let name = self.part.new_feature_name(Token::CutWithSurface);
+        let keep = kept_side(!f.flag("flip"), facing);
+        Ok(self.add(Feature::CutWithSurface(CutWithSurfaceFeature::new(
+            name,
+            targets,
+            TrimTool::Bodies(tools),
+            keep,
+        ))))
+    }
+
+    /// The references to the bodies named `names` in the current state.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] if a name does not resolve.
+    fn references_to(&self, names: &[Name]) -> Result<Vec<Reference>, TranslationError> {
+        names.iter().map(|n| reference(self.state(), n.clone())).collect()
     }
 
     /// An old `thicken` of a sheet (front, back or both, the old thickness over both) as a Thicken; the solid joins
@@ -579,7 +717,7 @@ impl Builder {
             .text("surface")
             .ok_or_else(|| TranslationError::Malformed("the surface of a thicken".into()))?;
         let sheets = self.surface(key)?;
-        let facing = self.facing(&f.sheet_normals(key)?)?;
+        let facing = self.sheet_facing(&sheets, &f.sheet_normals(key)?)?;
         let thickness = f.number("thickness", 0.0)?;
         let (side, thickness) = match (f.text("side").unwrap_or("front"), facing) {
             ("both", _) => (ThickenSide::Both, thickness / 2.0),
@@ -674,6 +812,63 @@ impl Builder {
     }
 }
 
+/// The keys of the sheets an old trim trims, each once: `surfaces`, or where that list is empty the one `surface` of a
+/// file from before the list, which the old trim read only then.
+fn trimmed_keys<'a>(f: &OldFeature<'a>) -> Vec<&'a str> {
+    let mut keys: Vec<&str> = Vec::new();
+    for key in f.strings("surfaces") {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        keys.extend(f.text("surface"));
+    } else {
+        f.unused(&["surface"]);
+    }
+    keys
+}
+
+/// The pieces a trim of the kernel keeps for an old trim that kept the side its tool faces (the other with `flip`),
+/// the tool of the kernel facing as `facing` says against the old one.
+fn kept_side(flip: bool, facing: Facing) -> TrimKeep {
+    match (flip, facing) {
+        (false, Facing::Same) | (true, Facing::Opposite) => TrimKeep::Front,
+        (true, Facing::Same) | (false, Facing::Opposite) => TrimKeep::Behind,
+    }
+}
+
+/// The face of the bodies `bodies` of `state` nearest to `at`, whatever its distance.
+///
+/// # Errors
+/// [`TranslationError::Unresolved`] if the bodies have no face.
+///
+/// # Cost
+/// A distance per face of the bodies ([`FaceAlgorithmsFaceRef::distance_below`]).
+fn nearest_face(state: &pm_features::State, bodies: &[BodyId], at: Vec3) -> Result<FaceId, TranslationError> {
+    let world = state.world();
+    let mut best: Option<(f64, FaceId)> = None;
+    for &body in bodies {
+        for face in world.body(body).faces() {
+            let Some(d) = face.distance_below(at, f64::INFINITY) else {
+                continue;
+            };
+            let nearer = best.is_none_or(|(b, _)| {
+                compare_exact(
+                    d,
+                    b,
+                    "measured distances, the smaller of which is taken; a tie keeps the first",
+                ) == Ordering::Less
+            });
+            if nearer {
+                best = Some((d, face.id()));
+            }
+        }
+    }
+    best.map(|(_, face)| face)
+        .ok_or_else(|| TranslationError::Unresolved(format!("no face of a sheet near {at:?}")))
+}
+
 /// The middles of the edges between a face of `faces` and a face not among them, per connected region of `faces`
 /// (faces joined by an edge between two of them).
 fn deleted_regions(state: &pm_features::State, faces: &[FaceId]) -> Vec<Vec<Vec3>> {
@@ -762,3 +957,6 @@ fn holes(state: &pm_features::State, rest: &[Name], was_open: &[Vec3]) -> Vec<Ve
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

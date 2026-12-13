@@ -34,19 +34,20 @@ use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
-    ControlMove, ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
-    EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
-    FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature,
-    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, ImportFeature, KnitFeature, KnitResult, LinearDirection,
-    LipFeature, LipKind, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature,
-    MirrorFeature, ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
-    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
-    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
-    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ControlMove, ControlPlace, Coordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
+    DeleteFaceOption, Draft, DraftFeature, EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature,
+    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl,
+    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
+    HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
+    ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind, LoftConnection, LoftFeature,
+    LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MotionSpace,
+    MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition,
+    PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent, RevolveFeature,
+    RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
+    ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -759,6 +760,18 @@ enum FeatureFile {
         tool: TrimToolFile,
         keep: TrimKeepFile,
     },
+    /// Added without a new version of the format: an older kernel refuses a file with a cut with surface as an
+    /// unknown feature.
+    CutWithSurface {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow; it has none, so it is never written.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        targets: Vec<ReferenceFile>,
+        tool: TrimToolFile,
+        keep: TrimKeepFile,
+    },
     ExtendSurface {
         name: NameIndex,
         suppressed: bool,
@@ -1276,7 +1289,7 @@ enum TrimToolFile {
     Plane { plane: PlaneChoiceFile },
 }
 
-/// Which pieces of a trimmed sheet remain.
+/// Which pieces of a trimmed sheet, or which part of a cut solid, remain.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum TrimKeepFile {
@@ -4033,18 +4046,16 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
             targets: f.targets().iter().map(|r| reference(r, table)).collect(),
-            tool: match f.tool() {
-                TrimTool::Bodies(bodies) => TrimToolFile::Bodies {
-                    bodies: bodies.iter().map(|r| reference(r, table)).collect(),
-                },
-                TrimTool::Plane(plane) => TrimToolFile::Plane {
-                    plane: choice_file(plane, table),
-                },
-            },
-            keep: match f.keep() {
-                TrimKeep::Front => TrimKeepFile::Front,
-                TrimKeep::Behind => TrimKeepFile::Behind,
-            },
+            tool: trim_tool_file(f.tool(), table),
+            keep: trim_keep_file(f.keep()),
+        },
+        Feature::CutWithSurface(f) => FeatureFile::CutWithSurface {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            targets: f.targets().iter().map(|r| reference(r, table)).collect(),
+            tool: trim_tool_file(f.tool(), table),
+            keep: trim_keep_file(f.keep()),
         },
         Feature::ExtendSurface(f) => FeatureFile::ExtendSurface {
             name: table.name(f.header().name()),
@@ -4549,6 +4560,34 @@ fn read_cage(feature: &Name, file: &CageFile) -> Result<Cage, Refusal> {
         ))
     })?;
     Ok(cage)
+}
+
+/// The file form of the tool of a trim surface or a cut with surface feature.
+fn trim_tool_file(tool: &TrimTool, table: &mut NameWriter) -> TrimToolFile {
+    match tool {
+        TrimTool::Bodies(bodies) => TrimToolFile::Bodies {
+            bodies: bodies.iter().map(|r| reference_file(r, table)).collect(),
+        },
+        TrimTool::Plane(plane) => TrimToolFile::Plane {
+            plane: choice_file(plane, table),
+        },
+    }
+}
+
+/// The file form of the side a trim surface or a cut with surface feature keeps.
+fn trim_keep_file(keep: TrimKeep) -> TrimKeepFile {
+    match keep {
+        TrimKeep::Front => TrimKeepFile::Front,
+        TrimKeep::Behind => TrimKeepFile::Behind,
+    }
+}
+
+/// The side a trim surface or a cut with surface feature keeps, as the file gives it.
+fn trim_keep(keep: TrimKeepFile) -> TrimKeep {
+    match keep {
+        TrimKeepFile::Front => TrimKeep::Front,
+        TrimKeepFile::Behind => TrimKeep::Behind,
+    }
 }
 
 /// The file form of the choice of a plane.
@@ -5472,6 +5511,36 @@ impl<'f> NameReader<'f> {
         })
     }
 
+    /// The bodies to trim and the tool of a trim surface or a cut with surface feature, `what` for the refusals.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for no body to trim or a tool of no bodies; those of [`NameReader::reference`] and
+    /// [`NameReader::choice`].
+    fn trim_at_tool(
+        &self,
+        targets: &[ReferenceFile],
+        tool: &TrimToolFile,
+        what: &str,
+    ) -> Result<(Vec<Reference>, TrimTool), Refusal> {
+        let all = |references: &[ReferenceFile]| {
+            references
+                .iter()
+                .map(|r| self.reference(r))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        if targets.is_empty() {
+            return Err(Refusal::BadRequest(format!("{what} without a body to trim")));
+        }
+        let tool = match tool {
+            TrimToolFile::Bodies { bodies } if bodies.is_empty() => {
+                return Err(Refusal::BadRequest(format!("{what} without a tool")));
+            }
+            TrimToolFile::Bodies { bodies } => TrimTool::Bodies(all(bodies)?),
+            TrimToolFile::Plane { plane } => TrimTool::Plane(self.choice(plane)?),
+        };
+        Ok((all(targets)?, tool))
+    }
+
     /// The choice of a plane; the old form of a planar face as the reference to it.
     fn choice(&self, choice: &PlaneChoiceFile) -> Result<PlaneChoice, Refusal> {
         Ok(match choice {
@@ -6179,29 +6248,28 @@ impl<'f> NameReader<'f> {
                 keep,
                 ..
             } => {
-                let all = |references: &[ReferenceFile]| {
-                    references
-                        .iter()
-                        .map(|r| self.reference(r))
-                        .collect::<Result<Vec<_>, _>>()
-                };
-                if targets.is_empty() {
-                    return Err(Refusal::BadRequest(
-                        "a trim surface feature without a sheet".to_string(),
-                    ));
-                }
-                let tool = match tool {
-                    TrimToolFile::Bodies { bodies } if bodies.is_empty() => {
-                        return Err(Refusal::BadRequest("a trim surface feature without a tool".to_string()));
-                    }
-                    TrimToolFile::Bodies { bodies } => TrimTool::Bodies(all(bodies)?),
-                    TrimToolFile::Plane { plane } => TrimTool::Plane(self.choice(plane)?),
-                };
-                let keep = match keep {
-                    TrimKeepFile::Front => TrimKeep::Front,
-                    TrimKeepFile::Behind => TrimKeep::Behind,
-                };
-                Feature::TrimSurface(TrimSurfaceFeature::new(self.at(*name)?, all(targets)?, tool, keep))
+                let (targets, tool) = self.trim_at_tool(targets, tool, "a trim surface feature")?;
+                Feature::TrimSurface(TrimSurfaceFeature::new(
+                    self.at(*name)?,
+                    targets,
+                    tool,
+                    trim_keep(*keep),
+                ))
+            }
+            FeatureFile::CutWithSurface {
+                name,
+                targets,
+                tool,
+                keep,
+                ..
+            } => {
+                let (targets, tool) = self.trim_at_tool(targets, tool, "a cut with surface feature")?;
+                Feature::CutWithSurface(CutWithSurfaceFeature::new(
+                    self.at(*name)?,
+                    targets,
+                    tool,
+                    trim_keep(*keep),
+                ))
             }
             FeatureFile::ExtendSurface {
                 name, edges, distance, ..
@@ -6605,6 +6673,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::TrimSurface {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::CutWithSurface {
             suppressed, drivers, ..
         }
         | FeatureFile::ExtendSurface {

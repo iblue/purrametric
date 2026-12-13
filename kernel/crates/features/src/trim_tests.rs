@@ -21,7 +21,7 @@ use pm_face_algorithms::prelude::*;
 use pm_oriented_geometry::prelude::*;
 
 /// Inserts an extrusion of `profile` by `length` that builds `result` and regenerates it; the name of its body.
-fn extruded(part: &mut Part, profile: Vec<Reference>, length: f64, result: ProfileResult) -> Name {
+pub(crate) fn extruded(part: &mut Part, profile: Vec<Reference>, length: f64, result: ProfileResult) -> Name {
     let name = part.new_feature_name(Token::Extrude);
     let extent = ExtrudeExtent::OneSide(EndCondition::Blind(length));
     let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
@@ -34,7 +34,7 @@ fn extruded(part: &mut Part, profile: Vec<Reference>, length: f64, result: Profi
 }
 
 /// Adds a flat sheet over the line from `from` to `to` on Top, `height` high along z; the name of its body.
-fn add_sheet(part: &mut Part, from: (f64, f64), to: (f64, f64), height: f64) -> Name {
+pub(crate) fn add_sheet(part: &mut Part, from: (f64, f64), to: (f64, f64), height: f64) -> Name {
     let edits: Vec<SketchEdit> = polyline(&[from, to]);
     let names = sketch_on(part, BasePlane::Top, &edits);
     let line = reference(part, &names[2][0]);
@@ -57,12 +57,12 @@ fn trim(part: &mut Part, targets: &[&Name], tool: TrimTool, keep: TrimKeep) -> R
 }
 
 /// The tool of the bodies named `names` in the current state.
-fn bodies(part: &Part, names: &[&Name]) -> TrimTool {
+pub(crate) fn bodies(part: &Part, names: &[&Name]) -> TrimTool {
     TrimTool::Bodies(names.iter().map(|name| reference(part, name)).collect())
 }
 
 /// The bodies of `state` named `name`.
-fn named(state: &State, name: &Name) -> Vec<BodyId> {
+pub(crate) fn named(state: &State, name: &Name) -> Vec<BodyId> {
     let world = state.world();
     let bodies = state.bodies().iter().copied();
     bodies.filter(|&b| world.body(b).name() == name).collect()

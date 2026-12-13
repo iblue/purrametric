@@ -415,6 +415,22 @@ export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
 }
 
 /**
+ * The bodies of the selected faces of the input that are solids (`solid`) or surface bodies, each once, in the order of
+ * the selection: those a new feature that changes bodies of one kind starts with.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedBodies(state: AppState, solid: boolean): NameId[] {
+  const view = inputView(state);
+  const ofKind = new Set(view.bodies.filter((body) => body.solid === solid).map((body) => body.name));
+  const bodies = state.selection
+    .map((name) => bodyOfFace(view, name))
+    .filter((body): body is NameId => body !== null && ofKind.has(body));
+  return [...new Set(bodies)];
+}
+
+/**
  * The selected faces of solids of the input, in the order of the selection: those a new feature that changes faces of
  * solids starts with.
  *

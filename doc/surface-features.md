@@ -394,7 +394,7 @@ A consequence of the rule for the start: two connections whose points lie on a s
 
 The command toolbar has a tab "Surfaces" next to "Features". **Rule:** the tab on which the user last worked (`featureTab`) says what a new feature builds: on "Features" solids, on "Surfaces" sheets. This also applies while another tab is in front (Sketch, Evaluate), and after a sketch the command toolbar returns to this tab.
 
-The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
+The tab lists the commands of the features that work with sheets, plus Sketch and Plane, on which they build. Both tabs of features list the commands in groups, separated by a line: sketches (Sketch, 3D Sketch, Surface Sketch), reference geometry (Plane, Point, Helix), shapes (Extrude, Revolve, Sweep, Loft, Hole), boundaries (Planar Surface, meowNURBS), edges (Fillet, Chamfer), modify (Shell, Offset, Extend, Freeform, Rebuild Face, Trim, Knit, Thicken), copies (Mirror, Linear Pattern, Circular Pattern, Transform) and combine (Boolean, Cut With Surface, Delete Face, Delete Body, Split Line). A tab shows the groups that have a feature on it; each feature module names its group, and the groups have one order for both tabs. Which these are, each feature module says itself (`FeatureModule.tabs`: the tabs that carry its commands; a feature that works only with sheets is only on "Surfaces"); it is checked against the kernel:
 
 | Feature | On the tab | With sheets | New on the tab "Surfaces" |
 |---|---|---|---|
@@ -403,6 +403,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Mirror | yes | mirrors sheets, but does not unite them with their image (`NotSolid`) | without uniting |
 | Boolean | yes | intersects a solid with a sheet, a sheet with a solid and a sheet with a sheet; no union with a sheet (`SheetOperands`) | subtract |
 | Trim Surface | only there | trims sheets at bodies or a plane | |
+| Cut With Surface | yes | cuts solids at a sheet or a plane, of which one side remains | as on "Features" |
 | Extend Surface | only there | pushes boundary edges of sheets outward along their surface | |
 | Freeform, Rebuild Face | only there | rebuild faces of sheets and solids as B-spline nets and move their control points, the edges held to the faces beside them ([freeform.md](freeform.md)) | |
 | Planar Surface | only there | builds a planar face from closed curves in a plane | |
@@ -463,7 +464,49 @@ A piece of the target that lies on a sheet as tool counts as for every Boolean: 
 
 **On the page** the tool has one field, whatever its kind. A base plane or a plane selected into this field is the tool: the choice "trim at" does not have to be switched beforehand, and the field stays active. A face stands for its body as long as trimming at bodies, and for its plane as soon as trimming at a plane; only for this the choice is needed. A plane can also be selected in the feature tree while a page is open, like a base plane.
 
-**Not built:** the mutual trimming of several surfaces in one step (today: trim individually and join with Knit), a sketch as tool (today: extrude its curves as a surface and trim at that), an edge of the sheet that lies along an edge of the tool (only an edge on a face of the tool is a cut of the sheet; the other stamps nothing, and what the result is there was not tested) and the choice of individual pieces by clicking; whoever does not want one of several pieces of a side deletes it with Delete Body.
+**Mutual trimming** is not an option of its own: features of the kernel build it. Two sheets A and B that trim each other, each keeping its pieces on one side of the other, and that are joined along the cut, are:
+
+1. a copy A′ of A in place (Transform with the vector 0 and Copy);
+2. Trim Surface of A at B, keeping the side of B that A keeps;
+3. Trim Surface of B at A′, keeping the side of A that B keeps;
+4. Delete Body of A′;
+5. Knit of what remains of A and B into a sheet.
+
+The copy is needed because a trim leaves its tool as it is but changes its target: A, trimmed, ends at B and no longer divides it. Where one sheet does not divide the other (it ends inside the other's faces), that one cannot be trimmed (`NotDividing` or `NothingTrimmed`) and could not be knit along a rim that ends inside a face either (`Crosses`); a mutual trim is then not built. The translation of the earlier application's mutual trim builds exactly these five features ([fwpart-compatibility.md](fwpart-compatibility.md)).
+
+**Not built:** a sketch as tool (today: extrude its curves as a surface and trim at that), an edge of the sheet that lies along an edge of the tool (only an edge on a face of the tool is a cut of the sheet; the other stamps nothing, and what the result is there was not tested) and the choice of individual pieces by clicking; whoever does not want one of several pieces of a side deletes it with Delete Body.
+
+### Cut With Surface
+
+A feature of its own, on the tabs "Features" and "Surfaces" in the group combine: solids of the part cut by a tool, a sheet or a plane, of which the part on one side of the tool remains. As with Trim Surface the side is chosen as the side that remains.
+
+**Rule:** the same as for Trim Surface: a sheet has no interior, in its place stands the side behind it, away from which its normals point. Of every solid of the feature remains what lies in front of the tool (`Subtract`) or behind it (`Intersect`), closed by the pieces of the tool inside it: the boolean of a solid and a sheet the kernel already has. Each solid is cut by a copy of the tool, which the boolean uses up, so the tool stays as it is; a plane is the flat sheet in it that reaches beyond the box of the solid on each side by its diagonal, as for Trim Surface. The faces that close a solid are pieces of the faces of the tool and carry their names; at the end of the feature they are told apart from the faces of the tool, which stays.
+
+| Tool | "In front of the tool" (`front`) remains | "Behind the tool" (`behind`) remains |
+|---|---|---|
+| sheet | the part on the side toward which its normals point | the part on the other side |
+| plane (base plane, planar face, plane) | the part on the side of its normal | the part on the other side |
+| solid | the part outside it | the part inside it |
+
+What a tool does with a solid follows from the rule and the boolean:
+
+| Position of the tool relative to the solid | Result |
+|---|---|
+| divides it: crosses it from boundary to boundary, or closes inside it | the part on the chosen side, closed by the pieces of the tool; if it falls apart, one solid of the same name per piece, told apart at the end of the feature |
+| ends in the solid: its rim lies inside the material, or a chain of cut edges ends in a face | error `NotDividing`, from the boolean: the solid has no side there |
+| does not meet the solid, or only touches it, so that its faces stay as they were or nothing remains | error `NothingTrimmed` with those solids: the solid would stay whole or go whole |
+| a body to cut is a sheet | error `NotSolid`: sheets are trimmed with Trim Surface |
+| a body is solid to cut and tool | error `BodyInBothRoles` |
+
+Several tools act as the boolean takes them, one after the other: what remains lies on the chosen side of every tool. Two sheets whose fronts face each other keep the part between them with `front`; with fronts that face away from each other nothing lies in front of both (`NothingTrimmed`). Trim Surface takes several tools alike.
+
+A cut shows in the faces of the result: a solid that is cut holds a face it did not have before (a piece of the tool that closes it, or a piece of one of its faces that the tool divided). A solid whose faces after the boolean are exactly those before stayed whole.
+
+**In the kernel:** `CutWithSurfaceFeature` with `targets`, `tool` (`TrimTool`: `Bodies` or `Plane`) and `keep` (`TrimKeep`), regenerated by the same steps as Trim Surface (the tool resolved, per target a boolean with a copy of the tool or a sheet across the plane), which both features share; they differ in the kind of body they take and in how they tell that it was cut. The earlier application's Cut With Surface also took a sheet that does not divide the solid: it thickened the sheet far to the removed side and subtracted it. This kernel fails there (`NotDividing`).
+
+**On the page** the solids to cut are picked by one of their faces; the tool has one field, as for Trim Surface (a sheet picked by a face, or a base plane or plane picked into it), and the choice of the side that remains.
+
+**Not built:** the choice of individual pieces when a solid falls apart; whoever does not want a piece deletes it with Delete Body.
 
 ### Extend Surface
 
@@ -799,7 +842,7 @@ A deviation from the signed-off draft: there `Surface { curves }` stood next to 
 
 ## Not in this rebuild
 
-- Cut With Surface: a feature of its own on this basis. Planar Surface, Knit, Offset Surface and Thicken are built (see above).
+- Planar Surface, Knit, Offset Surface, Thicken and Cut With Surface are built (see above).
 - Ends of an extrude that trim a sheet (see table).
 - A vertex on the axis between two edges next to the axis: would need one vertex per fan of faces.
 - STEP export of sheets (`StepWriteError::NotSolid` stays).

@@ -34,6 +34,7 @@ mod boolean_feature;
 mod chamfer;
 mod copies;
 mod curves;
+mod cut_with_surface;
 mod delete_body;
 mod delete_face;
 mod derive;
@@ -95,6 +96,7 @@ pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use curves::{ChainFailure, CurveEntry, CurveFailure, CurveFit, PieceOnFace, curve_piece_names};
+pub use cut_with_surface::CutWithSurfaceFeature;
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
 pub use draft::DraftFeature;
@@ -179,6 +181,8 @@ mod appearance_tests;
 mod chamfer_tests;
 #[cfg(test)]
 mod consumption_tests;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]

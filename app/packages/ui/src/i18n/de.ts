@@ -332,6 +332,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.rebuildFace':
     'Flächen als NURBS-Flächen mit gewähltem Grad und gewählter Zahl von Abschnitten neu aufbauen; Kanten und Stetigkeit bleiben.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
+  'tip.cutWithSurface':
+    'Volumenkörper an einer Fläche oder einer Ebene schneiden und den Teil auf einer Seite behalten.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
@@ -1203,15 +1205,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'trimSurface.targets': 'Zu trimmende Flächen',
   'trimSurface.targetsHint': 'Eine Fläche jedes Flächenkörpers wählen, der getrimmt wird.',
   'trimSurface.tool': 'Trimmen an',
-  'trimSurface.tool.bodies': 'Körpern',
-  'trimSurface.tool.plane': 'Ebene',
   'trimSurface.toolBodies': 'Trimmwerkzeug',
   'trimSurface.toolBodiesHint':
     'Eine Fläche jedes Körpers wählen, an dem getrimmt wird, Fläche oder Volumenkörper, oder eine Ebene. Das Werkzeug bleibt, wie es ist.',
   'trimSurface.toolPlane': 'Trimmebene',
-  'trimSurface.keep': 'Behalten',
-  'trimSurface.keep.front': 'Vor dem Werkzeug',
-  'trimSurface.keep.behind': 'Hinter dem Werkzeug',
+  'cutWithSurface.section': 'Mit Fläche schneiden',
+  'cutWithSurface.targets': 'Zu schneidende Volumenkörper',
+  'cutWithSurface.targetsHint': 'Eine Fläche jedes Volumenkörpers wählen, der geschnitten wird.',
+  'cutWithSurface.tool': 'Schneiden an',
+  'cutWithSurface.toolBodies': 'Schnittwerkzeug',
+  'cutWithSurface.toolBodiesHint':
+    'Eine Fläche der Fläche wählen, an der geschnitten wird, oder eine Ebene. Der Schnitt schließt die Volumenkörper mit den Stücken des Werkzeugs in ihnen; das Werkzeug bleibt, wie es ist.',
+  'cutWithSurface.toolPlane': 'Schnittebene',
+  'trimTool.bodies': 'Körpern',
+  'trimTool.plane': 'Ebene',
+  'trimTool.keep': 'Behalten',
+  'trimTool.keep.front': 'Vor dem Werkzeug',
+  'trimTool.keep.behind': 'Hinter dem Werkzeug',
   'mirror.plane': 'Spiegelebene',
   'pattern.seedSection': 'Was gemustert wird',
   'seed.kind': 'Kopieren',
@@ -1715,6 +1725,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.TakenPlane': 'Übernommene Ebene',
   'token.Stroke': 'Strich',
   'token.TrimSurface': 'Fläche trimmen',
+  'token.CutWithSurface': 'Mit Fläche schneiden',
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',
   'role.End': 'Endfläche',
@@ -1925,7 +1936,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotDraftable':
     '{o0} lässt sich nicht neigen: Nur Ebenen und Zylinder, Kegel und entlang der Entformungsrichtung extrudierte Flächen lassen sich neigen.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
-  'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
+  'error.Parameter.NothingTrimmed': 'Das Werkzeug schneidet {o0} nicht: Es bliebe ganz oder ginge ganz verloren.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
   'error.Parameter.RibOpen':
     'Neben den Kurven {objects} schließen die Körper auf der Seite des Materials nichts ab. Das Material auf die ' +

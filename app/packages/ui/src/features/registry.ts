@@ -11,6 +11,7 @@ import type { FeatureTab, UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
 import { CIRCULAR_PATTERN_FEATURE } from './circular-pattern-feature';
+import { CUT_WITH_SURFACE_FEATURE } from './cut-with-surface-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { DRAFT_FEATURE } from './draft-feature';
@@ -96,6 +97,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   circularPattern: CIRCULAR_PATTERN_FEATURE,
   transform: TRANSFORM_FEATURE,
   boolean: BOOLEAN_FEATURE,
+  cutWithSurface: CUT_WITH_SURFACE_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
   splitLine: SPLIT_LINE_FEATURE,
@@ -166,6 +168,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.deleteFace, spec);
     case 'deleteBody':
       return apply(FEATURES.deleteBody, spec);
+    case 'cutWithSurface':
+      return apply(FEATURES.cutWithSurface, spec);
     case 'trimSurface':
       return apply(FEATURES.trimSurface, spec);
     case 'extendSurface':

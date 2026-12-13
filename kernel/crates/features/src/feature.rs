@@ -9,6 +9,7 @@ use pm_numerics::{Transform, Vec3};
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
+use crate::cut_with_surface::CutWithSurfaceFeature;
 use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::draft::DraftFeature;
@@ -168,6 +169,8 @@ pub enum Feature {
     DeleteBody(DeleteBodyFeature),
     /// Sheets trimmed at a tool, a body or a plane.
     TrimSurface(TrimSurfaceFeature),
+    /// Solids cut at a tool, a sheet or a plane.
+    CutWithSurface(CutWithSurfaceFeature),
     /// Boundary edges of sheets moved outward by a distance.
     ExtendSurface(ExtendSurfaceFeature),
     /// Faces offset by a distance as a new sheet.
@@ -225,6 +228,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.header(),
             Feature::DeleteBody(f) => f.header(),
             Feature::TrimSurface(f) => f.header(),
+            Feature::CutWithSurface(f) => f.header(),
             Feature::ExtendSurface(f) => f.header(),
             Feature::OffsetSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
@@ -275,6 +279,7 @@ impl Feature {
             Feature::DeleteFace(_) => Token::DeleteFace,
             Feature::DeleteBody(_) => Token::DeleteBody,
             Feature::TrimSurface(_) => Token::TrimSurface,
+            Feature::CutWithSurface(_) => Token::CutWithSurface,
             Feature::ExtendSurface(_) => Token::ExtendSurface,
             Feature::OffsetSurface(_) => Token::OffsetSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
@@ -326,6 +331,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.header_mut(),
             Feature::DeleteBody(f) => f.header_mut(),
             Feature::TrimSurface(f) => f.header_mut(),
+            Feature::CutWithSurface(f) => f.header_mut(),
             Feature::ExtendSurface(f) => f.header_mut(),
             Feature::OffsetSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
@@ -388,6 +394,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
@@ -461,6 +468,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.references(),
             Feature::DeleteBody(f) => f.references(),
             Feature::TrimSurface(f) => f.references(),
+            Feature::CutWithSurface(f) => f.references(),
             Feature::ExtendSurface(f) => f.references(),
             Feature::OffsetSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
@@ -506,6 +514,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.set_reference(index, reference),
             Feature::DeleteBody(f) => f.set_reference(index, reference),
             Feature::TrimSurface(f) => f.set_reference(index, reference),
+            Feature::CutWithSurface(f) => f.set_reference(index, reference),
             Feature::ExtendSurface(f) => f.set_reference(index, reference),
             Feature::OffsetSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
@@ -672,6 +681,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
             | Feature::SplitLine(_)
@@ -708,6 +718,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
@@ -758,6 +769,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
@@ -799,6 +811,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
@@ -916,6 +929,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::Freeform(_)
             | Feature::OffsetSurface(_)
@@ -972,6 +986,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.regenerate(ctx),
             Feature::DeleteBody(f) => f.regenerate(ctx),
             Feature::TrimSurface(f) => f.regenerate(ctx),
+            Feature::CutWithSurface(f) => f.regenerate(ctx),
             Feature::ExtendSurface(f) => f.regenerate(ctx),
             Feature::OffsetSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
@@ -1031,6 +1046,7 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)

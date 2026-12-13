@@ -454,6 +454,18 @@ tool: TrimTool,
 /**
  * Which pieces of them remain.
  */
+keep: TrimKeep, } | { "type": "cutWithSurface", 
+/**
+ * The solids to cut; at least one.
+ */
+targets: Array<NameId>, 
+/**
+ * What they are cut at: a sheet or a plane.
+ */
+tool: TrimTool, 
+/**
+ * Which part of them remains.
+ */
 keep: TrimKeep, } | { "type": "extendSurface", 
 /**
  * The boundary edges to move; at least one.

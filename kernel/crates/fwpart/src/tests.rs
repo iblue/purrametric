@@ -997,7 +997,10 @@ fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
     features.push(json!({"id": "F3", "type": "pipeCut", "radius": 1, "edges": [], "faces": ["F2.C1"]}));
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "trimSurface", "surface": "F2", "toolSurface": "F1", "mutual": true}));
+    // A mutual trim of several surfaces, which the old regeneration refused as well.
+    let mutual =
+        json!({"id": "F3", "type": "trimSurface", "surfaces": ["F1", "F2"], "toolSurface": "F1", "mutual": true});
+    features.push(mutual);
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
 }
 
