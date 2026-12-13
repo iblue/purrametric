@@ -199,6 +199,42 @@ fn a_cut_from_a_sketch_on_a_face_goes_into_the_material() {
 }
 
 #[test]
+fn a_sketch_on_a_name_with_pieces_in_several_planes_lies_on_the_piece_in_the_plane_of_its_frame() {
+    // The old name has two pieces, one where the top of the box is and one where its bottom is.
+    let pieces = json!([
+        {"name": "F2.C1~2", "at": [10, 5, 5], "normal": [0, 0, 1]},
+        {"name": "F2.C1~1", "at": [10, 5, 0], "normal": [0, 0, -1]}
+    ]);
+    let on = |frame: Value| {
+        let mut features = block();
+        let located = json!({"faces": {"F2.C1": pieces.clone()}, "frame": frame});
+        features.push(rectangle("F3", json!({"kind": "face", "id": "F2.C1"}), located));
+        features.push(json!({"id": "F4", "type": "extrude", "op": "add", "end": "blind", "depth": 2, "sketch": "F3"}));
+        translate(features)
+    };
+    // On the upper piece the boss stands on the top, on the lower one it hangs below the bottom.
+    let top = on(json!({"origin": [0, 0, 5], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]})).expect("translated");
+    assert!(top.result.is_ok(), "{:?}", top.result);
+    assert!((bounds(&top).max.z - 7.0).abs() < 1e-9, "{:?}", bounds(&top));
+    let bottom =
+        on(json!({"origin": [0, 0, 0], "x": [-1, 0, 0], "y": [0, 1, 0], "z": [0, 0, -1]})).expect("translated");
+    assert!(bottom.result.is_ok(), "{:?}", bottom.result);
+    assert!((bounds(&bottom).min.z + 2.0).abs() < 1e-9, "{:?}", bounds(&bottom));
+    // A frame in no plane of a piece finds no face, and a sketch on a face needs its frame.
+    let beside = on(json!({"origin": [0, 0, 3], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}));
+    assert!(
+        matches!(beside.map(|_| ()), Err(TranslationError::Unresolved(what)) if what.contains("in the plane")),
+        "no piece at that height"
+    );
+    let mut features = block();
+    features.push(rectangle("F3", json!({"kind": "face", "id": "F2.C1"}), top_located()));
+    assert!(matches!(
+        translate(features).map(|_| ()),
+        Err(TranslationError::Unresolved(what)) if what.contains("no frame")
+    ));
+}
+
+#[test]
 fn an_edge_is_the_nearest_with_as_many_faces_as_its_reference_names() {
     let translation = translate(block()).expect("translated");
     let state = translation.part.current();

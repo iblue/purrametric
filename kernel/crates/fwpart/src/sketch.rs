@@ -20,6 +20,9 @@
 //! ends points), its splines of both kinds and its point entities. Its references to the model (`ref`) take a
 //! derivation, which a translation of the geometry alone does not make: unsupported.
 //!
+//! A sketch on a face lies on the face of that old name in the plane of its located frame: the name can have pieces in
+//! several planes (a cap cut in two at different heights), of which the old sketch lay on one.
+//!
 //! Ends of entities that lie within [`JOIN_DISTANCE`] of each other in the kernel's frame are one point, so that the
 //! regions close where the old profiles did; so are two points the old sketch relates as coincident. The old origin
 //! (`O`) is the origin of the kernel's sketch where it lies there, and a point at its place joins it as it joins any
@@ -33,7 +36,7 @@ use pm_features::{BasePlane, Feature, FeatureFailure, Part, PlaneChoice, SketchF
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, atan2, compare_exact,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, atan2, classify, compare_exact,
     compare_with_tolerance, largest_exact, sin_cos,
 };
 use pm_sketch::{
@@ -112,6 +115,17 @@ struct OldPoint<'a> {
     id: &'a str,
     /// Its place, carried into the kernel's frame.
     at: Vec3,
+}
+
+/// Whether a located face, by its point `at` and its outward normal `normal`, lies in the plane of the frame `frame`
+/// of an old sketch and faces the way of its normal: the point within the linear resolution of the plane, the normals
+/// along each other over [`PLANE_LEVER`].
+fn lies_in(frame: &Frame, at: Vec3, normal: Vec3) -> bool {
+    let off = frame.z().dot(at - frame.origin());
+    match classify(off, LINEAR_RESOLUTION) {
+        Comparison::Within => normal.is_same_direction_within(frame.z(), PLANE_LEVER, LINEAR_RESOLUTION),
+        Comparison::Less | Comparison::Greater => false,
+    }
 }
 
 /// The points of an old sketch as the kernel's sketch has them, with the edits that create them. An old point is one
@@ -259,11 +273,25 @@ impl Builder {
                 (PlaneChoice::On(reference(self.state(), name)?), None)
             }
             Some("face") => {
-                let faces = locate::faces_at(self.state(), &f.face_points(id)?)?;
-                let [face] = faces.as_slice() else {
+                // The old name can have pieces in several planes (a cap cut in two at different heights), and the old
+                // sketch lay on one of them: the faces of the name in the plane of its located frame, of which the
+                // first gives the plane, as every one of them does.
+                let frame = f
+                    .located()
+                    .and_then(|l| l.get("frame"))
+                    .and_then(located_frame)
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no frame of the sketch {}", f.id())))?;
+                let in_plane: Vec<Vec3> = f
+                    .face_normals(id)?
+                    .into_iter()
+                    .filter(|&(at, normal)| lies_in(&frame, at, normal))
+                    .map(|(at, _)| at)
+                    .collect();
+                let faces = locate::faces_at(self.state(), &in_plane)?;
+                let Some(face) = faces.first() else {
                     return Err(TranslationError::Unresolved(format!(
-                        "the face {id} is {} faces",
-                        faces.len()
+                        "no face {id} in the plane of the sketch {}",
+                        f.id()
                     )));
                 };
                 let name = self.state().world().face(*face).name().clone();
