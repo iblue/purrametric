@@ -58,7 +58,7 @@ use pm_naming::{
     RegionSide, SplitGroup, Token,
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
-use pm_operations::Propagation;
+use pm_operations::{GuideInfluence, Propagation};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
@@ -535,6 +535,10 @@ enum FeatureFile {
         /// the connections.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guides: Vec<ReferenceFile>,
+        /// How far the move of a guide reaches. Absent in files written before a loft had a choice, and not written
+        /// for the default, to the next sharp side edge, which those files build.
+        #[serde(default, skip_serializing_if = "InfluenceFile::is_default")]
+        influence: InfluenceFile,
         /// The point the loft begins in. Absent in files written before a loft could begin in a point, and not
         /// written where it has none, as the connections.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1141,6 +1145,39 @@ enum ControlPlaceFile {
         from: Option<ReferenceFile>,
         fraction: f64,
     },
+}
+
+/// How far the move of a guide of a loft reaches ([`GuideInfluence`]). The default, to the next sharp side edge, is
+/// not written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum InfluenceFile {
+    #[default]
+    ToNextSharp,
+    ToNextGuide,
+}
+
+impl InfluenceFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        matches!(self, InfluenceFile::ToNextSharp)
+    }
+
+    /// The influence of a loft as written.
+    fn of(influence: GuideInfluence) -> InfluenceFile {
+        match influence {
+            GuideInfluence::ToNextSharp => InfluenceFile::ToNextSharp,
+            GuideInfluence::ToNextGuide => InfluenceFile::ToNextGuide,
+        }
+    }
+
+    /// The influence of a loft it writes.
+    fn influence(self) -> GuideInfluence {
+        match self {
+            InfluenceFile::ToNextSharp => GuideInfluence::ToNextSharp,
+            InfluenceFile::ToNextGuide => GuideInfluence::ToNextGuide,
+        }
+    }
 }
 
 /// How the courses of a fillet go between control places. The default, straight, is not written.
@@ -3773,6 +3810,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
+            influence: InfluenceFile::of(f.influence()),
             first_point: f.points().first.as_ref().map(|p| point_file(p, table)),
             last_point: f.points().last.as_ref().map(|p| point_file(p, table)),
             operation: result_file(f.result(), table),
@@ -5837,6 +5875,7 @@ impl<'f> NameReader<'f> {
                 start,
                 connections,
                 guides,
+                influence,
                 first_point,
                 last_point,
                 operation,
@@ -5866,15 +5905,10 @@ impl<'f> NameReader<'f> {
                     first: first_point.as_ref().map(|p| self.point(p)).transpose()?,
                     last: last_point.as_ref().map(|p| self.point(p)).transpose()?,
                 };
-                Feature::Loft(LoftFeature::new(
-                    self.at(*name)?,
-                    profile,
-                    start,
-                    connections,
-                    guides,
-                    points,
-                    result,
-                ))
+                Feature::Loft(
+                    LoftFeature::new(self.at(*name)?, profile, start, connections, guides, points, result)
+                        .with_influence(influence.influence()),
+                )
             }
             FeatureFile::Boolean { name, spec, .. } => {
                 let list =

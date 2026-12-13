@@ -82,7 +82,8 @@ pub use interference::{
 pub use knit::{KnitError, Knitted};
 pub use local::{LocalOperationError, RebuildError};
 pub use loft::{
-    LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
+    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection,
+    SheetGuide,
 };
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
@@ -1125,7 +1126,7 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SweepEnd};
+    /// use pm_operations::{GuideInfluence, LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SweepEnd};
     /// use pm_topology::{BodyId, Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -1157,7 +1158,7 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let solid = world
-    ///     .loft(&[below, above], LoftEnds::NONE, None, &[], &[], named(Token::Body, 2), |_, cell| {
+    ///     .loft(&[below, above], LoftEnds::NONE, None, &[], &[], GuideInfluence::ToNextSharp, named(Token::Body, 2), |_, cell| {
     ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
     ///         match cell {
     ///             LoftCell::Side(..) => created(Token::Side),
@@ -1178,7 +1179,7 @@ pub trait OperationsWorld {
     /// ```
     #[allow(
         clippy::too_many_arguments,
-        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft with their influence"
     )]
     fn loft(
         &mut self,
@@ -1187,6 +1188,7 @@ pub trait OperationsWorld {
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
+        influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError>;
@@ -1267,7 +1269,7 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{LoftCell, LoftEnds, LoftProfile, ProfileLoop, ProfileSegment};
+    /// use pm_operations::{GuideInfluence, LoftCell, LoftEnds, LoftProfile, ProfileLoop, ProfileSegment};
     /// use pm_topology::{BodyId, BodyKind, Closedness, Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -1300,7 +1302,7 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let sheets = world
-    ///     .loft_surface(&mut sections, LoftEnds::NONE, None, &[], &[], named(Token::Body, 2), |_, cell| match cell {
+    ///     .loft_surface(&mut sections, LoftEnds::NONE, None, &[], &[], GuideInfluence::ToNextSharp, named(Token::Body, 2), |_, cell| match cell {
     ///         LoftCell::Side(..) => Some(Name::created(loft.clone(), Token::Side, vec![])),
     ///         _ => None,
     ///     })
@@ -1316,7 +1318,7 @@ pub trait OperationsWorld {
     /// ```
     #[allow(
         clippy::too_many_arguments,
-        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft with their influence"
     )]
     fn loft_surface(
         &mut self,
@@ -1325,6 +1327,7 @@ pub trait OperationsWorld {
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
+        influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<Vec<BodyId>, LoftError>;
@@ -3136,10 +3139,11 @@ impl OperationsWorld for World {
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
+        influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
-        loft::loft(self, sections, ends, start, connections, guides, body, name)
+        loft::loft(self, sections, ends, start, connections, guides, influence, body, name)
     }
 
     fn loft_surface(
@@ -3149,10 +3153,11 @@ impl OperationsWorld for World {
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
+        influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<Vec<BodyId>, LoftError> {
-        loft::loft_surface(self, sections, ends, start, connections, guides, body, name)
+        loft::loft_surface(self, sections, ends, start, connections, guides, influence, body, name)
     }
 
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId> {

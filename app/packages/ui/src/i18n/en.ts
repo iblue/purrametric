@@ -731,6 +731,9 @@ export const en = {
   'loft.guidesHint':
     'Optional: pick curves of sketches, construction curves or edges that meet the outer boundary of every section ' +
     'once. Curves that touch each other form one guide and must meet tangentially. The side of the loft follows them.',
+  'loft.influence': 'Guide influence',
+  'loft.influence.toNextSharp': 'To next sharp',
+  'loft.influence.toNextGuide': 'To next guide',
   'loft.points': 'Points',
   'loft.firstPoint': 'First point',
   'loft.firstPointHint':

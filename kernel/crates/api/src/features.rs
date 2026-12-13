@@ -38,7 +38,7 @@ use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod 
 use pm_geometry::CarriedParameters;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Range, Vec2, Vec3, compare_exact};
-use pm_operations::Propagation;
+use pm_operations::{GuideInfluence as KernelInfluence, Propagation};
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
@@ -48,9 +48,9 @@ use pm_protocol::feature::{
     DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion,
     FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
     FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec,
-    FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, HelixSize,
-    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
-    LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
+    FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView,
+    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView,
+    KnitResult, LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
     ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
@@ -362,6 +362,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
+            influence: match f.influence() {
+                KernelInfluence::ToNextSharp => GuideInfluence::ToNextSharp,
+                KernelInfluence::ToNextGuide => GuideInfluence::ToNextGuide,
+            },
             first_point: f.points().first.as_ref().map(|p| point_view(p, names)),
             last_point: f.points().last.as_ref().map(|p| point_view(p, names)),
             result: result_view(f.result(), names),
@@ -1377,6 +1381,7 @@ pub fn build_feature(
             start,
             connections,
             guides,
+            influence,
             first_point,
             last_point,
             result,
@@ -1409,15 +1414,13 @@ pub fn build_feature(
                 last: point(last_point)?,
             };
             let result = kernel_result(result, input, names)?;
-            Ok(Feature::Loft(LoftFeature::new(
-                name,
-                profile,
-                start,
-                connections,
-                guides,
-                points,
-                result,
-            )))
+            let influence = match influence {
+                GuideInfluence::ToNextSharp => KernelInfluence::ToNextSharp,
+                GuideInfluence::ToNextGuide => KernelInfluence::ToNextGuide,
+            };
+            Ok(Feature::Loft(
+                LoftFeature::new(name, profile, start, connections, guides, points, result).with_influence(influence),
+            ))
         }
         FeatureSpec::Boolean { operation } => {
             let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
@@ -2594,6 +2597,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             first_point,
             last_point,
             result,
+            ..
         }) => {
             found.extend(profile);
             found.extend(*start);

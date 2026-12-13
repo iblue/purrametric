@@ -4,25 +4,29 @@
 //! the point of the first anchor of the piece before the move and P′(v) where it lies after it; M is linear; c corrects
 //! what no affine map reaches.
 //!
-//! **Anchors** ([`LoftGuidance::Span`]): the outer loop of a section is cut at its sharp vertices into stretches, and a
-//! stretch with guides follows them as a whole. Its anchors are the points of its guides, which move onto them, and
-//! the sharp vertices at its ends that no guide runs through, which stay where the loft without guides puts them (a
-//! guide acts up to the next sharp vertex). A guide runs with v by the weights of the loft: its parameter t(v) = Σⱼ
-//! Lⱼ(v) · tⱼ with tⱼ where it meets section j; its point before the move is Σⱼ Lⱼ(v) · G(tⱼ), its point after it
-//! G(t(v)), so it moves by δ(v) = G(t(v)) − Σⱼ Lⱼ(v) · G(tⱼ), 0 at every node, and a kept vertex by 0.
+//! **Anchors** ([`LoftGuidance::Span`]): the outer loop of a section is cut into stretches (by its creator, as far as
+//! the move of a guide reaches; at its sharp vertices for CADFS), and a stretch with guides follows
+//! them as a whole. Its anchors are the points of its guides, which move onto them, and the vertices at its ends that
+//! no guide runs through, which stay where the loft without guides puts them. A guide runs with v by the weights of the
+//! loft: its parameter t(v) = Σⱼ Lⱼ(v) · tⱼ with tⱼ where it meets section j; its point before the move is Σⱼ Lⱼ(v) ·
+//! G(tⱼ), its point after it G(t(v)), so it moves by δ(v) = G(t(v)) − Σⱼ Lⱼ(v) · G(tⱼ), 0 at every node, and a kept
+//! vertex by 0.
 //!
-//! **The map** is the affine map that carries the anchors onto their targets by least squares and keeps the normal n of
-//! the section, about their centroid: P is the centroid of the anchors Xᵢ, P′ = P + δ̄ that of their targets, and M
-//! fits the chords Dᵢ = Xᵢ − P onto Eᵢ = Dᵢ + δᵢ − δ̄. Where the chords span the plane across n, M = K H⁻¹ with H = n
-//! nᵀ + Σ Dᵢ Dᵢᵀ and K = n nᵀ + Σ Eᵢ Dᵢᵀ; it carries two and three anchors exactly. Where they lie along one line r
-//! across n, M = I + G rᵀ with r · D = 1 for the longest chord D, r · n = 0 and G = Σ (r · Dᵢ)(Eᵢ − Dᵢ) / Σ (r · Dᵢ)²:
-//! it stretches along the line and keeps every length across it, and carries two anchors exactly. Where they are one
-//! point, M = I. So two guides opposite each other stretch a circle along their chord and keep its width across, four
-//! around it keep it round, and the sides of a polygon between two kept vertices stay where they are.
+//! **The map** of a stretch is one of two ([`StretchMap`]), both about the centroid of the anchors: P is the centroid
+//! of the anchors Xᵢ, P′ = P + δ̄ that of their targets, and M carries the chords Dᵢ = Xᵢ − P towards Eᵢ = Dᵢ + δᵢ − δ̄.
+//! The affine map ([`StretchMap::Affine`]), as CADFS moves a loft, fits them by least squares and keeps
+//! the normal n of the section. Where the chords span the plane across n, M = K H⁻¹ with H = n nᵀ + Σ Dᵢ Dᵢᵀ and K = n
+//! nᵀ + Σ Eᵢ Dᵢᵀ; it carries two and three anchors exactly. Where they lie along one line r across n, M = I + G rᵀ with
+//! r · D = 1 for the longest chord D, r · n = 0 and G = Σ (r · Dᵢ)(Eᵢ − Dᵢ) / Σ (r · Dᵢ)²: it stretches along the line
+//! and keeps every length across it, and carries two anchors exactly. Where they are one point, M = I. So two guides
+//! opposite each other stretch a circle along their chord and keep its width across, four around it keep it round, and
+//! the sides of a polygon between two kept vertices stay where they are. Without a map ([`StretchMap::Identity`]), M =
+//! I whatever the anchors: the stretch moves by the mean move δ̄ and the rest below carries every anchor.
 //!
 //! **What the map misses**: the rest rᵢ = Eᵢ − M Dᵢ at each anchor, 0 where the map carries it, is added between the
 //! two anchors a and b the piece lies between, linearly in the fraction f of the stretch from a to b: c = (1 − f) r_a +
-//! f r_b with f running from f₀ at u = 0 to f₁ at u = 1. So every guide lies on the surface.
+//! f r_b with f running from f₀ at u = 0 to f₁ at u = 1. So every guide lies on the surface. Without a map the rest is
+//! rᵢ = δᵢ − δ̄, and S = L + (1 − f) δ_a + f δ_b: every point moves by the blend of the moves of its two anchors.
 //!
 //! **A ring about the axis of its guide** ([`LoftGuidance::Ring`]): a closed loop without sharp vertices guided at one
 //! point whose guide makes a surface of revolution (its creator decides where) is scaled and turned about its centre
@@ -360,6 +364,20 @@ impl LoftAnchor {
     }
 }
 
+/// How a stretch of a guided loft follows its anchors ([`LoftGuidance::Span`], see the module).
+///
+/// Invariant: none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StretchMap {
+    /// The affine map that carries the anchors onto their targets by least squares and keeps the normal, and the rest
+    /// it misses blended between the two anchors of each piece: the stretch keeps its shape as far as an affine map
+    /// can.
+    Affine,
+    /// No map: the whole move of each anchor is blended between the two anchors of each piece, in proportion to the
+    /// fraction of the way between them, so every point moves by a mean of the moves of its two neighbouring anchors.
+    Identity,
+}
+
 /// What a piece of a guided loft follows (see the module).
 ///
 /// Invariant: `Ring` belongs to a piece of a closed loop without sharp vertices (every piece of it moves alike) and has
@@ -381,7 +399,8 @@ pub enum LoftGuidance {
         /// Per section the normal of its plane.
         normals: Vec<Vec3>,
     },
-    /// A piece of a stretch between sharp vertices, moved by the affine map of the anchors of the stretch.
+    /// A piece of a stretch, moved by the map of the anchors of the stretch and the rest blended between its two
+    /// anchors.
     Span {
         /// The anchors of the stretch, in their order along it.
         anchors: Vec<LoftAnchor>,
@@ -391,6 +410,8 @@ pub enum LoftGuidance {
         between: [usize; 2],
         /// The fractions of the way from the first of them to the second where the piece begins and ends.
         fractions: [f64; 2],
+        /// How the stretch follows its anchors.
+        map: StretchMap,
     },
 }
 
@@ -428,9 +449,11 @@ impl LoftGuidance {
                 normals,
                 between,
                 fractions,
+                map,
             } => LoftGuidance::Span {
                 anchors: anchors.iter().map(|a| a.similar(t)).collect::<Option<_>>()?,
                 normals: vectors(normals),
+                map: *map,
                 between: *between,
                 fractions: *fractions,
             },
@@ -501,7 +524,9 @@ impl LoftGuidance {
                 normals,
                 between,
                 fractions,
+                map,
             } => LoftGuidance::Span {
+                map: *map,
                 anchors: anchors
                     .iter()
                     .map(|a| match a {
@@ -517,8 +542,8 @@ impl LoftGuidance {
     }
 
     /// Whether the map of a stretch carries every anchor onto its target, so that the surface needs no rest between
-    /// them (see the module): one anchor, two whose chord reaches across the normals, or three that span the plane
-    /// across them. Always for a ring. Decided at the nodes, as the surface decides it.
+    /// them (see the module): one anchor, or with the affine map two whose chord reaches across the normals or three
+    /// that span the plane across them. Always for a ring. Decided at the nodes, as the surface decides it.
     ///
     /// # Preconditions
     /// The invariant of [`LoftGuidance`].
@@ -528,9 +553,11 @@ impl LoftGuidance {
     pub fn carries_every_anchor(&self) -> bool {
         match self {
             LoftGuidance::Ring { .. } => true,
-            LoftGuidance::Span { anchors, normals, .. } => {
+            LoftGuidance::Span {
+                anchors, normals, map, ..
+            } => {
                 let (_, chords) = centred(&anchor_points(anchors), normals.len());
-                fit_of(&chords, normals).is_exact(anchors.len())
+                stretch_fit(*map, &chords, normals).is_exact(anchors.len())
             }
         }
     }
@@ -951,6 +978,18 @@ fn fit_of(chords: &[Vec<Vec3>], normals: &[Vec3]) -> Fit {
     }
 }
 
+/// The fit of a stretch that follows its anchors by `map`: by [`fit_of`] its chords `chords` (per anchor, per section)
+/// across the normals `normals` where the map is affine, the identity where there is none.
+///
+/// # Cost
+/// That of [`fit_of`] for an affine map, O(1) otherwise.
+fn stretch_fit(map: StretchMap, chords: &[Vec<Vec3>], normals: &[Vec3]) -> Fit {
+    match map {
+        StretchMap::Affine => fit_of(chords, normals),
+        StretchMap::Identity => Fit::Identity,
+    }
+}
+
 /// The columns of the identity as jets.
 fn identity<T: JetScalar, const N: usize>() -> [Jet3<T, N>; 3] {
     std::array::from_fn(|i| {
@@ -1219,7 +1258,7 @@ impl GuidedLoftSurface {
     /// ```
     /// use pm_geometry::{
     ///     Circle, Curve, CurveChain, Frame, GuidedLoftSurface, Line, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
-    ///     LoftSection, LoftSurface, SectionMap, SurfaceEval,
+    ///     LoftSection, LoftSurface, SectionMap, StretchMap, SurfaceEval,
     /// };
     /// use pm_numerics::Vec3;
     /// use std::f64::consts::PI;
@@ -1240,6 +1279,7 @@ impl GuidedLoftSurface {
     ///     normals: vec![Vec3::Z, Vec3::Z],
     ///     between: [0, 1],
     ///     fractions: [0.0, 1.0],
+    ///     map: StretchMap::Affine,
     /// };
     /// let s = GuidedLoftSurface::new(loft, guidance);
     /// assert!(s.eval(0.0, 1.0).dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-12);
@@ -1277,6 +1317,7 @@ impl GuidedLoftSurface {
                 normals,
                 between,
                 fractions,
+                map,
             } => {
                 assert!(
                     normals.len() == n && between.iter().all(|&k| k < anchors.len()),
@@ -1292,7 +1333,7 @@ impl GuidedLoftSurface {
                 let (anchor, chords) = centred(&anchor_points(anchors), n);
                 let moves = Moves::Span {
                     deviations,
-                    fit: fit_of(&chords, normals),
+                    fit: stretch_fit(*map, &chords, normals),
                     chords,
                     normals: normals.clone(),
                     between: *between,

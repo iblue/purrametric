@@ -259,6 +259,27 @@ pub struct SheetGuide {
     pub tol: f64,
 }
 
+/// How far the move of a guide of a loft reaches across the outer loop or the open contour, and how the side between
+/// the guides follows them ([`pm_geometry::LoftGuidance::Span`]). A guide moves the point of the side edge it runs
+/// along onto itself; what lies between two guides moves by what this says.
+///
+/// Invariant: none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuideInfluence {
+    /// To the next sharp side edge: the outer loop is cut at its sharp side edges into stretches, and each stretch
+    /// follows its guides as a whole, by the affine map that carries its guides and the sharp side edges at its ends
+    /// that no guide runs along, which stay, and the rest of that map blended between them
+    /// ([`pm_geometry::StretchMap::Affine`]); a closed loop without sharp side edges and with one guide that makes a
+    /// surface of revolution is scaled and turned onto it. As CADFS moves a loft onto its guides.
+    #[default]
+    ToNextSharp,
+    /// To the next guide: sharp side edges do not stop the move of a guide; every point of the side between two guides
+    /// moves by the blend of their moves, in proportion to the fraction of the length of the outer loop between them,
+    /// the lengths of the pieces averaged over the sections ([`pm_geometry::StretchMap::Identity`]). The ends of an open
+    /// contour, where no guide runs, stay. One guide on a closed loop moves the whole loop along with it.
+    ToNextGuide,
+}
+
 /// A side edge of a loft as planned, before anything is built ([`crate::OperationsWorld::loft_rails`]).
 ///
 /// Invariant: one point per section, in the order of the loft; at most one of `connection` and `guide`, the one whose

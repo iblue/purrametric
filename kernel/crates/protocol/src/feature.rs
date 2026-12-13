@@ -108,6 +108,8 @@ pub enum FeatureSpec {
         /// The guides: each an entity of a sketch or an edge that meets the outer loop of every section once, which
         /// the side of the loft follows; empty for none.
         guides: Vec<NameId>,
+        /// How far the move of a guide reaches across the sections; without guides of no effect.
+        influence: GuideInfluence,
         /// The point the loft begins in, before its first section: its side closes there in an apex; none for none.
         first_point: Option<PointChoice>,
         /// The point the loft ends in, after its last section; none for none.
@@ -1855,6 +1857,21 @@ impl ControlPlace {
             ControlPlace::Along { edge, from, .. } => std::iter::once(edge).chain(from).collect(),
         }
     }
+}
+
+/// How far the move of a guide of a loft reaches across the outer loop of its sections, and how the side between the
+/// guides follows them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum GuideInfluence {
+    /// To the next sharp side edge: the loop is cut there into stretches, each follows its guides by the affine map of
+    /// them and keeps its sharp side edges without a guide; the default.
+    #[default]
+    ToNextSharp,
+    /// To the next guide: every point between two guides moves by the blend of their moves, past sharp side edges;
+    /// only the ends of an open contour stay.
+    ToNextGuide,
 }
 
 /// How the courses of a fillet go between two control places.

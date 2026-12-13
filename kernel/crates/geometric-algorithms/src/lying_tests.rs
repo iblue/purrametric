@@ -475,6 +475,7 @@ pub(crate) fn guided_loft() -> Fixture {
             normals: vec![Vec3::Z; 2],
             between: [0, 1],
             fractions: [0.0, 1.0],
+            map: pm_geometry::StretchMap::Affine,
         },
     );
     let face = guided.defined_range();

@@ -2447,6 +2447,7 @@ impl GuidanceFile {
                 normals: normals(n)?,
                 between: *between,
                 fractions: *fractions,
+                map: pm_geometry::StretchMap::Affine,
             },
         })
     }

@@ -2,16 +2,17 @@
 // sheets chains of edges of bodies, one section per chain, lofted through the sections; optionally the corner point or
 // vertex of a section where the matching of the sections begins; the
 // connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
-// the side of the loft follows; optionally a point it begins in and one it ends in, where it closes in an apex; and
+// the side of the loft follows, with how far the move of a guide reaches (to the next sharp side edge or to the next
+// guide); optionally a point it begins in and one it ends in, where it closes in an apex; and
 // what it builds: a solid from the regions of the sections, with what happens to it
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from their contours, where a
 // section is its regions, a chain of its curves or a chain of edges, all sections closed or all open.
-import type { NameId } from '@purrametric/protocol';
+import type { GuideInfluence, NameId } from '@purrametric/protocol';
 
 import { command, inModel } from '../commands/command';
 import { useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
-import { CheckField, Section, SelectionBox, ValueRow } from './fields';
+import { CheckField, ChoiceField, type ChoiceOption, Section, SelectionBox, ValueRow } from './fields';
 import { optionalPointChoiceField } from './plane-choice';
 import {
   type FeatureModule,
@@ -88,6 +89,12 @@ const GUIDES: SelectionField<'loft'> = nameListField(
   (spec, guides) => ({ ...spec, guides }),
 );
 
+/** The influences of the guides, the kernel's default first. */
+const INFLUENCE_OPTIONS: readonly ChoiceOption<GuideInfluence>[] = [
+  { value: 'toNextSharp', label: 'loft.influence.toNextSharp' },
+  { value: 'toNextGuide', label: 'loft.influence.toNextGuide' },
+];
+
 /**
  * The field of the connections: the entities of their points, which the user sets by dragging the connectors in the 3D
  * view, not by picking. It lets nothing be picked and the page shows no box for it; it holds the names of the
@@ -133,7 +140,8 @@ function complete(spec: LoftSpec): boolean {
 
 /**
  * The parameters of a new loft that builds `kind`: what the selection holds for its sections in the order selected
- * (see `selectedProfile`), no start, no connections, no guides, no points at its ends, and sheets, or a solid added to
+ * (see `selectedProfile`), no start, no connections, no guides with the influence to the next sharp side edge, no
+ * points at its ends, and sheets, or a solid added to
  * every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
@@ -146,6 +154,7 @@ export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
     start: null,
     connections: [],
     guides: [],
+    influence: 'toNextSharp',
     firstPoint: null,
     lastPoint: null,
     result: newResult(state, kind),
@@ -207,6 +216,12 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
       </Section>
       <Section title="loft.guides" icon="loft">
         <SelectionBox field={GUIDES} spec={spec} change={change} />
+        <ChoiceField
+          label="loft.influence"
+          value={spec.influence}
+          options={INFLUENCE_OPTIONS}
+          change={(influence) => change({ ...spec, influence })}
+        />
       </Section>
       <Section title="loft.points" icon="loft">
         <SelectionBox field={FIRST_POINT} spec={spec} change={change} />

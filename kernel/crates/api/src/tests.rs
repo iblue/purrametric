@@ -12,12 +12,13 @@ use pm_protocol::feature::{
     CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
     FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame,
-    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
-    LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense,
-    PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec,
-    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame,
+    MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
+    PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
+    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide,
+    ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -10724,7 +10725,7 @@ fn two_sketches(ui: &mut Ui, above: Vec<SketchOp>) -> (NameId, SketchView, Sketc
 }
 
 #[test]
-fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
+fn a_loft_between_two_sketches_survives_the_file_with_its_start_and_influence() {
     let mut ui = Ui::new();
     let (bottom, top, drawn) = two_rectangles(&mut ui);
     let corner = drawn
@@ -10738,6 +10739,7 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         start: Some(corner),
         connections: vec![],
         guides: vec![],
+        influence: GuideInfluence::ToNextGuide,
         first_point: None,
         last_point: None,
         result: ProfileResult::Solid {
@@ -10766,11 +10768,22 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
     };
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
-    let FeatureSpec::Loft { profile, start, .. } = &opened.features[3].spec else {
+    let FeatureSpec::Loft {
+        profile,
+        start,
+        influence,
+        ..
+    } = &opened.features[3].spec
+    else {
         panic!("a loft")
     };
     assert_eq!(profile.len(), 2);
     assert!(start.is_some(), "the start is saved");
+    assert_eq!(
+        *influence,
+        GuideInfluence::ToNextGuide,
+        "the influence of the guides is saved"
+    );
     assert_eq!(views[0].bodies[0].faces.len(), 6);
 }
 
@@ -10783,6 +10796,7 @@ fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
         start: None,
         connections: vec![],
         guides: vec![],
+        influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,
         result: ProfileResult::Surface,
@@ -10823,6 +10837,7 @@ fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_th
         start: None,
         connections: vec![],
         guides: vec![],
+        influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,
         result: ProfileResult::Surface,
@@ -10880,6 +10895,7 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         start: None,
         connections: vec![],
         guides: vec![],
+        influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,
         result: ProfileResult::Solid {

@@ -16,8 +16,8 @@ use pm_numerics::Transform;
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Vec3, largest_tolerance};
 use pm_operations::prelude::*;
 use pm_operations::{
-    LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
-    SweepEnd,
+    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection,
+    SheetGuide, SweepEnd,
 };
 use pm_sketch::SketchSpace;
 use pm_sketch::{EntityId, EntityPiece, SketchContour, SketchError, SketchLoop, SketchProfile};
@@ -155,7 +155,8 @@ pub struct LoftConnectors {
 /// curves, entities of a sketch or edges, joined where they share a point of their sketch or a vertex, or a
 /// construction curve; the side of the loft runs along it, and it connects the points where it meets the sections as a
 /// connection does. Entities of different sketches, entities and edges, or a construction curve and anything else, are
-/// not joined into one guide where they only coincide in space.
+/// not joined into one guide where they only coincide in space. How far the move of a guide reaches across the sections,
+/// to the next sharp side edge (the default) or to the next guide, is its influence ([`GuideInfluence`]).
 ///
 /// Invariant: at least one reference of the profile. Established by [`LoftFeature::new`]. That they lie in two
 /// sketches at least, or one beside a point, is checked when the feature regenerates
@@ -168,6 +169,7 @@ pub struct LoftFeature {
     start: Option<Reference>,
     connections: Vec<LoftConnection>,
     guides: Vec<Reference>,
+    influence: GuideInfluence,
     points: LoftPoints,
     result: ProfileResult,
 }
@@ -215,9 +217,20 @@ impl LoftFeature {
             start,
             connections,
             guides,
+            influence: GuideInfluence::default(),
             points,
             result,
         }
+    }
+
+    /// The same loft with the influence of its guides `influence`: how far the move of a guide reaches across the
+    /// sections and how the side between the guides follows them ([`GuideInfluence`]); without guides it has no effect.
+    ///
+    /// # Returns
+    /// The feature.
+    pub fn with_influence(mut self, influence: GuideInfluence) -> LoftFeature {
+        self.influence = influence;
+        self
     }
 
     /// The name and whether the feature is suppressed.
@@ -251,6 +264,12 @@ impl LoftFeature {
     /// those that share a point of their sketch or a vertex form one guide.
     pub fn guides(&self) -> &[Reference] {
         &self.guides
+    }
+
+    /// How far the move of a guide reaches across the sections ([`GuideInfluence`]); the default, to the next sharp side
+    /// edge, unless set with [`LoftFeature::with_influence`].
+    pub fn influence(&self) -> GuideInfluence {
+        self.influence
     }
 
     /// The points the loft begins or ends in, each a reference resolved with [`Need::One`] to a vertex or a point of a
@@ -348,7 +367,8 @@ impl LoftFeature {
     /// 7. **Sections in the world:** per profile of a sketch a planar sheet in the plane of its sketch, per open chain
     ///    of a sketch its curves as a profile of curves on that plane, per chain of edges copies of its edges as a
     ///    profile of curves ([`OperationsWorld::edge_profile`]), so that the loft splits the copies, not the edges.
-    /// 8. **Loft** through the sections, the connections and the guides: a solid ([`OperationsWorld::loft`]), or for a
+    /// 8. **Loft** through the sections, the connections and the guides under the influence of the feature
+    ///    ([`GuideInfluence`]): a solid ([`OperationsWorld::loft`]), or for a
     ///    surface the side faces alone ([`OperationsWorld::loft_surface`]), a sheet for the outer contours and one per
     ///    chain of holes, each a new body. The faces are named `Side(entities)` after the entities or edges of the
     ///    pieces the side face runs through, one per section (a source set: a circle split into four arcs against a
@@ -406,11 +426,27 @@ impl LoftFeature {
         };
         let lofted = ctx.operation(OperationKind::Loft, |world| match &self.result {
             ProfileResult::Solid(_) => world
-                .loft(&placed.sheets(), ends, start, &connections, &sheet_guides, body, name)
+                .loft(
+                    &placed.sheets(),
+                    ends,
+                    start,
+                    &connections,
+                    &sheet_guides,
+                    self.influence,
+                    body,
+                    name,
+                )
                 .map(|solid| vec![solid]),
-            ProfileResult::Surface => {
-                world.loft_surface(&mut placed.0, ends, start, &connections, &sheet_guides, body, name)
-            }
+            ProfileResult::Surface => world.loft_surface(
+                &mut placed.0,
+                ends,
+                start,
+                &connections,
+                &sheet_guides,
+                self.influence,
+                body,
+                name,
+            ),
             ProfileResult::Thin { .. } => panic!("a thin loft fails before it lofts"),
         });
         let bodies = match lofted {

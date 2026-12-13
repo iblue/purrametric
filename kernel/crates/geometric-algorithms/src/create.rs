@@ -726,7 +726,8 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// ```
 /// use pm_geometric_algorithms::{GuidedEnd, guided_loft};
 /// use pm_geometry::{
-///     Circle, Curve, CurveChain, Frame, Line, LoftAnchor, LoftGuidance, LoftGuide, LoftSection, SectionMap, Surface,
+///     Circle, Curve, CurveChain, Frame, Line, LoftAnchor, LoftGuidance, LoftGuide, LoftSection, SectionMap, StretchMap,
+///     Surface,
 /// };
 /// use pm_numerics::{Range, Vec3};
 /// use std::f64::consts::PI;
@@ -747,6 +748,7 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 ///     normals: vec![Vec3::Z, Vec3::Z],
 ///     between: [0, 1],
 ///     fractions: [0.0, 1.0],
+///     map: StretchMap::Affine,
 /// };
 /// let ends = [GuidedEnd::Guide(0), GuidedEnd::Kept];
 /// let whole = Range::new(0.0, 1.0);
@@ -4083,6 +4085,7 @@ mod tests {
             normals: vec![Vec3::Z; sections],
             between: [0, last],
             fractions: [0.0, 1.0],
+            map: pm_geometry::StretchMap::Affine,
         }
     }
 
@@ -4187,6 +4190,7 @@ mod tests {
             normals: vec![Vec3::Z; 2],
             between: [0, 1],
             fractions: [0.0, 0.5],
+            map: pm_geometry::StretchMap::Affine,
         };
         let l = guided(
             &segments(),
@@ -4231,6 +4235,7 @@ mod tests {
             normals: vec![Vec3::Z; 2],
             between: [0, 1],
             fractions: [0.0, 0.5],
+            map: pm_geometry::StretchMap::Affine,
         };
         let ends = [GuidedEnd::Guide(0), GuidedEnd::Moved];
         assert!(matches!(

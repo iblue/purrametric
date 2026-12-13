@@ -134,6 +134,7 @@ export * from './FreeformEntryView';
 export * from './FreeformFaceView';
 export * from './FreeformFrame';
 export * from './FreeformView';
+export * from './GuideInfluence';
 export * from './HelixSize';
 export * from './HoleEnd';
 export * from './HoleHead';

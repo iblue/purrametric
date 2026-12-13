@@ -4946,6 +4946,7 @@ fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f
             None,
             &[],
             &[],
+            crate::GuideInfluence::ToNextSharp,
             Name::numbered(None, Token::Body, 2),
             crate::loft::operation_tests::namer(),
         )
@@ -5104,6 +5105,7 @@ pub(crate) fn circle_to_rectangle_loft(world: &mut World, (hx, hy): (f64, f64)) 
             None,
             &[],
             &[],
+            crate::GuideInfluence::ToNextSharp,
             Name::numbered(None, Token::Body, 2),
             crate::loft::operation_tests::namer(),
         )

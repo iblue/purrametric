@@ -760,6 +760,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Optional: Kurven von Skizzen, Konstruktionskurven oder Kanten wählen, die den äußeren Rand jedes Querschnitts ' +
     'einmal treffen. Kurven, die sich berühren, bilden eine Leitkurve und müssen tangential ineinander übergehen. ' +
     'Die Seite der Ausformung folgt ihnen.',
+  'loft.influence': 'Einfluss der Leitkurven',
+  'loft.influence.toNextSharp': 'Bis zur nächsten scharfen Kante',
+  'loft.influence.toNextGuide': 'Bis zur nächsten Leitkurve',
   'loft.points': 'Punkte',
   'loft.firstPoint': 'Erster Punkt',
   'loft.firstPointHint':

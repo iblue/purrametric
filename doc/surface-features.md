@@ -303,7 +303,7 @@ The most frequent case, the half profile of a region closed by a line on the axi
 
 ### Loft
 
-A section is a sketch, as before. As a surface each section is a contour.
+A section is a sketch, as before. As a surface each section is a contour. How far the move of a guide reaches, for the contour of a surface as for the outer loop of a solid, is in [loft-guides.md](loft-guides.md).
 
 | Sections | Matching | Result |
 |---|---|---|

@@ -19,8 +19,8 @@ use pm_numerics::{
 };
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell,
-    LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
+    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, GuideInfluence,
+    LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
 };
 use pm_topology::{BlendKind, BodyId, Direction, Facing, World};
 
@@ -771,6 +771,7 @@ fn a_loft_is_fitted_within_the_accuracy() {
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             named(Token::Body, 2),
             |_, cell| match cell {
                 LoftCell::Side(..) => {

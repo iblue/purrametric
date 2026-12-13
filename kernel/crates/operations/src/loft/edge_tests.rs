@@ -14,7 +14,7 @@ use pm_topology::{BodyId, CheckScope, Direction, EdgeId, VertexId, World};
 
 use super::operation_tests::{namer, square_of};
 use super::tests::{circle, sheet, sheets};
-use super::{LoftEnds, LoftError, LoftProfile, courses, read_curves};
+use super::{GuideInfluence, LoftEnds, LoftError, LoftProfile, courses, read_curves};
 use crate::prelude::*;
 use crate::tests::{name, name_edges_and_vertices};
 
@@ -66,6 +66,7 @@ fn lofted(world: &mut World, mut sections: Vec<LoftProfile>) -> Vec<BodyId> {
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 2),
             namer(),
         )
@@ -251,6 +252,7 @@ fn a_straight_section_along_the_loft_has_no_plane() {
         None,
         &[],
         &[],
+        GuideInfluence::ToNextSharp,
         name(Token::Body, 2),
         namer(),
     );
@@ -271,6 +273,7 @@ fn a_closed_contour_without_area_over_its_plane_folds() {
         None,
         &[],
         &[],
+        GuideInfluence::ToNextSharp,
         name(Token::Body, 2),
         namer(),
     );
@@ -296,6 +299,7 @@ fn a_closed_contour_without_area_over_its_plane_folds() {
         None,
         &[],
         &[],
+        GuideInfluence::ToNextSharp,
         name(Token::Body, 2),
         namer(),
     );

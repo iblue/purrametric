@@ -33,6 +33,7 @@ fn span(anchors: Vec<LoftAnchor>, sections: usize) -> LoftGuidance {
         normals: vec![Vec3::Z; sections],
         between: [0, last],
         fractions: [0.0, 1.0],
+        map: StretchMap::Affine,
     }
 }
 
@@ -148,6 +149,7 @@ fn quarter_among(angles: &[f64], bulges: &[f64]) -> GuidedLoftSurface {
             normals: vec![Vec3::Z; 2],
             between: [0, 1],
             fractions: [0.0, 1.0],
+            map: StretchMap::Affine,
         },
     )
 }
@@ -415,6 +417,7 @@ fn a_guide_in_line_with_its_kept_vertices_is_reached_by_the_rest() {
             normals: vec![Vec3::Z; 2],
             between: [0, 1],
             fractions: [0.0, 1.0],
+            map: StretchMap::Affine,
         },
     );
     for k in 0..=8 {
@@ -440,6 +443,7 @@ fn doubled(s: &GuidedLoftSurface) -> GuidedLoftSurface {
         normals,
         between,
         fractions,
+        map,
     } = s.guidance().clone()
     else {
         panic!("a stretch");
@@ -453,8 +457,71 @@ fn doubled(s: &GuidedLoftSurface) -> GuidedLoftSurface {
             normals,
             between,
             fractions,
+            map,
         },
     )
+}
+
+/// The surface `s` without a map: every anchor moves its neighbourhood by the blend of the moves alone.
+fn unmapped(s: &GuidedLoftSurface) -> GuidedLoftSurface {
+    let LoftGuidance::Span {
+        anchors,
+        normals,
+        between,
+        fractions,
+        ..
+    } = s.guidance().clone()
+    else {
+        panic!("a stretch");
+    };
+    GuidedLoftSurface::new(
+        s.loft().clone(),
+        LoftGuidance::Span {
+            anchors,
+            normals,
+            between,
+            fractions,
+            map: StretchMap::Identity,
+        },
+    )
+}
+
+#[test]
+fn without_a_map_every_point_moves_by_the_blend_of_the_moves_of_its_two_anchors() {
+    // Four guides that bulge each by its own amount: the piece between the first two moves by (1 − u) δ₀ + u δ₁,
+    // whatever the other two do, where δₖ is the move of guide k from the loft onto it.
+    let s = unmapped(&quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0, 0.5, 0.8, 0.3]));
+    let LoftGuidance::Span { anchors, .. } = s.guidance() else {
+        panic!("a stretch");
+    };
+    let on = |k: usize, v: f64| {
+        let LoftAnchor::Guide(g) = &anchors[k] else {
+            panic!("a guide");
+        };
+        let (t0, t1) = (g.parameters[0], g.parameters[1]);
+        g.chain.eval(t0 + (t1 - t0) * v / 2.0)
+    };
+    for (u, v) in grid(&s) {
+        let loft = |u: f64| s.loft().eval(u, v);
+        let (first, second) = (on(0, v) - loft(0.0), on(1, v) - loft(1.0));
+        let blended = loft(u) + first * (1.0 - u) + second * u;
+        assert!(s.eval(u, v).dist(blended) < 1e-12, "({u}, {v})");
+    }
+}
+
+#[test]
+fn without_a_map_a_segment_between_two_anchors_moves_as_the_affine_map_moves_it() {
+    // The affine map of two anchors on a line carries every point of the segment between them to the same fraction
+    // of the way between their targets, as the blend of their moves does.
+    let (general, special) = (bulged(), unmapped(&bulged()));
+    for (u, v) in grid(&general) {
+        let (a, b) = (general.derivatives(u, v, 3), special.derivatives(u, v, 3));
+        for i in 0..=3 {
+            for j in 0..=3 - i {
+                assert!(a.at(i, j).dist(b.at(i, j)) < 1e-10, "({i}, {j}) at ({u}, {v})");
+            }
+        }
+    }
 }
 
 #[test]
@@ -515,6 +582,10 @@ fn a_stretch_carries_every_anchor_up_to_three_across_the_plane_and_two_on_a_line
     let four = quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0; 4]);
     assert!(!four.guidance().carries_every_anchor(), "four, though these fit");
     assert!(!doubled(&bulged()).guidance().carries_every_anchor(), "three on a line");
+    assert!(
+        !unmapped(&bulged()).guidance().carries_every_anchor(),
+        "two without a map"
+    );
 }
 
 #[test]
@@ -722,6 +793,7 @@ fn quarter_turn() -> GuidedLoftSurface {
             normals: vec![Vec3::Y, -Vec3::X],
             between: [0, 1],
             fractions: [0.0, 1.0],
+            map: StretchMap::Affine,
         },
     )
 }

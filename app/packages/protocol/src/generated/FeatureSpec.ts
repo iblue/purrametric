@@ -17,6 +17,7 @@ import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
 import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
 import type { FreeformEntrySpec } from "./FreeformEntrySpec";
+import type { GuideInfluence } from "./GuideInfluence";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -174,6 +175,10 @@ connections: Array<LoftConnectionSpec>,
  * the side of the loft follows; empty for none.
  */
 guides: Array<NameId>, 
+/**
+ * How far the move of a guide reaches across the sections; without guides of no effect.
+ */
+influence: GuideInfluence, 
 /**
  * The point the loft begins in, before its first section: its side closes there in an apex; none for none.
  */

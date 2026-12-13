@@ -36,7 +36,8 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{GeometricAlgorithmsCurve, GuidedEnd};
 use pm_geometry::{
     Circle, Curve, CurveEval, Frame, GuidedLoftSurface, Line2, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
-    LoftSection, LoftSurface, NormalCone, PCurve, ParameterAxis, Plane, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
+    LoftSection, LoftSurface, NormalCone, PCurve, ParameterAxis, Plane, REGULARITY_MAX_DEPTH, SectionMap, StretchMap,
+    SurfaceEval,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -48,8 +49,8 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, Vertex
 use pm_trace::{Module, Span, Trace};
 
 use super::{
-    LoftCell, LoftEnds, LoftError, LoftProfile, MatchedLoop, MatchedPiece, Matching, Section, SheetConnection,
-    SheetGuide, index, match_sections,
+    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftProfile, MatchedLoop, MatchedPiece, Matching, Section,
+    SheetConnection, SheetGuide, index, match_sections,
 };
 use crate::SweepEnd;
 use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, sheet_bodies, side_facing};
@@ -282,17 +283,20 @@ struct PieceGuidance {
     ends: [GuidedEnd; 2],
 }
 
-/// How the pieces of the outer chain move onto the guides of the loft ([`LoftGuidance`]), as CADFS
-/// moves a loft onto its guides: the outer loop is cut at its
-/// sharp side edges (`sharp`) into stretches, and every piece of a stretch follows the guides of the whole stretch,
-/// kept at the sharp side edges at its ends that no guide runs along; an open chain is cut at its two ends as well,
-/// which join no pieces. The anchors of a stretch are its guides and its
-/// kept ends in the order of the loop (from its first sharp side edge, or from side edge 0 where it has none), and a
-/// piece lies between the nearest anchor at or before its start and the nearest at or after its end, at the fractions
-/// of the length of the outer loop between them, the lengths of the pieces averaged over the sections. So a closed loop
-/// without sharp side edges and with one guide moves along with it, unscaled. Except where that guide makes a surface
-/// of revolution ([`revolves`]): then the ring is scaled and turned about its centre onto it ([`LoftGuidance::Ring`]).
-/// Empty for a piece of a stretch without guides.
+/// How the pieces of the outer chain move onto the guides of the loft ([`LoftGuidance`]) under the influence
+/// `influence` ([`GuideInfluence`]). The outer loop is cut into stretches at its cuts: with
+/// [`GuideInfluence::ToNextSharp`], as CADFS
+/// moves a loft onto its guides, at its sharp side edges (`sharp`); with [`GuideInfluence::ToNextGuide`] nowhere;
+/// an open chain is cut at its two ends as well, which join no pieces. Every piece of a stretch follows the guides of
+/// the whole stretch, kept at the cuts at its ends that no guide runs along. The anchors of a stretch are its guides
+/// and its kept ends in the order of the loop (from its first cut, or from side edge 0 where it has none), and a piece
+/// lies between the nearest anchor at or before its start and the nearest at or after its end, at the fractions of the
+/// length of the outer loop between them, the lengths of the pieces averaged over the sections. A stretch follows its
+/// anchors by the affine map of them ([`StretchMap::Affine`]) for [`GuideInfluence::ToNextSharp`], by the blend of
+/// their moves alone ([`StretchMap::Identity`]) for [`GuideInfluence::ToNextGuide`]. So a closed loop without cuts and
+/// with one guide moves along with it, unscaled. Except where the influence reaches to the next sharp side edge and
+/// that guide makes a surface of revolution ([`revolves`]): then the ring is scaled and turned about its centre onto it
+/// ([`LoftGuidance::Ring`]). Empty for a piece of a stretch without guides.
 ///
 /// Special case: straight guides between two sections move nothing. Such a guide runs from the point of the first
 /// section to that of the last, as the ruled loft does at that end, and its parameter runs in proportion to v as the
@@ -305,6 +309,7 @@ struct PieceGuidance {
 /// - `matching`: the matched sections.
 /// - `guides`: the guides of the loft.
 /// - `sharp`: per side edge of the outer chain whether it is sharp in some section.
+/// - `influence`: how far the move of a guide reaches.
 ///
 /// # Cost
 /// O(pieces²) for the anchors and fractions of every piece, the lengths of the pieces once.
@@ -313,9 +318,23 @@ fn outer_guidance(
     matching: &Matching,
     guides: &[SheetGuide],
     sharp: &[bool],
+    influence: GuideInfluence,
 ) -> Vec<Option<PieceGuidance>> {
     let chain = &matching.loops[0];
     let m = chain.pieces.len();
+    let map = match influence {
+        GuideInfluence::ToNextSharp => StretchMap::Affine,
+        GuideInfluence::ToNextGuide => StretchMap::Identity,
+    };
+    // The side edges a stretch ends at: the sharp ones, or with an influence past them the ends of an open chain.
+    let rails = chain.rails.len();
+    let cut: Vec<bool> = (0..rails)
+        .map(|r| match influence {
+            GuideInfluence::ToNextSharp => sharp[r],
+            GuideInfluence::ToNextGuide => !chain.closed && (r == 0 || r + 1 == rails),
+        })
+        .collect();
+    let rings = influence == GuideInfluence::ToNextSharp;
     let normals: Vec<Vec3> = matching
         .sections
         .iter()
@@ -346,7 +365,7 @@ fn outer_guidance(
     if chain.rails.is_empty() {
         return vec![guide_on(matching, 0).map(|g| {
             let ends = [GuidedEnd::Guide(0); 2];
-            if revolves(world, matching, guides, g) {
+            if rings && revolves(world, matching, guides, g) {
                 return ring(g, ends);
             }
             PieceGuidance {
@@ -355,6 +374,7 @@ fn outer_guidance(
                     normals: normals.clone(),
                     between: [0, 0],
                     fractions: [0.0, 1.0],
+                    map,
                 },
                 indices: vec![g],
                 ends,
@@ -369,10 +389,9 @@ fn outer_guidance(
                 .iter()
                 .all(|p| matches!(p.curve, Curve::Line(_)))
     };
-    let rails = chain.rails.len();
-    let corners: Vec<usize> = (0..rails).filter(|&r| sharp[r]).collect();
+    let corners: Vec<usize> = (0..rails).filter(|&r| cut[r]).collect();
     let guided: Vec<usize> = (0..rails).filter(|&r| guide_on(matching, r).is_some()).collect();
-    let revolving = (corners.is_empty() && guided.len() == 1)
+    let revolving = (rings && corners.is_empty() && guided.len() == 1)
         .then(|| guide_on(matching, guided[0]).expect("a guided side edge"))
         .filter(|&g| revolves(world, matching, guides, g));
     if let Some(g) = revolving {
@@ -393,12 +412,12 @@ fn outer_guidance(
         .iter()
         .map(|p| p.iter().map(|q| world.edge(q.edge).length()).sum::<f64>() / p.len() as f64)
         .collect();
-    // A loop with fewer than two sharp side edges is one stretch that closes: it ends at the side edge it begins at.
+    // A loop with fewer than two cuts is one stretch that closes: it ends at the side edge it begins at.
     let closed = chain.closed && corners.len() < 2;
     let mut out: Vec<Option<PieceGuidance>> = (0..m).map(|_| None).collect();
-    // Each stretch by the side edge it begins at and the number of its pieces: around a loop from every sharp side
-    // edge to the next (from side edge 0 where it has none), along an open chain between two sharp side edges that
-    // follow each other, its ends among them.
+    // Each stretch by the side edge it begins at and the number of its pieces: around a loop from every cut to the
+    // next (from side edge 0 where it has none), along an open chain between two cuts that follow each other, its
+    // ends among them.
     let stretches: Vec<(usize, usize)> = if !chain.closed {
         corners.windows(2).map(|pair| (pair[0], pair[1] - pair[0])).collect()
     } else if closed {
@@ -444,7 +463,7 @@ fn outer_guidance(
                     indices.push(g);
                     LoftAnchor::Guide(loft_guide(g))
                 }
-                None if sharp[r] => LoftAnchor::Kept(kept(r)),
+                None if cut[r] => LoftAnchor::Kept(kept(r)),
                 None => continue,
             };
             anchors.push(anchor);
@@ -492,6 +511,7 @@ fn outer_guidance(
                     normals: normals.clone(),
                     between: [a, b],
                     fractions,
+                    map,
                 },
                 indices: indices.clone(),
                 ends: [end_at(w), end_at(w + 1)],
@@ -654,7 +674,7 @@ fn same_side(all: &mut Option<bool>, side: Option<bool>, end: SweepEnd) -> Resul
 /// See [`crate::OperationsWorld::loft`].
 #[allow(
     clippy::too_many_arguments,
-    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft with their influence"
 )]
 pub(crate) fn loft(
     world: &mut World,
@@ -663,6 +683,7 @@ pub(crate) fn loft(
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
+    influence: GuideInfluence,
     body: Name,
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
@@ -673,14 +694,14 @@ pub(crate) fn loft(
             kind: BodyKind::Solid,
             name: body,
         };
-        lofted(world, &matching, guides, target, name)
+        lofted(world, &matching, guides, influence, target, name)
     })
 }
 
 /// See [`crate::OperationsWorld::loft_surface`].
 #[allow(
     clippy::too_many_arguments,
-    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft with their influence"
 )]
 pub(crate) fn loft_surface(
     world: &mut World,
@@ -689,6 +710,7 @@ pub(crate) fn loft_surface(
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
+    influence: GuideInfluence,
     body: Name,
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<Vec<BodyId>, LoftError> {
@@ -704,7 +726,7 @@ pub(crate) fn loft_surface(
             kind: BodyKind::Sheet,
             name: body,
         };
-        let sheet = lofted(world, &matching, guides, target, name)?;
+        let sheet = lofted(world, &matching, guides, influence, target, name)?;
         Ok(sheet_bodies(world, sheet))
     })
 }
@@ -725,6 +747,7 @@ fn lofted(
     world: &mut World,
     matching: &Matching,
     guides: &[SheetGuide],
+    influence: GuideInfluence,
     target: Target,
     mut name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
@@ -746,7 +769,7 @@ fn lofted(
         // turns: not smooth, and the maps of the sections stay affine there. A straight guide between two pieces that
         // both stay the loft without guides moves nothing and keeps the side edge as the loft has it.
         let sharp: Vec<bool> = smooth[0].iter().map(|&s| !s).collect();
-        let outer = outer_guidance(world, matching, guides, &sharp);
+        let outer = outer_guidance(world, matching, guides, &sharp, influence);
         // Per place where a piece of the outer chain begins or the open chain ends: whether its side edge runs along
         // a guide that a piece beside it follows, and whether the map of the stretch of its piece misses an anchor.
         let chain = &matching.loops[0];

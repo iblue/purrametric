@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, cos, sin, sqrt};
-use pm_operations::{LoftError, SweepEnd};
+use pm_operations::{GuideInfluence, LoftError, SweepEnd};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit, SketchRef, SplitPlace};
 use pm_topology::{BodyKind, Closedness};
 
@@ -1224,6 +1224,31 @@ fn an_arc_of_a_sketch_guides_two_circles_into_the_belt_of_a_torus() {
     assert_close(volumes(&part, at)[0], belt_volume());
     // The guide holds its side edge: no connector to drag there.
     assert!(connectors_of(&part, at).connectors.is_empty());
+}
+
+#[test]
+fn to_the_next_guide_an_arc_of_a_sketch_moves_two_circles_along_unscaled() {
+    // The influence of the guides reaches round the ring to the guide itself: every point moves by its move, so every
+    // horizontal section is the circle of radius 3 moved along x, π · 9 · 2 in all, where the default scales the ring
+    // into the belt of the torus.
+    let (mut part, regions, guide, arc, _) = circles_and_a_meridian();
+    let guides = vec![reference(&part, guide, &arc)];
+    let name = part.new_feature_name(Token::Loft);
+    let feature = LoftFeature::new(
+        name,
+        regions,
+        None,
+        Vec::new(),
+        guides,
+        LoftPoints::NONE,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
+    assert_eq!(feature.influence(), GuideInfluence::ToNextSharp, "the default");
+    let feature = feature.with_influence(GuideInfluence::ToNextGuide);
+    assert_eq!(feature.influence(), GuideInfluence::ToNextGuide);
+    let at = part.insert(Feature::Loft(feature));
+    part.regenerate(at).map_err(|f| f.error).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 18.0 * PI);
 }
 
 #[test]

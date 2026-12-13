@@ -12,7 +12,9 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, World};
 
 use super::operation_tests::{line_and_arc_from, namer, square_of};
 use super::tests::sheet;
-use super::{LoftCell, LoftEnds, LoftError, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide};
+use super::{
+    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
+};
 use crate::prelude::*;
 use crate::tests::{name, name_edges_and_vertices, segment};
 use crate::{CurveProfile, ProfileContour, SweepEnd};
@@ -48,8 +50,38 @@ fn loft_curves(
     body: Name,
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
+    loft_curves_under(
+        world,
+        sections,
+        connections,
+        guides,
+        GuideInfluence::ToNextSharp,
+        body,
+        name,
+    )
+}
+
+/// As [`loft_curves`], with the guides acting under `influence`.
+fn loft_curves_under(
+    world: &mut World,
+    sections: &mut [CurveProfile],
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+    influence: GuideInfluence,
+    body: Name,
+    name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+) -> Result<BodyId, LoftError> {
     let mut of_curves: Vec<LoftProfile> = sections.iter().cloned().map(LoftProfile::Curves).collect();
-    let lofted = world.loft_surface(&mut of_curves, LoftEnds::NONE, None, connections, guides, body, name);
+    let lofted = world.loft_surface(
+        &mut of_curves,
+        LoftEnds::NONE,
+        None,
+        connections,
+        guides,
+        influence,
+        body,
+        name,
+    );
     for (section, lofted) in sections.iter_mut().zip(of_curves) {
         let LoftProfile::Curves(curves) = lofted else {
             unreachable!("the sections stay curves");
@@ -150,6 +182,7 @@ fn an_open_loft_is_the_loft_of_the_loops_it_is_cut_from_without_the_face_of_the_
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 2),
             namer(),
         )
@@ -439,6 +472,48 @@ fn a_guide_through_the_ends_of_the_sections_leads_the_boundary_edge() {
         "{measured} against {}",
         4.0 + segment
     );
+}
+
+#[test]
+fn a_guide_through_an_end_reaches_to_the_sharp_corner_or_past_it_to_the_other_end() {
+    // The polyline from the origin to (2, 0) and on to (2, 2), its start guided along the arc that bulges to x = √3 − 2
+    // at z = 1. To the next sharp side edge the corner stays where the loft puts it; to the next guide the move reaches
+    // past it to the kept end, and the corner, halfway, moves by half the move of the guide.
+    let bulge_at_middle = sqrt(3.0) - 2.0;
+    for (influence, corner_x) in [
+        (GuideInfluence::ToNextSharp, 2.0),
+        (GuideInfluence::ToNextGuide, 2.0 + bulge_at_middle / 2.0),
+    ] {
+        let mut world = World::new();
+        let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)];
+        let mut sections = vec![chain(&mut world, 0, &corners, 0.0), chain(&mut world, 1, &corners, 2.0)];
+        let body = loft_curves_under(
+            &mut world,
+            &mut sections,
+            &[],
+            &[bulge()],
+            influence,
+            name(Token::Body, 2),
+            namer(),
+        )
+        .expect("a loft of curves");
+        checked(&mut world, sections, body);
+        let middle_of = |from: Vec3, to: Vec3| {
+            let edge = world.body(body).edges().find(|e| {
+                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+                ends.iter().any(|p| p.dist(from) < 1e-9) && ends.iter().any(|p| p.dist(to) < 1e-9)
+            });
+            let edge = edge.expect("a side edge between points of the sections");
+            edge.curve().eval((edge.t0() + edge.t1()) / 2.0)
+        };
+        let corner = middle_of(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0));
+        assert!(
+            corner.dist(Vec3::new(corner_x, 0.0, 1.0)) < 1e-9,
+            "{influence:?}: {corner:?}"
+        );
+        let end = middle_of(Vec3::new(2.0, 2.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        assert!(end.dist(Vec3::new(2.0, 2.0, 1.0)) < 1e-9, "{influence:?}: {end:?}");
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! it, its limit points from the layout of that cage, and the distance of those points from the geometry they follow.
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
-use pm_protocol::feature::{BasePlane, PlaneChoice};
+use pm_protocol::feature::{BasePlane, GuideInfluence, PlaneChoice};
 use pm_protocol::measure::{IsolineDirections, MeasureItemView};
 use pm_protocol::model::{CurveKind, ViewKind};
 use pm_protocol::sketch::FrameView;
@@ -532,6 +532,7 @@ fn loft_cage() -> (Cage3, Vec<NameId>) {
                 start: None,
                 connections: vec![],
                 guides: vec![],
+                influence: GuideInfluence::ToNextSharp,
                 first_point: None,
                 last_point: None,
                 result: ProfileResult::Solid {

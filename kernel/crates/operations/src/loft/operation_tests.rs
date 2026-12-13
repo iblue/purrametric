@@ -16,7 +16,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
 
 use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, sheets, square, vertex_at};
-use super::{LoftCell, LoftEnds, LoftError, LoftPoint, SheetConnection, SheetGuide};
+use super::{GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
 use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -71,6 +71,18 @@ fn lofted_along(
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> (BodyId, f64, usize) {
+    lofted_under(world, sections, start, connections, guides, GuideInfluence::ToNextSharp)
+}
+
+/// As [`lofted_along`], with the guides acting under `influence`.
+fn lofted_under(
+    world: &mut World,
+    sections: &[BodyId],
+    start: Option<pm_topology::VertexId>,
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+    influence: GuideInfluence,
+) -> (BodyId, f64, usize) {
     let solid = world
         .loft(
             sections,
@@ -78,6 +90,7 @@ fn lofted_along(
             start,
             connections,
             guides,
+            influence,
             name(Token::Body, 2),
             namer(),
         )
@@ -360,6 +373,7 @@ fn sheets_against_solid(sections: impl Fn(&mut World) -> Vec<BodyId>) -> (World,
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 2),
             namer(),
         )
@@ -442,6 +456,7 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 2),
             |_, cell| {
                 cells.push(format!("{cell:?}"));
@@ -468,6 +483,7 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 3),
             namer()
         ),
@@ -624,6 +640,7 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
             None,
             &[],
             &[],
+            GuideInfluence::ToNextSharp,
             name(Token::Body, 2),
             |w, cell| {
                 cells.push(format!("{cell:?}"));
@@ -672,7 +689,16 @@ fn failures_of_the_loft() {
     let mut world = World::new();
     let a = sheet(&mut world, &[square(0.0)], 0.0, false);
     let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
-    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
     assert_eq!(result.err(), Some(LoftError::TooShort(1)));
 
     // A square below, a C-shape above: a piece of the square running along −x is matched to the inner side of the C
@@ -690,7 +716,16 @@ fn failures_of_the_loft() {
         (-2.0, 2.0),
     ];
     let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
-    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
     assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
 
     // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
@@ -725,7 +760,16 @@ fn failures_of_the_loft() {
         corners,
     };
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
     assert_eq!(result.err(), Some(LoftError::Folds(1)));
 
     // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
@@ -734,7 +778,16 @@ fn failures_of_the_loft() {
     let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
     let top = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
     assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
 
     // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
@@ -745,7 +798,16 @@ fn failures_of_the_loft() {
     let turned = regular(4, 1.5 * sqrt(2.0), FRAC_PI_2, (0.0, 0.0));
     let b = sheet(&mut world, &[polygon(&turned, 3.0), hole(3.0)], 3.0, false);
     let bodies = world.bodies().live();
-    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        LoftEnds::NONE,
+        None,
+        &[],
+        &[],
+        GuideInfluence::ToNextSharp,
+        name(Token::Body, 2),
+        namer(),
+    );
     assert_eq!(result.err(), Some(LoftError::CrossesItself));
     assert_eq!(world.bodies().live(), bodies, "the result is removed");
 }
@@ -813,6 +875,7 @@ fn connections_that_cross_fail() {
         None,
         &[first, second, third],
         &[],
+        GuideInfluence::ToNextSharp,
         name(Token::Body, 2),
         namer(),
     );
@@ -1030,6 +1093,44 @@ fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge()
     assert_eq!(guided, 2);
 }
 
+/// The volume of the solid between z = 0 and 2 whose section at the height z is the circle of radius 3 about the z
+/// axis with every point moved along x by the blend of the moves of the two meridians on ±x, b(z) and −b(z) with b(z)
+/// = R + √(4 − (z − 1)²) − 3, in proportion to the angle between them: x = 3 cos θ + b (1 − 2θ/π) on the half from +x,
+/// y = 3 sin θ. Its area is 9π + 3b ∮ g cos θ dθ = 9π + 24b/π, the volume 18π + 24/π ∫ b dz = 18π + 24/π (2R + √3 +
+/// 2π/3 − 6).
+fn blended_belt_volume() -> f64 {
+    18.0 * PI + 24.0 / PI * (2.0 * torus_axis_radius() + sqrt(3.0) + 2.0 * PI / 3.0 - 6.0)
+}
+
+#[test]
+fn to_the_next_guide_two_meridians_move_two_circles_by_the_blend_of_their_moves() {
+    // Without the affine map every point of the circles moves by the moves of the two guides beside it, blended by the
+    // fraction of the way between them: the circle shifts along x, by less than the ellipse of the affine map widens.
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
+    let (_, volume, faces) = lofted_under(&mut world, &[a, b], None, &[], &guides, GuideInfluence::ToNextGuide);
+    assert_eq!(faces, 4, "two caps and a side face on each side of the guides");
+    assert_volume(volume, blended_belt_volume());
+    assert!(blended_belt_volume() < stretched_belt_volume());
+}
+
+#[test]
+fn to_the_next_guide_one_guide_at_a_corner_moves_the_whole_square_along() {
+    // The square of side 2 from z = 0 to 2, its corner (1, 1) guided along an arc out along the diagonal: the guide
+    // reaches past the sharp corners round to itself, so every horizontal section is the square moved, 4 · 2 in all.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0, 2.0)], 2.0, false);
+    let out = Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+    let s = sqrt(2.0) / 2.0;
+    let r = (1.0 + s * s) / (2.0 * s);
+    let guide = arc_guide(Vec3::new(1.0, 1.0, 1.0) - out * (r - s), r, out, (0.0, 2.0));
+    let (_, volume, faces) = lofted_under(&mut world, &[a, b], None, &[], &[guide], GuideInfluence::ToNextGuide);
+    assert_eq!(faces, 6);
+    assert_volume(volume, 8.0);
+}
+
 #[test]
 fn failures_of_guides() {
     let piece = |from: Vec3, to: Vec3| {
@@ -1054,6 +1155,7 @@ fn failures_of_guides() {
                 None,
                 &[],
                 &[guide],
+                GuideInfluence::ToNextSharp,
                 name(Token::Body, 2),
                 namer(),
             )
@@ -1275,12 +1377,21 @@ fn lofted_to(world: &mut World, sections: &[BodyId], ends: LoftEnds) -> (BodyId,
     let mut apexes = 0;
     let mut names = namer();
     let solid = world
-        .loft(sections, ends, None, &[], &[], name(Token::Body, 2), |world, cell| {
-            if matches!(cell, LoftCell::Apex(_)) {
-                apexes += 1;
-            }
-            names(world, cell)
-        })
+        .loft(
+            sections,
+            ends,
+            None,
+            &[],
+            &[],
+            GuideInfluence::ToNextSharp,
+            name(Token::Body, 2),
+            |world, cell| {
+                if matches!(cell, LoftCell::Apex(_)) {
+                    apexes += 1;
+                }
+                names(world, cell)
+            },
+        )
         .expect("a loft");
     for &s in sections {
         world.remove_body(s);
@@ -1411,7 +1522,16 @@ fn the_sheets_of_a_loft_to_a_point_are_its_side_faces() {
         end: Some(point(Vec3::new(0.0, 0.0, 3.0))),
     };
     let sheets = world
-        .loft_surface(&mut sheets(&[a]), top, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_surface(
+            &mut sheets(&[a]),
+            top,
+            None,
+            &[],
+            &[],
+            GuideInfluence::ToNextSharp,
+            name(Token::Body, 2),
+            namer(),
+        )
         .expect("a loft");
     world.remove_body(a);
     name_edges_and_vertices(&mut world);
@@ -1432,7 +1552,16 @@ fn a_point_in_the_plane_beside_it_or_beside_holes_fails() {
         end: Some(point(Vec3::new(5.0, 0.0, 0.0))),
     };
     let error = world
-        .loft(&[a], flat, None, &[], &[], name(Token::Body, 2), namer())
+        .loft(
+            &[a],
+            flat,
+            None,
+            &[],
+            &[],
+            GuideInfluence::ToNextSharp,
+            name(Token::Body, 2),
+            namer(),
+        )
         .err();
     assert_eq!(error, Some(LoftError::PointTooNear(SweepEnd::End)));
     let hole = circle(Vec3::ZERO, 1.0, Direction::Against);
@@ -1442,7 +1571,16 @@ fn a_point_in_the_plane_beside_it_or_beside_holes_fails() {
         end: None,
     };
     let error = world
-        .loft(&[b], above, None, &[], &[], name(Token::Body, 3), namer())
+        .loft(
+            &[b],
+            above,
+            None,
+            &[],
+            &[],
+            GuideInfluence::ToNextSharp,
+            name(Token::Body, 3),
+            namer(),
+        )
         .err();
     assert_eq!(error, Some(LoftError::HolesToPoint(SweepEnd::Start)));
 }

@@ -4464,6 +4464,7 @@ mod tests {
                 normals: vec![Vec3::Z; 2],
                 between: [0, 1],
                 fractions: [0.0, 1.0],
+                map: crate::StretchMap::Affine,
             },
         )))
     }

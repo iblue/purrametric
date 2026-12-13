@@ -264,6 +264,7 @@ describe('the connectors of the open page', () => {
               start: null,
               connections: [],
               guides: [],
+              influence: 'toNextSharp',
               firstPoint: null,
               lastPoint: null,
               result: { type: 'solid', operation: { type: 'newBody' } },

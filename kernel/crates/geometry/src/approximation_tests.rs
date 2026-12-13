@@ -16,8 +16,8 @@ use crate::test_support::{
 use crate::{
     Approximation, BlendSurface, ChainPiece, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse,
     ExtrusionSurface, Frame, Frame2, GuidedLoftSurface, KnotVector, Line, Line2, LoftAnchor, LoftBlend, LoftGuidance,
-    LoftGuide, LoftSection, LoftSurface, NurbsCurve, NurbsSurface, PCurve, Plane, SectionMap, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
+    LoftGuide, LoftSection, LoftSurface, NurbsCurve, NurbsSurface, PCurve, Plane, SectionMap, Sphere, StretchMap,
+    Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -159,6 +159,7 @@ fn segment_guided_by(chain: CurveChain, parameters: Vec<f64>) -> GuidedLoftSurfa
             normals: vec![Vec3::Z, Vec3::Z],
             between: [0, 1],
             fractions: [0.0, 1.0],
+            map: StretchMap::Affine,
         },
     )
 }

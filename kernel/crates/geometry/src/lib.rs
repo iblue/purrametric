@@ -198,7 +198,7 @@ pub use fit::{
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
 pub use grid_map::{GridMap, GridNode};
-pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};
+pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide, StretchMap};
 pub use interpolation::{CubicEnds, INTERPOLATION_DEGREE, centripetal_nodes};
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, clamp_ends, insert_knot,
