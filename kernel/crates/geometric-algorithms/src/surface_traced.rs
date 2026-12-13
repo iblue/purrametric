@@ -8093,7 +8093,9 @@ impl<'s> Search<'s> {
                 continue;
             }
             // The seed on the part itself, beyond the radius of the crossing where the surfaces cut across: its first
-            // node there from an end at the crossing, or else its other end.
+            // node there from an end at the crossing, or else its other end. In a zone of touch of its curve that end
+            // is the foot of the guide on a, within the tolerance of b and no point of both surfaces: the seed is that
+            // foot pulled onto both, as the seed of every start point is, and none where they do not cut across there.
             let end = usize::from(!at_crossing[0]);
             let seed = match self.node_away(&part, end, p.position, at.radius) {
                 Some(node) => node.point(),
@@ -8102,9 +8104,13 @@ impl<'s> Search<'s> {
                         unreachable!("a branch that passes a crossing farther than the tolerance is traced");
                     };
                     let far = if end == 1 { part.t0 } else { part.t1 };
-                    curve
-                        .exact(far)
-                        .map_err(|_| IntersectionError::NotConverged(part.curve.eval(far)))?
+                    let not_found = || IntersectionError::NotConverged(part.curve.eval(far));
+                    let exact = curve.exact(far).map_err(|_| not_found())?;
+                    if curve.in_zone(far) {
+                        self.seed(&exact).ok_or_else(not_found)?
+                    } else {
+                        exact
+                    }
                 }
             };
             // A seed on a piece rebuilt at this crossing already would trace that piece again: two branches that join

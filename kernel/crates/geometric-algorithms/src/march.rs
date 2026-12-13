@@ -2612,8 +2612,13 @@ impl TracedBranch {
         self.piece_chunk(direction, k).is_some()
     }
 
-    /// True if t lies in a zone of touch, see [`TracedBranch::zone_ranges`].
-    fn in_zone(&self, t: f64) -> bool {
+    /// True if t lies in a zone of touch, see [`TracedBranch::zone_ranges`]: there the exact point of the branch
+    /// ([`TracedBranch::exact`]) is the foot of its guide on a, which lies within the tolerance of b and is no point
+    /// of both surfaces.
+    ///
+    /// # Cost
+    /// O(1) once the ranges of the zones are built; building them traces the guide to its ends with a zone.
+    pub(crate) fn in_zone(&self, t: f64) -> bool {
         // The ends of the ranges are nodes of the guide, where the foot of the guide and the corrector agree: a tie
         // changes nothing.
         self.zone_ranges().iter().flatten().any(|&(lo, hi)| {
@@ -3905,13 +3910,16 @@ impl TracedBranch {
     }
 
     /// The exact point of the intersection at t: the point of the guide at t pulled onto both surfaces in the plane
-    /// perpendicular to the tangent of the guide. For checks, and for a seed on a branch where its guide has no node.
+    /// perpendicular to the tangent of the guide; in a zone of touch ([`TracedBranch::in_zone`]) the foot of the guide
+    /// on a with the foot of that on b, a point of a within the tolerance of b. For checks, and outside a zone of
+    /// touch for a seed on a branch where its guide has no node: in one the point is no seed, which lies on both
+    /// surfaces.
     ///
     /// # Preconditions
     /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
     ///
     /// # Errors
-    /// [`SolveError`] if the corrector does not converge.
+    /// [`SolveError`] if the corrector, or in a zone of touch a foot, does not converge.
     pub(crate) fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
         let (direction, span, local, turns) = self.locate_along(t);
         let chunk = self
