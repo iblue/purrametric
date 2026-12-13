@@ -9,6 +9,8 @@ import {
   changedPart,
   type ClientEvent,
   documentKind,
+  type EarlierFiles,
+  isUnlocated,
   KernelClient,
   replacedDocument,
   type RequestLogEntry,
@@ -184,6 +186,11 @@ export interface AppState {
   readonly canCancel: boolean;
   /** What the kernel is working on, if anything. */
   readonly busy: BusyState | null;
+  /**
+   * Since when the kernel of the earlier application locates a file the user opened, in milliseconds of the store's
+   * clock; none while it locates none.
+   */
+  readonly locating: number | null;
   /** The part as last applied, or none before the kernel sent one. */
   readonly part: Revived<PartView> | null;
   /**
@@ -368,8 +375,15 @@ export interface AppActions {
    * returns the same promise; after the kernel was unreachable it tries again.
    */
   start(): Promise<void>;
-  /** Cancels the running request, if the transport can. */
+  /** Cancels the running request, if the transport can, and the locating of a file of the earlier application. */
   cancel(): void;
+  /**
+   * The content of a file the user chose as the kernel takes it: a file of the earlier application that is not
+   * located is located by the earlier kernel first, which regenerates its part once. None if that kernel did not
+   * locate it (the user is told) or the user cancelled. Every other content is returned as it is, also a file of the
+   * earlier application where the page has no earlier kernel: this kernel then refuses it.
+   */
+  takeFile(content: string): Promise<string | null>;
   /** Replaces the document by an empty, unnamed part. */
   newPart(): Promise<void>;
   /** Replaces the document by an empty, unnamed assembly whose root definition the kernel labels `label`. */
@@ -447,7 +461,7 @@ export interface AppActions {
   captureBug(objects: readonly NameId[]): Promise<BugCapture | null>;
   /**
    * Replaces the part by the content of a file, which takes `name` (e.g. that of the file), or none; the library does
-   * not hold it.
+   * not hold it. A file of the earlier application is located first ([`takeFile`]); if it is not, nothing is opened.
    *
    * # Preconditions
    * `name` is a part name (see `partName`) or none.
@@ -804,12 +818,15 @@ export interface AppDependencies {
   readonly specNames: SpecNames;
   /** The numbers the parameters of features have, to keep the expressions of a draft to those. */
   readonly specNumbers: SpecNumbers;
+  /** What locates the files of the earlier application; none where the page has no kernel of that application. */
+  readonly earlier: EarlierFiles | null;
 }
 
 const INITIAL_STATE: AppState = {
   connection: { status: 'connecting' },
   canCancel: false,
   busy: null,
+  locating: null,
   part: null,
   views: EMPTY_VIEWS,
   names: EMPTY_NAMES,
@@ -889,6 +906,8 @@ function withQuality(
 export function createApp(dependencies: AppDependencies): App {
   const store = createStore<AppState>()(() => INITIAL_STATE);
   let nextNotice = 1;
+  /** How many files the earlier kernel locates now: the state says since when while it locates any. */
+  let located = 0;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
   let featurePageNumber = 0;
@@ -1660,7 +1679,32 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     cancel() {
+      dependencies.earlier?.cancel();
       client.cancel();
+    },
+
+    async takeFile(content) {
+      const { earlier } = dependencies;
+      if (earlier === null || !isUnlocated(content)) {
+        return content;
+      }
+      located += 1;
+      store.setState((state) => ({ locating: state.locating ?? dependencies.now() }));
+      const outcome = await earlier.locate(content);
+      located -= 1;
+      if (located === 0) {
+        store.setState({ locating: null });
+      }
+      switch (outcome.kind) {
+        case 'located':
+          return outcome.content;
+        case 'cancelled':
+          return null;
+        case 'refused':
+        case 'failed':
+          notify('error', { kind: 'notLocated', cause: outcome.kind, detail: outcome.detail });
+          return null;
+      }
     },
 
     async newPart() {
@@ -1763,7 +1807,13 @@ export function createApp(dependencies: AppDependencies): App {
       if (name !== null) {
         assertPartName(name);
       }
-      return openContent(content, { name, stored: false });
+      const open = async () => {
+        const taken = await actions.takeFile(content);
+        if (taken !== null) {
+          await openContent(taken, { name, stored: false });
+        }
+      };
+      return open();
     },
 
     openStored(name) {

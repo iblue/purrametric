@@ -30,6 +30,7 @@ function context() {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   const reporter = createBugReporter({ app, client: { report: () => Promise.resolve('bug-reports/r') } });
   return { reporter, context: currentCommandContext(app, createUiStore('en'), ENVIRONMENT, null, null, reporter) };

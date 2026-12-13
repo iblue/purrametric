@@ -21,6 +21,7 @@ const STATE = createApp({
   now: () => 0,
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  earlier: null,
 }).store.getState();
 
 /** The one field of a point's page. */

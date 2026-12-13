@@ -70,6 +70,7 @@ describe('the boolean feature', () => {
       now: () => 0,
       specNames: SPEC_NAMES,
       specNumbers: SPEC_NUMBERS,
+      earlier: null,
     }).store.getState();
     expect(newBoolean(state, 'solid')).toEqual({ type: 'boolean', operation: { type: 'unite', bodies: [] } });
   });
@@ -83,6 +84,7 @@ describe('the boolean feature', () => {
       now: () => 0,
       specNames: SPEC_NAMES,
       specNumbers: SPEC_NUMBERS,
+      earlier: null,
     }).store.getState();
     expect(newBoolean(state, 'surface')).toEqual({
       type: 'boolean',

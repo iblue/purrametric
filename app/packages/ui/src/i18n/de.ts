@@ -1380,6 +1380,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Rechnet… {seconds} s',
+  'busy.locating': 'Der frühere Kernel liest die Datei… {seconds} s',
 
   'connection.connecting': 'Verbinde mit dem Kernel…',
   'connection.retry': 'Erneut versuchen',
@@ -1561,6 +1562,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
   'notice.fileUnwritable': 'Die Datei „{file}“ ließ sich dort nicht speichern.',
+  'notice.notLocated.refused':
+    'Der Kernel der früheren Anwendung nimmt diese Datei nicht: Sie ist kein Teil und keine Baugruppe, die jene ' +
+    'Anwendung gespeichert hat.',
+  'notice.notLocated.failed':
+    'Die Datei wurde nicht geöffnet: Der Kernel der früheren Anwendung, der sie zuerst lesen muss, ließ sich nicht ' +
+    'laden oder brach bei der Arbeit ab.',
   'notice.translationStopped': '{where} {cause}',
   'notice.translationStopped.withRest': '{where} {cause} {rest}',
   'notice.translationStopped.where': 'Die Übersetzung der Datei endete an ihrem Feature {position}.',

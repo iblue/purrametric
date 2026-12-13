@@ -100,6 +100,7 @@ async function setup(capture = true, failure: Error | null = null, autosave: str
     now: () => 0,
     specNames: REGION_NAMES,
     specNumbers: () => [],
+    earlier: null,
   });
   await app.actions.start();
   const sent: BugReportRequest[] = [];

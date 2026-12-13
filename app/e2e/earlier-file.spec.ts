@@ -1,9 +1,10 @@
 // A part file of the earlier application, as a user opens it, against the real kernel: a located file opens as its
 // translation, named after the file; a translation that stops opens the part as far as it went and tells where it
-// ended and why; a file that is not located is refused with the reason, and the part before it stays.
+// ended and why; a file as the earlier application saved it is located first, by the kernel of that application,
+// which the page loads for it; a file that kernel does not take does not open, and the part before it stays.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, chooseFile, expect, openFile, snapshot, test } from './fixtures';
 
 /** The faces of the box the old part builds. */
 const BOX_FACES = 6;
@@ -90,10 +91,34 @@ test('a located file of the earlier application opens as its translation, as far
   ).toBeVisible();
   expect((await snapshot(page)).features.map((feature) => feature.type)).toEqual(['sketch', 'extrude']);
   expect((await snapshot(page)).faces).toBe(BOX_FACES);
+});
 
-  // As the earlier application saved it, the file is not located: it is refused with the reason, and the part stays.
+test('a file as the earlier application saved it is located by the kernel of that application', async ({
+  page,
+  kernel,
+}) => {
+  await start(page, appUrl(kernel));
+  const title = page.getByTitle('Click to rename the part.');
+
+  // The page loads the earlier kernel, which regenerates the box and writes where its references resolve to; the
+  // located file opens as its translation.
+  const located = page.waitForResponse((response) => response.url().endsWith('/earlier/kernel.wasm'));
   await openFile(page, oldFile('saved.fwpart', oldBox(), false));
-  await expect(page.getByText(/This file was saved by the earlier application and is not located/)).toBeVisible();
-  await expect(title).toHaveText('groove');
+  expect((await located).ok()).toBe(true);
+  await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
+  await expect(title).toHaveText('saved');
+  expect((await snapshot(page)).features.map((feature) => [feature.type, feature.status])).toEqual([
+    ['sketch', 'ok'],
+    ['extrude', 'ok'],
+  ]);
+
+  // What is no part of the earlier application its kernel does not take: the user reads why, and the box stays.
+  await chooseFile(page, {
+    name: 'broken.fwpart',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'formwerk-part', version: 1, features: 'none' })),
+  });
+  await expect(page.getByText(/The kernel of the earlier application does not take this file/)).toBeVisible();
+  await expect(title).toHaveText('saved');
   expect((await snapshot(page)).faces).toBe(BOX_FACES);
 });

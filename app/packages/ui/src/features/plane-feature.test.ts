@@ -41,6 +41,7 @@ const STATE = createApp({
   now: () => 0,
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  earlier: null,
 }).store.getState();
 
 /** The parameters after `hit` was picked into the field `id` of `definition`. */

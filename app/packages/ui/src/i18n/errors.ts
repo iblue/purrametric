@@ -339,6 +339,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return translateMessage(locale, 'notice.fileUnreadable');
     case 'fileUnwritable':
       return translateMessage(locale, 'notice.fileUnwritable', { file: message.file });
+    case 'notLocated':
+      return translateMessage(locale, `notice.notLocated.${message.cause}`);
     case 'fontTooLarge':
       return translateMessage(locale, 'error.Font.TooLarge');
     case 'fontNotKept':

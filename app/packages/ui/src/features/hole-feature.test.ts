@@ -61,6 +61,7 @@ function stateWithBody(): AppState {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   }).store.getState();
   const main = composeView(
     EMPTY_VIEW,

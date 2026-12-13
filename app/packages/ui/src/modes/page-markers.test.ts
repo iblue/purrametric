@@ -99,6 +99,7 @@ function stateIn(mode: Mode): AppState {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   }).store.getState();
   return { ...state, mode };
 }

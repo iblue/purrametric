@@ -502,6 +502,7 @@ function initial(): AppState {
     now: () => 0,
     specNames: REGION_NAMES,
     specNumbers: () => [],
+    earlier: null,
   }).store.getState();
 }
 

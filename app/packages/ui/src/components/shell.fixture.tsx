@@ -1,5 +1,6 @@
 // Doubles for the tests of the components (used by tests only): a scripted kernel with a part of three features, a
 // viewer that records what it is asked, and an environment without dialogs.
+import type { EarlierFiles } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   type BasePlaneView,
@@ -1260,6 +1261,8 @@ export function renderShell(
     readonly library?: PartLibrary;
     /** The motion the user's system asks for when the frame starts; `full` by default. */
     readonly motion?: Motion;
+    /** What locates the files of the earlier application; by default the page has no kernel of that application. */
+    readonly earlier?: EarlierFiles;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -1281,6 +1284,7 @@ export function renderShell(
     now: () => clock++,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: options.earlier ?? null,
   });
   const environment = new EnvironmentDouble();
   environment.setMotion(options.motion ?? 'full');

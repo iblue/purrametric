@@ -3,7 +3,15 @@
 // opened through the shell. Only here is decided where the kernel of the desktop app runs.
 import '@purrametric/ui/styles.css';
 
-import { ipcChannel, keyValueAutosave, safeStorage, SessionTransport } from '@purrametric/kernel-client';
+import {
+  createEarlierWorker,
+  EARLIER_WASM_PATH,
+  EarlierKernel,
+  ipcChannel,
+  keyValueAutosave,
+  safeStorage,
+  SessionTransport,
+} from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
 import { browserFonts, desktopEnvironment, indexedDbLibrary, Shell, SPEC_NAMES, SPEC_NUMBERS } from '@purrametric/ui';
 import { availableViewer } from '@purrametric/viewer';
@@ -33,6 +41,9 @@ const app = createApp({
   now: () => performance.now(),
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  // The kernel of the earlier application locates its files in the page, as in the browser: a WebAssembly module in
+  // a worker of the webview, beside the native kernel of the app.
+  earlier: new EarlierKernel(createEarlierWorker, EARLIER_WASM_PATH),
 });
 createRoot(root).render(
   <StrictMode>

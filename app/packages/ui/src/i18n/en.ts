@@ -1336,6 +1336,7 @@ export const en = {
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Working… {seconds} s',
+  'busy.locating': 'The earlier kernel reads the file… {seconds} s',
 
   'connection.connecting': 'Connecting to the kernel…',
   'connection.retry': 'Try again',
@@ -1506,6 +1507,11 @@ export const en = {
   'notice.libraryFailed.write': 'The browser did not store the change; its storage may be full or disabled.',
   'notice.fileUnreadable': 'The file could not be read.',
   'notice.fileUnwritable': 'The file “{file}” could not be saved there.',
+  'notice.notLocated.refused':
+    'The kernel of the earlier application does not take this file: it is no part or assembly that application saved.',
+  'notice.notLocated.failed':
+    'The file was not opened: the kernel of the earlier application, which has to read it first, could not be ' +
+    'loaded or stopped while it worked.',
   'notice.translationStopped': '{where} {cause}',
   'notice.translationStopped.withRest': '{where} {cause} {rest}',
   'notice.translationStopped.where': 'The translation of the file ended at its feature {position}.',

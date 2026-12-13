@@ -13,6 +13,15 @@ export {
   safeStorage,
 } from './autosave';
 export { createKernelWorker } from './create-worker';
+export { createEarlierWorker } from './earlier/create-earlier-worker';
+export {
+  type CreateEarlierWorker,
+  EARLIER_WASM_PATH,
+  type EarlierFiles,
+  EarlierKernel,
+  type EarlierWorkerPort,
+  type Located,
+} from './earlier/earlier-kernel';
 export {
   type BytesText,
   bytesTextIn,
@@ -66,6 +75,7 @@ export {
   type DocumentKind,
   documentKind,
   EARLIER_FORMAT,
+  isUnlocated,
   type FontFile,
   KernelClient,
   type RequestOptions,

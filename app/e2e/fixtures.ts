@@ -158,6 +158,21 @@ export async function isEnabled(page: Page, command: string): Promise<boolean> {
 }
 
 /**
+ * Chooses a file in the library's dialog as a user does, through its "Open file…", without waiting for what the page
+ * does with it: a file the page does not send to the kernel (one the kernel of the earlier application does not take)
+ * is chosen so.
+ *
+ * # Preconditions
+ * No menu is open.
+ */
+export async function chooseFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await fileCommand(page, 'Open…');
+  await page.getByRole('button', { name: 'Open file…', exact: true }).click();
+  await (await chooser).setFiles(files);
+}
+
+/**
  * Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. Resolves
  * once the kernel has answered the opening and the page has taken its answer, which returns the page to the model: what
  * the test reads or does next is on the opened part, also where it equals the part before (the same part saved and
@@ -168,10 +183,7 @@ export async function isEnabled(page: Page, command: string): Promise<boolean> {
  */
 export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
   const before = await page.evaluate(() => window.purrametric?.store.getState().requestLog.at(-1)?.id ?? 0);
-  const chooser = page.waitForEvent('filechooser');
-  await fileCommand(page, 'Open…');
-  await page.getByRole('button', { name: 'Open file…', exact: true }).click();
-  await (await chooser).setFiles(files);
+  await chooseFile(page, files);
   await expect
     .poll(() =>
       page.evaluate(

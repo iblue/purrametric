@@ -48,6 +48,7 @@ const STATE: AppState = createApp({
   now: () => 0,
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  earlier: null,
 }).store.getState();
 
 /** An Edit Curve of the edge `EDGE` with two moves, the second weighted and placed at the point `POINT`. */

@@ -475,6 +475,7 @@ async function started(
     now: () => clock++,
     specNames: REGION_NAMES,
     specNumbers,
+    earlier: null,
   });
   await app.actions.start();
   return { app, transport, kernel, storage, library };
@@ -664,6 +665,7 @@ describe('createApp', () => {
       now: () => 0,
       specNames: REGION_NAMES,
       specNumbers: () => [],
+      earlier: null,
     });
     await app.actions.start();
     const { views } = app.store.getState();
@@ -1573,6 +1575,7 @@ describe('documents', () => {
       now: () => 0,
       specNames: REGION_NAMES,
       specNumbers: () => [],
+      earlier: null,
     });
     expect(app.store.getState().document).toEqual(BRACKET);
     await app.actions.start();
@@ -1827,6 +1830,7 @@ describe('fonts', () => {
       now: () => 0,
       specNames: REGION_NAMES,
       specNumbers: () => [],
+      earlier: null,
     });
     const opened = new Promise<unknown>((resolve) => {
       const unsubscribe = app.store.subscribe(({ connection }) => {

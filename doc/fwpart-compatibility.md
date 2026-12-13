@@ -22,6 +22,22 @@ A file the earlier kernel has located says so: it carries the marker `located` w
 
 The earlier kernel locates every feature of a file: those behind the rollback as the others, and a suppressed one aside, as if it ran, with its result dropped.
 
+### How a file gets located
+
+**The application carries the kernel of the earlier application and lets it locate the file when the user opens it.** The earlier kernel is frozen and built once as a WebAssembly module (`app/public/earlier/kernel.wasm`, checked in, with the commit and the command it was built from beside it; `app/scripts/build-earlier-kernel.mjs` builds it again from a checkout of the earlier repository). The page loads the module only when a file of the earlier application is opened that carries no marker, in a web worker of its own that ends with the file. It asks the module's service for `locate` with the document of the file, which regenerates the part once and answers the located document; that text goes to this kernel.
+
+The locating does not depend on how this kernel runs: the page locates the file and then sends it, to the kernel as WebAssembly in its worker as to the native kernel behind the debug server or in the desktop app, whose webview runs the earlier kernel as the browser does ([desktop.md](desktop.md)). The kernel itself never loads the earlier one, and a file that reaches it without a marker is refused.
+
+| The file the user chose | What happens |
+|---|---|
+| a file of this application, or a located file of the earlier one | goes to the kernel as it is |
+| a file of the earlier application without the marker | the earlier kernel locates it, the busy badge says so and can cancel it; the located file goes to the kernel |
+| one the earlier kernel does not take (no part or assembly of that application) | nothing opens; a notice says the earlier kernel does not take the file |
+| the earlier kernel cannot be loaded, or stops while it works (a bug of the earlier kernel on that part) | nothing opens; a notice says so |
+| the user cancels | nothing opens, without a notice |
+
+The same holds wherever the user chooses a file: Open, and the file of a component of an assembly.
+
 ### Where a translation ends
 
 **The translated part is the longest beginning of the old history that this kernel builds:** the features of the file in their order, up to the first that is not translated or that fails here. The reply that opens the file names that feature, the cause and how many features follow it.
@@ -52,14 +68,14 @@ What the translation met in detail (which option, which reference) is text for d
 
 ### How a file opens
 
-The file dialog of Open offers `.fwpart` beside the files of the application. The requests that take the content of a file take a located old file in its place: `OpenPart`, `OpenAssembly`, and the file of a component of an assembly (inserting it, replacing a definition, updating one from the library). The session tells the format by the `format` of the file, translates, and holds the part or the assembly as it holds any other; saved, it is a file of this application. The UI tells an old assembly from an old part by the `kind` of the located file.
+The file dialogs of Open and of the file of a component offer `.fwpart` beside the files of the application; the page lets the earlier kernel locate a file that is not located ([How a file gets located](#how-a-file-gets-located)). The requests that take the content of a file take a located old file in its place: `OpenPart`, `OpenAssembly`, and the file of a component of an assembly (inserting it, replacing a definition, updating one from the library). The session tells the format by the `format` of the file, translates, and holds the part or the assembly as it holds any other; saved, it is a file of this application. The UI tells an old assembly from an old part by the `kind` of the located file.
 
 ## Open points
 
 ### Prerequisites
 
 1. **The locator.** The tool of the earlier code base that writes the block `located` is lost: no file on disk carries one. It is rebuilt in the earlier code base. Besides the faces, sheets, sketch frames and points it wrote, the feature documents need from it: the placements of inserted parts, the elements, signs and held values of mates, the placements of pattern copies and the lumps of exploded keys ([assemblies.md](assemblies.md), [mates.md](mates.md)); the side a rib was built on and the directions of the chains of a thin feature (`located.ribs`, `located.chains`; [rib.md](rib.md), [thin-features.md](thin-features.md)); the curves of curve features (`located.curve`; [curve-features.md](curve-features.md)); the ends of a variable fillet ([fillet-variable.md](fillet-variable.md)); the corners of the net and the positions of the nodes of a Freeform ([freeform.md](freeform.md)); the direction a surface extrude went where the file does not tell its sign (`located.direction`: of curves without a `direction`, and of an Edge or the axis of a Face as its `direction`; [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space)). Until it exists, the translation of every feature is tested on small old parts written in the tests, and the part tests on the files of the corpus do not run.
-2. **How a user's file gets its block `located`.** Open, and the user's to decide. The old kernel has to regenerate the file once. Either the new application carries the old kernel as a module of its own that is loaded only when an old file is opened, or a last release of the earlier application writes located files and every user converts every file by hand while that application stays online. Recommendation: the module. The user then loses no part without doing anything, and a file opened once is saved in the new format; the price is the old kernel shipped frozen, which nobody extends.
+2. ~~**How a user's file gets its block `located`.**~~ Decided by the user (2026-12-13) and built: the application carries the earlier kernel as a module that is loaded when an old file is opened, checked in, and it works with the native kernel as with the kernel as WebAssembly ([How a file gets located](#how-a-file-gets-located)). The alternative was a last release of the earlier application that writes located files, with every user converting every file by hand while that application stays online. With the module the user loses no part without doing anything, and a file opened once is saved in the new format; the price is the old kernel shipped frozen, which nobody extends.
 3. ~~**Sketch constraints.** The translator brings sketches as solved geometry without constraints and dimensions; it maps them onto the constraints of this kernel (each old constraint has a counterpart; `raddiff` gets one by [sketch-radius-difference.md](sketch-radius-difference.md)). The 168 dimension expressions of the corpus carry over with it ([variables.md](variables.md)).~~ Built: [fwpart-sketches.md](fwpart-sketches.md) holds the rule and the tables. Open there: what a sketch refers to in the model (converted entities, reference geometry, pierce relations) is fixed where it is and does not follow the model yet; a sketch turned against the axes of this kernel has no horizontal and vertical.
 4. ~~**The translator in the product.** It moves from `pm-testing` into a crate of the product, reports codes for the i18n instead of English text, keeps a feature that fails in the tree as failed, and `OpenPart` recognises the old format.~~ Built: [The import](#the-import).
 

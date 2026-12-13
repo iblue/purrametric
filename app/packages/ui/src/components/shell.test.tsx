@@ -15,7 +15,7 @@ import {
   partName,
   type PartTests,
 } from '@purrametric/store';
-import type { BugReportRequest } from '@purrametric/kernel-client';
+import type { BugReportRequest, EarlierFiles, Located } from '@purrametric/kernel-client';
 import {
   encodeEnvelope,
   type EvaluationView,
@@ -48,6 +48,11 @@ import {
 afterEach(cleanup);
 
 /** A text in the language the tests render in (the browser prefers German). */
+/** The text of the busy badge while it shows, else none. */
+function reading(): string {
+  return document.querySelector('.busy-badge.on')?.textContent ?? '';
+}
+
 function t(key: MessageKey, params?: MessageParams): string {
   return translate('de', key, params);
 }
@@ -1127,6 +1132,48 @@ describe('The part as a document', () => {
     fireEvent.click(titleCommand(t('command.openPart')));
     fireEvent.click(await screen.findByRole('button', { name: t('library.openFile') }));
     expect(await screen.findByText(t('notice.fileUnreadable'))).toBeDefined();
+    expect(transport.requestsOf('openPart')).toHaveLength(1);
+  });
+
+  it('lets the earlier kernel locate a file of the earlier application before it opens, and can cancel that', async () => {
+    const saved = '{"format":"formwerk-part","features":[]}';
+    const located = '{"format":"formwerk-part","kind":"part","located":{"version":1},"features":[]}';
+    const ends: ((outcome: Located) => void)[] = [];
+    const earlier: EarlierFiles = {
+      locate: () => new Promise((resolve) => ends.push(resolve)),
+      cancel: () => ends.splice(0).forEach((end) => end({ kind: 'cancelled' })),
+    };
+    const { environment, transport } = renderShell({ earlier });
+    await row(feature('Sketch', 1));
+    environment.opened = { kind: 'read', name: 'bracket.fwpart', content: saved };
+    const openFile = async () => {
+      fireEvent.click(titleCommand(t('command.openPart')));
+      fireEvent.click(await screen.findByRole('button', { name: t('library.openFile') }));
+    };
+    // While the earlier kernel reads the file, the badge says so, and nothing is sent to the kernel.
+    const says = t('busy.locating', { seconds: 0 }).split('…')[0] ?? '';
+    await openFile();
+    await waitFor(() => expect(reading()).toContain(says));
+    expect(transport.requestsOf('openPart')).toEqual([]);
+    ends.splice(0).forEach((end) => end({ kind: 'located', content: located }));
+    await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual([located]));
+    await waitFor(() => expect(title().textContent).toBe('bracket'));
+    await waitFor(() => expect(reading()).not.toContain(says));
+    // Cancelled from the badge: the file is not opened, and no notice says so.
+    await openFile();
+    await waitFor(() => expect(reading()).toContain(says));
+    const badge = document.querySelector('.busy-badge.on');
+    if (!(badge instanceof HTMLElement)) {
+      throw new Error('the badge shows');
+    }
+    fireEvent.click(within(badge).getByRole('button', { name: t('common.cancel') }));
+    await waitFor(() => expect(reading()).not.toContain(says));
+    expect(transport.requestsOf('openPart')).toHaveLength(1);
+    // A file the earlier kernel does not take: the user reads why it did not open.
+    await openFile();
+    await waitFor(() => expect(reading()).toContain(says));
+    ends.splice(0).forEach((end) => end({ kind: 'refused', detail: 'no part document' }));
+    expect(await screen.findByText(t('notice.notLocated.refused'))).toBeDefined();
     expect(transport.requestsOf('openPart')).toHaveLength(1);
   });
 

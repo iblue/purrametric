@@ -2,7 +2,13 @@
 // which viewer draws the model.
 import '@purrametric/ui/styles.css';
 
-import { keyValueAutosave, safeStorage } from '@purrametric/kernel-client';
+import {
+  createEarlierWorker,
+  EARLIER_WASM_PATH,
+  EarlierKernel,
+  keyValueAutosave,
+  safeStorage,
+} from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
 import { browserEnvironment, browserFonts, indexedDbLibrary, Shell, SPEC_NAMES, SPEC_NUMBERS } from '@purrametric/ui';
 import { StrictMode } from 'react';
@@ -35,6 +41,8 @@ const app = createApp({
   now: () => performance.now(),
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  // The kernel of the earlier application locates its files in the page, whichever kernel the page talks to.
+  earlier: new EarlierKernel(createEarlierWorker, EARLIER_WASM_PATH),
 });
 exposeApp(app);
 createRoot(root).render(

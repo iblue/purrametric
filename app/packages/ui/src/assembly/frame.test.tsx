@@ -4,6 +4,7 @@
 // menu of a component acting on it, the bill of materials with its CSV, a page of the assembly in the left column (the
 // page of a mate previewing it), the page of a check of interference with its list and the region of a pair, and the
 // banner of a part edited in context.
+import type { EarlierFiles } from '@purrametric/kernel-client';
 import type { AssemblyRequest } from '@purrametric/protocol';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -268,6 +269,34 @@ describe('the frame on an assembly', () => {
       ]),
     );
     await waitFor(() => expect(rendered.app.store.getState().mode.kind).toBe('model'));
+  });
+
+  it('inserts a file of the earlier application as the earlier kernel located it', async () => {
+    const saved = '{"format":"formwerk-part","features":[]}';
+    const located = '{"format":"formwerk-part","kind":"part","located":{"version":1},"features":[]}';
+    const earlier: EarlierFiles = {
+      locate: (content) => Promise.resolve({ kind: 'located', content: content === saved ? located : content }),
+      cancel: () => undefined,
+    };
+    const viewer = new ViewerDouble();
+    const rendered = renderShell({ languages: ['en'], answer: assemblyAnswer, viewer, earlier });
+    await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
+    await rendered.app.actions.newAssembly('Machine');
+    rendered.environment.opened = { kind: 'read', name: 'lever.fwpart', content: saved };
+    fireEvent.click(barCommand(t('command.insertComponent')));
+    fireEvent.click(await screen.findByRole('button', { name: t('asm.insert.file') }));
+    await waitFor(() => expect(screen.getByText('lever')).toBeDefined());
+    const [ok] = screen.getAllByRole('button', { name: t('common.ok') });
+    if (ok === undefined) {
+      throw new Error('the page has an OK');
+    }
+    fireEvent.click(ok);
+    await waitFor(() => {
+      const requests = rendered.transport.requestsOf('assembly').map((body) => body.request);
+      expect(requests.filter((request) => request.type === 'insertComponent')).toMatchObject([
+        { source: { type: 'file', content: located, label: 'lever', library: null } },
+      ]);
+    });
   });
 
   it('checks the interference of the components, lists the pairs and shows the region of a chosen one', async () => {

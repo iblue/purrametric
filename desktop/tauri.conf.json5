@@ -37,7 +37,9 @@
       // Only the page's own files: no script, style or connection from elsewhere. Inline styles are the UI's
       // (React's style attributes); `blob:` and `data:` are the images and files the UI makes itself; `ipc:` and
       // `http://ipc.localhost` are the shell's IPC on the systems that carry it as a protocol or as an address.
-      csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost",
+      // `'wasm-unsafe-eval'` lets the page compile a WebAssembly module of its own files: the kernel of the earlier
+      // application, which it loads to locate a file of that application.
+      csp: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost",
     },
   },
   bundle: {

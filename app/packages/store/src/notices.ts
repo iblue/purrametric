@@ -35,6 +35,12 @@ export type NoticeMessage =
   | { readonly kind: 'fileUnreadable' }
   /** The file `file` could not be written where the user chose to save it. */
   | { readonly kind: 'fileUnwritable'; readonly file: string }
+  /**
+   * A file of the earlier application was not located, so it does not open: the earlier kernel does not take the
+   * file (`refused`), or that kernel could not be loaded or stopped while it worked (`failed`). `detail` is the reason
+   * as the earlier kernel or the browser gives it, a text for developers.
+   */
+  | { readonly kind: 'notLocated'; readonly cause: 'refused' | 'failed'; readonly detail: string }
   /** The font file the user chose is larger than the kernel takes. */
   | { readonly kind: 'fontTooLarge' }
   /** A font the user loaded could not be kept beyond this session. */

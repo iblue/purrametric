@@ -190,6 +190,7 @@ async function started(): Promise<{ app: App; transport: ScriptedTransport; kern
     now: () => 0,
     specNames: { names: () => [], renamed: (spec) => spec },
     specNumbers: () => [],
+    earlier: null,
   });
   await app.actions.start();
   return { app, transport, kernel };

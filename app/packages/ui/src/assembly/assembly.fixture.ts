@@ -307,6 +307,7 @@ export async function startedAssembly() {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   await app.actions.start();
   await app.actions.newAssembly('Machine');
@@ -332,6 +333,7 @@ export function appHolding(assembly: AssemblyDocument | null = assemblyDocument(
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   app.store.setState({ assembly });
   return app;

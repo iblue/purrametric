@@ -318,6 +318,28 @@ export function documentKind(content: string): DocumentKind {
 }
 
 /**
+ * Whether `content` is a file of the earlier application that its kernel has not located: one without the marker
+ * `located` the earlier kernel writes. The kernel translates located files only.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * Parses the content, O(its length).
+ */
+export function isUnlocated(content: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (typeof parsed !== 'object' || parsed === null || !('format' in parsed) || parsed.format !== EARLIER_FORMAT) {
+      return false;
+    }
+    return !('located' in parsed) || typeof parsed.located !== 'object' || parsed.located === null;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The kind of document a request makes the session hold, if it replaces the document: `openPart` and `newPart` a
  * part, `newAssembly` and `openAssembly` an assembly; none for any other request.
  *

@@ -27,6 +27,7 @@ function page() {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   const ui = createUiStore('en');
   const wrap = (children: ReactNode) => (

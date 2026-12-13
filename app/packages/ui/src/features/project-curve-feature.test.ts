@@ -35,6 +35,7 @@ const STATE: AppState = createApp({
   now: () => 0,
   specNames: SPEC_NAMES,
   specNumbers: SPEC_NUMBERS,
+  earlier: null,
 }).store.getState();
 
 /** The field of the page with the id `id`, for the parameters `spec`. */

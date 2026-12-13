@@ -23,7 +23,7 @@ export const PART_FILE_EXTENSION = '.purr';
 export const EARLIER_FILE_EXTENSION = '.fwpart';
 
 /** The extensions of the files that open as the document, as the file dialog takes them: separated by commas. */
-const OPENED_FILE_EXTENSIONS = `${PART_FILE_EXTENSION},${EARLIER_FILE_EXTENSION}`;
+export const OPENED_FILE_EXTENSIONS = `${PART_FILE_EXTENSION},${EARLIER_FILE_EXTENSION}`;
 
 /** The extension of the STEP files a part is exported as, for other systems. */
 export const STEP_FILE_EXTENSION = '.step';

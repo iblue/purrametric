@@ -339,6 +339,7 @@ describe('the feature modules', () => {
       now: () => 0,
       specNames: SPEC_NAMES,
       specNumbers: SPEC_NUMBERS,
+      earlier: null,
     }).store.getState();
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.profile).toEqual([5]);
@@ -684,6 +685,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   }).store.getState();
   const empty = new Float32Array(0);
   const edge = {
@@ -2867,6 +2869,7 @@ describe('the commands of a sketch in the tree', () => {
         now: () => 0,
         specNames: SPEC_NAMES,
         specNumbers: SPEC_NUMBERS,
+        earlier: null,
       });
       await app.actions.start();
       // The sketch as the kernel shows it once a later feature consumes it: hidden, inside that feature.

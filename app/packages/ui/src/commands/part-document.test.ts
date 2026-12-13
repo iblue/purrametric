@@ -120,6 +120,7 @@ async function started(
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   await app.actions.start();
   const ui = createUiStore('en');

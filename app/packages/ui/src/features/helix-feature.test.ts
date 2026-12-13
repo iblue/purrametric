@@ -42,6 +42,7 @@ function stateWithCircles(): AppState {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   }).store.getState();
   const empty = new Float32Array(0);
   const face = mesh(FACE, BODY, [LINE_EDGE, CIRCLE_EDGE]);

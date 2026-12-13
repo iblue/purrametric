@@ -13,6 +13,7 @@
   "scripts": {
     "generate": "npm run generate --workspace @purrametric/protocol",
     "build:kernel": "node scripts/build-kernel.mjs",
+    "build:earlier-kernel": "node scripts/build-earlier-kernel.mjs",
     "dev": "npm run build:kernel && npm run dev --workspace @purrametric/web",
     "dev:native": "node scripts/dev-native.mjs",
     "build": "npm run build:kernel && npm run build --workspace @purrametric/web",

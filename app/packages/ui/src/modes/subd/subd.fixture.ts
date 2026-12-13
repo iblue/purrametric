@@ -237,6 +237,7 @@ export async function openCage(): Promise<OpenCage> {
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   });
   await app.actions.start();
   if (!(await app.actions.createSubd())) {

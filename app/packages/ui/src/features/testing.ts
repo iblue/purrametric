@@ -49,6 +49,7 @@ export function stateWithSketches(selection: readonly number[], surface = true):
     now: () => 0,
     specNames: SPEC_NAMES,
     specNumbers: SPEC_NUMBERS,
+    earlier: null,
   }).store.getState();
   const empty = new Float32Array(0);
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;

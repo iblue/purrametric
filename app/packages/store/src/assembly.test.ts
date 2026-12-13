@@ -347,6 +347,7 @@ async function started() {
     now: () => clock++,
     specNames: REGION_NAMES,
     specNumbers: () => [],
+    earlier: null,
   });
   await app.actions.start();
   return { app, transport, shown };
