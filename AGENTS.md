@@ -71,6 +71,8 @@ Do not create memories unless I explicitly ask for it. Rules for the project bel
 
 **Continuing:** Whoever continues after an interruption, a summary of the context or a wakeup first reads the goal and principle in the plan and checks the next open point against them. If it follows from the principle, work goes on. If it would be a further special rule, "No further special rule" applies. If the user last said to wait, we wait.
 
+Always call `rm` with full paths, e.g. `rm /path/to/repository/kernel/x.log` instead of `rm x.log` or `rm $dir/x.log`. A relative path or a variable makes the user approve the command by hand.
+
 Always call `pgrep -f` with a square bracket in the pattern, e.g. `pgrep -f "[h]f download"` instead of `pgrep -f "hf download"`. Without the bracket the pattern also finds its own command line (e.g. that of a wait loop), and the waiting never ends.
 
 # Architecture
@@ -107,7 +109,7 @@ Markdown: lines are not wrapped, only at the end of a paragraph or in code. Code
 
 # Brand names
 
-No brand names should appear in the code at all, only in the Markdown files under `doc/`, to draw comparisons.
+No brand names of other kernels should appear in the code or in the documentation.
 
 # Legal
 
