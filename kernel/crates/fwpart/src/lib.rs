@@ -5,7 +5,7 @@
 //!
 //! | Old feature | Feature of the kernel |
 //! |---|---|
-//! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, no constraints |
+//! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, held by the constraints of the kernel for what the old solver held |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
 //! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch; a `surfaceExtrude` of `curves`, Edges and curve features, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
 //! | `sweep`, `loft` | Sweep, Loft |
@@ -62,8 +62,7 @@
 //! sides), the offset of a plane (Distance, composed as `-(…)` where the kernel measures it the other way) and the
 //! count of a pattern (the first Count); an expression at another number makes its feature unsupported. The old
 //! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
-//! value failed there, as below. The dimensions of sketches follow no expression yet: a sketch comes without its
-//! constraints.
+//! value failed there, as below. A dimension of a sketch given by an expression follows it.
 //!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
@@ -99,6 +98,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 pub mod assembly;
+mod constraints;
 mod curves;
 mod document;
 mod freeform;

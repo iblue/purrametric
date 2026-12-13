@@ -1,7 +1,9 @@
 //! The translation of an old sketch: its points at the positions the old regeneration solved them to, carried through
-//! space from the old frame of the sketch into the frame the kernel gives the sketch on the same plane, and its
-//! entities on them. The constraints are not translated: the geometry is that of the old part, which is what the
-//! features after it build on.
+//! space from the old frame of the sketch into the frame the kernel gives the sketch on the same plane, its entities
+//! on them, and what its solver held as constraints of the kernel (module `constraints`). The sketch is written as the
+//! content of a stored sketch, which the kernel reads without a solve and solves when its feature regenerates: a
+//! solved old sketch is a solution of the kernel's constraints, so its geometry stays that of the old part, which is
+//! what the features after it build on.
 //!
 //! | Old entity | Entity of the kernel |
 //! |---|---|
@@ -19,18 +21,20 @@
 //! derivation, which a translation of the geometry alone does not make: unsupported.
 //!
 //! Ends of entities that lie within [`JOIN_DISTANCE`] of each other in the kernel's frame are one point, so that the
-//! regions close where the old profiles did.
+//! regions close where the old profiles did; so are two points the old sketch relates as coincident. The old origin
+//! (`O`) is the origin of the kernel's sketch where it lies there, and a point at its place joins it as it joins any
+//! point.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use pm_features::{BasePlane, Feature, FeatureFailure, PlaneChoice, SketchFeature};
+use pm_features::{BasePlane, Feature, FeatureFailure, Part, PlaneChoice, SketchFeature};
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, atan2, compare_exact,
-    compare_with_tolerance, sin_cos,
+    compare_with_tolerance, largest_exact, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EntityGeometry, InterpolatingSplineEntity,
@@ -38,6 +42,7 @@ use pm_sketch::{
 };
 use serde_json::Value;
 
+use super::constraints::{self, Axes, ORIGIN, Translated};
 use super::document::{OldFeature, number, vec3};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
@@ -100,36 +105,90 @@ fn located_frame(value: &Value) -> Option<Frame> {
     Some(Frame::from_axes(axis("origin")?, axis("x")?, axis("y")?, axis("z")?))
 }
 
-/// The points of an old sketch as the kernel's frame has them, joined within [`JOIN_DISTANCE`], with the edits that
-/// create them.
-struct Points {
-    /// The edits so far.
-    edits: Vec<SketchEdit>,
-    /// The points created so far: their position and the edit that creates them.
-    placed: Vec<(Vec3, usize)>,
+/// A point of the old sketch as an entity or a constraint names it: its id and its place in the kernel's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OldPoint<'a> {
+    /// The id of the point in the old sketch.
+    id: &'a str,
+    /// Its place, carried into the kernel's frame.
+    at: Vec3,
 }
 
-impl Points {
-    /// The point at `p`: one created before within [`JOIN_DISTANCE`], or a new one.
-    fn at(&mut self, p: Vec3) -> SketchRef {
-        let near = self.placed.iter().find(|(q, _)| q.coincides(p, JOIN_DISTANCE));
-        let edit = match near {
-            Some(&(_, edit)) => edit,
-            None => {
-                let edit = self.edits.len();
-                self.edits.push(SketchEdit::AddPoint { position: p });
-                self.placed.push((p, edit));
-                edit
-            }
+/// The points of an old sketch as the kernel's sketch has them, with the edits that create them. An old point is one
+/// point of the kernel, whatever names it; the ends of entities that lie within [`JOIN_DISTANCE`] of each other are
+/// one point as well.
+///
+/// Invariant: every point of `by_id` and `placed` is the origin of the sketch or one an edit of `edits` creates.
+/// Established by its methods.
+struct Points<'a> {
+    /// The edits so far.
+    edits: Vec<SketchEdit>,
+    /// The places that join: their position and the point there, one an edit creates or the origin of the sketch.
+    placed: Vec<(Vec3, SketchRef)>,
+    /// Per id of an old point the point of the kernel it is.
+    by_id: BTreeMap<&'a str, SketchRef>,
+}
+
+impl<'a> Points<'a> {
+    /// No points yet.
+    fn new() -> Points<'a> {
+        Points {
+            edits: Vec::new(),
+            placed: Vec::new(),
+            by_id: BTreeMap::new(),
+        }
+    }
+
+    /// The point of the kernel that the old point `p` is where it joins others: the one its id has already, else the
+    /// one placed within [`JOIN_DISTANCE`] of it, else a new one. Its place joins from then on.
+    fn at(&mut self, p: OldPoint<'a>) -> SketchRef {
+        let there = self.placed.iter().find(|(q, _)| q.coincides(p.at, JOIN_DISTANCE));
+        let there = there.map(|(_, point)| point.clone());
+        let point = match (self.by_id.get(p.id), &there) {
+            (Some(known), _) => known.clone(),
+            (None, Some(there)) => there.clone(),
+            (None, None) => self.own(p.at),
         };
+        if there.is_none() {
+            self.placed.push((p.at, point.clone()));
+        }
+        self.by_id.insert(p.id, point.clone());
+        point
+    }
+
+    /// The point of the kernel that the old point `p` is where it joins none by its place: an inner control point,
+    /// which stays a point of its own even where another point lies. The one its id has already, else a new one.
+    fn inner(&mut self, p: OldPoint<'a>) -> SketchRef {
+        if let Some(known) = self.by_id.get(p.id) {
+            return known.clone();
+        }
+        let point = self.own(p.at);
+        self.by_id.insert(p.id, point.clone());
+        point
+    }
+
+    /// A new point at `at` that no old point is: the middle of an arc, the end of the second semi-axis of an ellipse.
+    fn own(&mut self, at: Vec3) -> SketchRef {
+        let edit = self.edits.len();
+        self.edits.push(SketchEdit::AddPoint { position: at });
         SketchRef::Created { edit, index: 0 }
     }
 
-    /// A point of its own at `p`, joined with none: the middle of an arc, an inner control point.
-    fn own(&mut self, p: Vec3) -> SketchRef {
-        let edit = self.edits.len();
-        self.edits.push(SketchEdit::AddPoint { position: p });
-        SketchRef::Created { edit, index: 0 }
+    /// The name of `point` as the batch named its objects in `names`.
+    fn name(point: &SketchRef, names: &[Vec<Name>]) -> Name {
+        match point {
+            SketchRef::Created { edit, index } => names[*edit][*index].clone(),
+            SketchRef::Name(name) => name.clone(),
+            SketchRef::OnTurn { .. } => panic!("a translated sketch has no points on other turns"),
+        }
+    }
+
+    /// The point of the kernel the old point `p` is, as the batch named its objects in `names`: the one its id has,
+    /// else the one placed within [`JOIN_DISTANCE`] of it; none for a point nothing of the sketch was built on.
+    fn name_of(&self, p: OldPoint<'_>, names: &[Vec<Name>]) -> Option<Name> {
+        let by_place = || self.placed.iter().find(|(q, _)| q.coincides(p.at, JOIN_DISTANCE));
+        let point = self.by_id.get(p.id).or_else(|| by_place().map(|(_, point)| point))?;
+        Some(Points::name(point, names))
     }
 }
 
@@ -148,11 +207,18 @@ struct Reading<'a> {
     space: SketchSpace,
 }
 
-impl Reading<'_> {
+impl<'a> Reading<'a> {
     /// The position of the old point `id` in the old frame.
     fn old(&self, id: Option<&str>) -> Result<Vec3, TranslationError> {
         id.and_then(|id| self.old.get(id).copied())
             .ok_or_else(|| TranslationError::Malformed(format!("a sketch point {id:?}")))
+    }
+
+    /// The old point `id` with its place in the kernel's frame.
+    fn point(&self, id: Option<&str>) -> Result<OldPoint<'a>, TranslationError> {
+        let found = id.and_then(|id| self.old.get_key_value(id));
+        let (&id, &at) = found.ok_or_else(|| TranslationError::Malformed(format!("a sketch point {id:?}")))?;
+        Ok(OldPoint { id, at: self.carry(at) })
     }
 
     /// The point `p` of the old frame in the kernel's, in a planar sketch on its plane.
@@ -164,15 +230,10 @@ impl Reading<'_> {
         }
     }
 
-    /// The old point `id` in the kernel's frame.
-    fn at(&self, id: Option<&str>) -> Result<Vec3, TranslationError> {
-        Ok(self.carry(self.old(id)?))
-    }
-
-    /// The old points the list `pts` of the entity `e` names, in the kernel's frame.
-    fn listed(&self, e: &Value) -> Result<Vec<Vec3>, TranslationError> {
+    /// The old points the list `pts` of the entity `e` names, with their places in the kernel's frame.
+    fn listed(&self, e: &Value) -> Result<Vec<OldPoint<'a>>, TranslationError> {
         let ids = e.get("pts").and_then(Value::as_array).into_iter().flatten();
-        ids.map(|id| self.at(id.as_str())).collect()
+        ids.map(|id| self.point(id.as_str())).collect()
     }
 }
 
@@ -289,33 +350,52 @@ impl Builder {
         self.translate_sketch(f, name, blank, reading, SketchFeature::spatial)
     }
 
-    /// Adds the sketch feature `feature` makes of `name` and the sketch `blank` with the entities of the old sketch `f`
-    /// on it, read by `reading`: per old entity the entity of the kernel ([`entity`]), a leg of a control polygon left
-    /// to the kernel, which makes the polygon with its spline. Records the old sketch with its entities and points.
+    /// Adds the sketch feature `feature` makes of `name` and the sketch `blank` with the old sketch `f` on it, read by
+    /// `reading`:
+    ///
+    /// 1. **Points:** the points the old sketch relates as coincident take one place ([`constraints::unite`]); the old
+    ///    origin is the origin of the kernel's sketch where it lies there.
+    /// 2. **Geometry:** per old entity the entity of the kernel ([`entity`]), a leg of a control polygon left to the
+    ///    kernel, which makes the polygon with its spline; then the points only constraints name.
+    /// 3. **Constraints:** what the old solver held ([`Translated::held`]), added to the content of the sketch, which
+    ///    the kernel reads as a stored sketch, without a solve.
+    ///
+    /// Records the old sketch with its entities and points.
     ///
     /// # Errors
-    /// [`TranslationError::Malformed`] for an entity without id or the fields of its kind;
-    /// [`TranslationError::Unsupported`] for an entity the kernel lacks. A sketch the kernel refuses is the failure of
-    /// the feature.
-    fn translate_sketch(
+    /// [`TranslationError::Malformed`] for an entity without id or the fields of its kind, and those of the
+    /// constraints; [`TranslationError::Unsupported`] for an entity the kernel lacks and for a condition of the old
+    /// solver without a counterpart. A sketch the kernel refuses is the failure of the feature.
+    fn translate_sketch<'a>(
         &mut self,
-        f: &OldFeature<'_>,
+        f: &OldFeature<'a>,
         name: Name,
         blank: Sketch,
-        reading: Reading<'_>,
+        mut reading: Reading<'a>,
         feature: impl FnOnce(Name, Sketch) -> SketchFeature,
     ) -> Step {
-        let mut points = Points {
-            edits: Vec::new(),
-            placed: Vec::new(),
-        };
+        let listed = |key: &str| f.get(key).and_then(Value::as_array).into_iter().flatten();
+        let text = |e: &'a Value, key: &str| e.get(key).and_then(Value::as_str);
+        // The point a constraint means by an entity: the centre of a circle, an arc or an ellipse, the point of a
+        // point entity.
+        let centers: BTreeMap<&str, &str> = listed("entities")
+            .filter_map(|e| Some((text(e, "id")?, text(e, "c").or_else(|| text(e, "p"))?)))
+            .collect();
+        constraints::unite(f, &mut reading.old, &|id| centers.get(id).copied())?;
+        let origin = Sketch::origin_name(&name);
+        let mut points = Points::new();
+        if let Ok(old_origin) = reading.point(Some(ORIGIN))
+            && old_origin.at.coincides(Vec3::ZERO, JOIN_DISTANCE)
+        {
+            points.placed.push((Vec3::ZERO, SketchRef::Name(origin.clone())));
+            points.by_id.insert(old_origin.id, SketchRef::Name(origin.clone()));
+        }
         let mut entities: Vec<(String, usize)> = Vec::new();
-        for e in f.get("entities").and_then(Value::as_array).into_iter().flatten() {
-            let eid = e
-                .get("id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| TranslationError::Malformed("a sketch entity without id".into()))?;
+        let mut legs: Vec<(&str, OldPoint<'a>, OldPoint<'a>)> = Vec::new();
+        for e in listed("entities") {
+            let eid = text(e, "id").ok_or_else(|| TranslationError::Malformed("a sketch entity without id".into()))?;
             if e.get("leg").is_some() {
+                legs.push((eid, reading.point(text(e, "p1"))?, reading.point(text(e, "p2"))?));
                 continue;
             }
             let construction = e.get("construction").and_then(Value::as_bool) == Some(true);
@@ -325,27 +405,71 @@ impl Builder {
             entities.push((eid.to_string(), points.edits.len()));
             points.edits.push(SketchEdit::AddEntity { geometry, construction });
         }
+        for id in constraints::named_points(f, &reading.old) {
+            points.at(reading.point(Some(id))?);
+        }
+        let refused = |part: &Part, name: Name, error| {
+            Ok(Err(FeatureFailure {
+                feature: part.features().len(),
+                feature_name: name,
+                error: pm_features::FeatureError::Sketch(error),
+            }))
+        };
         let (sketch, names) = match blank.edit(&points.edits) {
             Ok(solved) => solved,
-            Err(error) => {
-                return Ok(Err(FeatureFailure {
-                    feature: self.part.features().len(),
-                    feature_name: name,
-                    error: pm_features::FeatureError::Sketch(error),
-                }));
-            }
+            Err(error) => return refused(&self.part, name, error),
         };
-        let entities: BTreeMap<String, Name> = entities
+        let mut entities: BTreeMap<String, Name> = entities
             .into_iter()
             .map(|(id, edit)| (id, names[edit][0].clone()))
             .collect();
         let mut named_points = BTreeMap::new();
+        let mut size = Vec::with_capacity(reading.old.len());
         for (&id, &p) in &reading.old {
-            let carried = reading.carry(p);
-            if let Some(&(_, edit)) = points.placed.iter().find(|(q, _)| q.coincides(carried, JOIN_DISTANCE)) {
-                named_points.insert(id.to_string(), names[edit][0].clone());
+            let at = reading.carry(p);
+            size.push(at.length());
+            if let Some(point) = points.name_of(OldPoint { id, at }, &names) {
+                named_points.insert(id.to_string(), point);
             }
         }
+        let content = sketch.content();
+        // The legs the kernel made, by the two control points each joins.
+        let mut taken: Vec<&Name> = entities.values().collect();
+        let mut made = Vec::new();
+        for (id, a, b) in legs {
+            let ends = (points.name_of(a, &names), points.name_of(b, &names));
+            if let (Some(a), Some(b)) = ends
+                && let Some(leg) = constraints::leg(&content, &a, &b, &taken)
+            {
+                taken.push(leg);
+                made.push((id.to_string(), leg.clone()));
+            }
+        }
+        entities.extend(made);
+        let size = largest_exact(
+            size,
+            0.0,
+            "the distances of the points of a sketch from its origin: at a tie either",
+        );
+        let held = Translated {
+            points: &named_points,
+            entities: &entities,
+            content: &content,
+            origin,
+            axes: Axes::of(&reading.from, &reading.to, size),
+            values: self.part.variable_values(),
+        }
+        .held(f)?;
+        let sketch = if held.is_empty() {
+            sketch
+        } else {
+            let frame = *sketch.frame();
+            let content = constraints::with_constraints(content, &name, held);
+            match Sketch::from_content(name.clone(), frame, content) {
+                Ok(read) => read,
+                Err(error) => return refused(&self.part, name, error),
+            }
+        };
         self.sketches.insert(
             f.id().to_string(),
             OldSketch {
@@ -369,23 +493,23 @@ impl Builder {
 /// [`TranslationError::Malformed`] for an entity whose points are missing; [`TranslationError::Unsupported`] for a kind
 /// of entity the kernel lacks or the sketch does not have, an expression in a dimension of a circle or an ellipse,
 /// and those of [`minor_arc`], [`spline`] and [`control_point_spline`].
-fn entity(
+fn entity<'a>(
     e: &Value,
-    r: &Reading<'_>,
-    points: &mut Points,
+    r: &Reading<'a>,
+    points: &mut Points<'a>,
 ) -> Result<Option<EntityGeometry<SketchRef>>, TranslationError> {
     let key = |k: &str| e.get(k).and_then(Value::as_str);
     let closed = e.get("closed").and_then(Value::as_bool) == Some(true);
     let geometry = match (e.get("type").and_then(Value::as_str), r.space) {
         (Some("line"), _) => {
-            let (start, end) = (points.at(r.at(key("p1"))?), points.at(r.at(key("p2"))?));
+            let (start, end) = (points.at(r.point(key("p1"))?), points.at(r.point(key("p2"))?));
             if start == end {
                 return Ok(None);
             }
             EntityGeometry::Line(LineEntity { start, end })
         }
         (Some("circle"), SketchSpace::Planar) => {
-            let center = points.at(r.at(key("c"))?);
+            let center = points.at(r.point(key("c"))?);
             let radius = number(e.get("r"), 0.0)
                 .map_err(|()| unsupported("an expression in a circle"))?
                 .abs();
@@ -403,13 +527,15 @@ fn entity(
             let (sin, cos) = sin_cos(a0 + sweep / 2.0);
             let mid = c + Vec3::new(cos, sin, 0.0) * (a - c).length();
             EntityGeometry::Arc(ArcEntity {
-                center: points.at(r.carry(c)),
-                start: points.at(r.carry(a)),
+                center: points.at(r.point(key("c"))?),
+                start: points.at(r.point(key("p1"))?),
                 mid: points.own(r.carry(mid)),
-                end: points.at(r.carry(b)),
+                end: points.at(r.point(key("p2"))?),
             })
         }
-        (Some("arc"), SketchSpace::Spatial) => minor_arc(r.at(key("c"))?, r.at(key("p1"))?, r.at(key("p2"))?, points)?,
+        (Some("arc"), SketchSpace::Spatial) => {
+            minor_arc(r.point(key("c"))?, r.point(key("p1"))?, r.point(key("p2"))?, points)?
+        }
         (Some("ellipse"), SketchSpace::Planar) => {
             let (c, p) = (r.old(key("c"))?, r.old(key("p"))?);
             let minor = number(e.get("r"), 0.0)
@@ -418,15 +544,15 @@ fn entity(
             let along = (p - c) * (1.0 / (p - c).length());
             let q = c + Vec3::new(-along.y, along.x, 0.0) * minor;
             EntityGeometry::Ellipse(EllipseEntity {
-                center: points.at(r.carry(c)),
-                major: points.at(r.carry(p)),
-                minor: points.at(r.carry(q)),
+                center: points.at(r.point(key("c"))?),
+                major: points.at(r.point(key("p"))?),
+                minor: points.own(r.carry(q)),
             })
         }
         (Some("spline"), _) => spline(&r.listed(e)?, closed, points)?,
         (Some("cvspline"), _) => control_point_spline(e, &r.listed(e)?, points)?,
         (Some("point"), _) => EntityGeometry::Point(PointEntity {
-            point: points.at(r.at(key("p"))?),
+            point: points.at(r.point(key("p"))?),
         }),
         (other, space) => return Err(unsupported(format!("the entity {other:?} of a {space:?} sketch"))),
     };
@@ -439,8 +565,13 @@ fn entity(
 /// # Errors
 /// [`TranslationError::Unsupported`] where the centre and the ends lie on one line within the linear resolution over
 /// the radius (a half circle, an arc back to its start, one without radius): they span no plane for the arc.
-fn minor_arc(c: Vec3, a: Vec3, b: Vec3, points: &mut Points) -> Result<EntityGeometry<SketchRef>, TranslationError> {
-    let (ra, rb) = (a - c, b - c);
+fn minor_arc<'a>(
+    c: OldPoint<'a>,
+    a: OldPoint<'a>,
+    b: OldPoint<'a>,
+    points: &mut Points<'a>,
+) -> Result<EntityGeometry<SketchRef>, TranslationError> {
+    let (ra, rb) = (a.at - c.at, b.at - c.at);
     let radius = ra.length();
     let spans = match (ra.normalized(), rb.normalized()) {
         (Some(ua), Some(ub)) => !ua.is_parallel_within(ub, radius, LINEAR_RESOLUTION),
@@ -457,7 +588,7 @@ fn minor_arc(c: Vec3, a: Vec3, b: Vec3, points: &mut Points) -> Result<EntityGeo
     Ok(EntityGeometry::Arc(ArcEntity {
         center: points.at(c),
         start: points.at(a),
-        mid: points.own(c + towards * radius),
+        mid: points.own(c.at + towards * radius),
         end: points.at(b),
     }))
 }
@@ -480,10 +611,10 @@ const OLD_CLOSED_DEGREE: usize = 3;
 /// # Errors
 /// [`TranslationError::Unsupported`] for a spline the kernel does not take: one that is not C2 everywhere (a degree
 /// 1 or 2 over several spans, a knot too often), too few points, or knots that do not fit its points.
-fn control_point_spline(
+fn control_point_spline<'a>(
     e: &Value,
-    carried: &[Vec3],
-    points: &mut Points,
+    carried: &[OldPoint<'a>],
+    points: &mut Points<'a>,
 ) -> Result<EntityGeometry<SketchRef>, TranslationError> {
     let closed = e.get("closed").and_then(Value::as_bool) == Some(true);
     let degree = e
@@ -543,7 +674,7 @@ fn control_point_spline(
             if !closed && (i == 0 || i + 1 == n) {
                 points.at(p)
             } else {
-                points.own(p)
+                points.inner(p)
             }
         })
         .collect();
@@ -561,17 +692,21 @@ fn control_point_spline(
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for fewer than two distinct points, three for a closed spline.
-fn spline(carried: &[Vec3], closed: bool, points: &mut Points) -> Result<EntityGeometry<SketchRef>, TranslationError> {
-    let mut fit: Vec<Vec3> = Vec::with_capacity(carried.len());
+fn spline<'a>(
+    carried: &[OldPoint<'a>],
+    closed: bool,
+    points: &mut Points<'a>,
+) -> Result<EntityGeometry<SketchRef>, TranslationError> {
+    let mut fit: Vec<OldPoint<'a>> = Vec::with_capacity(carried.len());
     for &p in carried {
-        let repeated = fit.last().is_some_and(|q: &Vec3| q.coincides(p, JOIN_DISTANCE));
+        let repeated = fit.last().is_some_and(|q| q.at.coincides(p.at, JOIN_DISTANCE));
         if !repeated {
             fit.push(p);
         }
     }
     if closed && fit.len() > 2 {
         let (first, last) = (fit[0], fit[fit.len() - 1]);
-        if first.coincides(last, JOIN_DISTANCE) {
+        if first.at.coincides(last.at, JOIN_DISTANCE) {
             fit.pop();
         }
     }
@@ -584,7 +719,7 @@ fn spline(carried: &[Vec3], closed: bool, points: &mut Points) -> Result<EntityG
         let mut lengths = vec![0.0];
         for pair in fit.windows(2) {
             let last = lengths[lengths.len() - 1];
-            lengths.push(last + (pair[1] - pair[0]).length());
+            lengths.push(last + (pair[1].at - pair[0].at).length());
         }
         let total = lengths[lengths.len() - 1];
         (
@@ -605,6 +740,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Old points at `places`, named `p0`, `p1` and so on.
+    fn old_points(places: &[Vec3]) -> Vec<OldPoint<'static>> {
+        const IDS: [&str; 6] = ["p0", "p1", "p2", "p3", "p4", "p5"];
+        places.iter().zip(IDS).map(|(&at, id)| OldPoint { id, at }).collect()
+    }
 
     #[test]
     fn the_old_standard_planes_lie_in_the_planes_of_the_base_planes_they_become() {
@@ -648,13 +789,12 @@ mod tests {
 
     #[test]
     fn the_arc_of_a_3d_sketch_is_the_minor_arc_and_needs_a_plane() {
-        let mut points = Points {
-            edits: Vec::new(),
-            placed: Vec::new(),
-        };
+        let mut points = Points::new();
         let c = Vec3::new(1.0, 1.0, 1.0);
         let (a, b) = (c + Vec3::new(0.0, 2.0, 0.0), c + Vec3::new(0.0, 0.0, 2.0));
-        let EntityGeometry::Arc(arc) = minor_arc(c, a, b, &mut points).expect("an arc") else {
+        let old = |id, at| OldPoint { id, at };
+        let arc = minor_arc(old("c", c), old("a", a), old("b", b), &mut points).expect("an arc");
+        let EntityGeometry::Arc(arc) = arc else {
             panic!("an arc");
         };
         let SketchRef::Created { edit, .. } = arc.mid else {
@@ -666,21 +806,20 @@ mod tests {
         let half = std::f64::consts::SQRT_2;
         assert!(position.dist(c + Vec3::new(0.0, half, half)) < 1e-12, "{position:?}");
         // A half circle, an arc back to its start and one without radius span no plane.
-        assert!(minor_arc(c, a, c - Vec3::new(0.0, 2.0, 0.0), &mut points).is_err());
-        assert!(minor_arc(c, a, a, &mut points).is_err());
-        assert!(minor_arc(c, c, b, &mut points).is_err());
+        let opposite = old("d", c - Vec3::new(0.0, 2.0, 0.0));
+        assert!(minor_arc(old("c", c), old("a", a), opposite, &mut points).is_err());
+        assert!(minor_arc(old("c", c), old("a", a), old("a", a), &mut points).is_err());
+        assert!(minor_arc(old("c", c), old("c", c), old("b", b), &mut points).is_err());
     }
 
     #[test]
     fn ends_within_the_join_distance_are_one_point_and_a_middle_is_a_point_of_its_own() {
-        let mut points = Points {
-            edits: Vec::new(),
-            placed: Vec::new(),
-        };
-        let a = points.at(Vec3::new(1.0, 1.0, 0.0));
-        let b = points.at(Vec3::new(1.0, 1.0, JOIN_DISTANCE / 2.0));
+        let mut points = Points::new();
+        let old = |id, at| OldPoint { id, at };
+        let a = points.at(old("a", Vec3::new(1.0, 1.0, 0.0)));
+        let b = points.at(old("b", Vec3::new(1.0, 1.0, JOIN_DISTANCE / 2.0)));
         assert_eq!(a, b);
-        let c = points.at(Vec3::new(1.0, 1.0 + 2.0 * JOIN_DISTANCE, 0.0));
+        let c = points.at(old("c", Vec3::new(1.0, 1.0 + 2.0 * JOIN_DISTANCE, 0.0)));
         assert_ne!(a, c);
         let mid = points.own(Vec3::new(1.0, 1.0, 0.0));
         assert_ne!(a, mid);
@@ -688,17 +827,36 @@ mod tests {
     }
 
     #[test]
+    fn an_old_point_is_one_point_whatever_names_it_and_an_inner_control_point_joins_none_by_its_place() {
+        let mut points = Points::new();
+        let old = |id, at| OldPoint { id, at };
+        let place = Vec3::new(2.0, 3.0, 0.0);
+        // An inner control point at the place of an end stays a point of its own.
+        let end = points.at(old("end", place));
+        let inner = points.inner(old("cv", place));
+        assert_ne!(end, inner);
+        // Named again, as an inner point or as an end, each old point is the point it was.
+        assert_eq!(points.inner(old("cv", place)), inner);
+        assert_eq!(points.at(old("cv", place)), inner);
+        assert_eq!(points.inner(old("end", place)), end);
+        assert_eq!(points.edits.len(), 2);
+        // After the batch every old point has the name of its point, and one nothing was built on has none.
+        let named = |number| vec![Name::numbered(None, Token::SketchPoint, number)];
+        let names = vec![named(1), named(2)];
+        assert_eq!(points.name_of(old("end", place), &names), Some(names[0][0].clone()));
+        assert_eq!(points.name_of(old("cv", place), &names), Some(names[1][0].clone()));
+        assert_eq!(points.name_of(old("elsewhere", Vec3::ZERO), &names), None);
+    }
+
+    #[test]
     fn an_open_spline_takes_the_chord_length_nodes_and_drops_a_repeated_point() {
-        let mut points = Points {
-            edits: Vec::new(),
-            placed: Vec::new(),
-        };
-        let fit = [
+        let mut points = Points::new();
+        let fit = old_points(&[
             Vec3::new(0.0, 0.0, 0.0),
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(4.0, 0.0, 0.0),
-        ];
+        ]);
         let EntityGeometry::InterpolatingSpline(s) = spline(&fit, false, &mut points).expect("a spline") else {
             panic!("a spline");
         };
@@ -710,11 +868,9 @@ mod tests {
 
     #[test]
     fn a_spline_by_control_points_keeps_its_degree_and_its_knots_scaled_or_takes_the_old_defaults() {
-        let mut points = Points {
-            edits: Vec::new(),
-            placed: Vec::new(),
-        };
+        let mut points = Points::new();
         let polygon: Vec<Vec3> = (0..6).map(|i| Vec3::new(i as f64, (i % 2) as f64, 0.0)).collect();
+        let polygon = old_points(&polygon);
         // Stored: a cubic over [0, 3] with its inner knots at 1 and 2.5, scaled to [0, 1].
         let stored = json!({"degree": 3, "knots": [0, 0, 0, 0, 1, 2.5, 3, 3, 3, 3]});
         let EntityGeometry::ControlPointSpline(s) =

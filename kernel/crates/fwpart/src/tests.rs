@@ -26,10 +26,10 @@ impl BugSink for NoBugs {
 }
 
 /// A translation as these tests judge it: the part, and how the feature of the kernel that ended it failed.
-struct Translated {
-    part: Part,
-    result: Result<(), FeatureFailure>,
-    notes: Vec<String>,
+pub(crate) struct Translated {
+    pub(crate) part: Part,
+    pub(crate) result: Result<(), FeatureFailure>,
+    pub(crate) notes: Vec<String>,
 }
 
 /// The volumes of the bodies of the last state of a translation, sorted.
@@ -74,7 +74,7 @@ fn rectangle(id: &str, plane: Value, located: Value) -> Value {
 }
 
 /// The old box: the rectangle on the old front plane (the x-y plane) extruded by 5 along +Z, the features `F1`, `F2`.
-fn block() -> Vec<Value> {
+pub(crate) fn block() -> Vec<Value> {
     vec![
         rectangle("F1", json!({"kind": "std", "id": "front"}), Value::Null),
         json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1"}),
@@ -82,12 +82,12 @@ fn block() -> Vec<Value> {
 }
 
 /// The located block of a feature that names the top of the box, `F2.C1`, by its middle.
-fn top_located() -> Value {
+pub(crate) fn top_located() -> Value {
     json!({"faces": {"F2.C1": [{"name": "F2.C1", "at": [10, 5, 5], "normal": [0, 0, 1]}]}})
 }
 
 /// Translates the old part of `features`, as [`translate_with`].
-fn translate(features: Vec<Value>) -> Result<Translated, TranslationError> {
+pub(crate) fn translate(features: Vec<Value>) -> Result<Translated, TranslationError> {
     translate_with(json!([]), features)
 }
 
@@ -102,7 +102,7 @@ fn located_part(variables: Value, features: Vec<Value>) -> Value {
 
 /// Translates the old part of `variables` and `features` to its end: the reason where a feature is not translated,
 /// else the part with the failure of the feature of the kernel that ended it.
-fn translate_with(variables: Value, features: Vec<Value>) -> Result<Translated, TranslationError> {
+pub(crate) fn translate_with(variables: Value, features: Vec<Value>) -> Result<Translated, TranslationError> {
     let translation = translate_part(&located_part(variables, features).to_string(), Arc::new(NoBugs))?;
     let result = match translation.end {
         End::Complete => Ok(()),
@@ -882,7 +882,7 @@ fn sketch3d() -> Value {
             {"id": "e7", "type": "line", "p1": "p7", "p2": "p8", "construction": true, "leg": "e3"},
             {"id": "e8", "type": "point", "p": "p9", "construction": true}
         ],
-        "constraints": [{"id": "k1", "type": "g2", "refs": ["e3", "e2"], "at": "p4"}]
+        "constraints": []
     })
 }
 
@@ -931,10 +931,11 @@ fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
             "arc", "leg", "leg", "leg", "leg", "line", "plane", "plane", "plane", "point", "spline"
         ]
     );
-    // The line ends at the centre of the arc, the arc at the start of the spline, whose legs run between its control
-    // points: besides the origin of the sketch ten points (the ends of the line, the centre, the ends and the middle of
-    // the arc, the three inner control points and the end of the spline, the point entity).
-    assert_eq!(sketch.points().count(), 1 + 10);
+    // The line starts at the origin of the sketch, where the old origin lies, and ends at the centre of the arc, the
+    // arc at the start of the spline, whose legs run between its control points: besides the origin nine points (the
+    // centre, the ends and the middle of the arc, the three inner control points and the end of the spline, the
+    // point entity).
+    assert_eq!(sketch.points().count(), 1 + 9);
 }
 
 #[test]
