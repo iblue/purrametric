@@ -867,7 +867,8 @@ fn measured(state: &pm_features::State) -> Result<serde_json::Value, String> {
 /// far as its translation went, or the assembly with every part as far as it went, and per translation that stopped
 /// the old feature it stopped at with the reason (of a part of an assembly after its label); the notes of the
 /// translation go to standard error, and with `--measure` before the file a line `measure` with what the bodies of the
-/// part measure ([`measured`]), or `measure failed` with the reason; an assembly is not measured.
+/// part measure ([`measured`]), or `measure failed` with the reason, also where the kernel stops with a bug while it
+/// measures; an assembly is not measured.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read or is refused as a whole.
@@ -910,9 +911,12 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     let file = match document {
         pm_api::translation::TranslatedDocument::Part(part) => {
             if measure {
-                match measured(part.current()) {
-                    Ok(measured) => eprintln!("measure {measured}"),
-                    Err(reason) => eprintln!("measure failed: {reason}"),
+                // A bug of the kernel in measuring the part must not hide where the translation stopped.
+                let state = std::panic::AssertUnwindSafe(part.current());
+                match std::panic::catch_unwind(|| measured(*state)) {
+                    Ok(Ok(measured)) => eprintln!("measure {measured}"),
+                    Ok(Err(reason)) => eprintln!("measure failed: {reason}"),
+                    Err(_) => eprintln!("measure failed: the kernel stopped with a bug while it measured the part"),
                 }
             }
             pm_api::file::write_part(&part)
