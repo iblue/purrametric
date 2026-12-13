@@ -39,7 +39,9 @@
 //! code base: it regenerates the part, every feature of the file whatever its rollback (a suppressed one aside, its
 //! result dropped), and adds what its references resolve to, in space. A located file carries the marker `located`
 //! with the `version` of what was added ([`document::LOCATED_VERSION`]) and its `kind`, `part` or `assembly`. An edge
-//! reference gets the middle of the edge it resolved to (`edge`); every feature gets the block `located` with `faces`
+//! reference gets the middle of the edge it resolved to (`edge`), a reference to a vertex the point it resolved to
+//! (`vertex`); every feature gets the block `located` with `planes` (per face it names as a plane, the frame the old
+//! kernel resolved the name to, which tells the piece where the name has pieces in several planes), `faces`
 //! (per face name it names, the interior points of the faces of that name in the state before the feature, with their
 //! normals; no point where the old part has no such face, which the name then does not name), `sheets` (the same for
 //! the faces of the sheets it names by their keys), for a sketch its `frame` and its solved `points`, for a thin

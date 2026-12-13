@@ -2316,6 +2316,25 @@ fn an_old_extrude_of_edges_up_to_a_point_ends_at_the_plane_through_it() {
 }
 
 #[test]
+fn an_old_vertex_is_the_vertex_at_its_located_point_where_the_point_of_its_reference_is_stale() {
+    // The point of the reference lies far off the part; the old regeneration resolved it to the corner at the origin.
+    let to = |point: Value| {
+        let mut features = block();
+        let down = json!({"located": {"direction": [0.0, 0.0, -1.0]}, "end": "upToPoint", "point": point});
+        features.push(curves_extrude(upper_edges(), down));
+        translate(features)
+    };
+    let located = to(json!({"kind": "vertex", "at": [50, 50, 50], "vertex": [0, 0, 0]})).expect("translated");
+    assert!(located.result.is_ok(), "{:?}", located.result);
+    assert!(same_heights(sheet_heights(&located), (0.0, 5.0)));
+    // Without the located point the stale one finds no vertex.
+    assert!(matches!(
+        to(json!({"kind": "vertex", "at": [50, 50, 50]})).map(|_| ()),
+        Err(TranslationError::Unresolved(what)) if what.contains("no vertex")
+    ));
+}
+
+#[test]
 fn an_old_extrude_of_a_curve_feature_goes_along_its_located_direction() {
     let mut features = edited_spline(json!([]));
     let up = json!({"located": {"direction": [0.0, 0.0, 1.0]}});
@@ -2620,4 +2639,37 @@ fn an_added_tool_that_touches_nothing_is_a_body_of_its_own_and_a_cut_that_remove
     let joined = translate(features).expect("translated");
     assert_eq!(kinds(&joined), ["Sketch", "Extrude", "Sketch", "Extrude"]);
     assert_volumes(&joined, &[1600.0]);
+}
+
+#[test]
+fn a_face_named_as_a_plane_is_the_piece_in_the_plane_the_old_part_took_and_a_vertex_the_located_one() {
+    // The neutral plane of an old draft names a face with two pieces; `planes` says which the old kernel took.
+    let pieces = json!([
+        {"name": "F2.C1~2", "at": [10, 5, 5], "normal": [0, 0, 1]},
+        {"name": "F2.C1~1", "at": [10, 5, 0], "normal": [0, 0, -1]}
+    ]);
+    let top = json!({"origin": [0, 0, 5], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]});
+    let drafted = |planes: Value| {
+        let mut features = block();
+        let mut located = sides_located(0.0);
+        located["faces"]["F2.C1"] = pieces.clone();
+        located["planes"] = planes;
+        features.push(old_draft(
+            "F3",
+            json!({"kind": "face", "id": "F2.C1"}),
+            &SIDES,
+            json!(5),
+            false,
+            located,
+        ));
+        translate(features)
+    };
+    let translation = drafted(json!({"F2.C1": top})).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(drafts(&translation).len(), 1);
+    // Without the plane the name is two faces, as before.
+    assert!(matches!(
+        drafted(Value::Null).map(|_| ()),
+        Err(TranslationError::Unresolved(what)) if what.contains("2 faces")
+    ));
 }

@@ -20,8 +20,9 @@
 //! ends points), its splines of both kinds and its point entities. Its references to the model (`ref`) take a
 //! derivation, which a translation of the geometry alone does not make: unsupported.
 //!
-//! A sketch on a face lies on the face of that old name in the plane of its located frame: the name can have pieces in
-//! several planes (a cap cut in two at different heights), of which the old sketch lay on one.
+//! A face a feature names as a plane (the face of a sketch, the neutral plane of a draft, the plane of a mirror) is the
+//! face of that old name in the plane the old kernel resolved it to ([`Builder::plane_face`]): the name can have pieces
+//! in several planes (a cap cut in two at different heights), of which the old kernel took one.
 //!
 //! Ends of entities that lie within [`JOIN_DISTANCE`] of each other in the kernel's frame are one point, so that the
 //! regions close where the old profiles did; so are two points the old sketch relates as coincident. The old origin
@@ -43,6 +44,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EntityGeometry, InterpolatingSplineEntity,
     LineEntity, PointEntity, Sketch, SketchEdit, SketchRef, SketchSpace,
 };
+use pm_topology::FaceId;
 use serde_json::Value;
 
 use super::constraints::{self, Axes, ORIGIN, Translated};
@@ -117,14 +119,61 @@ struct OldPoint<'a> {
     at: Vec3,
 }
 
-/// Whether a located face, by its point `at` and its outward normal `normal`, lies in the plane of the frame `frame`
-/// of an old sketch and faces the way of its normal: the point within the linear resolution of the plane, the normals
-/// along each other over [`PLANE_LEVER`].
-fn lies_in(frame: &Frame, at: Vec3, normal: Vec3) -> bool {
-    let off = frame.z().dot(at - frame.origin());
+/// The plane the old kernel resolved the face name `id` to for the old feature `f`, which names the face as a plane
+/// (`planes` of its block `located`); none where the file does not give it.
+pub(super) fn located_plane(f: &OldFeature<'_>, id: &str) -> Option<Frame> {
+    f.located()?.get("planes")?.get(id).and_then(located_frame)
+}
+
+/// Whether a located face, by its point `at` and its outward normal `normal`, lies in the plane of the frame `plane`
+/// and faces the way of its normal: the point within the linear resolution of the plane, the normals along each other
+/// over [`PLANE_LEVER`].
+fn lies_in(plane: &Frame, at: Vec3, normal: Vec3) -> bool {
+    let off = plane.z().dot(at - plane.origin());
     match classify(off, LINEAR_RESOLUTION) {
-        Comparison::Within => normal.is_same_direction_within(frame.z(), PLANE_LEVER, LINEAR_RESOLUTION),
+        Comparison::Within => normal.is_same_direction_within(plane.z(), PLANE_LEVER, LINEAR_RESOLUTION),
         Comparison::Less | Comparison::Greater => false,
+    }
+}
+
+impl Builder {
+    /// The face of the kernel the old feature `f` names as a plane by the old face name `id`. The name can have pieces
+    /// in several planes (a cap cut in two at different heights), of which the old kernel took one: with the plane it
+    /// resolved the name to (`plane`), the faces of the name that lie in that plane and face its normal, of which the
+    /// first gives the plane, as every one of them does; without it, the one face of the name.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] if the feature does not locate the name, no face of the name lies in the
+    /// plane, or, without a plane, the name has several faces; those of [`locate::faces_at`].
+    pub(super) fn plane_face(
+        &self,
+        f: &OldFeature<'_>,
+        id: &str,
+        plane: Option<Frame>,
+    ) -> Result<FaceId, TranslationError> {
+        let Some(plane) = plane else {
+            let faces = locate::faces_at(self.state(), &f.face_points(id)?)?;
+            return match faces.as_slice() {
+                [face] => Ok(*face),
+                _ => Err(TranslationError::Unresolved(format!(
+                    "the face {id} is {} faces",
+                    faces.len()
+                ))),
+            };
+        };
+        let in_plane: Vec<Vec3> = f
+            .face_normals(id)?
+            .into_iter()
+            .filter(|&(at, normal)| lies_in(&plane, at, normal))
+            .map(|(at, _)| at)
+            .collect();
+        let faces = locate::faces_at(self.state(), &in_plane)?;
+        faces.first().copied().ok_or_else(|| {
+            TranslationError::Unresolved(format!(
+                "no face {id} in the plane the old part took it as, for {}",
+                f.id()
+            ))
+        })
     }
 }
 
@@ -273,29 +322,10 @@ impl Builder {
                 (PlaneChoice::On(reference(self.state(), name)?), None)
             }
             Some("face") => {
-                // The old name can have pieces in several planes (a cap cut in two at different heights), and the old
-                // sketch lay on one of them: the faces of the name in the plane of its located frame, of which the
-                // first gives the plane, as every one of them does.
-                let frame = f
-                    .located()
-                    .and_then(|l| l.get("frame"))
-                    .and_then(located_frame)
-                    .ok_or_else(|| TranslationError::Unresolved(format!("no frame of the sketch {}", f.id())))?;
-                let in_plane: Vec<Vec3> = f
-                    .face_normals(id)?
-                    .into_iter()
-                    .filter(|&(at, normal)| lies_in(&frame, at, normal))
-                    .map(|(at, _)| at)
-                    .collect();
-                let faces = locate::faces_at(self.state(), &in_plane)?;
-                let Some(face) = faces.first() else {
-                    return Err(TranslationError::Unresolved(format!(
-                        "no face {id} in the plane of the sketch {}",
-                        f.id()
-                    )));
-                };
-                let name = self.state().world().face(*face).name().clone();
-                (PlaneChoice::On(reference(self.state(), name)?), None)
+                // The plane the old kernel resolved the name to, which the frame of the old sketch lies in.
+                let frame = f.located().and_then(|l| l.get("frame")).and_then(located_frame);
+                let face = self.plane_face(f, id, located_plane(f, id).or(frame))?;
+                (PlaneChoice::On(self.face_reference(face)?), None)
             }
             other => return Err(unsupported(format!("a sketch on {other:?}"))),
         };

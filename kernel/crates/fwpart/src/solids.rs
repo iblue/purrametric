@@ -33,7 +33,7 @@ use pm_topology::{BodyKind, EdgeId, FaceId};
 use serde_json::Value;
 
 use super::document::{OldFeature, number, old_number, vec3};
-use super::sketch::OldSketch;
+use super::sketch::{OldSketch, located_plane};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
 
@@ -345,7 +345,10 @@ impl Builder {
         Ok(out)
     }
 
-    /// The reference to an old point `{"kind": "sketchPoint", "sketch", "point"}` or `{"kind": "vertex", "at"}`.
+    /// The reference to an old point `{"kind": "sketchPoint", "sketch", "point"}` or `{"kind": "vertex", "at"}`: of a
+    /// vertex the vertex of the kernel nearest to the point the old regeneration resolved it to (`vertex`, which the
+    /// earlier code base adds when it locates the part), else to the point of the reference (`at`), which may be
+    /// stale.
     ///
     /// # Errors
     /// [`TranslationError::Unresolved`] if it does not resolve; [`TranslationError::Unsupported`] for another kind.
@@ -363,7 +366,8 @@ impl Builder {
             }
             Some("vertex") => {
                 let at = point
-                    .get("at")
+                    .get("vertex")
+                    .or_else(|| point.get("at"))
                     .and_then(vec3)
                     .ok_or_else(|| TranslationError::Malformed("the point of a vertex".into()))?;
                 let state = self.state();
@@ -467,14 +471,8 @@ impl Builder {
                 Ok((PlaneChoice::On(reference(self.state(), name)?), false))
             }
             Some("face") => {
-                let faces = self.faces(f, id)?;
-                match <[Reference; 1]>::try_from(faces) {
-                    Ok([face]) => Ok((PlaneChoice::On(face), false)),
-                    Err(faces) => Err(TranslationError::Unresolved(format!(
-                        "the face {id} is {} faces",
-                        faces.len()
-                    ))),
-                }
+                let face = self.plane_face(f, id, located_plane(f, id))?;
+                Ok((PlaneChoice::On(self.face_reference(face)?), false))
             }
             other => Err(unsupported(format!("a plane of the kind {other:?}"))),
         }
