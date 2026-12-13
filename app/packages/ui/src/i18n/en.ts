@@ -1505,6 +1505,7 @@ export const en = {
   'notice.libraryFailed.read': 'The parts stored in the browser could not be read.',
   'notice.libraryFailed.write': 'The browser did not store the change; its storage may be full or disabled.',
   'notice.fileUnreadable': 'The file could not be read.',
+  'notice.fileUnwritable': 'The file “{file}” could not be saved there.',
   'notice.translationStopped': '{where} {cause}',
   'notice.translationStopped.withRest': '{where} {cause} {rest}',
   'notice.translationStopped.where': 'The translation of the file ended at its feature {position}.',

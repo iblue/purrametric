@@ -1,6 +1,6 @@
 // The kernel client: the queue of requests to the kernel and the transports that carry them (the kernel as WebAssembly
-// in a web worker, or the native kernel over HTTP), the client of a debugger of the native kernel, and the client of
-// the debug endpoints of the development server.
+// in a web worker, or the native kernel over HTTP or over the IPC of the desktop app), the client of a debugger of the
+// native kernel, and the client of the debug endpoints of the development server.
 export type { DebugProtocol } from '@vscode/debugprotocol';
 
 export {
@@ -49,11 +49,12 @@ export {
 export {
   EXCHANGE_HEADER,
   type Fetch,
-  HttpTransport,
+  httpChannel,
   KERNEL_ENDPOINT,
   SESSION_HEADER,
   STOP_ENDPOINT,
 } from './http-transport';
+export { EXCHANGE_COMMAND, type Invoke, ipcChannel, STOP_COMMAND } from './ipc-transport';
 export {
   ASSEMBLY_FORMAT,
   AUTOSAVE_TAG,
@@ -74,6 +75,7 @@ export {
   replacedDocument,
   type SessionLossCause,
 } from './kernel-client';
+export { type NewSessionId, type SessionChannel, SessionTransport } from './session-transport';
 export { LOG_LIMIT, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';
 export {
   type CancellableTransport,

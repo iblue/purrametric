@@ -30,9 +30,12 @@ export interface UiEnvironment {
    * than a font the kernel takes is not read.
    */
   openFont(): Promise<OpenedFont>;
-  /** Offers content, text or bytes, as a file to download. */
-  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void;
-  /** Opens a page in a new tab, beside the app. */
+  /**
+   * Offers content, text or bytes, as a file named `fileName`: as a download in a browser, in the system's dialog to
+   * save a file on a desktop. Resolves with what came of it.
+   */
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): Promise<SavedFile>;
+  /** Opens a page beside the app: in a new tab of a browser, in the system's browser on a desktop. */
   openPage(url: string): void;
   /** Asks the user to confirm something that cannot be undone. */
   confirm(question: string): boolean;
@@ -56,6 +59,12 @@ export type OpenedFile =
   | { readonly kind: 'cancelled' }
   /** The browser could not read the chosen file, e.g. because it was removed or is not readable. */
   | { readonly kind: 'unreadable' };
+
+/**
+ * What came of offering a file: it was saved (a browser's download counts as saved once it is offered), the user
+ * cancelled the dialog, or the file could not be written where the user chose.
+ */
+export type SavedFile = 'saved' | 'cancelled' | 'unwritable';
 
 /** What came of letting the user choose a font file. */
 export type OpenedFont =
@@ -166,6 +175,30 @@ export function command(
     active: () => false,
     ...definition,
   };
+}
+
+/**
+ * Offers `content` as the file `fileName` and tells the user if it could not be written; resolves whether it was
+ * saved. Every command that saves a file saves it through here.
+ *
+ * # Preconditions
+ * None.
+ */
+export async function offerFile(
+  { app, environment }: Pick<CommandContext, 'app' | 'environment'>,
+  content: string | Uint8Array<ArrayBuffer>,
+  fileName: string,
+): Promise<boolean> {
+  const saved = await environment.saveFile(content, fileName);
+  switch (saved) {
+    case 'saved':
+      return true;
+    case 'cancelled':
+      return false;
+    case 'unwritable':
+      app.actions.notify('error', { kind: 'fileUnwritable', file: fileName });
+      return false;
+  }
 }
 
 /** Whether the model is shown with no page or sketch open, and the kernel ready. */

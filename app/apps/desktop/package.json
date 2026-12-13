@@ -1,0 +1,21 @@
+{
+  "name": "@purrametric/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@purrametric/kernel-client": "*",
+    "@purrametric/store": "*",
+    "@purrametric/ui": "*",
+    "@purrametric/viewer": "*",
+    "@tauri-apps/api": "2.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.1.2"
+  }
+}

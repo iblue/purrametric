@@ -1,17 +1,31 @@
 import { describe, expect, it } from 'vitest';
 
-import { EXCHANGE_HEADER, HttpTransport, KERNEL_ENDPOINT, SESSION_HEADER, STOP_ENDPOINT } from './http-transport';
+import {
+  EXCHANGE_HEADER,
+  type Fetch,
+  httpChannel,
+  KERNEL_ENDPOINT,
+  SESSION_HEADER,
+  STOP_ENDPOINT,
+} from './http-transport';
+import { EXCHANGE_COMMAND, type Invoke, ipcChannel, STOP_COMMAND } from './ipc-transport';
 import { KernelAbiError, KernelDied, KernelInstance, kernelExports, PanicRecorder } from './kernel-instance';
+import { abortable, SessionTransport } from './session-transport';
 import { TransportError } from './transport';
 import type { FromWorker, ToWorker } from './worker-messages';
 import { type WorkerPort, WorkerTransport } from './worker-transport';
 
 const REQUEST = new TextEncoder().encode('{"id":1}');
 
-describe('HttpTransport', () => {
+/** The transport over HTTP with `fetch`, as the web app creates it. */
+function httpTransport(fetch: Fetch, newSession: () => string): SessionTransport {
+  return new SessionTransport(httpChannel(fetch), newSession);
+}
+
+describe('SessionTransport over HTTP', () => {
   it('posts the request with the session header', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       (url, init) => {
         calls.push({ url, init });
         return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
@@ -28,7 +42,7 @@ describe('HttpTransport', () => {
   it('names a new session after a renewal', async () => {
     const sessions: (string | null)[] = [];
     let next = 0;
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       (_url, init) => {
         sessions.push(new Headers(init.headers).get(SESSION_HEADER));
         return Promise.resolve(new Response(new Uint8Array(0)));
@@ -44,7 +58,7 @@ describe('HttpTransport', () => {
   it('numbers its exchanges and stops the pending one', async () => {
     const calls: { url: string; headers: Headers }[] = [];
     const replies: ((response: Response) => void)[] = [];
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       (url, init) => {
         calls.push({ url, headers: new Headers(init.headers) });
         if (url === STOP_ENDPOINT) {
@@ -77,7 +91,7 @@ describe('HttpTransport', () => {
 
   it('lets the exchange end by itself when the stop does not arrive', async () => {
     const replies: ((response: Response) => void)[] = [];
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       (url) =>
         url === STOP_ENDPOINT
           ? Promise.reject(new TypeError('offline'))
@@ -93,7 +107,7 @@ describe('HttpTransport', () => {
   });
 
   it('turns an error status into an unreachable kernel', async () => {
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       () => Promise.resolve(new Response(null, { status: 502 })),
       () => 's',
     );
@@ -101,11 +115,96 @@ describe('HttpTransport', () => {
   });
 
   it('turns a network error into an unreachable kernel', async () => {
-    const transport = new HttpTransport(
+    const transport = httpTransport(
       () => Promise.reject(new TypeError('offline')),
       () => 's',
     );
     await expect(transport.exchange(REQUEST)).rejects.toBeInstanceOf(TransportError);
+  });
+});
+
+describe('SessionTransport over IPC', () => {
+  /** A call of a command as the double recorded it. */
+  interface Call {
+    readonly command: string;
+    readonly args: Uint8Array<ArrayBuffer> | Record<string, unknown>;
+    readonly headers: Record<string, string> | undefined;
+  }
+
+  /** An `invoke` that records its calls and answers each by `answer`. */
+  function recording(answer: (call: Call) => Promise<unknown>): { invoke: Invoke; calls: Call[] } {
+    const calls: Call[] = [];
+    const invoke: Invoke = (command, args, options) => {
+      const call = { command, args, headers: options?.headers };
+      calls.push(call);
+      return answer(call);
+    };
+    return { invoke, calls };
+  }
+
+  it('sends the request as raw body with the session and the number of the exchange as headers', async () => {
+    const { invoke, calls } = recording(() => Promise.resolve(new Uint8Array([4, 5]).buffer));
+    const transport = new SessionTransport(ipcChannel(invoke), () => 'session-1');
+    const reply = await transport.exchange(REQUEST);
+    expect(new Uint8Array(reply)).toEqual(new Uint8Array([4, 5]));
+    expect(calls).toEqual([
+      { command: EXCHANGE_COMMAND, args: REQUEST, headers: { [SESSION_HEADER]: 'session-1', [EXCHANGE_HEADER]: '1' } },
+    ]);
+  });
+
+  it('stops the pending exchange with a command of its own', async () => {
+    const replies: ((reply: ArrayBuffer) => void)[] = [];
+    const { invoke, calls } = recording((call) =>
+      call.command === STOP_COMMAND
+        ? Promise.resolve(null)
+        : new Promise((resolve) => {
+            replies.push(resolve);
+          }),
+    );
+    const transport = new SessionTransport(ipcChannel(invoke), () => 'session-1');
+    const pending = transport.exchange(REQUEST);
+    transport.cancel();
+    replies[0]?.(new Uint8Array([9]).buffer);
+    expect(new Uint8Array(await pending)).toEqual(new Uint8Array([9]));
+    expect(calls[1]).toEqual({
+      command: STOP_COMMAND,
+      args: { session: 'session-1', exchange: 1 },
+      headers: undefined,
+    });
+  });
+
+  it('turns an error of the command into an unreachable kernel', async () => {
+    const { invoke } = recording(() => Promise.reject(new Error('no such command')));
+    const transport = new SessionTransport(ipcChannel(invoke), () => 's');
+    await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'unreachable' });
+  });
+
+  it('turns a reply that is no bytes into an unreachable kernel', async () => {
+    const { invoke } = recording(() => Promise.resolve('text'));
+    const transport = new SessionTransport(ipcChannel(invoke), () => 's');
+    await expect(transport.exchange(REQUEST)).rejects.toMatchObject({ failure: 'unreachable' });
+  });
+
+  it('rejects the pending exchange as unreachable when disposed, though the command cannot be aborted', async () => {
+    const { invoke } = recording(() => new Promise(() => {}));
+    const transport = new SessionTransport(ipcChannel(invoke), () => 's');
+    const pending = transport.exchange(REQUEST);
+    transport.dispose();
+    await expect(pending).rejects.toMatchObject({ failure: 'unreachable' });
+  });
+});
+
+describe('abortable', () => {
+  it('resolves and rejects as the promise does while the signal holds', async () => {
+    const signal = new AbortController().signal;
+    expect(await abortable(Promise.resolve(3), signal)).toBe(3);
+    await expect(abortable(Promise.reject(new Error('e')), signal)).rejects.toThrow('e');
+  });
+
+  it('rejects as unreachable at once with a signal that aborted before', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(abortable(Promise.resolve(3), controller.signal)).rejects.toBeInstanceOf(TransportError);
   });
 });
 

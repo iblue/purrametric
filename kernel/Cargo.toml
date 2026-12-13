@@ -14,7 +14,7 @@ publish = false
 # the same natively and in WebAssembly. With the feature `arch` only, which substitutes instructions of the
 # platform for the operations IEEE 754 prescribes exactly (sqrt, fma, rint, floor, ceil, trunc, fabs) and nothing else:
 # they give the same values as the software, sqrt several times faster.
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # float_roundtrip: a number is read back as the value that was written (by default its last digit may differ), as the
 # parameters of a part file need.
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }

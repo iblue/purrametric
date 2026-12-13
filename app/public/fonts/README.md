@@ -1,6 +1,6 @@
 # Fonts of the app
 
-The fonts every session gets (see [doc/sketch-text.md](../../../../../doc/sketch-text.md)): unchanged from https://github.com/google/fonts, as of `4e24bf1805f1526cd1ce3e39447d5f8e6f1f6b67`.
+The fonts every session gets (see [doc/sketch-text.md](../../../doc/sketch-text.md)): unchanged from https://github.com/google/fonts, as of `4e24bf1805f1526cd1ce3e39447d5f8e6f1f6b67`.
 
 | File                                        | Font            | License                                                     | Author                                                 |
 | ------------------------------------------- | --------------- | ----------------------------------------------------------- | ------------------------------------------------------ |

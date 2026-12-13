@@ -3,7 +3,7 @@
 import type { NamedBody, StlAccuracyView, StlFormatView } from '@purrametric/protocol';
 
 import { isRecord } from '../evaluate/settings';
-import type { CommandContext } from './command';
+import { type CommandContext, offerFile } from './command';
 import { stlBodyFileName, stlFileName } from './part-document';
 
 /** The accuracies the dialog offers as presets. */
@@ -115,18 +115,19 @@ export function stlAccuracy(settings: StlSettings): StlAccuracyView {
 /**
  * Exports `bodies` of the applied part named `part` as STL files with `settings`: one file named after the part, or
  * with `perBody` one file per solid named after the part and the solid, one request each. Every file the kernel writes
- * is offered for download and told with its triangles and its deviation; a file the kernel refuses is not, and the
- * store tells the user why. Resolves whether every file was written.
+ * is offered to save, and once saved told with its triangles and its deviation; a file the kernel refuses is not, and
+ * the store tells the user why. Resolves whether every file was written and saved.
  *
  * # Preconditions
  * `part` is a part name; `bodies` is not empty.
  */
 export async function exportStlFiles(
-  { app, environment, t }: CommandContext,
+  context: CommandContext,
   part: string,
   bodies: readonly NamedBody[],
   settings: StlSettings,
 ): Promise<boolean> {
+  const { app, t } = context;
   const files =
     settings.files === 'perBody'
       ? bodies.map((body) => ({ fileName: stlBodyFileName(part, body.name, t), bodies: [body] }))
@@ -142,7 +143,11 @@ export async function exportStlFiles(
       all = false;
       continue;
     }
-    environment.saveFile(written.bytes, file.fileName);
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    if (!(await offerFile(context, written.bytes, file.fileName))) {
+      all = false;
+      continue;
+    }
     app.actions.notify('info', {
       kind: 'stlWritten',
       file: file.fileName,

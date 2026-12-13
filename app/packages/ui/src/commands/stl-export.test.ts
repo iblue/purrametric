@@ -154,4 +154,13 @@ describe('exportStlFiles', () => {
     const told = app.store.getState().notices.slice(before);
     expect(told.map((n) => n.message.kind)).toEqual(['stlWritten', 'requestFailed']);
   });
+
+  it('tells no file as written that the user did not save, and resolves that not every file was', async () => {
+    const { app, environment, context } = await started();
+    environment.saving = 'cancelled';
+    const before = app.store.getState().notices.length;
+    expect(await exportStlFiles(context, 'Bracket', SOLIDS, CHOSEN)).toBe(false);
+    expect(environment.saved).toHaveLength(SOLIDS.length);
+    expect(app.store.getState().notices.slice(before)).toEqual([]);
+  });
 });

@@ -1,5 +1,6 @@
 // The build of the web app. In development the native kernel's debug server answers `/api` (with `?kernel=http`);
-// the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it. With a program in
+// the WebAssembly kernel is an asset of the transport (`kernel/`, where `npm run build:kernel` puts it), and the fonts
+// are served from the public directory the apps share (`app/public`). With a program in
 // `PM_DEBUG_PROGRAM` (set by `npm run dev:native -- --debug`) the development server runs that debug server under gdb
 // and offers the debug tools a bridge to it. It also runs the kernel's part tests for the debug tools, writes bug
 // reports and serves the documentation of the kernel. The page learns the build it belongs to as `PM_BUILD`.
@@ -23,6 +24,9 @@ const KERNEL_PORT = process.env['PM_KERNEL_PORT'] ?? '7001';
 /** Where the native kernel's debug server listens. */
 const KERNEL_SERVER = `http://127.0.0.1:${KERNEL_PORT}`;
 
+/** The files every app serves as they are, at the root of its address: the bundled fonts. */
+const PUBLIC = join(import.meta.dirname, '..', '..', 'public');
+
 /** The kernel's directory: the sources the debug tools show, and where its debug server runs. */
 const KERNEL = join(import.meta.dirname, '..', '..', '..', 'kernel');
 
@@ -40,6 +44,7 @@ const BUILD = appBuild(join(KERNEL, '..'), packageVersion(join(import.meta.dirna
 
 export default defineConfig({
   define: { PM_BUILD: JSON.stringify(BUILD) },
+  publicDir: PUBLIC,
   plugins: [
     // Fast Refresh: an edited component is swapped in place, so that the page keeps its part, its mode and its view
     // instead of reloading. An edit of a module that is no component (the store, the viewer) still reloads the page.

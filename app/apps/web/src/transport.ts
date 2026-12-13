@@ -2,7 +2,13 @@
 // behind the debug server, which runs under a debugger and logs to the terminal. `?kernel=http` and `?kernel=worker`
 // choose; without the parameter the development server decides: `npm run dev:native` sets `VITE_KERNEL=http`, so that
 // its pages talk to the kernel it started.
-import { createKernelWorker, HttpTransport, type Transport, WorkerTransport } from '@purrametric/kernel-client';
+import {
+  createKernelWorker,
+  httpChannel,
+  SessionTransport,
+  type Transport,
+  WorkerTransport,
+} from '@purrametric/kernel-client';
 
 /** The query parameter that chooses the kernel. */
 export const KERNEL_PARAMETER = 'kernel';
@@ -13,8 +19,11 @@ export const HTTP_KERNEL = 'http';
 /** Its value for the kernel as WebAssembly in a web worker. */
 export const WORKER_KERNEL = 'worker';
 
-/** Where the web app serves the kernel's WebAssembly module. */
-export const WASM_URL = '/kernel/pm_wasm.wasm';
+/**
+ * Where the web app serves the kernel's WebAssembly module: the module `npm run build:kernel` puts beside the sources,
+ * an asset of this module, so that only a build whose page talks to the kernel as WebAssembly carries it.
+ */
+export const WASM_URL = new URL('../kernel/pm_wasm.wasm', import.meta.url).href;
 
 /** The kind of transport a page address asks for. */
 export type TransportKind = 'http' | 'worker';
@@ -52,8 +61,8 @@ export function defaultKind(configured: string | undefined): TransportKind {
  */
 export function createTransport(search: string, fallback: TransportKind): Transport {
   if (transportKind(search, fallback) === 'http') {
-    return new HttpTransport(
-      (url, init) => fetch(url, init),
+    return new SessionTransport(
+      httpChannel((url, init) => fetch(url, init)),
       () => crypto.randomUUID(),
     );
   }

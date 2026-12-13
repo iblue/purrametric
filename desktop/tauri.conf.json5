@@ -1,0 +1,68 @@
+// The configuration of the desktop shell (Tauri 2): the app's name and identity, its window, the page it shows and how
+// the page is built, its security policy, and what its packages carry. Paths are relative to this file.
+{
+  $schema: 'https://schema.tauri.app/config/2',
+  productName: 'Purrametric',
+  mainBinaryName: 'purrametric',
+  // The application's version: the web app's package, so that both are one application of one version.
+  version: '../app/apps/web/package.json',
+  // Reverse domain name of the app: names its data directory (parts, settings, fonts, reproduction files) and its
+  // Flatpak. Changing it moves the users' data.
+  identifier: 'app.purrametric.Purrametric',
+  build: {
+    // The page of the desktop app, as `npm run build --workspace @purrametric/desktop` writes it.
+    frontendDist: '../app/apps/desktop/dist',
+    // The development server of that page (`DEV_PORT` of its build configuration), for `cargo tauri dev`.
+    devUrl: 'http://localhost:5174',
+    beforeDevCommand: { script: 'npm run dev --workspace @purrametric/desktop', cwd: '../app', wait: false },
+    beforeBuildCommand: { script: 'npm run build --workspace @purrametric/desktop', cwd: '../app' },
+  },
+  app: {
+    windows: [
+      {
+        title: 'Purrametric',
+        // The size of the first window, in logical pixels: a common size of a laptop's screen (1440 × 900) less the
+        // frame and the panels of the system, so that the window fits without being maximized.
+        width: 1360,
+        height: 820,
+        // The smallest size at which the frame of the UI (the tree, the 3D view, the feature settings) stays usable.
+        minWidth: 960,
+        minHeight: 600,
+        // The page's own drag and drop (HTML5), not the shell's dropping of files onto the window, which would take
+        // the drag events from the page on Windows.
+        dragDropEnabled: false,
+      },
+    ],
+    security: {
+      // Only the page's own files: no script, style or connection from elsewhere. Inline styles are the UI's
+      // (React's style attributes); `blob:` and `data:` are the images and files the UI makes itself; `ipc:` and
+      // `http://ipc.localhost` are the shell's IPC on the systems that carry it as a protocol or as an address.
+      csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost",
+    },
+  },
+  bundle: {
+    active: true,
+    // Which formats are built is the packaging script's choice (`--bundles`); every format the bundler has is allowed.
+    targets: 'all',
+    icon: ['icons/32x32.png', 'icons/128x128.png', 'icons/128x128@2x.png', 'icons/icon.icns', 'icons/icon.ico'],
+    category: 'GraphicsAndDesign',
+    shortDescription: 'Parametric CAD',
+    longDescription: 'Parametric B-rep CAD with its own kernel: sketches, features with history, assemblies, STEP and STL.',
+    // The licenses of the fonts the app bundles, beside the program.
+    resources: { '../app/public/fonts/licenses/': 'licenses/fonts/' },
+    linux: {
+      deb: { section: 'graphics' },
+      rpm: { release: '1' },
+    },
+    macOS: {
+      // Signed ad hoc, so that the binary runs on Apple silicon; a Developer ID and notarization are not set up.
+      signingIdentity: '-',
+      // The oldest macOS whose WKWebView has what the UI needs (WebGL 2, module scripts).
+      minimumSystemVersion: '11.0',
+    },
+    windows: {
+      // WebView2 is part of Windows 10 and 11; where it is missing, the installer downloads it.
+      webviewInstallMode: { type: 'downloadBootstrapper' },
+    },
+  },
+}

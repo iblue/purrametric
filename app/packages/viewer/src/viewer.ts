@@ -1175,3 +1175,21 @@ class ViewerImpl implements Viewer {
  * Throws `ViewerUnavailableError` without WebGL2, floating-point render targets or a 2D context for the overlay.
  */
 export const createViewer: CreateViewer = (canvases, settings) => new ViewerImpl(canvases, settings);
+
+/**
+ * Creates the viewer as [`createViewer`] does, or none where the browser cannot run it (see its errors), so that the
+ * page can show that the 3D view is unavailable instead of failing.
+ *
+ * # Errors
+ * Any error of the viewer other than `ViewerUnavailableError` is a bug and propagates.
+ */
+export function availableViewer(...args: Parameters<CreateViewer>): Viewer | null {
+  try {
+    return createViewer(...args);
+  } catch (error) {
+    if (error instanceof ViewerUnavailableError) {
+      return null;
+    }
+    throw error;
+  }
+}

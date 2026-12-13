@@ -68,6 +68,8 @@ export function browserEnvironment(): UiEnvironment {
       link.download = fileName;
       link.click();
       URL.revokeObjectURL(url);
+      // The browser takes the download from here; whether the user keeps it, the page does not learn.
+      return Promise.resolve('saved');
     },
     openPage(url) {
       window.open(url, '_blank', 'noopener');

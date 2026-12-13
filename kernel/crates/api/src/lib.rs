@@ -15,7 +15,8 @@
 //! drawn for the debug tools).
 //!
 //! For its transports the crate re-exports what they implement or pass in: the sink of reproduction files and the
-//! version of the kernel; for the part tests, which record the trace of a part, the trace.
+//! version of the kernel; for the part tests, which record the trace of a part, the trace. The native transports host
+//! their sessions with [`host`].
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 pub mod appearance;
@@ -25,6 +26,7 @@ pub mod evaluate;
 pub mod export;
 pub mod features;
 pub mod file;
+pub mod host;
 pub mod interference;
 pub mod measure;
 pub mod names;

@@ -1,0 +1,33 @@
+# The Snap of the desktop app: the program and its files from the deb the bundler wrote, with the WebKitGTK of its
+# Ubuntu, on the GNOME extension (the toolkit, the graphics and the desktop's interfaces). tools/package.sh puts the deb
+# beside this directory as `purrametric.deb` and the application's version in place of @VERSION@.
+name: purrametric
+title: Purrametric
+version: '@VERSION@'
+summary: Parametric CAD
+description: Parametric B-rep CAD with its own kernel, with sketches, features with history, assemblies, STEP and STL.
+license: Proprietary
+base: core24
+grade: stable
+confinement: strict
+
+apps:
+  purrametric:
+    command: usr/bin/purrametric
+    desktop: usr/share/applications/Purrametric.desktop
+    extensions: [gnome]
+    # The dialog to save a file sees only what the snap may reach: the user's files and removable media.
+    plugs: [home, removable-media]
+
+parts:
+  purrametric:
+    plugin: dump
+    source: purrametric.deb
+    source-type: deb
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+    override-build: |
+      craftctl default
+      # The desktop file names the icon by its theme name, which a snap does not install: by its path in the snap.
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/purrametric.png|' \
+        "$CRAFT_PART_INSTALL/usr/share/applications/Purrametric.desktop"

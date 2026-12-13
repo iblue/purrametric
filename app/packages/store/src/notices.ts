@@ -33,6 +33,8 @@ export type NoticeMessage =
   | { readonly kind: 'libraryFailed'; readonly operation: 'read' | 'write' }
   /** The file the user chose could not be read. */
   | { readonly kind: 'fileUnreadable' }
+  /** The file `file` could not be written where the user chose to save it. */
+  | { readonly kind: 'fileUnwritable'; readonly file: string }
   /** The font file the user chose is larger than the kernel takes. */
   | { readonly kind: 'fontTooLarge' }
   /** A font the user loaded could not be kept beyond this session. */

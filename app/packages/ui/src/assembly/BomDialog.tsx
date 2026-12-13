@@ -4,6 +4,7 @@ import type { AssemblyView, BomRowView, BomStructureView, Revived } from '@purra
 import { modelAssembly } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 
+import { offerFile } from '../commands/command';
 import { DOCUMENT_TEXTS } from '../commands/part-document';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useUi } from '../context';
@@ -32,7 +33,7 @@ const CSV_EXTENSION = '.csv';
 /** The bill of materials of the assembly that is the model. */
 export function BomDialog() {
   const context = useCommandContext();
-  const { app, ui, environment, t } = context;
+  const { app, ui, t } = context;
   const locale = useUi((state) => state.locale);
   const assembly = useAppState((state) => modelAssembly(state.assembly));
   const documentName = useAppState((state) => state.document.name);
@@ -111,7 +112,8 @@ export function BomDialog() {
             disabled={rows == null || rows.length === 0}
             onClick={() => {
               if (rows != null) {
-                environment.saveFile(
+                void offerFile(
+                  context,
                   bomCsv(assembly.view, rows, t, locale),
                   t('bom.fileName', { name }) + CSV_EXTENSION,
                 );

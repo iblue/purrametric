@@ -1,11 +1,13 @@
 kernel/target/
+desktop/target/
+desktop/gen/
 node_modules/
 dist/
 dist-e2e/
 *.tsbuildinfo
 test-results/
 playwright-report/
-app/apps/web/public/kernel/
+app/apps/web/kernel/
 app/apps/web/.debug/
 __pycache__/
 bug-reports/

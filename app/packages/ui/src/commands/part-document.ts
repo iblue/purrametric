@@ -8,7 +8,7 @@ import { firstFreeName } from '../free-name';
 import type { MessageKey, Translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
 import type { NamingPurpose, PartDialog } from '../ui-store';
-import type { CommandContext } from './command';
+import { type CommandContext, offerFile } from './command';
 
 /**
  * The extension of part files. The content is the kernel's own format; the extension only lets the file dialog offer
@@ -192,10 +192,10 @@ export async function renameTo(context: CommandContext, name: string): Promise<b
  * # Preconditions
  * `name` is a part name.
  */
-export async function downloadAs({ app, environment }: CommandContext, name: string): Promise<void> {
-  const content = await app.actions.saveDocument();
+export async function downloadAs(context: CommandContext, name: string): Promise<void> {
+  const content = await context.app.actions.saveDocument();
   if (content !== null) {
-    environment.saveFile(content, partFileName(name));
+    await offerFile(context, content, partFileName(name));
   }
 }
 
@@ -221,7 +221,7 @@ export function namedSolids({ state, uiState }: Pick<CommandContext, 'state' | '
  * `name` is a part name.
  */
 export async function exportStepAs(context: CommandContext, name: string): Promise<void> {
-  const { app, environment } = context;
+  const { app } = context;
   const bodies = namedSolids(context);
   const fileName = stepFileName(name);
   const content = await app.actions.exportStep({
@@ -231,7 +231,7 @@ export async function exportStepAs(context: CommandContext, name: string): Promi
     bodies,
   });
   if (content !== null) {
-    environment.saveFile(content, fileName);
+    await offerFile(context, content, fileName);
   }
 }
 

@@ -70,7 +70,7 @@ import { silentContext } from '@purrametric/viewer/testing';
 import { fireEvent, render } from '@testing-library/react';
 
 import type { AppBuild } from '../build-info';
-import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
+import type { OpenedFile, OpenedFont, SavedFile, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import type { Preferences } from '../ui-store';
@@ -1160,8 +1160,11 @@ export class EnvironmentDouble implements UiEnvironment {
   openFile(): Promise<OpenedFile> {
     return Promise.resolve(this.opened);
   }
-  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void {
+  /** What saving a file brings. */
+  saving: SavedFile = 'saved';
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): Promise<SavedFile> {
     this.saved.push({ content, fileName });
+    return Promise.resolve(this.saving);
   }
   openPage(url: string): void {
     this.pages.push(url);

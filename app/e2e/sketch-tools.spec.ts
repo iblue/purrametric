@@ -751,7 +751,7 @@ test('a font is loaded from a file, stays after a reload, and a broken one is re
   await load('Broken.ttf', Buffer.from('no font'));
   await expect.poll(async () => (await snapshot(page)).notices.length).toBe(1);
   await expect(font).toHaveValue('OpenSans-Regular.ttf');
-  await load('Mine.ttf', await readFile('apps/web/public/fonts/DroidSansMono.ttf'));
+  await load('Mine.ttf', await readFile('public/fonts/DroidSansMono.ttf'));
   await expect(font).toHaveValue('Mine.ttf');
   await page.reload();
   const loaded = () => page.evaluate(() => window.purrametric?.store.getState().fonts.at(-1)?.name);

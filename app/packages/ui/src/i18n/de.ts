@@ -1560,6 +1560,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
+  'notice.fileUnwritable': 'Die Datei „{file}“ ließ sich dort nicht speichern.',
   'notice.translationStopped': '{where} {cause}',
   'notice.translationStopped.withRest': '{where} {cause} {rest}',
   'notice.translationStopped.where': 'Die Übersetzung der Datei endete an ihrem Feature {position}.',

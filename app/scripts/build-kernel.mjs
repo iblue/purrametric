@@ -1,5 +1,5 @@
-// Builds the kernel as a WebAssembly module (crate pm-wasm, profile `web`) and puts it where the web app serves it:
-// apps/web/public/kernel/pm_wasm.wasm, the address the worker transport loads (/kernel/pm_wasm.wasm). The target
+// Builds the kernel as a WebAssembly module (crate pm-wasm, profile `web`) and puts it where the web app takes it from:
+// apps/web/kernel/pm_wasm.wasm, the asset the worker transport of the web app imports by its address. The target
 // directory is asked from cargo, so a CARGO_TARGET_DIR of the developer is respected. Cargo runs in the kernel's
 // directory, where it reads the kernel's configuration (kernel/.cargo/config.toml) as every other build of the kernel
 // does: a build with another configuration would overwrite theirs and be overwritten by them.
@@ -11,7 +11,7 @@ const app = join(import.meta.dirname, '..');
 const kernel = join(app, '..', 'kernel');
 const target = 'wasm32-unknown-unknown';
 const profile = 'web';
-const destination = join(app, 'apps', 'web', 'public', 'kernel');
+const destination = join(app, 'apps', 'web', 'kernel');
 
 execFileSync('cargo', ['build', '-p', 'pm-wasm', '--target', target, '--profile', profile], {
   cwd: kernel,

@@ -1,0 +1,41 @@
+# The Flatpak of the desktop app: the program and its files from the deb the bundler wrote, on the GNOME runtime, which
+# has the WebKitGTK the webview needs. tools/package.sh puts the deb beside this manifest as `purrametric.deb`, with the
+# metainfo of `packaging/linux`.
+id: app.purrametric.Purrametric
+# The newest GNOME runtime on Flathub when the manifest was written; its WebKitGTK is the app's webview.
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: purrametric
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # The 3D view draws with WebGL 2 on the graphics card.
+  - --device=dri
+  # The dialog to save a file is GTK's own, which sees only what the sandbox grants: the user's files and removable
+  # media, where parts and exports go.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+modules:
+  - name: purrametric
+    buildsystem: simple
+    sources:
+      - type: file
+        path: purrametric.deb
+      - type: file
+        path: app.purrametric.Purrametric.metainfo.xml
+    build-commands:
+      - ar -x purrametric.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/purrametric /app/bin/purrametric
+      - install -Dm644 usr/share/applications/Purrametric.desktop
+        /app/share/applications/app.purrametric.Purrametric.desktop
+      - desktop-file-edit --set-icon=app.purrametric.Purrametric
+        /app/share/applications/app.purrametric.Purrametric.desktop
+      - for size in 32x32 128x128 256x256@2; do install -Dm644 usr/share/icons/hicolor/$size/apps/purrametric.png
+        /app/share/icons/hicolor/$size/apps/app.purrametric.Purrametric.png; done
+      - install -Dm644 app.purrametric.Purrametric.metainfo.xml
+        /app/share/metainfo/app.purrametric.Purrametric.metainfo.xml
+      - install -Dm644 -t /app/share/licenses/app.purrametric.Purrametric/fonts usr/lib/Purrametric/licenses/fonts/*

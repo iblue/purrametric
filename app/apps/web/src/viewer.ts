@@ -1,7 +1,6 @@
-// The 3D view of the web app: the viewer package's factory, adapted to the UI's, which returns none where the browser
-// cannot run the viewer instead of throwing.
+// The 3D view of the web app: the viewer, or none where the browser cannot run it, handed to the end-to-end tests.
 import type { ViewerFactory } from '@purrametric/ui';
-import { createViewer, ViewerUnavailableError } from '@purrametric/viewer';
+import { availableViewer } from '@purrametric/viewer';
 
 import { exposeViewer } from './debug-handle';
 
@@ -12,14 +11,9 @@ import { exposeViewer } from './debug-handle';
  * Any other error of the viewer is a bug and propagates.
  */
 export const createWebViewer: ViewerFactory = (canvases, settings) => {
-  try {
-    const viewer = createViewer(canvases, settings);
+  const viewer = availableViewer(canvases, settings);
+  if (viewer !== null) {
     exposeViewer(viewer);
-    return viewer;
-  } catch (error) {
-    if (error instanceof ViewerUnavailableError) {
-      return null;
-    }
-    throw error;
   }
+  return viewer;
 };

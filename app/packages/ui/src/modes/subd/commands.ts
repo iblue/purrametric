@@ -4,7 +4,7 @@
 import type { SubdExport } from '@purrametric/protocol';
 import { isReady, type SubdState } from '@purrametric/store';
 
-import { type Command, command, type CommandContext, DELETE_KEY, key } from '../../commands/command';
+import { type Command, command, type CommandContext, DELETE_KEY, key, offerFile } from '../../commands/command';
 import { type CommandPanel, panel } from '../../commands/panel';
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
@@ -129,11 +129,11 @@ const DISPLAY_COMMANDS: readonly Command[] = DISPLAYS.map(({ display, id, icon, 
   }),
 );
 
-/** Saves the cage or the mesh of the surface as the kernel writes it, as a file the user downloads. */
-async function exportMesh({ app, environment }: CommandContext, what: SubdExport, fileName: string): Promise<void> {
-  const content = await app.actions.exportSubdMesh(what);
+/** Saves the cage or the mesh of the surface as the kernel writes it, as a file the user saves. */
+async function exportMesh(context: CommandContext, what: SubdExport, fileName: string): Promise<void> {
+  const content = await context.app.actions.exportSubdMesh(what);
   if (content !== null) {
-    environment.saveFile(content, fileName);
+    await offerFile(context, content, fileName);
   }
 }
 

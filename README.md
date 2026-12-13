@@ -1,6 +1,6 @@
 # purrametric
 
-purrametric is a parametric B-rep CAD kernel with its own user interface in the browser. The goal is a kernel at the level of commercial kernels: features with history and stable names for the topology (topological naming), exact geometry, a consistent tolerance model and the same results on every platform, native as well as in WebAssembly.
+purrametric is a parametric B-rep CAD kernel with its own user interface, in the browser and as a desktop app for Linux, Windows, macOS and FreeBSD. The goal is a kernel at the level of commercial kernels: features with history and stable names for the topology (topological naming), exact geometry, a consistent tolerance model and the same results on every platform, native as well as in WebAssembly.
 
 The kernel is written in Rust (`kernel/`), the UI in TypeScript with React (`app/`).
 
@@ -99,18 +99,23 @@ app/                    npm workspace of the UI
   packages/kernel-client queue and transports to the kernel, DAP client of the debugger
   packages/protocol     types of the messages generated from Rust, and their envelope
   apps/web              the web app that puts everything together; server/ contains the debug bridge, the part tests and the docs for Vite
+  apps/desktop          the page of the desktop app: the same UI, with the kernel in the desktop app's process
+  public                the files every app serves as they are: the bundled fonts with their licenses
   e2e                   end-to-end tests with Playwright
+desktop/                the desktop app (Tauri 2), a Cargo workspace of its own: the shell, its configuration, icons and packaging
+.github/workflows       desktop.yml builds the packages of the desktop app on every system, started by hand
 doc/writing-docs.md   how the code is documented (English)
 doc/ui                  documentation of the UI (English), e.g. the Command Toolbar and the rules for the icons
 tools/walkthroughs      builds the documentation of the kernel from code, catalogs and recordings
 tools/float_comparisons.py counts the messages of the lint float_comparison per crate
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
 tools/gate.sh           runs the slow steps of the gate side by side (kernel tests, lints over WebAssembly, e2e)
+tools/package.sh        builds the packages of the desktop app for every target of the machine
 ```
 
 The layers of the kernel from top to bottom: `features`, `exchange` (reading and writing STEP and STL), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `subd` (the control cage of a SubD, its operations and its surface), `font` (TrueType fonts for texts in the sketch), `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Above `features` is `assembly` (the assembly document: definitions, components, occurrences, mates and their solve, patterns and mirrors of components, exploded views, the bill of materials), and above it `fwpart` (the translation of the part and assembly files of the earlier application into parts and assemblies, feature by feature; see [doc/fwpart-compatibility.md](doc/fwpart-compatibility.md)). Above them are `protocol` (the messages to the UI), `api` (session and mapping onto the protocol), the transports `wasm` and `server` and the tests `testing` (part tests and library).
 
-The kernel runs either as WebAssembly in a web worker or natively behind a local HTTP server (`pm-server`). The UI speaks the same protocol with both.
+The kernel runs either as WebAssembly in a web worker, natively behind a local HTTP server (`pm-server`), or natively inside the desktop app (`desktop/`). The UI speaks the same protocol with all three; the two native ones host their sessions the same way (`pm_api::host`). How the desktop app is built and packaged is in [doc/desktop.md](doc/desktop.md).
 
 ## Prerequisites
 
@@ -121,6 +126,14 @@ The kernel runs either as WebAssembly in a web worker or natively behind a local
 - **cargo-nextest** for the kernel's test run: `cargo install cargo-nextest@0.9.146 --locked`.
 - **Dylint** for the kernel's own lints: `cargo install cargo-dylint@6.3.1 dylint-link@6.3.1 --locked`. rustup installs the toolchain of the lints (`kernel/lints/*/rust-toolchain.toml`, nightly) on the first call.
 - **hf** 2.3.0, the command-line tool of Hugging Face from the Python package `huggingface_hub` (`pip install huggingface_hub==2.3.0`), only for downloading the library (`pm-testing library fetch`).
+
+For the desktop app, in addition:
+
+- **Tauri CLI** 2.13.1: `cargo install tauri-cli@2.13.1 --locked`.
+- On **Linux** the libraries of the webview and the tools of the packages (on Debian and Ubuntu: `sudo apt-get install libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config`), for Flatpak `flatpak` and `flatpak-builder`, for Snap `snapcraft` and LXD, in whose container it builds (`sudo snap install snapcraft --classic`, `sudo snap install lxd`, `sudo lxd init --auto`, `sudo usermod -aG lxd $USER` and a new login), for the icons `rsvg-convert` (`librsvg2-bin`).
+- On **Windows** the build tools of Visual Studio with the compilers for x64, x86 and ARM64; WebView2 is part of Windows 10 and 11.
+- On **macOS** the command-line tools of Xcode.
+- On **FreeBSD** `webkit2-gtk_41`, `gtk3`, `libsoup3` and `pkgconf` from the packages.
 
 Install the dependencies of the UI once:
 
@@ -139,7 +152,7 @@ All commands in the directory `app/`.
 npm run dev
 ```
 
-This builds the kernel into `apps/web/public/kernel/pm_wasm.wasm` and starts Vite. The app then runs at the address Vite prints (usually http://localhost:5173).
+This builds the kernel into `apps/web/kernel/pm_wasm.wasm` and starts Vite. The app then runs at the address Vite prints (usually http://localhost:5173).
 
 **With the native kernel**, e.g. to watch it in the terminal:
 
@@ -174,6 +187,25 @@ npm run build
 ```
 
 The result is in `apps/web/dist`.
+
+**The desktop app,** in the directory `desktop/`:
+
+```sh
+cargo tauri dev        # the app with the page from its development server (port 5174), which reloads on changes
+cargo tauri build      # the app and the installers of this machine, in release (links in about 6 GB of memory)
+```
+
+`cargo tauri dev` starts the development server of the page (`npm run dev --workspace @purrametric/desktop`) and the app, whose kernel runs in its process in the dev profile; the app's log (the version, the directory of reproduction files) goes to the terminal. Parts, fonts and settings are kept by the webview in the storage of the system's webview under the app's identifier (`app.purrametric.Purrametric`); reproduction files of bugs go to `bugs/` in the app's data directory (`~/.local/share/app.purrametric.Purrametric` on Linux, `%APPDATA%\app.purrametric.Purrametric` on Windows, `~/Library/Application Support/app.purrametric.Purrametric` on macOS).
+
+**The packages of the desktop app** for every target the machine builds, into `dist/desktop/<version>/` with `SHA256SUMS.txt`:
+
+```sh
+tools/package.sh                                        # every target and format of this machine
+tools/package.sh --list                                 # which those are
+tools/package.sh --target linux-x86_64 --format deb     # one target, one format
+```
+
+Linux builds AppImage, DEB, RPM, Flatpak, Snap and tar.gz of its processor; Windows x64 builds MSI and a portable ZIP for x64 and x86 and an NSIS installer and a portable ZIP for ARM64; macOS builds a DMG for Apple silicon, for Intel and a universal one; FreeBSD builds a tar.gz. Which target is built where, and why, is in [doc/desktop.md](doc/desktop.md). The workflow `.github/workflows/desktop.yml` runs the script on one runner per system and gathers the packages with one list of checksums; it runs only when started by hand. The icons of the app are generated from the UI's logo by `desktop/icons/generate.sh`.
 
 ## Checking
 
@@ -331,6 +363,15 @@ npm run e2e:wasm   # the same tests against the kernel as WebAssembly in a web w
 The tests run against the app as built for them (`npm run dev:native -- --built`: optimized as for production, with the app on the window for the tests to read), which Vite's preview server serves. The gate runs `npm run e2e`: the tests take as long on either kernel, and the debug server builds in seconds after a change of the kernel, where the WebAssembly module takes minutes. The end-to-end tests run side by side, one page per two threads of the processors and at most six (each page takes up to about 0.65 GiB, and everything runs under a limit of 6 GiB), each page with its own kernel: a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other, or an instance of the WebAssembly module.
 
 For the end-to-end tests Playwright needs its browser once: `npx playwright install chromium`.
+
+Desktop app, in the directory `desktop/` (it builds the kernel into its own build directory, in its own profiles):
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+shellcheck ../tools/package.sh icons/generate.sh
+```
 
 ## Docs
 

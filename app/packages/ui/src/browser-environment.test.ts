@@ -113,7 +113,7 @@ describe('browserEnvironment', () => {
     await expect(browserEnvironment().openFont()).resolves.toEqual({ kind: 'cancelled' });
   });
 
-  it('offers content as a download under its name', () => {
+  it('offers content as a download under its name, which counts as saved', async () => {
     const urls = { created: '', revoked: '' };
     Object.assign(URL, {
       createObjectURL: () => (urls.created = 'blob:part'),
@@ -123,7 +123,7 @@ describe('browserEnvironment', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       downloads.push(`${this.download} ${this.href}`);
     });
-    browserEnvironment().saveFile('the part', 'Part.purr');
+    expect(await browserEnvironment().saveFile('the part', 'Part.purr')).toBe('saved');
     expect(downloads).toEqual(['Part.purr blob:part']);
     expect(urls.revoked).toBe('blob:part');
   });
@@ -138,7 +138,7 @@ describe('browserEnvironment', () => {
       revokeObjectURL: () => undefined,
     });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    browserEnvironment().saveFile(new Uint8Array([0, 1, 254, 255]), 'Part.stl');
+    await browserEnvironment().saveFile(new Uint8Array([0, 1, 254, 255]), 'Part.stl');
     const contents = await Promise.all(blobs.map(async (blob) => Array.from(new Uint8Array(await blob.arrayBuffer()))));
     expect(contents).toEqual([[0, 1, 254, 255]]);
   });

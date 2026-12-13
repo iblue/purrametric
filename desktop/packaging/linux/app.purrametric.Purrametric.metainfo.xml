@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The description of the desktop app for the software centres of Linux (AppStream), carried by the Flatpak and the
+     Snap. -->
+<component type="desktop-application">
+  <id>app.purrametric.Purrametric</id>
+  <name>Purrametric</name>
+  <summary>Parametric CAD</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>Parametric B-rep CAD with its own kernel: sketches, features with history, assemblies, STEP and STL.</p>
+  </description>
+  <launchable type="desktop-id">app.purrametric.Purrametric.desktop</launchable>
+  <categories>
+    <category>Graphics</category>
+    <category>Engineering</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

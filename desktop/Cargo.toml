@@ -1,0 +1,59 @@
+# The desktop app: the UI of `app/apps/desktop` in the system's webview, the kernel natively in the app's process.
+#
+# A workspace of its own, apart from the kernel's: the shell's dependencies (the webview and its toolkit) and the system
+# libraries they need stay out of the kernel's build, tests and lints. The kernel comes in as the path dependency
+# `pm-api`, built here with this workspace's profiles, for the baseline of the target's processor (the kernel's own
+# builds tune for the building machine, which a distributed binary must not).
+[workspace]
+resolver = "3"
+
+[package]
+name = "pm-desktop"
+description = "The desktop app: the UI in the system's webview, the kernel natively in the app's process"
+# The version users see is the application's (the web app's package, which the shell's configuration names); this one
+# only versions the crate.
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "pm_desktop"
+
+[[bin]]
+name = "purrametric"
+path = "src/main.rs"
+
+[build-dependencies]
+# config-json5: the configuration is JSON5, so that its numbers carry their explanation.
+tauri-build = { version = "=2.8.1", features = ["config-json5"] }
+
+[dependencies]
+pm-api = { path = "../kernel/crates/api" }
+tauri = { version = "=2.13.1", features = ["config-json5"] }
+# The system's dialog to save a file.
+tauri-plugin-dialog = "=2.9.0"
+# The system's browser for a page.
+tauri-plugin-opener = "=2.7.3"
+# Decodes the name of a file to save, which the page sends percent-encoded in a header.
+percent-encoding = "=2.3.2"
+
+[dev-dependencies]
+# The JSON body of a request in the tests.
+serde_json = "=1.0.154"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The distributed app: the kernel and the shell as one unit, as the kernel's own release builds (its small functions of
+# the numerics and the geometry inline across crates), without debug info, stripped. Links in about 6 GB of memory.
+[profile.release]
+debug = 0
+strip = true
+lto = "fat"
+codegen-units = 1

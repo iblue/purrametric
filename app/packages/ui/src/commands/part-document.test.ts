@@ -8,7 +8,7 @@ import { importFromFile, STEP_FILE_EXTENSIONS } from '../features/import-feature
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
-import type { OpenedFile, OpenedFont, UiEnvironment } from './command';
+import type { OpenedFile, OpenedFont, SavedFile, UiEnvironment } from './command';
 import { currentCommandContext } from './current-context';
 import {
   askName,
@@ -81,8 +81,11 @@ class Environment implements UiEnvironment {
   openFont(): Promise<OpenedFont> {
     return Promise.resolve({ kind: 'cancelled' });
   }
-  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void {
+  /** What saving a file brings. */
+  saving: SavedFile = 'saved';
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): Promise<SavedFile> {
     this.saved.push({ content, fileName });
+    return Promise.resolve(this.saving);
   }
   openPage(): void {}
   confirm(question: string): boolean {
@@ -166,6 +169,21 @@ describe('exportStepAs', () => {
     const [request] = transport.requestsOf('exportStep');
     expect(request).toMatchObject({ fileName: 'Bracket.step', product: 'Bracket', bodies: [] });
     expect(Number.isNaN(Date.parse(request?.timeStamp ?? ''))).toBe(false);
+  });
+
+  it('tells the user when the file cannot be written where they chose, and nothing when they cancel', async () => {
+    const { app, environment, context } = await started();
+    const errors = () =>
+      app.store
+        .getState()
+        .notices.filter((notice) => notice.level === 'error')
+        .map((notice) => notice.message);
+    environment.saving = 'cancelled';
+    await exportStepAs(context(), 'Bracket');
+    expect(errors()).toEqual([]);
+    environment.saving = 'unwritable';
+    await exportStepAs(context(), 'Bracket');
+    expect(errors()).toEqual([{ kind: 'fileUnwritable', file: 'Bracket.step' }]);
   });
 
   it('saves nothing when the kernel refuses', async () => {

@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_server::{DEFAULT_PORT, DirectorySink, EXCHANGE_HEADER, KERNEL_PATH, SESSION_HEADER, STOP_PATH, Sessions, log};
+use pm_api::host::{DirectorySink, EXCHANGE_HEADER, SESSION_HEADER, Sessions, log};
+use pm_server::{DEFAULT_PORT, KERNEL_PATH, STOP_PATH};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 /// The interface the server listens on: loopback, so that only the machine itself reaches it.
