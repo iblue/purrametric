@@ -23,6 +23,7 @@ jobs:
           # Linux x86_64: appimage, deb, rpm, flatpak, snap, tar.gz.
           - name: linux-x86_64
             runner: ubuntu-24.04
+            targets: --target linux-x86_64
           # Linux aarch64: the same formats, built on a runner of the processor (the webview's libraries are those of
           # the system, which a cross build would not have).
           - name: linux-aarch64
@@ -57,7 +58,9 @@ jobs:
         run: cargo install "tauri-cli@$TAURI_CLI_VERSION" --locked
       - name: Packages
         shell: bash
-        run: tools/package.sh --out dist/desktop
+        # Each runner builds its own system's targets; Linux x86_64 could cross-compile the Windows ones as well, which
+        # the Windows runner builds with the MSI.
+        run: tools/package.sh --out dist/desktop ${{ matrix.targets }}
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.name }}

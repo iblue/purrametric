@@ -12,7 +12,7 @@ purrametric runs as a desktop app on Linux, Windows, macOS and FreeBSD, on the p
 - **Shell:** Tauri 2. It shows the UI in the system's webview (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux and FreeBSD) and lets the page call commands in Rust. The shell is a Cargo workspace of its own (`desktop/`), apart from the kernel's, so that the kernel's build, tests and lints neither compile the shell's dependencies nor need the system libraries of the webviews.
 - **Environment:** where the browser has a file input, a download and a new tab, the desktop app has the system's dialogs to open and save a file and the system's browser for a page (`desktopEnvironment` in the UI).
 - **One binary per target, many packages of it:** a target is an operating system and a processor (a Rust target triple). It is built once, on a machine of its operating system; every format of the target packs that one binary. The bundler of Tauri makes the installers (MSI, NSIS, DMG, AppImage, DEB, RPM), the script the archives (portable ZIP, tar.gz), and Flatpak and Snap repack the DEB. A target is never built a second time for a format.
-- **Built where it is legal and reliable:** macOS only on macOS (the license of Apple's SDK binds it to Apple hardware), MSI only on Windows (WiX), Linux and FreeBSD each on their own system (the webview's libraries are those of the system). A machine builds every target of its operating system whose compiler it has: Windows x64 also builds x86 and ARM64, macOS both processors and the universal binary.
+- **Built where it is legal and reliable:** macOS only on macOS (the license of Apple's SDK binds it to Apple hardware), MSI only on Windows (WiX), Linux and FreeBSD each on their own system (the webview's libraries are those of the system). Windows needs no Windows: Linux x86_64 cross-compiles every Windows target with cargo-xwin (clang, lld, and the C runtime and SDK of Microsoft, which it downloads under Microsoft's license) and makes the NSIS installer with the system's `makensis`. A machine builds every target whose compiler it has: Windows x64 also builds x86 and ARM64, macOS both processors and the universal binary, Linux x86_64 the three Windows targets.
 - **Portable instructions:** the distributed kernel is built for the baseline of each processor, not for the processor of the building machine (`target-cpu=native` applies only to builds in `kernel/`). Results are the same on every platform anyway: the kernel's arithmetic is deterministic by construction.
 
 ## Targets and formats
@@ -21,15 +21,15 @@ purrametric runs as a desktop app on Linux, Windows, macOS and FreeBSD, on the p
 | ----------------- | --------------------------- | ---------------- | ----------------------------------------------- |
 | `linux-x86_64`    | `x86_64-unknown-linux-gnu`  | Linux x86_64     | AppImage, DEB, RPM, Flatpak, Snap, tar.gz       |
 | `linux-aarch64`   | `aarch64-unknown-linux-gnu` | Linux aarch64    | AppImage, DEB, RPM, Flatpak, Snap, tar.gz       |
-| `windows-x64`     | `x86_64-pc-windows-msvc`    | Windows x64      | MSI, portable ZIP                               |
-| `windows-x86`     | `i686-pc-windows-msvc`      | Windows x64      | MSI, portable ZIP                               |
-| `windows-arm64`   | `aarch64-pc-windows-msvc`   | Windows x64      | NSIS installer (`-setup.exe`), portable ZIP     |
+| `windows-x64`     | `x86_64-pc-windows-msvc`    | Windows x64, Linux x86_64 | NSIS installer (`-setup.exe`), portable ZIP; MSI on Windows |
+| `windows-x86`     | `i686-pc-windows-msvc`      | Windows x64, Linux x86_64 | NSIS installer, portable ZIP; MSI on Windows   |
+| `windows-arm64`   | `aarch64-pc-windows-msvc`   | Windows x64, Linux x86_64 | NSIS installer, portable ZIP                   |
 | `macos-x86_64`    | `x86_64-apple-darwin`       | macOS            | DMG                                             |
 | `macos-aarch64`   | `aarch64-apple-darwin`      | macOS            | DMG                                             |
 | `macos-universal` | `universal-apple-darwin`    | macOS            | DMG                                             |
 | `freebsd-x86_64`  | `x86_64-unknown-freebsd`    | FreeBSD x86_64   | tar.gz                                          |
 
-Windows on ARM64 gets an NSIS installer instead of an MSI: the WiX Toolset 3 that Tauri's bundler uses makes no ARM64 installer. FreeBSD gets only the archive: Tauri's bundler has no FreeBSD format, and a port of the ports tree is a matter of its own.
+Every Windows target gets an NSIS installer and a portable ZIP wherever it is built; an MSI only where WiX runs (Windows), and not for ARM64, for which the WiX Toolset 3 that Tauri's bundler uses makes no installer. FreeBSD gets only the archive: Tauri's bundler has no FreeBSD format, and a port of the ports tree is a matter of its own.
 
 Every file is named `purrametric-<version>-<target>.<extension>` (`-portable.zip` for the portable ZIP, `-setup.exe` for NSIS); `SHA256SUMS.txt` lists the checksums of every file of the run.
 

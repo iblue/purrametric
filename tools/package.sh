@@ -10,26 +10,30 @@
 # A target is an operating system and a processor; it is built once (`cargo tauri build`, in release), on a machine of
 # its operating system, and every format of the target packs that one binary:
 #
-#     target            built on                 formats
-#     linux-x86_64      Linux x86_64             appimage deb rpm flatpak snap tar.gz
-#     linux-aarch64     Linux aarch64            appimage deb rpm flatpak snap tar.gz
-#     windows-x64       Windows x64              msi zip
-#     windows-x86       Windows x64              msi zip
-#     windows-arm64     Windows x64 or ARM64     nsis zip
-#     macos-x86_64      macOS                    dmg
-#     macos-aarch64     macOS                    dmg
-#     macos-universal   macOS                    dmg
-#     freebsd-x86_64    FreeBSD x86_64           tar.gz
+#     target            built on                               formats
+#     linux-x86_64      Linux x86_64                           appimage deb rpm flatpak snap tar.gz
+#     linux-aarch64     Linux aarch64                          appimage deb rpm flatpak snap tar.gz
+#     windows-x64       Windows x64, Linux x86_64              nsis zip, and msi on Windows
+#     windows-x86       Windows x64, Linux x86_64              nsis zip, and msi on Windows
+#     windows-arm64     Windows x64 or ARM64, Linux x86_64     nsis zip
+#     macos-x86_64      macOS                                  dmg
+#     macos-aarch64     macOS                                  dmg
+#     macos-universal   macOS                                  dmg
+#     freebsd-x86_64    FreeBSD x86_64                         tar.gz
 #
 # The bundler of Tauri makes the installers (appimage, deb, rpm, msi, nsis, dmg); this script the archives (tar.gz, the
-# portable zip of Windows); Flatpak and Snap repack the deb. Windows on ARM64 gets an NSIS installer, because the WiX
-# Toolset 3 of the bundler makes no ARM64 installer. Every file is named `purrametric-<version>-<target>.<extension>`
-# (`-portable.zip`, `-setup.exe`); `SHA256SUMS.txt` lists the checksums of every file in the directory.
+# portable zip of Windows); Flatpak and Snap repack the deb. Every Windows target gets an NSIS installer and a portable
+# zip; an MSI only where WiX runs, which is Windows, and not for ARM64, for which the WiX Toolset 3 of the bundler makes
+# no installer. On Linux the Windows targets are cross-compiled with cargo-xwin (clang, lld, and the C runtime and SDK
+# of Microsoft, which it downloads), and NSIS is the system's `makensis`. Every file is named
+# `purrametric-<version>-<target>.<extension>` (`-portable.zip`, `-setup.exe`); `SHA256SUMS.txt` lists the checksums of
+# every file in the directory.
 #
 # Needs: Rust (rustup, which installs the toolchain of the repository and the targets), Node and npm (the page; `npm ci`
 # runs once if `app/node_modules` is missing), the Tauri CLI of the shell's version (`cargo install tauri-cli@2.13.1
 # --locked`), Python 3 (the portable zip). On Linux the libraries of the webview (`libwebkit2gtk-4.1-dev`, see the
-# README), for flatpak `flatpak` and `flatpak-builder` (the GNOME runtime is installed from Flathub for the user), for
+# README), for the Windows targets `cargo-xwin` (`cargo install cargo-xwin@0.25.0 --locked`), `clang`, `lld` and
+# `nsis`, for flatpak `flatpak` and `flatpak-builder` (the GNOME runtime is installed from Flathub for the user), for
 # snap `snapcraft` with LXD, in which it builds (`sudo lxd init --auto`, the user in the group `lxd`). On Windows the
 # build tools of Visual Studio with the compilers of every Windows target; the bundler downloads WiX and NSIS itself.
 # Runs in bash 3.2 (macOS).
@@ -55,6 +59,10 @@ APP_ID=app.purrametric.Purrametric
 # The memory a build may take: what every compilation of the repository is started with; linking the kernel and the
 # shell as one unit takes about 6 GB.
 BUILD_MEMORY_LIMIT=8G
+
+# The processors whose C runtime and SDK of Microsoft cargo-xwin downloads, as its names them: those of every Windows
+# target (x64, x86, ARM64), so that the three share one download. Its default leaves out x86.
+XWIN_ARCHITECTURES=x86,x86_64,aarch64
 
 # Where the bundler finds the GNOME runtime of the Flatpak.
 FLATHUB=https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -103,7 +111,7 @@ host_arch() {
 # The targets this machine builds.
 host_targets() {
   case $(host_os)-$(host_arch) in
-    linux-x86_64) echo linux-x86_64 ;;
+    linux-x86_64) echo linux-x86_64 windows-x64 windows-x86 windows-arm64 ;;
     linux-aarch64) echo linux-aarch64 ;;
     windows-x86_64) echo windows-x64 windows-x86 windows-arm64 ;;
     windows-aarch64) echo windows-arm64 ;;
@@ -137,12 +145,12 @@ std_targets_of() {
   esac
 }
 
-# The formats of a target.
+# The formats of a target on this machine.
 formats_of() {
   case $1 in
     linux-*) echo appimage deb rpm flatpak snap tar.gz ;;
     windows-arm64) echo nsis zip ;;
-    windows-*) echo msi zip ;;
+    windows-*) if [[ $(host_os) == windows ]]; then echo msi nsis zip; else echo nsis zip; fi ;;
     macos-*) echo dmg ;;
     freebsd-*) echo tar.gz ;;
     *) fail "no target $1" ;;
@@ -324,8 +332,16 @@ build_target() {
   if ((${#bundles[@]} > 0)); then
     bundling=(--bundles "$(IFS=,; echo "${bundles[*]}")")
   fi
+  # A Windows target on another system is cross-compiled: cargo-xwin runs cargo with Microsoft's C runtime and SDK.
+  local runner=()
+  if [[ $target == windows-* && $(host_os) != windows ]]; then
+    command -v cargo-xwin >/dev/null || fail "$target needs cargo-xwin on $(host_os); cargo install cargo-xwin --locked"
+    runner=(--runner cargo-xwin)
+  fi
   # The AppImage's tools run as AppImages themselves, which need FUSE unless they unpack themselves first.
-  (cd "$desktop" && APPIMAGE_EXTRACT_AND_RUN=1 limited cargo tauri build --target "$triple" "${bundling[@]}")
+  (cd "$desktop" &&
+    XWIN_ARCH=$XWIN_ARCHITECTURES APPIMAGE_EXTRACT_AND_RUN=1 limited \
+      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" "${bundling[@]}")
 
   local out
   for format in "${formats[@]}"; do

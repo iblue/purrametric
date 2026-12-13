@@ -131,6 +131,7 @@ For the desktop app, in addition:
 
 - **Tauri CLI** 2.13.1: `cargo install tauri-cli@2.13.1 --locked`.
 - On **Linux** the libraries of the webview and the tools of the packages (on Debian and Ubuntu: `sudo apt-get install libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config`), for Flatpak `flatpak` and `flatpak-builder`, for Snap `snapcraft` and LXD, in whose container it builds (`sudo snap install snapcraft --classic`, `sudo snap install lxd`, `sudo lxd init --auto`, `sudo usermod -aG lxd $USER` and a new login), for the icons `rsvg-convert` (`librsvg2-bin`).
+- For the **Windows targets on Linux** (cross-compiled): `cargo install cargo-xwin@0.25.0 --locked`, `sudo apt-get install clang lld llvm nsis`, and the Rust targets (`rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc`; the script adds them itself). cargo-xwin downloads the C runtime and SDK of Microsoft on its first build, under Microsoft's license.
 - On **Windows** the build tools of Visual Studio with the compilers for x64, x86 and ARM64; WebView2 is part of Windows 10 and 11.
 - On **macOS** the command-line tools of Xcode.
 - On **FreeBSD** `webkit2-gtk_41`, `gtk3`, `libsoup3` and `pkgconf` from the packages.
@@ -205,7 +206,7 @@ tools/package.sh --list                                 # which those are
 tools/package.sh --target linux-x86_64 --format deb     # one target, one format
 ```
 
-Linux builds AppImage, DEB, RPM, Flatpak, Snap and tar.gz of its processor; Windows x64 builds MSI and a portable ZIP for x64 and x86 and an NSIS installer and a portable ZIP for ARM64; macOS builds a DMG for Apple silicon, for Intel and a universal one; FreeBSD builds a tar.gz. Which target is built where, and why, is in [doc/desktop.md](doc/desktop.md). The workflow `.github/workflows/desktop.yml` runs the script on one runner per system and gathers the packages with one list of checksums; it runs only when started by hand. The icons of the app are generated from the UI's logo by `desktop/icons/generate.sh`.
+Linux builds AppImage, DEB, RPM, Flatpak, Snap and tar.gz of its processor, and Linux x86_64 also an NSIS installer and a portable ZIP for each Windows target (x64, x86, ARM64), cross-compiled; Windows x64 builds the same Windows packages and an MSI for x64 and x86; macOS builds a DMG for Apple silicon, for Intel and a universal one; FreeBSD builds a tar.gz. Which target is built where, and why, is in [doc/desktop.md](doc/desktop.md). The workflow `.github/workflows/desktop.yml` runs the script on one runner per system and gathers the packages with one list of checksums; it runs only when started by hand. The icons of the app are generated from the UI's logo by `desktop/icons/generate.sh`.
 
 ## Checking
 
