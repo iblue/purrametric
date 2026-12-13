@@ -72,6 +72,31 @@ The file dialogs of Open and of the file of a component offer `.fwpart` beside t
 
 ## Open points
 
+### The goal in work and how it is measured
+
+The user set the goal on 2026-12-13: every `.fwpart` file of the corpus of the earlier application (the tracked files of its repository) and of the user's download folder that the earlier kernel builds loads here properly, with the full feature tree and sketches with constraints; features missing for that are built in this kernel; an old feature may become several features where they build the same body; all those parts build, and their volume is within a reasonable tolerance of the earlier kernel's.
+
+`python3 tools/fwpart_compat.py` measures it. A file counts where the regeneration of the earlier kernel fails no feature; it is `ok` where its translation reaches its end with every feature built and the volume of the part (the area of its sheets, for a part without a solid) agrees with the earlier kernel's within 1 % (2 % for the sheets, whose area the earlier kernel gives by its display mesh). The earlier kernel's results are kept in a cache, since it takes up to half an hour for a file. The baseline on 2026-12-13: 262 of 464 files that count are `ok` (217 of 419 of the corpus, 45 of 45 of the download folder measured by then; 96 files were still to be measured by the earlier kernel).
+
+The work is cut into packages, each built on its own branch and landed when the gate is green. A package owns the old features and failures named; its state is kept here.
+
+| Package | What it owns | State |
+|---|---|---|
+| fields | every field of an old feature is read and judged, or the feature is unsupported (point 1 below) | in work |
+| patterns | Geometry pattern in the kernel; old patterns and mirrors of features, of bodies and of patterns; the second direction and a negative spacing of a linear pattern | in work |
+| planes | the old plane modes (at an angle, normal to the path of a sketch, through objects, tangent) and the old axis feature and axes | in work |
+| loft | lofts with guides, edge profiles, a centre line, connectors, start and end conditions | in work |
+| hole and extrude | the old hole; an extrude along a direction, from a face, of a 3D sketch, and the extrudes that fail here | in work |
+| trims | trimming both surfaces, a trim whose tool does not divide, `flipTool` and `deleteTool`, Cut With Surface | in work |
+| fills | the fills that fail here (no domain, a ring that stands, continuity not met) and the fill of a dome at its pole | in work |
+| blends | fillets and chamfers that fail here, the chamfer of three edges at a corner, the full round | in work |
+| references | faces and edges that are not at their located point, a face the kernels divide differently (point 3 below) | in work |
+| knits and sheets | a Knit whose sheets lie apart, a mirror of a sheet onto its own image, Extend Surface with other shapes and ends | waiting |
+| shells and drafts | Hollow, Thicken, Delete and Patch and Draft that fail here | waiting |
+| pipe cut and dome | Pipe Cut and Dome by their documents | waiting |
+| assemblies | mates, a failed insert, patterns of components, exploded lumps | waiting |
+| differences | parts that build to their end with another volume, and parts that cannot be measured | waiting |
+
 ### Prerequisites
 
 1. ~~**The locator.**~~ Rebuilt in the earlier code base (branch `fwpart-locator` of the earlier repository: the module `fw_model::locate`, the message `locate` of its service, the command `fw-locate`), not merged there yet. It regenerates the document feature by feature and writes what the earlier kernel's own resolution gives; the module documentation of `fw_model::locate` holds the shape of every block. Open in it: where a pattern put its copies and the keys of the lumps of an exploded body are not located (the translation of patterns of components and of exploded views waits for them); references of a part edited in the context of an assembly get no `edge`; the solved radius of a sketch circle is not located, the translation takes the radius of the file. What it was asked for when it was lost: The tool of the earlier code base that writes the block `located` is lost: no file on disk carries one. It is rebuilt in the earlier code base. Besides the faces, sheets, sketch frames and points it wrote, the feature documents need from it: the placements of inserted parts, the elements, signs and held values of mates, the placements of pattern copies and the lumps of exploded keys ([assemblies.md](assemblies.md), [mates.md](mates.md)); the side a rib was built on and the directions of the chains of a thin feature (`located.ribs`, `located.chains`; [rib.md](rib.md), [thin-features.md](thin-features.md)); the curves of curve features (`located.curve`; [curve-features.md](curve-features.md)); the ends of a variable fillet ([fillet-variable.md](fillet-variable.md)); the corners of the net and the positions of the nodes of a Freeform ([freeform.md](freeform.md)); the direction a surface extrude went where the file does not tell its sign (`located.direction`: of curves without a `direction`, and of an Edge or the axis of a Face as its `direction`; [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space)). Until it exists, the translation of every feature is tested on small old parts written in the tests, and the part tests on the files of the corpus do not run.
