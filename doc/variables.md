@@ -419,6 +419,7 @@ The translator `kernel/crates/fwpart/src/lib.rs` works as follows.
   | `extrude.depth`, `surfaceExtrude.depth` of a blind end | Extent for one side or symmetric; First or Second for two sides |
   | `hole.depth` | HoleDepth, once the translator translates holes; until then a part with a hole is `Unsupported` |
   | `cpattern.count`, `lpattern.count` | Count(First) |
+  | `lpattern.count2`, where the old pattern has a second direction (`dir2`) | Count(Second) |
 
   The translation from degrees to radians is the language's own, so the text is kept. Where the translator computes the new number from the old one in another way, it composes the expression as text: `-(expr)` for a reversed side, `(expr)/2` for a half. A field it cannot compose is `Unsupported`.
 - **Failed features.** An old feature whose expression has no value had failed in the old part too, because the old regeneration evaluated every expression of a feature before it built it. The part cannot hold a driver without a value (the part invariant), so such a feature is left out where features follow it, as a failed feature that cannot be translated is, rather than suppressed; as the last feature it makes the part `Unsupported`.

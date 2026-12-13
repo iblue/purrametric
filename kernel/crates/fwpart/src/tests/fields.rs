@@ -175,17 +175,13 @@ fn a_mirror_of_features_passes_its_merge() {
 }
 
 #[test]
-fn a_pattern_of_bodies_is_unsupported_and_an_empty_list_of_bodies_passes() {
-    let pattern = |bodies: Value| {
-        with(json!({
-            "id": "F3", "type": "lpattern", "seeds": ["F2"], "dir": {"kind": "axis", "axis": "x"}, "spacing": 30,
-            "count": 2, "reverse": false, "bodies": bodies
-        }))
-    };
-    let total = total(&built(pattern(json!([]))));
+fn a_pattern_of_features_passes_an_empty_list_of_bodies() {
+    let pattern = with(json!({
+        "id": "F3", "type": "lpattern", "seeds": ["F2"], "dir": {"kind": "axis", "axis": "x"}, "spacing": 30,
+        "count": 2, "reverse": false, "bodies": []
+    }));
+    let total = total(&built(pattern));
     assert!((total - 2000.0).abs() < 1e-6 * 2000.0, "{total}");
-    let text = unsupported(pattern(json!([{"face": "F2.C1", "at": [10, 5, 5]}])));
-    assert!(text.contains("bodies"), "{text}");
 }
 
 #[test]

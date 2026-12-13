@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_expression::{Number, Variable, VariableTable};
 use pm_features::{
-    Coordinate, FaceScope, Feature, FeatureParameter, FreeformFeatureReport, OfTwo, PlaneDefinition, ProjectionSense,
+    Coordinate, FaceScope, Feature, FeatureParameter, FreeformFeatureReport, PlaneDefinition, ProjectionSense,
 };
 use pm_geometric_algorithms::NetSpace;
 use pm_geometry::Continuity;
@@ -35,7 +35,7 @@ pub(crate) struct Translated {
 }
 
 /// The volumes of the bodies of the last state of a translation, sorted.
-fn volumes(translation: &Translated) -> Vec<f64> {
+pub(crate) fn volumes(translation: &Translated) -> Vec<f64> {
     let state = translation.part.current();
     let mut volumes: Vec<f64> = state
         .bodies()
@@ -50,7 +50,7 @@ fn volumes(translation: &Translated) -> Vec<f64> {
 }
 
 /// Asserts the volumes of the bodies of the last state of a translation, sorted, to a millionth.
-fn assert_volumes(translation: &Translated, expected: &[f64]) {
+pub(crate) fn assert_volumes(translation: &Translated, expected: &[f64]) {
     let got = volumes(translation);
     assert_eq!(got.len(), expected.len(), "{got:?}");
     for (g, e) in got.iter().zip(expected) {
@@ -125,7 +125,7 @@ pub(crate) fn translate_with(variables: Value, features: Vec<Value>) -> Result<T
 }
 
 /// The drivers of the feature at `at` of a translation, by the texts of their expressions.
-fn drivers(translation: &Translated, at: usize) -> Vec<(FeatureParameter, String)> {
+pub(crate) fn drivers(translation: &Translated, at: usize) -> Vec<(FeatureParameter, String)> {
     translation.part.features()[at]
         .drivers()
         .iter()
@@ -1158,46 +1158,6 @@ fn the_distance_of_a_moved_face_follows_its_expression_composed_where_the_kernel
     assert_eq!(moved("=d", true), (2.0, true, distance("d")));
     // Out of it by a negative distance and flip: negated again.
     assert_eq!(moved("=-d", true), (2.0, false, distance("-(-d)")));
-}
-
-#[test]
-fn the_count_of_a_pattern_follows_its_expression_and_a_count_that_is_not_whole_is_unsupported() {
-    let variables = json!([{"name": "n", "expr": "3"}, {"name": "half", "expr": "n/2"}]);
-    let linear = |count: &str| {
-        let mut features = block();
-        features.push(json!({
-            "id": "F3", "type": "lpattern", "seeds": ["F2"], "dir": {"kind": "axis", "axis": "x"},
-            "spacing": 30, "count": count
-        }));
-        features
-    };
-    let translation = translate_with(variables.clone(), linear("=n")).expect("translated");
-    assert!(translation.result.is_ok(), "{:?}", translation.result);
-    assert_eq!(
-        drivers(&translation, 2),
-        [(FeatureParameter::Count(OfTwo::First), "n".to_string())]
-    );
-    assert_eq!(
-        translation.part.features()[2].number(FeatureParameter::Count(OfTwo::First)),
-        Some(Number::Count(3))
-    );
-    let total: f64 = volumes(&translation).iter().sum();
-    assert!((total - 3000.0).abs() < 1e-6 * 3000.0, "{total}");
-    // The old code base rounded 1.5; the kernel takes no count that is not whole.
-    assert!(matches!(
-        translate_with(variables.clone(), linear("=half")),
-        Err(TranslationError::Unsupported(_))
-    ));
-    // The count of a circular pattern is its first.
-    let mut features = block();
-    features.push(json!({
-        "id": "F3", "type": "cpattern", "seeds": ["F2"], "axis": {"kind": "axis", "axis": "z"}, "count": "=n"
-    }));
-    let translation = translate_with(variables, features).expect("translated");
-    assert_eq!(
-        drivers(&translation, 2),
-        [(FeatureParameter::Count(OfTwo::First), "n".to_string())]
-    );
 }
 
 #[test]

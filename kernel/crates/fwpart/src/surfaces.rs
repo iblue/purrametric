@@ -101,8 +101,9 @@ impl Builder {
         found.ok_or_else(|| TranslationError::Unresolved("a sheet without located points".into()))
     }
 
-    /// Unites every solid of `made` with the solids it touches, as the old solid takes every solid it gains.
-    fn join_solids(&mut self, made: &[Name]) -> Result<(), FeatureFailure> {
+    /// Unites every solid of `made` with the solids it touches, as the old solid takes every solid it gains. These
+    /// unions are the only Booleans of a translation.
+    pub(super) fn join_solids(&mut self, made: &[Name]) -> Result<(), FeatureFailure> {
         for name in made {
             let state = self.state();
             let Some(body) = self.body_named(name) else {

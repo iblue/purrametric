@@ -16,7 +16,8 @@
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
 //! | `draft` | Draft: one per group of faces drafted to one angle, the old angle relative to each face made absolute |
-//! | `moveBody`, `mirror`, `cpattern`, `lpattern` | Transform, Mirror, Circular and Linear Pattern |
+//! | `moveBody` | Transform |
+//! | `mirror`, `cpattern`, `lpattern` | Mirror, Circular and Linear Pattern: features copied by Geometry pattern, sheets, bodies and the solid copied whole (module `patterns`) |
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
 //! | `rib` | Rib: the curves of the open chains of its sketch, one Rib per side they grow to |
@@ -67,10 +68,11 @@
 //! which the earlier code base took, makes the file unsupported. A number of a feature given as `=…` follows its
 //! expression where the kernel's number is the old one: the depth of an extrude (Extent, or First and Second for two
 //! sides), the offset of a plane (Distance, composed as `-(…)` where the kernel measures it the other way) and the
-//! count of a pattern (the first Count), and the pitch, the revolutions, the height and the start angle of a helix
-//! (module `curves`); an expression at another number makes its feature unsupported. The old
-//! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
-//! value failed there, as below. A dimension of a sketch given by an expression follows it.
+//! counts of a pattern (the first Count, the second for the second direction of a linear pattern), and the pitch, the
+//! revolutions, the height and the start angle of a helix (module `curves`); an expression at another number makes
+//! its feature unsupported. The old regeneration evaluated every expression of a feature before it built it, so a
+//! feature with an expression without a value failed there, as below. A dimension of a sketch given by an expression
+//! follows it.
 //!
 //! A feature is translated with every field it has, or not at all. The reading of an old feature records every field
 //! its translation reads, of the feature and of the objects in it that the translation reads field by field (a second
@@ -83,15 +85,17 @@
 //! another mode, of an end of another kind, of the type the feature was switched from) is marked as judged and changes
 //! nothing. Thus a chamfer of equal distances passes its `distance2` and `angle`, a plane offset from a plane the
 //! fields of the other modes, a Delete Face that deletes or patches how the mode `fill` would have filled; a sweep
-//! along guides, a loft with connectors or a condition at an end and a pattern of bodies are unsupported.
+//! along guides and a loft with connectors or a condition at an end are unsupported.
 //!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
-//! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) joins the solids it touches
-//! by a Boolean, as the old solid took it. A feature type, an option or a sketch entity the kernel lacks makes its
-//! feature unsupported: among them a mutual trim of several surfaces, a mirror of a sheet that lies on its own image
-//! (which the old mirror trims again), a plane of a curve without three points that span it (a circular edge without
-//! vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
+//! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) and a copy a mirror or a
+//! pattern makes as a new solid join the solids they touch by a Boolean, as the old solid took them, but for a copy of
+//! a body and an image of the solid without `merge`, which stayed lumps of their own (module `patterns`). A feature
+//! type, an option or a sketch entity the kernel lacks makes its feature unsupported: among them a mutual trim of
+//! several surfaces, a mirror of a sheet that lies on its own image (which the old mirror trims again), a plane of a
+//! curve without three points that span it (a circular edge without vertices), a knit with a tolerance of its own, cut
+//! thickening and rotating moves.
 //!
 //! # Where a translation ends
 //!
@@ -124,6 +128,7 @@ mod curves;
 mod document;
 mod freeform;
 mod locate;
+mod patterns;
 mod sketch;
 mod solids;
 mod surfaces;
@@ -151,7 +156,7 @@ use sketch::OldSketch;
 /// is told the kind of the reason and the feature.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TranslationError {
-    /// A feature type, an option or an entity the kernel has no counterpart for, e.g. a mirror of bodies.
+    /// A feature type, an option or an entity the kernel has no counterpart for, e.g. a mutual trim of several surfaces.
     Unsupported(String),
     /// A reference that does not resolve to one object of the kernel, or that the file does not locate.
     Unresolved(String),

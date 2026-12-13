@@ -1,6 +1,6 @@
 //! The translation of the old features of the solid and of construction: extrudes and revolves (solid and surface),
-//! sweeps, lofts, fillets, chamfers, planes, shells, moved and drafted faces, ribs, and the features that move,
-//! mirror, pattern and delete bodies.
+//! sweeps, lofts, fillets, chamfers, planes, shells, moved and drafted faces, ribs, and the features that move and
+//! delete bodies; the mirrors and patterns are those of the module `patterns`.
 //!
 //! Directions are carried through space: an old extrude goes along the normal of its old sketch frame (a cut against
 //! it, both reversed with `flip`), the kernel's along the normal of its frame, reversed with `flip` where the two
@@ -13,16 +13,15 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_expression::{Expression, NumberKind};
+use pm_features::FeatureParameter;
 use pm_features::{
-    AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
-    ControlPlace, DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject,
-    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    HollowFeature, HollowSide, LinearDirection, LipFeature, LipKind, LoftFeature, LoftPoints, MirrorFeature, Motion,
-    MoveFaceFeature, ParameterError, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SweepFeature, ThinWall,
-    ToolOperation, TransformFeature,
+    AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace, DEFAULT_CURVATURE_SHAPE,
+    DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
+    Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LipFeature,
+    LipKind, LoftFeature, LoftPoints, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature,
+    ThinWall, ToolOperation, TransformFeature,
 };
-use pm_features::{FeatureParameter, OfTwo};
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{
@@ -210,9 +209,9 @@ fn extrude_start(f: &OldFeature<'_>, axis: Vec3, direction: Vec3) -> Result<Extr
     }
 }
 
-/// The distance and the side (true: against the normal) of the offset `along` as the old file gives it, along the
-/// normal where it is positive.
-fn side(along: f64) -> (f64, bool) {
+/// The size and the side (true: against the direction) of the number `along` as the old file gives it, an offset, a
+/// spacing or an angle that runs along the direction where it is positive.
+pub(super) fn side(along: f64) -> (f64, bool) {
     match compare_exact(
         along,
         0.0,
@@ -275,7 +274,7 @@ pub(super) fn drafted_angle(gamma: f64, lever: f64) -> Option<(f64, bool)> {
 }
 
 /// A full turn in degrees, the angle of an old revolve or circular pattern that gives none.
-const FULL_TURN_DEGREES: f64 = 360.0;
+pub(super) const FULL_TURN_DEGREES: f64 = 360.0;
 
 /// The angle of an old chamfer by a distance and an angle that gives none, in degrees: the old default, a symmetric
 /// chamfer.
@@ -1719,7 +1718,7 @@ impl Builder {
 
     /// The references to the old bodies `{"face", "at"}` (the body of the face at the point) or `{"surface"}` (the
     /// sheets of that key); none named: every body.
-    fn old_bodies(&self, f: &OldFeature<'_>) -> Result<Vec<Reference>, TranslationError> {
+    pub(super) fn old_bodies(&self, f: &OldFeature<'_>) -> Result<Vec<Reference>, TranslationError> {
         let list = f.get("bodies").and_then(Value::as_array).cloned().unwrap_or_default();
         if list.is_empty() {
             return self
@@ -1791,175 +1790,12 @@ impl Builder {
         Ok(result)
     }
 
-    /// The seed of an old mirror or pattern: its sheets by their keys as bodies, its other features as features.
-    fn seed(&self, f: &OldFeature<'_>) -> Result<(Seed, Vec<String>), TranslationError> {
-        let seeds = f.strings("seeds");
-        let (sheets, features): (Vec<&str>, Vec<&str>) = seeds.iter().partition(|s| self.surfaces.contains_key(**s));
-        match (sheets.is_empty(), features.is_empty()) {
-            (false, true) => {
-                let mut bodies = Vec::new();
-                for key in &sheets {
-                    bodies.extend(self.surface(key)?);
-                }
-                Ok((
-                    Seed::Bodies {
-                        bodies,
-                        operation: ToolOperation::NewBody,
-                    },
-                    sheets.iter().map(|s| s.to_string()).collect(),
-                ))
-            }
-            (true, false) => {
-                let mut names = Vec::new();
-                for id in features {
-                    names.extend(
-                        self.features
-                            .get(id)
-                            .cloned()
-                            .ok_or_else(|| TranslationError::Unresolved(format!("no feature {id}")))?,
-                    );
-                }
-                Ok((Seed::Features(names), Vec::new()))
-            }
-            (true, true) => Err(TranslationError::Unresolved("a mirror or pattern of nothing".into())),
-            (false, false) => Err(unsupported("a seed of sheets and features together")),
-        }
-    }
-
-    /// An old `mirror` of features or sheets in a plane as a Mirror; the images of sheets knit to them with `merge`
-    /// (the default), a solid where that closes them.
-    pub(super) fn mirror(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.flag("body") || f.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty()) {
-            return Err(unsupported("a mirror of bodies"));
-        }
-        let plane = f
-            .get("plane")
-            .ok_or_else(|| TranslationError::Malformed("the plane of a mirror".into()))?;
-        let (plane, _) = self.plane_choice(f, plane)?;
-        let (seed, keys) = self.seed(f)?;
-        let on_image = f.located().and_then(|l| l.get("onImage")).and_then(Value::as_array);
-        if on_image.is_some_and(|list| {
-            list.iter()
-                .any(|k| k.as_str().is_some_and(|k| keys.iter().any(|s| s == k)))
-        }) {
-            // The old mirror trims such a sheet again with the mirrored tool of the trim that made it.
-            return Err(unsupported("a mirror of a sheet that lies on its own image"));
-        }
-        // The old mirror laid the image over a sheet on its own image where later features named faces of that
-        // image (`imagesNamed`); such a sheet is refused above, and for every other seed the field changes nothing.
-        f.unused(&["imagesNamed"]);
-        let name = self.part.new_feature_name(Token::Mirror);
-        let before = self.body_names();
-        let seeds: Vec<Name> = keys.iter().flat_map(|k| self.surfaces[k].clone()).collect();
-        if let Err(failure) = self.add(Feature::Mirror(MirrorFeature::new(name, plane, seed, false))) {
-            return Ok(Err(failure));
-        }
-        if keys.is_empty() {
-            // The old mirror merged the images of sheets and of the whole body only.
-            f.unused(&["merge"]);
-            return Ok(Ok(()));
-        }
-        let images = self.left(&before, &[]);
-        let merge = f.get("merge").and_then(Value::as_bool) != Some(false);
-        if !merge {
-            for k in &keys {
-                self.surfaces.remove(k);
-            }
-            let mut all = seeds;
-            all.extend(images);
-            self.surfaces.insert(f.id().to_string(), all);
-            return Ok(Ok(()));
-        }
-        let mut sheets = seeds;
-        sheets.extend(images);
-        for k in &keys {
-            self.surfaces.remove(k);
-        }
-        self.knit_closing(f.id(), sheets)
-    }
-
-    /// An old circular pattern `cpattern` about a base axis as a Circular Pattern.
-    pub(super) fn circular_pattern(&mut self, f: &OldFeature<'_>) -> Step {
-        let axis = self.axis(f.object("axis").as_ref())?;
-        let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
-        let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
-        let spacing = if f.get("equal").and_then(Value::as_bool) != Some(false) {
-            AngularSpacing::Equal(angle)
-        } else {
-            AngularSpacing::Instance(angle)
-        };
-        let layout = PatternLayout::Circular {
-            axis,
-            flip: f.flag("reverse"),
-            first: CircularDirection {
-                spacing,
-                count: count.count(),
-                increment: 0.0,
-            },
-            second: None,
-        };
-        self.pattern(
-            f,
-            layout,
-            Token::CircularPattern,
-            count.driver(FeatureParameter::Count(OfTwo::First)),
-        )
-    }
-
-    /// An old linear pattern `lpattern` along a base axis in one direction as a Linear Pattern.
-    pub(super) fn linear_pattern(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.get("dir2").is_some() {
-            return Err(unsupported("a linear pattern in two directions"));
-        }
-        // The count, spacing and side of a second direction the old pattern read only with that direction.
-        f.unused(&["count2", "spacing2", "reverse2"]);
-        let direction = self.axis(f.object("dir").as_ref())?;
-        let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
-        let layout = PatternLayout::Linear {
-            first: LinearDirection {
-                direction,
-                flip: f.flag("reverse"),
-                spacing: f.number("spacing", 0.0)?,
-                count: count.count(),
-                up_to: None,
-                increment: 0.0,
-                vary_sketch: false,
-            },
-            second: None,
-            seed_only: false,
-        };
-        self.pattern(
-            f,
-            layout,
-            Token::LinearPattern,
-            count.driver(FeatureParameter::Count(OfTwo::First)),
-        )
-    }
-
-    /// Inserts the pattern of `layout` of the seed of `f`, its count following the expression of `count` where it has
-    /// one; the copies of sheets are sheets of the feature's own.
-    fn pattern(&mut self, f: &OldFeature<'_>, layout: PatternLayout, token: Token, count: Driver) -> Step {
-        if !f.strings("skip").is_empty() {
-            return Err(unsupported("a pattern with skipped instances"));
-        }
-        if f.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty()) {
-            return Err(unsupported("a pattern of bodies"));
-        }
-        let (seed, keys) = self.seed(f)?;
-        let name = self.part.new_feature_name(token);
-        let before = self.body_names();
-        let mut pattern = Feature::Pattern(PatternFeature::new(name, layout, seed, Vec::new(), false));
-        pattern.set_drivers(count.into_iter().collect());
-        let result = self.add(pattern);
-        if !keys.is_empty() {
-            let made = self.left(&before, &[]);
-            self.surfaces.insert(f.id().to_string(), made);
-        }
-        Ok(result)
-    }
-
     /// The axis of an old reference `{"kind": "axis", "axis": "x" | "y" | "z"}`.
-    fn axis(&self, value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
+    ///
+    /// # Errors
+    /// [`TranslationError::Malformed`] for no reference; [`TranslationError::Unsupported`] for a reference of another
+    /// kind or axis.
+    pub(super) fn axis(&self, value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
         let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
         match (value.text("kind"), value.text("axis")) {
             (Some("axis"), Some("x")) => Ok(AxisChoice::Base(BaseAxis::X)),
