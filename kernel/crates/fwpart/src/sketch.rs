@@ -29,7 +29,8 @@ use pm_features::{BasePlane, Feature, FeatureFailure, PlaneChoice, SketchFeature
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, atan2, compare_exact, compare_with_tolerance, sin_cos,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3, atan2, compare_exact,
+    compare_with_tolerance, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EntityGeometry, InterpolatingSplineEntity,
@@ -39,7 +40,12 @@ use serde_json::Value;
 
 use super::document::{OldFeature, number, vec3};
 use super::{Builder, Step, locate, reference, unsupported};
-use crate::translator::{JOIN_DISTANCE, TranslationError};
+use crate::TranslationError;
+
+/// The distance within which two ends of entities of a translated sketch are one point of it: the minimum size of an
+/// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
+/// edge the kernel could build between the ends.
+pub const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// The lever over which the normal of an old sketch and that of the kernel's sketch on the same plane are compared, in
 /// mm: a millimetre of the plane, so that the linear resolution bounds the angle between them. Both come from the same
@@ -146,7 +152,7 @@ impl Reading<'_> {
     /// The position of the old point `id` in the old frame.
     fn old(&self, id: Option<&str>) -> Result<Vec3, TranslationError> {
         id.and_then(|id| self.old.get(id).copied())
-            .ok_or_else(|| TranslationError::Syntax(format!("a sketch point {id:?}")))
+            .ok_or_else(|| TranslationError::Malformed(format!("a sketch point {id:?}")))
     }
 
     /// The point `p` of the old frame in the kernel's, in a planar sketch on its plane.
@@ -176,7 +182,7 @@ impl Builder {
     pub(super) fn sketch(&mut self, f: &OldFeature<'_>) -> Step {
         let plane = f
             .get("plane")
-            .ok_or_else(|| TranslationError::Syntax("the plane of a sketch".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the plane of a sketch".into()))?;
         let id = plane.get("id").and_then(Value::as_str).unwrap_or_default();
         let (placement, standard) = match plane.get("kind").and_then(Value::as_str) {
             Some("std") => {
@@ -188,13 +194,13 @@ impl Builder {
                     .planes
                     .get(id)
                     .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no plane {id}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no plane {id}")))?;
                 (PlaneChoice::On(reference(self.state(), name)?), None)
             }
             Some("face") => {
                 let faces = locate::faces_at(self.state(), &f.face_points(id)?)?;
                 let [face] = faces.as_slice() else {
-                    return Err(TranslationError::Query(format!(
+                    return Err(TranslationError::Unresolved(format!(
                         "the face {id} is {} faces",
                         faces.len()
                     )));
@@ -209,7 +215,7 @@ impl Builder {
             .and_then(|l| l.get("frame"))
             .and_then(located_frame)
             .or(standard)
-            .ok_or_else(|| TranslationError::Query(format!("no frame of the sketch {}", f.id())))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("no frame of the sketch {}", f.id())))?;
         let name = self.part.new_feature_name(Token::Sketch);
         let blank = Sketch::new(name.clone(), BasePlane::Top.frame(false));
         let kernel = match SketchFeature::new(name.clone(), placement.clone(), false, blank.clone()).frame(self.state())
@@ -222,7 +228,7 @@ impl Builder {
             }
         };
         if !old.z().is_parallel_within(kernel.z(), PLANE_LEVER, LINEAR_RESOLUTION) {
-            return Err(TranslationError::Query(format!(
+            return Err(TranslationError::Unresolved(format!(
                 "the plane of the sketch {} is another",
                 f.id()
             )));
@@ -231,7 +237,7 @@ impl Builder {
         let mut positions: BTreeMap<&str, Vec3> = BTreeMap::new();
         for p in f.get("points").and_then(Value::as_array).into_iter().flatten() {
             let Some(pid) = p.get("id").and_then(Value::as_str) else {
-                return Err(TranslationError::Syntax("a sketch point without id".into()));
+                return Err(TranslationError::Malformed("a sketch point without id".into()));
             };
             let at = solved
                 .and_then(|s| s.get(pid))
@@ -266,7 +272,7 @@ impl Builder {
         let mut positions: BTreeMap<&str, Vec3> = BTreeMap::new();
         for p in f.get("points").and_then(Value::as_array).into_iter().flatten() {
             let Some(pid) = p.get("id").and_then(Value::as_str) else {
-                return Err(TranslationError::Syntax("a sketch point without id".into()));
+                return Err(TranslationError::Malformed("a sketch point without id".into()));
             };
             let coordinate = |key: &str| {
                 number(p.get(key), 0.0).map_err(|()| unsupported("an expression in a point of a 3D sketch"))
@@ -288,7 +294,7 @@ impl Builder {
     /// to the kernel, which makes the polygon with its spline. Records the old sketch with its entities and points.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for an entity without id or the fields of its kind;
+    /// [`TranslationError::Malformed`] for an entity without id or the fields of its kind;
     /// [`TranslationError::Unsupported`] for an entity the kernel lacks. A sketch the kernel refuses is the failure of
     /// the feature.
     fn translate_sketch(
@@ -308,7 +314,7 @@ impl Builder {
             let eid = e
                 .get("id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| TranslationError::Syntax("a sketch entity without id".into()))?;
+                .ok_or_else(|| TranslationError::Malformed("a sketch entity without id".into()))?;
             if e.get("leg").is_some() {
                 continue;
             }
@@ -360,7 +366,7 @@ impl Builder {
 /// sketch, and two arcs: counterclockwise in the plane of a planar sketch, the minor arc ([`minor_arc`]) in a 3D one.
 ///
 /// # Errors
-/// [`TranslationError::Syntax`] for an entity whose points are missing; [`TranslationError::Unsupported`] for a kind
+/// [`TranslationError::Malformed`] for an entity whose points are missing; [`TranslationError::Unsupported`] for a kind
 /// of entity the kernel lacks or the sketch does not have, an expression in a dimension of a circle or an ellipse,
 /// and those of [`minor_arc`], [`spline`] and [`control_point_spline`].
 fn entity(

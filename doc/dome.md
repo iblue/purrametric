@@ -24,7 +24,7 @@ The map of F is the identity on its boundary and moves its interior onto D; ever
 
 ### Two computations of the one rule
 
-**What the construction knows is built, and only the rest is asked** (the bottom-up construction, Principle; the decision "direct construction where it is proven, otherwise the difference" of [hollow.md](hollow.md#decisions)). The construction knows that the rim of D is the rim of F and that the disc of T is F. So:
+**What the construction knows is built, and only the rest is asked** (the rules of Vertex, Edge and Face, Principle; the decision "direct construction where it is proven, otherwise the difference" of [hollow.md](hollow.md#decisions)). The construction knows that the rim of D is the rim of F and that the disc of T is F. So:
 
 1. **Where D meets no Face of B but the neighbours of F along the rim, the result is B with F on the Surface D.** F keeps its Loop and its Edges; nothing is intersected and nothing is found again by tolerance. This is the raw image R, embedded.
 2. **Otherwise the result is the Boolean of B and T**, the general case, which gives the same solid in case 1 and is the test of it.
@@ -155,7 +155,7 @@ A profile of three Edges and its revolution, O(1). The proof: the box tree of K 
 
 ## Translation of old files
 
-The translator of old part files (today `pm-testing`, module `fwpart`) gets `"dome" => self.dome(f)`. Every field:
+The translator of old part files (`pm-fwpart`) gets `"dome" => self.dome(f)`. Every field:
 
 | Old field | In the earlier application | Translated |
 |---|---|---|

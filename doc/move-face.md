@@ -221,7 +221,7 @@ The German dictionary has every key.
 
 ## Translation of old files
 
-The translator of old part files (today `pm-testing`, module `fwpart`) gets `"moveFace" => self.move_face(f)`. Every field:
+The translator of old part files (`pm-fwpart`) gets `"moveFace" => self.move_face(f)`. Every field:
 
 | Old field | In the earlier application | Translated |
 |---|---|---|
@@ -291,7 +291,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 
 None. Decided at the sign-off:
 
-1. **A step at a tangent neighbour is built** where the neighbour is no blend (the Cylinder of an arc of the profile). The earlier application refused it and asked for the tangent neighbours to be chosen. A round a Fillet made is no such neighbour: it follows the moved Face.
+1. **A step at a tangent neighbour is built** where the neighbour is no blend (the Cylinder of an arc of the profile). The earlier application refused it and asked for the tangent neighbours to be chosen. By the rule it is a step Face, which the skin builds for Hollow. A round a Fillet made is no such neighbour: it follows the moved Face.
 2. **Holes that close, Faces passed over and plates that vanish** (M3, M6) are defined by the rule and not built by the skin; they fail cleanly and are left to the skin ([local-face-operations.md](local-face-operations.md#open-points), item 2).
 3. **Translate, Rotate and Scale** are built as one motion of the feature beside its distance (section "The motion: Edit Face"); the file writes `motion` only when it is not neutral, so files of the stage before load unchanged.
 4. **One distance per feature,**; the operation takes one per Face, and the feature gets several when a part needs it.

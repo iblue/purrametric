@@ -393,7 +393,7 @@ The UI computes no position and no value: the places, their positions and the va
 
 ## Translation of old files
 
-In `kernel/crates/testing/src/fwpart/solids.rs` (`Builder::fillet`), `filletType: "variable"`:
+In `kernel/crates/fwpart/src/solids.rs` (`Builder::fillet`), `filletType: "variable"`:
 
 | Old field | New |
 |---|---|
@@ -488,7 +488,7 @@ The findings as they were:
 5. **`Build::radius` assumes a second derivative of 0** ("every course is piecewise linear", `system.rs`, lines 124 to 158).
 6. **Phase A raises `TooSmall` from the smallest size of the whole section** (`definition.rs`, line 298 and lines 466 to 470), so a course that reaches 0 at a Vertex would be rejected.
 7. **Constructions that require a constant section** return `None` or `Unsupported` for a varying one: `trace.rs` at lines 2463, 2850, 2958, 3002, 3834, 3864 and 4948, `cap.rs` at line 269, and `reblend.rs` at lines 73 and 199.
-8. **The translator ignores `propagate: false`.** It always propagates (`FilletFeature::new(name, vec![set], true)`, `kernel/crates/testing/src/fwpart/solids.rs`, line 516); the old default is true, and false only where the file says so.
+8. **The translator ignores `propagate: false`.** It always propagates (`FilletFeature::new(name, vec![set], true)`, `kernel/crates/fwpart/src/solids.rs`, line 516); the old default is true, and false only where the file says so.
 
 Not defects, but what the design replaces: the procedural `BlendSurface` builds the envelope for a varying law (`Build::circle_of` and `Build::circle_rate` in `blend_build/section.rs`, the module documentation of `blend_surface.rs`), and the fixtures with a growing `Law::linear` (`growing()` in `blend_build/tests.rs` and in `geometry/src/test_support/blend_fixtures.rs`, read at some 30 places of the tests) are that envelope. A conic's rho is a number (`BlendSection::Conic { rho: f64 }`, `blend.rs`, line 275).
 

@@ -273,7 +273,7 @@ Limits:
 | `pm-features` | `ProfileResult::Thin`, `ThinWall`; the arms in Extrude, Revolve and Sweep; the outline Extrude computes ahead of the sweep; `ParameterError::ThinLoft`; `FeatureParameter::SecondThickness`; the doc tables of `ProfileResult` and of the `regenerate` of each |
 | `pm-protocol` | the variant of the result and `ThinWallSpec`; `FeatureParameter::SecondThickness`; `Eq` dropped where lengths enter |
 | `pm-api` | mapping spec ↔ feature; file field `thin` |
-| `pm-testing` | the translator (section "Translation of old files") |
+| `pm-fwpart` | the translator (section "Translation of old files") |
 | UI | the result kind `thin` and its section (section "UI") |
 
 No new crate, no new dependency. `pm-sketch` stays below `pm-features`: it knows contours and distances, not features.

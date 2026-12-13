@@ -415,7 +415,7 @@ A realistic World (the module `arena` of `pm-arena`): a part of a few thousand F
 
 ## Translation of old files
 
-The old feature `freeform` (created by the old commands `rebuildFace` and `freeform` alike; the old UI labelled it by whether it had edits) becomes `FeatureSpec::Freeform`. The translator has a module for it, `kernel/crates/testing/src/fwpart/freeform.rs`, called for `type: "freeform"`.
+The old feature `freeform` (created by the old commands `rebuildFace` and `freeform` alike; the old UI labelled it by whether it had edits) becomes `FeatureSpec::Freeform`. The translator has a module for it, `kernel/crates/fwpart/src/freeform.rs`, called for `type: "freeform"`.
 
 | Old field | New | Rule |
 |---|---|---|
@@ -508,13 +508,6 @@ The locator that writes `located` blocks for old parts was not found in this rep
 | an upstream change of the Face (a longer extrusion) with edits | the net size kept; edits at the same places |
 | the fifteen old parts of the corpus | translated and regenerated; counts, volumes and areas against the old results within the fit tolerance |
 
-**Comparisons** (to be run by the user; nothing here depends on them):
-
-- A block 40 × 30 × 20 mm with a round of 5 mm on one top Edge; Freeform there on the round with all boundaries Tangent, the middle pushed out by 1 mm; here a Freeform with G1 on the round's long Edges and the middle nodes moved 1 mm along the normal. Compare the continuity measured at the boundaries, which configurations fail, and the time of a rebuild; not the shape, which the two define differently.
-- The same with boundaries Curvature: whether the reference holds G2 at a Face whose net has too few rows, and what it reports.
-- A four-sided fill of a sheet pushed until it crosses the opposite wall: whether the reference refuses the crossing.
-- The timing of a drag: the time from a change of the push to the updated Face, on a Face of 20 × 20 control points here.
-
 ## Open points
 
 None. Decided at the sign-off:
@@ -543,7 +536,7 @@ Built in the first stage, on the sides map:
 | `pm-protocol` | `FeatureSpec::Freeform` with `FreeformEdgeSpec`, `FreeformEntrySpec`, `FreeformFrame`; `ReplyBody::Previewed { freeform: Option<FreeformView> }` with per Face the counts, the nodes of S and B, the bound nodes, the frames, the Edges with their default and used conditions, the `direction` used, and per entry the nodes it moves, the share kept, whether it was refitted and the axes of a plane frame |
 | `pm-api` | the mapping of the spec and the view, the error codes, the file form (`FeatureFile::Freeform` with its `drivers`) and the session test |
 | UI | `features/freeform-feature.tsx` (the module with the commands Freeform and Rebuild Face, the page, the tags of the Edges in the view, the numbers of the entries), `modes/freeform-nets.ts` (the nets, the picking, the manipulator on the picked nodes), `modes/offset-drag.ts` (the drag of an offset by the manipulator, shared with `modes/control-points.ts`), the icons `freeform` and `rebuildFace`, i18n in English and German |
-| translator | `kernel/crates/testing/src/fwpart/freeform.rs` by section [Translation of old files](#translation-of-old-files): the old default of every Edge written out, the `direction` and the reversal of u from the corners of the old net, the offsets re-expressed in the new axes, tested on small old parts written in the tests |
+| translator | `kernel/crates/fwpart/src/freeform.rs` by section [Translation of old files](#translation-of-old-files): the old default of every Edge written out, the `direction` and the reversal of u from the corners of the old net, the offsets re-expressed in the new axes, tested on small old parts written in the tests |
 
 Not built in this stage, each a point of its own:
 

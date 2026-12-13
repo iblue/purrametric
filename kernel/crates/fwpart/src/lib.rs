@@ -1,6 +1,7 @@
-//! The translation of a part file of the earlier code base (`.fwpart`, a JSON list of features) into a part of this
+//! The translation of a part file of the earlier application (`.fwpart`, a JSON list of features) into a part of this
 //! kernel: every feature becomes the feature of the kernel that does the same, built feature by feature, so that every
-//! reference of a feature is resolved in the state of the kernel before it.
+//! reference of a feature is resolved in the state of the kernel before it. The translation holds no geometry of its
+//! own: what the kernel lacks is not translated.
 //!
 //! | Old feature | Feature of the kernel |
 //! |---|---|
@@ -35,29 +36,31 @@
 //! References name objects by the names of the earlier code base (`F2.C1`, the end cap of feature F2), which another
 //! kernel does not reproduce, and an edge also by a point near it (`{"faces": [...], "at": [x, y, z]}`, which the old
 //! regeneration takes only to choose among the edges of the faces named). So the file is first located by the earlier
-//! code base: it regenerates the part and adds what its references resolve to, in space. An edge reference gets the
-//! middle of the edge it resolved to (`edge`); every feature gets the block `located` with `faces` (per face name it
-//! names, the interior points of the faces of that name in the state before the feature, with their normals; no point
-//! where the old part has no such face, which the name then does not name), `sheets` (the same for the faces of the
-//! sheets it names by their keys), for a sketch its `frame` and its solved `points`, for a thin extrude or revolve
-//! with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the middle of its
-//! first piece and the unit vector `front` towards its old front there, in space), for a rib its `ribs` (per open
-//! chain a point `at` of it and a point `inside` of the piece the old rib kept, in space), and `after` (the error
-//! of the feature in the old regeneration and, for a plane, its frame); for a surface extrude whose file does not
-//! tell the sign of its direction (curves without a `direction`, or an Edge as the `direction`) its `direction`, the
-//! unit vector the first side of the old extrusion went along. A face is then the face of this kernel at such a
-//! point, an edge the edge nearest to its point within [`locate::AT_REACH`] of the size of the part with as many faces
+//! code base: it regenerates the part, every feature of the file whatever its rollback (a suppressed one aside, its
+//! result dropped), and adds what its references resolve to, in space. A located file carries the marker `located`
+//! with the `version` of what was added ([`document::LOCATED_VERSION`]) and its `kind`, `part` or `assembly`. An edge
+//! reference gets the middle of the edge it resolved to (`edge`); every feature gets the block `located` with `faces`
+//! (per face name it names, the interior points of the faces of that name in the state before the feature, with their
+//! normals; no point where the old part has no such face, which the name then does not name), `sheets` (the same for
+//! the faces of the sheets it names by their keys), for a sketch its `frame` and its solved `points`, for a thin
+//! extrude or revolve with a wall on one side its `chains` (per chain the old regeneration offset, a point `at` in the
+//! middle of its first piece and the unit vector `front` towards its old front there, in space), for a rib its `ribs`
+//! (per open chain a point `at` of it and a point `inside` of the piece the old rib kept, in space), and `after` (the
+//! error of the feature in the old regeneration and, for a plane, its frame); for a surface extrude whose file does
+//! not tell the sign of its direction (curves without a `direction`, or an Edge as the `direction`) its `direction`,
+//! the unit vector the first side of the old extrusion went along. A face is then the face of this kernel at such a
+//! point, an edge the edge nearest to its point, within the reach of a reference, with as many faces
 //! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose
 //! faces the reference names). A name the file does not locate, an object that is not there or one that is not told
-//! apart from another makes the translation fail.
+//! apart from another is not resolved, and its feature is not translated.
 //!
 //! The variables of the old part become the table of the part, in the order of the file, their names and expressions
 //! as they are (the grammar of the earlier code base is the language of the kernel); one the earlier code base could
 //! not evaluate either (a bad name, a bad expression, a cycle) is left out, with a note, and one that mixes quantities,
-//! which the earlier code base took, makes the part unsupported. A number of a feature given as `=…` follows its
+//! which the earlier code base took, makes the file unsupported. A number of a feature given as `=…` follows its
 //! expression where the kernel's number is the old one: the depth of an extrude (Extent, or First and Second for two
 //! sides), the offset of a plane (Distance, composed as `-(…)` where the kernel measures it the other way) and the
-//! count of a pattern (the first Count); an expression at another number makes the part unsupported. The old
+//! count of a pattern (the first Count); an expression at another number makes its feature unsupported. The old
 //! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
 //! value failed there, as below. The dimensions of sketches follow no expression yet: a sketch comes without its
 //! constraints.
@@ -65,15 +68,35 @@
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
 //! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) joins the solids it touches
-//! by a Boolean, as the old solid took it. A feature the old regeneration failed did nothing there: where features
-//! follow it, it is suppressed (or left out where it cannot be translated, which a feature with an expression without
-//! a value cannot), so that they build on what the old part had. A feature type, an option or a sketch entity the
-//! kernel lacks makes the part unsupported, not failed: among them trimming both surfaces (`mutual`), a mirror of a
-//! sheet that lies on its own image (which the old mirror trims again), a plane of a curve without three points that
-//! span it (a circular edge without vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
+//! by a Boolean, as the old solid took it. A feature type, an option or a sketch entity the kernel lacks makes its
+//! feature unsupported: among them trimming both surfaces (`mutual`), a mirror of a sheet that lies on its own image
+//! (which the old mirror trims again), a plane of a curve without three points that span it (a circular edge without
+//! vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
 //!
-//! An assembly file of the earlier code base (`kind: "assembly"`, or a file of inserts) is translated by
-//! [`assembly::translate_fwassembly`], each embedded part by this translation.
+//! # Where a translation ends
+//!
+//! The translated part is the longest beginning of the old history that this kernel builds: the features of the file
+//! in their order, up to the first that is not translated or that fails here ([`End`]).
+//!
+//! | The old feature | In the part | The translation |
+//! |---|---|---|
+//! | is translated and builds | its features of the kernel | goes on |
+//! | did nothing in the old part and is translated | its features of the kernel, suppressed | goes on |
+//! | did nothing in the old part and is not translated | nothing; a note | goes on |
+//! | is not translated (unsupported, not resolved, malformed) | nothing | stops before it ([`Cause::NotTranslated`]) |
+//! | is translated and one of its features of the kernel fails | its features up to the failed one, which stays failed | stops at it ([`Cause::Failed`]) |
+//!
+//! A feature did nothing in the old part if it is suppressed there, or if the old regeneration failed it (the block
+//! `located` gives its error, or one of its expressions has no value, which the old regeneration evaluated before it
+//! built the feature) and a feature that is not suppressed follows it: the features after it build on the part
+//! without it. A failed feature that none follows stays as it is, so that the part asks the kernel what the old part
+//! asked. The features behind the rollback of the file are translated as the others, and the part gets its rollback
+//! where the file has it.
+//!
+//! An assembly file of the earlier application (`kind: "assembly"`) is translated by
+//! [`assembly::translate_assembly`], each embedded part by this translation.
+
+#![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 pub mod assembly;
 mod curves;
@@ -83,6 +106,7 @@ mod locate;
 mod sketch;
 mod solids;
 mod surfaces;
+mod tool;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -94,44 +118,121 @@ use pm_naming::{Name, Reference, Token};
 use pm_topology::{BodyId, BodyKind};
 use serde_json::Value;
 
-use crate::translator::{Translation, TranslationError, settle_tool};
+pub use assembly::{AssemblyTranslation, PartStop, translate_assembly};
+pub use document::{DocumentKind, FORMAT, LOCATED_VERSION, document_kind};
+pub use sketch::JOIN_DISTANCE;
+pub use tool::settle_tool;
+
 use document::OldFeature;
 use sketch::OldSketch;
 
-/// The outcome of the translation of one old feature: done, or the failure of the feature of the kernel that stopped
+/// Why an old feature, or a file as a whole, is not translated. The texts say what was met, for developers: the user
+/// is told the kind of the reason and the feature.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TranslationError {
+    /// A feature type, an option or an entity the kernel has no counterpart for, e.g. a mirror of bodies.
+    Unsupported(String),
+    /// A reference that does not resolve to one object of the kernel, or that the file does not locate.
+    Unresolved(String),
+    /// The file does not have the shape of a file of the earlier application, e.g. a feature without a type.
+    Malformed(String),
+    /// The file is one of the earlier application that the earlier kernel has not located: it lacks the marker
+    /// `located`.
+    NotLocated,
+}
+
+/// Why a translation stopped at an old feature.
+#[derive(Clone, Debug)]
+pub enum Cause {
+    /// The old feature is not translated; the part ends before it.
+    NotTranslated(TranslationError),
+    /// A feature of the kernel the old feature became fails; the part ends with it, failed.
+    Failed(FeatureFailure),
+}
+
+/// The old feature a translation stopped at.
+///
+/// Invariant: `position` + 1 + `left` is the number of features of the file. Established by [`translate_part`].
+#[derive(Clone, Debug)]
+pub struct Stop {
+    /// The position of the old feature in the list of the file, from 0.
+    pub position: usize,
+    /// The id of the old feature in the file, e.g. `F12`; empty for a feature without one.
+    pub id: String,
+    /// The name the user gave the old feature (`name`), if the file has one.
+    pub label: Option<String>,
+    /// Why the translation stopped there.
+    pub cause: Cause,
+    /// The number of features of the file behind the old feature, none of which is translated.
+    pub left: usize,
+}
+
+/// Where a translation ended.
+#[derive(Clone, Debug)]
+pub enum End {
+    /// Every feature of the file is in the part.
+    Complete,
+    /// At an old feature: the part holds what the features before it became, and with [`Cause::Failed`] its own
+    /// features up to the failed one.
+    Stopped(Stop),
+}
+
+/// A part translated from a file of the earlier application.
+///
+/// Invariant: every feature of `part` before its rollback is computed, but the feature a [`Cause::Failed`] names and
+/// those behind it. Established by [`translate_part`].
+pub struct Translation {
+    /// The part.
+    pub part: Part,
+    /// Where the translation ended.
+    pub end: End,
+    /// What the translation left out without ending, for developers: a variable the earlier application could not
+    /// evaluate either, a feature that did nothing in the old part and is not translated.
+    pub notes: Vec<String>,
+}
+
+/// The outcome of the translation of one old feature: done, or the failure of the feature of the kernel that ends
 /// the part.
 type Step = Result<Result<(), FeatureFailure>, TranslationError>;
 
-/// Translates the part file `text` of the earlier code base into a part whose bugs go to `sink`. The features are
-/// inserted and regenerated one by one, up to the rollback of the file; the translation stops at the first feature of
-/// the kernel that fails, which the result carries.
+/// Translates the located part file `text` of the earlier application into a part whose bugs go to `sink`.
 ///
 /// # Preconditions
 /// None.
 ///
 /// # Errors
-/// [`TranslationError::Syntax`] for a file that is no part of the earlier code base; [`TranslationError::Unsupported`]
-/// for a feature type, an option or an entity the kernel lacks, a variable that mixes quantities, and an expression at
-/// a number that follows none in the kernel or whose value the number does not take; [`TranslationError::Query`] for
-/// a reference that does not resolve to one object of the kernel.
+/// What refuses the file as a whole, before any feature: [`TranslationError::Malformed`] for text that is no part file
+/// of the earlier application (no JSON, another format, an assembly, no list of features, variables that are no
+/// names and expressions); [`TranslationError::NotLocated`] for a file without the marker of a located one;
+/// [`TranslationError::Unsupported`] for a marker of another version and for a variable that mixes quantities. A
+/// feature that is not translated ends the translation with [`End::Stopped`], it does not refuse the file.
 ///
 /// # Cost
 /// One regeneration per feature of the kernel, of that feature only, and per reference a pass over the faces or edges
 /// of the bodies.
-pub fn translate_fwpart(text: &str, sink: Arc<dyn BugSink>) -> Result<Translation, TranslationError> {
-    let document: Value = serde_json::from_str(text).map_err(|e| TranslationError::Syntax(format!("not JSON: {e}")))?;
-    if document.get("format").and_then(Value::as_str) != Some(document::FORMAT) {
-        return Err(TranslationError::Syntax(format!("no {} file", document::FORMAT)));
+pub fn translate_part(text: &str, sink: Arc<dyn BugSink>) -> Result<Translation, TranslationError> {
+    let document: Value =
+        serde_json::from_str(text).map_err(|e| TranslationError::Malformed(format!("not JSON: {e}")))?;
+    translate_part_document(&document, sink)
+}
+
+/// Translates the located part file `document`, as [`translate_part`] translates its text.
+///
+/// # Errors
+/// As [`translate_part`], but for the JSON.
+pub(crate) fn translate_part_document(
+    document: &Value,
+    sink: Arc<dyn BugSink>,
+) -> Result<Translation, TranslationError> {
+    match document_kind(document)? {
+        DocumentKind::Part => {}
+        DocumentKind::Assembly => return Err(TranslationError::Malformed("an assembly, no part".to_string())),
     }
     let features = document
         .get("features")
         .and_then(Value::as_array)
-        .ok_or_else(|| TranslationError::Syntax("no list of features".to_string()))?;
-    let count = match document.get("rollback").and_then(Value::as_u64) {
-        Some(rollback) => usize::try_from(rollback).map_or(features.len(), |r| r.min(features.len())),
-        None => features.len(),
-    };
-    let (table, notes) = variable_table(&document)?;
+        .ok_or_else(|| TranslationError::Malformed("no list of features".to_string()))?;
+    let (table, mut notes) = variable_table(document)?;
     let mut part = Part::new(sink);
     part.set_variables(table, &[])
         .expect("the rows with errors are left out, and a part without features takes every valid table");
@@ -142,28 +243,46 @@ pub fn translate_fwpart(text: &str, sink: Arc<dyn BugSink>) -> Result<Translatio
         surfaces: BTreeMap::new(),
         features: BTreeMap::new(),
     };
-    let active: Vec<OldFeature<'_>> = features[..count]
-        .iter()
-        .map(OldFeature::new)
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|f| !f.flag("suppressed"))
-        .collect();
-    for (k, feature) in active.iter().enumerate() {
-        let followed = k + 1 < active.len();
-        if let Err(failure) = builder.feature(feature, followed)? {
-            return Ok(Translation {
-                part: builder.part,
-                result: Err(failure),
-                notes,
-            });
+    // The features of the file before its rollback; all of them where it has none.
+    let before_rollback = match document.get("rollback").and_then(Value::as_u64) {
+        Some(rollback) => usize::try_from(rollback).map_or(features.len(), |r| r.min(features.len())),
+        None => features.len(),
+    };
+    let suppressed = |json: &Value| json.get("suppressed").and_then(Value::as_bool) == Some(true);
+    let mut end = End::Complete;
+    // The number of features of the kernel that the old features before the rollback became.
+    let mut rollback = None;
+    for (position, json) in features.iter().enumerate() {
+        if position == before_rollback {
+            rollback = Some(builder.part.features().len());
         }
+        let stood = if suppressed(json) {
+            Standing::Suppressed
+        } else {
+            Standing::Ran {
+                followed: features[position + 1..].iter().any(|later| !suppressed(later)),
+            }
+        };
+        let outcome = OldFeature::new(json).and_then(|feature| builder.feature(&feature, stood, &mut notes));
+        let cause = match outcome {
+            Ok(Ok(())) => continue,
+            Ok(Err(failure)) => Cause::Failed(failure),
+            Err(error) => Cause::NotTranslated(error),
+        };
+        end = End::Stopped(Stop {
+            position,
+            id: json.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+            label: json.get("name").and_then(Value::as_str).map(str::to_string),
+            cause,
+            left: features.len() - position - 1,
+        });
+        break;
     }
-    Ok(Translation {
-        part: builder.part,
-        result: Ok(()),
-        notes,
-    })
+    let mut part = builder.part;
+    if let Some(rollback) = rollback {
+        part.set_rollback(rollback);
+    }
+    Ok(Translation { part, end, notes })
 }
 
 /// The table of variables of the old part `document`, in the order of the file, and a note per variable left out: one
@@ -171,7 +290,7 @@ pub fn translate_fwpart(text: &str, sink: Arc<dyn BugSink>) -> Result<Translatio
 /// could not evaluate either; what remains is a valid table, since a valid row names valid rows only.
 ///
 /// # Errors
-/// [`TranslationError::Syntax`] for variables that are no list of names and expressions;
+/// [`TranslationError::Malformed`] for variables that are no list of names and expressions;
 /// [`TranslationError::Unsupported`] for a variable whose expression mixes quantities, which the earlier code base
 /// took.
 fn variable_table(document: &Value) -> Result<(VariableTable, Vec<String>), TranslationError> {
@@ -189,7 +308,7 @@ fn variable_table(document: &Value) -> Result<(VariableTable, Vec<String>), Tran
             _ => None,
         };
         let (Some(name), Some(expression)) = (name, expression) else {
-            return Err(TranslationError::Syntax(format!("the variable {entry}")));
+            return Err(TranslationError::Malformed(format!("the variable {entry}")));
         };
         rows.push(Variable {
             name: name.to_string(),
@@ -220,10 +339,23 @@ fn variable_table(document: &Value) -> Result<(VariableTable, Vec<String>), Tran
     Ok((VariableTable::new(kept), notes))
 }
 
+/// How an old feature stood in the old part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// Suppressed: it did nothing.
+    Suppressed,
+    /// It ran; `followed` if a feature that is not suppressed comes after it in the file.
+    Ran {
+        /// Whether a feature that is not suppressed follows it.
+        followed: bool,
+    },
+}
+
 /// The state of a translation.
 ///
 /// Invariant: every name in `sketches`, `planes` and `surfaces` is that of a feature or a body of `part` as the old
-/// feature of the key left it. Established by the translation of each feature.
+/// feature of the key left it; every feature of `part` is computed, but one that failed and ended the translation.
+/// Established by the translation of each feature.
 struct Builder {
     part: Part,
     /// Per id of an old sketch the sketch of the kernel it became.
@@ -237,46 +369,65 @@ struct Builder {
 }
 
 impl Builder {
-    /// Translates one old feature and keeps the names of the features of the kernel it became.
+    /// Translates one old feature that stood as `stood` in the old part, and keeps the names of the features of the
+    /// kernel it became.
     ///
-    /// A feature the old regeneration failed did nothing in the old part: one the block `located` gives an error, or
-    /// one with an expression without a value, which the old regeneration evaluated before it built the feature.
-    /// Where features follow it (`followed`), they build on the part without it: its features of the kernel are
-    /// suppressed, and one that cannot be translated is left out. The last feature stays as it is, so that the part
-    /// asks the kernel what the old part asked.
-    fn feature(&mut self, f: &OldFeature<'_>, followed: bool) -> Step {
+    /// A feature that did nothing in the old part (suppressed, or failed by the old regeneration and followed by a
+    /// feature that is not suppressed) does nothing here: its features of the kernel are suppressed, and where it is
+    /// not translated it is left out, with a note in `notes`. A feature the old regeneration failed is one the block
+    /// `located` gives an error, or one with an expression without a value, which the old regeneration evaluated
+    /// before it built the feature. Any other feature that is not translated leaves the part as it was before it.
+    ///
+    /// # Errors
+    /// Why the feature is not translated, unless it did nothing in the old part.
+    fn feature(&mut self, f: &OldFeature<'_>, stood: Standing, notes: &mut Vec<String>) -> Step {
+        let did_nothing = match stood {
+            Standing::Suppressed => true,
+            Standing::Ran { followed } => followed && self.failed_before(f),
+        };
+        let first = self.part.features().len();
+        let kept = (self.sketches.clone(), self.planes.clone(), self.surfaces.clone());
+        let step = self.translate(f);
+        if let Err(error) = &step {
+            (self.sketches, self.planes, self.surfaces) = kept;
+            while self.part.features().len() > first {
+                self.part.remove(self.part.features().len() - 1);
+            }
+            if !did_nothing {
+                return step;
+            }
+            notes.push(format!(
+                "{} did nothing in the old part and is left out: {error:?}",
+                f.id()
+            ));
+            self.features.insert(f.id().to_string(), Vec::new());
+            return Ok(Ok(()));
+        }
+        let made: Vec<Name> = self.part.features()[first..].iter().map(|x| x.name().clone()).collect();
+        self.features.insert(f.id().to_string(), made);
+        if !did_nothing {
+            return step;
+        }
+        (self.sketches, self.planes, self.surfaces) = kept;
+        for at in first..self.part.features().len() {
+            self.part.suppress(at, true);
+        }
+        if first < self.part.features().len() {
+            return Ok(self.part.regenerate(first));
+        }
+        Ok(Ok(()))
+    }
+
+    /// Whether the old regeneration failed the old feature `f`: the block `located` gives its error, or one of its
+    /// expressions has no value under the variables of the part.
+    fn failed_before(&self, f: &OldFeature<'_>) -> bool {
         let values = self.part.variable_values();
         let unevaluated = f.expressions().into_iter().any(|text| {
             pm_expression::Expression::parse(text)
                 .and_then(|e| e.evaluate(values))
                 .is_err()
         });
-        let failed_before = followed && (f.old_error().is_some() || unevaluated);
-        let first = self.part.features().len();
-        let kept = (self.sketches.clone(), self.planes.clone(), self.surfaces.clone());
-        let step = self.translate(f);
-        if failed_before {
-            (self.sketches, self.planes, self.surfaces) = kept;
-            if step.is_err() {
-                while self.part.features().len() > first {
-                    self.part.remove(self.part.features().len() - 1);
-                }
-            }
-            for at in first..self.part.features().len() {
-                self.part.suppress(at, true);
-            }
-            if first < self.part.features().len()
-                && let Err(failure) = self.part.regenerate(first)
-            {
-                return Ok(Err(failure));
-            }
-            let made: Vec<Name> = self.part.features()[first..].iter().map(|x| x.name().clone()).collect();
-            self.features.insert(f.id().to_string(), made);
-            return Ok(Ok(()));
-        }
-        let made: Vec<Name> = self.part.features()[first..].iter().map(|x| x.name().clone()).collect();
-        self.features.insert(f.id().to_string(), made);
-        step
+        f.old_error().is_some() || unevaluated
     }
 
     /// Translates one old feature by its type.
@@ -344,7 +495,7 @@ impl Builder {
     /// The references to the solids of the current state: the old solid, which every operation on the solid acts on.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if a solid cannot be referred to.
+    /// [`TranslationError::Unresolved`] if a solid cannot be referred to.
     fn solids(&self) -> Result<Vec<Reference>, TranslationError> {
         self.bodies_of(BodyKind::Solid)
             .into_iter()
@@ -368,8 +519,8 @@ impl Builder {
     }
 
     /// Inserts and regenerates a tool feature of an old operation on the solid, as the old solid takes the tool
-    /// ([`settle_tool`]): a tool that touches no solid stays a body of its own (the old solid holds it as a lump), and a
-    /// removal that removes nothing changes nothing. `make` builds the feature from its name, the profile and the
+    /// ([`settle_tool`]): a tool that touches no solid stays a body of its own (the old solid holds it as a lump), and
+    /// a removal that removes nothing changes nothing. `make` builds the feature from its name, the profile and the
     /// operation; `token` names a second feature.
     fn add_tool(
         &mut self,
@@ -420,13 +571,13 @@ impl Builder {
     /// The references to the sheets of the kernel that the old sheet `key` became.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if no sheet of that key is there.
+    /// [`TranslationError::Unresolved`] if no sheet of that key is there.
     fn surface(&self, key: &str) -> Result<Vec<Reference>, TranslationError> {
         let names = self
             .surfaces
             .get(key)
             .filter(|names| !names.is_empty())
-            .ok_or_else(|| TranslationError::Query(format!("no surface {key}")))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("no surface {key}")))?;
         names.iter().map(|n| reference(self.state(), n.clone())).collect()
     }
 }
@@ -434,9 +585,9 @@ impl Builder {
 /// The reference to the object named `name` in `state`.
 ///
 /// # Errors
-/// [`TranslationError::Query`] if the name does not resolve.
+/// [`TranslationError::Unresolved`] if the name does not resolve.
 fn reference(state: &State, name: Name) -> Result<Reference, TranslationError> {
-    Reference::new(state, name.clone()).map_err(|e| TranslationError::Query(format!("{}: {e:?}", name.to_text())))
+    Reference::new(state, name.clone()).map_err(|e| TranslationError::Unresolved(format!("{}: {e:?}", name.to_text())))
 }
 
 /// The error of an option the kernel lacks.

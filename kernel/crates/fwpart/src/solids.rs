@@ -35,7 +35,7 @@ use serde_json::Value;
 use super::document::{OldFeature, number, old_number, vec3};
 use super::sketch::OldSketch;
 use super::{Builder, Step, locate, reference, unsupported};
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
 /// A wall of an old thin feature and the curves it thickens ([`Builder::walls`]).
 type OldWall = (ThinWall, Vec<Reference>);
@@ -49,8 +49,8 @@ const TRIAL_LENGTH: f64 = 1.0;
 /// towards its front).
 ///
 /// # Errors
-/// [`TranslationError::Query`] for no chain, a point that no chain comes within `reach` of, and one that two chains
-/// come equally near.
+/// [`TranslationError::Unresolved`] for no chain, a point that no chain comes within `reach` of, and one that two
+/// chains come equally near.
 fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(usize, ContourFoot), TranslationError> {
     let mut feet: Vec<(usize, ContourFoot)> = contours
         .iter()
@@ -70,13 +70,13 @@ fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(us
         )
     });
     let Some(&(c, foot)) = feet.first() else {
-        return Err(TranslationError::Query("no chains".into()));
+        return Err(TranslationError::Unresolved("no chains".into()));
     };
     let tied = feet[1..].iter().any(|&(other, f)| {
         other != c && compare_with_tolerance(f.distance, foot.distance, LINEAR_RESOLUTION) == Comparison::Within
     });
     if tied || compare_with_tolerance(foot.distance, reach, LINEAR_RESOLUTION) == Comparison::Greater {
-        return Err(TranslationError::Query(format!("no one chain at {at:?}")));
+        return Err(TranslationError::Unresolved(format!("no one chain at {at:?}")));
     }
     Ok((c, foot))
 }
@@ -103,7 +103,7 @@ fn end_condition(
         "upToPoint" => {
             let point = spec
                 .get("point")
-                .ok_or_else(|| TranslationError::Syntax("the point of an end".into()))?;
+                .ok_or_else(|| TranslationError::Malformed("the point of an end".into()))?;
             Ok((EndCondition::up_to(EndObject::Vertex(builder.point(point)?)), None))
         }
         "upToNext" => Ok((EndCondition::up_to(EndObject::Next), None)),
@@ -277,18 +277,18 @@ impl Builder {
     /// The kernel's sketch of the old sketch `id`.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the old part has no such sketch.
+    /// [`TranslationError::Unresolved`] if the old part has no such sketch.
     pub(super) fn old_sketch(&self, id: Option<&str>) -> Result<&OldSketch, TranslationError> {
         id.and_then(|id| self.sketches.get(id))
-            .ok_or_else(|| TranslationError::Query(format!("no sketch {id:?}")))
+            .ok_or_else(|| TranslationError::Unresolved(format!("no sketch {id:?}")))
     }
 
     /// The kernel's sketch of the old sketch `id` as the profile of a feature that sweeps it.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the old part has no such sketch; [`TranslationError::Unsupported`] for an old 3D
-    /// sketch, whose curves the old part extruded along the plane they happen to lie in or along a direction, which the
-    /// kernel does not: its profiles lie in the plane of a sketch.
+    /// [`TranslationError::Unresolved`] if the old part has no such sketch; [`TranslationError::Unsupported`] for an
+    /// old 3D sketch, whose curves the old part extruded along the plane they happen to lie in or along a direction,
+    /// which the kernel does not: its profiles lie in the plane of a sketch.
     fn profile_sketch(&self, id: Option<&str>) -> Result<OldSketch, TranslationError> {
         let sketch = self.old_sketch(id)?;
         match sketch.space {
@@ -300,12 +300,12 @@ impl Builder {
     /// The references to the regions of the profile of the old sketch: those the even-odd rule takes.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the sketch has no region or one does not resolve.
+    /// [`TranslationError::Unresolved`] if the sketch has no region or one does not resolve.
     fn regions(&self, sketch: &OldSketch) -> Result<Vec<Reference>, TranslationError> {
         let entry = self
             .state()
             .sketch(&sketch.feature)
-            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+            .ok_or_else(|| TranslationError::Unresolved("a sketch that did not regenerate".into()))?;
         let names: Vec<Name> = entry
             .regions
             .iter()
@@ -313,7 +313,7 @@ impl Builder {
             .map(|r| r.name.clone())
             .collect();
         if names.is_empty() {
-            return Err(TranslationError::Query("a sketch without a closed profile".into()));
+            return Err(TranslationError::Unresolved("a sketch without a closed profile".into()));
         }
         names.into_iter().map(|n| reference(self.state(), n)).collect()
     }
@@ -324,7 +324,7 @@ impl Builder {
         let entry = self
             .state()
             .sketch(&sketch.feature)
-            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+            .ok_or_else(|| TranslationError::Unresolved("a sketch that did not regenerate".into()))?;
         let mut out = Vec::new();
         for (id, name) in &sketch.entities {
             if Some(id.as_str()) == skip {
@@ -340,7 +340,7 @@ impl Builder {
             out.push(reference(self.state(), name.clone())?);
         }
         if out.is_empty() {
-            return Err(TranslationError::Query("a sketch without curves".into()));
+            return Err(TranslationError::Unresolved("a sketch without curves".into()));
         }
         Ok(out)
     }
@@ -348,7 +348,7 @@ impl Builder {
     /// The reference to an old point `{"kind": "sketchPoint", "sketch", "point"}` or `{"kind": "vertex", "at"}`.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if it does not resolve; [`TranslationError::Unsupported`] for another kind.
+    /// [`TranslationError::Unresolved`] if it does not resolve; [`TranslationError::Unsupported`] for another kind.
     pub(super) fn point(&self, point: &Value) -> Result<Reference, TranslationError> {
         match point.get("kind").and_then(Value::as_str) {
             Some("sketchPoint") => {
@@ -358,14 +358,14 @@ impl Builder {
                     .points
                     .get(id)
                     .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no sketch point {id}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no sketch point {id}")))?;
                 reference(self.state(), name)
             }
             Some("vertex") => {
                 let at = point
                     .get("at")
                     .and_then(vec3)
-                    .ok_or_else(|| TranslationError::Syntax("the point of a vertex".into()))?;
+                    .ok_or_else(|| TranslationError::Malformed("the point of a vertex".into()))?;
                 let state = self.state();
                 let world = state.world();
                 let vertex = state
@@ -378,7 +378,7 @@ impl Builder {
                         Comparison::Greater => false,
                     })
                     .min_by(|a, b| compare_exact(a.0, b.0, "measured distances, ordered to take the nearest"))
-                    .ok_or_else(|| TranslationError::Query(format!("no vertex at {at:?}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no vertex at {at:?}")))?;
                 reference(state, state.name_of(Located::Vertex(vertex.1)))
             }
             other => Err(unsupported(format!("a point of the kind {other:?}"))),
@@ -463,14 +463,14 @@ impl Builder {
                     .planes
                     .get(id)
                     .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no plane {id}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no plane {id}")))?;
                 Ok((PlaneChoice::On(reference(self.state(), name)?), false))
             }
             Some("face") => {
                 let faces = self.faces(f, id)?;
                 match <[Reference; 1]>::try_from(faces) {
                     Ok([face]) => Ok((PlaneChoice::On(face), false)),
-                    Err(faces) => Err(TranslationError::Query(format!(
+                    Err(faces) => Err(TranslationError::Unresolved(format!(
                         "the face {id} is {} faces",
                         faces.len()
                     ))),
@@ -494,9 +494,9 @@ impl Builder {
     /// curves, the agreeing ones first.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for a thickness or a side that cannot be read; [`TranslationError::Query`] for
-    /// chains that cannot be formed, a chain the block does not locate, a point that no chain comes within the reach
-    /// of ([`locate::reach`]) or that two come equally near, and fronts that do not decide.
+    /// [`TranslationError::Malformed`] for a thickness or a side that cannot be read; [`TranslationError::Unresolved`]
+    /// for chains that cannot be formed, a chain the block does not locate, a point that no chain comes within the
+    /// reach of ([`locate::reach`]) or that two come equally near, and fronts that do not decide.
     fn walls(
         &self,
         f: &OldFeature<'_>,
@@ -508,12 +508,12 @@ impl Builder {
         };
         let curves = self.curves(sketch, skip)?;
         let thickness =
-            number(thin.get("thickness"), 0.0).map_err(|()| TranslationError::Syntax("a thickness".into()))?;
+            number(thin.get("thickness"), 0.0).map_err(|()| TranslationError::Malformed("a thickness".into()))?;
         let (on_front, on_back) = match thin.get("side").and_then(Value::as_str).unwrap_or("front") {
             "both" => return Ok(Some(vec![(ThinWall::Symmetric(thickness), curves)])),
             "front" => (ThinWall::Front(thickness), ThinWall::Back(thickness)),
             "back" => (ThinWall::Back(thickness), ThinWall::Front(thickness)),
-            other => return Err(TranslationError::Syntax(format!("the side {other} of a wall"))),
+            other => return Err(TranslationError::Malformed(format!("the side {other} of a wall"))),
         };
         let contours = self.chains(sketch, &curves)?;
         let state = self.state();
@@ -527,7 +527,7 @@ impl Builder {
             .flatten()
         {
             let (Some(at), Some(front)) = (chain.get("at").and_then(vec3), chain.get("front").and_then(vec3)) else {
-                return Err(TranslationError::Syntax("a located chain".into()));
+                return Err(TranslationError::Malformed("a located chain".into()));
             };
             let (c, foot) = located_chain(&contours, sketch.kernel.local(at), reach)?;
             let size = contours[c].bounding_box().diagonal();
@@ -538,13 +538,15 @@ impl Builder {
                 Comparison::Greater => Some(true),
                 Comparison::Less => Some(false),
                 Comparison::Within => {
-                    return Err(TranslationError::Query(format!("a front across its chain at {at:?}")));
+                    return Err(TranslationError::Unresolved(format!(
+                        "a front across its chain at {at:?}"
+                    )));
                 }
             };
         }
         let mut sides: [(ThinWall, Vec<Reference>); 2] = [(on_front, Vec::new()), (on_back, Vec::new())];
         for (contour, agree) in contours.iter().zip(agrees) {
-            let agree = agree.ok_or_else(|| TranslationError::Query("a chain of a wall is not located".into()))?;
+            let agree = agree.ok_or_else(|| TranslationError::Unresolved("a chain of a wall is not located".into()))?;
             for source in &contour.sources {
                 sides[usize::from(!agree)].1.push(reference(state, source.clone())?);
             }
@@ -557,12 +559,12 @@ impl Builder {
     /// The chains of `curves` of the old sketch `sketch` in the kernel's sketch ([`pm_sketch::Sketch::contours`]).
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a sketch that did not regenerate and chains that cannot be formed.
+    /// [`TranslationError::Unresolved`] for a sketch that did not regenerate and chains that cannot be formed.
     fn chains(&self, sketch: &OldSketch, curves: &[Reference]) -> Result<Vec<SketchContour>, TranslationError> {
         let entry = self
             .state()
             .sketch(&sketch.feature)
-            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+            .ok_or_else(|| TranslationError::Unresolved("a sketch that did not regenerate".into()))?;
         let entities: Vec<_> = curves
             .iter()
             .filter_map(|r| match entry.sketch.object(r.name()) {
@@ -573,7 +575,7 @@ impl Builder {
         entry
             .sketch
             .contours(&[], &entities)
-            .map_err(|e| TranslationError::Query(format!("the chains of {}: {e:?}", sketch.feature.to_text())))
+            .map_err(|e| TranslationError::Unresolved(format!("the chains of {}: {e:?}", sketch.feature.to_text())))
     }
 
     /// An old `rib`: material grown from the open chains of its sketch up to the solid, as Ribs on every solid, one
@@ -590,8 +592,8 @@ impl Builder {
     /// that grow to their front make one Rib, those that grow to their back a second one after it.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for a located rib that cannot be read; [`TranslationError::Query`] for a sketch
-    /// without open chains, a chain the block does not locate, a point `inside` on its chain, and those of
+    /// [`TranslationError::Malformed`] for a located rib that cannot be read; [`TranslationError::Unresolved`] for a
+    /// sketch without open chains, a chain the block does not locate, a point `inside` on its chain, and those of
     /// [`located_chain`] and [`Builder::chains`]; [`TranslationError::Unsupported`] for an expression at the thickness
     /// and a 3D sketch.
     pub(super) fn rib(&mut self, f: &OldFeature<'_>) -> Step {
@@ -604,7 +606,7 @@ impl Builder {
             .filter(|c| c.ends.is_some())
             .collect();
         if open.is_empty() {
-            return Err(TranslationError::Query("a rib without open chains".into()));
+            return Err(TranslationError::Unresolved("a rib without open chains".into()));
         }
         let reach = locate::reach(self.state());
         let mut flips: Vec<Option<bool>> = vec![None; open.len()];
@@ -616,7 +618,7 @@ impl Builder {
             .flatten()
         {
             let (Some(at), Some(inside)) = (rib.get("at").and_then(vec3), rib.get("inside").and_then(vec3)) else {
-                return Err(TranslationError::Syntax("a located rib".into()));
+                return Err(TranslationError::Malformed("a located rib".into()));
             };
             let (c, _) = located_chain(&open, sketch.kernel.local(at), reach)?;
             let inside = sketch.kernel.local(inside);
@@ -629,13 +631,15 @@ impl Builder {
                 Comparison::Greater => false,
                 Comparison::Less => true,
                 Comparison::Within => {
-                    return Err(TranslationError::Query(format!("a rib inside its chain at {inside:?}")));
+                    return Err(TranslationError::Unresolved(format!(
+                        "a rib inside its chain at {inside:?}"
+                    )));
                 }
             });
         }
         let mut sides: [Vec<Name>; 2] = [Vec::new(), Vec::new()];
         for (contour, flip) in open.iter().zip(flips) {
-            let flip = flip.ok_or_else(|| TranslationError::Query("a chain of a rib is not located".into()))?;
+            let flip = flip.ok_or_else(|| TranslationError::Unresolved("a chain of a rib is not located".into()))?;
             sides[usize::from(flip)].extend(contour.sources.iter().cloned());
         }
         for (side, entities) in sides.into_iter().enumerate().filter(|(_, e)| !e.is_empty()) {
@@ -713,13 +717,14 @@ impl Builder {
     /// [`TranslationError::Unsupported`] for curves of a sketch mixed with curves of the model, a draft, a start at a
     /// face, a direction the kernel cannot name, and an end at an object with a picked direction: the old feature
     /// trimmed the sheet at the plane across the direction where the kernel ends it at the plane parallel to the
-    /// profile, the same plane only for a direction across the profile. [`TranslationError::Query`] for a curve that
-    /// does not resolve and for no old direction (neither a `direction` that tells its sign nor `located.direction`).
+    /// profile, the same plane only for a direction across the profile. [`TranslationError::Unresolved`] for a curve
+    /// that does not resolve and for no old direction (neither a `direction` that tells its sign nor
+    /// `located.direction`).
     fn extrude_curves(&mut self, f: &OldFeature<'_>) -> Step {
         let curves = f
             .get("curves")
             .and_then(Value::as_array)
-            .ok_or_else(|| TranslationError::Syntax("the curves of an extrude".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the curves of an extrude".into()))?;
         let of_sketch = curves
             .iter()
             .filter(|c| c.get("kind").and_then(Value::as_str) == Some("sketchCurve"))
@@ -762,7 +767,7 @@ impl Builder {
                     .and_then(|l| l.get("direction"))
                     .and_then(vec3)
                     .ok_or_else(|| {
-                        TranslationError::Query("an extrude of curves without its located direction".into())
+                        TranslationError::Unresolved("an extrude of curves without its located direction".into())
                     })?;
                 located * sign
             }
@@ -803,8 +808,8 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a standard plane, a plane or axis feature and a Face, which the
-    /// translation does not name as a direction yet; [`TranslationError::Query`] for a line or an Edge that does not
-    /// resolve.
+    /// translation does not name as a direction yet; [`TranslationError::Unresolved`] for a line or an Edge that does
+    /// not resolve.
     fn old_direction(&self, f: &OldFeature<'_>, value: &Value) -> Result<(AxisChoice, Option<Vec3>), TranslationError> {
         match value.get("kind").and_then(Value::as_str) {
             Some("axis") => {
@@ -824,10 +829,10 @@ impl Builder {
                     .entities
                     .get(entity)
                     .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no line {entity} of {sketch}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no line {entity} of {sketch}")))?;
                 let line = reference(self.state(), name)?;
                 let Some(Located::SketchEntity(at, id)) = self.state().locate(line.name()) else {
-                    return Err(TranslationError::Query(format!("the line {entity} of {sketch}")));
+                    return Err(TranslationError::Unresolved(format!("the line {entity} of {sketch}")));
                 };
                 let sketch = &self.state().sketch_at(at).sketch;
                 let vector = match &sketch.entity(id).geometry {
@@ -894,12 +899,12 @@ impl Builder {
         let sketch = self.profile_sketch(f.text("sketch"))?;
         let axis_id = f
             .text("axis")
-            .ok_or_else(|| TranslationError::Syntax("the axis of a revolve".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the axis of a revolve".into()))?;
         let axis = sketch
             .entities
             .get(axis_id)
             .cloned()
-            .ok_or_else(|| TranslationError::Query(format!("no axis {axis_id}")))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("no axis {axis_id}")))?;
         let axis = reference(self.state(), axis)?;
         let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
         let extent = match (f.text("end"), f.get("dir2")) {
@@ -938,7 +943,7 @@ impl Builder {
     pub(super) fn sweep(&mut self, f: &OldFeature<'_>) -> Step {
         let path = f
             .get("path")
-            .ok_or_else(|| TranslationError::Syntax("the path of a sweep".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the path of a sweep".into()))?;
         let path = match path.get("kind").and_then(Value::as_str) {
             Some("sketch") => {
                 let sketch = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
@@ -990,8 +995,8 @@ impl Builder {
         self.swept(f, Token::Loft, surface, profile, &make)
     }
 
-    /// Inserts the feature `make` builds for the old feature `f` that sweeps `profile`: as a surface, its sheets the old
-    /// sheet of `f`; as a solid, a tool of the old operation on the solid ([`Builder::add_tool`]).
+    /// Inserts the feature `make` builds for the old feature `f` that sweeps `profile`: as a surface, its sheets the
+    /// old sheet of `f`; as a solid, a tool of the old operation on the solid ([`Builder::add_tool`]).
     fn swept(
         &mut self,
         f: &OldFeature<'_>,
@@ -1045,8 +1050,8 @@ impl Builder {
     }
 
     /// An old `fillet` of edges with one size, circular, conic, curvature continuous (by the radius of its middle, with
-    /// its `shape` and `g3`) or a chord width (whose width the file gives as the radius), as a Fillet; tangent edges are
-    /// taken along.
+    /// its `shape` and `g3`) or a chord width (whose width the file gives as the radius), as a Fillet; tangent edges
+    /// are taken along.
     pub(super) fn fillet(&mut self, f: &OldFeature<'_>) -> Step {
         let (size_kind, cross_section) = match f.text("profile") {
             None | Some("circular") => (SizeKind::Radius, FilletCrossSection::Circular),
@@ -1096,16 +1101,17 @@ impl Builder {
     /// `law.end`) name the vertices where the file has them.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for other than one edge; [`TranslationError::Syntax`] for `radii` or `rhos`
-    /// that are not two numbers, or an edge reference without the point it was picked at; [`TranslationError::Query`]
-    /// for an edge without two vertices, an end of the old law at neither vertex, and a pick that is not nearer to one
-    /// vertex than to the other by more than the reach of the state; those of [`Builder::edge`].
+    /// [`TranslationError::Unsupported`] for other than one edge; [`TranslationError::Malformed`] for `radii` or `rhos`
+    /// that are not two numbers, or an edge reference without the point it was picked at;
+    /// [`TranslationError::Unresolved`] for an edge without two vertices, an end of the old law at neither vertex, and
+    /// a pick that is not nearer to one vertex than to the other by more than the reach of the state; those of
+    /// [`Builder::edge`].
     fn variable_set(&self, f: &OldFeature<'_>, conic: bool) -> Result<FilletSet, TranslationError> {
         let pair = |key: &str| -> Result<Option<[f64; 2]>, TranslationError> {
             let Some(values) = f.get(key) else {
                 return Ok(None);
             };
-            let syntax = || TranslationError::Syntax(format!("{key} of a variable fillet: two numbers"));
+            let syntax = || TranslationError::Malformed(format!("{key} of a variable fillet: two numbers"));
             let numbers: Vec<f64> = values
                 .as_array()
                 .ok_or_else(syntax)?
@@ -1117,7 +1123,8 @@ impl Builder {
                 _ => Err(syntax()),
             }
         };
-        let radii = pair("radii")?.ok_or_else(|| TranslationError::Syntax("the radii of a variable fillet".into()))?;
+        let radii =
+            pair("radii")?.ok_or_else(|| TranslationError::Malformed("the radii of a variable fillet".into()))?;
         let rhos = if conic { pair("rhos")? } else { None };
         let edges = f.edges("edges")?;
         let [old] = &edges[..] else {
@@ -1127,7 +1134,7 @@ impl Builder {
         let edge = self.edge_id(f, old)?;
         let x = state.world().edge(edge);
         let (Some(first), Some(second)) = (x.start(), x.end()) else {
-            return Err(TranslationError::Query(
+            return Err(TranslationError::Unresolved(
                 "a variable fillet of an edge without two vertices".into(),
             ));
         };
@@ -1140,28 +1147,30 @@ impl Builder {
                     let point = law
                         .get(key)
                         .and_then(vec3)
-                        .ok_or_else(|| TranslationError::Syntax(format!("the {key} of the old law")))?;
+                        .ok_or_else(|| TranslationError::Malformed(format!("the {key} of the old law")))?;
                     ends.iter()
                         .position(|v| v.point().coincides(point, reach))
                         .ok_or_else(|| {
-                            TranslationError::Query(format!("no vertex of the edge at the {key} of the old law"))
+                            TranslationError::Unresolved(format!("no vertex of the edge at the {key} of the old law"))
                         })
                 };
                 let (start, end) = (at("start")?, at("end")?);
                 if start == end {
-                    return Err(TranslationError::Query("both ends of the old law at one vertex".into()));
+                    return Err(TranslationError::Unresolved(
+                        "both ends of the old law at one vertex".into(),
+                    ));
                 }
                 start
             }
             None => {
                 let pick = old.pick.ok_or_else(|| {
-                    TranslationError::Syntax("the point a variable fillet's edge was picked at".into())
+                    TranslationError::Malformed("the point a variable fillet's edge was picked at".into())
                 })?;
                 match compare_with_tolerance(first.point().dist(pick), second.point().dist(pick), reach) {
                     Comparison::Less => 0,
                     Comparison::Greater => 1,
                     Comparison::Within => {
-                        return Err(TranslationError::Query(
+                        return Err(TranslationError::Unresolved(
                             "the pick of a variable fillet is as near to both vertices of its edge".into(),
                         ));
                     }
@@ -1231,7 +1240,7 @@ impl Builder {
         }
         let base = f
             .get("base")
-            .ok_or_else(|| TranslationError::Syntax("the base of a plane".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the base of a plane".into()))?;
         let (base, turned) = self.plane_choice(f, base)?;
         let flip = f.flag("flip");
         let values = self.part.variable_values();
@@ -1266,8 +1275,8 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] where the objects give no three points that span a plane (a single circular
-    /// edge without vertices) or a curve is no edge; [`TranslationError::Query`] for a reference that does not resolve
-    /// or a plane the earlier code base did not locate.
+    /// edge without vertices) or a curve is no edge; [`TranslationError::Unresolved`] for a reference that does not
+    /// resolve or a plane the earlier code base did not locate.
     fn plane_through(&mut self, f: &OldFeature<'_>, offsets: bool) -> Step {
         let state = self.state();
         let mut edges = Vec::new();
@@ -1283,7 +1292,9 @@ impl Builder {
         let mut points: Vec<(Vec3, Reference)> = Vec::new();
         for e in &edges {
             let Some(Located::Edge(edge)) = state.locate(e.name()) else {
-                return Err(TranslationError::Query("an edge of a plane that is not there".into()));
+                return Err(TranslationError::Unresolved(
+                    "an edge of a plane that is not there".into(),
+                ));
             };
             for v in state.world().edge(edge).vertices() {
                 points.push((v.point(), reference(state, state.name_of(Located::Vertex(v.id())))?));
@@ -1302,7 +1313,7 @@ impl Builder {
             .and_then(|a| a.get("plane"))
             .and_then(|p| p.get("z"))
             .and_then(vec3)
-            .ok_or_else(|| TranslationError::Query(format!("the plane {} is not located", f.id())))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} is not located", f.id())))?;
         let flip = f.flag("flip");
         // The old plane through the objects, before `flip` reversed its normal.
         let normal = if flip { -old } else { old };
@@ -1369,7 +1380,7 @@ impl Builder {
             faces.extend(self.faces(f, name)?);
         }
         if faces.is_empty() {
-            return Err(TranslationError::Query("a move face without faces".into()));
+            return Err(TranslationError::Unresolved("a move face without faces".into()));
         }
         let values = self.part.variable_values();
         let along = f.driven_number("distance", 0.0, NumberKind::Length, values)?;
@@ -1389,7 +1400,7 @@ impl Builder {
     /// is on.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a reference that does not resolve; those of an expression without a value.
+    /// [`TranslationError::Unresolved`] for a reference that does not resolve; those of an expression without a value.
     pub(super) fn lip(&mut self, f: &OldFeature<'_>) -> Step {
         let kind = match f.text("kind") {
             Some("groove") => LipKind::Groove,
@@ -1459,14 +1470,14 @@ impl Builder {
     /// expression of the old angle.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a draft without a neutral plane or without faces, or a reference that does not
-    /// resolve; [`TranslationError::Unsupported`] for an angle whose expression has no value or no angle, an expression
-    /// as the angle of leaning faces, or a face drafted along the pull or across it, which no Draft gives.
+    /// [`TranslationError::Unresolved`] for a draft without a neutral plane or without faces, or a reference that does
+    /// not resolve; [`TranslationError::Unsupported`] for an angle whose expression has no value or no angle, an
+    /// expression as the angle of leaning faces, or a face drafted along the pull or across it, which no Draft gives.
     pub(super) fn draft(&mut self, f: &OldFeature<'_>) -> Step {
         let plane = f
             .get("neutral")
             .filter(|plane| !plane.is_null())
-            .ok_or_else(|| TranslationError::Query("a draft without a neutral plane".into()))?;
+            .ok_or_else(|| TranslationError::Unresolved("a draft without a neutral plane".into()))?;
         let (neutral, turned) = self.plane_choice(f, plane)?;
         let flip = f.flag("flip") != turned;
         let values = self.part.variable_values();
@@ -1488,7 +1499,7 @@ impl Builder {
             }
         }
         if chosen.is_empty() {
-            return Err(TranslationError::Query("a draft without faces".into()));
+            return Err(TranslationError::Unresolved("a draft without faces".into()));
         }
         // Without a pull the draft is refused as it stands, which is the old feature as it was.
         let mut upright = true;
@@ -1555,7 +1566,7 @@ impl Builder {
     /// face that is no plane, which has no normal to take.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the reference of the plane names no face and no construction plane.
+    /// [`TranslationError::Unresolved`] if the reference of the plane names no face and no construction plane.
     fn draft_pull(&self, neutral: &PlaneChoice, flip: bool) -> Result<Option<Vec3>, TranslationError> {
         let state = self.state();
         let (normal, on_face) = match neutral {
@@ -1569,7 +1580,7 @@ impl Builder {
                     };
                     (face.normal(Vec2::ZERO), true)
                 }
-                _ => return Err(TranslationError::Query(format!("no plane {}", r.name().to_text()))),
+                _ => return Err(TranslationError::Unresolved(format!("no plane {}", r.name().to_text()))),
             },
         };
         Ok(Some(if on_face != flip { -normal } else { normal }))
@@ -1595,7 +1606,7 @@ impl Builder {
             let at = b
                 .get("at")
                 .and_then(vec3)
-                .ok_or_else(|| TranslationError::Syntax("a body reference".into()))?;
+                .ok_or_else(|| TranslationError::Malformed("a body reference".into()))?;
             let body = locate::body_at(self.state(), at)?;
             let name = self.state().world().body(body).name().clone();
             if !out.iter().any(|r| r.name() == &name) {
@@ -1674,12 +1685,12 @@ impl Builder {
                         self.features
                             .get(id)
                             .cloned()
-                            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?,
+                            .ok_or_else(|| TranslationError::Unresolved(format!("no feature {id}")))?,
                     );
                 }
                 Ok((Seed::Features(names), Vec::new()))
             }
-            (true, true) => Err(TranslationError::Query("a mirror or pattern of nothing".into())),
+            (true, true) => Err(TranslationError::Unresolved("a mirror or pattern of nothing".into())),
             (false, false) => Err(unsupported("a seed of sheets and features together")),
         }
     }
@@ -1692,7 +1703,7 @@ impl Builder {
         }
         let plane = f
             .get("plane")
-            .ok_or_else(|| TranslationError::Syntax("the plane of a mirror".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the plane of a mirror".into()))?;
         let (plane, _) = self.plane_choice(f, plane)?;
         let (seed, keys) = self.seed(f)?;
         let on_image = f.located().and_then(|l| l.get("onImage")).and_then(Value::as_array);
@@ -1808,7 +1819,7 @@ impl Builder {
 
     /// The axis of an old reference `{"kind": "axis", "axis": "x" | "y" | "z"}`.
     fn axis(&self, value: Option<&Value>) -> Result<AxisChoice, TranslationError> {
-        let value = value.ok_or_else(|| TranslationError::Syntax("an axis".into()))?;
+        let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
         match (
             value.get("kind").and_then(Value::as_str),
             value.get("axis").and_then(Value::as_str),

@@ -2,7 +2,7 @@
 
 Status: signed off, not built.
 
-This document specifies the full round: a round that replaces a set of Faces (the centre) by a band tangent to it and to the Faces on both sides of it, with no radius given. It builds on the rule of [fillet-variable.md](fillet-variable.md) (a cross section is a ball and a curve; the cross section at a place is that of the ball of the place) and on the rules of the band in the bottom-up construction, the chain end design, the blend joint design and the run-out design.
+This document specifies the full round: a round that replaces a set of Faces (the centre) by a band tangent to it and to the Faces on both sides of it, with no radius given. It builds on the rule of [fillet-variable.md](fillet-variable.md) (a cross section is a ball and a curve; the cross section at a place is that of the ball of the place) and on the rules of the band in the rules of Vertex, Edge and Face, the rule of the end of a chain, the rule of the joints of a blend and the rule of the run-out of a blend.
 
 ## Goal
 
@@ -33,12 +33,12 @@ From this follows:
 3. **One band, one guide.**
    - The Edges between the centre set and side set 1 are the guide: the places of the band are the places of these Edges, and the plane of a place is the plane across the guide there. The Surface does not depend on which side guides, since the family of balls is the same; the pieces of the band do, since a piece is the blend of one Edge of the guide.
    - The band is the blend of the guide between side set 1 and side set 2. Its rim is the contact curves A and B. The contact curve D lies inside the band and bounds nothing.
-   - The centre set and the Edges between it and side set 2 lie between A and B. Sewing removes what the rim of a band encloses (the bottom-up construction, "The band is closed before it is sewn"), so they go without a rule of their own, as the Edge of every blend does.
+   - The centre set and the Edges between it and side set 2 lie between A and B. Sewing removes what the rim of a band encloses (the rules of Vertex, Edge and Face, "The band is closed before it is sewn"), so they go without a rule of their own, as the Edge of every blend does.
 4. **Each contact is a contact like any other.**
-   - Across a smooth Edge between two Faces of its set, the support of a contact changes, and the band has a joint there (the blend joint design).
-   - At a sharp Edge between two Faces of its set, the band on the one Face ends and the band on the other begins: their balls do not meet in a common cross section, so they are two rounds that meet in a mitre (Proposal G of the blend joint design). For side set 1 this is the kink of the guide itself, where two chains end today. For the centre set and side set 2 the guide is split at the place whose ball has its contact on that Edge, as it is split at a place where the blend runs out.
+   - Across a smooth Edge between two Faces of its set, the support of a contact changes, and the band has a joint there (the rule of the joints of a blend).
+   - At a sharp Edge between two Faces of its set, the band on the one Face ends and the band on the other begins: their balls do not meet in a common cross section, so they are two rounds that meet in a mitre (Proposal G of the rule of the joints of a blend). For side set 1 this is the kink of the guide itself, where two chains end today. For the centre set and side set 2 the guide is split at the place whose ball has its contact on that Edge, as it is split at a place where the blend runs out.
    - At a sharp Edge beyond which the Face is not in the set, the contact leaves its set, and the table of overflows decides, as for every blend.
-5. **Ends follow from the walk of the rim.** At the end of the centre strip the rim runs along A to the foot of the Face that ends the strip, across that Face on its cut with the band, and back along B (the bottom-up construction, table "Turns": a contact curve that reaches a sharp Edge of its support goes on on the cut with the Face beyond; a cut that reaches a contact curve of its band closes the end). The two sides need not end at the same place: an end Face oblique to the strip trims the band as it trims any band.
+5. **Ends follow from the walk of the rim.** At the end of the centre strip the rim runs along A to the foot of the Face that ends the strip, across that Face on its cut with the band, and back along B (the rules of Vertex, Edge and Face, table "Turns": a contact curve that reaches a sharp Edge of its support goes on on the cut with the Face beyond; a cut that reaches a contact curve of its band closes the end). The two sides need not end at the same place: an end Face oblique to the strip trims the band as it trims any band.
 6. **Where the sides meet, the band ends in a point.** Where side set 1 and side set 2 meet at the end of the centre strip (a rib that tapers to an Edge), all three contacts fall together in the Vertex where the guide ends, the radius is 0 there, and the band closes in that point: the apex of [fillet-variable.md](fillet-variable.md), Principle 7, given by the Vertex and not searched.
 7. **A constant ball folds.** Where the guide Edge and all three supports keep their shape under one motion (`Symmetry::Translation` or `Rotation`), the ball is the same at every place and the band is a cylinder or a torus. This is the special case, tested against the general one, and the old cases are among it.
 8. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
@@ -49,10 +49,10 @@ From this follows:
 
 | Rule | What changes | What follows unchanged |
 |---|---|---|
-| The band is closed before it is sewn (the bottom-up construction) | the supports of the rim are side set 1 and side set 2; side set 2 holds no Face of the guide Edge. The walk, the stretches and the turns are asked as written | the five rules and both tables; the centre set is what the rim encloses |
-| Chain end (the chain end design) | nothing in the rule: the wall is the Faces the walk meets from A to B. The cap points are the ball at its own place, with r solved there ([fillet-variable.md](fillet-variable.md), Principle 5) | the rule |
-| Joint (the blend joint design) | a joint has three contacts; the gap of Proposal G is asked on all three sides with the radius of the ball at the place | common cross section, Proposal G, Proposal M |
-| Runout (the run-out design) | where the radius goes to 0 all three contact curves meet in the end Vertex of the guide (Principle 6) | consequence 2 (a point), rows 5 and 9; a run-out is no joint |
+| The band is closed before it is sewn (the rules of Vertex, Edge and Face) | the supports of the rim are side set 1 and side set 2; side set 2 holds no Face of the guide Edge. The walk, the stretches and the turns are asked as written | the five rules and both tables; the centre set is what the rim encloses |
+| Chain end (the rule of the end of a chain) | nothing in the rule: the wall is the Faces the walk meets from A to B. The cap points are the ball at its own place, with r solved there ([fillet-variable.md](fillet-variable.md), Principle 5) | the rule |
+| Joint (the rule of the joints of a blend) | a joint has three contacts; the gap of Proposal G is asked on all three sides with the radius of the ball at the place | common cross section, Proposal G, Proposal M |
+| Runout (the rule of the run-out of a blend) | where the radius goes to 0 all three contact curves meet in the end Vertex of the guide (Principle 6) | consequence 2 (a point), rows 5 and 9; a run-out is no joint |
 | Overflow (cliff, notch, `KeepEdge`, `KeepSurface`) | a contact that leaves its set overflows; the contact on the centre is a contact like the others | the table |
 | Something in the strip (`Unsupported.Strip`) | the centre set is strip as a whole: a hole or a boss in a centre Face fails as it does in the strip of any blend | the rule |
 | Corners (sphere, mitre) | a sphere where every piece at the Vertex is constant with one radius; else the mitre with each ball at its place | the rule of [fillet-variable.md](fillet-variable.md), Principle 5 |
@@ -70,7 +70,7 @@ From this follows:
 | 5 | coaxial side cones (a drafted tube), centre plane across the axis | constant | torus | as 4 |
 | 6 | side planes that converge along the rib (tapered in plan) | r varies linearly | procedural: the circles through three contacts | one Face |
 | 7 | free-form sides or centre | varies | procedural | one Face per piece between joints |
-| 8 | the sides meet at the end of the rib (a rib tapering to an Edge) | r → 0 at the end Vertex | the band closes in a point | apex (the run-out design, row 5); stage 2 |
+| 8 | the sides meet at the end of the rib (a rib tapering to an Edge) | r → 0 at the end Vertex | the band closes in a point | apex (the rule of the run-out of a blend, row 5); stage 2 |
 | 9 | a set of several Faces joined by smooth Edges | the contact changes its support where it crosses one | a joint there | one Face per piece |
 | 10 | a set with a sharp Edge between two of its Faces that a contact reaches (a side that kinks, a centre creased across the strip) | no common cross section | two bands that meet in a mitre | stage 2; until then `Unsupported.Overflow(edge, that Edge)` for the centre set and side set 2 (the kink of side set 1 ends the guide and builds) |
 | 11 | a sharp Edge of the centre set along the strip (a ridge or a valley between the sides) | the ball touches the Face of the set it reaches first, or rolls on the Edge | – | not built: `Unsupported.Overflow(edge, that Edge)` |
@@ -203,7 +203,7 @@ There is no radius, no cross section and no transition. The feature has no numer
 
 ## Translation of old files
 
-In `Builder::fillet` (`kernel/crates/testing/src/fwpart/solids.rs`), `filletType: "fullRound"`:
+In `Builder::fillet` (`kernel/crates/fwpart/src/solids.rs`), `filletType: "fullRound"`:
 
 | Old field | New |
 |---|---|
@@ -271,6 +271,7 @@ None. Decided at the sign-off:
 ## Links to add
 
 - [README.md](../README.md): the fillet in the feature list, full round, with a link here.
-- The bottom-up construction, the blend sections: a band whose far support holds no Face of its Edge, and a third support.
-- The blend joint design, Proposal G: a sharp Edge inside a set of a full round.
+
+- the rules of Vertex, Edge and Face, the blend sections: a band whose far support holds no Face of its Edge, and a third support.
+- the rule of the joints of a blend, Proposal G: a sharp Edge inside a set of a full round.
 - [fillet-variable.md](fillet-variable.md) and [fillet-profiles.md](fillet-profiles.md): cross-links, already present.

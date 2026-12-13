@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::document::{OldFeature, old_edge, old_number, vec3};
 use super::solids::against;
 use super::{Builder, Step, reference, unsupported};
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
 impl Builder {
     /// The reference to an old curve: an entity of a sketch `{"kind": "sketchCurve", "sketch", "entity"}`, a curve
@@ -29,7 +29,8 @@ impl Builder {
     /// (also without its kind).
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a curve that is not there; [`TranslationError::Unsupported`] for another kind.
+    /// [`TranslationError::Unresolved`] for a curve that is not there; [`TranslationError::Unsupported`] for another
+    /// kind.
     pub(super) fn curve(&self, f: &OldFeature<'_>, curve: &Value) -> Result<Reference, TranslationError> {
         match curve.get("kind").and_then(Value::as_str) {
             Some("sketchCurve") => {
@@ -40,7 +41,7 @@ impl Builder {
                     .get(sketch)
                     .and_then(|s| s.entities.get(entity))
                     .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no curve {entity} of {sketch}")))?;
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no curve {entity} of {sketch}")))?;
                 reference(self.state(), name)
             }
             Some("curve") => self.curve_feature(curve.get("id").and_then(Value::as_str).unwrap_or_default()),
@@ -53,8 +54,8 @@ impl Builder {
     /// kernel it became.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if that feature put no curve into the current state (it failed, or it is no curve
-    /// feature).
+    /// [`TranslationError::Unresolved`] if that feature put no curve into the current state (it failed, or it is no
+    /// curve feature).
     pub(super) fn curve_feature(&self, id: &str) -> Result<Reference, TranslationError> {
         let state = self.state();
         let name = self
@@ -63,7 +64,7 @@ impl Builder {
             .and_then(|names| names.last())
             .filter(|name| state.curves().any(|c| c.name() == *name))
             .cloned()
-            .ok_or_else(|| TranslationError::Query(format!("no curve {id}")))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("no curve {id}")))?;
         reference(state, name)
     }
 
@@ -78,9 +79,9 @@ impl Builder {
     /// direction the kernel takes from the sketch against the normal of the old sketch.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for a projection without a source; [`TranslationError::Query`] for a reference
-    /// that does not resolve; [`TranslationError::Unsupported`] for another `direction`, for one side of the plane
-    /// of a curve feature, whose old normal the file does not give.
+    /// [`TranslationError::Malformed`] for a projection without a source; [`TranslationError::Unresolved`] for a
+    /// reference that does not resolve; [`TranslationError::Unsupported`] for another `direction`, for one side of the
+    /// plane of a curve feature, whose old normal the file does not give.
     pub(super) fn project_curve(&mut self, f: &OldFeature<'_>) -> Step {
         let (source, old_normal) = match (f.text("curve"), f.text("sketch")) {
             (Some(id), _) => (vec![self.curve_feature(id)?], None),
@@ -88,7 +89,11 @@ impl Builder {
                 let sketch = self.old_sketch(Some(id))?.clone();
                 (self.curves(&sketch, None)?, Some(sketch.old.z()))
             }
-            (None, None) => return Err(TranslationError::Syntax("the source of a projection of curves".into())),
+            (None, None) => {
+                return Err(TranslationError::Malformed(
+                    "the source of a projection of curves".into(),
+                ));
+            }
         };
         let (along, turned) = match f.get("plane").filter(|p| !p.is_null()) {
             Some(plane) => {
@@ -130,7 +135,7 @@ impl Builder {
                         let (_, normal) = probe
                             .projection_direction(self.state(), self.part.features())
                             .ok_or_else(|| {
-                                TranslationError::Query(format!(
+                                TranslationError::Unresolved(format!(
                                     "the plane of the source of {} does not resolve",
                                     f.id()
                                 ))
@@ -177,10 +182,10 @@ impl Builder {
     /// are the old numbers; one at the control point, the count of an entry or a weight is unsupported.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for an input that does not resolve; [`TranslationError::Unsupported`] for another
-    /// `method`, an entry in the frame of the curve (whose old frame the file does not locate), `planar` without a
-    /// plane, an expression where none drives, and a number its kind does not take ([`old_number`]);
-    /// [`TranslationError::Syntax`] for an entry without `cv` or one beyond its `of`.
+    /// [`TranslationError::Unresolved`] for an input that does not resolve; [`TranslationError::Unsupported`] for
+    /// another `method`, an entry in the frame of the curve (whose old frame the file does not locate), `planar`
+    /// without a plane, an expression where none drives, and a number its kind does not take ([`old_number`]);
+    /// [`TranslationError::Malformed`] for an entry without `cv` or one beyond its `of`.
     pub(super) fn edit_curve(&mut self, f: &OldFeature<'_>) -> Step {
         let inputs = f
             .get("curves")
@@ -249,7 +254,7 @@ impl Builder {
             let cv = entry
                 .get("cv")
                 .filter(|v| !v.is_null())
-                .ok_or_else(|| TranslationError::Syntax("the control point of an entry".into()))?;
+                .ok_or_else(|| TranslationError::Malformed("the control point of an entry".into()))?;
             let cv = plain(Some(cv), 0.0, NumberKind::Count)?.count();
             let count = u32::try_from(shares.len()).expect("a base has fewer than 2³² control points");
             let of = match entry.get("of").filter(|v| !v.is_null()) {
@@ -260,7 +265,7 @@ impl Builder {
                 continue;
             }
             if cv >= of {
-                return Err(TranslationError::Syntax(format!(
+                return Err(TranslationError::Malformed(format!(
                     "an entry at control point {cv} of {of}"
                 )));
             }
@@ -275,7 +280,7 @@ impl Builder {
                 None => None,
                 Some(point) => match self.point(point) {
                     Ok(point) => Some(point),
-                    Err(TranslationError::Query(_)) => continue,
+                    Err(TranslationError::Unresolved(_)) => continue,
                     Err(other) => return Err(other),
                 },
             };
@@ -319,12 +324,12 @@ impl Builder {
     /// that of the old plane. The old `atEnd` is not read: the translated curve need not run the way the old one ran.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for a plane normal to the path of a sketch; [`TranslationError::Query`] for a
-    /// curve that is not there, a plane the earlier code base did not locate, or one at neither end of the curve.
+    /// [`TranslationError::Unsupported`] for a plane normal to the path of a sketch; [`TranslationError::Unresolved`]
+    /// for a curve that is not there, a plane the earlier code base did not locate, or one at neither end of the curve.
     pub(super) fn plane_normal_to_curve(&mut self, f: &OldFeature<'_>) -> Step {
         let id = f
             .text("path")
-            .ok_or_else(|| TranslationError::Syntax("the path of a plane normal to it".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the path of a plane normal to it".into()))?;
         if self.sketches.contains_key(id) {
             return Err(unsupported("a plane normal to the path of a sketch"));
         }
@@ -333,10 +338,13 @@ impl Builder {
             .located()
             .and_then(|l| l.get("after"))
             .and_then(|a| a.get("plane"))
-            .ok_or_else(|| TranslationError::Query(format!("the plane {} is not located", f.id())))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} is not located", f.id())))?;
         let (Some(origin), Some(normal)) = (located.get("origin").and_then(vec3), located.get("z").and_then(vec3))
         else {
-            return Err(TranslationError::Query(format!("the plane {} is not located", f.id())));
+            return Err(TranslationError::Unresolved(format!(
+                "the plane {} is not located",
+                f.id()
+            )));
         };
         let state = self.state();
         let entry = state
@@ -355,7 +363,7 @@ impl Builder {
         let (index, tangent) = ends
             .into_iter()
             .find(|&(i, _)| entry.point(i).coincides(origin, entry.tolerance(i) + LINEAR_RESOLUTION))
-            .ok_or_else(|| TranslationError::Query(format!("the plane {} lies at neither end of {id}", f.id())))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} lies at neither end of {id}", f.id())))?;
         let tangent = tangent
             .normalized()
             .expect("a curve of the kernel is regular at its ends");

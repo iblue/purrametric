@@ -25,6 +25,7 @@ pm-errors = { path = "../errors" }
 pm-exchange = { path = "../exchange" }
 pm-face-algorithms = { path = "../face-algorithms" }
 pm-features = { path = "../features" }
+pm-fwpart = { path = "../fwpart" }
 pm-font = { path = "../font" }
 pm-expression = { path = "../expression" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }

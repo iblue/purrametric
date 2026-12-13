@@ -10,7 +10,7 @@ Every part file of the earlier application (`.fwpart`, format `formwerk-part`) o
 
 **An old file is translated, feature by feature, into features of this kernel that do the same; it is never interpreted by a second implementation.** Where this kernel lacks a feature or an option the earlier application had, the feature is built in this kernel by its own rule, signed off first, and the translation maps onto it. The translator holds no geometry of its own.
 
-The references of an old file name objects by the names of the earlier kernel, whose split and history suffixes (`F15.S.e2~1`, `F65.S.e9@F73.1~8`) follow its own order of computation and cannot be derived from the file. So the earlier kernel regenerates each file once and adds where its references resolved to, in space (the block `located`, described in the module documentation of the translator, `kernel/crates/testing/src/fwpart.rs`); the translator finds the objects of this kernel at those places.
+The references of an old file name objects by the names of the earlier kernel, whose split and history suffixes (`F15.S.e2~1`, `F65.S.e9@F73.1~8`) follow its own order of computation and cannot be derived from the file. So the earlier kernel regenerates each file once and adds where its references resolved to, in space (the block `located`, described in the module documentation of the translator, `kernel/crates/fwpart/src/lib.rs`); the translator finds the objects of this kernel at those places.
 
 ## Open points
 

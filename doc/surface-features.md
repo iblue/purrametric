@@ -222,7 +222,7 @@ Solids cut first, then each sheet on its own. A sheet whose boundary lies in the
 | `pm-api`, `pm-protocol` | the codes of the existing errors | `Parameter.ProfileWithoutSide`, `Operation.Sweep.CrossesItself` with the names of the two Edges; the documentation of `FeatureSpec::Extrude::profile`; `PROTOCOL_VERSION` raised |
 | file | `extrude` with its list of the profile | nothing: the list holds the names of Edges and curves as of any object |
 | UI | `profileFields`, `nameListField` | `CurvePickKind` gains `'curve'`; the profile of a surface Extrude takes curves of sketches, Edges and construction curves; the hint of the field; English and German texts of the field and the two errors |
-| `pm-testing` | `Builder::curve`, `Builder::axis`, `end_condition` | the translation below |
+| `pm-fwpart` | `Builder::curve`, `Builder::axis`, `end_condition` | the translation below |
 
 The chains of the state (`State::curve_chains`, joined in space by `BoundaryCurve::chains`) are not used: they are the rule of a path and of the curve features, which take one chain of whatever is chosen; a profile joins only through shared ends.
 

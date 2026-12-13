@@ -410,6 +410,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-fwpart"
+version = "0.1.0"
+dependencies = [
+ "pm-analysis",
+ "pm-assembly",
+ "pm-errors",
+ "pm-expression",
+ "pm-face-algorithms",
+ "pm-features",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-operations",
+ "pm-oriented-geometry",
+ "pm-sketch",
+ "pm-topology",
+ "serde_json",
+]
+
+[[package]]
 name = "pm-geometric-algorithms"
 version = "0.1.0"
 dependencies = [
@@ -539,6 +560,7 @@ dependencies = [
  "pm-face-algorithms",
  "pm-features",
  "pm-font",
+ "pm-fwpart",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",

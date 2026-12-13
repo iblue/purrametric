@@ -9,7 +9,7 @@ use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, comp
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, FaceId};
 
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
 /// The reach of a point of a reference, relative to the diagonal of the box of the part: an object farther from the
 /// point is not the one named. The reach of the edge references of the earlier code base, whose points lie on their
@@ -68,7 +68,7 @@ fn tied<T>(hits: &[(f64, T)]) -> bool {
 /// The face of `state` nearest to `at`, within the [`reach`].
 ///
 /// # Errors
-/// [`TranslationError::Query`] if no face lies within the reach, or two lie equally near.
+/// [`TranslationError::Unresolved`] if no face lies within the reach, or two lie equally near.
 ///
 /// # Cost
 /// A projection onto every face whose surface comes within the reach.
@@ -85,11 +85,11 @@ pub(super) fn face_at(state: &State, at: Vec3) -> Result<FaceId, TranslationErro
     }
     nearest_first(&mut hits);
     if tied(&hits) {
-        return Err(TranslationError::Query(format!("two faces at {at:?}")));
+        return Err(TranslationError::Unresolved(format!("two faces at {at:?}")));
     }
     hits.first()
         .map(|h| h.1)
-        .ok_or_else(|| TranslationError::Query(format!("no face within {reach} of {at:?}")))
+        .ok_or_else(|| TranslationError::Unresolved(format!("no face within {reach} of {at:?}")))
 }
 
 /// The faces of `state` at the points `points` ([`face_at`]), each once, in the order of the points.
@@ -121,8 +121,8 @@ pub(super) fn body_at(state: &State, at: Vec3) -> Result<BodyId, TranslationErro
 /// faces the reference names, as far as they are known).
 ///
 /// # Errors
-/// [`TranslationError::Query`] if no such edge lies within the reach, or several equally near are not told apart by
-/// `named`.
+/// [`TranslationError::Unresolved`] if no such edge lies within the reach, or several equally near are not told apart
+/// by `named`.
 ///
 /// # Cost
 /// A projection onto the curve of every edge of the state.
@@ -159,7 +159,7 @@ pub(super) fn edge_at(state: &State, at: Vec3, faces: usize, named: &[FaceId]) -
             .collect();
         return match told.as_slice() {
             [one] => Ok(*one),
-            _ => Err(TranslationError::Query(format!(
+            _ => Err(TranslationError::Unresolved(format!(
                 "{} edges at {at:?}",
                 told.len().max(2)
             ))),
@@ -167,5 +167,5 @@ pub(super) fn edge_at(state: &State, at: Vec3, faces: usize, named: &[FaceId]) -
     }
     hits.first()
         .map(|h| h.1)
-        .ok_or_else(|| TranslationError::Query(format!("no edge of {faces} faces within {reach} of {at:?}")))
+        .ok_or_else(|| TranslationError::Unresolved(format!("no edge of {faces} faces within {reach} of {at:?}")))
 }

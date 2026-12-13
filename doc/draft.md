@@ -12,8 +12,6 @@ The Faces chosen are tilted so that the part can leave a mould along the pull di
 
 **Rule: every drafted Face is replaced by the ruled Surface through its neutral curve whose rulings make the draft angle α with the pull direction d, each in the plane through its foot perpendicular to the neutral curve, leaning so that the part narrows along d. Everything else is the local operation.**
 
-The terms:
-
 - **Neutral plane** P, and the **pull** d, a unit normal of P (section "Pull direction").
 - **Neutral curve** N of a Face: where the rulings of its Surface, run on as lines, meet P. It lies in P and need not cross the Face itself: a Face above the neutral plane turns about a curve below it.
 - **m(u)**: the unit vector in P perpendicular to N at N(u), pointing out of the material: the part in P of the normal the Face faces at the foot, normalized.
@@ -194,7 +192,7 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 
 ## Translation of old files
 
-The translator of old part files (today `pm-testing`, module `fwpart`) gets `"draft" => self.draft(f)`. Every field:
+The translator of old part files (`pm-fwpart`) gets `"draft" => self.draft(f)`. Every field:
 
 | Old field | In the earlier application | Translated |
 |---|---|---|
@@ -271,6 +269,7 @@ Where the old draft found that the topology did not keep, it cut planar drafts t
 
 Decided at the sign-off:
 
+1. **The angle is absolute**: it is what a draft angle means for the mould (the angle a draft analysis checks), it is defined from the neutral curve alone.
 2. **The pull from a Face points into the material**, as the earlier application did.
 3. **Faces outside the table are `NotDraftable`**.
 4. **Other draft types** (parting line, step draft) are not part of this feature. A parting line draft is the same rule with the parting Edges as the neutral curve.

@@ -21,8 +21,9 @@
 //!                                                             input, on standard output, preserving source directions
 //! pm-testing subd <case>                                        the part file of the cage of a SubD part test on standard
 //!                                                             output
-//! pm-testing translate-fwpart <file.fwpart>                     the part file of a part file of the earlier code base
-//!                                                             on standard output, the failure on standard error
+//! pm-testing translate-fwpart <file.fwpart>                     the part file of a located part file of the earlier
+//!                                                             application on standard output, where the translation
+//!                                                             stopped on standard error
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
 //!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
 //! pm-testing robust --report <file.json>                        the text of the report of an earlier run
@@ -48,8 +49,8 @@
 //! only by counters above their tolerance, more work that the author approves as intended. `translate` builds the part
 //! of a program as the library does, to start a test with `new` from a program written by hand; a feature that fails
 //! ends the part, and the failure goes to standard error. `translate-fwpart` does the same for a part file of the earlier
-//! code base, whose faces are located by the points the earlier code base adds to it (see
-//! [`pm_testing::translate_fwpart`]). `run` writes one line per test with its verdict, name and
+//! application that the earlier code base located (see [`pm_fwpart::translate_part`]): the part as far as the
+//! translation went, and the old feature it stopped at with the reason. `run` writes one line per test with its verdict, name and
 //! time, and below it every time and counter the test has a budget for, with the budget, what failed and what changed;
 //! with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
@@ -154,7 +155,7 @@ use pm_testing::{
     TestRunner, Timing, audit_report, build_parts, build_report, interop_cases, interop_part_file, open_parts,
     open_report, processors, repository_library, repository_parts, step_round_trip_report, step_round_trips,
     step_round_trips_agree, stl_export_report, stl_exports, stl_exports_agree, subd_case, subd_part_file,
-    translate_fwpart as translate_fwpart_file, unmatched_filters,
+    unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
@@ -816,11 +817,12 @@ fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
     (pm_api::file::write_part(&translation.part), failure)
 }
 
-/// The part file of the part file of the earlier code base named on the command line, up to and with the feature that
-/// fails, and how that feature failed; the notes of the translation go to standard error.
+/// The part file of the located part file of the earlier application named on the command line, as far as its
+/// translation went, and the old feature it stopped at with the reason; the notes of the translation go to standard
+/// error.
 ///
 /// # Errors
-/// A text for the developer if the file cannot be read or translated.
+/// A text for the developer if the file cannot be read or is refused as a whole.
 fn translate_fwpart() -> Result<(String, Option<String>), String> {
     let usage = "usage: pm-testing translate-fwpart <file.fwpart>";
     let mut args = std::env::args().skip(2);
@@ -831,11 +833,28 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate-fwpart".to_string()));
     let translation =
-        translate_fwpart_file(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
+        pm_fwpart::translate_part(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
     for note in &translation.notes {
         eprintln!("{note}");
     }
-    Ok(written(translation))
+    let stopped = match &translation.end {
+        pm_fwpart::End::Complete => None,
+        pm_fwpart::End::Stopped(stop) => {
+            let cause = match &stop.cause {
+                pm_fwpart::Cause::NotTranslated(error) => format!("not translated: {error:?}"),
+                pm_fwpart::Cause::Failed(failure) => {
+                    format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error)
+                }
+            };
+            Some(format!(
+                "stops at feature {} of {} ({}): {cause}",
+                stop.position + 1,
+                stop.position + 1 + stop.left,
+                stop.id
+            ))
+        }
+    };
+    Ok((pm_api::file::write_part(&translation.part), stopped))
 }
 
 /// Writes the part file of a SubD part test on standard output: `pm-testing subd <case>` with a case of [`SUBD_CASES`],

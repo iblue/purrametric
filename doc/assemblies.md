@@ -341,7 +341,7 @@ The views of a drag must keep up with the pointer: the kernel's part of a frame 
 
 ## Translation of old files
 
-The translator (`kernel/crates/testing/src/fwpart.rs`) gains assemblies. What the old file holds and what it becomes:
+The translator (`kernel/crates/fwpart/src/lib.rs`) gains assemblies. What the old file holds and what it becomes:
 
 | Old | New |
 |---|---|
@@ -369,7 +369,7 @@ What the translator needs from the old file's located block, written by the earl
 4. Per exploded key: the name of one face of the lump and an interior point of it, so that the translator finds the occurrence (and the body of its definition) the offset moves.
 5. Per embedded part: its own located block (the part translator needs it as for a part on its own), and per embedded assembly the same blocks recursively.
 
-The translator reads item 1 as `located: { placed: { origin, x, y }, after: { error } }`, the error where the part features of the old file carry theirs. Built so far (`kernel/crates/testing/src/fwpart/assembly.rs`): the kind and the inference, inserts at their located placements, embedded parts and nested assemblies with equal contents as one definition, failed inserts as suppressed components, exploded views of whole components and of the spread, and `stdRefs` and `material` left out. Not built yet, each making an old assembly unsupported: mates (with their solve), patterns of components (item 3), offsets of single lumps (item 4) and `ctxFace` planes. The corpus files have no located block yet, so the five assemblies are not translated and their tests are not run.
+The translator reads item 1 as `located: { placed: { origin, x, y }, after: { error } }`, the error where the part features of the old file carry theirs. Built so far (`kernel/crates/fwpart/src/assembly.rs`): the kind and the inference, inserts at their located placements, embedded parts and nested assemblies with equal contents as one definition, failed inserts as suppressed components, exploded views of whole components and of the spread, and `stdRefs` and `material` left out. Not built yet, each making an old assembly unsupported: mates (with their solve), patterns of components (item 3), offsets of single lumps (item 4) and `ctxFace` planes. The corpus files have no located block yet, so the five assemblies are not translated and their tests are not run.
 
 The translation is checked by solving the translated assembly: every mate holds at the translated poses (the solve moves nothing beyond `MATE_RESOLUTION`, [mates.md](mates.md)), and each component's degrees of freedom match the old tree's markers. A mate that does not hold makes the translation fail with the mate, not a silently different assembly.
 
@@ -419,4 +419,4 @@ What the draft asked beyond this is decided in the text: every definition is sto
 - [pattern.md](pattern.md): component patterns use the same instance motions (section Patterns and mirrors of components here).
 - [transform.md](transform.md): a component's pose is a rigid motion; moving bodies in a part stays the feature Transform.
 - [performance.md](performance.md): the costs of opening an assembly and of a drag frame, once measured.
-- The module documentation of the translator (`fwpart.rs`): the rows of the table in Translation of old files.
+- The module documentation of the translator (`kernel/crates/fwpart/src/assembly.rs`): the rows of the table in Translation of old files.

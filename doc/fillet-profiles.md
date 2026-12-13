@@ -272,7 +272,7 @@ The old English texts are a starting point; the hint must not say "the radius is
 
 ## Translation of old files
 
-In `Builder::fillet` (`kernel/crates/testing/src/fwpart/solids.rs`):
+In `Builder::fillet` (`kernel/crates/fwpart/src/solids.rs`):
 
 | Old field | New |
 |---|---|
@@ -354,7 +354,7 @@ What the build changed against the text above, and why:
   4. `corner-of-a-cube-rounded-curvature-continuous`: `Unsupported.Vertex`.
   5. `edge-of-a-block-rounded-with-a-chord-width`, and `foot-of-a-round-boss-on-a-block-rounded-with-a-chord-width` for a concave Edge (both equal to the circle of radius w/√2).
   6. The boss on an inclined plane needs the procedural chord width, which is not built: `round-where-two-swept-tori-meet-with-a-chord-width` stands for it and fails with `Unsupported.Surface`.
-  7. Not run: the files of the old corpus carry no `located` block, so their fillets are not translated into part tests here; the translation of the profiles is tested on small parts written in the tests of `pm-testing`.
+  7. Not run: the files of the old corpus carry no `located` block, so their fillets are not translated into part tests here; the translation of the profiles is tested on small parts written in the tests of `pm-fwpart`.
 - **The corners of three (Open points, 2)** cannot be listed yet: which of the curvature-continuous fillets meet at a corner of three follows from their geometry, which only the part tests of the corpus give. The 21 files with curvature-continuous fillets are: `tests/fixtures/` `chamfer-rim-over-g2-round-215929`, `chamfer-rim-over-g2-round-6mm-215929`, `fillet-chamfer-spring-over-g2-round-220128`, `fillet-g2-fading-along-two-rounds-joint`, `fillet-mitre-at-a-sharp-third-edge-011322`; `tests/real-parts/classa-fillet-g2`; `tests/probe-parts/` `p06-mouse-freeform`, `p10-step-corner`, `findings/shell-crosses-itself-demo-part/part`, `findings/shell-of-g2-rounds-slow/part`; `hard-bugs/` `fillet-larger-than-the-rounds-at-its-ends/report-220353/part`, `fillet-onto-a-conic-round-trace-fails/part-191101`; and the `part.fwpart` of the bug reports `2026-10-14-164500-offset-of-fillet-ugly`, `2026-10-15-051203`, `2026-10-15-051323`, `2026-10-16-000045-defective-surface-compare`, `2026-10-18-111041-shell-on-sphere-section`, `2026-10-19-195652-cannot-extend-surface`, `2026-10-19-201054-extend-surface-c0-knots`, `2026-10-19-211138-fillet-on-surface`, `2026-10-19-213718-cannot-shell`.
 
 ## Open points

@@ -1,0 +1,30 @@
+[package]
+name = "pm-fwpart"
+description = "The translation of the part and assembly files of the earlier application (.fwpart) into parts and assemblies of this kernel, feature by feature"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pm-analysis = { path = "../analysis" }
+pm-assembly = { path = "../assembly" }
+pm-expression = { path = "../expression" }
+pm-face-algorithms = { path = "../face-algorithms" }
+pm-features = { path = "../features" }
+pm-geometric-algorithms = { path = "../geometric-algorithms" }
+pm-geometry = { path = "../geometry" }
+pm-naming = { path = "../naming" }
+pm-numerics = { path = "../numerics" }
+pm-operations = { path = "../operations" }
+pm-oriented-geometry = { path = "../oriented-geometry" }
+pm-sketch = { path = "../sketch" }
+pm-topology = { path = "../topology" }
+serde_json.workspace = true
+
+[dev-dependencies]
+pm-errors = { path = "../errors" }
+
+[lints]
+workspace = true

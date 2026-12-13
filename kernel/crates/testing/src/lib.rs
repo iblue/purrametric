@@ -16,7 +16,6 @@
 //! - [`robust`]: the robust run of the intersection of two faces, random pairs from a seed checked against what
 //!   holds for every pair.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
-//! - [`translate_fwpart`]: a part file of the earlier code base as a part, feature by feature.
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - [`step_round_trip`]: the solids of a part test written as STEP and read back, compared with what they were.
 //! - [`stl_export`]: the solids of a part test written as STL and judged as a reader sees the file.
@@ -35,7 +34,6 @@ mod build;
 mod calls;
 mod certify;
 mod featurescript;
-mod fwpart;
 mod intersection;
 mod library;
 mod open;
@@ -59,8 +57,6 @@ pub use build::{BuildReport, Built, build_parts, build_report};
 pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
 pub use certify::{CERTIFY_PLACES, Certification, CertificationVerdict, MEASUREMENT_ULPS};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
-pub use fwpart::assembly::{AssemblyTranslation, is_fwassembly, translate_fwassembly};
-pub use fwpart::translate_fwpart;
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,

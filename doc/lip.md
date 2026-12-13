@@ -150,7 +150,7 @@ A step is the ruled Surface between the two images of its Edge; on a rim the ban
 | `pm-features` | `LipFeature`, `LipKind`, `OperationKind::SplitBand`, `OperationError::Band(BandError)`, `ParameterError::{NoEdges, NoRimFaces}`, `FeatureParameter::Width`; the resolution of a list of Edges (`Regeneration::resolve_edges`) lifted out of Extend Surface | the feature |
 | `pm-naming` | `Token::Lip` | the feature token |
 | `pm-protocol`, `pm-api` | `FeatureSpec::Lip`, `LipKind`, `FeatureParameter::Width`; `FeatureFile::Lip` | the messages and the file format |
-| `pm-testing` | `Builder::lip` in the translator | see [Translation](#translation-of-old-files) |
+| `pm-fwpart` | `Builder::lip` in the translator | see [Translation](#translation-of-old-files) |
 
 `NoEdges`, `Regeneration::resolve_edges` and, in the UI, `selectedSolidEdges` (the Edges of solids among the selection, for a new feature) are shared with Pipe Cut ([pipe-cut.md](pipe-cut.md)).
 
@@ -214,7 +214,7 @@ i18n keys, English and German: `token.Lip` ("Lip/Groove"), `tip.lip`, `lip.secti
 
 ## Translation of old files
 
-The translator (`kernel/crates/testing/src/fwpart.rs`, a branch `"lip" => self.lip(f)` beside `shell`):
+The translator (`kernel/crates/fwpart/src/lib.rs`, a branch `"lip" => self.lip(f)` beside `shell`):
 
 | Old field | New | Default, difference |
 |---|---|---|

@@ -9,18 +9,22 @@
 
 [crates]
 testing = [
-  "api", "protocol", "assembly", "features", "exchange", "operations", "analysis", "face-algorithms",
+  "api", "protocol", "fwpart", "assembly", "features", "exchange", "operations", "analysis", "face-algorithms",
   "oriented-geometry", "topology", "sketch", "subd", "font", "expression", "geometric-algorithms", "geometry",
   "numerics", "naming", "errors", "trace", "arena",
 ]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
 api = [
-  "protocol", "assembly", "features", "exchange", "operations", "analysis", "face-algorithms", "topology", "sketch",
-  "subd", "font", "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace",
-  "arena",
+  "protocol", "fwpart", "assembly", "features", "exchange", "operations", "analysis", "face-algorithms", "topology",
+  "sketch", "subd", "font", "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors",
+  "trace", "arena",
 ]
 protocol = []
+fwpart = [
+  "assembly", "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch",
+  "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors",
+]
 assembly = [
   "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font",
   "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",

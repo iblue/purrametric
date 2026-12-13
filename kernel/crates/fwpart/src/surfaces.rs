@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use super::document::{OldFeature, continuity};
 use super::{Builder, Step, locate, reference, unsupported};
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
 /// How an old sheet faces against the sheet of this kernel at its points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl Builder {
     /// How the faces of this kernel at the points `located` (each with its old normal) face against the old ones.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if a point names no face, or the faces face both ways.
+    /// [`TranslationError::Unresolved`] if a point names no face, or the faces face both ways.
     fn facing(&self, located: &[(Vec3, Vec3)]) -> Result<Facing, TranslationError> {
         let state = self.state();
         let mut found: Option<Facing> = None;
@@ -50,21 +50,21 @@ impl Builder {
                 Comparison::Greater => Facing::Same,
                 Comparison::Less => Facing::Opposite,
                 Comparison::Within => {
-                    return Err(TranslationError::Query(format!(
+                    return Err(TranslationError::Unresolved(format!(
                         "a normal across the old one at {at:?}"
                     )));
                 }
             };
             match found {
                 Some(f) if f != facing => {
-                    return Err(TranslationError::Query(
+                    return Err(TranslationError::Unresolved(
                         "a sheet that faces both ways against the old one".into(),
                     ));
                 }
                 _ => found = Some(facing),
             }
         }
-        found.ok_or_else(|| TranslationError::Query("a sheet without located points".into()))
+        found.ok_or_else(|| TranslationError::Unresolved("a sheet without located points".into()))
     }
 
     /// Unites every solid of `made` with the solids it touches, as the old solid takes every solid it gains.
@@ -184,7 +184,7 @@ impl Builder {
             boundary.push(MeowBoundary { piece, continuity });
         }
         if boundary.is_empty() {
-            return Err(TranslationError::Query("a fill without edges".into()));
+            return Err(TranslationError::Unresolved("a fill without edges".into()));
         }
         let (guides, strength) = self.guides(f)?;
         let name = self.part.new_feature_name(Token::MeowNurbs);
@@ -235,7 +235,7 @@ impl Builder {
     pub(super) fn delete_face(&mut self, f: &OldFeature<'_>) -> Step {
         let faces = self.deleted_faces(f)?;
         if faces.is_empty() {
-            return Err(TranslationError::Query("a delete face without faces".into()));
+            return Err(TranslationError::Unresolved("a delete face without faces".into()));
         }
         let state = self.state();
         let mut targets: Vec<Name> = Vec::new();
@@ -313,7 +313,9 @@ impl Builder {
         let rest = self.left(&before, &targets);
         let holes = holes(self.state(), &rest, &was_open);
         if holes.is_empty() {
-            return Err(TranslationError::Query("a delete and fill that leaves no hole".into()));
+            return Err(TranslationError::Unresolved(
+                "a delete and fill that leaves no hole".into(),
+            ));
         }
         let state = self.state();
         let hole_region: Vec<Option<usize>> = holes
@@ -460,7 +462,7 @@ impl Builder {
             }
         }
         if sheets.is_empty() {
-            return Err(TranslationError::Query("a knit of no surface".into()));
+            return Err(TranslationError::Unresolved("a knit of no surface".into()));
         }
         let refs = sheets
             .iter()
@@ -513,7 +515,7 @@ impl Builder {
             None => {
                 let plane = f
                     .get("plane")
-                    .ok_or_else(|| TranslationError::Query("a trim without a tool".into()))?;
+                    .ok_or_else(|| TranslationError::Unresolved("a trim without a tool".into()))?;
                 let (choice, turned) = self.plane_choice(f, plane)?;
                 (
                     TrimTool::Plane(choice),
@@ -556,7 +558,7 @@ impl Builder {
         }
         let key = f
             .text("surface")
-            .ok_or_else(|| TranslationError::Syntax("the surface of a thicken".into()))?;
+            .ok_or_else(|| TranslationError::Malformed("the surface of a thicken".into()))?;
         let sheets = self.surface(key)?;
         let facing = self.facing(&f.sheet_normals(key)?)?;
         let thickness = f.number("thickness", 0.0)?;
@@ -581,7 +583,7 @@ impl Builder {
             .sketches
             .get(f.text("sketch").unwrap_or_default())
             .cloned()
-            .ok_or_else(|| TranslationError::Query("no sketch of a planar surface".into()))?;
+            .ok_or_else(|| TranslationError::Unresolved("no sketch of a planar surface".into()))?;
         let boundary = self.curves(&sketch, None)?;
         let name = self.part.new_feature_name(Token::PlanarSurface);
         let before = self.body_names();

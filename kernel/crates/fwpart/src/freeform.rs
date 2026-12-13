@@ -60,7 +60,7 @@ use serde_json::Value;
 use super::document::{OldFeature, OldNumber, continuity, old_edge, old_number, vec3};
 use super::sketch::standard_frame;
 use super::{Builder, Step, locate, unsupported};
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
 /// The degree of an old net where the file gives none: that of the earlier application's new Freeform.
 pub(super) const OLD_FREEFORM_DEGREE: f64 = 5.0;
@@ -121,9 +121,9 @@ impl Builder {
     /// An old `freeform` as a Freeform (see the module).
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a face or an edge that is not there, or entries whose old net the file does not
-    /// locate; [`TranslationError::Syntax`] for an entry without a well-formed `of` or points; those of the module's
-    /// unsupported options as [`TranslationError::Unsupported`].
+    /// [`TranslationError::Unresolved`] for a face or an edge that is not there, or entries whose old net the file does
+    /// not locate; [`TranslationError::Malformed`] for an entry without a well-formed `of` or points; those of the
+    /// module's unsupported options as [`TranslationError::Unsupported`].
     pub(super) fn freeform(&mut self, f: &OldFeature<'_>) -> Step {
         let names = f.strings("faces");
         let mut ids = Vec::new();
@@ -131,7 +131,7 @@ impl Builder {
             ids.extend(self.face_ids(f, name)?);
         }
         if ids.is_empty() {
-            return Err(TranslationError::Query("a freeform without faces".into()));
+            return Err(TranslationError::Unresolved("a freeform without faces".into()));
         }
         let values = self.part.variable_values().clone();
         if f.flag("useTolerance") {
@@ -193,7 +193,7 @@ impl Builder {
     /// reports as unused.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for an edge that is not there or whose continuity cannot be measured;
+    /// [`TranslationError::Unresolved`] for an edge that is not there or whose continuity cannot be measured;
     /// [`TranslationError::Unsupported`] for another condition.
     fn conditions(&self, f: &OldFeature<'_>, faces: &[FaceId]) -> Result<Vec<FreeformCondition>, TranslationError> {
         let world = self.state().world();
@@ -208,7 +208,8 @@ impl Builder {
         let judged = world.continuity(&edges, Continuity::G1, &OLD_DEFAULT_TOLERANCES, OLD_TANGENT_SEGMENTS);
         let mut conditions: Vec<(EdgeId, Option<Continuity>)> = Vec::new();
         for (&edge, judged) in edges.iter().zip(judged) {
-            let judged = judged.map_err(|e| TranslationError::Query(format!("the continuity of an edge: {e:?}")))?;
+            let judged =
+                judged.map_err(|e| TranslationError::Unresolved(format!("the continuity of an edge: {e:?}")))?;
             let condition = match (judged.kind, judged.status) {
                 (EdgeKind::Open, _) => None,
                 (EdgeKind::Judged, Some(ContinuityStatus::Ok)) => Some(Continuity::G1),
@@ -222,7 +223,7 @@ impl Builder {
                 Some("Free") => None,
                 Some(name) => Some(continuity(name)?),
                 None => {
-                    return Err(TranslationError::Syntax(format!(
+                    return Err(TranslationError::Malformed(format!(
                         "the condition of an edge of {}",
                         f.id()
                     )));
@@ -248,9 +249,9 @@ impl Builder {
     /// none for a face without four sides of lanes, which has no square map.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a file that does not locate the corners of the old net, or corners that more
-    /// than one side of the face could begin; [`TranslationError::Unsupported`] for an old net not laid on the corners
-    /// of the face.
+    /// [`TranslationError::Unresolved`] for a file that does not locate the corners of the old net, or corners that
+    /// more than one side of the face could begin; [`TranslationError::Unsupported`] for an old net not laid on the
+    /// corners of the face.
     pub(super) fn net_turn(
         &self,
         f: &OldFeature<'_>,
@@ -266,7 +267,7 @@ impl Builder {
             .map(|corners| corners.iter().filter_map(vec3).collect())
             .unwrap_or_default();
         let [o00, on0, o0m, onm] = <[Vec3; 4]>::try_from(old).map_err(|_| {
-            TranslationError::Query(format!(
+            TranslationError::Unresolved(format!(
                 "the net of the face {name} of the freeform {} is not located",
                 f.id()
             ))
@@ -302,7 +303,7 @@ impl Builder {
                 reversed: *reversed,
             })),
             [] => Err(unsupported("an old freeform net not laid on the corners of its face")),
-            _ => Err(TranslationError::Query(format!(
+            _ => Err(TranslationError::Unresolved(format!(
                 "the net of the face {name} of the freeform {} begins at several sides",
                 f.id()
             ))),
@@ -313,9 +314,9 @@ impl Builder {
     /// feature, `reversed` whether the new net runs against the old one along its first direction.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for an entry without a well-formed `of`, a point that is no pair of counts within
-    /// it, or a frame `plane` without a plane; [`TranslationError::Unsupported`] for a frame the module lists, an
-    /// expression without a value; those of [`Builder::plane_choice`].
+    /// [`TranslationError::Malformed`] for an entry without a well-formed `of`, a point that is no pair of counts
+    /// within it, or a frame `plane` without a plane; [`TranslationError::Unsupported`] for a frame the module lists,
+    /// an expression without a value; those of [`Builder::plane_choice`].
     fn entries(
         &self,
         f: &OldFeature<'_>,
@@ -327,7 +328,7 @@ impl Builder {
         let mut edits = Vec::new();
         let mut drivers = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
-            let syntax = |what: &str| TranslationError::Syntax(format!("{what} of entry {index} of {}", f.id()));
+            let syntax = |what: &str| TranslationError::Malformed(format!("{what} of entry {index} of {}", f.id()));
             let of = match entry.get("of").filter(|of| !of.is_null()) {
                 None => space.counts(),
                 Some(of) => pair(of).ok_or_else(|| syntax("the net"))?,

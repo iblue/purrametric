@@ -8,10 +8,63 @@ use pm_geometry::Continuity;
 use pm_numerics::Vec3;
 use serde_json::Value;
 
-use crate::translator::TranslationError;
+use crate::TranslationError;
 
-/// The value of `format` of a part file of the earlier code base.
-pub(super) const FORMAT: &str = "formwerk-part";
+/// The value of `format` of a part or assembly file of the earlier application.
+pub const FORMAT: &str = "formwerk-part";
+
+/// The version of what the earlier code base adds to a file it locates, as this translation reads it: the marker
+/// `located` of the file with this `version`, the `kind` of the file, the block `located` of every feature and the
+/// `edge` of every edge reference. Counted up by the earlier code base with every change a reader of an older version
+/// could misread.
+pub const LOCATED_VERSION: u64 = 1;
+
+/// What a file of the earlier application holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentKind {
+    /// A part: a list of features that build bodies.
+    Part,
+    /// An assembly: inserted parts, their mates and their patterns.
+    Assembly,
+}
+
+/// The kind of the located file `document` of the earlier application: its `kind`, which the earlier code base
+/// writes when it locates the file (a file as the earlier application saved it may lack it, an assembly being told
+/// by its features there).
+///
+/// # Preconditions
+/// None.
+///
+/// # Errors
+/// [`TranslationError::Malformed`] for a document that is no file of the earlier application (its `format` is
+/// another) and for a located one without a `kind` of `part` or `assembly`; [`TranslationError::NotLocated`] for a
+/// file without the marker `located`; [`TranslationError::Unsupported`] for a marker of another version than
+/// [`LOCATED_VERSION`].
+pub fn document_kind(document: &Value) -> Result<DocumentKind, TranslationError> {
+    if document.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        return Err(TranslationError::Malformed(format!("no {FORMAT} file")));
+    }
+    // The marker of the file is an object; a feature's block of the same key lies inside the feature.
+    let marker = document
+        .get("located")
+        .filter(|marker| marker.is_object())
+        .ok_or(TranslationError::NotLocated)?;
+    match marker.get("version").and_then(Value::as_u64) {
+        Some(LOCATED_VERSION) => {}
+        version => {
+            return Err(TranslationError::Unsupported(format!(
+                "a file located as version {version:?}, not {LOCATED_VERSION}"
+            )));
+        }
+    }
+    match document.get("kind").and_then(Value::as_str) {
+        Some("part") => Ok(DocumentKind::Part),
+        Some("assembly") => Ok(DocumentKind::Assembly),
+        kind => Err(TranslationError::Malformed(format!(
+            "a located file of the kind {kind:?}"
+        ))),
+    }
+}
 
 /// One feature of the old file.
 ///
@@ -55,11 +108,11 @@ impl<'a> OldFeature<'a> {
     /// The feature `json`.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for a feature without a string `id` or `type`.
+    /// [`TranslationError::Malformed`] for a feature without a string `id` or `type`.
     pub fn new(json: &'a Value) -> Result<OldFeature<'a>, TranslationError> {
         let has = |key: &str| json.get(key).and_then(Value::as_str).is_some();
         if !has("id") || !has("type") {
-            return Err(TranslationError::Syntax("a feature without id or type".to_string()));
+            return Err(TranslationError::Malformed("a feature without id or type".to_string()));
         }
         Ok(OldFeature { json })
     }
@@ -152,7 +205,7 @@ impl<'a> OldFeature<'a> {
     /// The edge references of the list at `key`.
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for an entry that is no edge reference; [`TranslationError::Unsupported`] for a
+    /// [`TranslationError::Malformed`] for an entry that is no edge reference; [`TranslationError::Unsupported`] for a
     /// continuity this kernel does not know.
     pub fn edges(&self, key: &str) -> Result<Vec<OldEdge>, TranslationError> {
         self.get(key)
@@ -166,7 +219,7 @@ impl<'a> OldFeature<'a> {
     /// old regeneration takes it).
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the block does not locate the name.
+    /// [`TranslationError::Unresolved`] if the block does not locate the name.
     pub fn face_points(&self, name: &str) -> Result<Vec<Vec3>, TranslationError> {
         let entries = self
             .json
@@ -174,7 +227,7 @@ impl<'a> OldFeature<'a> {
             .and_then(|l| l.get("faces"))
             .and_then(|f| f.get(name))
             .and_then(Value::as_array)
-            .ok_or_else(|| TranslationError::Query(format!("the face {name} of {} is not located", self.id())))?;
+            .ok_or_else(|| TranslationError::Unresolved(format!("the face {name} of {} is not located", self.id())))?;
         Ok(entries.iter().filter_map(|e| e.get("at").and_then(vec3)).collect())
     }
 
@@ -182,7 +235,7 @@ impl<'a> OldFeature<'a> {
     /// [`OldFeature::face_points`]; a point without a normal is left out.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the block names no such face.
+    /// [`TranslationError::Unresolved`] if the block names no such face.
     pub fn face_normals(&self, name: &str) -> Result<Vec<(Vec3, Vec3)>, TranslationError> {
         self.located_normals("faces", name)
     }
@@ -191,14 +244,14 @@ impl<'a> OldFeature<'a> {
     /// the block `located` (`sheets`).
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the block names no such sheet.
+    /// [`TranslationError::Unresolved`] if the block names no such sheet.
     pub fn sheet_normals(&self, key: &str) -> Result<Vec<(Vec3, Vec3)>, TranslationError> {
         self.located_normals("sheets", key)
     }
 
     /// The points with normals of the entry `name` of the list `block` of the block `located`.
     fn located_normals(&self, block: &str, name: &str) -> Result<Vec<(Vec3, Vec3)>, TranslationError> {
-        let missing = || TranslationError::Query(format!("no normal of {name} in {}", self.id()));
+        let missing = || TranslationError::Unresolved(format!("no normal of {name} in {}", self.id()));
         let entries = self
             .json
             .get("located")
@@ -254,9 +307,10 @@ fn expression_texts<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
 /// `default`, a plain value, where it is missing. An expression that names no variable leaves its value only.
 ///
 /// # Errors
-/// [`TranslationError::Syntax`] for a value that is neither a number nor a text; [`TranslationError::Unsupported`] for
-/// an expression without a value (which failed the old feature), one that mixes quantities, and a value the kind does
-/// not take: a count that is not whole or lies outside 0 to 2³² − 1 (the old code base rounded it and raised it to 1).
+/// [`TranslationError::Malformed`] for a value that is neither a number nor a text; [`TranslationError::Unsupported`]
+/// for an expression without a value (which failed the old feature), one that mixes quantities, and a value the kind
+/// does not take: a count that is not whole or lies outside 0 to 2³² − 1 (the old code base rounded it and raised it to
+/// 1).
 pub(super) fn old_number(
     value: Option<&Value>,
     default: f64,
@@ -280,7 +334,7 @@ pub(super) fn old_number(
         }
         Some(v) => plain(
             v.as_f64()
-                .ok_or_else(|| TranslationError::Syntax(format!("a number, not {v}")))?,
+                .ok_or_else(|| TranslationError::Malformed(format!("a number, not {v}")))?,
         ),
     }
 }
@@ -386,9 +440,9 @@ pub(super) fn continuity(name: &str) -> Result<Continuity, TranslationError> {
 /// The old edge reference `value`.
 ///
 /// # Errors
-/// [`TranslationError::Syntax`] for a value without faces or a point; those of [`continuity`].
+/// [`TranslationError::Malformed`] for a value without faces or a point; those of [`continuity`].
 pub(super) fn old_edge(value: &Value) -> Result<OldEdge, TranslationError> {
-    let syntax = || TranslationError::Syntax("an edge reference".to_string());
+    let syntax = || TranslationError::Malformed("an edge reference".to_string());
     let mut faces: Vec<String> = value
         .get("faces")
         .and_then(Value::as_array)
@@ -442,7 +496,7 @@ mod tests {
     fn an_edge_reference_without_a_point_or_with_an_unknown_continuity_is_refused() {
         assert!(matches!(
             old_edge(&serde_json::json!({"faces": ["F2.C1"]})),
-            Err(TranslationError::Syntax(_))
+            Err(TranslationError::Malformed(_))
         ));
         let g4 = serde_json::json!({"faces": ["F2.C1"], "at": [0, 0, 0], "continuity": "G4"});
         assert!(matches!(old_edge(&g4), Err(TranslationError::Unsupported(_))));
@@ -468,7 +522,7 @@ mod tests {
             f.face_points("F2.C1"),
             Ok(vec![Vec3::new(0.0, 10.0, 3.0), Vec3::new(0.0, 10.0, -3.0)])
         );
-        assert!(matches!(f.face_points("F2.C0"), Err(TranslationError::Query(_))));
+        assert!(matches!(f.face_points("F2.C0"), Err(TranslationError::Unresolved(_))));
         // A name the old part has no face of is located with no point: it names nothing.
         let feature = serde_json::json!({"id": "F5", "type": "deleteFace", "located": {"faces": {"F5.B1": []}}});
         assert_eq!(

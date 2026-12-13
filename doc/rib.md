@@ -176,7 +176,7 @@ The configurations in which the slab meets the bodies degenerately are the ordin
 | `pm-sketch` | `SketchContour::beside`, `SketchContour::reach_boundary`; `ContourFoot` as the result of `SketchContour::normals_towards`; `SketchSegment::travel_at` (`ContourSide` exists) |
 | `pm-features` | module `rib`: `RibFeature`; `Feature::Rib`; `ParameterError::RibOpen(Vec<Name>)`, `RibWithin(Vec<Name>)`; `FeatureWarning::RibPartlyOpen`; `prism`, `moved_along`, `named_copy` and the subtraction of `cut_at_bodies` (`outside_solids`) moved from the module of Extrude to the tool module and shared; `SideFaces` (`Merged`, `Apart`) for `swept_tool`, `swept_body` and `prism`: whether the sides on one surface are merged at once (as before) or by the caller; `resolve_profile` takes the kinds instead of a `ProfileResult`; `bodies_box` takes the coordinates it boxes in; `add` shared |
 | `pm-protocol`, `pm-api` | `FeatureSpec::Rib`, `FeatureFile::Rib`, the mapping |
-| `pm-testing` | the translation of `rib`; `located_chain`, the chain nearest a located point, shared with the walls |
+| `pm-fwpart` | the translation of `rib`; `located_chain`, the chain nearest a located point, shared with the walls |
 | UI | the feature module `rib` |
 
 ## Contracts

@@ -88,8 +88,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, sin_cos,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_with_tolerance, sin_cos,
 };
 use pm_operations::Propagation;
 use pm_sketch::{
@@ -101,6 +101,8 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef,
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
 use pm_font::FontSource;
+pub(crate) use pm_fwpart::JOIN_DISTANCE;
+use pm_fwpart::settle_tool;
 
 mod bodies;
 mod dependency;
@@ -133,11 +135,6 @@ const DEFAULT_CONIC_RHO: f64 = 0.5;
 
 /// The index of the kernel's instances along the single direction of a pattern of the library: the seed's.
 const FIRST_INDEX: u32 = 1;
-
-/// The distance within which two ends of entities of a program are one point of its sketch: the minimum size of an
-/// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
-/// edge the kernel could build between them; see `OpenSketch::end`.
-pub(crate) const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// Why a program cannot be translated.
 #[derive(Clone, Debug, PartialEq)]
@@ -239,63 +236,6 @@ impl ChamferSide {
         } else {
             b.face().id()
         })
-    }
-}
-
-/// Settles the tool feature at `at` of `part`, whose regeneration gave `result`, as a system with one solid of many
-/// lumps builds it, and returns the result with the name of a second feature where one was made:
-///
-/// - **Apart:** an `Add` whose tools from the regions `apart` touch no body of its scope
-///   ([`ParameterError::NoContact`]): those tools become new bodies, the others are added. The feature keeps its name
-///   and the regions that touch; a second feature after it, named by `token`, makes the new bodies; with no region
-///   that touches, the feature makes them itself.
-/// - **Nothing removed** ([`ParameterError::NothingRemoved`]): the feature is suppressed, the parts stay as they are.
-/// - Any other result stays as it is.
-///
-/// `make` builds the feature from its name, its regions and the operation.
-///
-/// # Preconditions
-/// `at` is the feature `make` built of `regions` and `operation`, regenerated to `result`.
-///
-/// # Cost
-/// At most two more regenerations of the feature and one of a second feature.
-pub(crate) fn settle_tool(
-    part: &mut Part,
-    at: usize,
-    result: Result<(), FeatureFailure>,
-    make: &dyn Fn(Name, Vec<Reference>, ToolOperation) -> Feature,
-    token: Token,
-    regions: Vec<Reference>,
-    operation: ToolOperation,
-) -> (Result<(), FeatureFailure>, Option<Name>) {
-    match result {
-        Err(FeatureFailure {
-            error: FeatureError::Parameter(ParameterError::NoContact(apart)),
-            ..
-        }) => {
-            let name = part.features()[at].name().clone();
-            let (separate, joined): (Vec<Reference>, Vec<Reference>) =
-                regions.into_iter().partition(|r| apart.contains(r.name()));
-            if joined.is_empty() {
-                part.replace(at, make(name, separate, ToolOperation::NewBody));
-                return (part.regenerate(at), None);
-            }
-            part.replace(at, make(name, joined, operation));
-            if let Err(failure) = part.regenerate(at) {
-                return (Err(failure), None);
-            }
-            let second = part.new_feature_name(token);
-            let next = part.insert(make(second.clone(), separate, ToolOperation::NewBody));
-            (part.regenerate(next), Some(second))
-        }
-        Err(FeatureFailure {
-            error: FeatureError::Parameter(ParameterError::NothingRemoved),
-            ..
-        }) => {
-            part.suppress(at, true);
-            (part.regenerate(at), None)
-        }
-        other => (other, None),
     }
 }
 

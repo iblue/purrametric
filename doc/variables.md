@@ -406,7 +406,7 @@ i18n keys, English and German:
 
 ## Translation of old files
 
-The translator `kernel/crates/testing/src/fwpart.rs` works as follows.
+The translator `kernel/crates/fwpart/src/lib.rs` works as follows.
 
 - **The table.** The old `variables` become the table, in file order. Old names and expressions are taken as they are, because the grammar is the old one. A variable the old application could not evaluate either (a bad name, an expression without a value, a cycle, or one that names a variable left out) is left out, with a note in the translation. A variable whose expression mixes quantities, which the old application took, makes the part `Unsupported`.
 - **Feature numbers.** A feature field `"=expr"` becomes a driver of the number the translator puts the field into:

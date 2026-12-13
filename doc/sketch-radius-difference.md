@@ -158,7 +158,7 @@ The old dimension is `raddiff { e1, e2, sign s, value v }`, with the residual `(
 - The sign is not stored. The translated sketch has the positions the old regeneration solved, where `(r(e2) − r(e1))·s = v`, so `sign_of(r(e2) − r(e1))` in that state is the old side. Where `v` is 0, the side does not matter.
 - An expression on it goes as in [variables.md](variables.md).
 
-**This depends on the translation of sketch constraints, which does not exist.** The translator (`kernel/crates/testing/src/fwpart/sketch.rs`) carries sketches over as solved positions without constraints. Until it translates constraints, `raddiff` is dropped with the rest of them.
+**This depends on the translation of sketch constraints, which does not exist.** The translator (`kernel/crates/fwpart/src/sketch.rs`) carries sketches over as solved positions without constraints. Until it translates constraints, `raddiff` is dropped with the rest of them.
 
 ## Tests
 

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_expression::{Number, Variable, VariableTable};
 use pm_features::{
     Coordinate, FaceScope, Feature, FeatureParameter, FreeformFeatureReport, OfTwo, PlaneDefinition, ProjectionSense,
@@ -14,7 +15,46 @@ use pm_sketch::EntityGeometry;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::translator::tests::{NoBugs, assert_volumes, volumes};
+
+/// A sink for old parts that cause no bug.
+pub(crate) struct NoBugs;
+
+impl BugSink for NoBugs {
+    fn write(&self, _file: pm_features::BugFile) -> pm_errors::BugId {
+        panic!("no bug in these parts")
+    }
+}
+
+/// A translation as these tests judge it: the part, and how the feature of the kernel that ended it failed.
+struct Translated {
+    part: Part,
+    result: Result<(), FeatureFailure>,
+    notes: Vec<String>,
+}
+
+/// The volumes of the bodies of the last state of a translation, sorted.
+fn volumes(translation: &Translated) -> Vec<f64> {
+    let state = translation.part.current();
+    let mut volumes: Vec<f64> = state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            let measured = state.world().body(b).measure().expect("measurable");
+            measured.mass.map_or(0.0, |mass| mass.volume)
+        })
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    volumes
+}
+
+/// Asserts the volumes of the bodies of the last state of a translation, sorted, to a millionth.
+fn assert_volumes(translation: &Translated, expected: &[f64]) {
+    let got = volumes(translation);
+    assert_eq!(got.len(), expected.len(), "{got:?}");
+    for (g, e) in got.iter().zip(expected) {
+        assert!((g - e).abs() < 1e-6 * e, "{got:?} instead of {expected:?}");
+    }
+}
 
 /// The old sketch `id` on the standard plane `plane`: the rectangle from (0, 0) to (20, 10), its lines `e1` to `e4`.
 fn rectangle(id: &str, plane: Value, located: Value) -> Value {
@@ -46,19 +86,44 @@ fn top_located() -> Value {
     json!({"faces": {"F2.C1": [{"name": "F2.C1", "at": [10, 5, 5], "normal": [0, 0, 1]}]}})
 }
 
-/// Translates the old part of `features`.
-fn translate(features: Vec<Value>) -> Result<Translation, TranslationError> {
+/// Translates the old part of `features`, as [`translate_with`].
+fn translate(features: Vec<Value>) -> Result<Translated, TranslationError> {
     translate_with(json!([]), features)
 }
 
-/// Translates the old part of `variables` and `features`.
-fn translate_with(variables: Value, features: Vec<Value>) -> Result<Translation, TranslationError> {
-    let document = json!({"format": document::FORMAT, "version": 1, "variables": variables, "features": features});
-    translate_fwpart(&document.to_string(), Arc::new(NoBugs))
+/// The located old part of `variables` and `features`, as the earlier code base writes it.
+fn located_part(variables: Value, features: Vec<Value>) -> Value {
+    json!({
+        "format": document::FORMAT, "version": 1, "kind": "part",
+        "located": {"version": document::LOCATED_VERSION},
+        "variables": variables, "features": features
+    })
+}
+
+/// Translates the old part of `variables` and `features` to its end: the reason where a feature is not translated,
+/// else the part with the failure of the feature of the kernel that ended it.
+fn translate_with(variables: Value, features: Vec<Value>) -> Result<Translated, TranslationError> {
+    let translation = translate_part(&located_part(variables, features).to_string(), Arc::new(NoBugs))?;
+    let result = match translation.end {
+        End::Complete => Ok(()),
+        End::Stopped(Stop {
+            cause: Cause::Failed(failure),
+            ..
+        }) => Err(failure),
+        End::Stopped(Stop {
+            cause: Cause::NotTranslated(error),
+            ..
+        }) => return Err(error),
+    };
+    Ok(Translated {
+        part: translation.part,
+        result,
+        notes: translation.notes,
+    })
 }
 
 /// The drivers of the feature at `at` of a translation, by the texts of their expressions.
-fn drivers(translation: &Translation, at: usize) -> Vec<(FeatureParameter, String)> {
+fn drivers(translation: &Translated, at: usize) -> Vec<(FeatureParameter, String)> {
     translation.part.features()[at]
         .drivers()
         .iter()
@@ -67,7 +132,7 @@ fn drivers(translation: &Translation, at: usize) -> Vec<(FeatureParameter, Strin
 }
 
 /// The rows of the table of a translation, as (name, expression).
-fn rows(translation: &Translation) -> Vec<(String, String)> {
+fn rows(translation: &Translated) -> Vec<(String, String)> {
     translation
         .part
         .variables()
@@ -78,7 +143,7 @@ fn rows(translation: &Translation) -> Vec<(String, String)> {
 }
 
 /// The box of the bodies of the last state of a translation.
-fn bounds(translation: &Translation) -> Box3 {
+fn bounds(translation: &Translated) -> Box3 {
     let state = translation.part.current();
     let mut all = Box3::from_points([]);
     for &b in state.bodies() {
@@ -90,7 +155,7 @@ fn bounds(translation: &Translation) -> Box3 {
 }
 
 /// The kinds of the features of a translation, by the token of their names.
-fn kinds(translation: &Translation) -> Vec<String> {
+fn kinds(translation: &Translated) -> Vec<String> {
     translation
         .part
         .features()
@@ -145,12 +210,12 @@ fn an_edge_is_the_nearest_with_as_many_faces_as_its_reference_names() {
     // A block has no edge of one face, and no edge reaches a point far off.
     assert!(matches!(
         locate::edge_at(state, at, 1, &[]),
-        Err(TranslationError::Query(_))
+        Err(TranslationError::Unresolved(_))
     ));
     let far = Vec3::new(10.0, 0.0, 6.0);
     assert!(matches!(
         locate::edge_at(state, far, 2, &[]),
-        Err(TranslationError::Query(_))
+        Err(TranslationError::Unresolved(_))
     ));
     // A face by a point inside it.
     let face = locate::face_at(state, Vec3::new(10.0, 5.0, 5.0)).expect("the top");
@@ -177,7 +242,7 @@ fn a_fillet_rounds_the_edge_at_its_point() {
 
 /// The control values of the one set of the fillet of `translation`, the third feature, with the points of their
 /// vertices in the state before it.
-fn variable_controls(translation: &Translation) -> Vec<(Vec3, Option<f64>, Option<f64>)> {
+fn variable_controls(translation: &Translated) -> Vec<(Vec3, Option<f64>, Option<f64>)> {
     let Feature::Fillet(fillet) = &translation.part.features()[2] else {
         panic!("a fillet");
     };
@@ -350,11 +415,11 @@ fn a_variable_fillet_refuses_what_it_cannot_read() {
     // The radii are two numbers.
     assert!(matches!(
         fillet(json!({"radii": [1]})),
-        Err(TranslationError::Syntax(_))
+        Err(TranslationError::Malformed(_))
     ));
     assert!(matches!(
         fillet(json!({"radii": [1, 2, 3]})),
-        Err(TranslationError::Syntax(_))
+        Err(TranslationError::Malformed(_))
     ));
     // One edge.
     let two = json!({"edges": [
@@ -364,10 +429,10 @@ fn a_variable_fillet_refuses_what_it_cannot_read() {
     assert!(matches!(fillet(two), Err(TranslationError::Unsupported(_))));
     // A pick in the middle is as near to both ends.
     let middle = json!({"edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]});
-    assert!(matches!(fillet(middle), Err(TranslationError::Query(_))));
+    assert!(matches!(fillet(middle), Err(TranslationError::Unresolved(_))));
     // An end of the old law at no vertex of the edge.
     let lost = json!({"located": {"law": {"start": [5, 0, 5], "end": [20, 0, 5]}}});
-    assert!(matches!(fillet(lost), Err(TranslationError::Query(_))));
+    assert!(matches!(fillet(lost), Err(TranslationError::Unresolved(_))));
 }
 
 #[test]
@@ -476,7 +541,7 @@ fn a_moved_face_of_no_distance_moves_nothing_and_one_without_faces_is_not_transl
     assert_volumes(&translation, &[1000.0]);
     let mut features = block();
     features.push(json!({"id": "F3", "type": "moveFace", "faces": [], "distance": 2}));
-    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+    assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
 /// The located block of a feature that names the sides of the box, `F2.S.e1` to `F2.S.e4`, by their middles, each
@@ -512,7 +577,7 @@ fn leaning_box(angle: f64) -> f64 {
 }
 
 /// The Drafts of a translation, in their order.
-fn drafts(translation: &Translation) -> Vec<&pm_features::DraftFeature> {
+fn drafts(translation: &Translated) -> Vec<&pm_features::DraftFeature> {
     translation
         .part
         .features()
@@ -695,10 +760,13 @@ fn an_old_draft_the_kernel_cannot_write_is_not_translated_and_a_refused_angle_fa
         features.push(draft);
         translate(features)
     };
-    assert!(matches!(with(None, &SIDES, json!(5)), Err(TranslationError::Query(_))));
+    assert!(matches!(
+        with(None, &SIDES, json!(5)),
+        Err(TranslationError::Unresolved(_))
+    ));
     assert!(matches!(
         with(Some(&bottom), &[], json!(5)),
-        Err(TranslationError::Query(_))
+        Err(TranslationError::Unresolved(_))
     ));
     assert!(matches!(
         with(Some(&bottom), &SIDES, json!("a + 2")),
@@ -788,7 +856,7 @@ fn a_drafted_angle_is_written_reduced_by_half_turns_with_the_pull_reversed_for_a
 fn a_face_without_a_located_point_fails_the_translation() {
     let mut features = block();
     features.push(json!({"id": "F3", "type": "deleteFace", "faces": ["F2.C1"], "mode": "delete"}));
-    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+    assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
 /// An old 3D sketch `F1`: a line from the origin up z to p2, the minor arc about p2 from p2 + 5 x to p2 + 5 y, and a
@@ -895,12 +963,12 @@ fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
 fn a_file_of_another_format_is_no_part() {
     let other = json!({"format": "purrametric-part", "features": []}).to_string();
     assert!(matches!(
-        translate_fwpart(&other, Arc::new(NoBugs)),
-        Err(TranslationError::Syntax(_))
+        translate_part(&other, Arc::new(NoBugs)),
+        Err(TranslationError::Malformed(_))
     ));
     assert!(matches!(
-        translate_fwpart("{", Arc::new(NoBugs)),
-        Err(TranslationError::Syntax(_))
+        translate_part("{", Arc::new(NoBugs)),
+        Err(TranslationError::Malformed(_))
     ));
 }
 
@@ -1068,7 +1136,7 @@ fn the_count_of_a_pattern_follows_its_expression_and_a_count_that_is_not_whole_i
         translation.part.features()[2].number(FeatureParameter::Count(OfTwo::First)),
         Some(Number::Count(3))
     );
-    let total: f64 = crate::translator::tests::volumes(&translation).iter().sum();
+    let total: f64 = volumes(&translation).iter().sum();
     assert!((total - 3000.0).abs() < 1e-6 * 3000.0, "{total}");
     // The old code base rounded 1.5; the kernel takes no count that is not whole.
     assert!(matches!(
@@ -1184,7 +1252,7 @@ fn projected_onto_the_top() -> Vec<Value> {
 }
 
 /// The construction curve of the feature at `at` of a translation, in its last state.
-fn curve_of(translation: &Translation, at: usize) -> &pm_features::CurveEntry {
+fn curve_of(translation: &Translated, at: usize) -> &pm_features::CurveEntry {
     let name = translation.part.features()[at].name();
     translation
         .part
@@ -1328,7 +1396,7 @@ fn a_plane_normal_to_an_old_curve_lies_at_the_end_where_the_old_plane_lay_and_a_
     // An old plane at neither end is not the plane of the kernel.
     let mut features = projected_onto_the_top();
     features.push(plane_at([10.0, 5.0, 5.0]));
-    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+    assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
 #[test]
@@ -1551,14 +1619,14 @@ fn an_old_thin_extrude_of_one_side_keeps_every_wall_on_its_old_front_by_the_loca
 fn an_old_thin_extrude_of_one_side_without_located_chains_is_not_translated() {
     let thin = json!({"thickness": 2, "side": "front"});
     let unlocated = translate(vec![u_and_line(), thin_extrude(thin.clone(), Value::Null)]);
-    assert!(matches!(unlocated, Err(TranslationError::Query(_))));
+    assert!(matches!(unlocated, Err(TranslationError::Unresolved(_))));
     // A chain the block does not locate, and a point far from every chain.
     let one = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}]});
     let partly = translate(vec![u_and_line(), thin_extrude(thin.clone(), one)]);
-    assert!(matches!(partly, Err(TranslationError::Query(_))));
+    assert!(matches!(partly, Err(TranslationError::Unresolved(_))));
     let far = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}, {"at": [60, 5, 0], "front": [1, 0, 0]}]});
     let beside = translate(vec![u_and_line(), thin_extrude(thin, far)]);
-    assert!(matches!(beside, Err(TranslationError::Query(_))));
+    assert!(matches!(beside, Err(TranslationError::Unresolved(_))));
 }
 
 #[test]
@@ -1650,7 +1718,7 @@ fn old_rib(thickness: f64, ribs: Value) -> Value {
 }
 
 /// The Ribs of a translation.
-fn ribs(translation: &Translation) -> Vec<&pm_features::RibFeature> {
+fn ribs(translation: &Translated) -> Vec<&pm_features::RibFeature> {
     translation
         .part
         .features()
@@ -1747,7 +1815,7 @@ fn an_old_rib_the_file_does_not_locate_is_not_translated() {
         json!({"ribs": [{"at": [29, 24, 0], "inside": [29, 24, 0]}]}),
     ] {
         assert!(
-            matches!(rib_of(located.clone()), Err(TranslationError::Query(_))),
+            matches!(rib_of(located.clone()), Err(TranslationError::Unresolved(_))),
             "{located}"
         );
     }
@@ -1755,7 +1823,7 @@ fn an_old_rib_the_file_does_not_locate_is_not_translated() {
     let mut features = mid_block(&BRACKET);
     features.push(lines_sketch("F3", &[], &[([30.0, 30.0], 2.0)]));
     features.push(old_rib(6.0, json!([])));
-    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+    assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
 /// The old freeform `F3` of the top of the box, of degree `degree` and one span in both directions, with the entries
@@ -1773,7 +1841,7 @@ fn old_freeform(degree: u32, edits: Value, edges: Value, corners: Option<Value>)
 }
 
 /// The Freeform at `at` of a translation and the report it put into the state after it.
-fn freeform_at(translation: &Translation, at: usize) -> (&pm_features::FreeformFeature, &FreeformFeatureReport) {
+fn freeform_at(translation: &Translated, at: usize) -> (&pm_features::FreeformFeature, &FreeformFeatureReport) {
     let part = &translation.part;
     let Feature::Freeform(freeform) = &part.features()[at] else {
         panic!("a freeform");
@@ -1786,7 +1854,7 @@ fn freeform_at(translation: &Translation, at: usize) -> (&pm_features::FreeformF
 }
 
 /// The middles of the edges of the translated Freeform at `at` whose condition is `condition`, in the state before it.
-fn edges_held(translation: &Translation, at: usize, condition: Option<Continuity>) -> Vec<Vec3> {
+fn edges_held(translation: &Translated, at: usize, condition: Option<Continuity>) -> Vec<Vec3> {
     let Feature::Freeform(freeform) = &translation.part.features()[at] else {
         panic!("a freeform");
     };
@@ -2008,14 +2076,14 @@ fn an_old_freeform_the_kernel_lacks_or_the_file_does_not_locate_is_not_translate
     );
     // No corners: not located.
     let result = with(&|f| f["located"]["freeform"] = Value::Null);
-    assert!(matches!(&result, Err(TranslationError::Query(_))), "{result:?}");
+    assert!(matches!(&result, Err(TranslationError::Unresolved(_))), "{result:?}");
     // A point outside the net, a frame plane without a plane.
     for change in [
         &(|f: &mut Value| f["edits"][0]["points"] = json!([[3, 0]])) as &dyn Fn(&mut Value),
         &|f: &mut Value| f["edits"][0]["frame"] = json!("plane"),
     ] {
         let result = with(change);
-        assert!(matches!(&result, Err(TranslationError::Syntax(_))), "{result:?}");
+        assert!(matches!(&result, Err(TranslationError::Malformed(_))), "{result:?}");
     }
 }
 
@@ -2146,7 +2214,7 @@ fn upper_edges() -> Value {
 }
 
 /// The lowest and the highest z of the vertices of the last body of a translation, a sheet.
-fn sheet_heights(translation: &Translation) -> (f64, f64) {
+fn sheet_heights(translation: &Translated) -> (f64, f64) {
     let state = translation.part.current();
     let last = *state.bodies().last().expect("a body");
     let heights: Vec<f64> = state.world().body(last).vertices().map(|v| v.point().z).collect();
@@ -2194,7 +2262,7 @@ fn an_old_extrude_of_edges_without_a_direction_goes_along_its_located_direction(
     // Without its located direction the side of the old extrusion is not known.
     let mut features = block();
     features.push(curves_extrude(upper_edges(), json!({})));
-    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+    assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
 #[test]
@@ -2282,4 +2350,237 @@ fn an_old_offset_start_of_an_extrude_of_edges_moves_them_along_the_old_normal_wi
     let translation = translate(features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     assert!(same_heights(sheet_heights(&translation), (4.0, 7.0)));
+}
+
+/// The old fillet `id` of the edge between the top of the box and the side of `e1`, of `radius`.
+fn top_fillet(id: &str, radius: f64) -> Value {
+    json!({
+        "id": id, "type": "fillet", "radius": radius,
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+    })
+}
+
+/// The volume the round of radius 1 of [`top_fillet`] takes off the box: the corner of 1 × 1 less a quarter of the
+/// disc of radius 1, along the edge of 20.
+const ROUND_REMOVED: f64 = (1.0 - std::f64::consts::FRAC_PI_4) * 20.0;
+
+/// Translates the old part of `features` with `rollback` features before its rollback, as the file has it.
+fn translate_whole(features: Vec<Value>, rollback: Value) -> Translation {
+    let mut document = located_part(json!([]), features);
+    document["rollback"] = rollback;
+    translate_part(&document.to_string(), Arc::new(NoBugs)).expect("a located part")
+}
+
+/// The volumes of the bodies of the last state of `part`, sorted.
+fn part_volumes(part: &Part) -> Vec<f64> {
+    let translated = Translated {
+        part: part.clone(),
+        result: Ok(()),
+        notes: Vec::new(),
+    };
+    volumes(&translated)
+}
+
+#[test]
+fn a_translation_stops_before_the_first_feature_that_is_not_translated() {
+    let mut features = block();
+    features.push(json!({"id": "F3", "type": "pipeCut", "name": "Groove", "radius": 1, "edges": [], "faces": []}));
+    features.push(top_fillet("F4", 1.0));
+    let translation = translate_whole(features, Value::Null);
+    let End::Stopped(stop) = &translation.end else {
+        panic!("stopped at the pipe cut");
+    };
+    assert_eq!((stop.position, stop.id.as_str(), stop.left), (2, "F3", 1));
+    assert_eq!(stop.label.as_deref(), Some("Groove"));
+    assert!(matches!(
+        stop.cause,
+        Cause::NotTranslated(TranslationError::Unsupported(_))
+    ));
+    // The part is the box of the two features before it, computed; the fillet behind it is not translated.
+    assert_eq!(translation.part.features().len(), 2);
+    assert_eq!(translation.part.first_uncomputed(), None);
+    let volumes = part_volumes(&translation.part);
+    assert!((volumes[0] - 1000.0).abs() < 1e-6, "{volumes:?}");
+    // A feature the file gives no type stops the translation as one that is malformed, at its place.
+    let mut features = block();
+    features.push(json!({"id": "F3"}));
+    let End::Stopped(stop) = translate_whole(features, Value::Null).end else {
+        panic!("stopped at the feature without a type");
+    };
+    assert_eq!((stop.position, stop.left), (2, 0));
+    assert!(matches!(
+        stop.cause,
+        Cause::NotTranslated(TranslationError::Malformed(_))
+    ));
+}
+
+#[test]
+fn a_feature_of_the_kernel_that_fails_stays_in_the_part_and_ends_the_translation() {
+    // A round of 100 on the box of 20 × 10 × 5: the kernel refuses it.
+    let mut features = block();
+    features.push(top_fillet("F3", 100.0));
+    features.push(top_fillet("F4", 1.0));
+    let translation = translate_whole(features, Value::Null);
+    let End::Stopped(stop) = &translation.end else {
+        panic!("stopped at the round that fails");
+    };
+    assert_eq!((stop.position, stop.id.as_str(), stop.left), (2, "F3", 1));
+    let Cause::Failed(failure) = &stop.cause else {
+        panic!("a failure of the kernel, got {:?}", stop.cause);
+    };
+    assert_eq!(failure.feature, 2);
+    // The round is the last feature of the part, not computed; the box before it is.
+    assert_eq!(kinds_of(&translation.part), ["Sketch", "Extrude", "Fillet"]);
+    assert_eq!(translation.part.first_uncomputed(), Some(2));
+}
+
+/// The kinds of the features of `part`, by the token of their names.
+fn kinds_of(part: &Part) -> Vec<String> {
+    part.features()
+        .iter()
+        .map(|f| f.name().to_text().split(' ').next().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[test]
+fn a_suppressed_feature_is_translated_suppressed_or_left_out_where_it_is_not_translated() {
+    // The suppressed round is in the part, suppressed: the round after it rounds the same edge.
+    let mut suppressed = top_fillet("F3", 2.0);
+    suppressed["suppressed"] = json!(true);
+    let mut features = block();
+    features.push(suppressed.clone());
+    features.push(top_fillet("F4", 1.0));
+    let translation = translate_whole(features, Value::Null);
+    assert!(matches!(translation.end, End::Complete));
+    let part = &translation.part;
+    assert_eq!(kinds_of(part), ["Sketch", "Extrude", "Fillet", "Fillet"]);
+    assert!(part.features()[2].header().is_suppressed() && !part.features()[3].header().is_suppressed());
+    let volumes = part_volumes(part);
+    assert!((volumes[0] - (1000.0 - ROUND_REMOVED)).abs() < 1e-6, "{volumes:?}");
+    // As the last feature it is suppressed too: it did nothing in the old part.
+    let mut features = block();
+    features.push(suppressed);
+    let translation = translate_whole(features, Value::Null);
+    assert!(matches!(translation.end, End::Complete));
+    assert!(translation.part.features()[2].header().is_suppressed());
+    // One that is not translated is left out with a note, and the translation goes on.
+    let mut features = block();
+    features.push(json!({"id": "F3", "type": "pipeCut", "suppressed": true, "radius": 1, "edges": [], "faces": []}));
+    features.push(top_fillet("F4", 1.0));
+    let translation = translate_whole(features, Value::Null);
+    assert!(matches!(translation.end, End::Complete));
+    assert_eq!(kinds_of(&translation.part), ["Sketch", "Extrude", "Fillet"]);
+    assert!(
+        translation.notes.iter().any(|note| note.contains("F3")),
+        "{:?}",
+        translation.notes
+    );
+}
+
+#[test]
+fn the_features_behind_the_rollback_are_translated_and_the_part_keeps_the_rollback() {
+    let mut features = block();
+    features.push(top_fillet("F3", 1.0));
+    let translation = translate_whole(features, json!(2));
+    assert!(matches!(translation.end, End::Complete));
+    let mut part = translation.part;
+    assert_eq!(kinds_of(&part), ["Sketch", "Extrude", "Fillet"]);
+    assert_eq!(part.rollback(), 2);
+    // Before the rollback the box, rolled forward the round the file holds behind it.
+    let volumes = part_volumes(&part);
+    assert!((volumes[0] - 1000.0).abs() < 1e-6, "{volumes:?}");
+    part.set_rollback(3);
+    part.update().expect("the round builds");
+    let volumes = part_volumes(&part);
+    assert!((volumes[0] - (1000.0 - ROUND_REMOVED)).abs() < 1e-6, "{volumes:?}");
+    // A rollback at the end, or none, leaves the marker behind every feature.
+    for rollback in [json!(3), Value::Null] {
+        let mut features = block();
+        features.push(top_fillet("F3", 1.0));
+        assert_eq!(translate_whole(features, rollback).part.rollback(), 3);
+    }
+}
+
+#[test]
+fn a_file_that_is_not_located_or_no_part_is_refused_as_a_whole() {
+    let translate = |document: &Value| translate_part(&document.to_string(), Arc::new(NoBugs)).map(|_| ());
+    // As the earlier application saved it: without the marker.
+    let mut saved = located_part(json!([]), block());
+    saved.as_object_mut().expect("an object").remove("located");
+    assert_eq!(translate(&saved), Err(TranslationError::NotLocated));
+    // A feature's block of the same key is no marker of the file.
+    saved["located"] = Value::Null;
+    assert_eq!(translate(&saved), Err(TranslationError::NotLocated));
+    // Located as another version.
+    let mut later = located_part(json!([]), block());
+    later["located"]["version"] = json!(document::LOCATED_VERSION + 1);
+    assert!(matches!(translate(&later), Err(TranslationError::Unsupported(_))));
+    // An assembly, and a located file without its kind.
+    let mut assembly = located_part(json!([]), Vec::new());
+    assembly["kind"] = json!("assembly");
+    assert!(matches!(translate(&assembly), Err(TranslationError::Malformed(_))));
+    assembly.as_object_mut().expect("an object").remove("kind");
+    assert!(matches!(translate(&assembly), Err(TranslationError::Malformed(_))));
+    // The kind as the reader of the file gives it.
+    assert_eq!(document_kind(&located_part(json!([]), block())), Ok(DocumentKind::Part));
+}
+
+/// The old sketch `id` on the old front plane of the rectangles `corners`, each from its lower left to its upper
+/// right corner.
+fn rectangles(id: &str, corners: &[[f64; 4]]) -> Value {
+    let mut points = Vec::new();
+    let mut entities = Vec::new();
+    for (k, [x0, y0, x1, y1]) in corners.iter().enumerate() {
+        let ids: Vec<String> = (0..4).map(|i| format!("p{k}_{i}")).collect();
+        for (pid, (x, y)) in ids.iter().zip([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) {
+            points.push(json!({"id": pid, "x": x, "y": y}));
+        }
+        for i in 0..4 {
+            entities.push(json!({"id": format!("e{k}_{i}"), "type": "line", "p1": ids[i], "p2": ids[(i + 1) % 4]}));
+        }
+    }
+    json!({
+        "id": id, "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": points, "entities": entities, "constraints": []
+    })
+}
+
+/// The old extrude `id` of the profile of the sketch `sketch` by 8, as the operation `op` on the solid.
+fn tool_extrude(id: &str, op: &str, sketch: &str) -> Value {
+    json!({"id": id, "type": "extrude", "op": op, "end": "blind", "depth": 8, "sketch": sketch})
+}
+
+#[test]
+fn an_added_tool_that_touches_nothing_is_a_body_of_its_own_and_a_cut_that_removes_nothing_is_suppressed() {
+    // Every tool apart from the box: the feature makes a new body, as the old solid held a second lump.
+    let mut features = block();
+    features.push(rectangles("F3", &[[100.0, 0.0, 120.0, 10.0]]));
+    features.push(tool_extrude("F4", "add", "F3"));
+    let apart = translate(features).expect("translated");
+    assert!(apart.result.is_ok(), "{:?}", apart.result);
+    assert_eq!(kinds(&apart), ["Sketch", "Extrude", "Sketch", "Extrude"]);
+    assert_volumes(&apart, &[1000.0, 1600.0]);
+    // One tool over the box and one apart: the feature adds the first, a second feature makes the body of the other.
+    let mut features = block();
+    features.push(rectangles("F3", &[[0.0, 0.0, 20.0, 10.0], [100.0, 0.0, 120.0, 10.0]]));
+    features.push(tool_extrude("F4", "add", "F3"));
+    let both = translate(features).expect("translated");
+    assert!(both.result.is_ok(), "{:?}", both.result);
+    assert_eq!(kinds(&both), ["Sketch", "Extrude", "Sketch", "Extrude", "Extrude"]);
+    assert_volumes(&both, &[1600.0, 1600.0]);
+    // A cut apart from the box removes nothing: the feature is suppressed and the box stays.
+    let mut features = block();
+    features.push(rectangles("F3", &[[100.0, 0.0, 120.0, 10.0]]));
+    features.push(tool_extrude("F4", "cut", "F3"));
+    let nothing = translate(features).expect("translated");
+    assert!(nothing.result.is_ok(), "{:?}", nothing.result);
+    assert!(nothing.part.features()[3].header().is_suppressed());
+    assert_volumes(&nothing, &[1000.0]);
+    // A tool that joins the box is settled as it is: one body.
+    let mut features = block();
+    features.push(rectangles("F3", &[[0.0, 0.0, 20.0, 10.0]]));
+    features.push(tool_extrude("F4", "add", "F3"));
+    let joined = translate(features).expect("translated");
+    assert_eq!(kinds(&joined), ["Sketch", "Extrude", "Sketch", "Extrude"]);
+    assert_volumes(&joined, &[1600.0]);
 }

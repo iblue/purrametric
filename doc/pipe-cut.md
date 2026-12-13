@@ -178,7 +178,7 @@ The world is changed only through the arrangement and the removal; on an error t
 | `pm-features` | `PipeCutFeature`, `OperationKind::PipeCut`, `OperationError::PipeCut(PipeCutError)`, `ParameterError::{NoEdges, NothingLeft}` | the feature |
 | `pm-naming` | `Token::PipeCut` | the feature token |
 | `pm-api` | `FeatureFile::PipeCut` | the file format |
-| `pm-testing` | `Builder::pipe_cut` in the translator | see [Translation](#translation-of-old-files) |
+| `pm-fwpart` | `Builder::pipe_cut` in the translator | see [Translation](#translation-of-old-files) |
 
 `NoEdges` is shared with Lip/Groove ([lip.md](lip.md)), `NothingLeft` with Move Face ([move-face.md](move-face.md)).
 
@@ -235,7 +235,7 @@ i18n keys, English and German: `token.PipeCut` ("Pipe Cut"), `tip.pipeCut`, `pip
 
 ## Translation of old files
 
-The translator (`kernel/crates/testing/src/fwpart.rs`, a branch `"pipeCut" => self.pipe_cut(f)` beside `deleteFace`):
+The translator (`kernel/crates/fwpart/src/lib.rs`, a branch `"pipeCut" => self.pipe_cut(f)` beside `deleteFace`):
 
 | Old field | New | Default, difference |
 |---|---|---|
