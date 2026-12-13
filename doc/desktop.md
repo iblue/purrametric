@@ -44,6 +44,7 @@ Every file is named `purrametric-<version>-<target>.<extension>` (`-portable.zip
 | Open a page             | new tab                            | the system's browser                                         |
 | Parts, fonts, settings  | the browser's storage              | the storage of the system's webview, under the app's identifier |
 | Bug reproduction files  | none                               | `bugs/` in the app's data directory                          |
+| Files of the earlier application | located by the earlier kernel, WebAssembly in a worker of the page | the same, in the webview: the security policy lets the page compile WebAssembly of its own files |
 
 ## Sandboxes
 
