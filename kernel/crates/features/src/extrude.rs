@@ -549,6 +549,11 @@ impl ExtrudeFeature {
             .collect()
     }
 
+    /// The index of the first reference of the scope in the order of [`ExtrudeFeature::references`].
+    pub(crate) fn first_scope(&self) -> usize {
+        self.references().len() - self.result.scope().len()
+    }
+
     /// Replaces reference number `index` in the order of [`ExtrudeFeature::references`], when it is refreshed.
     ///
     /// # Preconditions
@@ -693,9 +698,7 @@ impl ExtrudeFeature {
             return self.regenerate_sheets(ctx);
         }
         let profile = self.resolve_profile(ctx)?;
-        let targets = self
-            .result
-            .resolve_scope(ctx, self.references().len() - self.result.scope().len())?;
+        let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let entry = ctx.input().sketch_at(profile.sketch);
         if let (Some(_), ProfileResult::Solid(operation)) = (entry.faces(), &self.result) {
             return self.regenerate_on_faces(ctx, &profile, &targets, operation);

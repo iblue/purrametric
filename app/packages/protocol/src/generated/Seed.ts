@@ -19,7 +19,12 @@ operation: ToolOperation, } | { "type": "features",
 /**
  * The features.
  */
-features: Array<NameId>, } | { "type": "planes", 
+features: Array<NameId>, 
+/**
+ * Geometry pattern: the tools the features built are copied and applied with the operation of each feature,
+ * and only the features that build no tools are regenerated again on the copies.
+ */
+geometry: boolean, } | { "type": "planes", 
 /**
  * The planes, by the names of their plane features.
  */

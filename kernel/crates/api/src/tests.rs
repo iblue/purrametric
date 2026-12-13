@@ -6160,12 +6160,85 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
 }
 
 #[test]
+fn a_geometry_pattern_of_features_copies_the_tools_and_survives_the_file() {
+    // The block 20 × 10 × 10 from the extrusion, its tool copied 30 along X by Geometry pattern.
+    let mut ui = Ui::new();
+    let (_, extrusion, _) = block(&mut ui, 10.0);
+    let linear = FeatureSpec::LinearPattern {
+        seed: Seed::Features {
+            features: vec![extrusion],
+            geometry: true,
+        },
+        first: LinearDirection {
+            direction: AxisChoice::Base { axis: BaseAxis::X },
+            flip: false,
+            spacing: 30.0,
+            count: 2,
+            up_to: None,
+            increment: 0.0,
+            vary_sketch: false,
+        },
+        second: None,
+        seed_only: false,
+        skip: Vec::new(),
+        propagate: false,
+        vary: Vary::default(),
+    };
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[2].status, FeatureStatus::Ok);
+    assert_eq!(
+        patterned.features[2].spec, linear,
+        "the seed comes back with Geometry pattern"
+    );
+    assert_eq!(
+        views[0].bodies.len(),
+        2,
+        "the copy of the tool, a body of its own as the extrusion"
+    );
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    // A Geometry pattern of no features is no seed a file holds.
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let entries = file["features"].as_array_mut().expect("the features of the file");
+    let pattern = entries
+        .iter_mut()
+        .find(|entry| entry["geometry"] == serde_json::Value::Bool(true))
+        .expect("the pattern writes its Geometry pattern");
+    pattern["features"] = serde_json::Value::Array(Vec::new());
+    let error = Ui::new().refused(RequestBody::OpenPart {
+        content: file.to_string(),
+        quality: None,
+    });
+    assert!(
+        matches!(&error, RequestError::BadRequest { detail } if detail == "a geometry pattern without features"),
+        "{error:?}"
+    );
+    let mut opened_ui = Ui::new();
+    let (opened, views) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(matches!(
+        &opened.features[2].spec,
+        FeatureSpec::LinearPattern { seed: Seed::Features { features, geometry: true }, .. }
+            if features == &vec![opened.features[1].name]
+    ));
+    assert_eq!(views[0].bodies.len(), 2);
+}
+
+#[test]
 fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive_the_file() {
     // The block 20 × 10 × 10 from the extrusion, mirrored in Right and then copied 30 along X, as features.
     let mut ui = Ui::new();
     let (_, extrusion, _) = block(&mut ui, 10.0);
     let features = Seed::Features {
         features: vec![extrusion],
+        geometry: false,
     };
     let mirror = FeatureSpec::Mirror {
         plane: PlaneChoice::Base {
@@ -6275,7 +6348,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert!(matches!(
         &opened.features[3].spec,
-        FeatureSpec::LinearPattern { seed: Seed::Features { features }, propagate: true, vary, .. }
+        FeatureSpec::LinearPattern { seed: Seed::Features { features, geometry: false }, propagate: true, vary, .. }
             if features == &vec![opened.features[1].name]
                 && vary.variations.len() == 1
                 && vary.modified[0].values[0].value == 7.0
@@ -6460,6 +6533,7 @@ fn a_pattern_along_a_dimension_with_vary_sketch_survives_the_file() {
     let linear = |first: LinearDirection| FeatureSpec::LinearPattern {
         seed: Seed::Features {
             features: vec![extrusion],
+            geometry: false,
         },
         first,
         second: None,

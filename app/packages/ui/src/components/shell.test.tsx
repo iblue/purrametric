@@ -1894,7 +1894,7 @@ describe('Viewport', () => {
       app.actions.beginFeature(
         {
           type: 'linearPattern',
-          seed: { type: 'features', features: [] },
+          seed: { type: 'features', features: [], geometry: false },
           first: {
             direction: { type: 'base', axis: 'X' },
             flip: false,
@@ -1921,6 +1921,7 @@ describe('Viewport', () => {
     expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.seed).toEqual({
       type: 'features',
       features: [extrude],
+      geometry: false,
     });
     expect(app.store.getState().selection).toEqual([]);
   });
@@ -1933,7 +1934,7 @@ describe('Viewport', () => {
       app.actions.beginFeature(
         {
           type: 'linearPattern',
-          seed: { type: 'features', features: [12] },
+          seed: { type: 'features', features: [12], geometry: false },
           first: {
             direction: { type: 'base', axis: 'X' },
             flip: false,

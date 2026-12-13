@@ -1195,6 +1195,7 @@ export const en = {
   'seed.kind.planes': 'Planes',
   'seed.planes': 'Planes',
   'seed.planesHint': 'Pick construction planes in the view or in the tree.',
+  'seed.geometry': 'Geometry pattern',
   'seed.propagate': 'Propagate visual properties',
   'pattern.first': 'Direction 1',
   'pattern.second': 'Direction 2',
@@ -1783,6 +1784,8 @@ export const en = {
   'error.Parameter.ReferenceBehind': 'The reference, less the offset, does not lie ahead of the seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'The spacing gives too many instances up to the reference.',
   'error.Parameter.VarySketchWithoutDimension': 'Vary sketch needs a dimension of a sketch as the direction.',
+  'error.Parameter.GeometryVaried':
+    'A geometry pattern copies what its features built and solves nothing of them again: it cannot vary their numbers or sketches.',
   'error.Parameter.IncrementNotApplicable':
     'An increment needs a given spacing: not up to a reference, not with equal spacing.',
   'error.Parameter.VariedNotSeed': '{o0} is not copied by the pattern; only numbers of its features can vary.',

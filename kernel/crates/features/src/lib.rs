@@ -48,6 +48,7 @@ mod extrude;
 mod feature;
 mod fillet;
 mod freeform;
+mod geometry_seed;
 mod helix_feature;
 mod hole;
 mod hollow;

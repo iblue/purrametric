@@ -2026,7 +2026,9 @@ describe('the linear pattern', () => {
   it('is complete with a body or a feature', () => {
     expect(FEATURES.linearPattern.complete(linear)).toBe(true);
     expect(FEATURES.linearPattern.previewable({ ...linear, seed: bodiesSeed([]) })).toBe(false);
-    expect(FEATURES.linearPattern.complete({ ...linear, seed: { type: 'features', features: [4] } })).toBe(true);
+    expect(
+      FEATURES.linearPattern.complete({ ...linear, seed: { type: 'features', features: [4], geometry: false } }),
+    ).toBe(true);
   });
 });
 
@@ -2073,18 +2075,26 @@ describe('the seed of a pattern or a mirror', () => {
     const features = fields.find((field) => field.id === 'features');
     const bodyField = fields.find((field) => field.id === 'bodies');
     const picked = features?.pick(linearOf(bodiesSeed([9])), { kind: 'feature', name: 4 }, state);
-    expect(picked?.seed).toEqual({ type: 'features', features: [4] });
+    expect(picked?.seed).toEqual({ type: 'features', features: [4], geometry: false });
+    // A pick keeps Geometry pattern as the seed had it.
     expect(
-      features?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)?.seed,
+      features?.pick(linearOf({ type: 'features', features: [4], geometry: true }), { kind: 'face', name: 1 }, state)
+        ?.seed,
     ).toEqual({
       type: 'features',
       features: [4, 21],
+      geometry: true,
     });
     expect(
-      bodyField?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'feature', name: 4 }, state),
+      bodyField?.pick(
+        linearOf({ type: 'features', features: [4], geometry: false }),
+        { kind: 'feature', name: 4 },
+        state,
+      ),
     ).toBeNull();
     expect(
-      bodyField?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)?.seed,
+      bodyField?.pick(linearOf({ type: 'features', features: [4], geometry: false }), { kind: 'face', name: 1 }, state)
+        ?.seed,
     ).toEqual(bodiesSeed([9]));
   });
 
@@ -2100,23 +2110,30 @@ describe('the seed of a pattern or a mirror', () => {
 
   it('takes a feature also by one of its faces, as the kernel names the feature of the face', () => {
     const state = stateWithFaces([]);
-    const fields = FEATURES.linearPattern.fields(linearOf({ type: 'features', features: [] }));
+    const fields = FEATURES.linearPattern.fields(linearOf({ type: 'features', features: [], geometry: false }));
     const features = fields.find((field) => field.id === 'features');
-    const picked = features?.pick(linearOf({ type: 'features', features: [] }), { kind: 'face', name: 1 }, state);
-    expect(picked?.seed).toEqual({ type: 'features', features: [21] });
+    const picked = features?.pick(
+      linearOf({ type: 'features', features: [], geometry: false }),
+      { kind: 'face', name: 1 },
+      state,
+    );
+    expect(picked?.seed).toEqual({ type: 'features', features: [21], geometry: false });
   });
 
   it('renames only the names of its own kind', () => {
-    const renamed = SPEC_NAMES.renamed(linearOf({ type: 'features', features: [4] }), (name) => name + 100);
-    expect(renamed).toMatchObject({ seed: { type: 'features', features: [104] } });
-    expect(SPEC_NAMES.names(linearOf({ type: 'features', features: [4] }))).toEqual([4]);
+    const renamed = SPEC_NAMES.renamed(
+      linearOf({ type: 'features', features: [4], geometry: false }),
+      (name) => name + 100,
+    );
+    expect(renamed).toMatchObject({ seed: { type: 'features', features: [104], geometry: false } });
+    expect(SPEC_NAMES.names(linearOf({ type: 'features', features: [4], geometry: false }))).toEqual([4]);
   });
 
   it('switches its kind empty, and stays as it is when switched to its own kind', () => {
     const seed: SeedSpec = bodiesSeed([9]);
-    expect(withSeedKind(seed, 'features')).toEqual({ type: 'features', features: [] });
+    expect(withSeedKind(seed, 'features')).toEqual({ type: 'features', features: [], geometry: false });
     expect(withSeedKind(seed, 'bodies')).toBe(seed);
-    expect(seedComplete({ type: 'features', features: [] })).toBe(false);
+    expect(seedComplete({ type: 'features', features: [], geometry: false })).toBe(false);
   });
 
   it('starts with the features selected in the tree that change bodies, else with bodies', () => {
@@ -2131,7 +2148,11 @@ describe('the seed of a pattern or a mirror', () => {
       appearance: { part: null, features: [], faces: [] },
     };
     const state = { ...stateWithFaces([]), part };
-    expect(startingSeed({ ...state, selection: [20, 21] })).toEqual({ type: 'features', features: [21] });
+    expect(startingSeed({ ...state, selection: [20, 21] })).toEqual({
+      type: 'features',
+      features: [21],
+      geometry: false,
+    });
     expect(startingSeed({ ...state, selection: [20] })).toEqual(bodiesSeed([9]));
   });
 });

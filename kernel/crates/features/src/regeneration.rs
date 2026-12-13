@@ -13,7 +13,7 @@ use pm_operations::{BoolOp, BooleanResult};
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
-use crate::copies::{CopyOf, Creator};
+use crate::copies::Creator;
 use crate::error::{
     CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind,
 };
@@ -29,12 +29,16 @@ use crate::state::State;
 ///
 /// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `resolutions` has one slot
 /// per reference of the feature; the world of `state` has the scope of the feature while it runs, which the context
-/// that began it ends ([`Regeneration::into_parts`]), and the contexts of a copy share it. Established by the part,
-/// which creates the context for every feature.
+/// that began it ends ([`Regeneration::into_parts`]), and the contexts of a copy share it; `inputs` is empty or holds
+/// the input of every feature of `earlier`, in their order. Established by the part, which creates the context for
+/// every feature and hands it the inputs of the features before it when it regenerates the feature.
 pub struct Regeneration<'a> {
     feature: Name,
     creator: Creator,
     earlier: &'a [Feature],
+    /// The state every feature of `earlier` was regenerated on, in their order; empty where the context only asks the
+    /// feature where something lies (e.g. [`Feature::parameter_locations`]).
+    inputs: &'a [State],
     input: &'a State,
     state: State,
     references: Vec<&'a Reference>,
@@ -44,19 +48,34 @@ pub struct Regeneration<'a> {
     owns_scope: bool,
     /// The bodies the feature read from a file, in the order of the file ([`Regeneration::read_from_file`]).
     read: Vec<BodyId>,
+    /// The tools the feature handed to its operation, kept in the state instead of applied, where the context only
+    /// builds them ([`Regeneration::of_earlier`] with `tools`); none where the feature regenerates.
+    kept: Option<Vec<BodyId>>,
 }
 
 impl<'a> Regeneration<'a> {
     /// The context of `feature` on `input`; `earlier` are the features before it in the part, which a pattern or a
-    /// mirror of features regenerates again.
+    /// mirror of features regenerates again, and `inputs` the states they were regenerated on, in their order, from
+    /// which a Geometry pattern takes the tools of its seed features ([`Regeneration::of_earlier`]); empty where the
+    /// context only asks the feature where something lies.
+    ///
+    /// # Preconditions
+    /// `inputs` is empty or as long as `earlier`.
     pub(crate) fn new(
         feature: &'a Feature,
         input: &'a State,
         earlier: &'a [Feature],
+        inputs: &'a [State],
         operation: &'a Cell<Option<OperationKind>>,
     ) -> Regeneration<'a> {
-        let mut ctx =
-            Regeneration::with_creator(feature, input, earlier, operation, Creator::of(feature.name().clone()));
+        assert!(
+            inputs.is_empty() || inputs.len() == earlier.len(),
+            "a context has the input of every feature before it or none, got {} inputs of {} features",
+            inputs.len(),
+            earlier.len()
+        );
+        let creator = Creator::of(feature.name().clone());
+        let mut ctx = Regeneration::with_creator(feature, input, earlier, inputs, operation, creator);
         // What the operations of the feature keep while they run, as the answers of the intersections that the
         // second boolean asks again; dropped with the feature.
         ctx.state.world_mut().begin_scope();
@@ -65,11 +84,37 @@ impl<'a> Regeneration<'a> {
     }
 
     /// The context of `feature`, a seed feature of the feature of this context (a pattern or a mirror), on `input`,
-    /// regenerating as the copy `copy`: it names what it creates as that copy ([`Creator::copying`]); its operations
-    /// are noted where this context notes them.
-    pub(crate) fn copying<'b>(&'b self, feature: &'b Feature, input: &'b State, copy: CopyOf) -> Regeneration<'b> {
-        let creator = Creator::copying(feature.name().clone(), copy);
-        Regeneration::with_creator(feature, input, self.earlier, self.operation, creator)
+    /// regenerating as a copy: it names what it creates with `creator` (e.g. [`Creator::copying`]); its operations are
+    /// noted where this context notes them.
+    pub(crate) fn copying<'b>(&'b self, feature: &'b Feature, input: &'b State, creator: Creator) -> Regeneration<'b> {
+        Regeneration::with_creator(feature, input, self.earlier, self.inputs, self.operation, creator)
+    }
+
+    /// The context of the feature at `index` of the features before this one, on its own input after the features
+    /// before it, as the part regenerated it: for what a Geometry pattern takes from its seed features. With `tools`
+    /// the feature keeps the tools it hands to its operation in its state instead of applying them
+    /// ([`Regeneration::keep`], [`Regeneration::into_tools`]).
+    ///
+    /// # Preconditions
+    /// The context regenerates its feature (the part handed it the inputs of the features before it), and `index` is
+    /// below the number of those features.
+    pub(crate) fn of_earlier(&self, index: usize, tools: bool) -> Regeneration<'a> {
+        assert!(
+            index < self.inputs.len(),
+            "the context of an earlier feature needs its input: index {index}, {} inputs",
+            self.inputs.len()
+        );
+        let mut ctx = Regeneration::new(
+            &self.earlier[index],
+            &self.inputs[index],
+            &self.earlier[..index],
+            &self.inputs[..index],
+            self.operation,
+        );
+        if tools {
+            ctx.kept = Some(Vec::new());
+        }
+        ctx
     }
 
     /// The context of `feature` on `input`, naming with `creator`.
@@ -77,6 +122,7 @@ impl<'a> Regeneration<'a> {
         feature: &'a Feature,
         input: &'a State,
         earlier: &'a [Feature],
+        inputs: &'a [State],
         operation: &'a Cell<Option<OperationKind>>,
         creator: Creator,
     ) -> Regeneration<'a> {
@@ -87,6 +133,7 @@ impl<'a> Regeneration<'a> {
             feature: feature.name().clone(),
             creator,
             earlier,
+            inputs,
             input,
             state,
             resolutions: vec![None; references.len()],
@@ -94,12 +141,42 @@ impl<'a> Regeneration<'a> {
             operation,
             owns_scope: false,
             read: Vec::new(),
+            kept: None,
         }
     }
 
     /// The features before this one in the part, in their order.
     pub(crate) fn earlier(&self) -> &'a [Feature] {
         self.earlier
+    }
+
+    /// Keeps `tools`, the tool bodies the feature hands to its operation, where the context only builds them
+    /// ([`Regeneration::of_earlier`] with `tools`): they stay bodies of the state, untouched, and the operation is not
+    /// applied. Returns whether it kept them; false where the feature regenerates, whose operation applies them.
+    ///
+    /// # Cost
+    /// A body ID per tool.
+    pub(crate) fn keep(&mut self, tools: &[BodyId]) -> bool {
+        match &mut self.kept {
+            Some(kept) => {
+                kept.extend_from_slice(tools);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The state and the tools the feature handed to its operation ([`Regeneration::keep`]), in the order it handed
+    /// them over, when the feature is done; the scope of the feature ends with it, if this context began it.
+    ///
+    /// # Preconditions
+    /// The context only builds the tools of its feature ([`Regeneration::of_earlier`] with `tools`).
+    pub(crate) fn into_tools(mut self) -> (State, Vec<BodyId>) {
+        let kept = self
+            .kept
+            .take()
+            .expect("a context keeps tools only where it was made to build them");
+        (self.into_parts().0, kept)
     }
 
     /// Records what the feature has to say about its result.

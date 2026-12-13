@@ -1234,6 +1234,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'seed.kind.planes': 'Ebenen',
   'seed.planes': 'Ebenen',
   'seed.planesHint': 'Konstruktionsebenen in der Ansicht oder im Baum wählen.',
+  'seed.geometry': 'Geometriemuster',
   'seed.propagate': 'Optische Eigenschaften übernehmen',
   'pattern.first': 'Richtung 1',
   'pattern.second': 'Richtung 2',
@@ -1851,6 +1852,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ReferenceBehind': 'Die Referenz liegt abzüglich des Abstands nicht vor dem Seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'Der Abstand ergibt bis zur Referenz zu viele Instanzen.',
   'error.Parameter.VarySketchWithoutDimension': 'Sketch variieren braucht eine Bemaßung eines Sketches als Richtung.',
+  'error.Parameter.GeometryVaried':
+    'Ein Geometriemuster kopiert, was seine Features gebaut haben, und berechnet nichts davon neu: Es kann ihre Zahlen und Sketche nicht variieren.',
   'error.Parameter.IncrementNotApplicable':
     'Ein Zuwachs braucht einen vorgegebenen Abstand: nicht bis Referenz, nicht bei gleichmäßiger Verteilung.',
   'error.Parameter.VariedNotSeed': '{o0} wird vom Pattern nicht kopiert; nur Zahlen seiner Features können variieren.',

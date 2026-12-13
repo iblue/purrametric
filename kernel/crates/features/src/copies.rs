@@ -1,11 +1,14 @@
 //! Copies under a motion, named after their originals: the images of a mirror, the instances of a pattern and the
 //! copies of a transform. Copying, moving and naming a copy happen here and nowhere else: the name of a copy
-//! ([`CopyOf`]), the copy of a body ([`image`]) with its cosmetic threads ([`copy_threads`]), and the name a feature
-//! gives what it creates, which for a feature regenerated as a copy is the name of the copy ([`Creator`]).
+//! ([`CopyOf`]) and of a copy of a copy ([`Chain`]), the copy of a body ([`image`]) with its cosmetic threads
+//! ([`copy_threads`]), the copy of a tool a seed feature built in its own input ([`copied_tool`]), and the name a
+//! feature gives what it creates, which for a feature regenerated as a copy is the name of the copy ([`Creator`]).
+
+use std::sync::Arc;
 
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{Transform, Vec3};
-use pm_topology::{BodyId, FaceId, ImageError};
+use pm_topology::{BodyId, FaceId, ImageError, World};
 
 use crate::index::{IndexChange, IndexEntry};
 use crate::regeneration::Regeneration;
@@ -43,9 +46,41 @@ pub(crate) fn image(
     let world = ctx.state_mut().world_mut();
     let image = world.copy_body(body);
     world.transform_body(image, motion)?;
-    let name = copy_of(world.body(image).name());
-    world.body_mut(image).set_name(name);
-    let faces: Vec<FaceId> = world.body(image).faces().map(|f| f.id()).collect();
+    name_copy(world, image, copy_of);
+    Ok(image)
+}
+
+/// The copy in `world` of the tool `body` that a seed feature built in `source`, the state of its own input in which
+/// it built its tools ([`Regeneration::of_earlier`]), moved by the motion of `chain` and named by its copies as
+/// [`image`] names a copy: the body and every face [`Chain::copied`] of its original, an edge or a vertex likewise
+/// where a feature prescribed its name, unnamed otherwise.
+///
+/// # Preconditions
+/// `body` is a body of `source`; the motion of `chain` is a rigid motion or a reflection, under which every body has
+/// its image.
+///
+/// # Cost
+/// A copy of the body and an image of its geometry, O(objects of the body) plus O(faces of the world) to find them.
+pub(crate) fn copied_tool(world: &mut World, source: &State, body: BodyId, chain: &Chain) -> BodyId {
+    let copy = world.copy_body_from(source.world(), body).body;
+    world
+        .transform_body(copy, &chain.motion())
+        .expect("a rigid motion or a reflection has an image of every body");
+    name_copy(world, copy, |original| chain.copied(original));
+    copy
+}
+
+/// Names `body` of `world`, a copy just made, after its original by `copy_of`: the body, every face and the sides of
+/// blends its lanes record take the name `copy_of` gives the name of their original; an edge or a vertex likewise if a
+/// feature prescribed its name ([`Name::is_implicit`] false), and is unnamed otherwise, for the naming at the end of
+/// the feature, which forms its name from the faces around.
+///
+/// # Cost
+/// A name per object of the body, plus O(faces of the world) to find the faces.
+fn name_copy(world: &mut World, body: BodyId, copy_of: impl Fn(&Name) -> Name) {
+    let name = copy_of(world.body(body).name());
+    world.body_mut(body).set_name(name);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let (edges, vertices) = world.edges_and_vertices(&faces);
     for &face in &faces {
         let name = copy_of(world.face(face).name());
@@ -54,7 +89,7 @@ pub(crate) fn image(
     world.rename_blend_edges(&faces, |old| Some(copy_of(old)));
     // A name that follows from the faces around is formed again from their new names; a prescribed one is carried
     // over.
-    let prescribed = |original: Option<&Name>| original.filter(|n| !n.is_implicit()).map(copy_of);
+    let prescribed = |original: Option<&Name>| original.filter(|n| !n.is_implicit()).map(&copy_of);
     for edge in edges {
         match prescribed(world.edge(edge).name()) {
             Some(name) => world.edge_mut(edge).set_name(name),
@@ -67,7 +102,65 @@ pub(crate) fn image(
             None => world.vertex_mut(vertex).clear_name(),
         }
     }
-    Ok(image)
+}
+
+/// The copies a copy is made by, innermost first, each with its motion and the seed features of the feature that makes
+/// it (the features whose objects it replaces by their copies): one copy for a seed feature regenerated in an instance
+/// of a pattern, several for a copy of a copy, which a Geometry pattern makes of the seeds of a pattern among its
+/// seeds. A copy made by the instance J of Q and then by the instance I of P is moved by M_Q(J), then by M_P(I), and the
+/// object x is named `P · Copy(Q · Copy(x, J), I)` in it.
+///
+/// Invariant: none beyond its levels.
+///
+/// # Cost
+/// Per level a copy (16 bytes), a motion (96 bytes) and a shared list of names.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Chain {
+    levels: Vec<(CopyOf, Transform, Arc<[Name]>)>,
+}
+
+impl Chain {
+    /// This chain followed by the copy `copy`, moved by `motion`, made by a feature whose seed features are `seeds`.
+    pub(crate) fn then(&self, copy: CopyOf, motion: Transform, seeds: Arc<[Name]>) -> Chain {
+        let mut levels = self.levels.clone();
+        levels.push((copy, motion, seeds));
+        Chain { levels }
+    }
+
+    /// `original` naming as this copy: what it names copied by every level in turn ([`Creator::copied`]), e.g. the
+    /// creator of a seed feature regenerated as the copy, or of a cosmetic thread copied with the tools of a hole.
+    pub(crate) fn creator(&self, original: &Creator) -> Creator {
+        self.levels
+            .iter()
+            .fold(original.clone(), |creator, (copy, _, _)| creator.copied(copy.clone()))
+    }
+
+    /// Whether two chains are made by the same copies, in the same order.
+    pub(crate) fn same_copies(&self, other: &Chain) -> bool {
+        self.levels.len() == other.levels.len() && self.levels.iter().zip(&other.levels).all(|(a, b)| a.0 == b.0)
+    }
+
+    /// The motion of the copy: the motion of every level in turn, the innermost first; the identity for no level.
+    pub(crate) fn motion(&self) -> Transform {
+        self.levels
+            .iter()
+            .fold(Transform::IDENTITY, |motion, (_, next, _)| motion.then(next))
+    }
+
+    /// The name of the copy of the object named `original`: copied by every level in turn ([`CopyOf::copied`]).
+    pub(crate) fn copied(&self, original: &Name) -> Name {
+        self.levels
+            .iter()
+            .fold(original.clone(), |name, (copy, _, _)| copy.copied(&name))
+    }
+
+    /// `name` with every object of a seed feature replaced by its copy, level by level ([`CopyOf::mapped`] with the
+    /// seed features of each level): what a reference of a seed feature regenerated as this copy names.
+    pub(crate) fn mapped(&self, name: &Name) -> Name {
+        self.levels
+            .iter()
+            .fold(name.clone(), |name, (copy, _, seeds)| copy.mapped(&name, seeds))
+    }
 }
 
 /// Copies the cosmetic threads that lie on `bodies` in `state` as the copy `copy` moved by `motion` makes them: per
@@ -87,12 +180,7 @@ pub(crate) fn copy_threads(state: &mut State, bodies: &[BodyId], motion: &Transf
                 .iter()
                 .any(|&face| bodies.contains(&world.face(face).body().id()))
         })
-        .map(|entry| ThreadEntry {
-            creator: entry.creator.copied(copy.clone()),
-            role: entry.role,
-            thread: entry.thread.clone(),
-            placements: entry.placements.iter().map(|p| p.moved(motion)).collect(),
-        })
+        .map(|entry| entry.copied(entry.creator.copied(copy.clone()), motion))
         .collect();
     for entry in on_bodies {
         state.push_thread(entry);

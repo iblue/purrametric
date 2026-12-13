@@ -6,12 +6,12 @@ use pm_naming::{Name, Reference};
 use pm_numerics::Transform;
 
 use crate::copies::CopyOf;
-use crate::error::{FeatureError, FeatureWarning};
+use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PlaneChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
-use crate::seed::{Copied, Seed};
+use crate::seed::{InstanceCopy, Seed, Seeds};
 
 /// The mirror images of bodies of the part in a plane.
 ///
@@ -127,12 +127,14 @@ impl MirrorFeature {
     /// 1. **Resolving:** the plane chosen in the input ([`PlaneChoice`]: a base plane, a planar face resolved with
     ///    [`Need::One`], or a construction plane), and the seed ([`Seed::resolve`]): the bodies by the common rules
     ///    with the scope of the operation of their images, or the seed features.
-    /// 2. **Images:** per body, in the order of their names, a copy moved by the reflection in the plane
-    ///    ([`Transform::from_reflection`], `copies::image`) and named after its original (below); or the seed features
-    ///    regenerated again in the mirror image ([`crate::Seed`]: their sketches mirrored, each feature taken into the
-    ///    mirror image, the objects they create named as images). An image in which a seed feature has no effect
-    ///    (its tools reach no body of its scope) is not made, and the mirror warns
-    ///    ([`FeatureWarning::CopyWithoutEffect`]).
+    /// 2. **Images** ([`Seeds::copy`]): per body, in the order of their names, a copy moved by the reflection in the
+    ///    plane ([`Transform::from_reflection`], `copies::image`) and named after its original (below); or the seed
+    ///    features regenerated again in the mirror image ([`crate::Seed`]: their sketches mirrored, each feature taken
+    ///    into the mirror image, the objects they create named as images); with Geometry pattern the tools the seed
+    ///    features built reflected and applied, and the other seed features regenerated again on them
+    ///    ([`crate::geometry_seed`]). An image in which a seed feature has no effect (its tools reach no body of its
+    ///    scope) is not made, and the mirror warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
+    ///    pattern, whose operations fail as a whole.
     /// 3. **Operation** of the images of bodies ([`crate::seed::Seeds::apply`]): as the tools of an extrude, each a
     ///    body of its own, or all united with, subtracted from or intersected with the bodies of the scope. Merge solids
     ///    (`Add` with the bodies as the scope) unites the bodies with their images in one boolean, which also merges the
@@ -154,39 +156,49 @@ impl MirrorFeature {
     /// [`FeatureError::Reference`] for the plane or a body; [`crate::ParameterError::NotPlanarFace`] for a face on a curved
     /// surface; those of [`Seed::resolve`]; [`FeatureError::Instance`] (without an index) for a seed feature that fails
     /// in the image; those of the operation of the images ([`crate::seed::Seeds::apply`]), e.g.
-    /// [`crate::ParameterError::NoContact`] for the images that would stay apart under `Add`.
+    /// [`crate::ParameterError::NoContact`] for the images that would stay apart under `Add`; with Geometry pattern
+    /// those of [`crate::geometry_seed::GeometrySeeds::copy`].
     ///
     /// # Cost
     /// The resolutions; per body a copy and its image, O(objects of the body) plus O(faces of the world) to find
     /// them; the booleans of the operation; per seed feature its regeneration.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let (seeds, copies) = self.copies(ctx)?;
+        if self.propagate {
+            let feature = ctx.feature().clone();
+            ctx.state_mut().propagate(feature);
+        }
+        let images = seeds.copy(ctx, &copies, self.propagate)?;
+        seeds.apply(ctx, &images)
+    }
+
+    /// Step 1 of [`MirrorFeature::regenerate`] in `ctx`, the input of the feature: the seed resolved, and its one copy,
+    /// the image under the reflection in the plane, without an index.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the plane; [`crate::ParameterError::NotPlanarFace`] for a face on a curved
+    /// surface; those of [`Seed::resolve`].
+    ///
+    /// # Cost
+    /// The resolutions.
+    pub(crate) fn copies<'r>(
+        &self,
+        ctx: &mut Regeneration<'r>,
+    ) -> Result<(Seeds<'r>, Vec<InstanceCopy>), FeatureError> {
         let first = usize::from(self.plane.reference().is_some());
         let plane = self
             .plane
             .chosen(ctx.input(), |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))?;
         let seeds = self.seed.resolve(ctx, first)?;
-        let reflection = Transform::from_reflection(plane.origin, plane.normal);
-        let copy = CopyOf {
-            owner: ctx.feature().clone(),
-            instance: None,
+        let image = InstanceCopy {
+            index: None,
+            copy: CopyOf {
+                owner: ctx.feature().clone(),
+                instance: None,
+            },
+            motion: Transform::from_reflection(plane.origin, plane.normal),
+            values: Vec::new(),
         };
-        if self.propagate {
-            ctx.state_mut().propagate(copy.owner.clone());
-        }
-        let copied = seeds
-            .copy(ctx, &reflection, &copy, self.propagate, &[])
-            .map_err(|(feature, error)| FeatureError::Instance {
-                index: None,
-                feature,
-                error: Box::new(error),
-            })?;
-        let images = match copied {
-            Copied::Made(images) => images,
-            Copied::WithoutEffect(feature) => {
-                ctx.warn(FeatureWarning::CopyWithoutEffect { index: None, feature });
-                return Ok(());
-            }
-        };
-        seeds.apply(ctx, &images)
+        Ok((seeds, vec![image]))
     }
 }

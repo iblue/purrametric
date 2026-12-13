@@ -46,7 +46,7 @@ pub use part::{FeatureEdit, Reply, ReplyBody, ReplyResult, Request, RequestBody}
 /// Version of the wire format. The UI and the kernel compare it in [`RequestBody::Hello`] and refuse to talk if it
 /// differs: the kernel refuses the handshake with [`error::RequestError::ProtocolVersion`], the UI refuses a reply
 /// with another version. Incremented with every change that an older UI could misread.
-pub const PROTOCOL_VERSION: u32 = 98;
+pub const PROTOCOL_VERSION: u32 = 99;
 
 #[cfg(test)]
 mod tests {

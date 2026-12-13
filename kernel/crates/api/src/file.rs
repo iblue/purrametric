@@ -681,6 +681,10 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
+        /// Geometry pattern for the features of `features`. Absent in files written before it, and not written where
+        /// it is off, so that an older kernel refuses a file whose copies it would regenerate again instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        geometry: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         planes: Vec<ReferenceFile>,
         #[serde(default, skip_serializing)]
@@ -705,6 +709,9 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
+        /// Geometry pattern for the features of `features`, as for [`FeatureFile::Mirror`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        geometry: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         planes: Vec<ReferenceFile>,
         #[serde(
@@ -3946,6 +3953,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             plane: choice_file(f.plane(), table),
             bodies: seed_bodies_file(f.seed(), table),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
+            geometry: matches!(f.seed(), Seed::Geometry(_)),
             planes: seed_planes_file(f.seed(), table),
             merge: false,
             operation: seed_operation_file(f.seed(), table),
@@ -3958,6 +3966,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             layout: layout_file(f.layout(), table),
             bodies: seed_bodies_file(f.seed(), table),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
+            geometry: matches!(f.seed(), Seed::Geometry(_)),
             planes: seed_planes_file(f.seed(), table),
             operation: seed_operation_file(f.seed(), table),
             skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
@@ -4606,7 +4615,7 @@ fn choice_file(choice: &PlaneChoice, table: &mut NameWriter) -> PlaneChoiceFile 
 fn seed_bodies_file(seed: &Seed, table: &mut NameWriter) -> Vec<ReferenceFile> {
     match seed {
         Seed::Bodies { bodies, .. } => bodies.iter().map(|r| reference_file(r, table)).collect(),
-        Seed::Features(_) | Seed::Planes(_) => Vec::new(),
+        Seed::Features(_) | Seed::Geometry(_) | Seed::Planes(_) => Vec::new(),
     }
 }
 
@@ -4614,7 +4623,7 @@ fn seed_bodies_file(seed: &Seed, table: &mut NameWriter) -> Vec<ReferenceFile> {
 fn seed_planes_file(seed: &Seed, table: &mut NameWriter) -> Vec<ReferenceFile> {
     match seed {
         Seed::Planes(planes) => planes.iter().map(|r| reference_file(r, table)).collect(),
-        Seed::Bodies { .. } | Seed::Features(_) => Vec::new(),
+        Seed::Bodies { .. } | Seed::Features(_) | Seed::Geometry(_) => Vec::new(),
     }
 }
 
@@ -4622,7 +4631,7 @@ fn seed_planes_file(seed: &Seed, table: &mut NameWriter) -> Vec<ReferenceFile> {
 fn seed_operation_file(seed: &Seed, table: &mut NameWriter) -> OperationFile {
     match seed {
         Seed::Bodies { operation, .. } => operation_file(operation, table),
-        Seed::Features(_) | Seed::Planes(_) => OperationFile::NewBody,
+        Seed::Features(_) | Seed::Geometry(_) | Seed::Planes(_) => OperationFile::NewBody,
     }
 }
 
@@ -5186,26 +5195,28 @@ impl<'f> NameReader<'f> {
         Ok(reader)
     }
 
-    /// The name at an index that was read before.
-    /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the planes of `planes` if
-    /// it holds any, else the bodies of `bodies` with the operation `operation` of their copies, or with `merge` (of a
-    /// mirror of an older file) `Add` with the bodies as the scope.
+    /// The seed of a pattern or a mirror: the features of `features` if it holds any, with `geometry` as a Geometry
+    /// pattern; else the planes of `planes` if it holds any, else the bodies of `bodies` with the operation `operation`
+    /// of their copies, or with `merge` (of a mirror of an older file) `Add` with the bodies as the scope.
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] for a name not in the table, a reference that cannot be read, a surface as the operation
-    /// or `merge` together with an operation.
+    /// [`Refusal::BadRequest`] for a name not in the table, a reference that cannot be read, a surface as the operation,
+    /// `merge` together with an operation, or `geometry` without features.
     fn seed(
         &self,
         bodies: &[ReferenceFile],
-        features: &[NameIndex],
+        (features, geometry): (&[NameIndex], bool),
         planes: &[ReferenceFile],
         operation: &OperationFile,
         merge: bool,
     ) -> Result<Seed, Refusal> {
         let references =
             |files: &[ReferenceFile]| files.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
-        if !features.is_empty() {
-            return Ok(Seed::Features(self.all(features)?));
+        match (features.is_empty(), geometry) {
+            (false, true) => return Ok(Seed::Geometry(self.all(features)?)),
+            (false, false) => return Ok(Seed::Features(self.all(features)?)),
+            (true, true) => return Err(Refusal::BadRequest("a geometry pattern without features".to_string())),
+            (true, false) => {}
         }
         if !planes.is_empty() {
             return Ok(Seed::Planes(references(planes)?));
@@ -6123,6 +6134,7 @@ impl<'f> NameReader<'f> {
                 plane,
                 bodies,
                 features,
+                geometry,
                 planes,
                 merge,
                 operation,
@@ -6130,7 +6142,7 @@ impl<'f> NameReader<'f> {
                 ..
             } => {
                 let plane = self.choice(plane)?;
-                let seed = self.seed(bodies, features, planes, operation, *merge)?;
+                let seed = self.seed(bodies, (features, *geometry), planes, operation, *merge)?;
                 Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, seed, *propagate))
             }
             FeatureFile::Pattern {
@@ -6138,6 +6150,7 @@ impl<'f> NameReader<'f> {
                 layout,
                 bodies,
                 features,
+                geometry,
                 planes,
                 operation,
                 skip,
@@ -6146,7 +6159,7 @@ impl<'f> NameReader<'f> {
                 ..
             } => {
                 let layout = self.layout(layout)?;
-                let seed = self.seed(bodies, features, planes, operation, false)?;
+                let seed = self.seed(bodies, (features, *geometry), planes, operation, false)?;
                 let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
                 let vary = Vary {
                     variations: vary

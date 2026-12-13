@@ -455,7 +455,7 @@ impl SweepFeature {
     }
 
     /// The index of the first reference of the scope in the order of [`SweepFeature::references`].
-    fn first_scope(&self) -> usize {
+    pub(crate) fn first_scope(&self) -> usize {
         let direction = self.direction.as_ref().and_then(AxisChoice::reference);
         self.direction_index() + usize::from(direction.is_some())
     }

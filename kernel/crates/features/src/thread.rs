@@ -229,6 +229,21 @@ impl ThreadEntry {
         })
     }
 
+    /// This thread on a copy of its holes moved by `motion` (a rigid motion or a reflection): named by `creator`, the
+    /// creator of the entry as the copy names it ([`Creator::copied`]), every placement moved
+    /// ([`ThreadPlacement::moved`]).
+    ///
+    /// # Cost
+    /// A clone of the thread and a placement per hole.
+    pub(crate) fn copied(&self, creator: Creator, motion: &Transform) -> ThreadEntry {
+        ThreadEntry {
+            creator,
+            role: self.role,
+            thread: self.thread.clone(),
+            placements: self.placements.iter().map(|p| p.moved(motion)).collect(),
+        }
+    }
+
     /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry.
     fn made(&self, root: &Name) -> bool {
         self.creator.made(root, self.role)

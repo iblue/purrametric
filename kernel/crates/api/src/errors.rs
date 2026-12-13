@@ -744,6 +744,9 @@ impl Coded for ParameterError {
             ParameterError::VarySketchWithoutDimension => {
                 data.segment("VarySketchWithoutDimension");
             }
+            ParameterError::GeometryVaried => {
+                data.segment("GeometryVaried");
+            }
             ParameterError::VariedNotSeed { feature } => {
                 data.segment("VariedNotSeed").objects([feature]);
             }

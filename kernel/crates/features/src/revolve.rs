@@ -214,7 +214,7 @@ impl RevolveFeature {
     /// and the revolution, O(segments) objects; then the booleans as for the extrusion.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let profile = self.resolve_profile(ctx)?;
-        let targets = self.result.resolve_scope(ctx, self.axis_index() + 1)?;
+        let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let axis = self.resolve_axis(ctx)?;
         let (start, angle) = self.angles()?;
         let entry = ctx.input().sketch_at(profile.sketch);
@@ -260,6 +260,11 @@ impl RevolveFeature {
     /// The index of the reference to the axis in the order of [`RevolveFeature::references`].
     fn axis_index(&self) -> usize {
         self.profile.len()
+    }
+
+    /// The index of the first reference of the scope in the order of [`RevolveFeature::references`].
+    pub(crate) fn first_scope(&self) -> usize {
+        self.axis_index() + 1
     }
 
     /// Where the angles of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the circle

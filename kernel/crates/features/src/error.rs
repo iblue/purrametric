@@ -483,6 +483,9 @@ pub enum ParameterError {
     IncrementNotApplicable,
     /// Linear pattern: Vary sketch on a direction that is no dimension of a sketch.
     VarySketchWithoutDimension,
+    /// Pattern with Geometry pattern: it varies numbers of its seed features (a dimension increment, a value of a
+    /// modified instance, Vary sketch), but it copies what the seed features built and solves nothing of them again.
+    GeometryVaried,
     /// Pattern, instances to vary: the feature is not one of the seed features.
     VariedNotSeed {
         /// The feature.
@@ -507,7 +510,8 @@ pub enum ParameterError {
     },
     /// Pattern, mirror: a seed feature has nothing that moves with a copy (no sketch and no object of an earlier seed
     /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane, point or
-    /// curve).
+    /// curve); with Geometry pattern also a pattern or a mirror of features without Geometry pattern, which has no
+    /// geometry of its own to copy.
     NotPatternable {
         /// The feature.
         feature: Name,

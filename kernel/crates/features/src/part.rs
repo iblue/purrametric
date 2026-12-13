@@ -728,12 +728,13 @@ impl Part {
     /// check of the bodies it changed.
     pub fn regenerate(&mut self, from: usize) -> Result<(), FeatureFailure> {
         let mut input = self.start(from).clone();
+        let mut inputs = self.inputs_before(from);
         self.drop_cache(from);
         for at in from..self.rollback {
-            let (state, resolutions) = self.run(at, &input)?;
+            let (state, resolutions) = self.run(at, &input, &inputs)?;
             self.refresh(at, &input, &resolutions);
             Arc::make_mut(&mut self.states)[at] = Some(state.clone());
-            input = state;
+            inputs.push(std::mem::replace(&mut input, state));
         }
         Ok(())
     }
@@ -749,8 +750,10 @@ impl Part {
     /// The failure of the first feature that failed.
     pub fn preview(&self, from: usize) -> Result<State, FeatureFailure> {
         let mut input = self.start(from).clone();
+        let mut inputs = self.inputs_before(from);
         for at in from..self.rollback {
-            input = self.run(at, &input)?.0;
+            let state = self.run(at, &input, &inputs)?.0;
+            inputs.push(std::mem::replace(&mut input, state));
         }
         Ok(input)
     }
@@ -816,6 +819,24 @@ impl Part {
             .expect("a regeneration starts behind a computed feature")
     }
 
+    /// The input of every feature before `from`, in their order: what a regeneration from `from` hands each feature,
+    /// so that a Geometry pattern builds the tools of its seed features in their own input.
+    ///
+    /// # Preconditions
+    /// The feature before `from` is computed, and with it every feature before it.
+    ///
+    /// # Cost
+    /// A clone of a state per feature before `from`, each O(1) in the world and O(sketches, planes, threads) pointers.
+    fn inputs_before(&self, from: usize) -> Vec<State> {
+        (0..from)
+            .map(|at| {
+                self.state_before(at)
+                    .expect("the features before a computed feature are computed")
+                    .clone()
+            })
+            .collect()
+    }
+
     /// Drops the cache from `at` on, without counting a revision: regenerating changes no feature.
     fn drop_cache(&mut self, at: usize) {
         let states = Arc::make_mut(&mut self.states);
@@ -847,8 +868,14 @@ impl Part {
         }
     }
 
-    /// Runs `features[at]` on `input` inside the boundary and the trace (see [`Part::regenerate`]).
-    fn run(&self, at: usize, input: &State) -> Result<(State, Vec<Option<Resolution>>), FeatureFailure> {
+    /// Runs `features[at]` on `input` inside the boundary and the trace (see [`Part::regenerate`]); `inputs` are the
+    /// inputs of the features before it, in their order.
+    fn run(
+        &self,
+        at: usize,
+        input: &State,
+        inputs: &[State],
+    ) -> Result<(State, Vec<Option<Resolution>>), FeatureFailure> {
         let feature = &self.features[at];
         if feature.is_suppressed() {
             return Ok((input.clone(), vec![None; feature.references().len()]));
@@ -862,7 +889,7 @@ impl Part {
         let (outcome, record) = Trace::record(level, feature.name().to_text(), self.clock, || {
             Trace::span(Span::Feature, Module::Features, || {
                 Bug::guard(|| {
-                    let mut ctx = Regeneration::new(feature, input, &self.features[..at], &operation);
+                    let mut ctx = Regeneration::new(feature, input, &self.features[..at], inputs, &operation);
                     feature.regenerate(&mut ctx)?;
                     ctx.finish()?;
                     Ok(ctx.into_parts())

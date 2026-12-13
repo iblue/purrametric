@@ -57,7 +57,7 @@ pub(crate) fn mirror(part: &mut Part, seed: Seed) -> Result<usize, FeatureError>
 }
 
 /// The volume and the centroid of every body of the state, sorted by the centroid along x.
-fn solids(state: &State) -> Vec<(f64, Vec3)> {
+pub(crate) fn solids(state: &State) -> Vec<(f64, Vec3)> {
     let mut solids: Vec<(f64, Vec3)> = state
         .bodies()
         .iter()
@@ -75,12 +75,12 @@ fn solids(state: &State) -> Vec<(f64, Vec3)> {
 }
 
 /// The name of the feature at `at`.
-fn name_at(part: &Part, at: usize) -> Name {
+pub(crate) fn name_at(part: &Part, at: usize) -> Name {
     part.features()[at].name().clone()
 }
 
 /// The reference to the face of the state after `at` that `feature` created in the role `role`.
-fn face_of(part: &Part, at: usize, feature: &Name, role: Token) -> Reference {
+pub(crate) fn face_of(part: &Part, at: usize, feature: &Name, role: Token) -> Reference {
     let state = part.state_after(at).expect("computed");
     let face = state
         .world()
@@ -93,7 +93,7 @@ fn face_of(part: &Part, at: usize, feature: &Name, role: Token) -> Reference {
 }
 
 /// A cut of the circle of radius 1 about (3, 5) through the block from its bottom; returns its index.
-fn hole(part: &mut Part) -> usize {
+pub(crate) fn hole(part: &mut Part) -> usize {
     let body = body_reference(part, 1);
     let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &circle(3.0, 5.0, 1.0));
     let extent = ExtrudeExtent::OneSide(EndCondition::ThroughAll);
@@ -101,7 +101,7 @@ fn hole(part: &mut Part) -> usize {
 }
 
 /// A cube of 4 standing on the Top plane at x 30 … 34, y 0 … 4, a body of its own; returns its index.
-fn cube(part: &mut Part) -> usize {
+pub(crate) fn cube(part: &mut Part) -> usize {
     let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &rectangle(30.0, 0.0, 4.0, 4.0));
     let extent = ExtrudeExtent::OneSide(EndCondition::Blind(4.0));
     extrude_into(part, sketch, &[0], extent, false, ToolOperation::NewBody).expect("the cube extrudes")
@@ -393,7 +393,7 @@ fn copies_take_the_looks_of_their_originals_only_where_the_pattern_propagates_th
 }
 
 /// A linear pattern along Y with two instances `spacing` apart.
-fn along_y(spacing: f64) -> PatternLayout {
+pub(crate) fn along_y(spacing: f64) -> PatternLayout {
     PatternLayout::Linear {
         first: LinearDirection {
             direction: AxisChoice::Base(BaseAxis::Y),

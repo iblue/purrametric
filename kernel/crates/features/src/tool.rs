@@ -96,7 +96,9 @@ impl ToolOperation {
         resolve_scope_bodies(ctx, self.scope(), first)
     }
 
-    /// Applies the result kind to the tools (see the variants).
+    /// Applies the result kind to the tools (see the variants). The one place where a feature hands over its tools:
+    /// where its context only builds them, for the copies of a Geometry pattern, they are kept and nothing is applied
+    /// ([`Regeneration::keep`]).
     ///
     /// - `NewBody`: every tool is a body of its own.
     /// - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools. A
@@ -125,6 +127,9 @@ impl ToolOperation {
         tools: &[Tool],
     ) -> Result<(), FeatureError> {
         let bodies: Vec<BodyId> = tools.iter().map(|t| t.body).collect();
+        if ctx.keep(&bodies) {
+            return Ok(());
+        }
         match self {
             ToolOperation::NewBody => Ok(()),
             ToolOperation::Add(_) => add(ctx, targets, tools),
@@ -442,6 +447,23 @@ pub(crate) struct Tool {
     pub(crate) marker: Name,
     /// The regions of the profile.
     pub(crate) regions: Vec<Name>,
+}
+
+impl Tool {
+    /// The copy `body` of `world` as a tool (a copy of a body of a pattern or a mirror, or of a tool a seed feature
+    /// built): told apart after a union by its first face, and named in an error by its own name, since its regions
+    /// lie at the original.
+    ///
+    /// # Preconditions
+    /// `body` is a solid of `world`, which has faces.
+    pub(crate) fn of_copy(world: &World, body: BodyId) -> Tool {
+        let copy = world.body(body);
+        Tool {
+            body,
+            marker: copy.faces().next().expect("a solid has faces").name().clone(),
+            regions: vec![copy.name().clone()],
+        }
+    }
 }
 
 /// The motion that sweeps the sheet of a profile into its tool.
@@ -1618,7 +1640,7 @@ fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
 /// # Cost
 /// The boolean, the sorted parts of the roots of the names of the faces of the scope, and a binary search per part of
 /// the root of a face of the bodies of the result.
-pub(crate) fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
+fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     if ctx.state().world().body(targets[0]).kind() == BodyKind::Sheet {
         return add_sheets(ctx, targets, tools);
     }
@@ -1704,7 +1726,7 @@ fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) ->
 ///
 /// # Errors
 /// [`ParameterError::NothingRemoved`] if no tool shares volume with any body; the errors of the booleans.
-pub(crate) fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
+fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
     let mut overlap = false;
     for (i, &t) in targets.iter().enumerate() {
         let ts: Vec<BodyId> = if i + 1 == targets.len() {

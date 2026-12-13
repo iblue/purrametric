@@ -1127,10 +1127,14 @@ pub enum Seed {
         /// the bodies as the scope. Any operation but `newBody` takes solids.
         operation: ToolOperation,
     },
-    /// Features before the pattern or the mirror, regenerated again for every copy in the order of the part.
+    /// Features before the pattern or the mirror, regenerated again for every copy in the order of the part; with
+    /// Geometry pattern what they built copied instead.
     Features {
         /// The features.
         features: Vec<NameId>,
+        /// Geometry pattern: the tools the features built are copied and applied with the operation of each feature,
+        /// and only the features that build no tools are regenerated again on the copies.
+        geometry: bool,
     },
     /// Construction planes, each copied as a construction plane of its own.
     Planes {
@@ -1147,14 +1151,14 @@ impl Seed {
     /// use pm_protocol::NameId;
     /// use pm_protocol::feature::{Seed, ToolOperation};
     ///
-    /// assert_eq!(Seed::Features { features: vec![NameId(4)] }.names(), [NameId(4)]);
+    /// assert_eq!(Seed::Features { features: vec![NameId(4)], geometry: false }.names(), [NameId(4)]);
     /// let operation = ToolOperation::Add { scope: vec![NameId(2)] };
     /// assert_eq!(Seed::Bodies { bodies: vec![NameId(1)], operation }.names(), [NameId(1), NameId(2)]);
     /// ```
     pub fn names(&self) -> Vec<NameId> {
         match self {
             Seed::Bodies { bodies, operation } => bodies.iter().chain(operation.scope()).copied().collect(),
-            Seed::Features { features } => features.clone(),
+            Seed::Features { features, .. } => features.clone(),
             Seed::Planes { planes } => planes.clone(),
         }
     }

@@ -1,7 +1,8 @@
 // What a pattern or a mirror copies, its seed, on their pages: bodies, each picked by one of its faces in the 3D view,
 // with what happens to their copies (as to the tool bodies of an extrusion: new bodies, or added to, removed from or
-// intersected with bodies); features, each picked by its row in the feature tree; or construction planes. Which
-// features can be copied, and how, is the kernel's decision when the feature regenerates.
+// intersected with bodies); features, each picked by its row in the feature tree, regenerated again at every copy or,
+// as a Geometry pattern, copied as they built; or construction planes. Which features can be copied, and how, is the
+// kernel's decision when the feature regenerates.
 import type { NameId, Revived, Seed, ToolOperation } from '@purrametric/protocol';
 import { type AppState, inputView } from '@purrametric/store';
 
@@ -51,18 +52,21 @@ export function startingSeed(state: AppState): SeedSpec {
   const features = selected.filter((f) => !NO_SEED_KINDS.has(f.spec.type)).map((f) => f.name);
   const planes = selected.filter((f) => f.spec.type === 'plane').map((f) => f.name);
   if (features.length > 0) {
-    return { type: 'features', features };
+    return { type: 'features', features, geometry: false };
   }
   return planes.length > 0 ? { type: 'planes', planes } : bodiesSeed(startingBodies(state));
 }
 
-/** The seed of the kind `kind` with the names `names`; bodies with the operation of their copies in `seed`, if it has bodies. */
+/**
+ * The seed of the kind `kind` with the names `names`; bodies with the operation of their copies in `seed`, if it has
+ * bodies; features with Geometry pattern as in `seed`, if it has features, else without.
+ */
 function seedOf(kind: SeedKind, names: readonly NameId[], seed?: SeedSpec): SeedSpec {
   switch (kind) {
     case 'bodies':
       return seed?.type === 'bodies' ? { ...seed, bodies: names } : bodiesSeed(names);
     case 'features':
-      return { type: 'features', features: names };
+      return { type: 'features', features: names, geometry: seed?.type === 'features' && seed.geometry };
     case 'planes':
       return { type: 'planes', planes: names };
   }
@@ -186,7 +190,8 @@ export interface SeedRowsProps<S> {
 
 /**
  * The rows of a seed: its kind, the selection box of its kind, for bodies the operation of their copies with its
- * scope, and whether the copies take the visual properties of their originals.
+ * scope, for features whether they are a Geometry pattern, and whether the copies take the visual properties of their
+ * originals.
  */
 export function SeedRows<S>({ fields, spec, seed, change, setSeed, propagate, setPropagate }: SeedRowsProps<S>) {
   return (
@@ -205,6 +210,13 @@ export function SeedRows<S>({ fields, spec, seed, change, setSeed, propagate, se
           scope={fields.scope}
           spec={spec}
           change={change}
+        />
+      )}
+      {seed.type === 'features' && (
+        <CheckField
+          label="seed.geometry"
+          checked={seed.geometry}
+          change={(geometry) => setSeed({ ...seed, geometry })}
         />
       )}
       <CheckField label="seed.propagate" checked={propagate} change={setPropagate} />

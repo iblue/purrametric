@@ -867,6 +867,11 @@ fn seed_view(seed: &KernelSeed, names: &mut NameTable) -> Seed {
         },
         KernelSeed::Features(features) => Seed::Features {
             features: features.iter().map(|f| names.id(f)).collect(),
+            geometry: false,
+        },
+        KernelSeed::Geometry(features) => Seed::Features {
+            features: features.iter().map(|f| names.id(f)).collect(),
+            geometry: true,
         },
         KernelSeed::Planes(planes) => Seed::Planes {
             planes: planes.iter().map(|r| names.id(r.name())).collect(),
@@ -894,9 +899,14 @@ fn kernel_seed(seed: &Seed, input: &mut Input<'_>, names: &NameTable) -> Result<
                 .map(|&id| reference(id, input, names))
                 .collect::<Result<_, _>>()?,
         )),
-        Seed::Features { features } => Ok(KernelSeed::Features(
-            features.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?,
-        )),
+        Seed::Features { features, geometry } => {
+            let features = features.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?;
+            Ok(if *geometry {
+                KernelSeed::Geometry(features)
+            } else {
+                KernelSeed::Features(features)
+            })
+        }
     }
 }
 

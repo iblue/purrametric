@@ -39,8 +39,8 @@ use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 use crate::state::State;
 use crate::tool::{
-    OnFaces, SideFaces, THROUGH_ALL_MARGIN, ThinWall, Tool, add, bodies_box, marker, outside_solids, prism,
-    resolve_profile, resolve_scope,
+    OnFaces, SideFaces, THROUGH_ALL_MARGIN, ThinWall, Tool, ToolOperation, bodies_box, marker, outside_solids, prism,
+    resolve_profile,
 };
 
 /// Material grown from chains of a sketch in its plane up to the bodies, added to them.
@@ -143,6 +143,12 @@ impl RibFeature {
         self.profile.iter().chain(&self.scope).collect()
     }
 
+    /// What the ribs do with their tools, the addition to the bodies of the scope, and the index of the first
+    /// reference of the scope among [`RibFeature::references`].
+    pub(crate) fn tool_operation(&self) -> (ToolOperation, usize) {
+        (ToolOperation::Add(self.scope.clone()), self.profile.len())
+    }
+
     /// Replaces reference number `index` in the order of [`RibFeature::references`], when it is refreshed.
     ///
     /// # Preconditions
@@ -176,7 +182,7 @@ impl RibFeature {
     /// Regenerates the feature by the rule of the module:
     ///
     /// 1. **Profile:** the curves resolved, all entities of one planar sketch ([`resolve_profile`]).
-    /// 2. **Scope:** the solids resolved ([`resolve_scope`]).
+    /// 2. **Scope:** the solids resolved ([`ToolOperation::resolve_scope`]).
     /// 3. **Thickness:** every thickness above 0 ([`ThinWall::check`]); the slab runs from −b to f along the normal of
     ///    the sketch ([`ThinWall::distances`]).
     /// 4. **Chains:** the contours of the curves ([`pm_sketch::Sketch::contours`]).
@@ -185,7 +191,7 @@ impl RibFeature {
     ///    ([`prism`], its sides apart); the slab less copies of the bodies of the scope whose boxes meet it, which keep
     ///    the names of their faces ([`outside_solids`]); of the pieces the ribs, by the names of their faces; each rib
     ///    with its faces side by side on one surface merged.
-    /// 7. **Result:** the ribs of all chains united with the bodies of the scope ([`add`]).
+    /// 7. **Result:** the ribs of all chains united with the bodies of the scope ([`ToolOperation::apply`]).
     ///
     /// # Postconditions
     /// On success, the bodies of the scope united with the ribs; every face of a rib that remains is named
@@ -218,7 +224,8 @@ impl RibFeature {
             &[EntityKind::SketchEntity],
             OnFaces::Refused,
         )?;
-        let targets = resolve_scope(ctx, &self.scope, self.profile.len())?;
+        let (operation, first) = self.tool_operation();
+        let targets = operation.resolve_scope(ctx, first)?;
         self.wall.check().map_err(FeatureError::Parameter)?;
         let entry = ctx.input().sketch_at(chosen.sketch);
         let sketch = &entry.sketch;
@@ -240,7 +247,7 @@ impl RibFeature {
         for contour in &contours {
             ribs.extend(slab.ribs(ctx, sketch, contour, &targets)?);
         }
-        add(ctx, &targets, &ribs)
+        operation.apply(ctx, &targets, &ribs)
     }
 }
 

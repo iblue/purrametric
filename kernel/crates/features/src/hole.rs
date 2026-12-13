@@ -31,9 +31,7 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
-use crate::tool::{
-    EdgeNames, SideFaces, THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body,
-};
+use crate::tool::{EdgeNames, SideFaces, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, swept_body};
 
 /// The full angle of the point of the usual twist drill (DIN 1412), in rad: 118°. The default of
 /// [`HoleShape::tip_angle`]; it depends on nothing in the kernel, only on the tool that drills the hole.
@@ -95,7 +93,8 @@ pub enum HoleEnd {
 /// Measures are finished numbers in mm and rad: expressions are evaluated by the application before it regenerates
 /// the feature.
 ///
-/// A hole always removes material: it has no [`crate::ToolOperation`], and the scope stands in the feature.
+/// A hole always removes material: the scope stands in the feature, and its operation is the removal from it
+/// ([`HoleFeature::tool_operation`]).
 ///
 /// Invariant: at least one location. Established by [`HoleFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
@@ -274,6 +273,12 @@ impl HoleFeature {
         self.locations.iter().chain(&self.scope).collect()
     }
 
+    /// What the holes do with their tools, the removal from the bodies of the scope, and the index of the first
+    /// reference of the scope among [`HoleFeature::references`].
+    pub(crate) fn tool_operation(&self) -> (ToolOperation, usize) {
+        (ToolOperation::Remove(self.scope.clone()), self.locations.len())
+    }
+
     /// Replaces reference number `index` in the order of [`HoleFeature::references`], when it is refreshed.
     ///
     /// # Preconditions
@@ -337,7 +342,8 @@ impl HoleFeature {
     /// lie apart in one step.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         self.check().map_err(FeatureError::Parameter)?;
-        let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
+        let (operation, first) = self.tool_operation();
+        let targets = operation.resolve_scope(ctx, first)?;
         let instances = self.instances(ctx)?;
         let indices = self.indices(ctx, &targets);
         let reach_box = bodies_box(ctx.input(), &targets, &Transform::IDENTITY);
@@ -359,18 +365,23 @@ impl HoleFeature {
                 radial: instance.radial,
             });
             let start = ctx.created(Token::Start, instance.sources.clone());
-            tools.push(swept_body(
+            let body = swept_body(
                 ctx,
                 &loops,
                 plane,
                 ToolMotion::Revolve(&axis, TAU),
-                start,
+                start.clone(),
                 name,
                 SideFaces::Merged,
                 EdgeNames::Edges,
-            )?);
+            )?;
+            tools.push(Tool {
+                body,
+                marker: start,
+                regions: instance.sources.clone(),
+            });
         }
-        remove(ctx, &targets, &tools)?;
+        operation.apply(ctx, &targets, &tools)?;
         if let Some(thread) = &self.thread {
             let creator = ctx.creator().clone();
             ctx.state_mut().push_thread(ThreadEntry {
@@ -464,7 +475,8 @@ impl HoleFeature {
     /// # Cost
     /// The resolution of the references and, starting at the part, the crossings of one line per body of the scope.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
-        let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
+        let (operation, first) = self.tool_operation();
+        let targets = operation.resolve_scope(ctx, first)?;
         let instances = self.instances(ctx)?;
         let indices = self.indices(ctx, &targets);
         let reach_box = bodies_box(ctx.input(), &targets, &Transform::IDENTITY);

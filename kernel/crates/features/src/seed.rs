@@ -1,8 +1,8 @@
 //! What a pattern or a mirror copies, its seed: bodies, features, or construction planes. A copy of bodies is a copy of
 //! each body moved by the motion of the copy ([`crate::copies::image`]); the copies of all instances are then the tools
 //! of the operation of the seed, as the tools of an extrude are ([`ToolOperation::apply`]). A copy of a construction
-//! plane is a new plane
-//! through the image of the plane. A copy of features is the seed features regenerated again where
+//! plane is a new plane through the image of the plane. With Geometry pattern a copy of features copies what the seed
+//! features built ([`crate::geometry_seed`]). Without, a copy of features is the seed features regenerated again where
 //! the motion puts them, by one rule for every feature:
 //!
 //! 1. **A sketch a seed feature uses moves**: the copy sees it with its frame moved ([`State::move_sketch`]), and with
@@ -22,9 +22,10 @@ use pm_numerics::{Box3, Transform};
 use pm_sketch::{SketchEdit, SketchRef};
 use pm_topology::{BodyId, BodyKind};
 
-use crate::copies::{CopyOf, copy_threads, image};
-use crate::error::{FeatureError, ParameterError};
+use crate::copies::{CopyOf, Creator, copy_threads, image};
+use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::Feature;
+use crate::geometry_seed::GeometrySeeds;
 use crate::parameter::FeatureParameter;
 use crate::plane_choice::ChosenPlane;
 use crate::reference::{Located, Need};
@@ -53,6 +54,11 @@ pub enum Seed {
     /// Features of the part before the pattern or the mirror, by their names, regenerated again for each copy in the
     /// order of the part.
     Features(Vec<Name>),
+    /// Features of the part before the pattern or the mirror, by their names, whose geometry is copied (Geometry
+    /// pattern): the tools a seed feature built, copied and moved, applied with the operation of that feature; a seed
+    /// feature that builds no tools regenerated again on the copies; a Geometry pattern among them standing for its
+    /// seeds and their copies.
+    Geometry(Vec<Name>),
     /// Construction planes, each copied as a construction plane of its own; the sketches on them are not copied.
     Planes(Vec<Reference>),
 }
@@ -99,7 +105,7 @@ impl Seed {
         match self {
             Seed::Bodies { bodies, operation } => bodies.iter().chain(operation.scope()).collect(),
             Seed::Planes(references) => references.iter().collect(),
-            Seed::Features(_) => Vec::new(),
+            Seed::Features(_) | Seed::Geometry(_) => Vec::new(),
         }
     }
 
@@ -108,22 +114,34 @@ impl Seed {
         match self {
             Seed::Bodies { bodies, operation } => bodies.iter_mut().chain(operation.scope_mut()).collect(),
             Seed::Planes(references) => references.iter_mut().collect(),
-            Seed::Features(_) => Vec::new(),
+            Seed::Features(_) | Seed::Geometry(_) => Vec::new(),
         }
     }
 
-    /// The seed features by their names; none for bodies and planes.
+    /// The seed features by their names, with or without Geometry pattern; none for bodies and planes.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::Seed;
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// assert_eq!(Seed::Geometry(vec![extrude.clone()]).features(), [extrude.clone()]);
+    /// assert_eq!(Seed::Features(vec![extrude.clone()]).features(), [extrude]);
+    /// assert!(Seed::bodies(Vec::new()).features().is_empty());
+    /// ```
     pub fn features(&self) -> &[Name] {
         match self {
             Seed::Bodies { .. } | Seed::Planes(_) => &[],
-            Seed::Features(features) => features,
+            Seed::Features(features) | Seed::Geometry(features) => features,
         }
     }
 
     /// The seed resolved in `ctx`: the bodies its references at `first` and after resolve to, ordered by name, with
-    /// the bodies of the scope of their operation ([`ToolOperation::resolve_scope`]); the planes they resolve to, each with [`Need::One`], each once, in their order; or the seed features found among the
-    /// features before the one of `ctx`, in the order of the part. A suppressed seed
-    /// feature is in the part as if it were not: it is left out.
+    /// the bodies of the scope of their operation ([`ToolOperation::resolve_scope`]); the planes they resolve to, each
+    /// with [`Need::One`], each once, in their order; or the seed features found among the features before the one of
+    /// `ctx`, in the order of the part ([`seed_features`]), with Geometry pattern as [`GeometrySeeds::resolve`]
+    /// resolves them. A suppressed seed feature is in the part as if it were not: it is left out.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a body or a plane that does not resolve; [`ParameterError::TooFewBodies`],
@@ -134,7 +152,7 @@ impl Seed {
     /// not before the one of `ctx`; [`ParameterError::NotPatternable`] for a feature that changes no body or has
     /// nothing that moves with a copy (no sketch and no object of an earlier seed feature);
     /// [`ParameterError::SketchOnFaces`] for the first sketch by name that the seed features use and that lies on
-    /// Faces.
+    /// Faces. For Geometry pattern those of [`GeometrySeeds::resolve`].
     ///
     /// # Cost
     /// The resolutions of the bodies; O(features of the part + references of the seed features) for features.
@@ -182,46 +200,77 @@ impl Seed {
             }
             Seed::Features(names) => {
                 let earlier = ctx.earlier();
-                for name in names {
-                    if !earlier.iter().any(|f| f.name() == name) {
-                        return Err(FeatureError::Parameter(ParameterError::SeedNotBefore {
-                            feature: name.clone(),
-                        }));
-                    }
-                }
-                let features: Vec<&'r Feature> = earlier
-                    .iter()
-                    .filter(|f| names.contains(f.name()) && !f.is_suppressed())
+                let features: Vec<&'r Feature> = seed_features(earlier, names)?
+                    .into_iter()
+                    .map(|k| &earlier[k])
                     .collect();
-                if features.is_empty() {
-                    return Err(FeatureError::Parameter(ParameterError::TooFewFeatures { count: 0 }));
-                }
+                let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
                 for (k, feature) in features.iter().enumerate() {
-                    if !moves(ctx.input(), feature, &features[..k]) {
+                    if !moves(ctx.input(), feature, &names[..k]) {
                         return Err(FeatureError::Parameter(ParameterError::NotPatternable {
                             feature: feature.name().clone(),
                         }));
                     }
                 }
-                if let Some(sketch) = used_sketches(ctx.input(), &features)
-                    .into_iter()
-                    .find(|s| ctx.input().sketch(s).is_some_and(|entry| entry.faces().is_some()))
-                {
-                    return Err(FeatureError::Parameter(ParameterError::SketchOnFaces { sketch }));
-                }
+                sketches_in_planes(ctx.input(), &features)?;
                 Ok(Seeds::Features(features))
             }
+            Seed::Geometry(names) => GeometrySeeds::resolve(ctx, names).map(Seeds::Geometry),
         }
     }
 }
 
+/// The seed features `names` found among `earlier`, the features before the pattern or the mirror, by their indices
+/// there, in the order of the part; a suppressed seed feature is in the part as if it were not: it is left out.
+///
+/// # Errors
+/// [`ParameterError::SeedNotBefore`] for a name of no feature of `earlier`; [`ParameterError::TooFewFeatures`] if no
+/// feature is left.
+///
+/// # Cost
+/// O(features of the part · seed features).
+pub(crate) fn seed_features(earlier: &[Feature], names: &[Name]) -> Result<Vec<usize>, FeatureError> {
+    if let Some(name) = names.iter().find(|name| !earlier.iter().any(|f| f.name() == *name)) {
+        return Err(FeatureError::Parameter(ParameterError::SeedNotBefore {
+            feature: name.clone(),
+        }));
+    }
+    let found: Vec<usize> = earlier
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| names.contains(f.name()) && !f.is_suppressed())
+        .map(|(k, _)| k)
+        .collect();
+    if found.is_empty() {
+        return Err(FeatureError::Parameter(ParameterError::TooFewFeatures { count: 0 }));
+    }
+    Ok(found)
+}
+
+/// Checks that no sketch `features` use lies on Faces: a copy moves the sketches it uses, and a sketch on Faces has no
+/// frame that a motion carries.
+///
+/// # Errors
+/// [`ParameterError::SketchOnFaces`] for the first such sketch by name.
+pub(crate) fn sketches_in_planes(input: &State, features: &[&Feature]) -> Result<(), FeatureError> {
+    match used_sketches(input, features)
+        .into_iter()
+        .find(|s| input.sketch(s).is_some_and(|entry| entry.faces().is_some()))
+    {
+        Some(sketch) => Err(FeatureError::Parameter(ParameterError::SketchOnFaces { sketch })),
+        None => Ok(()),
+    }
+}
+
 /// Whether `feature` has something that moves with a copy: it changes bodies (it is no construction feature,
-/// [`Feature::is_construction`]: no sketch, no construction plane, point or curve), and it holds content in space
-/// itself that the copy carries ([`Feature::holds_content_in_space`]: the cage of a Subd feature, the bodies of an
-/// import), or one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed
-/// features before it (rule 2).
-fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
-    if feature.is_construction() {
+/// [`Feature::is_construction`]: no sketch, no construction plane, point or curve), it builds from the state it is
+/// regenerated on (it is no pattern or mirror with Geometry pattern, which copies the tools its seed features built
+/// in their own inputs, where no copy moves them), and it holds content in space itself that the copy carries
+/// ([`Feature::holds_content_in_space`]: the cage of a Subd feature, the bodies of an import), or one of its
+/// references names an object of a sketch (rule 1) or an object of one of the features `seeds`, whose objects the
+/// copy replaces by their copies (rule 2).
+pub(crate) fn moves(input: &State, feature: &Feature, seeds: &[Name]) -> bool {
+    if feature.is_construction() || matches!(feature.seed(), Some(Seed::Geometry(_))) {
         return false;
     }
     if feature.holds_content_in_space() {
@@ -230,7 +279,7 @@ fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
     feature.references().iter().any(|reference| {
         let name = reference.name();
         let of_sketch = name.owning_feature().is_some_and(|f| input.sketch(&f).is_some());
-        let of_seed = name.features().iter().any(|f| before.iter().any(|b| b.name() == f));
+        let of_seed = name.features().iter().any(|f| seeds.contains(f));
         of_sketch || of_seed
     })
 }
@@ -368,13 +417,16 @@ pub(crate) enum Seeds<'f> {
     },
     /// The seed features, in the order of the part.
     Features(Vec<&'f Feature>),
+    /// The seed features with Geometry pattern.
+    Geometry(GeometrySeeds<'f>),
     /// The construction planes, by their indices in the planes of the state.
     Planes(Vec<u32>),
 }
 
 impl Seeds<'_> {
     /// The box of what the seed is in `state`: the box of the bodies; of the faces the seed features created (those
-    /// whose owning feature is a seed feature), empty if they left none; or of the unit squares of the planes about
+    /// whose owning feature is a seed feature), with Geometry pattern also those of the seeds of a Geometry pattern
+    /// among them ([`GeometrySeeds::names`]), empty if they left none; or of the unit squares of the planes about
     /// their origins (origin ± x ± y of their frames), which tell turned planes apart that share their origin.
     ///
     /// # Cost
@@ -386,24 +438,10 @@ impl Seeds<'_> {
                 bodies_box(state, &ids, &Transform::IDENTITY)
             }
             Seeds::Features(features) => {
-                let world = state.world();
-                let mut bounds = Box3::empty();
-                for &body in state.bodies() {
-                    for face in world.body(body).faces() {
-                        let seeded = face
-                            .name()
-                            .owning_feature()
-                            .is_some_and(|owner| features.iter().any(|f| *f.name() == owner));
-                        if seeded {
-                            let face_box = state
-                                .box_of(Located::Face(face.id()), &Transform::IDENTITY)
-                                .expect("a face of the topology has a box");
-                            bounds = bounds.union(&face_box);
-                        }
-                    }
-                }
-                bounds
+                let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
+                faces_box(state, &names)
             }
+            Seeds::Geometry(geometry) => faces_box(state, geometry.names()),
             Seeds::Planes(planes) => Box3::from_points(planes.iter().flat_map(|&p| {
                 let frame = state.plane_at(p).frame;
                 let (o, x, y) = (frame.origin(), frame.x(), frame.y());
@@ -412,62 +450,90 @@ impl Seeds<'_> {
         }
     }
 
-    /// Makes the copy `copy` of the seed moved by `motion` (a rigid motion or a reflection) in the state of `ctx`:
-    /// each body copied and moved, a body of its own ([`image`]); or the seed features regenerated again, one after
-    /// the other on the state the one before left, by the rule of this module, each named as the copy and finished as
-    /// every feature is (naming, check). The sketches return to their place afterwards; warnings of the copies are
-    /// kept. With `propagate` the copies keep their cosmetic threads: a seed hole leaves the thread of its copy, and a
-    /// thread on a copied body is copied with it ([`crate::ThreadEntry`] of the copied creator, its placements moved);
-    /// without, a copy has none.
+    /// Makes the copies `copies` of the seed in the state of `ctx`, in their order: per copy each body copied and
+    /// moved, a body of its own ([`image`]); or the seed features regenerated again, one after the other on the state
+    /// the one before left, by the rule of this module, each named as the copy and finished as every feature is
+    /// (naming, check), the sketches back at their place afterwards and the warnings of the copies kept; or a plane
+    /// through the image of each plane. With Geometry pattern all copies at once ([`GeometrySeeds::copy`]). With
+    /// `propagate` the copies keep their cosmetic threads: a seed hole leaves the thread of its copy, and a thread on a
+    /// copied body is copied with it ([`crate::ThreadEntry`] of the copied creator, its placements moved); without, a
+    /// copy has none.
+    ///
+    /// A copy of seed features in which a seed feature has no effect (its tools reach no body of its scope:
+    /// [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`]) is not made:
+    /// the state stays as it was, and the feature of `ctx` warns ([`FeatureWarning::CopyWithoutEffect`]).
     ///
     /// # Returns
-    /// The copies of the bodies, in the order of the bodies, none for features and planes; or, if a seed feature has no effect in
-    /// the copy (its tools reach no body of its scope: [`ParameterError::NoContact`],
-    /// [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`]), that feature, and the copy is not made: the
-    /// state of `ctx` stays as it was.
+    /// The copies of the bodies, in the order of the copies and per copy of the bodies; none for features and planes.
+    ///
+    /// # Preconditions
+    /// The motion of every copy is a rigid motion or a reflection.
     ///
     /// # Errors
-    /// The seed feature that fails in the copy, with its error there.
+    /// [`FeatureError::Instance`] with the index of the copy, the seed feature or sketch that fails in it and its error
+    /// there ([`InstanceCopy::failed`]); with Geometry pattern those of [`GeometrySeeds::copy`].
     ///
     /// # Cost
-    /// Per body a copy, O(objects of the body); per seed feature its regeneration, and per moved sketch a clone.
+    /// Per copy and body a copy, O(objects of the body); per copy and seed feature its regeneration, and per moved
+    /// sketch a clone; with Geometry pattern that of [`GeometrySeeds::copy`].
     pub(crate) fn copy(
         &self,
         ctx: &mut Regeneration<'_>,
-        motion: &Transform,
-        copy: &CopyOf,
+        copies: &[InstanceCopy],
         propagate: bool,
-        values: &[SeedValue],
-    ) -> Result<Copied, (Name, FeatureError)> {
+    ) -> Result<Vec<BodyId>, FeatureError> {
         match self {
             Seeds::Bodies { bodies, .. } => {
                 let ids: Vec<BodyId> = bodies.iter().map(|(_, body)| *body).collect();
-                if propagate {
-                    copy_threads(ctx.state_mut(), &ids, motion, copy);
+                let mut made = Vec::with_capacity(ids.len() * copies.len());
+                for instance in copies {
+                    if propagate {
+                        copy_threads(ctx.state_mut(), &ids, &instance.motion, &instance.copy);
+                    }
+                    for &body in &ids {
+                        made.push(
+                            image(ctx, body, &instance.motion, instance.copy.instance.as_ref())
+                                .expect("a rigid motion or a reflection has an image of every body"),
+                        );
+                    }
                 }
-                Ok(Copied::Made(
-                    ids.iter()
-                        .map(|&body| {
-                            image(ctx, body, motion, copy.instance.as_ref())
-                                .expect("a rigid motion has an image of every body")
-                        })
-                        .collect(),
-                ))
+                Ok(made)
             }
-            Seeds::Features(features) => copy_features(ctx, features, motion, copy, propagate, values),
-            Seeds::Planes(planes) => {
-                for &plane in planes {
-                    let entry = ctx.state().plane_at(plane);
-                    let (origin, normal) = (entry.frame.origin(), entry.frame.z());
-                    let image = ChosenPlane::free(motion.apply_point(origin), motion.apply_vector(normal));
-                    let copied = PlaneEntry {
-                        name: copy.copied(&entry.name),
-                        frame: image.frame(false),
-                        parallel_to_z: image.parallel_to_z,
-                    };
-                    ctx.state_mut().push_plane(copied);
+            Seeds::Features(features) => {
+                for instance in copies {
+                    match copy_features(ctx, features, instance, propagate) {
+                        Ok(Copied::Made) => {}
+                        Ok(Copied::WithoutEffect(feature)) => ctx.warn(FeatureWarning::CopyWithoutEffect {
+                            index: instance.index,
+                            feature,
+                        }),
+                        Err((feature, error)) => return Err(instance.failed(feature, error)),
+                    }
                 }
-                Ok(Copied::Made(Vec::new()))
+                Ok(Vec::new())
+            }
+            Seeds::Geometry(geometry) => {
+                geometry.copy(ctx, copies, propagate)?;
+                Ok(Vec::new())
+            }
+            Seeds::Planes(planes) => {
+                for instance in copies {
+                    for &plane in planes {
+                        let entry = ctx.state().plane_at(plane);
+                        let (origin, normal) = (entry.frame.origin(), entry.frame.z());
+                        let image = ChosenPlane::free(
+                            instance.motion.apply_point(origin),
+                            instance.motion.apply_vector(normal),
+                        );
+                        let copied = PlaneEntry {
+                            name: instance.copy.copied(&entry.name),
+                            frame: image.frame(false),
+                            parallel_to_z: image.parallel_to_z,
+                        };
+                        ctx.state_mut().push_plane(copied);
+                    }
+                }
+                Ok(Vec::new())
             }
         }
     }
@@ -492,32 +558,53 @@ impl Seeds<'_> {
             return Ok(());
         }
         let world = ctx.state().world();
-        let tools: Vec<Tool> = copies
-            .iter()
-            .map(|&body| {
-                let copy = world.body(body);
-                Tool {
-                    body,
-                    marker: copy.faces().next().expect("a copy of a solid has faces").name().clone(),
-                    regions: vec![copy.name().clone()],
-                }
-            })
-            .collect();
+        let tools: Vec<Tool> = copies.iter().map(|&body| Tool::of_copy(world, body)).collect();
         operation.apply(ctx, scope, &tools)
     }
 }
 
-/// The seed features `features` regenerated as the copy `copy` moved by `motion` ([`Seeds::copy`]).
+/// One copy a pattern or a mirror makes of its seed: the index of its instance, the copy that names what it makes, its
+/// motion, and the numbers of the seed it varies.
+///
+/// Invariant: `motion` is a rigid motion or a reflection; `values` are numbers of the seed features or of the sketches
+/// they use ([`seed_value`]), empty for a mirror and with Geometry pattern. Established by the pattern or the mirror
+/// that places its instances.
+///
+/// # Cost
+/// The copy (16 bytes), the motion (96 bytes) and a value per varied number.
+#[derive(Clone, Debug)]
+pub(crate) struct InstanceCopy {
+    /// The index of the instance of a pattern; none for the image of a mirror.
+    pub(crate) index: Option<(u32, u32)>,
+    /// The copy, which names what it makes.
+    pub(crate) copy: CopyOf,
+    /// The motion that moves the seed to the copy.
+    pub(crate) motion: Transform,
+    /// The numbers of the seed in this copy.
+    pub(crate) values: Vec<SeedValue>,
+}
+
+impl InstanceCopy {
+    /// The failure of the pattern or the mirror where `feature`, a seed feature or a sketch it uses, fails with `error`
+    /// in this copy: [`FeatureError::Instance`] with the index of the copy.
+    pub(crate) fn failed(&self, feature: Name, error: FeatureError) -> FeatureError {
+        FeatureError::Instance {
+            index: self.index,
+            feature,
+            error: Box::new(error),
+        }
+    }
+}
+
+/// The seed features `features` regenerated as the copy `instance` ([`Seeds::copy`]).
 ///
 /// # Errors
-/// The seed feature that failed with its error, unless the error is that it has no effect.
+/// The seed feature or the sketch that failed with its error, unless the error is that the feature has no effect.
 fn copy_features(
     ctx: &mut Regeneration<'_>,
     features: &[&Feature],
-    motion: &Transform,
-    copy: &CopyOf,
+    instance: &InstanceCopy,
     propagate: bool,
-    values: &[SeedValue],
 ) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);
@@ -525,7 +612,8 @@ fn copy_features(
     let warnings = ctx.state().warnings().to_vec();
     let mut state = ctx.state().clone();
     for sketch in &sketches {
-        let dimensions: Vec<SketchEdit> = values
+        let dimensions: Vec<SketchEdit> = instance
+            .values
             .iter()
             .filter(|(feature, _, _)| feature == sketch)
             .filter_map(|(_, number, value)| match number {
@@ -541,34 +629,19 @@ fn copy_features(
                 .solve_sketch_with(sketch, &dimensions)
                 .map_err(|error| (sketch.clone(), FeatureError::Sketch(error)))?;
         }
-        state.move_sketch(sketch, motion);
+        state.move_sketch(sketch, &instance.motion);
     }
+    let creator = |feature: &Feature| Creator::copying(feature.name().clone(), instance.copy.clone());
     for (k, seed) in features.iter().enumerate() {
         let mut feature = (*seed).clone();
-        for (index, reference) in seed.references().iter().enumerate() {
-            let mapped = copy.mapped(reference.name(), &names[..k]);
-            if !mapped.same_node(reference.name()) {
-                feature.set_reference(index, Reference::restore(reference.kind(), mapped));
-            }
-        }
-        if motion.is_mirror() {
-            feature.reflect(&state);
-        }
-        feature.carry(motion);
-        for (_, number, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
+        for (_, number, value) in instance.values.iter().filter(|(name, _, _)| name == seed.name()) {
             if let VariedNumber::Parameter(parameter) = number {
                 // The values of an instance are of real numbers its seed features have ([`seed_value`]).
                 feature = feature.with_number(*parameter, Number::Real(*value));
             }
         }
-        let next = {
-            let mut nested = ctx.copying(&feature, &state, copy.clone());
-            feature
-                .regenerate(&mut nested)
-                .and_then(|()| nested.finish())
-                .map(|()| nested.into_parts().0)
-        };
-        state = match next {
+        let mapped = |name: &Name| instance.copy.mapped(name, &names[..k]);
+        state = match regenerated_copy(ctx, &feature, &state, creator(seed), mapped, &instance.motion) {
             Ok(next) => next,
             Err(error) if without_effect(&error) => return Ok(Copied::WithoutEffect(seed.name().clone())),
             Err(error) => return Err((seed.name().clone(), error)),
@@ -580,7 +653,43 @@ fn copy_features(
     }
     state.prepend_warnings(&warnings);
     *ctx.state_mut() = state;
-    Ok(Copied::Made(Vec::new()))
+    Ok(Copied::Made)
+}
+
+/// The seed feature `seed` regenerated in `state` as a copy moved by `motion` (a rigid motion or a reflection), by the
+/// rule of this module: every reference whose name `mapped` changes names the copy of its object instead (rule 2), the
+/// feature is taken into the mirror image under a reflection ([`Feature::reflect`]) and what it holds in space is
+/// carried ([`Feature::carry`]); then it regenerates in a context of the feature of `ctx` that names what it creates
+/// with `creator`, and finishes as every feature does (naming, check).
+///
+/// # Returns
+/// The state after the copy, with only the warnings of the copy.
+///
+/// # Preconditions
+/// The sketches `seed` uses are moved in `state` by `motion` (rule 1).
+///
+/// # Errors
+/// The error of the feature in the copy, and of the check of its result.
+///
+/// # Cost
+/// A clone of the feature, its regeneration and its end.
+pub(crate) fn regenerated_copy(
+    ctx: &Regeneration<'_>,
+    seed: &Feature,
+    state: &State,
+    creator: Creator,
+    mapped: impl Fn(&Name) -> Name,
+    motion: &Transform,
+) -> Result<State, FeatureError> {
+    let mut feature = seed.with_references_mapped(mapped);
+    if motion.is_mirror() {
+        feature.reflect(state);
+    }
+    feature.carry(motion);
+    let mut nested = ctx.copying(&feature, state, creator);
+    feature.regenerate(&mut nested)?;
+    nested.finish()?;
+    Ok(nested.into_parts().0)
 }
 
 /// Whether `error` says that a feature has no effect: its tools reach no body of its scope (an addition that touches
@@ -594,10 +703,35 @@ fn without_effect(error: &FeatureError) -> bool {
     )
 }
 
-/// What a copy of a seed made ([`Seeds::copy`]).
-pub(crate) enum Copied {
-    /// The copy is made; the copies of the bodies, in the order of the bodies, none for features.
-    Made(Vec<BodyId>),
+/// What a copy of seed features made ([`copy_features`]).
+enum Copied {
+    /// The copy is made.
+    Made,
     /// The copy is not made: this seed feature has no effect there.
     WithoutEffect(Name),
+}
+
+/// The box of the faces of the bodies of `state` that the features `owners` created: those whose owning feature is
+/// one of them ([`Name::owning_feature`]), empty if there is none.
+///
+/// # Cost
+/// O(faces of the part · owners), plus a box per such face.
+fn faces_box(state: &State, owners: &[Name]) -> Box3 {
+    let world = state.world();
+    let mut bounds = Box3::empty();
+    for &body in state.bodies() {
+        for face in world.body(body).faces() {
+            if face
+                .name()
+                .owning_feature()
+                .is_some_and(|owner| owners.contains(&owner))
+            {
+                let face_box = state
+                    .box_of(Located::Face(face.id()), &Transform::IDENTITY)
+                    .expect("a face of the topology has a box");
+                bounds = bounds.union(&face_box);
+            }
+        }
+    }
+    bounds
 }

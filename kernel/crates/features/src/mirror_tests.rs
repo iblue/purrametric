@@ -801,7 +801,7 @@ fn state_with_a_sheet() -> State {
     ));
     let empty = State::empty();
     let operation = Cell::new(None);
-    let mut ctx = Regeneration::new(&maker, &empty, &[], &operation);
+    let mut ctx = Regeneration::new(&maker, &empty, &[], &[], &operation);
     let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let sketch = Name::numbered(None, Token::Sketch, 1);
     let segments = (0..4)
@@ -852,7 +852,7 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_and_knit_to_its_image_wher
             false,
         ));
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(&feature, &input, &[], &operation);
+        let mut ctx = Regeneration::new(&feature, &input, &[], &[], &operation);
         feature.regenerate(&mut ctx)?;
         ctx.finish()?;
         Ok::<State, FeatureError>(ctx.into_parts().0)

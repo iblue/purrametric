@@ -504,7 +504,7 @@ impl LoftFeature {
     }
 
     /// The index of the first reference of the scope in the order of [`LoftFeature::references`].
-    fn first_scope(&self) -> usize {
+    pub(crate) fn first_scope(&self) -> usize {
         self.first_point() + self.points.chosen().filter(|p| p.reference().is_some()).count()
     }
 

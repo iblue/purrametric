@@ -39,12 +39,14 @@ use crate::project_curve::ProjectCurveFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::rib::RibFeature;
+use crate::seed::Seed;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
 use crate::state::State;
 use crate::subd::SubdFeature;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
+use crate::tool::{ProfileResult, ToolOperation};
 use crate::transform::TransformFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
@@ -534,6 +536,23 @@ impl Feature {
         }
     }
 
+    /// The feature with every reference whose name `mapped` changes naming that name instead, of the same kind; the
+    /// others as they are. E.g. a seed feature of a copy, whose references to objects of earlier seed features name
+    /// their copies ([`crate::CopyOf::mapped`]).
+    ///
+    /// # Cost
+    /// A clone of the feature and a call of `mapped` per reference.
+    pub(crate) fn with_references_mapped(&self, mapped: impl Fn(&Name) -> Name) -> Feature {
+        let mut feature = self.clone();
+        for (index, reference) in self.references().iter().enumerate() {
+            let name = mapped(reference.name());
+            if !name.same_node(reference.name()) {
+                feature.set_reference(index, Reference::restore(reference.kind(), name));
+            }
+        }
+        feature
+    }
+
     /// The numbers the feature has as it is ([`FeatureParameter`]), with their kinds and values, in a fixed order: the
     /// order each kind of feature lists its numbers in (e.g. the extent or its sides, the offset of the start and the
     /// drafts of an extrusion; the sets of a fillet or a chamfer by their index). E.g. for an application that lets
@@ -742,6 +761,62 @@ impl Feature {
         matches!(self, Feature::Subd(_) | Feature::Import(_))
     }
 
+    /// What the feature does with the tools it builds, and the index of the first reference of its scope among
+    /// [`Feature::references`]: the operation of an Extrude, a Revolve, a Sweep or a Loft with a solid or a thin result,
+    /// the removal of a Hole, the addition of a Rib. None for every other feature, which builds no tools: a surface
+    /// result makes sheets, and the others change the bodies they are given. A Geometry pattern copies these tools
+    /// ([`crate::Seed::Geometry`]).
+    pub(crate) fn tool_operation(&self) -> Option<(ToolOperation, usize)> {
+        let of_profile = |result: &ProfileResult, first: usize| result.operation().map(|op| (op.clone(), first));
+        match self {
+            Feature::Extrude(f) => of_profile(f.result(), f.first_scope()),
+            Feature::Revolve(f) => of_profile(f.result(), f.first_scope()),
+            Feature::Sweep(f) => of_profile(f.result(), f.first_scope()),
+            Feature::Loft(f) => of_profile(f.result(), f.first_scope()),
+            Feature::Hole(f) => Some(f.tool_operation()),
+            Feature::Rib(f) => Some(f.tool_operation()),
+            Feature::Sketch(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Plane(_)
+            | Feature::Point(_)
+            | Feature::Helix(_)
+            | Feature::ProjectCurve(_)
+            | Feature::EditCurve(_)
+            | Feature::Mirror(_)
+            | Feature::Pattern(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_)
+            | Feature::CutWithSurface(_)
+            | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
+            | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
+            | Feature::Freeform(_)
+            | Feature::Knit(_)
+            | Feature::Thicken(_)
+            | Feature::Transform(_)
+            | Feature::Hollow(_)
+            | Feature::MoveFace(_)
+            | Feature::Lip(_)
+            | Feature::Draft(_)
+            | Feature::SplitLine(_)
+            | Feature::Subd(_)
+            | Feature::Import(_) => None,
+        }
+    }
+
+    /// The seed of the feature if it is a pattern or a mirror; none for every other feature.
+    pub(crate) fn seed(&self) -> Option<&Seed> {
+        match self {
+            Feature::Pattern(f) => Some(f.seed()),
+            Feature::Mirror(f) => Some(f.seed()),
+            _ => None,
+        }
+    }
+
     /// Carries what the feature holds in space by `motion`, a rigid motion or a reflection, for its copy: the cage of a
     /// Subd feature moves ([`SubdFeature::moved`]), the bodies of an import are moved after it reads them
     /// ([`ImportFeature::moved`]). Every other feature places what it builds by a sketch, a face, an edge or a body,
@@ -788,8 +863,8 @@ impl Feature {
     }
 
     /// The names a feature holds besides its references, of objects it finds by name: the seed features of a pattern or
-    /// a mirror ([`crate::Seed::Features`]), the dimensions a pattern runs along and the numbers it varies; none for the
-    /// other kinds.
+    /// a mirror ([`crate::Seed::Features`], [`crate::Seed::Geometry`]), the dimensions a pattern runs along and the
+    /// numbers it varies; none for the other kinds.
     pub fn named(&self) -> Vec<Name> {
         match self {
             Feature::Mirror(f) => f.seed().features().to_vec(),
@@ -1024,7 +1099,7 @@ impl Feature {
     /// The resolution of those references and a few evaluations per number; the context clones `input` in O(1).
     pub fn parameter_locations(&self, input: &State) -> Result<Vec<ParameterLocation>, FeatureError> {
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &[], &operation);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
         match self {
             Feature::Extrude(f) => f.parameter_locations(&mut ctx),
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
@@ -1081,7 +1156,7 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &[], &operation);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
         f.manipulator(&mut ctx).map(Some)
     }
 
@@ -1105,7 +1180,7 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &[], &operation);
+        let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
         f.connectors(&mut ctx, chord, angle).map(Some)
     }
 
@@ -1129,7 +1204,7 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        let mut ctx = Regeneration::new(self, input, earlier, &[], &operation);
         f.markers(&mut ctx).map(Some)
     }
 
@@ -1152,7 +1227,7 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        let mut ctx = Regeneration::new(self, input, earlier, &[], &operation);
         f.markers(&mut ctx).map(Some)
     }
 
@@ -1167,7 +1242,7 @@ impl Feature {
             return None;
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        let mut ctx = Regeneration::new(self, input, earlier, &[], &operation);
         f.direction(&mut ctx)
     }
 
@@ -1186,7 +1261,7 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        let mut ctx = Regeneration::new(self, input, earlier, &[], &operation);
         f.springs(&mut ctx).map(Some)
     }
 }

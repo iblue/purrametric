@@ -1,7 +1,7 @@
 //! The pattern features: copies of the seed (bodies or features, [`crate::Seed`]) at the instances of a linear pattern
 //! (along one or two directions) or of a circular pattern (about an axis, in one or two arms). The seed, the instance
 //! (1, 1), is the original; every other instance is a copy of it moved by the rigid motion of the instance: a body of
-//! its own per body, or the seed features regenerated again there.
+//! its own per body, the seed features regenerated again there, or with Geometry pattern what the seed features built.
 //!
 //! **Instances.** An instance has an index (i, j), each counted from 1 at the seed along a direction, and a rigid
 //! motion. The name of an instance depends only on its index, never on the counts or on the instances skipped, so that
@@ -18,14 +18,14 @@ use pm_numerics::{
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::CopyOf;
-use crate::error::{FeatureError, FeatureWarning, ParameterError};
+use crate::error::{FeatureError, ParameterError};
 use crate::feature::Feature;
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot, OfTwo};
 use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::seed::{Copied, Seed, SeedValue, Seeds, VariedNumber, seed_value};
+use crate::seed::{InstanceCopy, Seed, SeedValue, Seeds, VariedNumber, seed_value};
 use crate::state::State;
 
 /// The index of the seed: the first instance along both directions.
@@ -925,7 +925,7 @@ impl PatternFeature {
     /// Regenerates the pattern:
     ///
     /// 1. **Numbers:** every count at least 1, every spacing and angle above 0, a total angle at most a full turn;
-    ///    the seed not among the instances to skip.
+    ///    the seed not among the instances to skip; with Geometry pattern no number of the seed varied.
     /// 2. **Resolving:** the directions or the axis (`AxisChoice::chosen`: an object gives a line, a normal or
     ///    nothing), each reversed with its flag; a linear direction takes the direction of a line or a normal, the
     ///    axis of a circular pattern needs a line. Then the seed ([`Seed::resolve`]): the bodies by the common rules
@@ -938,13 +938,15 @@ impl PatternFeature {
     ///    box of the seed to the same point within the linear resolution. The images of the centre of the box are
     ///    sorted along x, and only instances whose centres lie within the linear resolution along x are compared. Of
     ///    coinciding instances only the one of the smallest index is made: they are united, the seed always kept.
-    /// 5. **Copies:** per instance that is not skipped, in the order of the indices, per body in the order of their
-    ///    names, a copy moved by the motion of the instance and named after its original with the name of the
-    ///    instance (`copies::image`, [`PatternFeature::instance_name`]); or the seed
-    ///    features regenerated again where the motion puts them ([`crate::Seed`]), each on the state the one before
-    ///    left, the objects they create named as copies with the name of the instance. An instance in which a seed
-    ///    feature has no effect (its tools reach no body of its scope) is not made, and the pattern warns
-    ///    ([`FeatureWarning::CopyWithoutEffect`]).
+    /// 5. **Copies** ([`Seeds::copy`]): per instance that is not skipped, in the order of the indices, per body in the
+    ///    order of their names, a copy moved by the motion of the instance and named after its original with the name
+    ///    of the instance (`copies::image`, [`PatternFeature::instance_name`]); or the seed features regenerated again
+    ///    where the motion puts them ([`crate::Seed`]), each on the state the one before left, the objects they create
+    ///    named as copies with the name of the instance; with Geometry pattern the tools the seed features built copied
+    ///    and applied, all instances in one operation per feature, and the other seed features regenerated again on
+    ///    them ([`crate::geometry_seed`]). An instance in which a seed feature has no effect (its tools reach no body of
+    ///    its scope) is not made, and the pattern warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
+    ///    pattern, whose operations fail as a whole.
     /// 6. **Operation** of the copies of bodies, all instances together ([`crate::seed::Seeds::apply`]): as the tools
     ///    of an extrude, each a body of its own, or all united with, subtracted from or intersected with the bodies of
     ///    the scope.
@@ -958,18 +960,45 @@ impl PatternFeature {
     /// [`ParameterError::AngleNotPositive`], [`ParameterError::AngleAboveFullTurn`] and [`ParameterError::SkipSeed`]
     /// for the numbers; [`FeatureError::Reference`] for a direction, the axis or a body;
     /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; those of [`Seed::resolve`];
-    /// [`ParameterError::DirectionsParallel`]; [`FeatureError::Instance`] with
+    /// [`ParameterError::DirectionsParallel`]; [`ParameterError::GeometryVaried`]; [`FeatureError::Instance`] with
     /// the index for a seed feature that fails in an instance; those of the operation of the copies
-    /// ([`crate::seed::Seeds::apply`]).
+    /// ([`crate::seed::Seeds::apply`]); with Geometry pattern those of
+    /// [`crate::geometry_seed::GeometrySeeds::copy`].
     ///
     /// # Cost
     /// The resolutions; the box of the seed; O(N log N) for N instances to sort them plus the pairs compared; per
     /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them; the booleans of the
     /// operation of the copies; per instance and seed feature its regeneration.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let (seeds, copies) = self.copies(ctx)?;
+        if self.propagate {
+            let feature = ctx.feature().clone();
+            ctx.state_mut().propagate(feature);
+        }
+        let made = seeds.copy(ctx, &copies, self.propagate)?;
+        seeds.apply(ctx, &made)
+    }
+
+    /// Steps 1 to 4 of [`PatternFeature::regenerate`] in `ctx`, the input of the feature: the seed resolved, and per
+    /// instance it makes but the seed, in the order of the indices, its copy with its motion and the numbers of its
+    /// seed ([`PatternFeature::varied_sketches`]).
+    ///
+    /// # Errors
+    /// Those of steps 1 to 4 of [`PatternFeature::regenerate`]: [`ParameterError::GeometryVaried`] for a Geometry
+    /// pattern that varies numbers of its seed ([`PatternFeature::varies_numbers`]).
+    ///
+    /// # Cost
+    /// The resolutions; the box of the seed; O(N log N) for N instances to sort them plus the pairs compared.
+    pub(crate) fn copies<'r>(
+        &self,
+        ctx: &mut Regeneration<'r>,
+    ) -> Result<(Seeds<'r>, Vec<InstanceCopy>), FeatureError> {
         self.layout.check().map_err(FeatureError::Parameter)?;
         if self.skip.contains(&SEED) {
             return Err(FeatureError::Parameter(ParameterError::SkipSeed));
+        }
+        if matches!(self.seed, Seed::Geometry(_)) && self.varies_numbers() {
+            return Err(FeatureError::Parameter(ParameterError::GeometryVaried));
         }
         let Placed {
             seeds,
@@ -981,38 +1010,39 @@ impl PatternFeature {
         let left_out = coinciding(&instances, &bounds);
         instances.retain(|(index, _)| !left_out.contains(index));
         let feature = ctx.feature().clone();
-        if self.propagate {
-            ctx.state_mut().propagate(feature.clone());
-        }
         let features = match &seeds {
             Seeds::Features(features) => features.clone(),
-            Seeds::Bodies { .. } | Seeds::Planes(_) => Vec::new(),
+            Seeds::Bodies { .. } | Seeds::Geometry(_) | Seeds::Planes(_) => Vec::new(),
         };
-        let mut copies = Vec::new();
+        let mut copies = Vec::with_capacity(instances.len());
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
-            let copy = CopyOf {
-                owner: feature.clone(),
-                instance: Some(PatternFeature::instance_name(&feature, *index)),
-            };
             let (motion, values) = self
                 .varied_sketches(&features, ctx.input(), &steps, *index, motion)
                 .map_err(FeatureError::Parameter)?;
-            let copied = seeds
-                .copy(ctx, &motion, &copy, self.propagate, &values)
-                .map_err(|(feature, error)| FeatureError::Instance {
-                    index: Some(*index),
-                    feature,
-                    error: Box::new(error),
-                })?;
-            match copied {
-                Copied::Made(made) => copies.extend(made),
-                Copied::WithoutEffect(feature) => ctx.warn(FeatureWarning::CopyWithoutEffect {
-                    index: Some(*index),
-                    feature,
-                }),
-            }
+            copies.push(InstanceCopy {
+                index: Some(*index),
+                copy: CopyOf {
+                    owner: feature.clone(),
+                    instance: Some(PatternFeature::instance_name(&feature, *index)),
+                },
+                motion,
+                values,
+            });
         }
-        seeds.apply(ctx, &copies)
+        Ok((seeds, copies))
+    }
+
+    /// Whether the pattern varies numbers of its seed from instance to instance, which a Geometry pattern cannot, since
+    /// it solves nothing of its seed features again: an increment of a number ([`Vary::variations`]), a value of a
+    /// modified instance ([`ModifiedInstance::values`]), or Vary sketch along a direction.
+    fn varies_numbers(&self) -> bool {
+        let vary_sketch = match &self.layout {
+            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
+                .chain(second)
+                .any(|direction| direction.vary_sketch),
+            PatternLayout::Circular { .. } => false,
+        };
+        vary_sketch || !self.vary.variations.is_empty() || self.vary.modified.iter().any(|m| !m.values.is_empty())
     }
 
     /// The motion of the copy of the instance `index` and the numbers of its seed ([`Vary`]): per direction with Vary

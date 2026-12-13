@@ -24,7 +24,7 @@ use crate::{
 const R: f64 = 1.0;
 
 /// A plain bore of radius [`R`] with the standard drill point.
-fn plain() -> HoleShape {
+pub(crate) fn plain() -> HoleShape {
     shape(HoleHead::Plain)
 }
 
@@ -55,7 +55,7 @@ fn high_block() -> (Part, usize) {
 }
 
 /// A sketch of points at `points` on `placement`, inserted and regenerated; its index and the names of the points.
-fn points_on(part: &mut Part, placement: PlaneChoice, points: &[(f64, f64)]) -> (usize, Vec<Name>) {
+pub(crate) fn points_on(part: &mut Part, placement: PlaneChoice, points: &[(f64, f64)]) -> (usize, Vec<Name>) {
     let edits: Vec<SketchEdit> = points
         .iter()
         .map(|&(x, y)| SketchEdit::AddPoint {
@@ -74,7 +74,7 @@ fn points_on(part: &mut Part, placement: PlaneChoice, points: &[(f64, f64)]) -> 
 }
 
 /// The references to the points `names` of the sketch at `at`.
-fn located(part: &Part, at: usize, names: &[Name]) -> Vec<Reference> {
+pub(crate) fn located(part: &Part, at: usize, names: &[Name]) -> Vec<Reference> {
     let state = part.state_after(at).expect("computed");
     names
         .iter()
