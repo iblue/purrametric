@@ -21,9 +21,10 @@
 //!                                                             input, on standard output, preserving source directions
 //! pm-testing subd <case>                                        the part file of the cage of a SubD part test on standard
 //!                                                             output
-//! pm-testing translate-fwpart <file.fwpart>                     the part file of a located part file of the earlier
-//!                                                             application on standard output, where the translation
-//!                                                             stopped on standard error
+//! pm-testing translate-fwpart [--measure] <file.fwpart>         the file of a located part or assembly file of the
+//!                                                             earlier application on standard output, where its
+//!                                                             translation stopped on standard error, with
+//!                                                             `--measure` also what the bodies of the part measure
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
 //!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
 //! pm-testing robust --report <file.json>                        the text of the report of an earlier run
@@ -48,11 +49,14 @@
 //! changed until it is approved. `approve` with filters also writes the snapshots of the tests they name that failed
 //! only by counters above their tolerance, more work that the author approves as intended. `translate` builds the part
 //! of a program as the library does, to start a test with `new` from a program written by hand; a feature that fails
-//! ends the part, and the failure goes to standard error. `translate-fwpart` does the same for a part file of the earlier
-//! application that the earlier code base located (see [`pm_fwpart::translate_part`]): the part as far as the
-//! translation went, and the old feature it stopped at with the reason. `run` writes one line per test with its verdict, name and
-//! time, and below it every time and counter the test has a budget for, with the budget, what failed and what changed;
-//! with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! ends the part, and the failure goes to standard error. `translate-fwpart` does the same for a file of the earlier
+//! application that the earlier code base located (see [`pm_api::translation::translated`]): the part as far as the
+//! translation went and the old feature it stopped at with the reason, or the assembly with a stop per part of it; with
+//! `--measure` a line `measure` with the number, volume, area and centroid of the solids of the part and the number and
+//! area of its sheets as JSON, to compare the part with what the earlier kernel builds of the file. `run` writes one
+//! line per test with its verdict, name and time, and below it every time and counter the test has a budget for, with
+//! the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development
+//! server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
 //! reported, so that a run before a commit does not depend on the load of the machine. The last line of `run` sums the
@@ -146,6 +150,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use pm_analysis::{AnalysisBodyRef, MassProperties};
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
@@ -817,44 +822,106 @@ fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
     (pm_api::file::write_part(&translation.part), failure)
 }
 
-/// The part file of the located part file of the earlier application named on the command line, as far as its
-/// translation went, and the old feature it stopped at with the reason; the notes of the translation go to standard
-/// error.
+/// What the bodies of `state` measure, as one JSON object: of the solids their number, their volume in mm³, the area of
+/// their faces in mm² and their common centroid; of the sheets their number and the area of their faces. The volume
+/// and the centroid are `null` where the state has no solid.
+///
+/// # Errors
+/// The body whose integrals do not converge, as a text for the developer.
+///
+/// # Cost
+/// That of [`AnalysisBodyRef::measure`] per body.
+fn measured(state: &pm_features::State) -> Result<serde_json::Value, String> {
+    let world = state.world();
+    let (mut solids, mut solid_area) = (Vec::new(), 0.0);
+    let (mut sheets, mut sheet_area) = (0_usize, 0.0);
+    for &id in state.bodies() {
+        let body = world.body(id);
+        let measure = body
+            .measure()
+            .map_err(|error| format!("{} does not measure: {error:?}", body.name().to_text()))?;
+        match measure.mass {
+            Some(mass) => {
+                solids.push(mass);
+                solid_area += measure.area;
+            }
+            None => {
+                sheets += 1;
+                sheet_area += measure.area;
+            }
+        }
+    }
+    let combined = MassProperties::combined(&solids);
+    Ok(serde_json::json!({
+        "solids": {
+            "count": solids.len(),
+            "volume": combined.map(|mass| mass.volume),
+            "area": solid_area,
+            "centroid": combined.map(|mass| [mass.centroid.x, mass.centroid.y, mass.centroid.z]),
+        },
+        "sheets": {"count": sheets, "area": sheet_area},
+    }))
+}
+
+/// The file of the located part or assembly file of the earlier application named on the command line: the part as
+/// far as its translation went, or the assembly with every part as far as it went, and per translation that stopped
+/// the old feature it stopped at with the reason (of a part of an assembly after its label); the notes of the
+/// translation go to standard error, and with `--measure` before the file a line `measure` with what the bodies of the
+/// part measure ([`measured`]), or `measure failed` with the reason; an assembly is not measured.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read or is refused as a whole.
 fn translate_fwpart() -> Result<(String, Option<String>), String> {
-    let usage = "usage: pm-testing translate-fwpart <file.fwpart>";
-    let mut args = std::env::args().skip(2);
+    let usage = "usage: pm-testing translate-fwpart [--measure] <file.fwpart>";
+    let mut args = std::env::args().skip(2).peekable();
+    let measure = args.next_if(|arg| arg == "--measure").is_some();
     let (Some(path), None) = (args.next(), args.next()) else {
         return Err(usage.to_string());
     };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate-fwpart".to_string()));
-    let translation =
-        pm_fwpart::translate_part(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
-    for note in &translation.notes {
+    let (document, report) =
+        pm_api::translation::translated(&text, sink).map_err(|e| format!("the file cannot be translated: {e:?}"))?;
+    for note in &report.notes {
         eprintln!("{note}");
     }
-    let stopped = match &translation.end {
-        pm_fwpart::End::Complete => None,
-        pm_fwpart::End::Stopped(stop) => {
+    let stops: Vec<String> = report
+        .stops
+        .iter()
+        .map(|(part, stop)| {
             let cause = match &stop.cause {
                 pm_fwpart::Cause::NotTranslated(error) => format!("not translated: {error:?}"),
                 pm_fwpart::Cause::Failed(failure) => {
                     format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error)
                 }
             };
-            Some(format!(
-                "stops at feature {} of {} ({}): {cause}",
+            let of_part = part
+                .as_ref()
+                .map_or(String::new(), |label| format!("the part {label} "));
+            format!(
+                "{of_part}stops at feature {} of {} ({}): {cause}",
                 stop.position + 1,
                 stop.position + 1 + stop.left,
                 stop.id
-            ))
+            )
+        })
+        .collect();
+    let file = match document {
+        pm_api::translation::TranslatedDocument::Part(part) => {
+            if measure {
+                match measured(part.current()) {
+                    Ok(measured) => eprintln!("measure {measured}"),
+                    Err(reason) => eprintln!("measure failed: {reason}"),
+                }
+            }
+            pm_api::file::write_part(&part)
+        }
+        pm_api::translation::TranslatedDocument::Assembly(document) => {
+            pm_api::file::assembly::write_assembly(&document)
         }
     };
-    Ok((pm_api::file::write_part(&translation.part), stopped))
+    Ok((file, (!stops.is_empty()).then(|| stops.join("\n"))))
 }
 
 /// Writes the part file of a SubD part test on standard output: `pm-testing subd <case>` with a case of [`SUBD_CASES`],
