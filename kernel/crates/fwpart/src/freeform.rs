@@ -137,6 +137,8 @@ impl Builder {
         if f.flag("useTolerance") {
             return Err(unsupported("a freeform with spans by a tolerance"));
         }
+        // The tolerance the old freeform read for its spans only with `useTolerance`.
+        f.unused(&["tolerance"]);
         let extend = old_number(f.get("extend"), 0.0, NumberKind::Plain, &values)?.real();
         if compare_exact(extend, 0.0, "a number of the file as it is: an extension of 0 is none") == Ordering::Greater {
             return Err(unsupported("a freeform net extended beyond its face"));
@@ -163,15 +165,19 @@ impl Builder {
         };
         let entries = f.get("edits").and_then(Value::as_array).cloned().unwrap_or_default();
         let (direction, reversed) = match (entries.is_empty(), names.as_slice(), ids.as_slice()) {
-            (true, _, _) => match f.get("direction").filter(|v| !v.is_null()) {
+            (true, _, _) => match f.object("direction") {
                 None => (None, false),
-                Some(edge) => (Some(self.edge_id(f, &old_edge(edge)?)?), false),
+                Some(edge) => (Some(self.edge_id(f, &old_edge(&edge)?)?), false),
             },
-            (false, [name], [face]) => match self.net_turn(f, name, *face)? {
-                Some(turn) => (Some(turn.direction), turn.reversed),
-                // A face without four sides has no square map, which the feature reports as it regenerates.
-                None => (None, false),
-            },
+            (false, [name], [face]) => {
+                // The direction of the old net, which the corners of the located net give.
+                f.unused(&["direction"]);
+                match self.net_turn(f, name, *face)? {
+                    Some(turn) => (Some(turn.direction), turn.reversed),
+                    // A face without four sides has no square map, which the feature reports as it regenerates.
+                    None => (None, false),
+                }
+            }
             (false, _, _) => return Err(unsupported("entries of a freeform of several faces")),
         };
         let direction = direction.map(|edge| self.edge_reference(edge)).transpose()?;
@@ -217,9 +223,9 @@ impl Builder {
             };
             conditions.push((edge, condition));
         }
-        for old in f.get("edges").and_then(Value::as_array).into_iter().flatten() {
-            let edge = self.edge_id(f, &old_edge(old)?)?;
-            let condition = match old.get("continuity").and_then(Value::as_str) {
+        for old in f.list("edges") {
+            let edge = self.edge_id(f, &old_edge(&old)?)?;
+            let condition = match old.text("continuity") {
                 Some("Free") => None,
                 Some(name) => Some(continuity(name)?),
                 None => {

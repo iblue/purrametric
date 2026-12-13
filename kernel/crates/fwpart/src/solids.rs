@@ -32,7 +32,7 @@ use pm_sketch::{ContourFoot, ContourSide, EntityGeometry, SketchContour, SketchS
 use pm_topology::{BodyKind, EdgeId, FaceId};
 use serde_json::Value;
 
-use super::document::{OldFeature, number, old_number, vec3};
+use super::document::{Fields, OldFeature, old_edge, vec3};
 use super::sketch::{OldSketch, located_plane};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
@@ -82,31 +82,37 @@ fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(us
 }
 
 /// An old end of one direction of an extrude, as the kernel ends it, and the driver of its depth, the number `depth`
-/// of the feature, where the end is blind and its depth follows variables.
+/// of the feature, where the end is blind and its depth follows variables. Of the depth, the point, the face and the
+/// offset of the end the old regeneration read the ones its kind takes (the depth of a blind end, the point of an end
+/// up to a point, the face and the offset of an end at a face, which the kernel does not map); the others hold what
+/// the user set before choosing another end.
 fn end_condition(
     builder: &Builder,
-    spec: &Value,
+    spec: &Fields<'_>,
     depth: FeatureParameter,
 ) -> Result<(EndCondition, Driver), TranslationError> {
-    let end = spec.get("end").and_then(Value::as_str).unwrap_or("blind");
+    let end = spec.text("end").unwrap_or("blind");
     match end {
         "blind" => {
-            let length = old_number(
-                spec.get("depth"),
-                0.0,
-                NumberKind::Length,
-                builder.part.variable_values(),
-            )?;
+            spec.unused(&["point", "face", "offset"]);
+            let length = spec.driven_number("depth", 0.0, NumberKind::Length, builder.part.variable_values())?;
             Ok((EndCondition::Blind(length.real()), length.driver(depth)))
         }
-        "through" | "throughBoth" => Ok((EndCondition::ThroughAll, None)),
+        "through" | "throughBoth" => {
+            spec.unused(&["depth", "point", "face", "offset"]);
+            Ok((EndCondition::ThroughAll, None))
+        }
         "upToPoint" => {
+            spec.unused(&["depth", "face", "offset"]);
             let point = spec
                 .get("point")
                 .ok_or_else(|| TranslationError::Malformed("the point of an end".into()))?;
             Ok((EndCondition::up_to(EndObject::Vertex(builder.point(point)?)), None))
         }
-        "upToNext" => Ok((EndCondition::up_to(EndObject::Next), None)),
+        "upToNext" => {
+            spec.unused(&["depth", "point", "face", "offset"]);
+            Ok((EndCondition::up_to(EndObject::Next), None))
+        }
         other => Err(unsupported(format!("the extrude end {other}"))),
     }
 }
@@ -116,9 +122,9 @@ fn end_condition(
 type Driver = Option<(FeatureParameter, Expression)>;
 
 /// The draft of an old end, `None` where it has none: the angle in degrees, positive inward, `draftOut` outward.
-fn draft(spec: &Value) -> Result<Option<Draft>, TranslationError> {
-    let degrees = number(spec.get("draft"), 0.0).map_err(|()| unsupported("an expression in a draft"))?;
-    let out = spec.get("draftOut").and_then(Value::as_bool) == Some(true);
+fn draft(spec: &Fields<'_>) -> Result<Option<Draft>, TranslationError> {
+    let degrees = spec.number("draft", 0.0)?;
+    let out = spec.flag("draftOut");
     Ok(
         match compare_exact(
             degrees,
@@ -178,23 +184,28 @@ pub(super) fn against(kernel: Vec3, old: Vec3) -> bool {
 }
 
 /// The start of an old extrude: its `from` an offset along `axis`, the old direction of the profile without the old
-/// `flip` (reversed with the offset's own `flip`), measured along the kernel's `direction`; otherwise the profile.
+/// `flip` (reversed with the offset's own `flip`), measured along the kernel's `direction`; otherwise the profile,
+/// which the old regeneration took without the offset and the face that `from` may still hold.
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for an offset by an expression and a start at anything but an offset or the
 /// plane of the sketch.
 fn extrude_start(f: &OldFeature<'_>, axis: Vec3, direction: Vec3) -> Result<ExtrudeStart, TranslationError> {
-    let Some(from) = f.get("from") else {
+    let Some(from) = f.object("from") else {
         return Ok(ExtrudeStart::Sketch);
     };
-    match from.get("kind").and_then(Value::as_str) {
+    match from.text("kind") {
         Some("offset") => {
-            let offset = number(from.get("offset"), 0.0).map_err(|()| unsupported("an expression"))?;
-            let reversed = from.get("flip").and_then(Value::as_bool) == Some(true);
+            from.unused(&["face"]);
+            let offset = from.number("offset", 0.0)?;
+            let reversed = from.flag("flip");
             let along = axis * if reversed { -offset } else { offset };
             Ok(ExtrudeStart::Offset(along.dot(direction)))
         }
-        Some("sketchPlane") | None => Ok(ExtrudeStart::Sketch),
+        Some("sketchPlane") | None => {
+            from.unused(&["offset", "flip", "face"]);
+            Ok(ExtrudeStart::Sketch)
+        }
         other => Err(unsupported(format!("an extrude from {other:?}"))),
     }
 }
@@ -272,6 +283,27 @@ const DEFAULT_CHAMFER_DEGREES: f64 = 45.0;
 
 /// The place of the shoulder of an old conic fillet that gives no `rho`: the old default, the parabola.
 const DEFAULT_RHO: f64 = 0.5;
+
+/// The fields of an old plane that its mode `mode` did not read, of those the modes the translation maps take: the
+/// old plane offset from a plane (`offset`, the default) read `base`, `offset` and `flip`; through planar curves
+/// (`curve`) `curves`, `offset` and `flip`; through a line and a point (`linePoint`) `axis`, `points` and `flip`;
+/// normal to a path (`normal`) `path`, `atEnd` and `flip`. What a field of another mode holds the user set before
+/// choosing this one, and it changes nothing the plane is. Another mode: none, its translation judges its fields.
+fn unread_by_plane_mode(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "offset" => &[
+            "base2", "axis", "angle", "path", "atEnd", "curves", "points", "face", "at", "second",
+        ],
+        "curve" => &["base", "base2", "angle", "path", "atEnd", "face", "at", "second"],
+        "linePoint" => &[
+            "base", "base2", "offset", "angle", "path", "atEnd", "face", "at", "second",
+        ],
+        "normal" => &[
+            "base", "base2", "axis", "offset", "angle", "curves", "points", "face", "at", "second",
+        ],
+        _ => &[],
+    }
+}
 
 impl Builder {
     /// The kernel's sketch of the old sketch `id`.
@@ -501,13 +533,17 @@ impl Builder {
         sketch: &OldSketch,
         skip: Option<&str>,
     ) -> Result<Option<Vec<OldWall>>, TranslationError> {
-        let Some(thin) = f.get("thin").filter(|t| !t.is_null() && t.as_bool() != Some(false)) else {
-            return Ok(None);
+        let Some(thin) = f.object("thin") else {
+            return match f.get("thin") {
+                None | Some(Value::Bool(false)) => Ok(None),
+                Some(other) => Err(TranslationError::Malformed(format!("the walls {other}"))),
+            };
         };
         let curves = self.curves(sketch, skip)?;
-        let thickness =
-            number(thin.get("thickness"), 0.0).map_err(|()| TranslationError::Malformed("a thickness".into()))?;
-        let (on_front, on_back) = match thin.get("side").and_then(Value::as_str).unwrap_or("front") {
+        let thickness = thin
+            .number("thickness", 0.0)
+            .map_err(|_| TranslationError::Malformed("a thickness".into()))?;
+        let (on_front, on_back) = match thin.text("side").unwrap_or("front") {
             "both" => return Ok(Some(vec![(ThinWall::Symmetric(thickness), curves)])),
             "front" => (ThinWall::Front(thickness), ThinWall::Back(thickness)),
             "back" => (ThinWall::Back(thickness), ThinWall::Front(thickness)),
@@ -676,9 +712,15 @@ impl Builder {
         let kernel_direction = sketch.kernel.z() * if kernel_flip { -1.0 } else { 1.0 };
         let (extent, drivers) = self.extrude_extent(f)?;
         let start = extrude_start(f, sketch.old.z(), kernel_direction)?;
-        let first_draft = draft(f.json())?;
-        let second_draft = match (&extent, f.get("dir2")) {
-            (ExtrudeExtent::TwoSides { .. }, Some(second)) if second.is_object() => draft(second)?,
+        let first_draft = draft(f)?;
+        // The draft of the second side: of its own end, `dir2`; through all both ways the old extrusion drafted both
+        // sides by the first.
+        let second_draft = match (&extent, f.text("end")) {
+            (ExtrudeExtent::TwoSides { .. }, Some("throughBoth")) => first_draft,
+            (ExtrudeExtent::TwoSides { .. }, _) => match f.object("dir2") {
+                Some(second) => draft(&second)?,
+                None => None,
+            },
             _ => None,
         };
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
@@ -719,27 +761,24 @@ impl Builder {
     /// that does not resolve and for no old direction (neither a `direction` that tells its sign nor
     /// `located.direction`).
     fn extrude_curves(&mut self, f: &OldFeature<'_>) -> Step {
-        let curves = f
-            .get("curves")
-            .and_then(Value::as_array)
-            .ok_or_else(|| TranslationError::Malformed("the curves of an extrude".into()))?;
-        let of_sketch = curves
-            .iter()
-            .filter(|c| c.get("kind").and_then(Value::as_str) == Some("sketchCurve"))
-            .count();
+        if f.get("curves").and_then(Value::as_array).is_none() {
+            return Err(TranslationError::Malformed("the curves of an extrude".into()));
+        }
+        let curves = f.list("curves");
+        let of_sketch = curves.iter().filter(|c| c.text("kind") == Some("sketchCurve")).count();
         if of_sketch != 0 && of_sketch != curves.len() {
             return Err(unsupported(
                 "an extrude of curves of a sketch beside edges or curve features",
             ));
         }
-        if draft(f.json())?.is_some() {
+        if draft(f)?.is_some() {
             return Err(unsupported("a draft of an extrude of curves"));
         }
         let profile = curves.iter().map(|c| self.curve(f, c)).collect::<Result<Vec<_>, _>>()?;
-        let (direction, picked) = match f.get("direction").filter(|d| !d.is_null()) {
+        let (direction, picked) = match f.object("direction") {
             None => (None, None),
             Some(value) => {
-                let (choice, vector) = self.old_direction(f, value)?;
+                let (choice, vector) = self.old_direction(f, &value)?;
                 (Some(choice), vector)
             }
         };
@@ -808,11 +847,15 @@ impl Builder {
     /// [`TranslationError::Unsupported`] for a standard plane, a plane or axis feature and a Face, which the
     /// translation does not name as a direction yet; [`TranslationError::Unresolved`] for a line or an Edge that does
     /// not resolve.
-    fn old_direction(&self, f: &OldFeature<'_>, value: &Value) -> Result<(AxisChoice, Option<Vec3>), TranslationError> {
-        match value.get("kind").and_then(Value::as_str) {
+    fn old_direction(
+        &self,
+        f: &OldFeature<'_>,
+        value: &Fields<'_>,
+    ) -> Result<(AxisChoice, Option<Vec3>), TranslationError> {
+        match value.text("kind") {
             Some("axis") => {
                 let choice = self.axis(Some(value))?;
-                let vector = match value.get("axis").and_then(Value::as_str) {
+                let vector = match value.text("axis") {
                     Some("x") => Vec3::X,
                     Some("y") => Vec3::Y,
                     _ => Vec3::Z,
@@ -820,8 +863,8 @@ impl Builder {
                 Ok((choice, Some(vector)))
             }
             Some("sketchLine") => {
-                let sketch = value.get("sketch").and_then(Value::as_str).unwrap_or_default();
-                let entity = value.get("entity").and_then(Value::as_str).unwrap_or_default();
+                let sketch = value.text("sketch").unwrap_or_default();
+                let entity = value.text("entity").unwrap_or_default();
                 let old = self.old_sketch(Some(sketch))?;
                 let name = old
                     .entities
@@ -842,7 +885,7 @@ impl Builder {
                 };
                 Ok((AxisChoice::On(line), Some(vector)))
             }
-            Some("edge") => Ok((AxisChoice::On(self.edge(f, &super::document::old_edge(value)?)?), None)),
+            Some("edge") => Ok((AxisChoice::On(self.edge(f, &old_edge(value)?)?), None)),
             other => Err(unsupported(format!(
                 "an extrude along a direction of the kind {other:?}"
             ))),
@@ -860,30 +903,41 @@ impl Builder {
     ) -> Result<(ExtrudeExtent, Vec<(FeatureParameter, Expression)>), TranslationError> {
         let (extent, drivers) = match f.text("end").unwrap_or("blind") {
             "mid" => {
+                // The old symmetric extrusion took the depth of its first side; a second side and a point it did not
+                // read.
+                f.unused(&["dir2", "point", "offset"]);
                 let depth = f.driven_number("depth", 0.0, NumberKind::Length, self.part.variable_values())?;
                 (
                     ExtrudeExtent::Symmetric(depth.real()),
                     vec![depth.driver(FeatureParameter::Extent)],
                 )
             }
-            "throughBoth" => (
-                ExtrudeExtent::TwoSides {
-                    first: EndCondition::ThroughAll,
-                    second: EndCondition::ThroughAll,
-                },
-                Vec::new(),
-            ),
-            _ => match f.get("dir2") {
-                Some(second) if second.as_bool() != Some(false) => {
-                    let (first, first_driver) = end_condition(self, f.json(), FeatureParameter::First)?;
-                    let (second, second_driver) = end_condition(self, second, FeatureParameter::Second)?;
+            "throughBoth" => {
+                // Through all both ways: the old extrusion read no depth, point or second side.
+                f.unused(&["dir2", "depth", "point", "offset"]);
+                (
+                    ExtrudeExtent::TwoSides {
+                        first: EndCondition::ThroughAll,
+                        second: EndCondition::ThroughAll,
+                    },
+                    Vec::new(),
+                )
+            }
+            _ => match f.object("dir2") {
+                Some(second) => {
+                    let (first, first_driver) = end_condition(self, f, FeatureParameter::First)?;
+                    let (second, second_driver) = end_condition(self, &second, FeatureParameter::Second)?;
                     (
                         ExtrudeExtent::TwoSides { first, second },
                         vec![first_driver, second_driver],
                     )
                 }
-                _ => {
-                    let (end, driver) = end_condition(self, f.json(), FeatureParameter::Extent)?;
+                None => {
+                    // A second side the old regeneration took as none: no `dir2`, or `false`.
+                    if let Some(other) = f.get("dir2").filter(|d| d.as_bool() != Some(false)) {
+                        return Err(TranslationError::Malformed(format!("the second side {other}")));
+                    }
+                    let (end, driver) = end_condition(self, f, FeatureParameter::Extent)?;
                     (ExtrudeExtent::OneSide(end), vec![driver])
                 }
             },
@@ -905,15 +959,17 @@ impl Builder {
             .ok_or_else(|| TranslationError::Unresolved(format!("no axis {axis_id}")))?;
         let axis = reference(self.state(), axis)?;
         let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
-        let extent = match (f.text("end"), f.get("dir2")) {
-            (Some("mid"), _) => RevolveExtent::Symmetric(angle),
-            (_, Some(second)) if second.is_object() => RevolveExtent::TwoSides {
+        let extent = if f.text("end") == Some("mid") {
+            // The old symmetric revolve did not read a second side.
+            f.unused(&["dir2"]);
+            RevolveExtent::Symmetric(angle)
+        } else if let Some(second) = f.object("dir2") {
+            RevolveExtent::TwoSides {
                 first: angle,
-                second: number(second.get("angle"), 0.0)
-                    .map_err(|()| unsupported("an expression in an angle"))?
-                    .to_radians(),
-            },
-            _ => RevolveExtent::OneSide(angle),
+                second: second.number("angle", 0.0)?.to_radians(),
+            }
+        } else {
+            RevolveExtent::OneSide(angle)
         };
         let flip = f.flag("flip");
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
@@ -938,16 +994,25 @@ impl Builder {
     }
 
     /// An old `sweep` of the profile of a sketch along the curves of another or along a curve feature as a Sweep.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a sweep along guides (`guides`, which the Sweep does not take) and a path
+    /// of another kind.
     pub(super) fn sweep(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.get("guides").and_then(Value::as_array).is_some_and(|g| !g.is_empty()) {
+            return Err(unsupported("a sweep along guides"));
+        }
+        // The mode of the guides the old sweep read only along guides.
+        f.unused(&["guideMode"]);
         let path = f
-            .get("path")
+            .object("path")
             .ok_or_else(|| TranslationError::Malformed("the path of a sweep".into()))?;
-        let path = match path.get("kind").and_then(Value::as_str) {
+        let path = match path.text("kind") {
             Some("sketch") => {
-                let sketch = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
+                let sketch = self.old_sketch(path.text("id"))?.clone();
                 self.curves(&sketch, None)?
             }
-            Some("curve") => vec![self.curve(f, path)?],
+            Some("curve") => vec![self.curve(f, &path)?],
             _ => return Err(unsupported("a sweep along anything but a sketch or a curve feature")),
         };
         let sketch = self.profile_sketch(f.text("sketch"))?;
@@ -965,10 +1030,30 @@ impl Builder {
     }
 
     /// An old `loft` through the profiles of sketches, without guides, as a Loft.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for guides, edge profiles, a centre line, connectors (`connectors`, a start
+    /// point on a profile) and a condition at an end (`startNormal`, `startTangent`, `endNormal`, `endTangent` other
+    /// than none or `false`), which the translation does not map.
     pub(super) fn loft(&mut self, f: &OldFeature<'_>) -> Step {
-        if !f.strings("guides").is_empty() || f.get("profiles").is_some() || f.get("centreLine").is_some() {
+        let listed = |key: &str| f.get(key).and_then(Value::as_array).is_some_and(|l| !l.is_empty());
+        if listed("guides") || f.get("profiles").is_some() || f.get("centreLine").is_some() {
             return Err(unsupported("a loft with guides, edge profiles or a centre line"));
         }
+        if f.get("connectors")
+            .and_then(Value::as_array)
+            .is_some_and(|c| c.iter().any(|x| !x.is_null()))
+        {
+            return Err(unsupported("a loft with connectors"));
+        }
+        for key in ["startNormal", "startTangent", "endNormal", "endTangent"] {
+            if f.get(key).is_some_and(|v| v.as_bool() != Some(false)) {
+                return Err(unsupported(format!("a loft with {key}")));
+            }
+        }
+        // The continuity at an end the old loft read only with a tangent there, the following of the normal only
+        // along a centre line.
+        f.unused(&["startContinuity", "endContinuity", "followNormal"]);
         let surface = f.flag("surface");
         let mut profile = Vec::new();
         for id in f.strings("sketches") {
@@ -1004,6 +1089,8 @@ impl Builder {
         make: &dyn Fn(Name, Vec<Reference>, ProfileResult) -> Feature,
     ) -> Step {
         if surface {
+            // A sheet joins nothing: the old surface features did not read their operation.
+            f.unused(&["op"]);
             let name = self.part.new_feature_name(token);
             return Ok(self.add_surface(f, make(name, profile, ProfileResult::Surface)));
         }
@@ -1069,17 +1156,36 @@ impl Builder {
             ),
             Some(other) => return Err(unsupported(format!("a fillet profile {other}"))),
         };
+        // The numbers of the other profiles the old fillet did not read.
+        match cross_section {
+            FilletCrossSection::Circular => f.unused(&["rho", "shape", "g3"]),
+            FilletCrossSection::Conic { .. } => f.unused(&["shape", "g3"]),
+            FilletCrossSection::Curvature { .. } => f.unused(&["rho"]),
+        }
+        // The fields of a chamfer the feature was switched from, which the old fillet did not read.
+        f.unused(&["distance", "distance2", "chamferType", "angle", "flip"]);
+        let full_round = ["side1", "center", "side2"];
         let set = match f.text("filletType").unwrap_or("constant") {
-            "constant" => FilletSet {
-                targets: f
-                    .edges("edges")?
-                    .iter()
-                    .map(|e| self.edge(f, e))
-                    .collect::<Result<Vec<_>, _>>()?,
-                size: f.number("radius", 0.0)?,
-                controls: Vec::new(),
-            },
-            "variable" => self.variable_set(f, matches!(cross_section, FilletCrossSection::Conic { .. }))?,
+            "constant" => {
+                // The radii of a variable fillet and the faces of a full round the old constant fillet did not read.
+                f.unused(&["radii", "rhos"]);
+                f.unused(&full_round);
+                FilletSet {
+                    targets: f
+                        .edges("edges")?
+                        .iter()
+                        .map(|e| self.edge(f, e))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    size: f.number("radius", 0.0)?,
+                    controls: Vec::new(),
+                }
+            }
+            "variable" => {
+                // The radius of a constant fillet and the faces of a full round the old variable fillet did not read.
+                f.unused(&["radius"]);
+                f.unused(&full_round);
+                self.variable_set(f, matches!(cross_section, FilletCrossSection::Conic { .. }))?
+            }
             other => return Err(unsupported(format!("a fillet of the type {other}"))),
         };
         // The old fillet propagated unless the file says it does not.
@@ -1123,7 +1229,13 @@ impl Builder {
         };
         let radii =
             pair("radii")?.ok_or_else(|| TranslationError::Malformed("the radii of a variable fillet".into()))?;
-        let rhos = if conic { pair("rhos")? } else { None };
+        let rhos = if conic {
+            pair("rhos")?
+        } else {
+            // The radii of the shoulder the old fillet read for a conic profile only.
+            f.unused(&["rhos"]);
+            None
+        };
         let edges = f.edges("edges")?;
         let [old] = &edges[..] else {
             return Err(unsupported(format!("a variable fillet of {} edges", edges.len())));
@@ -1194,7 +1306,8 @@ impl Builder {
         })
     }
 
-    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer.
+    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer; tangent edges are taken
+    /// along unless `propagate` is `false`.
     pub(super) fn chamfer(&mut self, f: &OldFeature<'_>) -> Step {
         let targets = f
             .edges("edges")?
@@ -1203,25 +1316,39 @@ impl Builder {
             .collect::<Result<Vec<_>, _>>()?;
         let width = f.number("distance", 0.0)?;
         let flip = f.flag("flip");
+        // The radius of a fillet the feature was switched from, which the old chamfer did not read.
+        f.unused(&["radius"]);
+        // Of the second distance and the angle the old chamfer read the one of its type.
         let measure = match f.text("chamferType").unwrap_or("equal") {
-            "equal" => ChamferMeasure::Equal { width },
-            "distance" | "distances" => ChamferMeasure::TwoOffsets {
-                first: width,
-                second: f.number("distance2", width)?,
-                flip,
-            },
-            "angle" => ChamferMeasure::OffsetAngle {
-                width,
-                angle: f.number("angle", DEFAULT_CHAMFER_DEGREES)?.to_radians(),
-                flip,
-            },
+            "equal" => {
+                f.unused(&["distance2", "angle"]);
+                ChamferMeasure::Equal { width }
+            }
+            "distance" | "distances" => {
+                f.unused(&["angle"]);
+                ChamferMeasure::TwoOffsets {
+                    first: width,
+                    second: f.number("distance2", width)?,
+                    flip,
+                }
+            }
+            "angle" => {
+                f.unused(&["distance2"]);
+                ChamferMeasure::OffsetAngle {
+                    width,
+                    angle: f.number("angle", DEFAULT_CHAMFER_DEGREES)?.to_radians(),
+                    flip,
+                }
+            }
             other => return Err(unsupported(format!("a chamfer of the type {other}"))),
         };
+        // The old chamfer propagated unless the file says it does not, as the old fillet.
+        let propagate = f.get("propagate").and_then(Value::as_bool) != Some(false);
         let name = self.part.new_feature_name(Token::Chamfer);
         Ok(self.add(Feature::Chamfer(ChamferFeature::new(
             name,
             vec![ChamferSet { targets, measure }],
-            true,
+            propagate,
         ))))
     }
 
@@ -1229,6 +1356,7 @@ impl Builder {
     /// objects ([`Builder::plane_through`]) or normal to a curve feature ([`Builder::plane_normal_to_curve`]).
     pub(super) fn plane(&mut self, f: &OldFeature<'_>) -> Step {
         let mode = f.text("mode").unwrap_or("offset");
+        f.unused(unread_by_plane_mode(mode));
         match mode {
             "offset" => {}
             "curve" => return self.plane_through(f, true),
@@ -1278,14 +1406,17 @@ impl Builder {
     fn plane_through(&mut self, f: &OldFeature<'_>, offsets: bool) -> Step {
         let state = self.state();
         let mut edges = Vec::new();
-        for curve in f.get("curves").and_then(Value::as_array).into_iter().flatten() {
-            if curve.get("kind").and_then(Value::as_str) != Some("edge") {
+        for curve in f.list("curves") {
+            if curve.text("kind") != Some("edge") {
                 return Err(unsupported("a plane through a curve that is no edge"));
             }
-            edges.push(self.edge(f, &super::document::old_edge(curve)?)?);
+            edges.push(self.edge(f, &old_edge(&curve)?)?);
         }
-        if let Some(axis) = f.get("axis") {
-            edges.push(self.edge(f, &super::document::old_edge(axis)?)?);
+        if let Some(axis) = f.object("axis") {
+            if axis.text("kind").is_some_and(|kind| kind != "edge") {
+                return Err(unsupported("a plane through a line that is no edge"));
+            }
+            edges.push(self.edge(f, &old_edge(&axis)?)?);
         }
         let mut points: Vec<(Vec3, Reference)> = Vec::new();
         for e in &edges {
@@ -1712,6 +1843,9 @@ impl Builder {
             // The old mirror trims such a sheet again with the mirrored tool of the trim that made it.
             return Err(unsupported("a mirror of a sheet that lies on its own image"));
         }
+        // The old mirror laid the image over a sheet on its own image where later features named faces of that
+        // image (`imagesNamed`); such a sheet is refused above, and for every other seed the field changes nothing.
+        f.unused(&["imagesNamed"]);
         let name = self.part.new_feature_name(Token::Mirror);
         let before = self.body_names();
         let seeds: Vec<Name> = keys.iter().flat_map(|k| self.surfaces[k].clone()).collect();
@@ -1719,6 +1853,8 @@ impl Builder {
             return Ok(Err(failure));
         }
         if keys.is_empty() {
+            // The old mirror merged the images of sheets and of the whole body only.
+            f.unused(&["merge"]);
             return Ok(Ok(()));
         }
         let images = self.left(&before, &[]);
@@ -1742,7 +1878,7 @@ impl Builder {
 
     /// An old circular pattern `cpattern` about a base axis as a Circular Pattern.
     pub(super) fn circular_pattern(&mut self, f: &OldFeature<'_>) -> Step {
-        let axis = self.axis(f.get("axis"))?;
+        let axis = self.axis(f.object("axis").as_ref())?;
         let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
         let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
         let spacing = if f.get("equal").and_then(Value::as_bool) != Some(false) {
@@ -1773,7 +1909,9 @@ impl Builder {
         if f.get("dir2").is_some() {
             return Err(unsupported("a linear pattern in two directions"));
         }
-        let direction = self.axis(f.get("dir"))?;
+        // The count, spacing and side of a second direction the old pattern read only with that direction.
+        f.unused(&["count2", "spacing2", "reverse2"]);
+        let direction = self.axis(f.object("dir").as_ref())?;
         let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
         let layout = PatternLayout::Linear {
             first: LinearDirection {
@@ -1802,6 +1940,9 @@ impl Builder {
         if !f.strings("skip").is_empty() {
             return Err(unsupported("a pattern with skipped instances"));
         }
+        if f.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty()) {
+            return Err(unsupported("a pattern of bodies"));
+        }
         let (seed, keys) = self.seed(f)?;
         let name = self.part.new_feature_name(token);
         let before = self.body_names();
@@ -1816,16 +1957,14 @@ impl Builder {
     }
 
     /// The axis of an old reference `{"kind": "axis", "axis": "x" | "y" | "z"}`.
-    fn axis(&self, value: Option<&Value>) -> Result<AxisChoice, TranslationError> {
+    fn axis(&self, value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
         let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
-        match (
-            value.get("kind").and_then(Value::as_str),
-            value.get("axis").and_then(Value::as_str),
-        ) {
+        match (value.text("kind"), value.text("axis")) {
             (Some("axis"), Some("x")) => Ok(AxisChoice::Base(BaseAxis::X)),
             (Some("axis"), Some("y")) => Ok(AxisChoice::Base(BaseAxis::Y)),
             (Some("axis"), Some("z")) => Ok(AxisChoice::Base(BaseAxis::Z)),
-            _ => Err(unsupported(format!("the axis {value}"))),
+            (Some("axis"), axis) => Err(unsupported(format!("the world axis {axis:?}"))),
+            (kind, _) => Err(unsupported(format!("an axis of the kind {kind:?}"))),
         }
     }
 

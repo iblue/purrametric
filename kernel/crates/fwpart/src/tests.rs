@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod fields;
+
 /// A sink for old parts that cause no bug.
 pub(crate) struct NoBugs;
 
@@ -499,6 +501,7 @@ fn a_delete_face_with_fill_fills_the_hole_and_knits_the_solid_again() {
     let mut features = block();
     features.push(json!({
         "id": "F3", "type": "deleteFace", "faces": ["F2.C1"], "mode": "fill", "continuity": "G0", "edges": [],
+        "fairing": "meowNURBS",
         "located": top_located()
     }));
     let translation = translate(features).expect("translated");
@@ -518,7 +521,9 @@ fn a_fill_merged_with_the_sheet_of_its_edges_closes_it_to_a_solid() {
     }));
     let rim = [[10, 0, 5], [20, 5, 5], [10, 10, 5], [0, 5, 5]];
     let edges: Vec<Value> = rim.iter().map(|at| json!({"faces": ["F2.S.e1"], "at": at})).collect();
-    features.push(json!({"id": "F4", "type": "fill", "edges": edges, "merge": true, "continuity": "G0"}));
+    features.push(json!({
+        "id": "F4", "type": "fill", "edges": edges, "merge": true, "continuity": "G0", "fairing": "meowNURBS"
+    }));
     let translation = translate(features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     assert_eq!(

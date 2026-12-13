@@ -37,7 +37,7 @@ use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, atan2
 use pm_sketch::EntityGeometry;
 use serde_json::Value;
 
-use super::document::{OldFeature, old_edge, old_number, vec3};
+use super::document::{Fields, OldFeature, old_edge, old_number, vec3};
 use super::solids::against;
 use super::{Builder, Step, reference, unsupported};
 use crate::TranslationError;
@@ -50,11 +50,11 @@ impl Builder {
     /// # Errors
     /// [`TranslationError::Unresolved`] for a curve that is not there; [`TranslationError::Unsupported`] for another
     /// kind.
-    pub(super) fn curve(&self, f: &OldFeature<'_>, curve: &Value) -> Result<Reference, TranslationError> {
-        match curve.get("kind").and_then(Value::as_str) {
+    pub(super) fn curve(&self, f: &OldFeature<'_>, curve: &Fields<'_>) -> Result<Reference, TranslationError> {
+        match curve.text("kind") {
             Some("sketchCurve") => {
-                let sketch = curve.get("sketch").and_then(Value::as_str).unwrap_or_default();
-                let entity = curve.get("entity").and_then(Value::as_str).unwrap_or_default();
+                let sketch = curve.text("sketch").unwrap_or_default();
+                let entity = curve.text("entity").unwrap_or_default();
                 let name = self
                     .sketches
                     .get(sketch)
@@ -63,7 +63,7 @@ impl Builder {
                     .ok_or_else(|| TranslationError::Unresolved(format!("no curve {entity} of {sketch}")))?;
                 reference(self.state(), name)
             }
-            Some("curve") => self.curve_feature(curve.get("id").and_then(Value::as_str).unwrap_or_default()),
+            Some("curve") => self.curve_feature(curve.text("id").unwrap_or_default()),
             Some("edge") | None => self.edge(f, &old_edge(curve)?),
             Some(other) => Err(unsupported(format!("a curve of the kind {other}"))),
         }
@@ -317,22 +317,24 @@ impl Builder {
     /// [`TranslationError::Malformed`] for an entry without `cv` or one beyond its `of`.
     pub(super) fn edit_curve(&mut self, f: &OldFeature<'_>) -> Step {
         let inputs = f
-            .get("curves")
-            .and_then(Value::as_array)
-            .map(|curves| curves.iter().map(|c| self.curve(f, c)).collect::<Result<Vec<_>, _>>())
-            .transpose()?
-            .unwrap_or_default();
+            .list("curves")
+            .iter()
+            .map(|c| self.curve(f, c))
+            .collect::<Result<Vec<_>, _>>()?;
         let values = self.part.variable_values().clone();
         let old_degree = f.driven_number("degree", OLD_EDIT_DEGREE, NumberKind::Count, &values)?;
         let degree = old_degree.count();
         let mut drivers: Vec<_> = old_degree.driver(FeatureParameter::Degree).into_iter().collect();
+        // Of the count and the tolerance the old rebuild read the one of its method.
         let method = match f.text("method").unwrap_or("count") {
             "count" => {
+                f.unused(&["tolerance"]);
                 let count = f.driven_number("count", f64::from(degree) + 1.0, NumberKind::Count, &values)?;
                 drivers.extend(count.driver(FeatureParameter::ControlPoints));
                 RebuildMethod::Count(count.count())
             }
             "tolerance" => {
+                f.unused(&["count"]);
                 let tolerance = f.driven_number("tolerance", OLD_EDIT_TOLERANCE, NumberKind::Length, &values)?;
                 drivers.extend(tolerance.driver(FeatureParameter::Tolerance));
                 RebuildMethod::Tolerance(tolerance.real())
@@ -463,6 +465,9 @@ impl Builder {
             return Err(unsupported("a plane normal to the path of a sketch"));
         }
         let curve = self.curve_feature(id)?;
+        // Which end of the path the old plane lay at and the way its normal ran are taken from the located plane
+        // below, the frame the old regeneration left after `atEnd` and `flip`.
+        f.unused(&["atEnd", "flip"]);
         let located = f
             .located()
             .and_then(|l| l.get("after"))

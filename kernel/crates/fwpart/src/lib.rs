@@ -26,13 +26,14 @@
 //! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
-//! continuity or that of the feature; every fairing of the old fill is the one of meowNURBS, and its tension has no
-//! counterpart. With `merge`, the old fill was joined to the sheets its edges lie on, a solid where that closed them:
-//! a Knit of those sheets and the fill after it, a solid where the knit sheet is closed. A Delete Face of the mode
-//! `fill` is a Delete Face, a meowNURBS per hole the deletion leaves (a closed chain of the new boundary edges; the two
-//! holes of one connected region of deleted faces that border different pieces of the rest are one band, a fill of
-//! both chains) with the continuity of the edge points of the feature, else of the feature, and a Knit of the rest and
-//! the fills: a solid where the body was a solid, else a solid where the knit sheet is closed.
+//! continuity or that of the feature; every fairing of the old fill is translated as meowNURBS (the thin plate, which
+//! the old fill took where the file names none, the minimum curvature and the minimum variation with its tension have
+//! no counterpart). With `merge`, the old fill was joined to the sheets its edges lie on, a solid where that closed
+//! them: a Knit of those sheets and the fill after it, a solid where the knit sheet is closed. A Delete Face of the
+//! mode `fill` is a Delete Face, a meowNURBS per hole the deletion leaves (a closed chain of the new boundary edges;
+//! the two holes of one connected region of deleted faces that border different pieces of the rest are one band, a fill
+//! of both chains) with the continuity of the edge points of the feature, else of the feature, and a Knit of the rest
+//! and the fills: a solid where the body was a solid, else a solid where the knit sheet is closed.
 //!
 //! References name objects by the names of the earlier code base (`F2.C1`, the end cap of feature F2), which another
 //! kernel does not reproduce, and an edge also by a point near it (`{"faces": [...], "at": [x, y, z]}`, which the old
@@ -67,6 +68,19 @@
 //! (module `curves`); an expression at another number makes its feature unsupported. The old
 //! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
 //! value failed there, as below. A dimension of a sketch given by an expression follows it.
+//!
+//! A feature is translated with every field it has, or not at all. The reading of an old feature records every field
+//! its translation reads, of the feature and of the objects in it that the translation reads field by field (a second
+//! side `dir2`, a start `from`, the walls `thin`, an edge reference, a curve, a direction); a field with a value that
+//! its translation did not read makes the feature unsupported, naming the field. Only the fields that say nothing about
+//! what a feature builds need no reading: its `id`, `type`, `num`, `name` and `located`, its visibility and the counter
+//! `seq` of a sketch and whether it is suppressed (the list in the module `document`, each with what it is). A
+//! translation reads every field of its type and judges it: a value that changes what the old feature built is
+//! translated or makes the feature unsupported; a field the old feature did not read in the case at hand (one of
+//! another mode, of an end of another kind, of the type the feature was switched from) is marked as judged and changes
+//! nothing. Thus a chamfer of equal distances passes its `distance2` and `angle`, a plane offset from a plane the
+//! fields of the other modes, a Delete Face that deletes or patches how the mode `fill` would have filled; a sweep
+//! along guides, a loft with connectors or a condition at an end and a pattern of bodies are unsupported.
 //!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
@@ -416,7 +430,9 @@ impl Builder {
     /// feature that is not suppressed) does nothing here: its features of the kernel are suppressed, and where it is
     /// not translated it is left out, with a note in `notes`. A feature the old regeneration failed is one the block
     /// `located` gives an error, or one with an expression without a value, which the old regeneration evaluated
-    /// before it built the feature. Any other feature that is not translated leaves the part as it was before it.
+    /// before it built the feature. Any other feature that is not translated leaves the part as it was before it. A
+    /// translation that builds its features but leaves a field of `f` with a value unread ([`OldFeature::unread`]) does
+    /// not translate `f`.
     ///
     /// # Errors
     /// Why the feature is not translated, unless it did nothing in the old part.
@@ -427,7 +443,12 @@ impl Builder {
         };
         let first = self.part.features().len();
         let kept = (self.sketches.clone(), self.planes.clone(), self.surfaces.clone());
-        let step = self.translate(f);
+        // A translation that ran to its end has read every field it judged; one with a value left unread is a field
+        // it does not translate.
+        let step = match self.translate(f) {
+            Ok(Ok(())) => f.unread().map(Ok),
+            other => other,
+        };
         if let Err(error) = &step {
             (self.sketches, self.planes, self.surfaces) = kept;
             while self.part.features().len() > first {

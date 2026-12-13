@@ -20,7 +20,6 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 use pm_operations::MEOW_STRENGTH_DEFAULT;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Closedness, EdgeId, FaceId, VertexId};
-use serde_json::Value;
 
 use super::document::{OldFeature, continuity};
 use super::{Builder, Step, locate, reference, unsupported};
@@ -148,8 +147,8 @@ impl Builder {
     /// default the strength of meowNURBS, which is the old default).
     fn guides(&self, f: &OldFeature<'_>) -> Result<(Vec<Reference>, f64), TranslationError> {
         let mut guides = Vec::new();
-        for g in f.get("guides").and_then(Value::as_array).into_iter().flatten() {
-            guides.push(self.curve(f, g)?);
+        for g in f.list("guides") {
+            guides.push(self.curve(f, &g)?);
         }
         Ok((guides, f.number("guideStrength", MEOW_STRENGTH_DEFAULT)?))
     }
@@ -159,16 +158,26 @@ impl Builder {
         f.text("continuity").map_or(Ok(Continuity::G0), continuity)
     }
 
+    /// Judges the fairing of an old fill or of the fills of an old Delete Face (`fairing`, and `tension`, which the
+    /// old fill read for the minimum variation only): every fairing is translated as meowNURBS, the fill of this
+    /// kernel. Of the others (the thin plate, which the old fill took where the file names none, the minimum
+    /// curvature, the minimum variation) the kernel builds none; the surface of meowNURBS differs from theirs except
+    /// where every fairing gives the same, as on a planar hole.
+    fn fairing(f: &OldFeature<'_>) {
+        f.unused(&["fairing", "tension"]);
+    }
+
     /// An old `fill` as a meowNURBS through its edges (each with its continuity, else the feature's) and curves of
     /// sketches (G0), drawn toward its guides; with `merge`, knit to the sheets its edges lie on.
     pub(super) fn fill(&mut self, f: &OldFeature<'_>) -> Step {
+        Builder::fairing(f);
         let default = Builder::feature_continuity(f)?;
         let mut boundary = Vec::new();
         let mut bordered: Vec<Name> = Vec::new();
-        for entry in f.get("edges").and_then(Value::as_array).into_iter().flatten() {
-            let piece = self.curve(f, entry)?;
-            let is_curve = matches!(entry.get("kind").and_then(Value::as_str), Some("sketchCurve" | "curve"));
-            let continuity = match entry.get("continuity").and_then(Value::as_str) {
+        for entry in f.list("edges") {
+            let piece = self.curve(f, &entry)?;
+            let is_curve = matches!(entry.text("kind"), Some("sketchCurve" | "curve"));
+            let continuity = match entry.text("continuity") {
                 _ if is_curve => Continuity::G0,
                 Some(c) => continuity(c)?,
                 None => default,
@@ -264,6 +273,8 @@ impl Builder {
         if mode == "fill" {
             return self.delete_and_fill(f, &faces, refs, targets, keys, solid);
         }
+        // How the old feature filled the holes, which it read in the mode `fill` only.
+        f.unused(&["continuity", "edges", "fairing", "tension", "guides", "guideStrength"]);
         let name = self.part.new_feature_name(Token::DeleteFace);
         let before = self.body_names();
         let result = self.add(Feature::DeleteFace(DeleteFaceFeature::new(name, refs, option)));
@@ -359,6 +370,7 @@ impl Builder {
                 done[i] = true;
             }
         }
+        Builder::fairing(f);
         let default = Builder::feature_continuity(f)?;
         let spec = f.edges("edges")?;
         let (guides, strength) = self.guides(f)?;
@@ -501,7 +513,12 @@ impl Builder {
         let mut keys: Vec<&str> = f.strings("surfaces");
         if keys.is_empty() {
             keys.extend(f.text("surface"));
+        } else {
+            // The one surface of a part from before the list, which the old trim read only without the list.
+            f.unused(&["surface"]);
         }
+        // Which side of the tool the old trim kept of the tool, which it read only trimming both (refused above).
+        f.unused(&["flipTool"]);
         let mut targets = Vec::new();
         for key in &keys {
             targets.extend(self.surface(key)?);
@@ -509,6 +526,8 @@ impl Builder {
         let target_names: Vec<Name> = targets.iter().map(|r| r.name().clone()).collect();
         let (tool, facing, tool_key) = match f.text("toolSurface") {
             Some(key) => {
+                // A plane the old trim read only without a tool surface.
+                f.unused(&["plane"]);
                 let facing = self.facing(&f.sheet_normals(key)?)?;
                 (TrimTool::Bodies(self.surface(key)?), facing, Some(key))
             }
