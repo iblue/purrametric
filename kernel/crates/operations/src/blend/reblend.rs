@@ -54,7 +54,7 @@ use crate::skin::SkinError;
 /// end of the contact curve, with θ the turning angle of the faces, and 64 covers a turn of 178 degrees, the sharpest
 /// spike a round of a model is seen on. A sharper one fails as not found. A ball that stands still on a round lies that
 /// far from the vertex of the edge beside it as well.
-pub(super) const SHARP_EDGE_REACH: f64 = 64.0;
+pub(crate) const SHARP_EDGE_REACH: f64 = 64.0;
 
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
 const CROSS_SAMPLES: usize = 3;

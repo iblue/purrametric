@@ -218,23 +218,26 @@
       "feature": "Import 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 56249,
+        "CurveEvaluations": 90836,
         "CurveSurfaceIntersections": 1,
         "Fits": 352,
+        "IsolationParts": 3952,
         "MatrixRounds": 1894,
-        "NewtonSolves": 1052,
-        "NewtonSteps": 709,
-        "Projections": 1386,
-        "RootSteps": 6,
+        "NewtonSolves": 2026,
+        "NewtonSteps": 849,
+        "NotConverged": 4,
+        "Projections": 4848,
+        "RootSteps": 3839,
         "StepInstances": 11785,
-        "SurfaceEvaluations": 44645
+        "SurfaceEvaluations": 52963,
+        "SurfaceIntersections": 112
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 16571,
+        "CurveEvaluations": 16799,
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 774,
         "NewtonSolves": 147,
@@ -243,7 +246,7 @@
         "Projections": 524,
         "QuadratureIntervals": 267,
         "RootSteps": 6,
-        "SurfaceEvaluations": 25028,
+        "SurfaceEvaluations": 25108,
         "SurfaceIntersections": 12
       }
     }

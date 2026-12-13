@@ -23,6 +23,8 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpe
 use pm_trace::{Module, Span, Trace};
 
 use crate::align::aligned;
+use crate::blend::flag_smooth_edges;
+use crate::recognize::recognize_blends;
 use crate::unnamed;
 
 /// Solids and sheets as a file describes them, before they exist in a world. Edges and vertices are shared by index,
@@ -325,6 +327,10 @@ pub(crate) fn import_bodies(
         for (i, &v) in vertices.iter().enumerate() {
             let tol = checked_tolerance(world.vertex(v).deviation(), ImportCell::Vertex(i), bound)?;
             world.vertex_mut(v).set_tol(tol);
+        }
+        for &body in &bodies {
+            flag_smooth_edges(world, body);
+            recognize_blends(world, body);
         }
         Ok(bodies)
     })

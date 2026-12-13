@@ -79,7 +79,7 @@ fn fillet_with(
 /// The same blend of the mirror image of the body, in a copy of the world, must end the same way
 /// ([`assert_mirrored_alike`]): a reflection reverses the handedness of every frame and the facing of every face,
 /// which no result may depend on.
-fn blend_sections(
+pub(crate) fn blend_sections(
     world: &mut World,
     body: BodyId,
     chains: &[(Vec<EdgeId>, Arc<BlendSection>)],
@@ -2776,7 +2776,7 @@ const FIT_MATCH: f64 = 10.0 * LINEAR_RESOLUTION;
 
 /// A hole of radius 2 drilled through the cube along `axis`, which meets the top face at (5, `y`, 10), with the top
 /// rim of the hole: an ellipse.
-fn tilted_hole(world: &mut World, axis: Vec3, y: f64) -> (BodyId, EdgeId) {
+pub(crate) fn tilted_hole(world: &mut World, axis: Vec3, y: f64) -> (BodyId, EdgeId) {
     let body = cube(world);
     let axis = axis.normalized().expect("not zero");
     let frame = Frame::new(Vec3::new(5.0, y, 10.0) - axis * 15.0, axis, Vec3::X).expect("not parallel");

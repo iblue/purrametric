@@ -49,6 +49,7 @@ mod planar;
 mod product;
 mod profile;
 mod projection;
+mod recognize;
 mod ruled;
 mod sheet;
 mod sides;
@@ -2021,10 +2022,19 @@ pub trait OperationsWorld {
     /// What is taken out at this stage, and what fails the operation as in the way ([`RebuildError::InTheWay`]), is
     /// listed by the module of the local operation.
     ///
+    /// A blend whose face records no edge it was built for ([`pm_topology::BlendKind::Section`] without its
+    /// [`pm_topology::BlendEdge`]) is a reading of that face, as the recognition of the blends of a body read from a
+    /// file writes it ([`OperationsWorld::import_bodies`]), and binds nothing: nothing but the shape of the face says
+    /// that it is to follow an edge. A face chosen that records one is taken as the face it is and gets its image. And
+    /// where the operation fails with the readings of the solid, it reads as ordinary faces those the failure names
+    /// (they cannot be taken out, the solid has no image under them, they are not built again), or every reading of
+    /// the solid where the failure names none, and runs again: its result is then that of the solid without them. A
+    /// blend built for an edge binds: the operation is refused rather than built against its old surface.
+    ///
     /// # Parameters
     /// - `body`: the solid.
     /// - `chosen`: the faces of `body` the operation changes.
-    /// - `image`: the image of a face chosen, asked once for each that is no blend.
+    /// - `image`: the image of a face chosen, asked once for each that is no blend built for an edge.
     /// - `name`: the name of the new solids and of each new face ([`SkinCell`]); a blend built again is named as the
     ///   image of its face ([`SkinCell::Face`] with the name of the blend). Edges and vertices get none.
     ///
@@ -2033,22 +2043,25 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// `body` is a solid; `chosen` is not empty and holds faces of `body`; the image of a face chosen that is no blend
-    /// is not the identity; `name` gives the body a name it gives no face of `body` ([`SkinCell`]).
+    /// built for an edge is not the identity; `name` gives the body a name it gives no face of `body` ([`SkinCell`]).
     ///
     /// # Errors
-    /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend: nothing would change.
+    /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend built for an edge: nothing would change.
     /// [`LocalOperationError::Offset`] with the errors of [`OperationsWorld::offset_solid`] on the solid without the
     /// blends taken out; [`LocalOperationError::OffsetUnderBlends`] where such an error names an object that exists
     /// only once blends are taken out (the sharp edge under a blend), with the blends of `body` it lies under.
     /// [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage, the path of
     /// its chain by the names of its supports is not unique, or blends stand on each other in a ring, where the supports of a blend share no edge in the
-    /// result, or where the blend fails on its edges there. The world is unchanged then.
+    /// result, or where the blend fails on its edges there. Where the operation ran again without readings and has no
+    /// result either, the error is the first: that of the solid with every blend as it records it. The world is
+    /// unchanged then.
     ///
     /// # Cost
     /// That of [`OperationsWorld::offset_solid`], and where blends are touched: per blend taken out its lanes and three
     /// intersections ([`OperationsWorld::blend`] takes one round out by the same means), the search of the edges of
     /// each result for the names of the supports (O(edges)), one blend of those edges per layer, and a copy of each
-    /// result from the working copy of the world.
+    /// result from the working copy of the world. All of it once more per time the operation fails at readings: at
+    /// most once per reading of the solid and once without any.
     ///
     /// # Examples
     /// ```
@@ -2161,8 +2174,9 @@ pub trait OperationsWorld {
     /// stays where it is. The local operation ([`OperationsWorld::local_operation`]) with those images decides every
     /// edge and vertex: an edge on the neutral plane stays, the faces around the drafted ones grow or shrink to meet
     /// them, a face that the drafted ones close over vanishes, and a round or a chamfer on a drafted face is taken out
-    /// and built again. A face of `faces` that is a blend has no drafted surface of its own: it is taken out and built
-    /// again as well.
+    /// and built again. A face of `faces` that is a blend built for an edge has no drafted surface of its own: it is
+    /// taken out and built again as well. One that records a reading of its shape is drafted as the face it is
+    /// ([`OperationsWorld::local_operation`]).
     ///
     /// # Parameters
     /// - `body`: the solid.
@@ -2238,8 +2252,9 @@ pub trait OperationsWorld {
     /// plane, a turn of a cylinder about its axis), the face stays on its surface, offset by `distance` alone. The
     /// local operation ([`OperationsWorld::local_operation`]) with those images decides every edge and vertex: the
     /// faces around the moved ones grow or shrink to meet them, a face that the moved ones close over vanishes, and a
-    /// round or a chamfer on a moved face is taken out and built again. A face of `faces` that is a blend has no image
-    /// of its own: it is taken out and built again as well.
+    /// round or a chamfer on a moved face is taken out and built again. A face of `faces` that is a blend built for an
+    /// edge has no image of its own: it is taken out and built again as well. One that records a reading of its shape
+    /// moves as the face it is ([`OperationsWorld::local_operation`]).
     ///
     /// # Parameters
     /// - `body`: the solid.
@@ -2250,7 +2265,7 @@ pub trait OperationsWorld {
     ///
     /// # Returns
     /// The new solids, as [`OperationsWorld::offset_solid`] gives them; `body` stays. None where no face of `faces`
-    /// moves and none is a blend: nothing changes.
+    /// moves and none is a blend built for an edge: nothing changes.
     ///
     /// # Preconditions
     /// `body` is a solid of this world; every face of `faces` is one of its faces; `motion` is no reflection;
@@ -2771,6 +2786,13 @@ pub trait OperationsWorld {
     /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
     ///    (from the ends of the curves at it) is measured and becomes its tolerance where it exceeds the linear
     ///    resolution: the file decides how exact its geometry is, the import only measures it.
+    /// 5. **Blends.** A description names no blend. Every edge along which its two faces join tangentially is stored
+    ///    as smooth, as a blend stores it, and every face that the kernel's own blend rebuilds between two of its
+    ///    neighbours records that blend: its cross section ([`pm_topology::BlendKind::Section`]) and the side of the
+    ///    support across each of its contact lanes ([`pm_topology::BlendSide`]), without the faces of an edge it was
+    ///    built for, since none was. Such a record is a reading of the face: the local operation takes the blend out
+    ///    and builds it again where it can, and reads the face as an ordinary face where it cannot
+    ///    ([`OperationsWorld::local_operation`]).
     ///
     /// The description is not checked for validity beyond that; the caller runs the full check on the result.
     ///
@@ -2783,7 +2805,10 @@ pub trait OperationsWorld {
     /// # Cost
     /// Per edge a projection of its two vertices, per lane on a plane O(1) and otherwise a fit, per shell the test of
     /// its orientation, per edge and vertex the measurement of its deviation; per edge replaced by an intersection
-    /// the intersection of the two surfaces near it.
+    /// the intersection of the two surfaces near it. For the blends, per edge a few normals of its two faces, and per
+    /// face the pairs of the runs of its lanes, each a projection and a root along an edge; per pair that measures as
+    /// the cross section of a blend the branch of its two support surfaces through one point, one blend surface and
+    /// the comparison of that surface with the face.
     fn import_bodies(
         &mut self,
         spec: &BoundarySpec,
@@ -3352,6 +3377,8 @@ mod patch_tests;
 mod planar_tests;
 #[cfg(test)]
 mod projection_tests;
+#[cfg(test)]
+mod recognize_tests;
 #[cfg(test)]
 mod skin_tests;
 #[cfg(test)]

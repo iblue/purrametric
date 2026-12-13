@@ -425,7 +425,7 @@ impl SheetCorner {
 
 /// The side of the normal of the surface of `facing` on which the centre lies: in the material for a convex blend,
 /// in the air for a concave one.
-pub(super) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
+pub(crate) fn centre_side(facing: Facing, convex: bool) -> NormalSide {
     match (facing, convex) {
         (Facing::Outward, true) | (Facing::Inward, false) => NormalSide::Negative,
         (Facing::Inward, true) | (Facing::Outward, false) => NormalSide::Positive,

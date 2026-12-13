@@ -50,7 +50,9 @@
 //! | every face chosen is a blend | [`LocalOperationError::OnlyBlends`] |
 //! | a blend of T stands on another blend of T | taken out before it, built again after it |
 //! | blends of T that stand on each other in a ring | [`RebuildError::InTheWay`] |
-//! | a blend of T that this stage cannot take out | [`RebuildError::InTheWay`] |
+//! | a blend of T built for an edge that this stage cannot take out | [`RebuildError::InTheWay`] |
+//! | a reading the operation fails at | read as an ordinary face, and the operation runs again |
+//! | a reading chosen | it moves as the face it is |
 //! | a blend no support of which is chosen, the solid with it has an image | stays a face, grown or cut by its skin |
 //! | such blends, the solid with them has no image | those at chosen faces taken out, then all, and built again |
 //! | such a blend, a face of another name beside it in the result | that result dropped, more blends taken out |
@@ -61,6 +63,13 @@
 //! | such a chain with several paths, one of them between the faces at its ends | built on that path |
 //! | such a chain without a path in the result or with several its ends do not tell apart, a band told apart by it with edges | [`RebuildError::InTheWay`] |
 //! | the blend does not fit its edges in the result | [`RebuildError::Fails`] |
+//!
+//! **Readings.** A blend whose face records the faces of the edge it was built for binds the operation, as do a
+//! corner face and an end face: the operation is refused rather than built against the old blend surface. A blend
+//! without that record is a reading of its face ([`is_reading`]), as the recognition of the blends of a body read
+//! from a file writes it, and binds nothing: a face chosen that records one is the face it is, and where the
+//! operation fails with the readings of the solid it reads as ordinary faces those its failure names, or all of them
+//! where it names none, and runs again ([`local_operation`]).
 //!
 //! **Stage.** Taken out are bands between two supports (a ball with any curve between its contacts: the arc, a conic,
 //! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres, the
@@ -119,6 +128,82 @@ pub enum RebuildError {
     Fails(Vec<FaceId>, Box<BlendError>),
 }
 
+/// Whether the blend the face `face` records binds an operation: a round or chamfer with the record of the faces of
+/// the edge it was built for ([`pm_topology::BlendEdge`]), a corner face or an end face, as the blend writes them. A
+/// record without its edge is a reading of the face ([`is_reading`]) and binds nothing; a face without a blend has
+/// none.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn binds(face: FaceRef<'_>) -> bool {
+    face.blend().is_some() && !is_reading(face)
+}
+
+/// Whether the blend the face `face` records is a reading of the face: a round or chamfer without the record of the
+/// faces of an edge it was built for, as the recognition of the blends of a body writes it. Nothing but the shape of
+/// the face says that it is to follow an edge.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn is_reading(face: FaceRef<'_>) -> bool {
+    matches!(face.blend(), Some(BlendKind::Section(_, None)))
+}
+
+/// What a face recorded of a reading before it was read as an ordinary face ([`read_as_faces`]): the face, its
+/// record and the sides of its lanes in the order of its loops.
+type Forgotten = (FaceId, BlendKind, Vec<Option<BlendSide>>);
+
+/// Reads the faces among `faces` that record a reading ([`is_reading`]) as the ordinary faces they are: the record of
+/// each and the sides its lanes record are forgotten. The edges stay smooth where they are: the faces still touch.
+///
+/// # Returns
+/// What each of those faces recorded, for [`remember`].
+///
+/// # Cost
+/// O(lanes of the faces).
+fn read_as_faces(world: &mut World, faces: &[FaceId]) -> Vec<Forgotten> {
+    let mut forgotten = Vec::new();
+    for &face in faces {
+        let recorded = world.face(face);
+        if !is_reading(recorded) {
+            continue;
+        }
+        let Some(kind) = recorded.blend().cloned() else {
+            continue;
+        };
+        let sides: Vec<Option<BlendSide>> = recorded.lanes().map(|lane| lane.blend_side()).collect();
+        world.face_mut(face).set_blend(None);
+        world.face_mut(face).set_blend_sides(&vec![None; sides.len()]);
+        forgotten.push((face, kind, sides));
+    }
+    forgotten
+}
+
+/// Records on the faces of `forgotten` again what [`read_as_faces`] forgot of them.
+///
+/// # Preconditions
+/// The faces exist in `world` with the lanes they had.
+///
+/// # Cost
+/// O(lanes of the faces).
+fn remember(world: &mut World, forgotten: Vec<Forgotten>) {
+    for (face, kind, sides) in forgotten {
+        world.face_mut(face).set_blend(Some(kind));
+        world.face_mut(face).set_blend_sides(&sides);
+    }
+}
+
+/// The blend faces of the solid given that the failure `failure` of a local operation names: the blend in the way,
+/// the blends that are not built again, the blends over the object the offset fails at.
+fn blends_of(failure: &LocalOperationError) -> &[FaceId] {
+    match failure {
+        LocalOperationError::Rebuild(RebuildError::InTheWay(face)) => std::slice::from_ref(face),
+        LocalOperationError::Rebuild(RebuildError::Fails(blends, _))
+        | LocalOperationError::OffsetUnderBlends(blends, _) => blends,
+        LocalOperationError::OnlyBlends | LocalOperationError::Offset(_) => &[],
+    }
+}
+
 /// See [`crate::OperationsWorld::local_operation`].
 pub(crate) fn local_operation(
     world: &mut World,
@@ -135,9 +220,16 @@ pub(crate) fn local_operation(
         !chosen.is_empty() && chosen.iter().all(|&f| world.face(f).body().id() == body),
         "a local operation changes faces of its solid"
     );
+    // A reading binds nothing. A face chosen that records one is the face whoever chose it means; and where the
+    // operation fails with the readings of the solid, it reads as ordinary faces those the failure names (they cannot
+    // be taken out, the solid has no image under them, they are not built again), or every one where it names none,
+    // and runs again: its result is then that of the solid without them. The solid given keeps its records, and a
+    // failure is the first, that of the operation with the blends as the solid records them.
+    let mut work = world.clone();
+    let mut forgotten = read_as_faces(&mut work, chosen);
     let images: BTreeMap<FaceId, FaceImage> = chosen
         .iter()
-        .filter(|&&f| world.face(f).blend().is_none())
+        .filter(|&&f| work.face(f).blend().is_none())
         .map(|&f| (f, image(f)))
         .collect();
     if images.is_empty() {
@@ -147,6 +239,54 @@ pub(crate) fn local_operation(
         images.values().all(|i| !i.is_identity()),
         "the image of a face chosen is not the identity"
     );
+    let mut first: Option<LocalOperationError> = None;
+    loop {
+        let failure = match as_recorded(&mut work, body, chosen, &images, &name) {
+            Ok(result) => {
+                remember(&mut work, forgotten);
+                *world = work;
+                return Ok(result);
+            }
+            Err(failure) => failure,
+        };
+        let readings_among = |faces: &mut dyn Iterator<Item = FaceId>| -> Vec<FaceId> {
+            faces.filter(|&face| is_reading(work.face(face))).collect()
+        };
+        let named = readings_among(&mut blends_of(&failure).iter().copied());
+        let read = if named.is_empty() {
+            readings_among(&mut work.body(body).faces().map(|face| face.id()))
+        } else {
+            named
+        };
+        if read.is_empty() {
+            return Err(first.unwrap_or(failure));
+        }
+        forgotten.extend(read_as_faces(&mut work, &read));
+        first.get_or_insert(failure);
+    }
+}
+
+/// The local operation on the solid `body` with every blend as the solid records it
+/// ([`crate::OperationsWorld::local_operation`]), the faces `chosen` under their images `images`: the blends that
+/// touch what it changes are taken out and built again, whoever recorded them.
+///
+/// # Preconditions
+/// As for [`crate::OperationsWorld::local_operation`]; `images` holds the image of every face chosen that is no
+/// blend, at least one, none of them the identity.
+///
+/// # Errors
+/// As for [`crate::OperationsWorld::local_operation`] but [`LocalOperationError::OnlyBlends`]; the world is as it was
+/// then.
+///
+/// # Cost
+/// That of [`crate::OperationsWorld::local_operation`] with the blends as recorded, without its runs again.
+fn as_recorded(
+    world: &mut World,
+    body: BodyId,
+    chosen: &[FaceId],
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &impl Fn(SkinCell<'_>) -> Name,
+) -> Result<Vec<BodyId>, LocalOperationError> {
     let image_of = |f: FaceId| images.get(&f).cloned().unwrap_or_else(FaceImage::identity);
     let is_chosen = |f: FaceId| chosen.contains(&f);
     let mut tried: Option<Vec<FaceId>> = None;
@@ -156,7 +296,7 @@ pub(crate) fn local_operation(
         if tried.as_ref() == Some(&taken) {
             continue;
         }
-        match without_blends(world, body, &taken, &image_of, &name) {
+        match without_blends(world, body, &taken, &image_of, name) {
             Ok(Some(result)) => return Ok(result),
             // A blend left in the solid is no longer the blend of its edge: more blends are taken out.
             Ok(None) => {}

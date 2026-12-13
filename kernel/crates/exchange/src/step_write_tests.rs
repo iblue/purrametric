@@ -10,8 +10,8 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Coincidence, Curve, CurveChain, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsSurface,
-    Plane, Surface, SurfaceEval,
+    BlendSection, ChainPiece, Circle, Coincidence, Curve, CurveChain, Ellipse, Frame, KnotVector, Law, Line,
+    NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -19,10 +19,10 @@ use pm_numerics::{
 };
 use pm_operations::prelude::*;
 use pm_operations::{
-    BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell, LoftEnds, ProfileLoop, ProfileSegment,
-    SweepCell, SweepEnd, SweepPath,
+    BlendCell, BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell,
+    LoftEnds, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd, SweepPath,
 };
-use pm_topology::{BodyId, Direction, Facing, World};
+use pm_topology::{BlendKind, BodyId, Direction, Facing, World};
 
 use crate::step_write::flag;
 use crate::{ExchangeBody, ImportCell, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
@@ -963,4 +963,107 @@ fn nothing_or_a_sheet_is_refused() {
         ),
         Err(StepWriteError::NotSolid(profile))
     );
+}
+
+#[test]
+fn a_round_and_a_chamfer_read_back_from_a_file_record_their_sections() {
+    // A block of 10 × 10 × 10 with the edge along y at x = 10, z = 10 rounded by 2 and the one at x = 0 chamfered by 1
+    // and 2. A file carries neither record: the import recognizes both from their faces.
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let (mut world, block) = extruded(&[polygon(&corners)], Vec3::new(0.0, 0.0, 10.0));
+    let edge_at = |world: &World, x: f64| {
+        world
+            .body(block)
+            .edges()
+            .find(|e| e.middle().coincides(Vec3::new(x, 5.0, 10.0), LINEAR_RESOLUTION))
+            .map(|e| e.id())
+            .expect("a top edge along y")
+    };
+    let chain = |edge, section| BlendChainSpec {
+        edges: vec![edge],
+        section: Arc::new(section),
+        skip_unblendable: false,
+        courses: SectionCourses::default(),
+    };
+    let chains = [
+        chain(edge_at(&world, 10.0), BlendSection::circular(Law::Constant(2.0))),
+        chain(
+            edge_at(&world, 0.0),
+            BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)),
+        ),
+    ];
+    let name = |_: &World, _: BlendCell| Some(named(Token::Blend, 1));
+    world
+        .blend(block, &chains, BlendOptions::default(), name)
+        .expect("both fit");
+    let (_, read, back) = round_trip(&world, &[block]);
+    let mut sections: Vec<(bool, [f64; 2])> = read
+        .body(back[0])
+        .faces()
+        .filter_map(|f| match f.blend() {
+            Some(BlendKind::Section(section, None)) => match section.as_ref() {
+                BlendSection::Chamfer(..) => section.constant_offsets().map(|o| (false, o)),
+                BlendSection::Ball { .. } => section.constant_size().map(|r| (true, [r, r])),
+            },
+            _ => None,
+        })
+        .collect();
+    sections.sort_by_key(|s| s.0);
+    assert_eq!(sections.len(), 2, "{sections:?}");
+    let [(false, chamfer), (true, round)] = [sections[0], sections[1]] else {
+        panic!("a chamfer and a round: {sections:?}");
+    };
+    assert!((round[0] - 2.0).abs() < 1e-9);
+    // Which offset comes first depends on the direction in which the section reads; both are there.
+    let (low, high) = if chamfer[0] < chamfer[1] {
+        (chamfer[0], chamfer[1])
+    } else {
+        (chamfer[1], chamfer[0])
+    };
+    assert!((low - 1.0).abs() < 1e-9 && (high - 2.0).abs() < 1e-9, "{chamfer:?}");
+}
+
+#[test]
+fn a_round_on_a_fitted_surface_read_back_from_a_file_records_its_section() {
+    // The extrusion of an ellipse with the rim of its top rounded by 0.4: the round is a blend surface between the
+    // top and the side, and the file carries both it and the side as B-spline surfaces fitted within the accuracy.
+    // The import reads the round back from those faces, with a radius as accurate as the fit.
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel");
+    let ellipse = ring(
+        Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5)),
+        0.0,
+        TAU,
+        Direction::Along,
+    );
+    let (mut world, solid) = extruded(&[ellipse], Vec3::new(0.0, 0.0, 2.0));
+    let rim = world
+        .body(solid)
+        .edges()
+        .find(|e| e.is_ring() && e.middle().z > 1.0)
+        .map(|e| e.id())
+        .expect("the rim of the top");
+    let chain = BlendChainSpec {
+        edges: vec![rim],
+        section: Arc::new(BlendSection::circular(Law::Constant(0.4))),
+        skip_unblendable: false,
+        courses: SectionCourses::default(),
+    };
+    let name = |_: &World, _: BlendCell| Some(named(Token::Blend, 1));
+    world
+        .blend(solid, &[chain], BlendOptions::default(), name)
+        .expect("the round fits");
+    let (written, read, back) = round_trip(&world, &[solid]);
+    assert!(written.fitted_faces >= 2, "the side and the round are fitted");
+    let rounds: Vec<f64> = read
+        .body(back[0])
+        .faces()
+        .filter_map(|f| match f.blend() {
+            Some(BlendKind::Section(section, None)) => section.constant_size(),
+            _ => None,
+        })
+        .collect();
+    let [radius] = rounds[..] else {
+        panic!("one round, got {rounds:?}");
+    };
+    assert!((radius - 0.4).abs() < LINEAR_RESOLUTION, "{radius}");
 }

@@ -124,8 +124,10 @@ pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, Se
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
 pub(crate) use reblend::{
-    BandChain, Joint, JointNames, LeftLane, Spine, Unblended, left_lanes, paths_of, unblend, unblend_beside,
+    BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, left_lanes, paths_of, unblend,
+    unblend_beside,
 };
+pub(crate) use sheet::centre_side;
 use stitch::Sewn;
 #[cfg(test)]
 pub(super) use stitch::unverified;
@@ -712,7 +714,7 @@ pub(crate) fn blend(
 /// # Cost
 /// Two normals per edge of the body without the flag, and fourteen more for one that joins smoothly, once: it carries
 /// the flag afterwards.
-fn flag_smooth_edges(world: &mut World, body: BodyId) {
+pub(crate) fn flag_smooth_edges(world: &mut World, body: BodyId) {
     let smooth: Vec<EdgeId> = world
         .body(body)
         .edges()

@@ -2,8 +2,9 @@
 //! replaced by its drafted surface ([`GeometricAlgorithmsSurface::drafted`]), each point of it carried along its ruling
 //! onto that surface, and every other face stays: the local operation ([`crate::OperationsWorld::local_operation`])
 //! with those images decides every edge and vertex and the faces that grow, shrink or vanish around them, and builds
-//! the blends beside the drafted faces again. A face chosen that is a blend gets no drafted surface: the local
-//! operation takes it out and builds it again.
+//! the blends beside the drafted faces again. A face chosen that is a blend built for an edge gets no drafted surface:
+//! the local operation takes it out and builds it again. One that records a reading of its shape
+//! ([`crate::local::is_reading`]) is drafted as the face it is.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, Facing, World};
 
 use crate::OperationsWorld;
-use crate::local::LocalOperationError;
+use crate::local::{LocalOperationError, binds};
 use crate::skin::{FaceImage, SkinCell};
 
 /// Why faces of a solid have no draft.
@@ -42,7 +43,7 @@ pub(crate) fn draft_faces(
     for &id in faces {
         let face = world.face(id);
         assert!(face.body().id() == body, "the faces of a draft lie on its solid");
-        if face.blend().is_some() {
+        if binds(face) {
             continue;
         }
         let outside = match face.facing() {

@@ -5,7 +5,8 @@
 //! vertex and the faces that grow, shrink or vanish around them, and builds the blends beside the moved faces again.
 //! A face moves by what the similarity does to its surface: where the similarity slides the surface along itself (a
 //! shift in a plane, a turn of a cylinder about its axis) the face stays where it is. A face chosen that is a blend
-//! gets no image: the local operation takes it out and builds it again.
+//! built for an edge gets no image: the local operation takes it out and builds it again. One that records a reading
+//! of its shape ([`crate::local::is_reading`]) moves as the face it is.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -17,7 +18,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, World};
 
 use crate::OperationsWorld;
-use crate::local::LocalOperationError;
+use crate::local::{LocalOperationError, binds};
 use crate::skin::{FaceImage, SkinCell};
 
 /// Why faces of a solid are not moved.
@@ -49,7 +50,7 @@ pub(crate) fn move_faces(
     for &id in faces {
         let face = world.face(id);
         assert!(face.body().id() == body, "the faces of a motion lie on its solid");
-        if face.blend().is_some() {
+        if binds(face) {
             blends = true;
             continue;
         }
@@ -78,7 +79,7 @@ pub(crate) fn move_faces(
     let chosen: Vec<FaceId> = faces
         .iter()
         .copied()
-        .filter(|id| images.contains_key(id) || world.face(*id).blend().is_some())
+        .filter(|id| images.contains_key(id) || binds(world.face(*id)))
         .collect();
     let image = |face: FaceId| images.get(&face).cloned().unwrap_or_else(FaceImage::identity);
     world
