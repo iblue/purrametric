@@ -20,6 +20,7 @@
 //! | `deleteBody` | Delete Body |
 //! | `rib` | Rib: the curves of the open chains of its sketch, one Rib per side they grow to |
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
+//! | `helix` | Helix: the same curve on the circle the old one took, its start angle and its direction told in the frame the kernel gives the sketch (module `curves`) |
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
 //! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
@@ -62,7 +63,8 @@
 //! which the earlier code base took, makes the file unsupported. A number of a feature given as `=…` follows its
 //! expression where the kernel's number is the old one: the depth of an extrude (Extent, or First and Second for two
 //! sides), the offset of a plane (Distance, composed as `-(…)` where the kernel measures it the other way) and the
-//! count of a pattern (the first Count); an expression at another number makes its feature unsupported. The old
+//! count of a pattern (the first Count), and the pitch, the revolutions, the height and the start angle of a helix
+//! (module `curves`); an expression at another number makes its feature unsupported. The old
 //! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
 //! value failed there, as below. A dimension of a sketch given by an expression follows it.
 //!
@@ -501,6 +503,7 @@ impl Builder {
             "extend" => self.extend(f),
             "projectCurve" => self.project_curve(f),
             "editCurve" => self.edit_curve(f),
+            "helix" => self.helix(f),
             "rib" => self.rib(f),
             "freeform" => self.freeform(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),

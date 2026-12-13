@@ -1,21 +1,40 @@
 //! The translation of old curves: the references to curves (an entity of a sketch, an edge, a curve feature), the old
-//! `projectCurve` as a Project Curve, the old `editCurve` as an Edit Curve, and an old plane normal to a curve feature
-//! at one of its ends.
+//! `helix` as a Helix, the old `projectCurve` as a Project Curve, the old `editCurve` as an Edit Curve, and an old
+//! plane normal to a curve feature at one of its ends.
 //!
 //! A curve feature of the earlier code base became one feature of the kernel, whose construction curve has the name of
 //! that feature; a reference `{"kind": "curve", "id"}` is that curve. The old projection always rebuilt what it
 //! projected as one NURBS of its `degree` within its `tolerance`, its ends held and its corners kept; the Project Curve
 //! takes the same rebuild per run between corners.
+//!
+//! The old helix wound about the normal of its sketch through the centre of a circle of it, from the point of the
+//! circle at its start angle, counted from the x axis of the old sketch towards its y axis, along the normal or, with
+//! `reverse`, against it, and right-handed about the way it rose unless `leftHand`. The Helix of the kernel is the same
+//! curve told in the frame the kernel gives the sketch:
+//!
+//! | Old | Helix |
+//! |---|---|
+//! | `sketch` | the circle: the first circle of the sketch that is no construction geometry, else its first circle, in the order of the file, as the old regeneration took it |
+//! | `definedBy` `pitchRevs` (also missing), `heightRevs`, `heightPitch` | the size by the two of `pitch`, `revolutions` and `height` it names; the third is not read, the file keeps a stale one |
+//! | `reverse` | reversed where the old way of rising runs against the normal of the kernel's sketch |
+//! | `startAngle` | the angle of the old start from the x axis of the kernel's sketch, counterclockwise about the way the helix rises: the old angle where both sketches have one x axis, negated where the old helix rose against the old normal, and beyond that turned by the angle between the two x axes |
+//! | `leftHand` | left-handed, as it is: both count the hand about the way the helix rises |
+//! | (none) | no taper |
+//!
+//! An expression drives the pitch, the revolutions and the height as it drove the old ones, and the start angle where
+//! the kernel's is the old one or its opposite (composed as `-(…)`); a start angle turned by the angle between the x
+//! axes is no expression of the old one, and an expression there makes the helix unsupported.
 
 use pm_expression::NumberKind;
 use pm_features::{
-    ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, Located, MoveFrame,
-    PlaneDefinition, PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
+    ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, HelixFeature, HelixSize, Located,
+    MoveFrame, PlaneDefinition, PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
 };
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
 use pm_geometry::greville_abscissae;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, atan2, classify};
+use pm_sketch::EntityGeometry;
 use serde_json::Value;
 
 use super::document::{OldFeature, old_edge, old_number, vec3};
@@ -48,6 +67,116 @@ impl Builder {
             Some("edge") | None => self.edge(f, &old_edge(curve)?),
             Some(other) => Err(unsupported(format!("a curve of the kind {other}"))),
         }
+    }
+
+    /// An old `helix` as a Helix: the same curve, told in the frame the kernel gives its sketch (the table of the
+    /// module).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] for a helix whose sketch is not there or has no circle, which the old
+    /// regeneration failed as well; [`TranslationError::Unsupported`] for a number whose expression has no value, and
+    /// for an expression as a start angle the kernel counts from another x axis.
+    pub(super) fn helix(&mut self, f: &OldFeature<'_>) -> Step {
+        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let state = self.state();
+        let entry = state
+            .sketch(&sketch.feature)
+            .ok_or_else(|| TranslationError::Unresolved(format!("the sketch of the helix {} is not there", f.id())))?;
+        // The entities of the kernel's sketch stand in the order of the file ([`OldSketch`]).
+        let circles = || {
+            entry
+                .sketch
+                .own_entities()
+                .map(|(_, entity)| entity)
+                .filter(|entity| matches!(entity.geometry, EntityGeometry::Circle(_)))
+        };
+        let circle = circles()
+            .find(|entity| !entity.construction)
+            .or_else(|| circles().next())
+            .ok_or_else(|| TranslationError::Unresolved(format!("the sketch of the helix {} has no circle", f.id())))?;
+        let circle = reference(state, circle.name.clone())?;
+
+        let values = self.part.variable_values();
+        let pitch = f.driven_number("pitch", 0.0, NumberKind::Length, values)?;
+        let revolutions = f.driven_number("revolutions", 0.0, NumberKind::Plain, values)?;
+        let height = f.driven_number("height", 0.0, NumberKind::Length, values)?;
+        let (size, mut drivers) = match f.text("definedBy") {
+            Some("heightRevs") => (
+                HelixSize::HeightRevolutions {
+                    height: height.real(),
+                    revolutions: revolutions.real(),
+                },
+                vec![
+                    height.driver(FeatureParameter::Height),
+                    revolutions.driver(FeatureParameter::Revolutions),
+                ],
+            ),
+            Some("heightPitch") => (
+                HelixSize::HeightPitch {
+                    height: height.real(),
+                    pitch: pitch.real(),
+                },
+                vec![
+                    height.driver(FeatureParameter::Height),
+                    pitch.driver(FeatureParameter::Pitch),
+                ],
+            ),
+            _ => (
+                HelixSize::PitchRevolutions {
+                    pitch: pitch.real(),
+                    revolutions: revolutions.real(),
+                },
+                vec![
+                    pitch.driver(FeatureParameter::Pitch),
+                    revolutions.driver(FeatureParameter::Revolutions),
+                ],
+            ),
+        };
+
+        // The way the old helix rose, and the old x axis seen from the kernel's about it: the old start angle counts
+        // from the old x axis counterclockwise about the old normal, the kernel's from its x axis about the rise.
+        let old_rises_against = f.flag("reverse");
+        let rise = if old_rises_against {
+            -sketch.old.z()
+        } else {
+            sketch.old.z()
+        };
+        let across = rise.cross(sketch.kernel.x());
+        let turned = atan2(sketch.old.x().dot(across), sketch.old.x().dot(sketch.kernel.x()));
+        let old_angle = f.driven_number("startAngle", 0.0, NumberKind::Angle, values)?;
+        let counted = if old_rises_against {
+            old_angle.negated(values)?
+        } else {
+            old_angle
+        };
+        let start_angle = match classify(turned, ANGULAR_RESOLUTION) {
+            Comparison::Within => {
+                drivers.push(counted.driver(FeatureParameter::StartAngle));
+                counted.real()
+            }
+            Comparison::Less | Comparison::Greater => {
+                if counted.driver(FeatureParameter::StartAngle).is_some() {
+                    return Err(unsupported(
+                        "an expression as the start angle of a helix on a sketch whose x axis the kernel turns",
+                    ));
+                }
+                turned + counted.real()
+            }
+        };
+
+        let name = self.part.new_feature_name(Token::Helix);
+        let mut helix = Feature::Helix(HelixFeature::new(
+            name,
+            circle,
+            size,
+            NO_TAPER,
+            f.flag("leftHand"),
+            start_angle,
+            against(sketch.kernel.z(), rise),
+        ));
+        helix.set_drivers(drivers.into_iter().flatten().collect());
+        helix.set_hidden(!shown(f));
+        Ok(self.add(helix))
     }
 
     /// The reference to the construction curve of the old curve feature `id`: the curve of the last feature of the
@@ -377,9 +506,11 @@ impl Builder {
     }
 }
 
-/// Whether the old feature `f` was shown: neither `visible: false` nor hidden by the user.
 /// The degree of an old projection without one.
 const OLD_PROJECTION_DEGREE: f64 = 3.0;
+
+/// The taper of the Helix of an old helix: the old helix lay on a cylinder, the cone of the kernel with no opening.
+const NO_TAPER: f64 = 0.0;
 
 /// The tolerance of an old projection without one, in mm.
 const OLD_PROJECTION_TOLERANCE: f64 = 0.001;
@@ -406,6 +537,7 @@ fn old_share(degree: u32, cv: u32, of: u32) -> f64 {
     greville_abscissae(p, &knots, false)[cv as usize]
 }
 
+/// Whether the old feature `f` was shown: neither `visible: false` nor hidden by the user.
 fn shown(f: &OldFeature<'_>) -> bool {
     f.get("visible").and_then(Value::as_bool) != Some(false) && !f.flag("userHidden")
 }

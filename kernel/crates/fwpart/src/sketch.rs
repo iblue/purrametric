@@ -64,8 +64,9 @@ const PLANE_LEVER: f64 = 1.0;
 
 /// A sketch of the old part as the kernel has it.
 ///
-/// Invariant: `entities` and `points` name objects of the sketch of `feature`; `old` and `kernel` lie in one plane, or
-/// both are the frame of the world for a spatial sketch. Established by [`Builder::sketch`] and [`Builder::sketch3d`].
+/// Invariant: `entities` and `points` name objects of the sketch of `feature`, whose entities stand in the order of
+/// the old file; `old` and `kernel` lie in one plane, or both are the frame of the world for a spatial sketch.
+/// Established by [`Builder::sketch`] and [`Builder::sketch3d`].
 #[derive(Clone, Debug)]
 pub(super) struct OldSketch {
     /// The name of the sketch feature of the kernel.

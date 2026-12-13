@@ -2673,3 +2673,250 @@ fn a_face_named_as_a_plane_is_the_piece_in_the_plane_the_old_part_took_and_a_ver
         Err(TranslationError::Unresolved(what)) if what.contains("2 faces")
     ));
 }
+
+/// The old sketch `F1` on the standard plane `plane` with a circle of radius 5 about (3, 2), and the old helix `F2` on
+/// it with `fields` beside its pitch of 4 and its 2.5 revolutions.
+fn old_helix_on(plane: &str, fields: Value) -> Vec<Value> {
+    let mut helix = json!({"id": "F2", "type": "helix", "sketch": "F1", "pitch": 4, "revolutions": 2.5, "height": 99});
+    for (key, value) in fields.as_object().expect("the fields of a helix") {
+        helix[key] = value.clone();
+    }
+    vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": plane},
+            "points": [{"id": "c", "x": 3, "y": 2}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 5}],
+            "constraints": []
+        }),
+        helix,
+    ]
+}
+
+/// How an old helix turns: its start angle in radians, its hand and whether it rises against the normal.
+#[derive(Clone, Copy, Debug)]
+struct OldTurning {
+    start: f64,
+    left: bool,
+    reverse: bool,
+}
+
+/// The point of the old helix about (3, 2) of the old sketch frame `frame` with the radius 5, the pitch `pitch` and
+/// `revolutions` turns, at the share `u` of its turns, by the rule of the earlier code base: from the old x axis turned
+/// by the start angle towards the old y axis, right-handed about the way it rises unless `left`.
+fn old_helix_point(frame: &pm_geometry::Frame, pitch: f64, revolutions: f64, turning: OldTurning, u: f64) -> Vec3 {
+    let origin = frame.origin() + frame.x() * 3.0 + frame.y() * 2.0;
+    let rise = if turning.reverse { -frame.z() } else { frame.z() };
+    let (sine, cosine) = pm_numerics::sin_cos(turning.start);
+    let x = frame.x() * cosine + frame.y() * sine;
+    let y = rise.cross(x) * if turning.left { -1.0 } else { 1.0 };
+    let turn = std::f64::consts::TAU * revolutions * u;
+    let (sine, cosine) = pm_numerics::sin_cos(turn);
+    origin + (x * cosine + y * sine) * 5.0 + rise * (pitch * revolutions * u)
+}
+
+/// The curve of the Helix at `at` of a translation, over [0, 1].
+fn helix_curve(translation: &Translated, at: usize) -> &pm_geometry::Curve {
+    curve_of(translation, at)
+        .chain()
+        .as_curve()
+        .expect("a helix is one curve")
+}
+
+/// The shares of the turns of a helix its tests compare at.
+const HELIX_SHARES: [f64; 5] = [0.0, 0.1, 0.37, 0.8, 1.0];
+
+#[test]
+fn an_old_helix_is_the_helix_of_the_kernel_through_the_points_of_the_old_one_on_every_standard_plane() {
+    use pm_geometry::CurveEval;
+    for plane in ["front", "top", "right"] {
+        let frame = sketch::standard_frame(plane).expect("a standard plane");
+        for (degrees, left, reverse) in [
+            (0.0_f64, false, false),
+            (30.0, false, false),
+            (0.0, true, false),
+            (0.0, false, true),
+            (30.0, true, true),
+            (-8.0, false, true),
+        ] {
+            let fields = json!({"startAngle": degrees, "leftHand": left, "reverse": reverse, "definedBy": "pitchRevs"});
+            let translation = translate(old_helix_on(plane, fields)).expect("translated");
+            assert!(
+                translation.result.is_ok(),
+                "{plane} {degrees} {left} {reverse}: {:?}",
+                translation.result
+            );
+            let turning = OldTurning {
+                start: degrees.to_radians(),
+                left,
+                reverse,
+            };
+            let curve = helix_curve(&translation, 1);
+            for u in HELIX_SHARES {
+                let old = old_helix_point(&frame, 4.0, 2.5, turning, u);
+                assert!(
+                    curve.eval(u).dist(old) < 1e-9,
+                    "{plane} {degrees} {left} {reverse} at {u}: {:?} instead of {old:?}",
+                    curve.eval(u)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_old_helix_on_a_sketch_the_kernel_turns_starts_where_the_old_one_started() {
+    use pm_geometry::CurveEval;
+    // A sketch on the top of the box whose old x axis lies 30° from the kernel's, which is +X there.
+    let (sine, cosine) = pm_numerics::sin_cos(30.0_f64.to_radians());
+    let old = pm_geometry::Frame::from_axes(
+        Vec3::new(10.0, 5.0, 5.0),
+        Vec3::new(cosine, sine, 0.0),
+        Vec3::new(-sine, cosine, 0.0),
+        Vec3::Z,
+    );
+    let on_top = |start: Value| {
+        let mut features = block();
+        let mut located = top_located();
+        located["frame"] = json!({
+            "origin": [10, 5, 5], "x": [cosine, sine, 0], "y": [-sine, cosine, 0], "z": [0, 0, 1]
+        });
+        features.push(json!({
+            "id": "F3", "type": "sketch", "plane": {"kind": "face", "id": "F2.C1"},
+            "points": [{"id": "c", "x": 3, "y": 2}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 5}],
+            "constraints": [], "located": located
+        }));
+        features.push(json!({
+            "id": "F4", "type": "helix", "sketch": "F3", "pitch": 4, "revolutions": 2.5, "startAngle": start
+        }));
+        translate_with(json!([{"name": "a", "expr": "20 deg"}]), features)
+    };
+    let translation = on_top(json!(20)).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let turning = OldTurning {
+        start: 20.0_f64.to_radians(),
+        left: false,
+        reverse: false,
+    };
+    for u in HELIX_SHARES {
+        let expected = old_helix_point(&old, 4.0, 2.5, turning, u);
+        assert!(helix_curve(&translation, 3).eval(u).dist(expected) < 1e-9, "at {u}");
+    }
+    let Feature::Helix(helix) = &translation.part.features()[3] else {
+        panic!("a helix");
+    };
+    assert!((helix.start_angle() - 50.0_f64.to_radians()).abs() < 1e-12);
+    // The kernel's angle is the old one plus the turn of the sketch: no expression of the old angle.
+    assert!(matches!(on_top(json!("=a")), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn an_old_helix_takes_its_size_by_the_two_values_that_define_it_and_their_expressions() {
+    use pm_geometry::CurveEval;
+    let variables = json!([{"name": "p", "expr": "4"}, {"name": "n", "expr": "2.5"}, {"name": "a", "expr": "30 deg"}]);
+    let frame = sketch::standard_frame("front").expect("a standard plane");
+    // The pitch 4 over 2.5 turns rises by 10; each definition names two of the three, the third is stale.
+    for (fields, parameters) in [
+        (
+            json!({"definedBy": "pitchRevs", "pitch": "=p", "revolutions": "=n", "height": 99}),
+            vec![(FeatureParameter::Pitch, "p"), (FeatureParameter::Revolutions, "n")],
+        ),
+        (
+            json!({"definedBy": "heightRevs", "pitch": 99, "revolutions": "=n", "height": "=p*n"}),
+            vec![(FeatureParameter::Height, "p*n"), (FeatureParameter::Revolutions, "n")],
+        ),
+        (
+            json!({"definedBy": "heightPitch", "pitch": "=p", "revolutions": 99, "height": "=p*n"}),
+            vec![(FeatureParameter::Pitch, "p"), (FeatureParameter::Height, "p*n")],
+        ),
+        (json!({"pitch": 4, "revolutions": 2.5}), vec![]),
+    ] {
+        let translation = translate_with(variables.clone(), old_helix_on("front", fields.clone())).expect("translated");
+        assert!(translation.result.is_ok(), "{fields}: {:?}", translation.result);
+        let turning = OldTurning {
+            start: 0.0,
+            left: false,
+            reverse: false,
+        };
+        let end = old_helix_point(&frame, 4.0, 2.5, turning, 1.0);
+        assert!(helix_curve(&translation, 1).eval(1.0).dist(end) < 1e-9, "{fields}");
+        let expected: Vec<(FeatureParameter, String)> =
+            parameters.into_iter().map(|(p, text)| (p, text.to_string())).collect();
+        assert_eq!(drivers(&translation, 1), expected, "{fields}");
+    }
+    // The start angle follows its expression where the kernel counts it as the old one, and its opposite where the
+    // old helix rose against the old normal.
+    let angle = |reverse: bool| {
+        let fields = json!({"startAngle": "=a", "reverse": reverse});
+        let translation = translate_with(variables.clone(), old_helix_on("front", fields)).expect("translated");
+        let Feature::Helix(helix) = &translation.part.features()[1] else {
+            panic!("a helix");
+        };
+        (
+            helix.start_angle().to_degrees().round(),
+            helix.is_reversed(),
+            drivers(&translation, 1),
+        )
+    };
+    let start = |text: &str| vec![(FeatureParameter::StartAngle, text.to_string())];
+    assert_eq!(angle(false), (30.0, false, start("a")));
+    assert_eq!(angle(true), (-30.0, true, start("-(a)")));
+    // On the old right plane the kernel's x axis is another: the angle is no expression of the old one.
+    let turned = old_helix_on("right", json!({"startAngle": "=a"}));
+    assert!(matches!(
+        translate_with(variables, turned),
+        Err(TranslationError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn an_old_helix_takes_the_first_circle_that_is_no_construction_geometry_and_is_hidden_as_the_old_one() {
+    let helix_of = |entities: Value, fields: Value| {
+        let mut features = old_helix_on("front", fields);
+        features[0]["points"] = json!([
+            {"id": "c", "x": 3, "y": 2}, {"id": "d", "x": 30, "y": 0}, {"id": "e", "x": -30, "y": 0}
+        ]);
+        features[0]["entities"] = entities;
+        translate(features)
+    };
+    let circle = |id: &str, centre: &str, radius: f64, construction: bool| {
+        let mut circle = json!({"id": id, "type": "circle", "c": centre, "r": radius});
+        circle["construction"] = json!(construction);
+        circle
+    };
+    let line = json!({"id": "l", "type": "line", "p1": "d", "p2": "e"});
+    let start = |translation: &Translated| ends(curve_of(translation, 1))[0];
+    // The first circle that is no construction geometry, whatever stands before it.
+    let translation = helix_of(
+        json!([
+            circle("k", "d", 7.0, true),
+            line,
+            circle("a", "c", 5.0, false),
+            circle("b", "e", 2.0, false)
+        ]),
+        json!({}),
+    )
+    .expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(
+        start(&translation).dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-9,
+        "{:?}",
+        start(&translation)
+    );
+    assert!(!translation.part.features()[1].is_hidden());
+    // Else the first circle, and hidden where the old helix was.
+    let translation = helix_of(
+        json!([circle("k", "d", 7.0, true), circle("m", "e", 2.0, true)]),
+        json!({"visible": false}),
+    )
+    .expect("translated");
+    assert!(
+        start(&translation).dist(Vec3::new(37.0, 0.0, 0.0)) < 1e-9,
+        "{:?}",
+        start(&translation)
+    );
+    assert!(translation.part.features()[1].is_hidden());
+    // A sketch without a circle gives no helix, as in the old part.
+    assert!(matches!(
+        helix_of(json!([json!({"id": "l", "type": "line", "p1": "d", "p2": "e"})]), json!({})).map(|_| ()),
+        Err(TranslationError::Unresolved(what)) if what.contains("no circle")
+    ));
+}
