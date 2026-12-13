@@ -2,7 +2,7 @@
 // in the 3D view, each plane built by the real kernel. Checked against what the kernel reported.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, type Snapshot, snapshot, test } from './fixtures';
+import { appUrl, expect, fileCommand, type Snapshot, snapshot, test } from './fixtures';
 
 /** An offset from the centre of the 3D view, in pixels. */
 interface ViewOffset {
@@ -72,7 +72,7 @@ test('a plane of every way that takes picks is built from a sketch, the base pla
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   expect((await settled(page)).features).toEqual([]);
 
   // A rectangle on Top gives the corners and the sides to pick.

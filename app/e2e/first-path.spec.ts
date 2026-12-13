@@ -7,7 +7,17 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { choosePreviewMode, appUrl, expect, openFile, type Snapshot, snapshot, test, viewShown } from './fixtures';
+import {
+  appUrl,
+  choosePreviewMode,
+  expect,
+  fileCommand,
+  openFile,
+  type Snapshot,
+  snapshot,
+  test,
+  viewShown,
+} from './fixtures';
 
 /** The length of the extrusion as the page proposes it, in mm. */
 const FIRST_LENGTH = 10;
@@ -79,7 +89,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
 
   // A new part.
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   expect((await settled(page)).features).toEqual([]);
 
   // A sketch on Top, the plane the page proposes when nothing is selected.
@@ -235,7 +245,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   // Downloaded as a file, named first, since the part has no name yet.
   expect((await snapshot(page)).document).toEqual({ name: null, stored: false });
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await fileCommand(page, 'Download');
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Plate');
   await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
   const file = testInfo.outputPath('part.purr');
@@ -251,7 +261,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
 
   // A new part, unnamed, then the file opened: the same part again, named after the file.
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   expect((await settled(page)).features).toEqual([]);
   expect((await snapshot(page)).document).toEqual({ name: null, stored: false });
   await openFile(page, file);

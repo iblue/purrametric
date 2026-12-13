@@ -16,10 +16,16 @@ import {
   type PartTests,
 } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import { encodeEnvelope, type EvaluationView, type PartTestResult, type Request } from '@purrametric/protocol';
+import {
+  encodeEnvelope,
+  type EvaluationView,
+  type PartTestResult,
+  PROTOCOL_VERSION,
+  type Request,
+} from '@purrametric/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import { formatTime, type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
 import type { Preferences } from '../ui-store';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfer-feature';
@@ -27,7 +33,17 @@ import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
 import { MENU_MARGIN } from './menu-place';
-import { answer, barCommand, CREATED_NAMES, NAMES, renderShell, TANGENT_CHAIN, ViewerDouble } from './shell.fixture';
+import {
+  answer,
+  barCommand,
+  CREATED_NAMES,
+  NAMES,
+  renderShell,
+  TANGENT_CHAIN,
+  TEST_BUILD,
+  titleCommand,
+  ViewerDouble,
+} from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -184,7 +200,7 @@ function evaluating(results: Readonly<Record<string, EvaluationView>>): (request
 describe('Shell', () => {
   it('shows the frame and the features of the part', async () => {
     renderShell();
-    expect(screen.getByRole('button', { name: t('command.savePart') })).toBeDefined();
+    expect(screen.getByRole('button', { name: t('menu.file') })).toBeDefined();
     expect(screen.getByRole('tab', { name: t('tab.features') })).toBeDefined();
     expect(await row(feature('Sketch', 1))).toBeDefined();
     expect(await row(feature('Extrude', 1))).toBeDefined();
@@ -875,7 +891,7 @@ describe('Shell', () => {
     await row(feature('Sketch', 1));
     fireEvent.change(screen.getByRole('combobox', { name: t('title.language') }), { target: { value: 'en' } });
     expect(await row(`${translate('en', 'token.Sketch')} 1`)).toBeDefined();
-    expect(screen.getByRole('button', { name: translate('en', 'command.savePart') })).toBeDefined();
+    expect(screen.getByRole('button', { name: translate('en', 'menu.file') })).toBeDefined();
   });
 
   it('shows that no 3D view is available without a viewer', () => {
@@ -921,7 +937,7 @@ describe('The part as a document', () => {
     await library.store(t('document.defaultName', { number: 1 }), 'other', false);
     const { app } = renderShell({ library });
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    fireEvent.click(titleCommand(t('command.savePart')));
     const field = await screen.findByRole('textbox', { name: t('naming.name') });
     expect(field).toHaveProperty('value', t('document.defaultName', { number: 2 }));
     fireEvent.change(field, { target: { value: '  Bracket ' } });
@@ -938,9 +954,9 @@ describe('The part as a document', () => {
     await row(feature('Sketch', 1));
     await renameInTitle('Bracket');
     await waitFor(() => expect(title().textContent).toBe('Bracket'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    fireEvent.click(titleCommand(t('command.savePart')));
     await waitFor(async () => expect(await library.load('Bracket')).toBe('saved'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    fireEvent.click(titleCommand(t('command.savePart')));
     await screen.findAllByText(t('notice.stored', { name: 'Bracket' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(environment.questions).toEqual([]);
@@ -952,7 +968,7 @@ describe('The part as a document', () => {
     const { environment } = renderShell({ library });
     await row(feature('Sketch', 1));
     environment.confirms = false;
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    fireEvent.click(titleCommand(t('command.savePart')));
     const field = await screen.findByRole('textbox', { name: t('naming.name') });
     fireEvent.change(field, { target: { value: 'Gear' } });
     fireEvent.submit(field);
@@ -971,7 +987,7 @@ describe('The part as a document', () => {
     await row(feature('Sketch', 1));
     await renameInTitle('Bracket 1/2');
     await waitFor(() => expect(title().textContent).toBe('Bracket 1/2'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.downloadPart') }));
+    fireEvent.click(titleCommand(t('command.downloadPart')));
     await waitFor(() => expect(environment.saved).toEqual([{ content: 'saved', fileName: 'Bracket 1_2.purr' }]));
   });
 
@@ -980,7 +996,7 @@ describe('The part as a document', () => {
     await row(feature('Sketch', 1));
     await renameInTitle('Bracket 1/2');
     await waitFor(() => expect(title().textContent).toBe('Bracket 1/2'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    fireEvent.click(titleCommand(t('command.exportStep')));
     await waitFor(() =>
       expect(environment.saved).toEqual([{ content: 'ISO-10303-21; Bracket 1/2', fileName: 'Bracket 1_2.step' }]),
     );
@@ -997,7 +1013,7 @@ describe('The part as a document', () => {
   it('names an unnamed part before it is exported, and tells why the kernel refused the file', async () => {
     const { app, environment } = renderShell({ answer: refusingSurfaces });
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    fireEvent.click(titleCommand(t('command.exportStep')));
     expect(await screen.findByText(t('naming.titleExportStep'))).toBeDefined();
     fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -1010,7 +1026,7 @@ describe('The part as a document', () => {
     const viewer = new ViewerDouble();
     const { app } = renderShell({ viewer, answer: refusingSurfaces });
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    fireEvent.click(titleCommand(t('command.exportStep')));
     fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
     const toast = await message(t('error.Export.Surface', { o0: labelOf(app, 15) }));
     const reference = within(toast).getByText(labelOf(app, 15));
@@ -1036,7 +1052,7 @@ describe('The part as a document', () => {
   it('names an unnamed part before it is downloaded', async () => {
     const { environment, library } = renderShell();
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.downloadPart') }));
+    fireEvent.click(titleCommand(t('command.downloadPart')));
     const field = await screen.findByRole('textbox', { name: t('naming.name') });
     fireEvent.submit(field);
     const name = t('document.defaultName', { number: 1 });
@@ -1068,7 +1084,7 @@ describe('The part as a document', () => {
     await row(feature('Sketch', 1));
     await renameInTitle('Bracket');
     await waitFor(() => expect(title().textContent).toBe('Bracket'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    fireEvent.click(titleCommand(t('command.savePart')));
     await waitFor(() => expect(app.store.getState().document.stored).toBe(true));
     await renameInTitle('Gear');
     await waitFor(() => expect(title().textContent).toBe('Gear'));
@@ -1085,7 +1101,7 @@ describe('The part as a document', () => {
     await library.store('Gear', 'gear', false);
     const { transport } = renderShell({ library });
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     const list = await screen.findByRole('list', { name: t('library.list') });
     const entries = within(list).getAllByRole('listitem');
     expect(entries.map((entry) => entry.querySelector('.library-name')?.textContent)).toEqual(['Gear', 'Bracket']);
@@ -1093,7 +1109,7 @@ describe('The part as a document', () => {
     await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['bracket']));
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(title().textContent).toBe('Bracket'));
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     const reopened = await screen.findByRole('list', { name: t('library.list') });
     expect(within(reopened).getByText('Bracket').closest('li')?.textContent).toContain(t('library.current'));
     expect(within(reopened).getByText('Gear').closest('li')?.textContent).not.toContain(t('library.current'));
@@ -1102,13 +1118,13 @@ describe('The part as a document', () => {
   it('opens a file from the library, named after the file, and says so when the file cannot be read', async () => {
     const { environment, transport } = renderShell();
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     expect(await screen.findByText(t('library.empty'))).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: t('library.openFile') }));
     await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['opened file']));
     await waitFor(() => expect(title().textContent).toBe('opened'));
     environment.opened = { kind: 'unreadable' };
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     fireEvent.click(await screen.findByRole('button', { name: t('library.openFile') }));
     expect(await screen.findByText(t('notice.fileUnreadable'))).toBeDefined();
     expect(transport.requestsOf('openPart')).toHaveLength(1);
@@ -1119,7 +1135,7 @@ describe('The part as a document', () => {
     await library.store('Gear', 'gear', false);
     const { environment } = renderShell({ library });
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     fireEvent.click(await screen.findByRole('button', { name: t('library.remove', { name: 'Gear' }) }));
     expect(environment.questions).toEqual([t('confirm.removeStored', { name: 'Gear' })]);
     expect(await screen.findByText(t('library.empty'))).toBeDefined();
@@ -1129,7 +1145,7 @@ describe('The part as a document', () => {
   it('closes a dialog with Escape, wherever the focus is, and keeps the shortcuts while it is open', async () => {
     const { transport } = renderShell();
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(titleCommand(t('command.openPart')));
     await screen.findByRole('dialog');
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -2696,5 +2712,61 @@ describe('Shell with bug reports', () => {
     renderShell();
     const button = await screen.findByRole('button', { name: t('command.bugReport') });
     expect(button.hasAttribute('disabled')).toBe(true);
+  });
+});
+
+describe('Shell title bar', () => {
+  it('runs the commands of the file from its menu', async () => {
+    renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('menu.file') }));
+    const menu = screen.getByRole('menu', { name: t('menu.file') });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.dataset['command']),
+    ).toEqual([
+      'newPart',
+      'newAssembly',
+      'openPart',
+      'savePart',
+      'downloadPart',
+      'importStep',
+      'exportStep',
+      'exportStl',
+    ]);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: t('command.openPart') }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(await screen.findByRole('dialog')).toBeDefined();
+  });
+
+  it('shows the versions of the application, the kernel and the protocol, copies them, and closes on Escape', async () => {
+    const { environment } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(titleCommand(t('command.showVersion')));
+    const dialog = await screen.findByRole('dialog', { name: t('command.showVersion') });
+    const values = within(dialog)
+      .getAllByRole('definition')
+      .map((value) => value.textContent);
+    expect(values).toEqual([
+      TEST_BUILD.version,
+      TEST_BUILD.commit,
+      formatTime('de', TEST_BUILD.builtAt),
+      'test',
+      String(PROTOCOL_VERSION),
+    ]);
+    fireEvent.click(within(dialog).getByRole('button', { name: t('version.copy') }));
+    expect(environment.copied).toHaveLength(1);
+    expect(environment.copied[0]).toContain(`${t('version.commit')}: ${TEST_BUILD.commit ?? ''}`);
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: t('common.close') }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('ends with the request log and then the bug report', () => {
+    renderShell();
+    const buttons = [...document.querySelectorAll<HTMLElement>('.titlebar .tb-btn')].map(
+      (button) => button.dataset['command'],
+    );
+    expect(buttons.slice(-2)).toEqual(['requestLog', 'bugReport']);
   });
 });

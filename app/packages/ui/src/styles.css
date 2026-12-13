@@ -56,25 +56,28 @@ button {
 .titlebar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 38px;
-  padding: 0 8px;
+  gap: 7px;
+  height: 45px;
+  padding: 0 10px;
   background: var(--title);
   color: var(--title-text);
+  font-size: 15px;
   flex-shrink: 0;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-right: 12px;
+  gap: 8px;
+  margin-right: 14px;
 }
 .brand-cat {
-  height: 30px;
+  height: 36px;
   width: auto;
 }
+/* The wordmark's view box is 1.8 times the height of its letters, to hold the painted 2 that reaches above and
+   below them; 32.4px makes the letters 18px high. */
 .brand-word {
-  height: 15px;
+  height: 32.4px;
   width: auto;
 }
 .tb-group {
@@ -85,7 +88,7 @@ button {
 .tb-btn {
   background: none;
   border: 0;
-  padding: 5px;
+  padding: 6px;
   border-radius: 4px;
   cursor: pointer;
   color: var(--title-text);
@@ -94,8 +97,8 @@ button {
   --accent: #31a2fb;
 }
 .tb-btn svg {
-  width: 19px;
-  height: 19px;
+  width: 22px;
+  height: 22px;
 }
 .tb-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
@@ -107,11 +110,33 @@ button {
 .tb-btn.active {
   background: rgba(106, 168, 255, 0.25);
 }
+/* A menu of the title bar: its name with an arrow, which opens its commands under it. */
+.tb-menu {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--title-text);
+  font: inherit;
+  cursor: pointer;
+}
+.tb-menu:hover,
+.tb-menu[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.12);
+}
+/* The arrow of a menu of the title bar: a triangle of 8 by 4 pixels pointing down. */
+.tb-menu .menu-arrow {
+  border-width: 4px;
+  border-bottom-width: 0;
+}
 .tb-sep {
   width: 1px;
-  height: 20px;
+  height: 24px;
   background: rgba(255, 255, 255, 0.18);
-  margin: 0 5px;
+  margin: 0 6px;
 }
 .tb-spacer {
   flex: 1;
@@ -120,7 +145,7 @@ button {
 .doc-title {
   font: inherit;
   font-weight: 600;
-  padding: 3px 10px;
+  padding: 4px 12px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: none;
@@ -141,8 +166,8 @@ button {
 .doc-title-input {
   font: inherit;
   font-weight: 600;
-  width: min(320px, 40vw);
-  padding: 3px 10px;
+  width: min(380px, 40vw);
+  padding: 4px 12px;
   border: 1px solid var(--accent);
   border-radius: 4px;
   background: #121c29;
@@ -153,7 +178,7 @@ button {
   color: var(--title-text);
   border: 1px solid #1f2c3d;
   border-radius: 4px;
-  padding: 3px 6px;
+  padding: 4px 7px;
   font: inherit;
 }
 
@@ -295,13 +320,14 @@ button {
   background: var(--accent-soft);
   color: var(--text);
 }
-.cm-panel-name {
+/* The name of a button that opens a menu, cut short where the button is narrower than it. */
+.menu-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The arrow: a triangle of 6 by 3 pixels pointing down. */
-.cm-arrow {
+/* The arrow of a button that opens a menu: a triangle of 6 by 3 pixels pointing down. */
+.menu-arrow {
   flex: none;
   border: 3px solid transparent;
   border-top-color: currentColor;
@@ -309,7 +335,7 @@ button {
 }
 .cm-tabbar {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   padding-right: var(--cm-bar-padding);
 }
@@ -333,11 +359,14 @@ button {
   background: var(--panel);
   font-weight: 600;
 }
-/* The search of commands at the right end of the tabs: a button that looks like its field, and the field. */
+/* The search of commands at the right end of the tabs: a button that looks like its field, and the field, with room
+   above and below it; the tabs reach over the whole height of the bar. */
 .cm-search {
   position: relative;
   flex: 0 1 240px;
   min-width: 140px;
+  align-self: center;
+  margin: 5px 0;
 }
 .cm-search-open,
 .cm-search-input {
@@ -1091,11 +1120,23 @@ button {
   color: var(--text-2);
   pointer-events: none;
 }
-.hud {
+/* What stands at the top of the view, centred, in one column so that nothing covers anything else: the HUD, then
+   the banners and what the Evaluate tools keep showing. The column spans the view inside its margin and lets the
+   pointer through to the view wherever it shows nothing. */
+.vp-top {
   position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 15;
+}
+.vp-top > * {
+  pointer-events: auto;
+}
+.hud {
   display: flex;
   gap: 2px;
   padding: 3px;
@@ -1224,10 +1265,6 @@ button {
   cursor: default;
 }
 .connection {
-  position: absolute;
-  top: 52px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1236,14 +1273,9 @@ button {
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  z-index: 15;
 }
 /* The banner of a part edited in the context of its assembly, with the commands that end the edit. */
 .in-context {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1252,7 +1284,6 @@ button {
   border: 1px solid var(--accent);
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-  z-index: 14;
   font-size: 13px;
 }
 .banner-btn {
@@ -1304,6 +1335,8 @@ button {
   color: #8e1b24;
   border-color: #f2b8bd;
 }
+/* The toasts at the foot of the view, one above the other. The column lets the pointer through to the view between
+   and beside its toasts, which are narrower than the widest; a toast itself takes a click, which dismisses it. */
 .toasts {
   position: absolute;
   bottom: 14px;
@@ -1314,6 +1347,10 @@ button {
   gap: 6px;
   align-items: center;
   z-index: 12;
+  pointer-events: none;
+}
+.toasts > .toast {
+  pointer-events: auto;
 }
 .toast {
   display: flex;
@@ -1555,10 +1592,14 @@ button {
   position: fixed;
   z-index: 50;
 }
+/* A menu has the colour and size of the text of the page wherever it opens, also from the title bar, whose light and
+   larger text it would inherit. */
 .ctx-menu {
   min-width: 200px;
   max-height: inherit;
   overflow: auto;
+  color: var(--text);
+  font-size: 1rem;
   background: #fff;
   border: 1px solid #cfd5dd;
   border-radius: 6px;
@@ -2113,10 +2154,6 @@ p.evaluate-legend {
 }
 /* What the Evaluate tools keep showing in the view after their panel closed, each with its switch. */
 .hud-shown {
-  position: absolute;
-  top: 46px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   gap: 6px;
 }
@@ -2589,12 +2626,11 @@ p.evaluate-legend {
   .cm-btn {
     font-size: 10px;
   }
+  /* The HUD leaves the column for the lower right corner of the view, where the thumb reaches it. */
   .hud {
-    top: auto;
-    bottom: 8px;
-    left: auto;
-    right: 8px;
-    transform: none;
+    position: absolute;
+    bottom: 0;
+    right: 0;
     flex-direction: column;
   }
   /* The HUD stands at the right edge, so a menu opens to its left. */
@@ -2904,6 +2940,29 @@ p.evaluate-legend {
 }
 .part-dialog {
   width: min(420px, 100%);
+}
+/* The dialog Version: wide enough for the full hash of a commit. */
+.version-dialog {
+  width: min(560px, 100%);
+}
+/* The versions: the names in a column, the values beside them in the monospace font, to be read and copied. */
+.version-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.version-row {
+  display: contents;
+}
+.version-row dt {
+  color: var(--text-2);
+}
+.version-row dd {
+  margin: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
 }
 /* A group of choices of a dialog under its legend, e.g. the solids and the accuracy of the export as STL. */
 .dialog-group {

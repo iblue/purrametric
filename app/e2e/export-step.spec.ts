@@ -3,7 +3,7 @@
 // product and the solid named as the tree names its body.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, expect, fileCommand, openFile, snapshot, test } from './fixtures';
 
 test('a part is exported as a STEP file named after it', async ({ page, kernel }, testInfo) => {
   await page.goto(appUrl(kernel));
@@ -16,7 +16,7 @@ test('a part is exported as a STEP file named after it', async ({ page, kernel }
   await expect(page.getByTitle('Click to rename the part.')).toHaveText('crescent');
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export STEP', exact: true }).click();
+  await fileCommand(page, 'Export STEP');
   const done = await download;
   expect(done.suggestedFilename()).toBe('crescent.step');
   const file = testInfo.outputPath('crescent.step');

@@ -10,7 +10,7 @@
 import type { Page } from '@playwright/test';
 
 import { insert, leftColumn, storePart } from './assembly';
-import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, fileCommand, settled, snapshot, test } from './fixtures';
 import { screenOf } from './subd';
 
 /** A point of the model, in mm. */
@@ -178,7 +178,7 @@ test('a pin is mated into the hole of a plate, dragged along it, and the mates a
 
   // A new assembly with the plate fixed and the pin beside it.
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New Assembly', exact: true }).click();
+  await fileCommand(page, 'New Assembly');
   await expect.poll(async () => (await assemblyOf(page))?.components).toEqual([]);
   await insert(page, 'plate');
   await insert(page, 'pin');
@@ -249,9 +249,9 @@ test('a pin is mated into the hole of a plate, dragged along it, and the mates a
   await name.press('Enter');
   await expect.poll(async () => (await snapshot(page)).document).toEqual({ name: 'Pinned', stored: true });
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   await expect.poll(() => assemblyOf(page)).toBeNull();
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   await page.getByRole('dialog').getByText('Pinned', { exact: true }).click();
   await settled(page);
   await expect.poll(async () => (await assemblyOf(page))?.mates.length).toBe(2);
@@ -368,7 +368,7 @@ async function moveTo(page: Page, item: RegExp, to: Point): Promise<void> {
 /** Opens a new assembly with the parts of the library `parts` inserted at the origin, the first fixed. */
 async function assemblyOfParts(page: Page, parts: readonly string[]): Promise<void> {
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New Assembly', exact: true }).click();
+  await fileCommand(page, 'New Assembly');
   await expect.poll(async () => (await assemblyOf(page))?.components).toEqual([]);
   for (const part of parts) {
     // One after the other: each insertion is a page of its own, and the order is the order of the components.

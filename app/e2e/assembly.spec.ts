@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test';
 
 import { insert, leftColumn, storePart } from './assembly';
-import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, fileCommand, settled, snapshot, test } from './fixtures';
 
 /** The shift the test moves the component by along x, in mm. */
 const SHIFT = 30;
@@ -48,7 +48,7 @@ test('a stored part is inserted into an assembly, moved, counted, and the assemb
 
   // A new assembly: the tab Assembly takes the place of those of a part.
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New Assembly', exact: true }).click();
+  await fileCommand(page, 'New Assembly');
   await expect.poll(async () => (await assemblyOf(page))?.components).toEqual([]);
   await expect(page.getByRole('tab', { name: 'Assembly', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTitle('Click to rename the assembly.')).toHaveText('Unnamed assembly');
@@ -82,9 +82,9 @@ test('a stored part is inserted into an assembly, moved, counted, and the assemb
   await name.press('Enter');
   await expect.poll(async () => (await snapshot(page)).document).toEqual({ name: 'Machine', stored: true });
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   await expect.poll(() => assemblyOf(page)).toBeNull();
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   await page.getByRole('dialog').getByText('Machine', { exact: true }).click();
   await settled(page);
   await expect.poll(async () => (await assemblyOf(page))?.components.map((c) => c.origin)).toEqual([[SHIFT, 0, 0]]);

@@ -69,6 +69,7 @@ import type {
 import { silentContext } from '@purrametric/viewer/testing';
 import { fireEvent, render } from '@testing-library/react';
 
+import type { AppBuild } from '../build-info';
 import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
@@ -1293,12 +1294,21 @@ export function renderShell(
       debugger={options.debugger ?? null}
       partTests={options.partTests?.(app) ?? null}
       bugReporter={options.bugReporter?.(app) ?? null}
+      build={TEST_BUILD}
     />,
   );
   return { ...rendered, app, transport, environment, library };
 }
 
-/** Closes the menus of the command toolbar that are open. */
+/** The build of the application the frames of the tests show: a version, a commit and a time of their own. */
+export const TEST_BUILD: AppBuild = {
+  version: '2.0.0',
+  commit: '0123456789abcdef0123456789abcdef01234567',
+  modified: false,
+  builtAt: 0,
+};
+
+/** Closes the menus that are open: those of the command toolbar and of the title bar. */
 export function closeMenus(): void {
   for (const backdrop of document.querySelectorAll('.ctx-back')) {
     fireEvent.pointerDown(backdrop);
@@ -1324,18 +1334,12 @@ export function buttonNamed(name: string): HTMLElement | null {
 }
 
 /**
- * The element that runs the command named `name` in the command toolbar: its button if its panel promotes it, else its
- * item in the menu of its panel, which this opens (a click on the item closes the menu). Found by the label the command
- * carries, which is cheaper than asking for an accessible name of every element of the page, as the page is large.
- *
- * # Preconditions
- * The command is on the tab in front, and no menu is open.
+ * The element that runs the command named `name` in `bar`: its button if the bar shows one, else its item in the first
+ * menu of the bar that holds it, which this opens (a click on the item closes the menu); none if the bar has neither.
+ * Found by the label the command carries, which is cheaper than asking for an accessible name of every element of the
+ * page, as the page is large.
  */
-export function barCommand(name: string): HTMLElement {
-  const bar = document.querySelector('[role="toolbar"]');
-  if (bar === null) {
-    throw new Error('the command toolbar has no bar');
-  }
+function commandIn(bar: Element, name: string): HTMLElement | null {
   const button = labelled(bar, 'button', name);
   if (button) {
     return button;
@@ -1348,7 +1352,45 @@ export function barCommand(name: string): HTMLElement {
     }
     closeMenus();
   }
-  throw new Error(`no command ${name} in the command toolbar`);
+  return null;
+}
+
+/**
+ * The element that runs the command named `name` in the command toolbar: its button if its panel promotes it, else its
+ * item in the menu of its panel, which this opens (a click on the item closes the menu).
+ *
+ * # Preconditions
+ * The command is on the tab in front, and no menu is open.
+ */
+export function barCommand(name: string): HTMLElement {
+  const bar = document.querySelector('[role="toolbar"]');
+  if (bar === null) {
+    throw new Error('the command toolbar has no bar');
+  }
+  const found = commandIn(bar, name);
+  if (found === null) {
+    throw new Error(`no command ${name} in the command toolbar`);
+  }
+  return found;
+}
+
+/**
+ * The element that runs the command named `name` in the title bar: its button, or its item in the menu of the title bar
+ * that holds it, which this opens (a click on the item closes the menu).
+ *
+ * # Preconditions
+ * No menu is open.
+ */
+export function titleCommand(name: string): HTMLElement {
+  const bar = document.querySelector('.titlebar');
+  if (bar === null) {
+    throw new Error('the frame has no title bar');
+  }
+  const found = commandIn(bar, name);
+  if (found === null) {
+    throw new Error(`no command ${name} in the title bar`);
+  }
+  return found;
 }
 
 /** Whether the button or the menu item of a command is enabled. */

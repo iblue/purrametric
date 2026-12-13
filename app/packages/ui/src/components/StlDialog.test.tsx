@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { STL_PRESETS, STL_SETTINGS_KEY } from '../commands/stl-export';
 import { type MessageKey, translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
-import { answer, MemoryPreferences, renderShell } from './shell.fixture';
+import { answer, isEnabled, MemoryPreferences, renderShell, titleCommand } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -70,7 +70,7 @@ function withoutSolids(request: Request): ScriptedAnswer {
 
 /** Runs the command of the export as STL from the bar and resolves with its dialog. */
 async function openDialog(): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole('button', { name: t('command.exportStl') }));
+  fireEvent.click(titleCommand(t('command.exportStl')));
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByRole('heading').textContent).toBe(t('stl.title'));
   return dialog;
@@ -162,7 +162,7 @@ describe('The export as STL', () => {
 
   it('names an unnamed part first, then opens the dialog of its choices', async () => {
     const { app } = await unnamed();
-    fireEvent.click(screen.getByRole('button', { name: t('command.exportStl') }));
+    fireEvent.click(titleCommand(t('command.exportStl')));
     expect(await screen.findByText(t('naming.titleExportStl'))).toBeDefined();
     fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
     await waitFor(() => expect(screen.getByRole('heading', { name: t('stl.title') })).toBeDefined());
@@ -181,6 +181,6 @@ describe('The export as STL', () => {
 
   it('is offered only for a part with a solid', async () => {
     await unnamed({ answer: withoutSolids });
-    expect(screen.getByRole('button', { name: t('command.exportStl') }).hasAttribute('disabled')).toBe(true);
+    expect(isEnabled(titleCommand(t('command.exportStl')))).toBe(false);
   });
 });

@@ -122,6 +122,23 @@ export async function choose(page: Page, command: string): Promise<void> {
 }
 
 /**
+ * Runs a command of the menu File of the title bar by its label, as a user does: opens the menu, waits until the item
+ * of the command is enabled and clicks it. The menu is opened by Enter on its focused name, for the reason `openMenuOf`
+ * gives.
+ *
+ * # Preconditions
+ * No menu is open.
+ */
+export async function fileCommand(page: Page, label: string): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).press('Enter');
+  const item = page
+    .getByRole('menu', { name: 'File', exact: true })
+    .getByRole('menuitem', { name: label, exact: true });
+  await expect(item).not.toHaveAttribute('aria-disabled', 'true');
+  await item.click();
+}
+
+/**
  * Whether a command of the command toolbar is enabled now: that of its button or of its item in the menu of its panel,
  * which is opened for the look and closed again.
  *
@@ -152,7 +169,7 @@ export async function isEnabled(page: Page, command: string): Promise<boolean> {
 export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
   const before = await page.evaluate(() => window.purrametric?.store.getState().requestLog.at(-1)?.id ?? 0);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   await page.getByRole('button', { name: 'Open file…', exact: true }).click();
   await (await chooser).setFiles(files);
   await expect
@@ -176,7 +193,7 @@ export async function openFile(page: Page, files: Parameters<FileChooser['setFil
  */
 export async function downloadPart(page: Page, file: string): Promise<string> {
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await fileCommand(page, 'Download');
   const done = await download;
   await done.saveAs(file);
   return done.suggestedFilename();

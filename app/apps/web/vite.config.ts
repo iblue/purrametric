@@ -2,12 +2,13 @@
 // the WebAssembly kernel is served from `public/kernel`, where `npm run build:kernel` puts it. With a program in
 // `PM_DEBUG_PROGRAM` (set by `npm run dev:native -- --debug`) the development server runs that debug server under gdb
 // and offers the debug tools a bridge to it. It also runs the kernel's part tests for the debug tools, writes bug
-// reports and serves the documentation of the kernel.
+// reports and serves the documentation of the kernel. The page learns the build it belongs to as `PM_BUILD`.
 import { join } from 'node:path';
 
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+import { appBuild, packageVersion } from './server/build-info.ts';
 import { bugReports } from './server/bug-reports.ts';
 import { debugBridge } from './server/debug-bridge.ts';
 import { docs } from './server/docs.ts';
@@ -34,7 +35,11 @@ const BREAKPOINTS = join(import.meta.dirname, '.debug', 'breakpoints.json');
 /** The debug server to run under gdb, or none. */
 const DEBUG_PROGRAM = process.env['PM_DEBUG_PROGRAM'] ?? null;
 
+/** The build of the application: the version of this package, the commit of the repository, and now. */
+const BUILD = appBuild(join(KERNEL, '..'), packageVersion(join(import.meta.dirname, 'package.json')), Date.now());
+
 export default defineConfig({
+  define: { PM_BUILD: JSON.stringify(BUILD) },
   plugins: [
     // Fast Refresh: an edited component is swapped in place, so that the page keeps its part, its mode and its view
     // instead of reloading. An edit of a module that is no component (the store, the viewer) still reloads the page.

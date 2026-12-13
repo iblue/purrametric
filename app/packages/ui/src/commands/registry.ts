@@ -280,6 +280,13 @@ const FILE_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.logOpen,
     run: ({ ui, uiState }) => ui.setState({ logOpen: !uiState.logOpen }),
   }),
+  command({
+    id: 'showVersion',
+    icon: 'info',
+    label: 'command.showVersion',
+    tip: 'tip.showVersion',
+    run: ({ ui }) => ui.setState({ versionOpen: true }),
+  }),
 ];
 
 /** The command that opens the search of commands, from anywhere in the application. */
@@ -1246,22 +1253,35 @@ export function tabCommands(tabs: readonly CommandTab[], current: CommandTab): r
   return [...listed].map(([id, tab]) => ({ id, tab }));
 }
 
-/** The commands of the title bar. */
-export const TITLE_COMMANDS: readonly string[] = [
-  'newPart',
-  'newAssembly',
-  'openPart',
-  'savePart',
-  'downloadPart',
-  'importStep',
-  'exportStep',
-  'exportStl',
-  SEPARATOR,
-  'undo',
-  'redo',
-  SEPARATOR,
-  'bugReport',
+/** A menu of the title bar: its name and its commands in sections. */
+export interface TitleMenu {
+  readonly id: string;
+  readonly label: MessageKey;
+  readonly sections: readonly (readonly string[])[];
+}
+
+/**
+ * The menus of the title bar, after the brand: the file, made, opened, stored and exchanged, and what the application
+ * is.
+ */
+export const TITLE_MENUS: readonly TitleMenu[] = [
+  {
+    id: 'file',
+    label: 'menu.file',
+    sections: [
+      ['newPart', 'newAssembly', 'openPart'],
+      ['savePart', 'downloadPart'],
+      ['importStep', 'exportStep', 'exportStl'],
+    ],
+  },
+  { id: 'about', label: 'menu.about', sections: [['showVersion']] },
 ];
+
+/** The commands of the title bar as buttons after its menus. */
+export const TITLE_COMMANDS: readonly string[] = ['undo', 'redo'];
+
+/** The commands of the title bar as buttons at its end, after the choice of the language. */
+export const TITLE_END_COMMANDS: readonly string[] = ['requestLog', 'bugReport'];
 
 /**
  * The commands of the context menu of a feature of the kind `kind` in the tree: those every feature has, and among them

@@ -789,13 +789,15 @@ export function Viewport() {
       />
       {!createViewer && <div className="viewport-missing">{t('viewport.missing')}</div>}
       {unavailable && <div className="viewport-missing">{t('viewport.unavailable')}</div>}
-      <Hud />
-      <ShownAnalyses />
+      <div className="vp-top">
+        <Hud />
+        <InContextBanner />
+        <ConnectionBanner />
+        <ShownAnalyses />
+      </div>
       <StrainLegend />
       <SketchComb />
       <Corner />
-      <ConnectionBanner />
-      <InContextBanner />
       <Toasts />
       <BusyBadge />
       <DebugHoverCard />

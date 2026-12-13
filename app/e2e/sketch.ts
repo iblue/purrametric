@@ -2,7 +2,7 @@
 // plane on the screen, and drawing in it.
 import type { Page } from '@playwright/test';
 
-import { choose, expect, settled, snapshot } from './fixtures';
+import { choose, expect, fileCommand, settled, snapshot } from './fixtures';
 
 /** How close solved coordinates are to what the relations demand, in mm: well above the sketch's solver accuracy. */
 export const SOLVED = 1e-6;
@@ -34,7 +34,7 @@ export async function openSketch(page: Page, url: string): Promise<void> {
   await page.goto(url);
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   // The kernel answers the new part before the sketch starts: its answer returns the page to the model, which would
   // close a sketch started before it. The empty part the page held before is no sign of that answer.
   await settled(page);
@@ -128,9 +128,20 @@ export async function measureView(page: Page): Promise<ToPage> {
   };
 }
 
-/** Clicks at a position of the sketch's plane and waits for the kernel. */
+/**
+ * Clicks at a position of the sketch's plane and waits for the kernel.
+ *
+ * # Preconditions
+ * The position is seen in the view, not under a control over it (the HUD, the corner, a banner): the click is checked
+ * to reach the view.
+ */
 export async function clickAt(page: Page, toPage: ToPage, at: Position, beside: Position = [0, 0]): Promise<void> {
   const { x, y } = toPage(at);
+  const target = await page.evaluate(
+    (point) => document.elementFromPoint(point.x, point.y)?.matches('section.viewport canvas.overlay') ?? false,
+    { x: x + beside[0], y: y + beside[1] },
+  );
+  expect(target, `the view is under the click at ${JSON.stringify(at)}`).toBe(true);
   await page.mouse.move(x + beside[0], y + beside[1], { steps: 3 });
   await settled(page);
   await page.mouse.move(x + beside[0] + 0.25, y + beside[1]);

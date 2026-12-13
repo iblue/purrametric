@@ -6,6 +6,7 @@ import type { App, BugReporter, Debugger, PartTests } from '@purrametric/store';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { AppBuild } from '../build-info';
 import type { UiEnvironment } from '../commands/command';
 import { UiProvider, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
 import { currentView, keepView, recallView, restoreView } from '../view-memory';
@@ -33,6 +34,7 @@ import { SourcePanel } from './SourcePanel';
 import { Splitter } from './Splitter';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
+import { VersionDialog } from './VersionDialog';
 import { Viewport } from './Viewport';
 
 /** Keeps the language of the document (for screen readers and hyphenation) at the chosen one. */
@@ -72,6 +74,8 @@ export interface ShellProps {
   readonly bugReporter: BugReporter | null;
   /** Where the page keeps where the user was across a reload, for this tab only (e.g. `sessionStorage`), or none. */
   readonly memory: Preferences | null;
+  /** The build of the application, which the dialog Version shows. */
+  readonly build: AppBuild;
 }
 
 /** The narrowest left column, in CSS pixels: the names of the tree and the frames of the debugger stay legible. */
@@ -127,6 +131,7 @@ export function Shell({
   partTests,
   bugReporter,
   memory,
+  build,
 }: ShellProps) {
   const [recalled] = useState(() => recallView(memory));
   const [ui] = useState<StoreApi<UiState>>(() =>
@@ -179,6 +184,7 @@ export function Shell({
         <ContextMenu />
         <BugReportDialog />
         <PartDialogs />
+        <VersionDialog build={build} />
       </Frame>
     </UiProvider>
   );

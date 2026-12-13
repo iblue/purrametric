@@ -326,6 +326,10 @@ describe('the frame on an assembly', () => {
     if (!(banner instanceof HTMLElement)) {
       throw new Error('the text stands in the banner');
     }
+    // The banner stands in the column at the top of the view, under the HUD, which it so never covers.
+    const column = banner.parentElement;
+    expect(column?.classList.contains('vp-top')).toBe(true);
+    expect(column?.firstElementChild?.classList.contains('hud')).toBe(true);
     fireEvent.click(within(banner).getByRole('button', { name: t('command.exitInContext') }));
     await waitFor(() => expect(sent(rendered, 'exitInContext')).toHaveLength(1));
   });

@@ -5,7 +5,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { insert, leftColumn, storePart } from './assembly';
-import { appUrl, bodies, choose, expect, snapshot, test, viewShown } from './fixtures';
+import { appUrl, bodies, choose, expect, fileCommand, snapshot, test, viewShown } from './fixtures';
 
 /** Two cylinders of radius 10 about z and about x, each 40 long and centred on the origin, added in the part file. */
 const PART = new URL('../../kernel/parts/boolean/crossing/equal-cylinders-added.part.json', import.meta.url);
@@ -94,7 +94,7 @@ test('interference detection of an assembly lists the pin standing in the corner
   await storePart(page, 'extrude/blind/plate-with-hole.part.json', 'plate');
   await storePart(page, 'extrude/symmetric/cylinder.part.json', 'pin');
   page.once('dialog', (question) => void question.accept());
-  await page.getByRole('button', { name: 'New Assembly', exact: true }).click();
+  await fileCommand(page, 'New Assembly');
   await insert(page, 'plate');
   await insert(page, 'pin');
 

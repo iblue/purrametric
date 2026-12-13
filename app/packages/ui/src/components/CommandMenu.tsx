@@ -2,12 +2,13 @@
 // sections stand one below the other, or side by side as columns. The menu takes the focus when it opens and the keys
 // while it is open: the arrow keys move through the enabled items, Enter and Space run the one in focus, Escape
 // (wherever the focus is) and Tab close it.
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef } from 'react';
 
 import { ariaKeyShortcuts, type CommandContext, ENTER_KEY, SPACE_KEY, shortcutText } from '../commands/command';
 import { isMenuKey, type MenuPosition, moveInMenu } from '../commands/menu-navigation';
 import { commandById } from '../commands/registry';
 import { Icon } from '../icons';
+import { useEscape } from './use-escape';
 
 /** How a menu lays its sections out: stacked with a line between them, or as columns. */
 export type MenuLayout = 'list' | 'columns';
@@ -57,18 +58,7 @@ export function CommandMenu({ sections, context, layout, label, onChoose, onClos
     const first = moveInMenu(shape, null, 'Home');
     (first ? itemAt(menu.current, first) : menu.current)?.focus();
   }, [shape]);
-  useEffect(() => {
-    // In the capture phase, so that Escape closes the menu wherever the focus is, before anything else sees it.
-    const escaped = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', escaped, true);
-    return () => window.removeEventListener('keydown', escaped, true);
-  }, [onClose]);
+  useEscape(true, onClose);
   const keyed = (event: KeyboardEvent<HTMLDivElement>) => {
     const open = menu.current;
     if (open === null) {

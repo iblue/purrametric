@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, expect, fileCommand, openFile, snapshot, test } from './fixtures';
 
 /** The faces of the box the test opens. */
 const BOX_FACES = 6;
@@ -19,7 +19,7 @@ async function start(page: Page, url: string): Promise<void> {
 
 /** The names the library's dialog lists, the most recently stored first; closes the dialog again. */
 async function listed(page: Page): Promise<string[]> {
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/Reading the stored parts/)).toHaveCount(0);
@@ -55,14 +55,14 @@ test('parts are stored in the browser by name, survive a reload, open, are renam
 
   // A new part, then the stored one opened from the library, which marks it as the open part.
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   await expect.poll(async () => (await snapshot(page)).faces).toBe(0);
   await expect(title).toHaveText('Unnamed part');
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   await page.getByRole('dialog').getByText('box', { exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
   expect((await snapshot(page)).document).toEqual({ name: 'box', stored: true });
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   await expect(page.getByRole('dialog').getByRole('listitem')).toContainText(['open']);
   await page.keyboard.press('Escape');
 
@@ -76,9 +76,9 @@ test('parts are stored in the browser by name, survive a reload, open, are renam
 
   // A new part, named when it is first saved, with a name no stored part has.
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   await expect(title).toHaveText('Unnamed part');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await fileCommand(page, 'Save');
   const field = page.getByRole('textbox', { name: 'Name', exact: true });
   await expect(field).toHaveValue('Part 1');
   await field.press('Enter');
@@ -86,7 +86,7 @@ test('parts are stored in the browser by name, survive a reload, open, are renam
   expect(await listed(page)).toEqual(['Part 1', 'Lid']);
 
   // Removed after a question: the part that was stored under the name is no longer stored.
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await fileCommand(page, 'Open…');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'Remove “Part 1”', exact: true }).click();
   await expect(page.getByRole('dialog').locator('.library-name')).toHaveText(['Lid']);

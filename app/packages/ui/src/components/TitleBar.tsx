@@ -1,12 +1,13 @@
-// The title bar: the brand, the file and history commands, the name of the part, the language and the request log.
-import { SEPARATOR } from '../commands/command';
-import { TITLE_COMMANDS } from '../commands/registry';
+// The title bar: the brand, the menus of the file and of what the application is, the history commands, the name of
+// the part, the language, the request log and the bug report.
+import { TITLE_COMMANDS, TITLE_END_COMMANDS, TITLE_MENUS } from '../commands/registry';
 import { useTranslate, useUi, useUiContext } from '../context';
 import catUrl from '../assets/cat.svg';
 import wordmarkUrl from '../assets/wordmark.svg';
 import { LOCALE_KEY, type Preferences } from '../ui-store';
 import { LOCALES } from '../i18n/i18n';
 import { CommandButton } from './CommandButton';
+import { MenuButton } from './MenuButton';
 import { PartTitle } from './PartTitle';
 
 /** Properties of the title bar. */
@@ -27,14 +28,15 @@ export function TitleBar({ preferences }: TitleBarProps) {
         <img className="brand-word" src={wordmarkUrl} alt={t('app.name')} />
       </div>
       <div className="tb-group">
-        {TITLE_COMMANDS.map((id, i) =>
-          id === SEPARATOR ? (
-            // oxlint-disable-next-line react/no-array-index-key
-            <div key={`separator-${i}`} className="tb-sep" />
-          ) : (
-            <CommandButton key={id} id={id} look="title" />
-          ),
-        )}
+        {TITLE_MENUS.map((menu) => (
+          <MenuButton key={menu.id} className="tb-menu" label={t(menu.label)} sections={menu.sections} layout="list" />
+        ))}
+      </div>
+      <div className="tb-sep" />
+      <div className="tb-group">
+        {TITLE_COMMANDS.map((id) => (
+          <CommandButton key={id} id={id} look="title" />
+        ))}
       </div>
       <div className="tb-spacer" />
       <PartTitle />
@@ -59,7 +61,11 @@ export function TitleBar({ preferences }: TitleBarProps) {
           </option>
         ))}
       </select>
-      <CommandButton id="requestLog" look="title" />
+      <div className="tb-group">
+        {TITLE_END_COMMANDS.map((id) => (
+          <CommandButton key={id} id={id} look="title" />
+        ))}
+      </div>
     </header>
   );
 }

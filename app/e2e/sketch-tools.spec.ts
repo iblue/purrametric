@@ -363,7 +363,7 @@ async function polygonCentre(page: Page): Promise<{ readonly at: Position | unde
 test('the centre of a polygon is put on the start of a spline of an earlier sketch', async ({ page, kernel }) => {
   const { start, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
   const toPage = await measureView(page);
-  const centre: Position = [at[0] + 13, at[1] + 11];
+  const centre: Position = [at[0] - 13, at[1] - 11];
   await choose(page, 'tool.polygon');
   await clickAt(page, toPage, centre);
   await clickAt(page, toPage, [centre[0] + 7, centre[1] + 3]);
@@ -384,7 +384,7 @@ test('the centre of a polygon is put where a spline of an earlier sketch pierces
 }) => {
   const { spline, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
   const toPage = await measureView(page);
-  const centre: Position = [at[0] + 13, at[1] + 11];
+  const centre: Position = [at[0] - 13, at[1] - 11];
   await choose(page, 'tool.polygon');
   await clickAt(page, toPage, centre);
   await clickAt(page, toPage, [centre[0] + 7, centre[1] + 3]);

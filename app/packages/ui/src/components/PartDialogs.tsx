@@ -4,7 +4,7 @@
 // bill of materials of an assembly (`BomDialog`). All are modal: they take the keys while they are open (the shortcuts
 // of the commands wait), and Escape closes them wherever the focus is.
 import { partName, type StoredPart } from '@purrametric/store';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { BomDialog } from '../assembly/BomDialog';
 import { dialogAfterNaming, nameAnd, openFromFile } from '../commands/part-document';
@@ -15,27 +15,14 @@ import { Icon, type IconName } from '../icons';
 import type { NamingPurpose, PartDialog } from '../ui-store';
 import { StlDialog } from './StlDialog';
 import { useCommandContext } from './use-commands';
+import { useEscape } from './use-escape';
 
 /** The open dialog about the part, or nothing. */
 export function PartDialogs() {
   const { ui } = useUiContext();
   const dialog = useUi((state) => state.partDialog);
-  const open = dialog !== null;
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    // In the capture phase, so that Escape closes the dialog wherever the focus is, before anything else sees it.
-    const keyed = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        ui.setState({ partDialog: null });
-      }
-    };
-    window.addEventListener('keydown', keyed, true);
-    return () => window.removeEventListener('keydown', keyed, true);
-  }, [open, ui]);
+  const close = useCallback(() => ui.setState({ partDialog: null }), [ui]);
+  useEscape(dialog !== null, close);
   if (dialog === null) {
     return null;
   }

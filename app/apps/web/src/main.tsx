@@ -49,6 +49,7 @@ createRoot(root).render(
       partTests={createDevelopmentPartTests(app)}
       bugReporter={createDevelopmentBugReporter(app)}
       memory={tabStorage}
+      build={PM_BUILD}
     />
   </StrictMode>,
 );

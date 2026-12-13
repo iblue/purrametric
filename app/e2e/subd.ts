@@ -2,7 +2,7 @@
 // of it is seen in the page, selecting and dragging in the 3D view as a hand does, and choosing commands.
 import type { Page } from '@playwright/test';
 
-import { choose, CURVE_SCAN_STEP, expect, pointAtObject, settled, snapshot } from './fixtures';
+import { choose, CURVE_SCAN_STEP, expect, fileCommand, pointAtObject, settled, snapshot } from './fixtures';
 
 export { choose };
 
@@ -278,7 +278,7 @@ export async function startNewPart(page: Page, url: string): Promise<void> {
   await page.goto(url);
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await fileCommand(page, 'New');
   // The kernel answers the new part before anything else starts: its answer returns the page to the model, which would
   // end a mode opened before it. The empty part the page held before is no sign of that answer.
   await settled(page);

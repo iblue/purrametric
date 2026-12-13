@@ -247,6 +247,8 @@ export interface UiState {
   readonly motion: Motion;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
+  /** Whether the dialog with the versions of the application, its kernel and their protocol is open. */
+  readonly versionOpen: boolean;
   /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
   readonly debugModelHidden: boolean;
   /** What the left column shows on the Debug tab. */
@@ -612,6 +614,7 @@ export function createUiStore(
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',
     motion,
     logOpen: false,
+    versionOpen: false,
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',
     evaluateTool: recalled?.evaluateTool ?? null,
