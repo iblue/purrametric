@@ -401,6 +401,88 @@ fn a_square_bar_with_chamfered_edges_records_its_chamfers_and_not_its_sides() {
     }
 }
 
+/// The plate of 20 by 20 and 6 high with both its rims chamfered by 2.5, which leaves walls 1 high between chamfers
+/// 3.5 wide; with `rounded` its four upright edges are rounded by 5 before.
+fn plate_with_chamfered_rims(world: &mut World, rounded: bool) -> BodyId {
+    let body = prism_at(
+        world,
+        1,
+        &[(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)],
+        0.0,
+        6.0,
+    );
+    name_all(world);
+    let inset = if rounded { 5.0 } else { 0.0 };
+    if rounded {
+        let upright: Vec<(Vec<_>, f64)> = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)]
+            .iter()
+            .map(|&(x, y)| {
+                let edge = edge_between(world, body, Vec3::new(x, y, 0.0), Vec3::new(x, y, 6.0));
+                (vec![edge], 5.0)
+            })
+            .collect();
+        fillet(world, body, &upright).expect("the rounds fit");
+        name_all(world);
+    }
+    let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(2.5), Law::Constant(2.5)));
+    for z in [6.0, 0.0] {
+        // The rim: its four straight edges, and with the rounds the arcs between them, which the chain goes on over.
+        let rim: Vec<_> = [
+            [(inset, 0.0), (20.0 - inset, 0.0)],
+            [(20.0, inset), (20.0, 20.0 - inset)],
+            [(20.0 - inset, 20.0), (inset, 20.0)],
+            [(0.0, 20.0 - inset), (0.0, inset)],
+        ]
+        .iter()
+        .map(|[a, b]| edge_between(world, body, Vec3::new(a.0, a.1, z), Vec3::new(b.0, b.1, z)))
+        .collect();
+        blend_sections(world, body, &[(rim, chamfer.clone())], BlendOptions::default()).expect("the chamfer fits");
+        name_all(world);
+    }
+    body
+}
+
+#[test]
+fn walls_narrower_than_the_chamfers_beside_them_are_no_chamfers_where_they_run_around_rounded_corners() {
+    // Each wall is the chord between the chamfers above and below it, narrower than they are, and goes on into the
+    // round of its corner, which is that chord between the cones of the two chamfers as well: one chain with a round
+    // in it, a row of walls with rounded corners. So the chamfers are read as the blend built them.
+    let mut world = World::new();
+    let body = plate_with_chamfered_rims(&mut world, true);
+    let recorded = assert_recognized_as_built(&mut world, body);
+    assert_eq!(
+        recorded.len(),
+        20,
+        "four rounds, and four flats and four cones of each chamfer"
+    );
+}
+
+#[test]
+fn walls_narrower_than_the_chamfers_beside_them_are_the_chamfers_where_they_meet_in_sharp_corners() {
+    // The general case of the test before, without a round in the chain: the four walls are one chain of chords
+    // that meet in mitres, and of each wall and the chamfers beside it, which stand on each other, the narrower one
+    // is the chamfer: the walls, 1 high between slopes of 45 degrees, with offsets of 1 / √2.
+    let mut world = World::new();
+    let body = plate_with_chamfered_rims(&mut world, false);
+    erase(&mut world, body);
+    recognize_blends(&mut world, body);
+    let found = records(&world, body);
+    assert_eq!(found.len(), 4);
+    for (face, record) in &found {
+        assert!(!record.round);
+        assert!(
+            world.face(*face).normal(world.face(*face).uv_box().center()).z.abs() < 1e-12,
+            "a wall"
+        );
+        assert!(
+            record
+                .sizes
+                .values()
+                .all(|&offset| (offset - std::f64::consts::FRAC_1_SQRT_2).abs() < SIZE_TOLERANCE)
+        );
+    }
+}
+
 #[test]
 fn a_slope_between_parallel_walls_is_no_chamfer() {
     // A step in the profile: the wall x = 10 below, the wall x = 8 above, and a slope of 45 degrees between them. Their

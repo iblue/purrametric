@@ -44,12 +44,16 @@
 //!    lies on the surface of F.
 //! 7. **One reading, no rings.** A face that passes as a round is a round, since it touches both supports; a chord
 //!    counts only where no round passes (a cylinder between two walls is also the chord between the two coaxial cones
-//!    that cap it). Two readings of one kind that pass leave the face recorded as none. Two readings stand on each
-//!    other where each is a support of the other (a wall between two rounds built on it reads as the round between
-//!    them): of two as wide as each other (the width: the distance of P_A and P_B) neither is recorded; the others are
-//!    taken from the narrowest, each recorded unless it stands on a recorded one that stands on it. A ring of more
-//!    readings that stand on each other that remains is not recorded; a blend that stands on a narrower one is (a
-//!    wide chamfer over a small round).
+//!    that cap it). Two readings of one kind that pass leave the face recorded as none. A chamfer is one reading
+//!    over its chain: a chord whose band ends at one edge, beyond which the face passes as the same chord gone on
+//!    (that edge an end of its band too, the same offsets on the sides that meet there), is one chamfer with it, and
+//!    where a face of that chain passes as a round, none of its faces is a chord (a land between two slopes that
+//!    runs around a rounded corner is a wall with a rounded corner, not the chamfer of a nose with its corner piece).
+//!    Two readings stand on each other where each is a support of the other (a wall between two rounds built on it
+//!    reads as the round between them): of two as wide as each other (the width: the distance of P_A and P_B)
+//!    neither is recorded; the others are taken from the narrowest, each recorded unless it stands on a recorded one
+//!    that stands on it. A ring of more readings that stand on each other that remains is not recorded; a blend that
+//!    stands on a narrower one is (a wide chamfer over a small round).
 //!
 //! The direction in which a recorded section reads is that of the run across B: A is on its left, B on its right
 //! ([`BlendSide`]), and a chamfer records the offset from A first. The rebuild of a round proves that the face
@@ -68,6 +72,7 @@
 //! | in the tangent plane of one neighbour and crossing the other | nothing |
 //! | a flat between two rounds that touch it | nothing |
 //! | a round and a chord that both rebuild | a round |
+//! | a chord that goes on, over an end of its band, into a face that is a round and that chord gone on | nothing |
 //! | two rounds, or two chords and no round, that rebuild | nothing |
 //! | standing on a reading as wide that stands on it (the sides of a regular polygon) | nothing |
 //! | standing on a narrower recorded reading that stands on it (a wall between two rounds built on it) | nothing |
@@ -86,8 +91,9 @@ use pm_geometry::{
     SurfaceEval, unroll,
 };
 use pm_numerics::{
-    Box2, Box3, CORRECTOR_TARGET, Comparison, Roots, Vec2, Vec3, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, floored_tolerance, larger_exact, largest_exact, same_parameter, smaller_exact,
+    Box2, Box3, CORRECTOR_TARGET, Comparison, DisjointSets, Roots, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact, largest_exact, same_parameter,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
@@ -231,8 +237,9 @@ struct Reading {
 /// onto a support per end of a contact edge, the branch of the two support surfaces through one point (closed form
 /// for analytic pairs about a common line or axis, traced otherwise), one blend surface (closed form where it folds)
 /// and the comparison of the surfaces (O(1) for analytic ones, three projections per edge of the face otherwise).
-/// Then O(readings · depth of their supports) for the rings. The candidates of the faces without a round are held
-/// until every round is known, about 400 bytes each and the lanes of their runs.
+/// Per chord whose band ends at a face that passes as a round, the candidates of that face and one rebuild more
+/// (the chain of a chamfer). Then O(readings · depth of their supports) for the rings. The candidates of the faces
+/// without a round are held until every round is known, about 400 bytes each and the lanes of their runs.
 pub(crate) fn recognize_blends(world: &mut World, body: BodyId) {
     for reading in readings_in(world, body) {
         let touches = reading.section.contacts_tangential();
@@ -252,7 +259,8 @@ pub(crate) fn recognize_blends(world: &mut World, body: BodyId) {
 }
 
 /// The readings of the faces of `body` without a blend that are recorded (rules 3 and 7 of the module): of every face
-/// its one round, or, where no round passes, its one chord, less those that stand on each other.
+/// its one round, or, where no round passes, its one chord, less the chords of a chamfer that holds a round and the
+/// readings that stand on each other.
 ///
 /// # Cost
 /// See [`recognize_blends`].
@@ -260,6 +268,7 @@ fn readings_in(world: &World, body: BodyId) -> Vec<Reading> {
     let mut readings: BTreeMap<FaceId, Reading> = BTreeMap::new();
     // The rounds first: a round that passes touches its supports along its contact edges, which no chord crosses.
     let mut touched: BTreeSet<EdgeId> = BTreeSet::new();
+    let mut round: BTreeSet<FaceId> = BTreeSet::new();
     let mut without_round: Vec<Vec<Candidate<'_>>> = Vec::new();
     for face in world.body(body).faces().filter(|f| f.blend().is_none()) {
         let candidates = candidates_of(world, face.id());
@@ -276,25 +285,28 @@ fn readings_in(world: &World, body: BodyId) -> Vec<Reading> {
         // One reading or none: two readings of one kind that both rebuild leave the face undecided.
         match (rounds.pop(), rounds.is_empty()) {
             (None, _) => without_round.push(candidates),
-            (Some(round), true) => {
-                readings.insert(face.id(), round);
+            (Some(reading), true) => {
+                round.insert(face.id());
+                readings.insert(face.id(), reading);
             }
-            (Some(_), false) => {}
+            (Some(_), false) => {
+                round.insert(face.id());
+            }
         }
     }
+    let mut chords: Vec<(Reading, Candidate<'_>)> = Vec::new();
     for candidates in without_round {
-        let mut chords: Vec<Reading> = candidates
-            .iter()
-            .filter(|candidate| {
-                !candidate
-                    .contact_edges()
-                    .any(|edge| touched.contains(&edge) || world.edge(edge).is_smooth())
-            })
-            .filter_map(|candidate| candidate.reading(candidate.measured.chord()))
+        let mut read: Vec<(Reading, Candidate<'_>)> = candidates
+            .into_iter()
+            .filter(|candidate| candidate.crosses_its_supports(&touched))
+            .filter_map(|candidate| Some((candidate.reading(candidate.measured.chord())?, candidate)))
             .collect();
-        if let (Some(chord), true) = (chords.pop(), chords.is_empty()) {
-            readings.insert(chord.face, chord);
+        if let (Some(chord), true) = (read.pop(), read.is_empty()) {
+            chords.push(chord);
         }
+    }
+    for chord in chords_of_chains_without_a_round(world, &round, &touched, chords) {
+        readings.insert(chord.face, chord);
     }
     // Two readings stand on each other where each is a support of the other. Of two as wide as each other neither is
     // recorded; the others are taken from the narrowest, each recorded unless it stands on a recorded one that stands
@@ -343,6 +355,58 @@ fn readings_in(world: &World, body: BodyId) -> Vec<Reading> {
     kept.values()
         .filter(|r| !on_a_ring(r.face))
         .map(|&r| r.clone())
+        .collect()
+}
+
+/// The chords of `chords`, each the one chord of its face with its candidate, that are recorded by the rule of the
+/// chain (rule 7 of the module). A chord whose band ends at one edge, beyond which the face is a chord of `chords`
+/// that is the same chord gone on ([`Candidate::goes_on_into`]), is one chamfer with it. Where a chord goes on so into
+/// a face of `round`, the faces that pass as a round, which also passes as that chord gone on, the chamfer holds a
+/// round, and none of its chords is recorded. `touched` are the contact edges of the rounds that pass.
+///
+/// # Cost
+/// Per chord and end of its band of one lane a comparison of offsets; where the face beyond is a round, its
+/// candidates and for the one that is the chord gone on its rebuild, as in [`recognize_blends`].
+fn chords_of_chains_without_a_round<'a>(
+    world: &'a World,
+    round: &BTreeSet<FaceId>,
+    touched: &BTreeSet<EdgeId>,
+    chords: Vec<(Reading, Candidate<'a>)>,
+) -> Vec<Reading> {
+    let index: BTreeMap<FaceId, usize> = chords
+        .iter()
+        .enumerate()
+        .map(|(i, (reading, _))| (reading.face, i))
+        .collect();
+    let mut chains = DisjointSets::new(chords.len());
+    let mut into_a_round: Vec<usize> = Vec::new();
+    for (i, (_, candidate)) in chords.iter().enumerate() {
+        for (lane, sides) in candidate.single_ends() {
+            let Some(beyond) = lane.partner().map(|across| across.face().id()) else {
+                continue;
+            };
+            if let Some(&j) = index.get(&beyond) {
+                if candidate.goes_on_into(&chords[j].1, lane, sides) {
+                    chains.union(i, j);
+                }
+            } else if round.contains(&beyond) {
+                let goes_on = candidates_of(world, beyond).iter().any(|other| {
+                    candidate.goes_on_into(other, lane, sides)
+                        && other.crosses_its_supports(touched)
+                        && other.reads_as(&Arc::new(other.measured.chord()))
+                });
+                if goes_on {
+                    into_a_round.push(i);
+                }
+            }
+        }
+    }
+    let with_a_round: BTreeSet<usize> = into_a_round.into_iter().map(|i| chains.find(i)).collect();
+    chords
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, _)| !with_a_round.contains(&chains.find(i)))
+        .map(|(_, (reading, _))| reading)
         .collect()
 }
 
@@ -702,6 +766,56 @@ impl<'a> Candidate<'a> {
             .iter()
             .flat_map(|run| &run.lanes)
             .map(|&lane| self.world.lane(lane).edge().id())
+    }
+
+    /// Whether the candidate may be a chord (rule 3 of the module): a chord crosses both supports along its contact
+    /// edges, so none of them is smooth, as the body stores it or as a round that passes proves it of its own
+    /// contact edges, those of `touched`.
+    ///
+    /// # Cost
+    /// O(contact edges · log touched).
+    fn crosses_its_supports(&self, touched: &BTreeSet<EdgeId>) -> bool {
+        !self
+            .contact_edges()
+            .any(|edge| touched.contains(&edge) || self.world.edge(edge).is_smooth())
+    }
+
+    /// The ends of the band that are one lane: each lane of the face between its two runs that both runs reach, with
+    /// the side of the band (the index of its run) at the start of the lane and at its end.
+    ///
+    /// # Cost
+    /// O(lanes of the face · lanes of the runs).
+    fn single_ends(&self) -> Vec<(LaneRef<'a>, [usize; 2])> {
+        let side = |lane: LaneRef<'_>| self.runs.iter().position(|run| run.lanes.contains(&lane.id()));
+        self.face
+            .lanes()
+            .filter(|&lane| side(lane).is_none())
+            .filter_map(|lane| Some((lane, [side(lane.previous())?, side(lane.next())?])))
+            .collect()
+    }
+
+    /// Whether the chord of `other`, a candidate of the face beyond the lane `lane` of this face, is the chord of
+    /// this candidate gone on (rule 7 of the module): `lane` is an end of the band of this candidate, with its
+    /// sides `sides` at the start and the end of the lane ([`Candidate::single_ends`]), the lane across it is an end
+    /// of the band of `other`, and at each of its two vertices the sides of the two bands that meet there have the
+    /// same offset within the tolerances of both.
+    ///
+    /// # Cost
+    /// That of [`Candidate::single_ends`] of `other`.
+    fn goes_on_into(&self, other: &Candidate<'_>, lane: LaneRef<'_>, sides: [usize; 2]) -> bool {
+        let Some(across) = lane.partner() else {
+            return false;
+        };
+        let Some((_, beyond)) = other.single_ends().into_iter().find(|(end, _)| end.id() == across.id()) else {
+            return false;
+        };
+        let (own, others) = (self.measured.offsets(), other.measured.offsets());
+        // The lane across runs against this one: its end is the start of this one.
+        [(sides[0], beyond[1]), (sides[1], beyond[0])]
+            .into_iter()
+            .all(|(here, there)| {
+                compare_with_tolerance(own[here], others[there], self.tol + other.tol) == Comparison::Within
+            })
     }
 
     /// The reading of the face as the blend of `section`, read with the first support on its left, where the kernel's
