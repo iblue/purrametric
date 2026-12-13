@@ -89,6 +89,9 @@ describe('withinRange', () => {
     expect(withinRange('acute', RIGHT_ANGLE / 2)).toBe(true);
     expect(withinRange('acute', RIGHT_ANGLE)).toBe(false);
     expect(withinRange('belowHalfTurn', HALF_TURN)).toBe(false);
+    expect(withinRange('upToHalfTurn', HALF_TURN)).toBe(true);
+    expect(withinRange('upToHalfTurn', 0)).toBe(false);
+    expect(withinRange('upToHalfTurn', 1.5 * HALF_TURN)).toBe(false);
     expect(withinRange('belowFullTurn', HALF_TURN)).toBe(true);
     expect(withinRange('belowFullTurn', FULL_TURN)).toBe(false);
     expect(withinRange('belowFullTurn', 0)).toBe(false);

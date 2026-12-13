@@ -613,8 +613,15 @@ pub enum ParameterError {
         /// Its value, in mm or rad.
         value: f64,
     },
-    /// Hole: the angle of a countersink or of the drill point not below a half turn, where the cone would open flat.
+    /// Hole: the angle of a countersink not below a half turn, where the cone would open flat.
     HoleAngleNotBelowHalfTurn {
+        /// Which angle.
+        measure: HoleMeasure,
+        /// Its value, in rad.
+        angle: f64,
+    },
+    /// Hole: the angle of the drill point above a half turn, beyond the flat bottom.
+    HoleAngleAboveHalfTurn {
         /// Which angle.
         measure: HoleMeasure,
         /// Its value, in rad.

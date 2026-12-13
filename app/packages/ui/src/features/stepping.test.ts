@@ -59,6 +59,8 @@ describe('snapped and bounded', () => {
     expect(bounded('angle', 0, 'belowHalfTurn')).toBe(RADIANS_PER_DEGREE);
     expect(bounded('angle', 2 * Math.PI, 'belowHalfTurn')).toBeCloseTo(Math.PI - RADIANS_PER_DEGREE);
     expect(bounded('angle', 2, 'belowHalfTurn')).toBe(2);
+    expect(bounded('angle', 2 * Math.PI, 'upToHalfTurn')).toBe(Math.PI);
+    expect(bounded('angle', 0, 'upToHalfTurn')).toBe(RADIANS_PER_DEGREE);
   });
 
   it('keep an angle below a full turn a step from both ends', () => {

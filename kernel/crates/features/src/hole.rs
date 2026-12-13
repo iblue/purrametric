@@ -44,8 +44,10 @@ pub struct HoleShape {
     pub diameter: f64,
     /// What widens the hole at its start.
     pub head: HoleHead,
-    /// The full angle of the drill point at the bottom of a blind hole, in rad, in (0, π); usually
-    /// [`STANDARD_DRILL_POINT_ANGLE`].
+    /// The full angle of the drill point at the bottom of a blind hole, in rad, in (0, π]; usually
+    /// [`STANDARD_DRILL_POINT_ANGLE`]. The point of a bore of radius r reaches r / tan(angle / 2) beyond the depth; where
+    /// that is no longer than the linear resolution, at a half turn, the bottom is flat ([`HoleFeature::regenerate`],
+    /// step 6).
     pub tip_angle: f64,
 }
 
@@ -312,7 +314,8 @@ impl HoleFeature {
     ///    body built once for all instances.
     /// 6. **Half-section** per instance, in the plane through the axis spanned with the x axis of the sketch, a
     ///    coordinates along the axis from the start and r from the axis, counterclockwise: along the axis from the
-    ///    back to the bottom; the drill point (`Tip`) of a blind hole up to the bore at its depth, or the cap behind
+    ///    back to the bottom; the drill point (`Tip`) of a blind hole up to the bore at its depth (a flat disc across
+    ///    the axis at the depth where the point is no longer than the linear resolution), or the cap behind
     ///    the scope (`End`) of a hole through all at far + m; the bore (`Bore`) back to the head; a counterbore as its
     ///    shoulder (`Shoulder`) and its cylinder (`Counterbore`), a countersink as its cone (`Countersink`) up to its
     ///    diameter at the start and, where the tool runs back behind the start, the cylinder in front of it (`Entry`); the cap at the back
@@ -394,14 +397,14 @@ impl HoleFeature {
         Ok(())
     }
 
-    /// Whether the measures fit together, whatever the model: every measure above 0; the angles of a countersink and
-    /// of the drill point below a half turn; a head wider than the bore and, in a blind hole, less deep than it
+    /// Whether the measures fit together, whatever the model: every measure above 0; the angle of a countersink below
+    /// a half turn, that of the drill point at most a half turn (a flat bottom); a head wider than the bore and, in a blind hole, less deep than it
     /// (within the linear resolution, so that a shoulder and a bore remain); a thread valid for itself
     /// ([`Thread::check`]), wider than the bore and in a blind hole not deeper than it.
     ///
     /// # Errors
-    /// [`ParameterError::HoleMeasureNotPositive`], [`ParameterError::HoleAngleNotBelowHalfTurn`],
-    /// [`ParameterError::HeadNotWiderThanBore`], [`ParameterError::HeadTooDeep`],
+    /// [`ParameterError::HoleMeasureNotPositive`], [`ParameterError::HoleAngleAboveHalfTurn`],
+    /// [`ParameterError::HoleAngleNotBelowHalfTurn`], [`ParameterError::HeadNotWiderThanBore`], [`ParameterError::HeadTooDeep`],
     /// [`ParameterError::ThreadNotWiderThanBore`], [`ParameterError::ThreadTooDeep`]; the first that applies.
     pub fn check(&self) -> Result<(), ParameterError> {
         let shape = &self.shape;
@@ -414,7 +417,7 @@ impl HoleFeature {
             HoleEnd::ThroughAll => None,
         };
         positive(HoleMeasure::TipAngle, shape.tip_angle)?;
-        below_half_turn(HoleMeasure::TipAngle, shape.tip_angle)?;
+        not_above_half_turn(HoleMeasure::TipAngle, shape.tip_angle)?;
         match shape.head {
             HoleHead::Plain => {}
             HoleHead::Counterbore { diameter, depth: head } => {
@@ -630,7 +633,7 @@ impl HoleFeature {
         let back = back.unwrap_or(0.0);
         // The bottom of the bore: (a, r) of its end at the far side, and the corner on the axis below it.
         let (bottom, bottom_role, depth) = match self.end {
-            HoleEnd::Blind(depth) => (depth + r / tan(self.shape.tip_angle / 2.0), Token::Tip, depth),
+            HoleEnd::Blind(depth) => (depth + point_length(r, self.shape.tip_angle), Token::Tip, depth),
             HoleEnd::ThroughAll => {
                 let end = reach.far + THROUGH_ALL_MARGIN - reach.start;
                 (end, Token::End, end)
@@ -860,9 +863,34 @@ fn cell_name(creator: &Creator, sources: &[Name], world: &World, cell: SweepCell
     }
 }
 
+/// How far the drill point of full angle `angle` reaches beyond the bore of radius `r` along the axis: r / tan(angle /
+/// 2), and 0 where that is no longer than the linear resolution, at a half turn, so that the bottom is a flat disc
+/// across the axis at the depth instead of a cone without height.
+fn point_length(r: f64, angle: f64) -> f64 {
+    let length = r / tan(angle / 2.0);
+    match classify(length, LINEAR_RESOLUTION) {
+        Comparison::Greater => length,
+        Comparison::Within | Comparison::Less => 0.0,
+    }
+}
+
 /// The depth of a countersink of diameter `head` and full angle `angle` down to a bore of diameter `bore`.
 fn countersink_depth(head: f64, bore: f64, angle: f64) -> f64 {
     (head - bore) / 2.0 / tan(angle / 2.0)
+}
+
+/// `Ok` if `angle` of the measure lies at a half turn or below it.
+fn not_above_half_turn(measure: HoleMeasure, angle: f64) -> Result<(), ParameterError> {
+    let above = compare_exact(
+        angle,
+        PI,
+        "an angle as the user gave it, checked against the rule of the parameter: at a half turn the cone is flat",
+    ) == Ordering::Greater;
+    if above {
+        Err(ParameterError::HoleAngleAboveHalfTurn { measure, angle })
+    } else {
+        Ok(())
+    }
 }
 
 /// `Ok` if `angle` of the measure lies below a half turn.

@@ -389,7 +389,7 @@ describe('the codes of a hole', () => {
     const codes = [
       ...MEASURES.map((measure) => `Parameter.HoleMeasureNotPositive.${measure}`),
       'Parameter.HoleAngleNotBelowHalfTurn.HeadAngle',
-      'Parameter.HoleAngleNotBelowHalfTurn.TipAngle',
+      'Parameter.HoleAngleAboveHalfTurn.TipAngle',
       'Parameter.HeadNotWiderThanBore',
       'Parameter.HeadTooDeep',
       'Parameter.ThreadNotWiderThanBore',

@@ -80,8 +80,8 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
  * where 0 gives the plane it is measured from and a button turns it to the other side), `any` every finite value, 0
  * and negative ones too (e.g. the twist of a sweep, which turns either way and through any number of turns), `acute`
  * an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle above 0 and below a half
- * turn (the full angle of a cone, e.g. of a countersink or a drill point, or the angle between two lines of a sketch),
- * `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc), `share` a share from 0 to the
+ * turn (the full angle of a cone, e.g. of a countersink, or the angle between two lines of a sketch), `upToHalfTurn` an
+ * angle above 0 up to a half turn (the full angle of a drill point, a flat bottom at a half turn), `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc), `share` a share from 0 to the
  * whole, 1 on the wire (where a construction point lies along its curve), `fraction` a share strictly between 0 and the
  * whole (the rho of a conic), `shareBelowWhole` a share from 0 up to below the whole (where a control place of a fillet
  * lies along its edge: 0 is a place inside a ring edge, the start of its range, and the vertex of an edge that has one,
@@ -93,6 +93,7 @@ export type ValueRange =
   | 'any'
   | 'acute'
   | 'belowHalfTurn'
+  | 'upToHalfTurn'
   | 'belowFullTurn'
   | 'share'
   | 'fraction'
@@ -101,7 +102,7 @@ export type ValueRange =
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
 
-/** A half turn on the wire: the end of the `belowHalfTurn` range, where a cone flattens into a plane. */
+/** A half turn on the wire: the end of the `belowHalfTurn` and `upToHalfTurn` ranges, where a cone flattens. */
 export const HALF_TURN = Math.PI;
 
 /** A full turn on the wire: the end of the `belowFullTurn` range, and as far as a revolution can turn. */
@@ -196,6 +197,8 @@ export function withinRange(range: ValueRange, value: number): boolean {
       return value > 0 && value < RIGHT_ANGLE;
     case 'belowHalfTurn':
       return value > 0 && value < HALF_TURN;
+    case 'upToHalfTurn':
+      return value > 0 && value <= HALF_TURN;
     case 'belowFullTurn':
       return value > 0 && value < FULL_TURN;
     case 'share':

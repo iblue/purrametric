@@ -1900,7 +1900,7 @@ export const en = {
   'error.Parameter.HoleMeasureNotPositive.ThreadDepth':
     'The depth of the thread must be greater than 0 (it is {n0} mm).',
   'error.Parameter.HoleAngleNotBelowHalfTurn.HeadAngle': 'The angle of the countersink must be less than 180°.',
-  'error.Parameter.HoleAngleNotBelowHalfTurn.TipAngle': 'The angle of the drill point must be less than 180°.',
+  'error.Parameter.HoleAngleAboveHalfTurn.TipAngle': 'The angle of the drill point must be at most 180°.',
   'error.Parameter.HeadNotWiderThanBore':
     'The counterbore or the countersink ({n0} mm) must be wider than the hole ({n1} mm).',
   'error.Parameter.HeadTooDeep':

@@ -80,13 +80,20 @@ fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(us
     Ok((c, foot))
 }
 
-/// An old end of one direction of an extrude, as the kernel ends it, and the driver of its depth, the number `depth`
-/// of the feature, where the end is blind and its depth follows variables. Of the depth, the point, the face and the
-/// offset of the end the old regeneration read the ones its kind takes (the depth of a blind end, the point of an end
-/// up to a point, the face and the offset of an end at a face, which the kernel does not map); the others hold what
-/// the user set before choosing another end.
+/// An old end of one direction of the extrude `f`, as the kernel ends it, and the driver of its depth, the number
+/// `depth` of the feature, where the end is blind and its depth follows variables. `spec` is the feature for the first
+/// direction and `dir2` for the second. Of the depth, the point, the face and the offset of the end the old
+/// regeneration read the ones its kind takes (the depth of a blind end, the point of an end up to a point, the face
+/// and the offset of an end at a face); the others hold what the user set before choosing another end. An end at a
+/// face (`upToFace`, and `offsetFromFace` moved by its `offset` towards the sketch) is the end at the face of this
+/// kernel at the point the block `located` of `f` gives the old `face`.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] for another end and an offset by an expression; [`TranslationError::Malformed`]
+/// for an end at a point or a face without it; those of resolving the point or the face, which must be one face.
 fn end_condition(
     builder: &Builder,
+    f: &OldFeature<'_>,
     spec: &Fields<'_>,
     depth: FeatureParameter,
 ) -> Result<(EndCondition, Driver), TranslationError> {
@@ -111,6 +118,32 @@ fn end_condition(
         "upToNext" => {
             spec.unused(&["depth", "point", "face", "offset"]);
             Ok((EndCondition::up_to(EndObject::Next), None))
+        }
+        "upToFace" | "offsetFromFace" => {
+            spec.unused(&["depth", "point"]);
+            let id = spec
+                .get("face")
+                .and_then(|face| face.get("id"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| TranslationError::Malformed("the face of an end".into()))?;
+            let face = match builder.face_ids(f, id)?.as_slice() {
+                [face] => builder.face_reference(*face)?,
+                other => {
+                    return Err(TranslationError::Unresolved(format!(
+                        "the face {id} of an end is {} faces",
+                        other.len()
+                    )));
+                }
+            };
+            let offset = match end {
+                "offsetFromFace" => spec.number("offset", 0.0)?,
+                _ => {
+                    spec.unused(&["offset"]);
+                    0.0
+                }
+            };
+            let object = EndObject::Face(PlaneChoice::On(face));
+            Ok((EndCondition::UpTo { object, offset }, None))
         }
         other => Err(unsupported(format!("the extrude end {other}"))),
     }
@@ -693,17 +726,33 @@ impl Builder {
     }
 
     /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude, a thin one as an
-    /// Extrude of walls ([`Builder::walls`]); a `surfaceExtrude` of `curves` without a sketch as an Extrude of those
-    /// curves ([`Builder::extrude_curves`]).
+    /// Extrude of walls ([`Builder::walls`]). A `surfaceExtrude` whose curves need no plane of a sketch is an Extrude
+    /// of those curves ([`Builder::extrude_curves`]): of `curves` without a sketch, of the curves of a 3D sketch (its
+    /// entities but construction geometry and points, as the old one joined them), and of the curves of a sketch
+    /// along a picked `direction`. The old `face` is read by the ends at a face ([`end_condition`]) and does nothing
+    /// for the others, as in the old regeneration.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a solid extrude along a direction and one with `curves`, and for a
+    /// profile of a 3D sketch of a solid extrude, which has no region; those of the parts.
     pub(super) fn extrude(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
         let of_curves = f.get("curves").is_some_and(|c| !c.is_null()) && f.text("sketch").is_none();
         if surface && of_curves {
-            return self.extrude_curves(f);
+            let profile = self.picked_curves(f)?;
+            return self.extrude_curves(f, profile);
         }
-        for key in ["direction", "curves", "face"] {
-            if f.get(key).is_some() {
-                return Err(unsupported(format!("an extrude with {key}")));
+        for key in ["direction", "curves"] {
+            if !surface && f.get(key).is_some() {
+                return Err(unsupported(format!("a solid extrude with {key}")));
             }
+        }
+        if surface && f.get("curves").is_some() {
+            return Err(unsupported("a surface extrude of a sketch and of curves"));
+        }
+        let old = self.old_sketch(f.text("sketch"))?.clone();
+        if surface && (old.space == SketchSpace::Spatial || f.get("direction").is_some()) {
+            let profile = self.curves(&old, None)?;
+            return self.extrude_curves(f, profile);
         }
         let sketch = self.profile_sketch(f.text("sketch"))?;
         let cut = !surface && f.text("op") == Some("cut");
@@ -744,24 +793,13 @@ impl Builder {
         self.swept(f, Token::Extrude, surface, regions, &make)
     }
 
-    /// An old `surfaceExtrude` of `curves` without a sketch as a surface Extrude of those curves, each as
-    /// [`Builder::curve`] takes it: the Edge, the entity of a sketch, the construction curve the old curve feature
-    /// became; the kernel joins Edges at their Vertices and every construction curve is a contour of its own. The old
-    /// `direction` is the Extrude's chosen direction ([`Builder::old_direction`]). `flip` is set so that the kernel's
-    /// direction, the line of the first length of the Extrude regenerated at a trial length with `flip` false
-    /// ([`Feature::parameter_locations`]), runs along the old one: the picked direction with its sign, reversed with
-    /// the old `flip`, where the file tells the sign, otherwise `located.direction`, the unit vector the first side of
-    /// the old extrusion went along. Where the trial finds no direction the Extrude is inserted with `flip` false and
-    /// fails as the kernel fails it. An offset of the start is measured along the kernel's direction.
+    /// The references to the old `curves` of the surface extrude `f`, each as [`Builder::curve`] takes it: the Edge,
+    /// the entity of a sketch, the construction curve the old curve feature became.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for curves of a sketch mixed with curves of the model, a draft, a start at a
-    /// face, a direction the kernel cannot name, and an end at an object with a picked direction: the old feature
-    /// trimmed the sheet at the plane across the direction where the kernel ends it at the plane parallel to the
-    /// profile, the same plane only for a direction across the profile. [`TranslationError::Unresolved`] for a curve
-    /// that does not resolve and for no old direction (neither a `direction` that tells its sign nor
-    /// `located.direction`).
-    fn extrude_curves(&mut self, f: &OldFeature<'_>) -> Step {
+    /// [`TranslationError::Malformed`] for no list of curves; [`TranslationError::Unsupported`] for curves of a sketch
+    /// mixed with curves of the model; [`TranslationError::Unresolved`] for a curve that does not resolve.
+    fn picked_curves(&self, f: &OldFeature<'_>) -> Result<Vec<Reference>, TranslationError> {
         if f.get("curves").and_then(Value::as_array).is_none() {
             return Err(TranslationError::Malformed("the curves of an extrude".into()));
         }
@@ -772,10 +810,28 @@ impl Builder {
                 "an extrude of curves of a sketch beside edges or curve features",
             ));
         }
+        curves.iter().map(|c| self.curve(f, c)).collect()
+    }
+
+    /// An old `surfaceExtrude` of curves in space as a surface Extrude of `profile`, the references to its curves; the
+    /// kernel joins Edges at their Vertices and every construction curve is a contour of its own. The old
+    /// `direction` is the Extrude's chosen direction ([`Builder::old_direction`]). `flip` is set so that the kernel's
+    /// direction, the line of the first length of the Extrude regenerated at a trial length with `flip` false
+    /// ([`Feature::parameter_locations`]), runs along the old one: the picked direction with its sign, reversed with
+    /// the old `flip`, where the file tells the sign, otherwise `located.direction`, the unit vector the first side of
+    /// the old extrusion went along. Where the trial finds no direction the Extrude is inserted with `flip` false and
+    /// fails as the kernel fails it. An offset of the start is measured along the kernel's direction.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a draft, a start at a face, a direction the kernel cannot name, and an end
+    /// at an object with a picked direction: the old feature trimmed the sheet at the plane across the direction where
+    /// the kernel ends it at the plane parallel to the profile, the same plane only for a direction across the
+    /// profile. [`TranslationError::Unresolved`] for no old direction (neither a `direction` that tells its sign nor
+    /// `located.direction`).
+    fn extrude_curves(&mut self, f: &OldFeature<'_>, profile: Vec<Reference>) -> Step {
         if draft(f)?.is_some() {
             return Err(unsupported("a draft of an extrude of curves"));
         }
-        let profile = curves.iter().map(|c| self.curve(f, c)).collect::<Result<Vec<_>, _>>()?;
         let (direction, picked) = match f.object("direction") {
             None => (None, None),
             Some(value) => {
@@ -904,9 +960,9 @@ impl Builder {
     ) -> Result<(ExtrudeExtent, Vec<(FeatureParameter, Expression)>), TranslationError> {
         let (extent, drivers) = match f.text("end").unwrap_or("blind") {
             "mid" => {
-                // The old symmetric extrusion took the depth of its first side; a second side and a point it did not
-                // read.
-                f.unused(&["dir2", "point", "offset"]);
+                // The old symmetric extrusion took the depth of its first side; a second side, a point and a face it
+                // did not read.
+                f.unused(&["dir2", "point", "face", "offset"]);
                 let depth = f.driven_number("depth", 0.0, NumberKind::Length, self.part.variable_values())?;
                 (
                     ExtrudeExtent::Symmetric(depth.real()),
@@ -914,8 +970,8 @@ impl Builder {
                 )
             }
             "throughBoth" => {
-                // Through all both ways: the old extrusion read no depth, point or second side.
-                f.unused(&["dir2", "depth", "point", "offset"]);
+                // Through all both ways: the old extrusion read no depth, point, face or second side.
+                f.unused(&["dir2", "depth", "point", "face", "offset"]);
                 (
                     ExtrudeExtent::TwoSides {
                         first: EndCondition::ThroughAll,
@@ -926,8 +982,8 @@ impl Builder {
             }
             _ => match f.object("dir2") {
                 Some(second) => {
-                    let (first, first_driver) = end_condition(self, f, FeatureParameter::First)?;
-                    let (second, second_driver) = end_condition(self, &second, FeatureParameter::Second)?;
+                    let (first, first_driver) = end_condition(self, f, f, FeatureParameter::First)?;
+                    let (second, second_driver) = end_condition(self, f, &second, FeatureParameter::Second)?;
                     (
                         ExtrudeExtent::TwoSides { first, second },
                         vec![first_driver, second_driver],
@@ -938,7 +994,7 @@ impl Builder {
                     if let Some(other) = f.get("dir2").filter(|d| d.as_bool() != Some(false)) {
                         return Err(TranslationError::Malformed(format!("the second side {other}")));
                     }
-                    let (end, driver) = end_condition(self, f, FeatureParameter::Extent)?;
+                    let (end, driver) = end_condition(self, f, f, FeatureParameter::Extent)?;
                     (ExtrudeExtent::OneSide(end), vec![driver])
                 }
             },

@@ -10,7 +10,7 @@ import { useMemo } from 'react';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { useAppState } from '../context';
-import { HALF_TURN, RIGHT_ANGLE } from './expression';
+import { HALF_TURN, RIGHT_ANGLE, withinRange } from './expression';
 import {
   CheckField,
   ChoiceField,
@@ -410,7 +410,7 @@ export function complete(spec: HoleSpec): boolean {
     spec.locations.length > 0 &&
     spec.scope.length > 0 &&
     shape.diameter > 0 &&
-    coneAngle(shape.tipAngle) &&
+    withinRange('upToHalfTurn', shape.tipAngle) &&
     validHead(shape.head) &&
     (end.type === 'throughAll' || end.depth > 0) &&
     validThread(spec.thread)
@@ -628,7 +628,7 @@ function ExtentSection({ spec, change }: SectionProps) {
             label="hole.tipAngle"
             number={{ type: 'tipAngle' }}
             unit="angle"
-            range="belowHalfTurn"
+            range="upToHalfTurn"
             value={shape.tipAngle}
             change={(tipAngle) => change({ ...spec, shape: { ...shape, tipAngle } })}
           />

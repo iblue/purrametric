@@ -283,6 +283,44 @@ fn a_blind_hole_ends_in_a_drill_point_of_118_degrees() {
 }
 
 #[test]
+fn a_drill_point_of_a_half_turn_is_a_flat_bottom() {
+    // The special case against the general one: the flat bottom of a blind hole is the cut of a circle of its radius to
+    // its depth, and its disc keeps the role of the drill point.
+    let (mut part, at) = high_block();
+    let top = PlaneChoice::On(end_cap(&part, at));
+    let sketch = sketch_on(&mut part, top, &circle(5.0, 5.0, R));
+    let scope = vec![body_reference(&part, at)];
+    let cut = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(3.0)),
+        true,
+        ToolOperation::Remove(scope),
+    )
+    .expect("the cut");
+    let reference = volume(after(&part, cut));
+    assert_volume(reference, 1000.0 - PI * R * R * 3.0);
+    let holes = Holes {
+        shape: HoleShape {
+            tip_angle: PI,
+            ..plain()
+        },
+        end: HoleEnd::Blind(3.0),
+        ..Holes::through()
+    };
+    let (part, result, _) = drill_top(&[(5.0, 5.0)], &holes);
+    let at = result.expect("the hole");
+    let state = after(&part, at);
+    assert_volume(volume(state), reference);
+    assert_eq!(state.world().body(state.bodies()[0]).faces().count(), 8);
+    assert_eq!(
+        roles_of(state, part.features()[at].name()),
+        vec![Token::Bore, Token::Tip]
+    );
+}
+
+#[test]
 fn a_blind_hole_whose_point_breaks_through_keeps_a_ring_of_it() {
     // The bore ends 0.1 above the floor; the point beyond it leaves the block in a circle of radius 1 − 0.1 · tan 59°.
     let holes = Holes {
@@ -665,13 +703,26 @@ fn measures_that_do_not_fit_fail_before_anything_is_built() {
         (
             Holes {
                 shape: HoleShape {
-                    tip_angle: PI,
+                    tip_angle: 2.0 * PI,
                     ..plain()
                 },
                 ..Holes::through()
             },
-            ParameterError::HoleAngleNotBelowHalfTurn {
+            ParameterError::HoleAngleAboveHalfTurn {
                 measure: HoleMeasure::TipAngle,
+                angle: 2.0 * PI,
+            },
+        ),
+        (
+            Holes {
+                shape: shape(HoleHead::Countersink {
+                    diameter: 4.0,
+                    angle: PI,
+                }),
+                ..Holes::through()
+            },
+            ParameterError::HoleAngleNotBelowHalfTurn {
+                measure: HoleMeasure::HeadAngle,
                 angle: PI,
             },
         ),

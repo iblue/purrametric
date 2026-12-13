@@ -61,7 +61,8 @@ const ON_GRID_SHARE = 1e-9;
 /**
  * A value within what a field of `range` accepts: a positive one at least one step (the smallest value a step down or a
  * drag reaches), one that is not negative at least 0, and an angle of either at most a full turn; an acute one and one
- * below a half or a full turn at least a step from both of their ends; a share from 0 to the whole; a fraction inside
+ * below a half or a full turn at least a step from both of their ends; one up to a half turn at least a step and at most
+ * the half turn; a share from 0 to the whole; a fraction inside
  * the whole at least a step from both of its ends; a share below the whole from 0 up to a step below the whole; one of
  * any sign as it is.
  *
@@ -84,6 +85,8 @@ export function bounded(unit: ExpressionUnit, value: number, range: ValueRange):
       return Math.min(Math.max(value, VALUE_STEPS[unit]), RIGHT_ANGLE - VALUE_STEPS[unit]);
     case 'belowHalfTurn':
       return Math.min(Math.max(value, VALUE_STEPS[unit]), HALF_TURN - VALUE_STEPS[unit]);
+    case 'upToHalfTurn':
+      return Math.min(Math.max(value, VALUE_STEPS[unit]), HALF_TURN);
     case 'belowFullTurn':
       return Math.min(Math.max(value, VALUE_STEPS[unit]), FULL_TURN - VALUE_STEPS[unit]);
     case 'share':

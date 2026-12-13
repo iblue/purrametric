@@ -166,7 +166,8 @@ describe('a hole', () => {
     expect(complete({ ...HOLE_SPEC, locations: [] })).toBe(false);
     expect(complete({ ...HOLE_SPEC, scope: [] })).toBe(false);
     expect(complete({ ...HOLE_SPEC, shape: { ...HOLE_SPEC.shape, diameter: 0 } })).toBe(false);
-    expect(complete({ ...HOLE_SPEC, shape: { ...HOLE_SPEC.shape, tipAngle: Math.PI } })).toBe(false);
+    expect(complete({ ...HOLE_SPEC, shape: { ...HOLE_SPEC.shape, tipAngle: Math.PI } })).toBe(true);
+    expect(complete({ ...HOLE_SPEC, shape: { ...HOLE_SPEC.shape, tipAngle: 1.5 * Math.PI } })).toBe(false);
     expect(complete({ ...HOLE_SPEC, end: { type: 'blind', depth: 0 } })).toBe(false);
   });
 

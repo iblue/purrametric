@@ -1984,7 +1984,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.HoleMeasureNotPositive.ThreadDepth':
     'Die Tiefe des Gewindes muss größer als 0 sein (sie ist {n0} mm).',
   'error.Parameter.HoleAngleNotBelowHalfTurn.HeadAngle': 'Der Winkel der Kegelsenkung muss kleiner als 180° sein.',
-  'error.Parameter.HoleAngleNotBelowHalfTurn.TipAngle': 'Der Spitzenwinkel muss kleiner als 180° sein.',
+  'error.Parameter.HoleAngleAboveHalfTurn.TipAngle': 'Der Spitzenwinkel darf höchstens 180° betragen.',
   'error.Parameter.HeadNotWiderThanBore':
     'Die Flach- oder Kegelsenkung ({n0} mm) muss breiter sein als die Bohrung ({n1} mm).',
   'error.Parameter.HeadTooDeep':

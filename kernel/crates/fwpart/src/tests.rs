@@ -979,16 +979,135 @@ fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
     assert_eq!(sketch.points().count(), 1 + 9);
 }
 
+/// The areas of the sheets of the last state of a translation, sorted.
+fn sheet_areas(translation: &Translated) -> Vec<f64> {
+    let state = translation.part.current();
+    let mut areas: Vec<f64> = state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b))
+        .filter(|b| b.kind() == BodyKind::Sheet)
+        .map(|b| b.measure().expect("measurable").area)
+        .collect();
+    areas.sort_by(f64::total_cmp);
+    areas
+}
+
+/// An old 3D sketch `F1` of an L in the plane y = 0: a line from the origin to (10, 0, 0) and on up to (10, 0, 5).
+fn ell_in_space() -> Value {
+    json!({
+        "id": "F1", "type": "sketch3d",
+        "points": [
+            {"id": "O", "x": 0, "y": 0, "z": 0, "fixed": true}, {"id": "p1", "x": 0, "y": 0, "z": 0},
+            {"id": "p2", "x": 10, "y": 0, "z": 0}, {"id": "p3", "x": 10, "y": 0, "z": 5}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"}
+        ],
+        "constraints": []
+    })
+}
+
 #[test]
-fn a_profile_of_an_old_3d_sketch_is_unsupported() {
-    let extrude = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 10});
-    let error = translate(vec![sketch3d(), extrude])
+fn a_surface_extrude_of_an_old_3d_sketch_extrudes_its_curves_where_the_old_one_went() {
+    // Without a direction the old extrusion went along the normal of the plane of the curves the old kernel chose,
+    // which the block `located` gives; with one along it, reversed with `flip`. Both are 60 in area, as there.
+    let located = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 4,
+                         "flip": false, "located": {"direction": [0, -1, 0]}});
+    let picked = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 4,
+                        "flip": true, "direction": {"kind": "axis", "axis": "y"}});
+    for extrude in [located, picked] {
+        let translation = translate(vec![ell_in_space(), extrude.clone()]).expect("translated");
+        assert!(translation.result.is_ok(), "{extrude}: {:?}", translation.result);
+        let areas = sheet_areas(&translation);
+        assert_eq!(areas.len(), 1, "{extrude}");
+        assert!((areas[0] - 60.0).abs() < 1e-9, "{extrude}: {areas:?}");
+        let b = bounds(&translation);
+        assert!((b.min.y + 4.0).abs() < 1e-9 && b.max.y.abs() < 1e-9, "{extrude}: {b:?}");
+    }
+    // A solid has no profile in space.
+    let solid = json!({"id": "F2", "type": "extrude", "op": "add", "sketch": "F1", "end": "blind", "depth": 4});
+    let error = translate(vec![ell_in_space(), solid])
         .map(|_| ())
-        .expect_err("no profile in space");
+        .expect_err("no region in space");
     assert!(
         matches!(&error, TranslationError::Unsupported(what) if what.contains("3D sketch")),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_surface_extrude_of_a_sketch_along_a_direction_goes_along_it_reversed_with_flip() {
+    let sketch = json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [{"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 10, "y": 0}, {"id": "p3", "x": 10, "y": 5}],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"}
+        ],
+        "constraints": []
+    });
+    let extrude = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 3,
+                         "flip": true, "direction": {"kind": "axis", "axis": "z"}});
+    let translation = translate(vec![sketch, extrude]).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let areas = sheet_areas(&translation);
+    assert!(areas.len() == 1 && (areas[0] - 45.0).abs() < 1e-9, "{areas:?}");
+    let b = bounds(&translation);
+    assert!((b.min.z + 3.0).abs() < 1e-9 && b.max.z.abs() < 1e-9, "{b:?}");
+    // A solid extrude along a direction has no counterpart in the old files.
+    let mut features = block();
+    features[1]["direction"] = json!({"kind": "axis", "axis": "z"});
+    assert!(matches!(
+        translate(features).err(),
+        Some(TranslationError::Unsupported(_))
+    ));
+}
+
+/// The block, the plane 10 above the old front plane, the circle of radius 1 about (5, 5) on it, and its boss down to
+/// the top of the block by the end `end`, which the earlier kernel builds as `volume`.
+fn boss_down_to_the_top(end: Value) -> Vec<Value> {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "plane", "mode": "offset", "base": {"kind": "std", "id": "front"}, "offset": 10,
+        "located": {"after": {"plane": {"origin": [0, 0, 10], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}}}
+    }));
+    features.push(json!({
+        "id": "F4", "type": "sketch", "plane": {"kind": "feature", "id": "F3"},
+        "points": [{"id": "c", "x": 5, "y": 5}], "entities": [{"id": "k", "type": "circle", "c": "c", "r": 1}],
+        "constraints": [],
+        "located": {"frame": {"origin": [0, 0, 10], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}}
+    }));
+    let mut boss = json!({"id": "F5", "type": "extrude", "op": "add", "sketch": "F4", "flip": true,
+                          "face": {"kind": "face", "id": "F2.C1"}, "located": top_located()});
+    for (key, value) in end.as_object().expect("the fields of an end") {
+        boss[key] = value.clone();
+    }
+    features.push(boss);
+    features
+}
+
+#[test]
+fn an_extrude_up_to_a_face_ends_at_the_face_moved_by_its_offset() {
+    let up_to = translate(boss_down_to_the_top(json!({"end": "upToFace"}))).expect("translated");
+    assert!(up_to.result.is_ok(), "{:?}", up_to.result);
+    assert_volumes(&up_to, &[1015.7079632679495]);
+    // The depth and the point of a blind end and an end up to a point the user chose before pass.
+    let passed =
+        json!({"end": "offsetFromFace", "offset": 1, "depth": 7, "point": {"kind": "vertex", "at": [0, 0, 0]}});
+    let offset = translate(boss_down_to_the_top(passed)).expect("translated");
+    assert!(offset.result.is_ok(), "{:?}", offset.result);
+    // The boss ends 1 above the block: a lump of its own, as the old solid held it, the two together 1012.5663706143597
+    // as there.
+    assert_volumes(&offset, &[1012.5663706143597 - 1000.0, 1000.0]);
+    // The face of a blind and of a symmetric end is judged and does nothing, as in the old regeneration.
+    for end in ["blind", "mid"] {
+        let mut features = block();
+        features[1]["end"] = json!(end);
+        features[1]["face"] = json!({"kind": "face", "id": "F9.C1"});
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{end}: {:?}", translation.result);
+        assert_volumes(&translation, &[1000.0]);
+    }
 }
 
 #[test]

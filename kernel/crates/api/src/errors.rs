@@ -769,6 +769,11 @@ impl Coded for ParameterError {
                     .segment(hole_measure(*measure))
                     .number(*angle);
             }
+            ParameterError::HoleAngleAboveHalfTurn { measure, angle } => {
+                data.segment("HoleAngleAboveHalfTurn")
+                    .segment(hole_measure(*measure))
+                    .number(*angle);
+            }
             ParameterError::HeadNotWiderThanBore { head, bore } => {
                 data.segment("HeadNotWiderThanBore").number(*head).number(*bore);
             }

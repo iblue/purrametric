@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, held by the constraints of the kernel for what the old solver held |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
-//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch; a `surfaceExtrude` of `curves`, Edges and curve features, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
+//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, a solid not of a 3D sketch and not along a direction; an end up to a face at the located face; a `surfaceExtrude` of `curves`, Edges and curve features, of a 3D sketch or of a sketch along a picked `direction`, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
 //! | `sweep` | Sweep |
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
@@ -27,6 +27,7 @@
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
 //! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
+//! | `hole` | Hole: at the points of its sketch, from the sketch, with the measures the old regeneration drilled, a standard size by the diameters of the old table (module `hole`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is translated as meowNURBS (the thin plate, which
@@ -128,6 +129,7 @@ mod constraints;
 mod curves;
 mod document;
 mod freeform;
+mod hole;
 mod locate;
 mod loft;
 mod patterns;
@@ -538,6 +540,7 @@ impl Builder {
             "helix" => self.helix(f),
             "rib" => self.rib(f),
             "freeform" => self.freeform(f),
+            "hole" => self.hole(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }
