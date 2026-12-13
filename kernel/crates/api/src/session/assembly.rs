@@ -8,6 +8,20 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::{Document, History, SessionConfig, SessionState, Step, new_part};
+use crate::appearance::{kernel_look, look_view};
+use crate::errors::{ExplodeMissing, Refusal, error_view};
+use crate::features::{
+    axis_view, circular_view, kernel_base_axis, kernel_circular, kernel_linear, kernel_plane, kernel_second,
+    linear_view, second_view, wire_base_axis, wire_plane,
+};
+use crate::file::assembly::{AssemblyFileError, canonical, read_assembly, write_assembly};
+use crate::file::{FileFormat, open_part, write_part};
+use crate::interference::{assembly_interference_view, assembly_region_view};
+use crate::names::NameTable;
+use crate::sketch::known;
+use crate::translation::{TranslatedDocument, TranslationReport, translated, translated_assembly};
+use crate::views::{ViewCache, mesh_quality};
 use pm_analysis::MeshQuality;
 use pm_assembly::{
     Alignment, Along, AssemblyDocument, AssemblyError, BaseGeometry, BomStructure, Built, ComponentSettings,
@@ -31,21 +45,6 @@ use pm_protocol::interference::OccurrenceSolidView;
 use pm_protocol::model::ViewKind;
 use pm_protocol::part::ReplyBody;
 use pm_protocol::{EnvelopeWriter, NameId};
-use serde::Deserialize;
-
-use super::{Document, History, SessionConfig, SessionState, Step, new_part};
-use crate::appearance::{kernel_look, look_view};
-use crate::errors::{ExplodeMissing, Refusal, error_view};
-use crate::features::{
-    axis_view, circular_view, kernel_base_axis, kernel_circular, kernel_linear, kernel_plane, kernel_second,
-    linear_view, second_view, wire_base_axis, wire_plane,
-};
-use crate::file::assembly::{ASSEMBLY_FORMAT, AssemblyFileError, canonical, read_assembly, write_assembly};
-use crate::file::{PART_FORMAT, open_part, write_part};
-use crate::interference::{assembly_interference_view, assembly_region_view};
-use crate::names::NameTable;
-use crate::sketch::known;
-use crate::views::{ViewCache, mesh_quality};
 
 /// A step of the assembly's history: the document, and for a step made editing a part in context that definition
 /// and its part with the failure of its regeneration up to its rollback marker.
@@ -234,12 +233,6 @@ impl AssemblyState {
     }
 }
 
-/// The `format` of a file, read before the rest to tell a part file from an assembly file.
-#[derive(Deserialize)]
-struct Format {
-    format: String,
-}
-
 impl SessionState {
     /// Carries out a request of an assembly.
     ///
@@ -264,22 +257,33 @@ impl SessionState {
             }
             AssemblyRequest::OpenAssembly { content, quality } => {
                 let quality = mesh_quality(*quality)?;
-                let mut document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
-                document.regenerate();
+                let (document, report) = match FileFormat::of(content) {
+                    Some(FileFormat::Earlier) => {
+                        let (document, report) = translated_assembly(content, config.sink.clone())?;
+                        (document, Some(report))
+                    }
+                    Some(FileFormat::Part | FileFormat::Assembly) | None => {
+                        let mut document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
+                        document.regenerate();
+                        (document, None)
+                    }
+                };
                 self.open_assembly(document);
-                Ok(self.assembly_body(quality, writer))
+                let reply = self.assembly_body(quality, writer);
+                Ok(self.reported(reply, report.as_ref(), false))
             }
             AssemblyRequest::SaveAssembly => Ok(ReplyBody::AssemblyFile {
                 content: write_assembly(self.assembly()?.document()),
             }),
             AssemblyRequest::InsertComponent { source, at, quality } => {
-                let incoming = self.incoming(source, config)?;
-                self.change(*quality, writer, |document, _| {
+                let (incoming, report) = self.incoming(source, config)?;
+                let reply = self.change(*quality, writer, |document, _| {
                     document
                         .insert_component(incoming, Pose::translation(Vec3::from(*at)), &canonical)
                         .map(|_| ())
                         .map_err(Refusal::Assembly)
-                })
+                })?;
+                Ok(self.reported(reply, report.as_ref(), false))
             }
             AssemblyRequest::NewComponent { label, at, quality } => {
                 let quality = mesh_quality(*quality)?;
@@ -359,13 +363,14 @@ impl SessionState {
                 quality,
             } => {
                 let name = known(*component, &self.names)?;
-                let incoming = self.incoming(source, config)?;
-                self.change(*quality, writer, |document, _| {
+                let (incoming, report) = self.incoming(source, config)?;
+                let reply = self.change(*quality, writer, |document, _| {
                     document
                         .replace_definition(&name, incoming, &canonical)
                         .map(|_| ())
                         .map_err(Refusal::Assembly)
-                })
+                })?;
+                Ok(self.reported(reply, report.as_ref(), false))
             }
             AssemblyRequest::MoveComponent {
                 component,
@@ -572,12 +577,13 @@ impl SessionState {
                     library,
                     hash: hash.clone(),
                 })?;
-                let incoming = self.incoming_file(content, String::new(), None, config)?;
-                self.change(*quality, writer, |document, _| {
+                let (incoming, report) = self.incoming_file(content, String::new(), None, config)?;
+                let reply = self.change(*quality, writer, |document, _| {
                     document
                         .update_from_library(DefinitionId(*definition), incoming, source, &canonical)
                         .map_err(Refusal::Assembly)
-                })
+                })?;
+                Ok(self.reported(reply, report.as_ref(), false))
             }
             AssemblyRequest::AddMate { spec, quality } => self.change(*quality, writer, |document, names| {
                 let settings = kernel_mate(spec, document, names)?;
@@ -781,11 +787,15 @@ impl SessionState {
         Ok(())
     }
 
-    /// The definition a request brings.
+    /// The definition a request brings, and for a file of the earlier application the report of its translation.
     ///
     /// # Errors
     /// Those of reading the file; [`Refusal::BadRequest`] for a hash that is no 16 hexadecimal digits.
-    fn incoming(&self, source: &ComponentSource, config: &SessionConfig) -> Result<Incoming, Refusal> {
+    fn incoming(
+        &self,
+        source: &ComponentSource,
+        config: &SessionConfig,
+    ) -> Result<(Incoming, Option<TranslationReport>), Refusal> {
         match source {
             ComponentSource::File {
                 content,
@@ -795,39 +805,58 @@ impl SessionState {
                 let source = library.as_ref().map(kernel_source).transpose()?;
                 self.incoming_file(content, label.clone(), source, config)
             }
-            ComponentSource::Existing { definition } => Ok(Incoming::Existing(DefinitionId(*definition))),
+            ComponentSource::Existing { definition } => Ok((Incoming::Existing(DefinitionId(*definition)), None)),
         }
     }
 
     /// The definition a part or an assembly file brings, labelled `label` (an assembly keeps its root's label) and
-    /// taken from `source`.
+    /// taken from `source`: of a file of this kernel as it reads it, of a located file of the earlier application its
+    /// translation, with the report of where that ended (the stops of a part under `label`).
     ///
     /// # Errors
     /// [`Refusal::AssemblyFile`] with [`AssemblyFileError::Format`] for content that is neither; those of reading
-    /// the file.
+    /// or translating the file.
     fn incoming_file(
         &self,
         content: &str,
         label: String,
         source: Option<Source>,
         config: &SessionConfig,
-    ) -> Result<Incoming, Refusal> {
-        let format: Format =
-            serde_json::from_str(content).map_err(|_| Refusal::AssemblyFile(AssemblyFileError::Format))?;
-        if format.format == PART_FORMAT {
-            let part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
-            Ok(Incoming::Part {
-                part: Box::new(part),
-                label,
-                source,
-            })
-        } else if format.format == ASSEMBLY_FORMAT {
-            let mut document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
+    ) -> Result<(Incoming, Option<TranslationReport>), Refusal> {
+        /// The assembly `document` taken from `source` as what a request brings.
+        fn sourced(mut document: AssemblyDocument, source: Option<Source>) -> Result<Incoming, Refusal> {
             let root = document.root();
             document.set_source(root, source).map_err(Refusal::Assembly)?;
             Ok(Incoming::Document(document))
-        } else {
-            Err(Refusal::AssemblyFile(AssemblyFileError::Format))
+        }
+        match FileFormat::of(content) {
+            Some(FileFormat::Part) => {
+                let part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
+                let incoming = Incoming::Part {
+                    part: Box::new(part),
+                    label,
+                    source,
+                };
+                Ok((incoming, None))
+            }
+            Some(FileFormat::Assembly) => {
+                let document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
+                Ok((sourced(document, source)?, None))
+            }
+            Some(FileFormat::Earlier) => {
+                let (document, mut report) = translated(content, config.sink.clone())?;
+                let incoming = match document {
+                    TranslatedDocument::Part(part) => {
+                        for (part, _) in &mut report.stops {
+                            *part = Some(label.clone());
+                        }
+                        Incoming::Part { part, label, source }
+                    }
+                    TranslatedDocument::Assembly(document) => sourced(document, source)?,
+                };
+                Ok((incoming, Some(report)))
+            }
+            None => Err(Refusal::AssemblyFile(AssemblyFileError::Format)),
         }
     }
 
@@ -837,6 +866,7 @@ impl SessionState {
         ReplyBody::Assembly {
             assembly: Box::new(self.assembly_view()),
             meshes,
+            translated: None,
         }
     }
 
@@ -847,6 +877,7 @@ impl SessionState {
             part: self.part_view(),
             views,
             around: self.around(quality, writer),
+            translated: None,
         }
     }
 

@@ -1547,6 +1547,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
+  'notice.translationStopped': '{where} {cause}',
+  'notice.translationStopped.withRest': '{where} {cause} {rest}',
+  'notice.translationStopped.where': 'Die Übersetzung der Datei endete an ihrem Feature {position}.',
+  'notice.translationStopped.whereNamed': 'Die Übersetzung der Datei endete an ihrem Feature {position}, „{label}“.',
+  'notice.translationStopped.wherePart': 'Die Übersetzung des Bauteils „{part}“ endete an seinem Feature {position}.',
+  'notice.translationStopped.wherePartNamed':
+    'Die Übersetzung des Bauteils „{part}“ endete an seinem Feature {position}, „{label}“.',
+  'notice.translationStopped.cause.Unsupported':
+    'Für dieses Feature oder eine seiner Optionen gibt es in dieser Anwendung noch kein Gegenstück.',
+  'notice.translationStopped.cause.Unresolved':
+    'Etwas, worauf sich dieses Feature bezieht, wurde im übersetzten Bauteil nicht gefunden.',
+  'notice.translationStopped.cause.Malformed':
+    'Dieses Feature hat nicht die Form, die seine Datei Features seiner Art gibt.',
+  'notice.translationStopped.cause.Failed': 'Dieses Feature ist übersetzt, schlägt in dieser Anwendung aber fehl.',
+  'notice.translationStopped.cause.unknown': 'Dieses Feature ist nicht übersetzt ({code}).',
+  'notice.translationStopped.rest.one': 'Das Feature danach ist nicht übersetzt.',
+  'notice.translationStopped.rest.other': 'Die {count} Features danach sind nicht übersetzt.',
   'notice.fontNotKept':
     'Der Browser hat die Schrift nicht gespeichert; sie steht nur bis zum Schließen der Seite zur Verfügung.',
 
@@ -2008,6 +2025,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Import.Step.Import.OutOfTolerance.Vertex':
     'Ein Eckpunkt der Datei liegt {n1} mm neben seinen Kanten, mehr als der Kern zulässt (die größte Toleranz).',
   'error.Import.Invalid': 'Ein Körper der Datei ist ungültig: seine Flächen bilden nicht den Rand eines Körpers.',
+  'error.Translation.NotLocated':
+    'Diese Datei wurde von der früheren Anwendung gespeichert und ist nicht verortet: Der frühere Kernel muss ' +
+    'auflösen, worauf sich ihre Features beziehen, bevor sich die Datei hier öffnen lässt.',
+  'error.Translation.Malformed':
+    'Die Datei ist kein lesbares Bauteil und keine lesbare Baugruppe der früheren Anwendung.',
+  'error.Translation.Unsupported':
+    'Die Datei der früheren Anwendung enthält etwas, das diese Anwendung noch nicht übernimmt.',
   'error.Subd.Fold':
     'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
   'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',

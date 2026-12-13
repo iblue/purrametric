@@ -290,7 +290,7 @@ export function assemblyAnswer(request: Request): ScriptedAnswer {
     const around = { assembly: editedView(asked.path), meshes: MESHES };
     return { ...part, body: { ...part.body, around } };
   }
-  return { kind: 'ok', body: { type: 'assembly', assembly: VIEW, meshes: MESHES } };
+  return { kind: 'ok', body: { type: 'assembly', assembly: VIEW, meshes: MESHES, translated: null } };
 }
 
 /**

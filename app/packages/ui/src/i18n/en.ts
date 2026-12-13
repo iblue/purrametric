@@ -1492,6 +1492,23 @@ export const en = {
   'notice.libraryFailed.read': 'The parts stored in the browser could not be read.',
   'notice.libraryFailed.write': 'The browser did not store the change; its storage may be full or disabled.',
   'notice.fileUnreadable': 'The file could not be read.',
+  'notice.translationStopped': '{where} {cause}',
+  'notice.translationStopped.withRest': '{where} {cause} {rest}',
+  'notice.translationStopped.where': 'The translation of the file ended at its feature {position}.',
+  'notice.translationStopped.whereNamed': 'The translation of the file ended at its feature {position}, “{label}”.',
+  'notice.translationStopped.wherePart': 'The translation of the part “{part}” ended at its feature {position}.',
+  'notice.translationStopped.wherePartNamed':
+    'The translation of the part “{part}” ended at its feature {position}, “{label}”.',
+  'notice.translationStopped.cause.Unsupported':
+    'This application has no counterpart yet for that feature or for one of its options.',
+  'notice.translationStopped.cause.Unresolved':
+    'Something that feature refers to was not found in the translated part.',
+  'notice.translationStopped.cause.Malformed':
+    'That feature does not have the form its file gives features of its kind.',
+  'notice.translationStopped.cause.Failed': 'That feature is translated, but it fails in this application.',
+  'notice.translationStopped.cause.unknown': 'That feature is not translated ({code}).',
+  'notice.translationStopped.rest.one': 'The feature after it is not translated.',
+  'notice.translationStopped.rest.other': 'The {count} features after it are not translated.',
   'notice.fontNotKept': 'The browser did not store the font; it is available until the page is closed.',
 
   'requestError.badRequest': 'The kernel did not understand a request (an error of the application).',
@@ -1925,6 +1942,12 @@ export const en = {
   'error.Import.Step.Import.OutOfTolerance.Vertex':
     'A vertex of the file lies {n1} mm off its edges, more than the kernel allows (the largest tolerance).',
   'error.Import.Invalid': 'A body of the file is not valid: its faces do not form the boundary of a body.',
+  'error.Translation.NotLocated':
+    'This file was saved by the earlier application and is not located: the earlier kernel has to resolve what its ' +
+    'features refer to before the file opens here.',
+  'error.Translation.Malformed': 'The file is not a part or an assembly of the earlier application that can be read.',
+  'error.Translation.Unsupported':
+    'The file of the earlier application holds something this application cannot take yet.',
   'error.Subd.Fold':
     'The surface of the cage folds over itself at {objects}: move the vertices of these faces apart or smooth them.',
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',

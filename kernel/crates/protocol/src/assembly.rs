@@ -34,9 +34,14 @@ pub enum AssemblyRequest {
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Replace the session's document by an assembly read from the kernel's file format, and regenerate it.
+    /// Replace the session's document by an assembly read from the kernel's file format, and regenerate it, or by
+    /// the translation of a located assembly file of the earlier application, whose reply says where the translations
+    /// of its parts ended ([`crate::part::ReplyBody::Assembly`], `translated`). A file of the earlier application
+    /// that is not located, or that the translation refuses as a whole, is refused with `Translation.<variant>`
+    /// ([`crate::error::RequestError::Refused`]).
     OpenAssembly {
-        /// The content of a file written by [`AssemblyRequest::SaveAssembly`].
+        /// The content of a file written by [`AssemblyRequest::SaveAssembly`], or of a located assembly file of the
+        /// earlier application.
         content: String,
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -364,7 +369,9 @@ pub enum ComponentMotion {
 pub enum ComponentSource {
     /// A part or an assembly file. A content the document already has reuses that definition.
     File {
-        /// The content of the file, as the kernel wrote it.
+        /// The content of the file, as the kernel wrote it, or of a located file of the earlier application, which is
+        /// translated: the reply says where its translation ended ([`crate::part::ReplyBody::Assembly`],
+        /// `translated`).
         content: String,
         /// The name the user gives the part, shown as it is typed; for an assembly file its own root's label is kept.
         label: String,

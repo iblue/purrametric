@@ -331,6 +331,8 @@ export * from './ThreadStandard';
 export * from './ThreadView';
 export * from './TimeCheck';
 export * from './ToolOperation';
+export * from './TranslationStopView';
+export * from './TranslationView';
 export * from './TrimKeep';
 export * from './TrimTool';
 export * from './TurnCopyView';

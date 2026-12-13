@@ -82,6 +82,41 @@ pub const PART_FORMAT: &str = "purrametric-part";
 /// The value of `format` in a reproduction file of a bug.
 pub const BUG_FORMAT: &str = "purrametric-bug";
 
+/// What a file holds, told by its `format`, which is read before the rest of the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileFormat {
+    /// A part file of this kernel ([`PART_FORMAT`]).
+    Part,
+    /// An assembly file of this kernel ([`assembly::ASSEMBLY_FORMAT`]).
+    Assembly,
+    /// A part or assembly file of the earlier application ([`pm_fwpart::FORMAT`]), which is translated.
+    Earlier,
+}
+
+impl FileFormat {
+    /// The format of the file `content`; none for content that is no JSON object with one of these as its `format`.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Cost
+    /// One pass over the content, which builds nothing but the text of the format.
+    pub fn of(content: &str) -> Option<FileFormat> {
+        /// The `format` of a file; every other field is skipped.
+        #[derive(Deserialize)]
+        struct Format {
+            format: String,
+        }
+        let Format { format } = serde_json::from_str(content).ok()?;
+        match format.as_str() {
+            PART_FORMAT => Some(FileFormat::Part),
+            assembly::ASSEMBLY_FORMAT => Some(FileFormat::Assembly),
+            pm_fwpart::FORMAT => Some(FileFormat::Earlier),
+            _ => None,
+        }
+    }
+}
+
 /// The version of the file format, counted up with every change an older kernel could misread. Files of another
 /// version are refused.
 pub const FILE_VERSION: u32 = 1;

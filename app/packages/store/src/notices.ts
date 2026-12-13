@@ -1,6 +1,6 @@
 // Messages for the user as data: the store says what happened, the UI chooses the words.
 import type { SessionLossCause } from '@purrametric/kernel-client';
-import type { ErrorView, RequestError, Revived } from '@purrametric/protocol';
+import type { ErrorView, RequestError, Revived, TranslationStopView } from '@purrametric/protocol';
 
 /** What a notice reports. */
 export type NoticeMessage =
@@ -20,6 +20,11 @@ export type NoticeMessage =
   | { readonly kind: 'unavailable' }
   /** The part was opened, from a file or from the library. */
   | { readonly kind: 'opened' }
+  /**
+   * The translation of a file of the earlier application ended at one of the features of the file, or of a part
+   * embedded in it: the document holds what the features before it became, and none of those behind it.
+   */
+  | { readonly kind: 'translationStopped'; readonly stop: Revived<TranslationStopView> }
   /** The part was stored in the library under `name`. */
   | { readonly kind: 'stored'; readonly name: string }
   /** The STL file `file` was written with `triangles` triangles, at most `deviation` mm from the model. */

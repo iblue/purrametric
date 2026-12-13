@@ -64,6 +64,7 @@ export {
   type ClientListener,
   type DocumentKind,
   documentKind,
+  EARLIER_FORMAT,
   type FontFile,
   KernelClient,
   type RequestOptions,

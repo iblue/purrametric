@@ -11,6 +11,7 @@ import {
   type RequestError,
   type SubdElement,
   type SubdErrorView,
+  type TranslationStopView,
 } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
@@ -24,6 +25,7 @@ import {
   type MessagePart,
   type MessageValues,
   messageText,
+  pluralKey,
   translate,
   translateMessage,
 } from './i18n';
@@ -259,6 +261,44 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
   }
 }
 
+/** The start of the code of the cause of a stopped translation: the rest names the cause. */
+const TRANSLATION_CAUSE = 'Translation.';
+
+/**
+ * The message of the old feature the translation of a file of the earlier application stopped at: where (the feature
+ * by its position in its file and by the name the user gave it there, of a part inside an assembly under the label of
+ * the part), why (by the code of the cause; a code without a text shows a general text with the code), and how many
+ * features behind it are not translated.
+ *
+ * # Preconditions
+ * The numbers of the cause are the position of the feature in its file, from 1, and the number of features behind
+ * it, as the kernel sends them.
+ */
+export function translationStopMessage(locale: Locale, stop: Revived<TranslationStopView>): Message {
+  const [position = 0, left = 0] = stop.cause.numbers;
+  const named = stop.label !== null;
+  const whereKey: MessageKey =
+    stop.part === null
+      ? named
+        ? 'notice.translationStopped.whereNamed'
+        : 'notice.translationStopped.where'
+      : named
+        ? 'notice.translationStopped.wherePartNamed'
+        : 'notice.translationStopped.wherePart';
+  const where = translateMessage(locale, whereKey, { position, label: stop.label ?? '', part: stop.part ?? '' });
+  const own = stop.cause.code.startsWith(TRANSLATION_CAUSE)
+    ? `notice.translationStopped.cause.${stop.cause.code.slice(TRANSLATION_CAUSE.length)}`
+    : '';
+  const cause = translateMessage(locale, isMessageKey(own) ? own : 'notice.translationStopped.cause.unknown', {
+    code: stop.cause.code,
+  });
+  if (left === 0) {
+    return translateMessage(locale, 'notice.translationStopped', { where, cause });
+  }
+  const rest = translateMessage(locale, pluralKey(locale, 'notice.translationStopped.rest', left), { count: left });
+  return translateMessage(locale, 'notice.translationStopped.withRest', { where, cause, rest });
+}
+
 /**
  * The message of a notice of the store.
  *
@@ -283,6 +323,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return translateMessage(locale, 'notice.unavailable');
     case 'opened':
       return translateMessage(locale, 'notice.opened');
+    case 'translationStopped':
+      return translationStopMessage(locale, message.stop);
     case 'stored':
       return translateMessage(locale, 'notice.stored', { name: message.name });
     case 'stlWritten':

@@ -107,19 +107,23 @@ class CageKernel {
     }
     if (body.type === 'newPart' || body.type === 'openPart') {
       this.features = [];
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null, translated: null } };
     }
     if (body.type === 'edit') {
       if (body.edit.type === 'insert' && body.edit.spec.type === 'subd') {
         const names: NameNode[] = [{ id: FEATURE, body: { type: 'numbered', owner: null, kind: 'Subd', number: 1 } }];
         this.features = [PART_FEATURE(body.edit.spec.faces)];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null }, names };
+        return {
+          kind: 'ok',
+          body: { type: 'part', part: this.part(), views: [], around: null, translated: null },
+          names,
+        };
       }
       if (body.edit.type === 'replace' && body.edit.spec.type === 'subd') {
         this.features = [PART_FEATURE(body.edit.spec.faces)];
         this.faces = body.edit.spec.faces;
       }
-      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
+      return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null, translated: null } };
     }
     if (body.type === 'resync') {
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };

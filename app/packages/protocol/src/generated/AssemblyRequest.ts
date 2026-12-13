@@ -30,7 +30,8 @@ label: string,
  */
 quality: MeshQualityView | null, } | { "type": "openAssembly", 
 /**
- * The content of a file written by [`AssemblyRequest::SaveAssembly`].
+ * The content of a file written by [`AssemblyRequest::SaveAssembly`], or of a located assembly file of the
+ * earlier application.
  */
 content: string, 
 /**

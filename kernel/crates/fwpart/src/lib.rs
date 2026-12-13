@@ -118,7 +118,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_topology::{BodyId, BodyKind};
 use serde_json::Value;
 
-pub use assembly::{AssemblyTranslation, PartStop, translate_assembly};
+pub use assembly::{AssemblyTranslation, Canonical, PartStop, translate_assembly};
 pub use document::{DocumentKind, FORMAT, LOCATED_VERSION, document_kind};
 pub use sketch::JOIN_DISTANCE;
 pub use tool::settle_tool;
@@ -191,9 +191,45 @@ pub struct Translation {
     pub notes: Vec<String>,
 }
 
+/// The document a located file of the earlier application became, by the kind of the file.
+pub enum Translated {
+    /// The part of a part file. Boxed, so that an assembly does not take the size of a part.
+    Part(Box<Translation>),
+    /// The assembly of an assembly file.
+    Assembly(AssemblyTranslation),
+}
+
 /// The outcome of the translation of one old feature: done, or the failure of the feature of the kernel that ends
 /// the part.
 type Step = Result<Result<(), FeatureFailure>, TranslationError>;
+
+/// Translates the located file `text` of the earlier application by its kind ([`document_kind`]): a part file as
+/// [`translate_part`] does, an assembly file as [`translate_assembly`] does.
+///
+/// # Parameters
+/// - `sink`: where the parts write the reproduction files of bugs.
+/// - `canonical`: the canonical bytes of a content, by which equal embedded parts of an assembly become one
+///   definition.
+///
+/// # Preconditions
+/// None.
+///
+/// # Errors
+/// [`TranslationError::Malformed`] for text that is no JSON; those of [`document_kind`]; those of [`translate_part`]
+/// or of [`translate_assembly`], by the kind.
+///
+/// # Cost
+/// That of [`translate_part`] or of [`translate_assembly`].
+pub fn translate(text: &str, sink: Arc<dyn BugSink>, canonical: Canonical<'_>) -> Result<Translated, TranslationError> {
+    let document: Value =
+        serde_json::from_str(text).map_err(|e| TranslationError::Malformed(format!("not JSON: {e}")))?;
+    match document_kind(&document)? {
+        DocumentKind::Part => translate_part_document(&document, sink).map(|part| Translated::Part(Box::new(part))),
+        DocumentKind::Assembly => {
+            assembly::translate_assembly_document(&document, sink, canonical).map(Translated::Assembly)
+        }
+    }
+}
 
 /// Translates the located part file `text` of the earlier application into a part whose bugs go to `sink`.
 ///

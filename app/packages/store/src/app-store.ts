@@ -1175,9 +1175,23 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /**
+   * Tells the user where the translation of a file of the earlier application ended, of a reply that opened or
+   * inserted such a file: one notice per part whose translation stopped. A translation that took every feature is
+   * told by nothing.
+   */
+  const reportTranslation = (reply: Revived<ReplyBody>) => {
+    if (reply.type !== 'part' && reply.type !== 'assembly') {
+      return;
+    }
+    for (const stop of reply.translated?.stops ?? []) {
+      notify('error', { kind: 'translationStopped', stop });
+    }
+  };
+
+  /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
-   * a change against this one. Reports an unanswered request to the user, and a refused one unless `reportRefusal`
-   * is false.
+   * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
+   * false, and where the translation of a file of the earlier application ended.
    */
   const send = async (
     body: Revived<RequestBody>,
@@ -1189,6 +1203,7 @@ export function createApp(dependencies: AppDependencies): App {
       applyViewsOf(outcome.body);
       applyAssembly(body, outcome.body);
       followInspection(body.type, outcome.body);
+      reportTranslation(outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
       notify('error', { kind: 'requestFailed', error: outcome.error });
     } else if (outcome.kind === 'unavailable') {

@@ -14,6 +14,8 @@ import {
   type SketchDisplay,
   type SketchView,
   type SnapPointView,
+  type TranslationStopView,
+  type TranslationView,
 } from '@purrametric/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -99,6 +101,8 @@ class FakeKernel {
   ];
   /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
   opensParts = true;
+  /** What `openPart` reports of the translation of its content; none as for a file of the kernel. */
+  translated: TranslationView | null = null;
   /** The meshes every view sends: those of a new part, a refresh and a preview. */
   meshes: FaceMesh[] = [];
   /** Whether an object is inspected; if not, the kernel refuses it as an object of no kind it inspects. */
@@ -149,12 +153,24 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
       case 'newPart':
         this.features = [];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [this.view('Main')], around: null } };
+        return {
+          kind: 'ok',
+          body: { type: 'part', part: this.part(), views: [this.view('Main')], around: null, translated: null },
+        };
       case 'openPart':
         if (!this.opensParts) {
           return { kind: 'failed', error: { type: 'badRequest', detail: 'not a part file' } };
         }
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')], around: null } };
+        return {
+          kind: 'ok',
+          body: {
+            type: 'part',
+            part: this.part(),
+            views: [emptyView('Main')],
+            around: null,
+            translated: this.translated,
+          },
+        };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
       case 'exportStep':
@@ -219,7 +235,11 @@ class FakeKernel {
             warnings: [],
           },
         ];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null }, names };
+        return {
+          kind: 'ok',
+          body: { type: 'part', part: this.part(), views: [], around: null, translated: null },
+          names,
+        };
       }
       case 'preview': {
         if (body.edit.type !== 'insert') {
@@ -263,7 +283,7 @@ class FakeKernel {
       case 'featureInput':
         return { kind: 'ok', body: { type: 'views', views: [this.view('Base')] } };
       case 'endPreview':
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null, translated: null } };
       case 'refresh':
         return { kind: 'ok', body: { type: 'views', views: [this.view('Main')] } };
       case 'openSketch':
@@ -1493,6 +1513,19 @@ function messages(app: App) {
   return app.store.getState().notices.map((notice) => notice.message);
 }
 
+/**
+ * Where the translation of the part `part` of a file of the earlier application stopped (none: the part of the file
+ * itself): at its third feature, "Groove", which this kernel has no counterpart for, with one feature behind it.
+ */
+function stoppedIn(part: string | null): TranslationStopView {
+  return {
+    part,
+    label: 'Groove',
+    cause: { code: 'Translation.Unsupported', objects: [], numbers: [3, 1], position: null },
+    detail: 'F3 of 4: the feature type pipeCut',
+  };
+}
+
 describe('documents', () => {
   const BRACKET: PartDocument = { name: 'Bracket', stored: true };
 
@@ -1599,6 +1632,24 @@ describe('documents', () => {
     expect(await app.actions.rename('Gear', false)).toBe('renamed');
     expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
     expect(await library.list()).toEqual([]);
+  });
+
+  it('tells where the translation of a file of the earlier application ended, once per part that stopped', async () => {
+    const { app, kernel } = await started();
+    kernel.translated = { stops: [stoppedIn(null), stoppedIn('Bracket')], notes: ['a variable left out'] };
+    await app.actions.openPart('a part of the earlier application', 'Gear');
+    expect(messages(app)).toEqual([
+      { kind: 'translationStopped', stop: stoppedIn(null) },
+      { kind: 'translationStopped', stop: stoppedIn('Bracket') },
+      { kind: 'opened' },
+    ]);
+    // A translation that took every feature is told by the opening alone; its notes are for developers.
+    for (const notice of app.store.getState().notices) {
+      app.actions.dismissNotice(notice.id);
+    }
+    kernel.translated = { stops: [], notes: ['a variable left out'] };
+    await app.actions.openPart('another part of the earlier application', 'Gear');
+    expect(messages(app)).toEqual([{ kind: 'opened' }]);
   });
 
   it('opens a stored part with its name, and keeps the document with it in the autosave', async () => {

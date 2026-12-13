@@ -10,6 +10,7 @@
 //! [`features`] (parameters, edits, the feature tree), [`sketch`] (operations, the open sketch, sketches in a view),
 //! [`views`] (meshes and model views), [`measure`] (what bodies measure), [`names`] (names and their numbers),
 //! [`errors`] (every error enum by one convention of codes), [`file`] (the kernel's file format of a part),
+//! [`translation`] (the files of the earlier application as documents, and the report of their translation),
 //! [`variables`] (the variables of a part and the expressions of its numbers), and [`debug`] (values of the kernel
 //! drawn for the debug tools).
 //!
@@ -32,6 +33,7 @@ pub mod sketch;
 pub mod subd;
 pub mod subd_errors;
 pub mod subd_view;
+pub mod translation;
 pub mod variables;
 pub mod views;
 

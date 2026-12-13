@@ -31,7 +31,7 @@ fn assembly_request(ui: &mut Ui, request: AssemblyRequest) -> ReplyBody {
 /// The assembly and the meshes of a reply.
 fn assembly(body: ReplyBody) -> (AssemblyView, Vec<DefinitionMeshes>) {
     match body {
-        ReplyBody::Assembly { assembly, meshes } => (*assembly, meshes),
+        ReplyBody::Assembly { assembly, meshes, .. } => (*assembly, meshes),
         other => panic!("not an assembly: {other:?}"),
     }
 }
@@ -554,6 +554,7 @@ fn a_part_edited_in_context_is_shown_edited_in_every_occurrence_and_undo_crosses
             part,
             views,
             around: Some(around),
+            ..
         } => {
             assert!(around.assembly.editing.is_some());
             let origins: Vec<[f64; 3]> = around.assembly.occurrences.iter().map(|o| o.pose.origin).collect();

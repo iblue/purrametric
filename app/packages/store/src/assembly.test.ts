@@ -169,10 +169,16 @@ const PART: PartView = {
 describe('the assembly of a reply', () => {
   it('is that of an assembly reply, or the assembly around a part edited in context', () => {
     const shown = assembly([1]);
-    expect(assemblyChange({ type: 'assembly', assembly: shown, meshes: [] })).toEqual({ view: shown, meshes: [] });
+    expect(assemblyChange({ type: 'assembly', assembly: shown, meshes: [], translated: null })).toEqual({
+      view: shown,
+      meshes: [],
+    });
     const around = { assembly: shown, meshes: [] };
-    expect(assemblyChange({ type: 'part', part: PART, views: [], around })).toEqual({ view: shown, meshes: [] });
-    expect(assemblyChange({ type: 'part', part: PART, views: [], around: null })).toBeNull();
+    expect(assemblyChange({ type: 'part', part: PART, views: [], around, translated: null })).toEqual({
+      view: shown,
+      meshes: [],
+    });
+    expect(assemblyChange({ type: 'part', part: PART, views: [], around: null, translated: null })).toBeNull();
     expect(assemblyChange({ type: 'sketchClosed', part: null, views: [], around: null })).toBeNull();
     expect(assemblyChange({ type: 'partFile', content: '' })).toBeNull();
   });
@@ -270,11 +276,11 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
   if (request.type === 'editInContext') {
     shown.assembly = { ...shown.assembly, editing: { path: request.path, definition: 1 } };
     const around = { assembly: shown.assembly, meshes: [{ definition: 1, view: view([40], true) }] };
-    return { kind: 'ok', body: { type: 'part', part: PART, views: [view([30], true)], around } };
+    return { kind: 'ok', body: { type: 'part', part: PART, views: [view([30], true)], around, translated: null } };
   }
   if (request.type === 'exitInContext') {
     shown.assembly = { ...shown.assembly, editing: null };
-    return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes: [] } };
+    return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes: [], translated: null } };
   }
   if (request.type === 'drag' || request.type === 'previewMate') {
     return { kind: 'ok', body: { type: 'placed', occurrences: [...MOVED], mates: [] } };
@@ -285,7 +291,7 @@ function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyVie
       : { kind: 'ok', body: { type: 'mateKinds', kinds: ['coincident', 'lock'], first: 'coincident' } };
   }
   const meshes = [{ definition: 1, view: view([40], true) }];
-  return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes } };
+  return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes, translated: null } };
 }
 
 /** A solid of an occurrence: the body 6 of the component 5. */
@@ -313,7 +319,10 @@ function kernel(shown: { assembly: AssemblyView }) {
       return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
     }
     if (body.type === 'newPart' || body.type === 'openPart') {
-      return { kind: 'ok', body: { type: 'part', part: PART, views: [view([1], true)], around: null } };
+      return {
+        kind: 'ok',
+        body: { type: 'part', part: PART, views: [view([1], true)], around: null, translated: null },
+      };
     }
     if (body.type === 'savePart') {
       return { kind: 'ok', body: { type: 'partFile', content: 'part' } };
@@ -478,7 +487,7 @@ describe('an assembly in the store', () => {
     expect(app.store.getState().assembly?.placed).toEqual({ occurrences: MOVED, mates: [] });
     app.actions.closeAssemblyPage();
     expect(app.store.getState().assembly?.placed).toBeNull();
-    expect(placedOf({ type: 'assembly', assembly: held.view, meshes: [] })).toBeNull();
+    expect(placedOf({ type: 'assembly', assembly: held.view, meshes: [], translated: null })).toBeNull();
     expect(withPlaced(held, null)).toEqual(held);
   });
 });

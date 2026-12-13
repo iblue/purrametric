@@ -17,6 +17,7 @@ import {
   exportStepAs,
   nameAnd,
   namedSolids,
+  EARLIER_FILE_EXTENSION,
   nameOfFile,
   openFromFile,
   PART_FILE_EXTENSION,
@@ -58,6 +59,7 @@ function answer(request: Request): ScriptedAnswer {
       },
       views: [],
       around: null,
+      translated: null,
     },
   };
 }
@@ -188,10 +190,18 @@ describe('nameOfFile', () => {
     expect(nameOfFile('Bracket.PURR')).toBe('Bracket');
   });
 
+  it('is the name of a file of the earlier application without its extension, in any case', () => {
+    expect(nameOfFile('bracket.fwpart')).toBe('bracket');
+    expect(nameOfFile('Bracket.FWPART')).toBe('Bracket');
+    // Only the last extension goes: the name of a file is what stands before it.
+    expect(nameOfFile('bracket.purr.fwpart')).toBe('bracket.purr');
+  });
+
   it('keeps any other extension, and is none when nothing is left', () => {
     expect(nameOfFile('bracket.part.json')).toBe('bracket.part.json');
     expect(nameOfFile('.purr')).toBeNull();
     expect(nameOfFile(' .purr')).toBeNull();
+    expect(nameOfFile('.fwpart')).toBeNull();
   });
 });
 
@@ -319,7 +329,17 @@ describe('openFromFile', () => {
     environment.opened = { kind: 'cancelled' };
     await openFromFile(context());
     expect(app.store.getState().notices).toHaveLength(2);
-    expect(environment.accepted).toEqual([PART_FILE_EXTENSION, PART_FILE_EXTENSION, PART_FILE_EXTENSION]);
+    // The chooser offers the part files and the files of the earlier application, which the kernel translates.
+    const offered = `${PART_FILE_EXTENSION},${EARLIER_FILE_EXTENSION}`;
+    expect(environment.accepted).toEqual([offered, offered, offered]);
+    expect(offered).toBe('.purr,.fwpart');
+  });
+
+  it('opens a file of the earlier application named after it', async () => {
+    const { app, environment, context } = await started();
+    environment.opened = { kind: 'read', name: 'Gear.fwpart', content: 'an old gear' };
+    await openFromFile(context());
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
   });
 });
 

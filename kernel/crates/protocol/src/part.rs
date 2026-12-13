@@ -31,6 +31,7 @@ use crate::sketch::{
     DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
+use crate::translation::TranslationView;
 use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
@@ -83,9 +84,14 @@ pub enum RequestBody {
         /// Binary or ASCII.
         format: StlFormatView,
     },
-    /// Replace the session's part by one read from the kernel's file format and regenerate it.
+    /// Replace the session's part by one read from the kernel's file format and regenerate it, or by the translation
+    /// of a located part file of the earlier application, whose reply says where the translation ended
+    /// ([`ReplyBody::Part`], `translated`). A file of the earlier application that is not located, or that the
+    /// translation refuses as a whole, is refused with `Translation.<variant>`
+    /// ([`crate::error::RequestError::Refused`]).
     OpenPart {
-        /// The content of a file written by [`RequestBody::SavePart`].
+        /// The content of a file written by [`RequestBody::SavePart`], or of a located part file of the earlier
+        /// application.
         content: String,
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -714,6 +720,9 @@ pub enum ReplyBody {
         views: Vec<ModelView>,
         /// While the part is edited in context and the request changed it or began the edit: the assembly around it.
         around: Option<Box<InContextAround>>,
+        /// After the request opened a file of the earlier application: how its translation went; none for every
+        /// other reply. Boxed, because almost no reply has it.
+        translated: Option<Box<TranslationView>>,
     },
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
@@ -936,6 +945,9 @@ pub enum ReplyBody {
         assembly: Box<AssemblyView>,
         /// The changes of the meshes of definitions whose geometry or quality changed.
         meshes: Vec<DefinitionMeshes>,
+        /// After the request opened or inserted a file of the earlier application: how its translation went; none for
+        /// every other reply. Boxed, because almost no reply has it.
+        translated: Option<Box<TranslationView>>,
     },
     /// The answer to [`crate::assembly::AssemblyRequest::Drag`] and [`crate::assembly::AssemblyRequest::PreviewMate`]:
     /// the occurrences of the root at the poses of the drag or the preview, and the mates as that solve finds them

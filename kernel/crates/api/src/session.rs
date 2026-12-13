@@ -37,7 +37,7 @@ use crate::features::{
     freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view,
     seed_parameter_views, shown_in_edit, sketch_feature,
 };
-use crate::file::{open_part, write_part};
+use crate::file::{FileFormat, open_part, write_part};
 use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
@@ -45,6 +45,7 @@ use crate::sketch::{
     SketchScope, SketchViewParts, SurfaceViewParts, dimension_candidates, known, sketch_edits, sketch_view,
     snap_point_views, unwrap_stage_view,
 };
+use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
 use pm_operations::InterferenceCache;
@@ -474,12 +475,21 @@ impl SessionState {
             }
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
-                let mut part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
+                let (mut part, report) = match FileFormat::of(content) {
+                    Some(FileFormat::Earlier) => {
+                        let (part, report) = translated_part(content, config.sink.clone())?;
+                        (part, Some(report))
+                    }
+                    Some(FileFormat::Part | FileFormat::Assembly) | None => {
+                        (open_part(content, self.fonts.as_ref(), config.sink.clone())?, None)
+                    }
+                };
                 let failure = part.update().err();
                 self.sketch = None;
                 self.subd = None;
                 self.document = Document::Part(History::new(Step { part, failure }));
-                Ok(self.part_changed(quality, writer))
+                let reply = self.part_changed(quality, writer);
+                Ok(self.reported(reply, report.as_ref(), true))
             }
             RequestBody::Edit { edit, quality } => {
                 let quality = mesh_quality(*quality)?;
@@ -925,6 +935,40 @@ impl SessionState {
         Ok(Step { part, failure })
     }
 
+    /// `reply` with the report of the translation of the file of the earlier application that the request opened or
+    /// inserted; `reply` as it is without a report.
+    ///
+    /// # Parameters
+    /// - `of_document`: whether the report is of the part the session holds as its document
+    ///   ([`translation_view`]).
+    ///
+    /// # Preconditions
+    /// With a report, `reply` is a reply of the part or of the assembly, which carry one.
+    fn reported(&mut self, reply: ReplyBody, report: Option<&TranslationReport>, of_document: bool) -> ReplyBody {
+        let Some(report) = report else {
+            return reply;
+        };
+        let translated = Some(Box::new(translation_view(report, of_document, &mut self.names)));
+        match reply {
+            ReplyBody::Part {
+                part, views, around, ..
+            } => ReplyBody::Part {
+                part,
+                views,
+                around,
+                translated,
+            },
+            ReplyBody::Assembly { assembly, meshes, .. } => ReplyBody::Assembly {
+                assembly,
+                meshes,
+                translated,
+            },
+            other => panic!(
+                "a reply that carries the report of a translation is one of the part or the assembly, got {other:?}"
+            ),
+        }
+    }
+
     /// The reply after the applied part changed: the part and the change of the main view at `quality`.
     fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         let main = self.main_view(quality, writer);
@@ -932,6 +976,7 @@ impl SessionState {
             part: self.part_view(),
             views: vec![main],
             around: self.around(quality, writer),
+            translated: None,
         }
     }
 
@@ -976,6 +1021,7 @@ impl SessionState {
             part: self.part_view(),
             views,
             around: None,
+            translated: None,
         }
     }
 

@@ -290,6 +290,7 @@ dependencies = [
  "pm-face-algorithms",
  "pm-features",
  "pm-font",
+ "pm-fwpart",
  "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",

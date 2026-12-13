@@ -462,6 +462,7 @@ export function answer(request: Request): ScriptedAnswer {
           part: PART,
           views: [MAIN_VIEW],
           around: null,
+          translated: null,
         },
       };
     case 'savePart':
@@ -567,7 +568,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endPreview':
     case 'undo':
     case 'redo':
-      return { kind: 'ok', body: { type: 'part', part: PART, views: [], around: null } };
+      return { kind: 'ok', body: { type: 'part', part: PART, views: [], around: null, translated: null } };
     case 'refresh':
       return { kind: 'ok', body: { type: 'views', views: [] } };
     case 'previewSketch':

@@ -16,6 +16,7 @@ import {
   changesDocument,
   type ClientEvent,
   documentKind,
+  EARLIER_FORMAT,
   type FontFile,
   KernelClient,
   replacedDocument,
@@ -31,7 +32,7 @@ const EMPTY_PART: PartView = {
   variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
-const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [], around: null };
+const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [], around: null, translated: null };
 /** An assembly without components. */
 const ASSEMBLY: AssemblyView = {
   root: 0,
@@ -737,7 +738,7 @@ describe('KernelClient', () => {
       if (body.type === 'assembly' || body.type === 'undo') {
         return body.type === 'undo'
           ? { kind: 'transport', failure: 'sessionLost' }
-          : { kind: 'ok', body: { type: 'assembly', assembly: ASSEMBLY, meshes: [] } };
+          : { kind: 'ok', body: { type: 'assembly', assembly: ASSEMBLY, meshes: [], translated: null } };
       }
       return answer(request);
     }, storage);
@@ -773,6 +774,11 @@ describe('KernelClient', () => {
     expect(documentKind(JSON.stringify({ format: ASSEMBLY_FORMAT }))).toBe('assembly');
     expect(documentKind(JSON.stringify({ format: 'purrametric-part' }))).toBe('part');
     expect(documentKind('no JSON')).toBe('part');
+    // A located file of the earlier application says its kind; one that says none, or another, opens as a part.
+    expect(documentKind(JSON.stringify({ format: EARLIER_FORMAT, kind: 'assembly' }))).toBe('assembly');
+    expect(documentKind(JSON.stringify({ format: EARLIER_FORMAT, kind: 'part' }))).toBe('part');
+    expect(documentKind(JSON.stringify({ format: EARLIER_FORMAT }))).toBe('part');
+    expect(documentKind(JSON.stringify({ format: 'purrametric-part', kind: 'assembly' }))).toBe('part');
     expect(replacedDocument({ type: 'newPart', quality: null })).toBe('part');
     expect(replacedDocument({ type: 'assembly', request: { type: 'openAssembly', content: '', quality: null } })).toBe(
       'assembly',
@@ -782,8 +788,8 @@ describe('KernelClient', () => {
   });
 
   it('autosaves after a reply that changed the part or the assembly, not after one that only reads it', () => {
-    const assembly = { type: 'assembly' as const, assembly: ASSEMBLY, meshes: [] };
-    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null };
+    const assembly = { type: 'assembly' as const, assembly: ASSEMBLY, meshes: [], translated: null };
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null, translated: null };
     expect(changesDocument({ type: 'edit', edit: { type: 'setRollback', position: 0 }, quality: null }, part)).toBe(
       true,
     );
@@ -816,7 +822,7 @@ describe('KernelClient', () => {
   });
 
   it('names the part of a reply only when its request changed the part', () => {
-    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null };
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null, translated: null };
     expect(changedPart('edit', part)).toBe(EMPTY_PART);
     expect(changedPart('preview', part)).toBeNull();
     expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [], around: null })).toBe(

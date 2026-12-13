@@ -2857,7 +2857,7 @@ describe('the commands of a sketch in the tree', () => {
       const transport = new ScriptedTransport((request) =>
         request.body.type === 'hello'
           ? { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] } }
-          : { kind: 'ok', body: { type: 'part', part: emptyPart, views: [], around: null } },
+          : { kind: 'ok', body: { type: 'part', part: emptyPart, views: [], around: null, translated: null } },
       );
       const app = createApp({
         transport,

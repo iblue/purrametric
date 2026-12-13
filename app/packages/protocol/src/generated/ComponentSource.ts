@@ -6,7 +6,9 @@ import type { LibrarySource } from "./LibrarySource";
  */
 export type ComponentSource = { "type": "file", 
 /**
- * The content of the file, as the kernel wrote it.
+ * The content of the file, as the kernel wrote it, or of a located file of the earlier application, which is
+ * translated: the reply says where its translation ended ([`crate::part::ReplyBody::Assembly`],
+ * `translated`).
  */
 content: string, 
 /**

@@ -27,6 +27,7 @@ use pm_features::{
     OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
+use pm_fwpart::{Cause, Stop, TranslationError};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
@@ -1660,6 +1661,12 @@ pub enum Refusal {
     /// A request of interference detection cannot be answered: a sheet asked for (`Interference.NotSolid` with the
     /// body), or a pair whose region was asked for could not be classified (`Interference.Undecided.…`).
     Interference(InterferenceRefusal),
+    /// A file of the earlier application is not translated as a whole. Its code is `Translation.<variant>`:
+    /// `Translation.NotLocated` for a file the earlier kernel has not located, `Translation.Malformed` for content
+    /// that is no such file or holds the other kind of document, `Translation.Unsupported` for a file located as
+    /// another version or with variables the kernel does not take. The text of the error is for developers and stays
+    /// off the wire.
+    Translation(TranslationError),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1748,6 +1755,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Variables(refusal) => RequestError::Refused {
             error: error_view(refusal, names),
         },
+        Refusal::Translation(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
         Refusal::AssemblyFile(error) => RequestError::Refused {
             error: error_view(error, names),
         },
@@ -1835,6 +1845,46 @@ impl Coded for ExplodeMissing<'_> {
             .objects([self.step])
             .objects(self.moved.path.names())
             .objects(&self.moved.body);
+    }
+}
+
+/// `Translation.<variant>`: why a file of the earlier application, or one of its features, is not translated. The
+/// text of the reason is for developers and no data of the code.
+impl Coded for TranslationError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Translation").segment(match self {
+            TranslationError::Unsupported(_) => "Unsupported",
+            TranslationError::Unresolved(_) => "Unresolved",
+            TranslationError::Malformed(_) => "Malformed",
+            TranslationError::NotLocated => "NotLocated",
+        });
+    }
+}
+
+/// The old feature a translation stopped at, as the cause of the stop on the wire.
+pub struct StoppedAt<'a> {
+    /// The stop.
+    pub stop: &'a Stop,
+    /// Whether the feature of the kernel that failed is an object of the cause: where the reply carries the part it
+    /// belongs to.
+    pub named: bool,
+}
+
+/// The code of the reason for a feature that is not translated ([`TranslationError`]), `Translation.Failed` for one
+/// whose feature of the kernel failed, with that feature as its object where it is named. The numbers of every code
+/// are the position of the old feature in the list of its file, from 1, and the number of features behind it.
+impl Coded for StoppedAt<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        match &self.stop.cause {
+            Cause::NotTranslated(error) => error.describe(data),
+            Cause::Failed(failure) => {
+                data.segment("Translation").segment("Failed");
+                if self.named {
+                    data.objects([&failure.feature_name]);
+                }
+            }
+        }
+        data.index(self.stop.position + 1).index(self.stop.left);
     }
 }
 

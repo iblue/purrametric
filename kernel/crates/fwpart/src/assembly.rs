@@ -64,8 +64,9 @@ struct Gathered<'a> {
     notes: Vec<String>,
 }
 
-/// Translates the located assembly file `text` of the earlier application into an assembly document labelled `label`,
-/// whose parts write their bugs to `sink`, and regenerates it.
+/// Translates the located assembly file `text` of the earlier application into an assembly document, whose parts
+/// write their bugs to `sink`, and regenerates it. The document is labelled by the `name` of the file, and has no
+/// label where the file has none.
 ///
 /// # Parameters
 /// - `canonical`: the canonical bytes of a content, as the file of this kernel writes it, by which equal embedded
@@ -87,19 +88,31 @@ struct Gathered<'a> {
 /// document) and the regeneration of the document.
 pub fn translate_assembly(
     text: &str,
-    label: &str,
     sink: Arc<dyn BugSink>,
     canonical: Canonical<'_>,
 ) -> Result<AssemblyTranslation, TranslationError> {
     let document: Value =
         serde_json::from_str(text).map_err(|e| TranslationError::Malformed(format!("not JSON: {e}")))?;
+    translate_assembly_document(&document, sink, canonical)
+}
+
+/// Translates the located assembly file `document`, as [`translate_assembly`] translates its text.
+///
+/// # Errors
+/// As [`translate_assembly`], but for the JSON.
+pub(crate) fn translate_assembly_document(
+    document: &Value,
+    sink: Arc<dyn BugSink>,
+    canonical: Canonical<'_>,
+) -> Result<AssemblyTranslation, TranslationError> {
     let mut gathered = Gathered {
         sink: &sink,
         canonical,
         stops: Vec::new(),
         notes: Vec::new(),
     };
-    let mut translated = assembly(&document, label, &mut gathered)?;
+    let label = document.get("name").and_then(Value::as_str).unwrap_or_default();
+    let mut translated = assembly(document, label, &mut gathered)?;
     translated.regenerate();
     Ok(AssemblyTranslation {
         document: translated,

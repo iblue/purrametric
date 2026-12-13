@@ -1,7 +1,14 @@
 import { PROTOCOL_VERSION, SUBD_ERROR_CODES, SUBD_FEATURE_CODES, SUBD_PARAMETERS } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { errorMessage, noticeMessage, requestErrorMessage, subdErrorMessage, warningMessage } from './errors';
+import {
+  errorMessage,
+  noticeMessage,
+  requestErrorMessage,
+  subdErrorMessage,
+  translationStopMessage,
+  warningMessage,
+} from './errors';
 import {
   DEFAULT_LOCALE,
   DICTIONARIES,
@@ -106,6 +113,72 @@ describe('the codes of an import', () => {
         expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
       }
     }
+  });
+});
+
+/**
+ * A stop of a translation at the third feature of its file for the cause `code`, with `left` features behind it: of
+ * the feature the user named `label`, in the part `part` of an assembly (none: the part of the file itself).
+ */
+function stoppedFor(code: string, left: number, label: string | null, part: string | null) {
+  return {
+    part,
+    label,
+    cause: { code: `Translation.${code}`, objects: [], numbers: [3, left], position: null },
+    detail: 'for developers',
+  };
+}
+
+describe('the translation of a file of the earlier application', () => {
+  it('has a text in both languages for every code that refuses a file', () => {
+    for (const locale of LOCALES) {
+      for (const code of ['NotLocated', 'Malformed', 'Unsupported']) {
+        const key = `error.Translation.${code}`;
+        expect([locale, key, Object.hasOwn(DICTIONARIES[locale], key)]).toEqual([locale, key, true]);
+      }
+    }
+    const refused = { code: 'Translation.NotLocated', objects: [], numbers: [], position: null };
+    expect(messageText(requestErrorMessage('en', { type: 'refused', error: refused }, nameOf))).toBe(
+      DICTIONARIES.en['error.Translation.NotLocated'],
+    );
+  });
+
+  it('has a text in both languages for every cause of a stop, and none falls back to the general one', () => {
+    for (const locale of LOCALES) {
+      const unknown = messageText(translationStopMessage(locale, stoppedFor('Other', 0, null, null)));
+      expect(unknown).toContain('Translation.Other');
+      for (const code of ['Unsupported', 'Unresolved', 'Malformed', 'Failed']) {
+        const text = messageText(translationStopMessage(locale, stoppedFor(code, 0, null, null)));
+        expect(text, `${locale} ${code}`).not.toContain('Translation.');
+        expect(text, `${locale} ${code}`).not.toContain('{');
+      }
+    }
+  });
+
+  it('says where a translation ended, why, and how many features follow', () => {
+    expect(messageText(translationStopMessage('en', stoppedFor('Unsupported', 0, null, null)))).toBe(
+      'The translation of the file ended at its feature 3. ' +
+        'This application has no counterpart yet for that feature or for one of its options.',
+    );
+    expect(messageText(translationStopMessage('en', stoppedFor('Failed', 1, 'Groove', null)))).toBe(
+      'The translation of the file ended at its feature 3, “Groove”. ' +
+        'That feature is translated, but it fails in this application. The feature after it is not translated.',
+    );
+    expect(messageText(translationStopMessage('en', stoppedFor('Unresolved', 4, null, 'Bracket')))).toBe(
+      'The translation of the part “Bracket” ended at its feature 3. ' +
+        'Something that feature refers to was not found in the translated part. ' +
+        'The 4 features after it are not translated.',
+    );
+    expect(messageText(translationStopMessage('de', stoppedFor('Malformed', 2, 'Nut', 'Halter')))).toBe(
+      'Die Übersetzung des Bauteils „Halter“ endete an seinem Feature 3, „Nut“. ' +
+        'Dieses Feature hat nicht die Form, die seine Datei Features seiner Art gibt. ' +
+        'Die 2 Features danach sind nicht übersetzt.',
+    );
+    // The notice of the store is that message.
+    const told = stoppedFor('Unsupported', 1, 'Groove', null);
+    expect(noticeMessage('en', { kind: 'translationStopped', stop: told }, nameOf)).toEqual(
+      translationStopMessage('en', told),
+    );
   });
 });
 

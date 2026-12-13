@@ -64,7 +64,8 @@ accuracy: StlAccuracyView,
  */
 format: StlFormatView, } | { "type": "openPart", 
 /**
- * The content of a file written by [`RequestBody::SavePart`].
+ * The content of a file written by [`RequestBody::SavePart`], or of a located part file of the earlier
+ * application.
  */
 content: string, 
 /**

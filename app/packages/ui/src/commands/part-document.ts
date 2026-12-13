@@ -16,6 +16,15 @@ import type { CommandContext } from './command';
  */
 export const PART_FILE_EXTENSION = '.purr';
 
+/**
+ * The extension of the part and assembly files of the earlier application, which the kernel translates when one is
+ * opened.
+ */
+export const EARLIER_FILE_EXTENSION = '.fwpart';
+
+/** The extensions of the files that open as the document, as the file dialog takes them: separated by commas. */
+const OPENED_FILE_EXTENSIONS = `${PART_FILE_EXTENSION},${EARLIER_FILE_EXTENSION}`;
+
 /** The extension of the STEP files a part is exported as, for other systems. */
 export const STEP_FILE_EXTENSION = '.step';
 
@@ -85,15 +94,16 @@ export function stlBodyFileName(part: string, body: string, t: Translate): strin
 }
 
 /**
- * The name the file `fileName` gives the part it holds: the file's name without the extension of part files (in any
- * case); none if nothing is left.
+ * The name the file `fileName` gives the document it holds: the file's name without the extension of part files or
+ * of the files of the earlier application (in any case); none if nothing is left.
  *
  * # Preconditions
  * None.
  */
 export function nameOfFile(fileName: string): string | null {
-  const extension = fileName.slice(-PART_FILE_EXTENSION.length).toLowerCase() === PART_FILE_EXTENSION;
-  return partName(extension ? fileName.slice(0, -PART_FILE_EXTENSION.length) : fileName);
+  const lower = fileName.toLowerCase();
+  const extension = [PART_FILE_EXTENSION, EARLIER_FILE_EXTENSION].find((known) => lower.endsWith(known));
+  return partName(extension === undefined ? fileName : fileName.slice(0, -extension.length));
 }
 
 /** The texts that name a document of a kind: in the title bar, and the name an unnamed one is offered. */
@@ -278,13 +288,14 @@ export async function askName({ app, ui, t }: CommandContext, purpose: NamingPur
 }
 
 /**
- * Lets the user choose a part file and opens it, named after the file; tells the user if it could not be read.
+ * Lets the user choose a part file, or a file of the earlier application, and opens it, named after the file; tells
+ * the user if it could not be read.
  *
  * # Preconditions
  * None.
  */
 export async function openFromFile({ app, environment }: CommandContext): Promise<void> {
-  const opened = await environment.openFile(PART_FILE_EXTENSION);
+  const opened = await environment.openFile(OPENED_FILE_EXTENSIONS);
   switch (opened.kind) {
     case 'read':
       return app.actions.openPart(opened.content, nameOfFile(opened.name));

@@ -209,9 +209,16 @@ export type DocumentKind = 'part' | 'assembly';
 /** The `format` of an assembly file of the kernel. */
 export const ASSEMBLY_FORMAT = 'purrametric-assembly';
 
+/** The `format` of a part or assembly file of the earlier application, which the kernel translates. */
+export const EARLIER_FORMAT = 'formwerk-part';
+
+/** The `kind` of a located assembly file of the earlier application; a part file has another. */
+const EARLIER_ASSEMBLY_KIND = 'assembly';
+
 /**
- * The kind of the document in a file of the kernel: an assembly if its `format` says so, else a part (the kernel
- * refuses what is neither when it is opened).
+ * The kind of the document in a file the kernel opens: an assembly if the `format` of a file of the kernel says so,
+ * or the `kind` of a located file of the earlier application (the earlier kernel writes it when it locates the
+ * file); else a part. The kernel refuses what is neither when it is opened.
  *
  * # Preconditions
  * None.
@@ -222,9 +229,12 @@ export const ASSEMBLY_FORMAT = 'purrametric-assembly';
 export function documentKind(content: string): DocumentKind {
   try {
     const parsed: unknown = JSON.parse(content);
-    return typeof parsed === 'object' && parsed !== null && 'format' in parsed && parsed.format === ASSEMBLY_FORMAT
-      ? 'assembly'
-      : 'part';
+    if (typeof parsed !== 'object' || parsed === null || !('format' in parsed)) {
+      return 'part';
+    }
+    const earlierAssembly =
+      parsed.format === EARLIER_FORMAT && 'kind' in parsed && parsed.kind === EARLIER_ASSEMBLY_KIND;
+    return parsed.format === ASSEMBLY_FORMAT || earlierAssembly ? 'assembly' : 'part';
   } catch {
     return 'part';
   }

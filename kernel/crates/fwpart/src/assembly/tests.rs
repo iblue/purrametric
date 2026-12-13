@@ -68,7 +68,7 @@ fn translate(features: Vec<Value>, extra: Value) -> Result<AssemblyTranslation, 
     if let (Some(fields), Some(target)) = (extra.as_object(), document.as_object_mut()) {
         target.extend(fields.clone());
     }
-    translate_assembly(&document.to_string(), "Old", Arc::new(NoBugs), &canonical)
+    translate_assembly(&document.to_string(), Arc::new(NoBugs), &canonical)
 }
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
@@ -212,11 +212,11 @@ fn what_the_translation_leaves_out_makes_the_assembly_unsupported() {
 
 #[test]
 fn a_part_or_a_file_that_is_not_located_is_no_assembly() {
-    let part = translate_assembly(&old_box(5.0).to_string(), "Old", Arc::new(NoBugs), &canonical);
+    let part = translate_assembly(&old_box(5.0).to_string(), Arc::new(NoBugs), &canonical);
     assert!(matches!(part, Err(TranslationError::Malformed(_))));
     // An assembly as the earlier application saved it: no marker, its kind told by its features there.
     let saved = json!({"format": FORMAT, "version": 1, "features": [{"id": "F1", "type": "insertPart"}]});
-    let unlocated = translate_assembly(&saved.to_string(), "Old", Arc::new(NoBugs), &canonical);
+    let unlocated = translate_assembly(&saved.to_string(), Arc::new(NoBugs), &canonical);
     assert!(matches!(unlocated, Err(TranslationError::NotLocated)));
     // An embedded part that is not located refuses the assembly as a whole.
     let mut embedded = old_box(5.0);
@@ -250,4 +250,32 @@ fn an_embedded_part_whose_translation_stops_is_in_the_assembly_as_far_as_it_went
     let rows = translated.document.bom(BomStructure::PartsOnly);
     let volume = rows[0].volume.expect("a volume");
     assert!((volume - 1000.0).abs() < 1e-6, "{volume}");
+}
+
+#[test]
+fn a_located_file_is_translated_by_its_kind_and_an_assembly_is_labelled_by_the_name_of_its_file() {
+    let mut assembly = located("assembly", vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y)]);
+    assembly["name"] = json!("Frame");
+    let crate::Translated::Assembly(translated) =
+        crate::translate(&assembly.to_string(), Arc::new(NoBugs), &canonical).expect("translated")
+    else {
+        panic!("an assembly file is an assembly");
+    };
+    let document = &translated.document;
+    assert_eq!(document.definition(document.root()).label, "Frame");
+    let crate::Translated::Part(part) =
+        crate::translate(&old_box(5.0).to_string(), Arc::new(NoBugs), &canonical).expect("translated")
+    else {
+        panic!("a part file is a part");
+    };
+    assert_eq!(part.part.features().len(), 2);
+    // A file without a name gives a document without a label.
+    let unnamed = translate(vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y)], Value::Null)
+        .expect("translated")
+        .document;
+    assert_eq!(unnamed.definition(unnamed.root()).label, "");
+    assert!(matches!(
+        crate::translate("{", Arc::new(NoBugs), &canonical),
+        Err(TranslationError::Malformed(_))
+    ));
 }

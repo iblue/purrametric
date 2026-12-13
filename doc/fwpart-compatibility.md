@@ -1,6 +1,6 @@
 # Opening part files of the earlier application
 
-Status: plan. The feature documents it links are signed off; the table "Order of building" says which are built.
+Status: plan, partly built. The feature documents it links are signed off; the table "Order of building" says which features are built, and the section "The import" what is built of opening an old file in the application.
 
 ## Goal
 
@@ -12,6 +12,48 @@ Every part file of the earlier application (`.fwpart`, format `formwerk-part`) o
 
 The references of an old file name objects by the names of the earlier kernel, whose split and history suffixes (`F15.S.e2~1`, `F65.S.e9@F73.1~8`) follow its own order of computation and cannot be derived from the file. So the earlier kernel regenerates each file once and adds where its references resolved to, in space (the block `located`, described in the module documentation of the translator, `kernel/crates/fwpart/src/lib.rs`); the translator finds the objects of this kernel at those places.
 
+## The import
+
+What is built of opening an old file in the application, and the rules it follows. The translation itself is the crate `pm-fwpart` (`kernel/crates/fwpart`); its module documentation holds the table of the features it translates and the description of the block `located`.
+
+### A located file
+
+A file the earlier kernel has located says so: it carries the marker `located` with the `version` of what was added (1), and its `kind`, `part` or `assembly`, which the earlier code base writes by its own rule. A file as the earlier application saved it may lack the kind; an assembly is then told by its features, an inference that stays in the earlier code base. The same holds for every document embedded in an assembly. The kernel translates located files only: a file without the marker is refused as a whole (`Translation.NotLocated`), instead of being translated as far as its references happen not to matter.
+
+The earlier kernel locates every feature of a file: those behind the rollback as the others, and a suppressed one aside, as if it ran, with its result dropped.
+
+### Where a translation ends
+
+**The translated part is the longest beginning of the old history that this kernel builds:** the features of the file in their order, up to the first that is not translated or that fails here. The reply that opens the file names that feature, the cause and how many features follow it.
+
+| The old feature | In the part | The translation |
+|---|---|---|
+| is translated and builds | its features of the kernel | goes on |
+| did nothing in the old part and is translated | its features of the kernel, suppressed | goes on |
+| did nothing in the old part and is not translated | nothing; a note for developers | goes on |
+| is not translated: the kernel has no counterpart for it or for one of its options, a reference of it does not resolve, or it does not have the form of the format | nothing | stops before it |
+| is translated and one of its features of the kernel fails | its features up to the failed one, which stays in the tree as failed | stops at it |
+
+A feature did nothing in the old part if it is suppressed there, or if the old regeneration failed it and a feature that is not suppressed follows it; a failed feature that none follows stays as it is, so that the part asks the kernel what the old part asked. The features behind the rollback of the file are translated as the others, and the part gets its rollback where the file has it.
+
+Only what is wrong before any feature refuses the file as a whole: content that is no file of the earlier application, a file that is not located or located as another version, a part opened as an assembly or the reverse, and variables that mix quantities. An assembly is refused as a whole by what its own features lack (a mate, a pattern of components, an exploded offset of a lump: [assemblies.md](assemblies.md)); an embedded part whose translation stops does not refuse its assembly, the part is in the assembly as far as it went.
+
+### What the user is told
+
+The kernel sends codes, the UI words them (`error.Translation.…` and `notice.translationStopped.…` in the dictionaries).
+
+| Situation | On the wire | The user reads |
+|---|---|---|
+| the file is refused as a whole | a refused request with `Translation.NotLocated`, `Translation.Malformed` or `Translation.Unsupported` | why the file does not open; the document stays as it was |
+| a translation stopped | the reply of the part or the assembly carries `translated` with one stop per part: the cause `Translation.Unsupported`, `Translation.Unresolved`, `Translation.Malformed` or `Translation.Failed` with the position of the old feature in its file and the number of features behind it, the name the user gave the feature, and for a part inside an assembly its label | a notice per stop: where the translation ended, why, and how many features are not translated; a feature that failed also shows its own error in the tree |
+| every feature is translated | `translated` without stops | nothing beyond the notice that the part opened |
+
+What the translation met in detail (which option, which reference) is text for developers: it travels with the stop (`detail`) and with the notes of the translation, for the request log, and the command `pm-testing translate-fwpart` prints it.
+
+### How a file opens
+
+The file dialog of Open offers `.fwpart` beside the files of the application. The requests that take the content of a file take a located old file in its place: `OpenPart`, `OpenAssembly`, and the file of a component of an assembly (inserting it, replacing a definition, updating one from the library). The session tells the format by the `format` of the file, translates, and holds the part or the assembly as it holds any other; saved, it is a file of this application. The UI tells an old assembly from an old part by the `kind` of the located file.
+
 ## Open points
 
 ### Prerequisites
@@ -19,7 +61,7 @@ The references of an old file name objects by the names of the earlier kernel, w
 1. **The locator.** The tool of the earlier code base that writes the block `located` is lost: no file on disk carries one. It is rebuilt in the earlier code base. Besides the faces, sheets, sketch frames and points it wrote, the feature documents need from it: the placements of inserted parts, the elements, signs and held values of mates, the placements of pattern copies and the lumps of exploded keys ([assemblies.md](assemblies.md), [mates.md](mates.md)); the side a rib was built on and the directions of the chains of a thin feature (`located.ribs`, `located.chains`; [rib.md](rib.md), [thin-features.md](thin-features.md)); the curves of curve features (`located.curve`; [curve-features.md](curve-features.md)); the ends of a variable fillet ([fillet-variable.md](fillet-variable.md)); the corners of the net and the positions of the nodes of a Freeform ([freeform.md](freeform.md)); the direction a surface extrude went where the file does not tell its sign (`located.direction`: of curves without a `direction`, and of an Edge or the axis of a Face as its `direction`; [surface-features.md](surface-features.md#extrude-a-profile-of-curves-in-space)). Until it exists, the translation of every feature is tested on small old parts written in the tests, and the part tests on the files of the corpus do not run.
 2. **How a user's file gets its block `located`.** Open, and the user's to decide. The old kernel has to regenerate the file once. Either the new application carries the old kernel as a module of its own that is loaded only when an old file is opened, or a last release of the earlier application writes located files and every user converts every file by hand while that application stays online. Recommendation: the module. The user then loses no part without doing anything, and a file opened once is saved in the new format; the price is the old kernel shipped frozen, which nobody extends.
 3. **Sketch constraints.** The translator brings sketches as solved geometry without constraints and dimensions; it maps them onto the constraints of this kernel (each old constraint has a counterpart; `raddiff` gets one by [sketch-radius-difference.md](sketch-radius-difference.md)). The 168 dimension expressions of the corpus carry over with it ([variables.md](variables.md)).
-4. **The translator in the product.** It moves from `pm-testing` into a crate of the product, reports codes for the i18n instead of English text, keeps a feature that fails in the tree as failed, and `OpenPart` recognises the old format.
+4. ~~**The translator in the product.** It moves from `pm-testing` into a crate of the product, reports codes for the i18n instead of English text, keeps a feature that fails in the tree as failed, and `OpenPart` recognises the old format.~~ Built: [The import](#the-import).
 
 ### Order of building
 
@@ -66,6 +108,10 @@ What the building of the rows above left open, beyond what each row's document l
    - The full check finds Lanes of a Face that cross, at about 6.4 to 7.0 % of the time of the features against 3.5 to 4.6 % before (the bottom-up construction).
    - A coupling mate relates the motions from the poses its solve starts from and keeps no phase between solves ([mates.md](mates.md)).
    - A surface Extrude of curves without a sketch plane takes a chosen direction as given ([surface-features.md](surface-features.md)).
+   - A translation that stops opens the part as far as it went, with a notice, instead of refusing the file ([Where a translation ends](#where-a-translation-ends)). Refusing would leave the user with nothing; the old file is untouched either way.
+   - The user is told the kind of the cause of a stop and the feature; what exactly the kernel lacks (which option) stays text for developers. A code per option would be about 120 codes, each with a text in every language ([What the user is told](#what-the-user-is-told)).
+   - Every feature of an old file is translated, also those behind its rollback and the suppressed ones; one that did nothing in the old part and is not translated is left out, and only developers are told. Before, both kinds were dropped.
+   - A file that is not located is refused, also where its features name nothing that needs the block `located` ([A located file](#a-located-file)).
    - Not decided: a Freeform Face whose Edge held G1 meets an Edge held G0 at a corner misses the rule of continuity with few spans ([freeform.md](freeform.md), State of the implementation).
 
 ### Not yet designed

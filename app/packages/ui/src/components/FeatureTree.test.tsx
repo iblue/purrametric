@@ -34,6 +34,7 @@ async function treeFixture() {
           part: { ...initial.body.part, rollback: request.body.edit.position },
           views: [],
           around: null,
+          translated: null,
         },
       };
     }
