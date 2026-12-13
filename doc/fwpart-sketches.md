@@ -141,7 +141,7 @@ Every sketch of the 639 files of the corpus that lies on a standard plane or is 
 
 In 28 sketches a point moves by more than 10⁻⁶ mm when this kernel solves, at most by 3 · 10⁻⁴ mm. They hold an arc tangent to a line whose touching point is an end of the arc held on the line. The old solver wrote this tangency as the distance of the centre from the line, which leaves the touching point open to the square root of its residual; this kernel writes it at the point, radius across the line, and closes it.
 
-The sketches on faces and plane features need their located frames and are measured with the located corpus.
+The axes, over the located corpus (the frames the earlier kernel wrote for 1833 sketches): 1417 old frames have the axes of this kernel's frame, 411 have them swapped, 3 are turned otherwise, and none of those three holds a `horizontal`, `vertical`, `hdist` or `vdist`. No sketch of the corpus loses its translation to the axes.
 
 ## Open
 
