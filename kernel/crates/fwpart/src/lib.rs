@@ -54,10 +54,12 @@
 //! error of the feature in the old regeneration and, for a plane, its frame); for a surface extrude whose file does
 //! not tell the sign of its direction (curves without a `direction`, or an Edge as the `direction`) its `direction`,
 //! the unit vector the first side of the old extrusion went along. A face is then the face of this kernel at such a
-//! point, an edge the edge nearest to its point, within the reach of a reference, with as many faces
-//! as the reference names (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose
-//! faces the reference names). A name the file does not locate, an object that is not there or one that is not told
-//! apart from another is not resolved, and its feature is not translated.
+//! point (within the reach of a reference, or over its interior by a share of how deep the point lies in it, since
+//! the two kernels compute some surfaces differently), and an edge the nearest of the edges with as many faces as the
+//! reference names that lie within the reach of its point or, where every face it names is found, between those faces
+//! (where edges lie on each other, the rim of a sheet on the edge of a solid, the one whose faces the reference
+//! names); module `locate`. A name the file does not locate, an object that is not there or one that is not told apart
+//! from another is not resolved, and its feature is not translated.
 //!
 //! The variables of the old part become the table of the part, in the order of the file, their names and expressions
 //! as they are (the grammar of the earlier code base is the language of the kernel); one the earlier code base could

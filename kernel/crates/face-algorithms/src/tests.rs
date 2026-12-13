@@ -1361,6 +1361,55 @@ fn the_distance_to_a_face_is_that_to_its_foot_inside_and_to_its_boundary_outside
 }
 
 #[test]
+fn the_depth_of_a_foot_is_its_distance_to_the_nearest_edge_inside_the_face_and_nothing_beside_it() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    // Above the face the foot lies inside: its depth is the distance to the nearest of the four edges, whatever the
+    // height of the point.
+    assert!((top.depth_of_foot(Vec3::new(0.5, 0.5, 3.0)) - 0.5).abs() < 1e-12);
+    assert!((top.depth_of_foot(Vec3::new(0.25, 0.5, 1.0)) - 0.25).abs() < 1e-12);
+    assert!((top.depth_of_foot(Vec3::new(0.25, 0.9, -4.0)) - 0.1).abs() < 1e-12);
+    // Beside the face, and with the foot on an edge, the point is over none of its interior.
+    assert_eq!(top.depth_of_foot(Vec3::new(2.0, 0.5, 1.0)), 0.0);
+    assert_eq!(top.depth_of_foot(Vec3::new(1.0, 0.5, 2.0)), 0.0);
+}
+
+#[test]
+fn the_depth_of_a_foot_on_a_curved_face_is_measured_in_space() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a cylinder has a mantle");
+    // A point outside the mantle and one inside it have their feet at the height of the point; the depth is the
+    // distance in space from the foot to the nearer rim.
+    assert!((mantle.depth_of_foot(Vec3::new(3.0, 0.0, 0.5)) - 0.5).abs() < 1e-9);
+    assert!((mantle.depth_of_foot(Vec3::new(0.0, 0.3, 1.25)) - 0.75).abs() < 1e-9);
+    // Beyond the rim the foot lies outside.
+    assert_eq!(mantle.depth_of_foot(Vec3::new(1.0, 0.0, 5.0)), 0.0);
+}
+
+#[test]
+fn the_depth_of_a_foot_on_a_face_without_edges_is_infinite() {
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let body = world.add_body(BodyKind::Solid, name(7));
+    let shell = world.add_shell(body);
+    let ball = world.add_face(
+        shell,
+        Surface::Sphere(Sphere::new(frame, 2.0)),
+        Facing::Outward,
+        name(54),
+        None,
+        vec![],
+    );
+    assert_eq!(world.face(ball).depth_of_foot(Vec3::new(0.0, 3.0, 1.0)), f64::INFINITY);
+}
+
+#[test]
 fn the_distance_to_a_face_on_a_curved_surface_respects_its_trim() {
     let mut world = World::new();
     let body = cylinder(&mut world);

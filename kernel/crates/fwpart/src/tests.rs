@@ -242,17 +242,17 @@ fn an_edge_is_the_nearest_with_as_many_faces_as_its_reference_names() {
     let state = translation.part.current();
     // The middle of the edge between the top and the side of e1.
     let at = Vec3::new(10.0, 0.0, 5.0);
-    let edge = locate::edge_at(state, at, 2, &[]).expect("an edge");
+    let edge = locate::edge_at(state, at, &[None, None]).expect("an edge");
     let (_, d) = pm_face_algorithms::FaceAlgorithmsEdgeRef::project(state.world().edge(edge), at);
     assert!(d < 1e-9);
     // A block has no edge of one face, and no edge reaches a point far off.
     assert!(matches!(
-        locate::edge_at(state, at, 1, &[]),
+        locate::edge_at(state, at, &[None]),
         Err(TranslationError::Unresolved(_))
     ));
     let far = Vec3::new(10.0, 0.0, 6.0);
     assert!(matches!(
-        locate::edge_at(state, far, 2, &[]),
+        locate::edge_at(state, far, &[None, None]),
         Err(TranslationError::Unresolved(_))
     ));
     // A face by a point inside it.
@@ -1271,7 +1271,7 @@ fn the_expressions_of_an_old_feature_are_those_the_old_regeneration_evaluated() 
 
 /// The old sketch `id` on `plane` with one line from `from` to `to` (in its own coordinates), its points `p1`, `p2` and
 /// its line `e1`.
-fn line_sketch(id: &str, plane: Value, from: [f64; 2], to: [f64; 2]) -> Value {
+pub(crate) fn line_sketch(id: &str, plane: Value, from: [f64; 2], to: [f64; 2]) -> Value {
     json!({
         "id": id, "type": "sketch", "plane": plane,
         "points": [{"id": "p1", "x": from[0], "y": from[1]}, {"id": "p2", "x": to[0], "y": to[1]}],

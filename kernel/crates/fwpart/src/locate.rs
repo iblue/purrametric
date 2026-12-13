@@ -1,24 +1,44 @@
-//! The objects of this kernel that the references of an old part name by a point: the face, the edge or the body
-//! nearest to the point, within a reach relative to the size of the part. Nearest wins; two objects equally near
-//! (within the linear resolution, e.g. the rim of a sheet lying on the edge of a solid) are told apart by what else the
-//! reference says, and otherwise the reference is ambiguous.
+//! The objects of this kernel that the references of an old part name by a point: the face, the edge or the body at
+//! the point. Nearest wins; two objects equally near (within the linear resolution, e.g. the rim of a sheet lying on
+//! the edge of a solid) are told apart by what else the reference says, and otherwise the reference is ambiguous.
+//!
+//! | The old object | Its points | The object of this kernel |
+//! |---|---|---|
+//! | a face | a point strictly inside each of its pieces, the farthest from their edges | per point the nearest face that lies at it ([`face_at`]): within the [`reach`], or, where the point lies over the interior of the face, within the reach and [`PARTING`] times the depth of the foot in the face |
+//! | an edge | the middle of the edge, and the points of the faces it names | of the edges with as many faces as the reference names, within the reach of the middle or, where every named face is found at its points, between those faces, the nearest ([`edge_at`]) |
+//! | a body | a point of a face of it | the body of the face at the point ([`body_at`]) |
+//!
+//! A face whose surface this kernel computes by another method than the earlier one (a fill, a loft, a rebuilt
+//! face) shares the edges of the old face and parts from it towards its interior, most at the point the locator gives,
+//! the one farthest from the edges; the faces beside it pass the point only beyond their own edges. So a face is at the
+//! point when it passes it nearer than a share of the depth of the point in the face, which no face beside it does.
 
 use pm_face_algorithms::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
 use pm_features::State;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, larger_exact};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, FaceId};
+use pm_topology::{BodyId, EdgeId, FaceId, FaceRef};
 
 use crate::TranslationError;
 
 /// The reach of a point of a reference, relative to the diagonal of the box of the part: an object farther from the
-/// point is not the one named. The reach of the edge references of the earlier code base, whose points lie on their
-/// edges to its accuracy; the faces of a fill, which differ between the kernels by the fairing, lie within it too.
+/// point (and, for a face, not over its interior, [`PARTING`]) is not the one named. The reach of the edge references
+/// of the earlier code base, whose points lie on their edges to its accuracy.
 pub(super) const AT_REACH: f64 = 1e-3;
 
 /// The smallest diagonal the reach is taken of, in mm: in a part smaller than this the reach stays a micrometre, as in
 /// the earlier code base.
 pub(super) const REACH_FLOOR: f64 = 1.0;
+
+/// How far a face of this kernel may pass the located point of an old face beyond the [`reach`], as a share of the
+/// depth of the point's foot in the face (its distance to the nearest edge of the face): the tangent of the angle by
+/// which two surfaces built for one face by different methods, or after earlier features built otherwise, may part
+/// from their common edges. Such faces part by well under a fifth of the depth; a face beside the point that is not the
+/// old one passes it, where it passes it over its interior at all, at markedly more; any other face beside the point
+/// passes it only beyond its edges, at the depth 0.
+pub(super) const PARTING: f64 = 0.2;
 
 /// The reach of the points of references in `state`: [`AT_REACH`] times the diagonal of the box of its bodies, at least
 /// of [`REACH_FLOOR`].
@@ -65,31 +85,60 @@ fn tied<T>(hits: &[(f64, T)]) -> bool {
     }
 }
 
-/// The face of `state` nearest to `at`, within the [`reach`].
-///
-/// # Errors
-/// [`TranslationError::Unresolved`] if no face lies within the reach, or two lie equally near.
+/// Whether the distance `d` lies within `bound`, to the linear resolution.
+fn within(d: f64, bound: f64) -> bool {
+    match compare_with_tolerance(d, bound, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// The distance from `at` to `face` if the face lies at the point: within `reach`, or within `reach` and [`PARTING`]
+/// times the depth of the foot of the point in the face. The depth is at most the diagonal of the box of the face,
+/// which also bounds it for a face without edges.
 ///
 /// # Cost
-/// A projection onto every face whose surface comes within the reach.
-pub(super) fn face_at(state: &State, at: Vec3) -> Result<FaceId, TranslationError> {
-    let reach = reach(state);
-    let world = state.world();
-    let mut hits: Vec<(f64, FaceId)> = Vec::new();
-    for &b in state.bodies() {
-        for face in world.body(b).faces() {
-            if let Some(d) = face.distance_below(at, reach) {
-                hits.push((d, face.id()));
-            }
-        }
+/// A projection onto the surface where it comes within the reach and the parting over the whole face; beyond the
+/// reach a classification of the foot and a projection per edge.
+fn at_face(face: FaceRef<'_>, at: Vec3, reach: f64) -> Option<f64> {
+    let size = face.space_box().diagonal();
+    let d = face.distance_below(at, reach + PARTING * size)?;
+    if within(d, reach) {
+        return Some(d);
     }
+    let depth = smaller_exact(
+        face.depth_of_foot(at),
+        size,
+        "a depth against the size of its face, which bounds it; a tie gives the same bound",
+    );
+    within(d, reach + PARTING * depth).then_some(d)
+}
+
+/// The face of `state` nearest to `at` that lies at the point: within the [`reach`], or over its interior within the
+/// reach and [`PARTING`] times the depth of the point in it.
+///
+/// # Errors
+/// [`TranslationError::Unresolved`] if no face lies at the point, or two lie equally near.
+///
+/// # Cost
+/// A projection onto every face whose surface comes within the reach and the parting over the whole face, and for
+/// those beyond the reach a classification and a projection per edge.
+pub(super) fn face_at(state: &State, at: Vec3) -> Result<FaceId, TranslationError> {
+    let world = state.world();
+    let reach = reach(state);
+    let mut hits: Vec<(f64, FaceId)> = state
+        .bodies()
+        .iter()
+        .flat_map(|&b| world.body(b).faces())
+        .filter_map(|face| at_face(face, at, reach).map(|d| (d, face.id())))
+        .collect();
     nearest_first(&mut hits);
     if tied(&hits) {
         return Err(TranslationError::Unresolved(format!("two faces at {at:?}")));
     }
     hits.first()
         .map(|h| h.1)
-        .ok_or_else(|| TranslationError::Unresolved(format!("no face within {reach} of {at:?}")))
+        .ok_or_else(|| TranslationError::Unresolved(format!("no face at {at:?}, within {reach} or over its interior")))
 }
 
 /// The faces of `state` at the points `points` ([`face_at`]), each once, in the order of the points.
@@ -116,46 +165,49 @@ pub(super) fn body_at(state: &State, at: Vec3) -> Result<BodyId, TranslationErro
     Ok(state.world().face(face).body().id())
 }
 
-/// The edge of `state` nearest to `at`, within the [`reach`], among those with `faces` faces: one for the rim of a
-/// sheet, two where two faces meet. Where several lie equally near, the one all of whose faces are among `named` (the
-/// faces the reference names, as far as they are known).
+/// The edge of `state` an old edge reference names, by the middle `at` of the old edge and the faces of this kernel
+/// its named faces are at, `named`: one list per face the reference names, `None` where the file does not locate it or
+/// no face is at its points.
+///
+/// The candidates have as many faces as the reference names (one for the rim of a sheet, two where two faces meet)
+/// and lie within the [`reach`] of `at` or, where every named face is found, between those faces (their faces one of
+/// each list), however far: the earlier code base took the nearest of the edges between the faces of the names, and
+/// where the two kernels place an edge otherwise its faces still tell it. The nearest candidate wins; of several
+/// equally near, the one all of whose faces are among those found.
 ///
 /// # Errors
-/// [`TranslationError::Unresolved`] if no such edge lies within the reach, or several equally near are not told apart
-/// by `named`.
+/// [`TranslationError::Unresolved`] if no candidate is there, or several equally near are not told apart.
 ///
 /// # Cost
 /// A projection onto the curve of every edge of the state.
-pub(super) fn edge_at(state: &State, at: Vec3, faces: usize, named: &[FaceId]) -> Result<EdgeId, TranslationError> {
-    let reach = reach(state);
+pub(super) fn edge_at(state: &State, at: Vec3, named: &[Option<Vec<FaceId>>]) -> Result<EdgeId, TranslationError> {
     let world = state.world();
+    let found: Option<Vec<&Vec<FaceId>>> = named.iter().map(Option::as_ref).collect();
+    let reach = reach(state);
     let mut hits: Vec<(f64, EdgeId)> = Vec::new();
     for &b in state.bodies() {
         for edge in world.body(b).edges() {
             let mut own: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
             own.sort_unstable();
             own.dedup();
-            if own.len() != faces {
+            if own.len() != named.len() {
                 continue;
             }
             let (_, d) = edge.project(at);
-            match compare_with_tolerance(d, reach, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => hits.push((d, edge.id())),
-                Comparison::Greater => {}
+            if within(d, reach) || found.as_ref().is_some_and(|lists| one_of_each(&own, lists)) {
+                hits.push((d, edge.id()));
             }
         }
     }
     nearest_first(&mut hits);
     if tied(&hits) {
         let nearest = hits[0].0;
+        let among: Vec<FaceId> = named.iter().flatten().flatten().copied().collect();
         let told: Vec<EdgeId> = hits
             .iter()
-            .filter(|h| match compare_with_tolerance(h.0, nearest, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            })
+            .filter(|h| within(h.0, nearest))
             .map(|h| h.1)
-            .filter(|&e| world.edge(e).faces().all(|f| named.contains(&f.id())))
+            .filter(|&e| world.edge(e).faces().all(|f| among.contains(&f.id())))
             .collect();
         return match told.as_slice() {
             [one] => Ok(*one),
@@ -165,7 +217,27 @@ pub(super) fn edge_at(state: &State, at: Vec3, faces: usize, named: &[FaceId]) -
             ))),
         };
     }
-    hits.first()
-        .map(|h| h.1)
-        .ok_or_else(|| TranslationError::Unresolved(format!("no edge of {faces} faces within {reach} of {at:?}")))
+    hits.first().map(|h| h.1).ok_or_else(|| {
+        TranslationError::Unresolved(format!(
+            "no edge of {} faces within {reach} of {at:?} or between the faces named",
+            named.len()
+        ))
+    })
 }
+
+/// Whether the faces `own` (distinct, as many as `lists`) are one of each list of `lists`, in some order.
+fn one_of_each(own: &[FaceId], lists: &[&Vec<FaceId>]) -> bool {
+    match lists {
+        [] => own.is_empty(),
+        [first, rest @ ..] => own.iter().enumerate().any(|(i, face)| {
+            first.contains(face) && {
+                let mut others = own.to_vec();
+                others.remove(i);
+                one_of_each(&others, rest)
+            }
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests;

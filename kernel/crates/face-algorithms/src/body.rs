@@ -10,7 +10,7 @@
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::Hints;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Line};
+use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::Name;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -145,6 +145,21 @@ pub(crate) fn distance_below(face: FaceRef<'_>, p: Vec3, bound: f64) -> Option<f
         "distances to the edges of a face, the smallest of which is the answer; a tie changes nothing",
     );
     is_below(on_boundary).then_some(on_boundary)
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::depth_of_foot`].
+pub(crate) fn depth_of_foot(face: FaceRef<'_>, p: Vec3) -> f64 {
+    let (uv, _) = face.surface().project(p, face.uv_box());
+    match face.try_classify(uv) {
+        Some(Containment::Inside) => {}
+        Some(Containment::Outside | Containment::Boundary(..)) | None => return 0.0,
+    }
+    let foot = face.surface().eval(uv.x, uv.y);
+    smallest_exact(
+        face.edges().map(|edge| edge.project(foot).1),
+        f64::INFINITY,
+        "distances to the edges of a face, the smallest of which is the answer; a tie changes nothing",
+    )
 }
 
 /// A hit of a line on the boundary of the body.

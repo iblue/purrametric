@@ -571,6 +571,20 @@ pub trait FaceAlgorithmsFaceRef {
     /// per lane.
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64>;
 
+    /// How deep the foot of `p` lies inside the face: the distance in space from the foot on the surface to the nearest
+    /// edge of the face; 0 where the foot lies outside the face or on its boundary, infinite for a face without edges
+    /// (a closed surface). With the distance of [`FaceAlgorithmsFaceRef::distance_below`] it tells a point over the
+    /// interior of a face (its distance small against its depth) from one beside it.
+    ///
+    /// Only the nearest foot over the range of the face is asked, as for [`FaceAlgorithmsFaceRef::distance_below`].
+    ///
+    /// # Errors
+    /// None. A foot whose classification is undecided counts as outside.
+    ///
+    /// # Cost
+    /// A projection onto the surface and a classification; inside the face a projection onto every edge of it.
+    fn depth_of_foot(self, p: Vec3) -> f64;
+
     /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
     /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
     /// lane, or else at the middles between consecutive ones of these levels and the ends of the range of v; without
@@ -1350,6 +1364,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64> {
         body::distance_below(self, p, bound)
+    }
+
+    fn depth_of_foot(self, p: Vec3) -> f64 {
+        body::depth_of_foot(self, p)
     }
 
     fn inner_point(self) -> Vec2 {

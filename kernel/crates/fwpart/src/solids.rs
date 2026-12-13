@@ -421,8 +421,8 @@ impl Builder {
         }
     }
 
-    /// The reference to the old edge `edge` in the current state ([`locate::edge_at`]): the faces it names that the
-    /// feature locates tell coincident edges apart.
+    /// The reference to the old edge `edge` in the current state ([`locate::edge_at`]): the edge between the faces it
+    /// names where the feature locates them all.
     pub(super) fn edge(
         &self,
         f: &OldFeature<'_>,
@@ -437,7 +437,9 @@ impl Builder {
         reference(state, state.name_of(Located::Edge(edge)))
     }
 
-    /// The edge of the old edge `edge` in the current state, as [`Builder::edge`] refers to it.
+    /// The edge of the old edge `edge` in the current state, as [`Builder::edge`] refers to it: per face it names the
+    /// faces of this kernel at the points of its pieces, unknown where the feature does not locate the name, the old
+    /// part has no face of it or a point finds no face.
     ///
     /// # Errors
     /// Those of [`locate::edge_at`].
@@ -447,17 +449,17 @@ impl Builder {
         edge: &super::document::OldEdge,
     ) -> Result<EdgeId, TranslationError> {
         let state = self.state();
-        let mut named = Vec::new();
-        for face in &edge.faces {
-            if let Ok(points) = f.face_points(face) {
-                for p in points {
-                    if let Ok(found) = locate::face_at(state, p) {
-                        named.push(found);
-                    }
-                }
-            }
-        }
-        locate::edge_at(state, edge.at, edge.faces.len(), &named)
+        let named: Vec<Option<Vec<FaceId>>> = edge
+            .faces
+            .iter()
+            .map(|face| {
+                f.face_points(face)
+                    .ok()
+                    .filter(|points| !points.is_empty())
+                    .and_then(|points| locate::faces_at(state, &points).ok())
+            })
+            .collect();
+        locate::edge_at(state, edge.at, &named)
     }
 
     /// The references to the faces of this kernel at the points of the old face `name` of `f`.
