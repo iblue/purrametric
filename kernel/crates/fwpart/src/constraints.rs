@@ -32,6 +32,10 @@
 //! | `radius` | an ellipse | `PointPointDistance` of its centre and the end of its second semi-axis |
 //! | `angle` | two lines | `Angle` of the sector of the two lines that has the value in the solved sketch ([`sector`]) |
 //!
+//! The old solvers of the planar and of the 3D sketch know different kinds: `horizontal`, `vertical`, `hdist`, `vdist`,
+//! `pldist`, `symmetric`, `pointOnCircle`, `concentric`, `diameter` and `pierce` are kinds of a planar sketch, `alongX`,
+//! `alongY`, `alongZ` and `corner` of a 3D sketch; in the other sketch they have no counterpart.
+//!
 //! Every other kind and every other combination has no counterpart. A relation between two points that are one point
 //! of the kernel holds nothing and is left out; a dimension between them, and a constraint on an entity that has no
 //! curve in the kernel (a line whose ends are one point), have no counterpart.
@@ -48,7 +52,8 @@ use pm_geometry::Frame;
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, largest_exact};
 use pm_sketch::{
-    Constraint, ContentConstraint, EntityGeometry, GeometricConstraint as G, SketchContent, ValueConstraint as V,
+    Constraint, ContentConstraint, EntityGeometry, GeometricConstraint as G, SketchContent, SketchSpace,
+    ValueConstraint as V,
 };
 use serde_json::Value;
 
@@ -117,11 +122,22 @@ impl Axes {
     }
 }
 
-/// The ids of the points of the old sketch `f` as they lie after `coincident` and `concentric`, which make two points
-/// one: every point of a group related by them takes the place of the first fixed point of the group in the order of
-/// the file, else of its first point. `positions` holds the place of every point by its id; a relation that names
-/// anything but two points of `positions` (an entity for its centre) is resolved by `center`, the id of the centre
-/// point of an entity.
+/// Whether the old solver of a sketch in `space` knows the kind `kind` of constraint: some kinds are those of a planar
+/// sketch only, some those of a 3D sketch only (see the module); every other kind is judged where it is translated.
+fn known(kind: &str, space: SketchSpace) -> bool {
+    match kind {
+        "horizontal" | "vertical" | "hdist" | "vdist" | "pldist" | "symmetric" | "pointOnCircle" | "concentric"
+        | "diameter" | "pierce" => space == SketchSpace::Planar,
+        "alongX" | "alongY" | "alongZ" | "corner" => space == SketchSpace::Spatial,
+        _ => true,
+    }
+}
+
+/// The ids of the points of the old sketch `f` in `space` as they lie after `coincident` and `concentric`, which make
+/// two points one: every point of a group related by them takes the place of the first fixed point of the group in the
+/// order of the file, else of its first point. `positions` holds the place of every point by its id; a relation that
+/// names anything but two points of `positions` (an entity for its centre) is resolved by `center`, the id of the
+/// centre point of an entity.
 ///
 /// # Errors
 /// [`TranslationError::Malformed`] for a `coincident` or `concentric` without two references, or with one that names
@@ -131,6 +147,7 @@ impl Axes {
 /// O(points · relations): groups are merged by relabelling, which a sketch of a few hundred points bears.
 pub(super) fn unite<'a>(
     f: &OldFeature<'a>,
+    space: SketchSpace,
     positions: &mut BTreeMap<&'a str, Vec3>,
     center: &dyn Fn(&str) -> Option<&'a str>,
 ) -> Result<(), TranslationError> {
@@ -145,7 +162,7 @@ pub(super) fn unite<'a>(
     // The group of every point, named by one of its members.
     let mut group: BTreeMap<&'a str, &'a str> = order.iter().map(|&id| (id, id)).collect();
     for c in listed("constraints") {
-        if !matches!(kind_of(c), "coincident" | "concentric") {
+        if !matches!(kind_of(c), "coincident" | "concentric") || !known(kind_of(c), space) {
             continue;
         }
         let point = |k: usize| -> Result<&'a str, TranslationError> {
@@ -221,6 +238,8 @@ pub(super) struct Translated<'a> {
     pub content: &'a SketchContent,
     /// The name of the origin of the sketch.
     pub origin: Name,
+    /// The space of the sketch, which decides the kinds of constraints its old solver knew.
+    pub space: SketchSpace,
     /// How the old axes lie in the frame of the kernel; in a 3D sketch both frames are the world's.
     pub axes: Axes,
     /// The values of the variables of the part, which the expressions of the dimensions are evaluated with.
@@ -269,7 +288,15 @@ impl Translated<'_> {
             }
         }
         for c in listed("constraints") {
-            match kind_of(c) {
+            let kind = kind_of(c);
+            if !known(kind, self.space) {
+                return Err(unsupported(format!(
+                    "the constraint {kind} in a {:?} sketch, as {} names it",
+                    self.space,
+                    id_of(c)
+                )));
+            }
+            match kind {
                 "coincident" | "concentric" => {}
                 "fix" | "pierce" => fix(self.point(c, 0, &index)?, &mut held),
                 _ => held.extend(self.constraint(c, &index)?),

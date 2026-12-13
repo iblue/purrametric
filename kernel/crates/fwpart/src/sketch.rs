@@ -381,7 +381,7 @@ impl Builder {
         let centers: BTreeMap<&str, &str> = listed("entities")
             .filter_map(|e| Some((text(e, "id")?, text(e, "c").or_else(|| text(e, "p"))?)))
             .collect();
-        constraints::unite(f, &mut reading.old, &|id| centers.get(id).copied())?;
+        constraints::unite(f, reading.space, &mut reading.old, &|id| centers.get(id).copied())?;
         let origin = Sketch::origin_name(&name);
         let mut points = Points::new();
         if let Ok(old_origin) = reading.point(Some(ORIGIN))
@@ -456,6 +456,7 @@ impl Builder {
             entities: &entities,
             content: &content,
             origin,
+            space: reading.space,
             axes: Axes::of(&reading.from, &reading.to, size),
             values: self.part.variable_values(),
         }

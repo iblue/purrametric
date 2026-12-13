@@ -76,7 +76,7 @@ The frames of the three base planes and of every plane whose normal lies in a ba
 | `angle` | two lines; 0° to 180° | Angle, of the sector of the two lines that has the value in the solved sketch ([The angle](#the-angle)) | yes |
 | `raddiff` | two of circle and arc | none: [sketch-radius-difference.md](sketch-radius-difference.md) | no |
 
-Every other combination has no counterpart: `equal` of a line and an arc (the old solver compared a length with a radius), `equal` or `tangent` with an ellipse, a continuity with a circle, an ellipse or a spline through points, `diameter` of an ellipse, an angle outside 0° to 180°, a kind of constraint the old solver did not know.
+The kinds of the two tables are those the old solver of each sketch knew; a kind of the 3D sketch in a planar sketch, or the reverse, has no counterpart. Every other combination has none either: `equal` of a line and an arc (the old solver compared a length with a radius), `equal` or `tangent` with an ellipse, a continuity with a circle, an ellipse or a spline through points, `diameter` of an ellipse, an angle outside 0° to 180°, a kind of constraint the old solver did not know.
 
 Two cases follow from the points and entities being those of this kernel:
 

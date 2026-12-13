@@ -417,6 +417,16 @@ fn relations_and_dimensions_of_round_things_take_circles_and_arcs_and_an_ellipse
         none(json!({"type": "radius", "refs": ["e1"]})),
         TranslationError::Malformed(_)
     ));
+    // A kind only the solver of a 3D sketch knew has no counterpart in a planar sketch.
+    for constraint in [
+        json!({"type": "alongX", "refs": ["e5"]}),
+        json!({"type": "corner", "refs": ["q", "e4", "e5"]}),
+    ] {
+        assert!(
+            matches!(none(constraint.clone()), TranslationError::Unsupported(_)),
+            "{constraint}"
+        );
+    }
 }
 
 #[test]
@@ -670,12 +680,20 @@ fn the_relations_of_a_3d_sketch_name_the_axes_of_the_world() {
     );
     let at = |x: f64, y: f64, z: f64| held.points().any(|(_, p)| p.position.dist(Vec3::new(x, y, z)) < 1e-9);
     assert!(at(6.0, 8.0, 10.0) && at(0.0, 0.0, 10.0));
-    // A plane of an old 3D sketch has no counterpart.
-    let on_plane = json!([{"id": "k1", "type": "onPlane", "refs": ["a"], "plane": "front"}]);
-    assert!(matches!(
-        translate(vec![sketch(on_plane)]).map(|_| ()),
-        Err(TranslationError::Unsupported(_))
-    ));
+    // A plane of an old 3D sketch has no counterpart, nor a kind only the solver of a planar sketch knew.
+    for constraint in [
+        json!({"id": "k1", "type": "onPlane", "refs": ["a"], "plane": "front"}),
+        json!({"id": "k1", "type": "horizontal", "refs": ["e2"]}),
+        json!({"id": "k1", "type": "concentric", "refs": ["a", "b"]}),
+    ] {
+        assert!(
+            matches!(
+                translate(vec![sketch(json!([constraint.clone()]))]).map(|_| ()),
+                Err(TranslationError::Unsupported(_))
+            ),
+            "{constraint}"
+        );
+    }
 }
 
 #[test]
