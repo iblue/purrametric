@@ -1,0 +1,451 @@
+{
+  "format": "purrametric-part",
+  "version": 1,
+  "names": [
+    { "type": "numbered", "owner": null, "kind": 1, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 4 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 5 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 6 },
+    { "type": "numbered", "owner": 0, "kind": 51, "number": 7 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 27, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 25, "number": 4 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 2 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 3 },
+    { "type": "numbered", "owner": 0, "kind": 53, "number": 1 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 4 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 5 },
+    { "type": "numbered", "owner": 0, "kind": 52, "number": 6 },
+    { "type": "numbered", "owner": null, "kind": 4, "number": 1 },
+    { "type": "created", "creator": 0, "role": 36, "sources": [] },
+    {
+      "type": "linked",
+      "base": 21,
+      "link": {
+        "kind": "Twin",
+        "feature": 0,
+        "key": {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 8, "side": "Right" },
+              { "entity": 10, "side": "Right" },
+              { "entity": 11, "side": "Right" },
+              { "entity": 12, "side": "Right" },
+              { "entity": 9, "side": "Right" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        },
+        "group": 0
+      }
+    },
+    { "type": "numbered", "owner": null, "kind": 19, "number": 1 },
+    { "type": "created", "creator": 20, "role": 37, "sources": [8] },
+    { "type": "created", "creator": 20, "role": 37, "sources": [9] },
+    { "type": "numbered", "owner": null, "kind": 86, "number": 1 },
+    { "type": "edge", "faces": [24, 25] },
+    { "type": "numbered", "owner": null, "kind": 1, "number": 2 },
+    { "type": "numbered", "owner": 28, "kind": 32, "number": 1 },
+    { "type": "created", "creator": 26, "role": 39, "sources": [] },
+    { "type": "created", "creator": 29, "role": 39, "sources": [26] },
+    { "type": "numbered", "owner": 28, "kind": 26, "number": 1 },
+    { "type": "numbered", "owner": null, "kind": 5, "number": 1 },
+    { "type": "created", "creator": 28, "role": 36, "sources": [] },
+    {
+      "type": "linked",
+      "base": 34,
+      "link": {
+        "kind": "Twin",
+        "feature": 28,
+        "key": {
+          "evidence": { "type": "bounded", "bounds": [{ "entity": 32, "side": "Left" }] },
+          "rank": 0,
+          "ambiguous": false
+        },
+        "group": 1
+      }
+    },
+    { "type": "created", "creator": 20, "role": 50, "sources": [] },
+    { "type": "numbered", "owner": null, "kind": 1, "number": 3 },
+    { "type": "created", "creator": 33, "role": 39, "sources": [35] },
+    { "type": "numbered", "owner": 37, "kind": 32, "number": 1 },
+    { "type": "created", "creator": 33, "role": 37, "sources": [26, 32] },
+    { "type": "edge", "faces": [40, 38] },
+    { "type": "created", "creator": 39, "role": 54, "sources": [41] },
+    { "type": "vertex", "around": [24, 40, 38] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [43] },
+    { "type": "vertex", "around": [25, 40, 38] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [45] },
+    { "type": "created", "creator": 39, "role": 55, "sources": [41] },
+    { "type": "vertex", "around": [24, 25, 38] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [48] },
+    { "type": "edge", "faces": [25, 38] },
+    { "type": "created", "creator": 39, "role": 54, "sources": [50] },
+    { "type": "created", "creator": 39, "role": 55, "sources": [50] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [41] },
+    { "type": "edge", "faces": [24, 38] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [54] },
+    { "type": "created", "creator": 39, "role": 34, "sources": [50] },
+    { "type": "numbered", "owner": null, "kind": 2, "number": 1 },
+    { "type": "created", "creator": 37, "role": 36, "sources": [] },
+    {
+      "type": "linked",
+      "base": 58,
+      "link": {
+        "kind": "Twin",
+        "feature": 37,
+        "key": {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 55, "side": "Right" },
+              { "entity": 56, "side": "Right" },
+              { "entity": 53, "side": "Right" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        },
+        "group": 2
+      }
+    },
+    { "type": "numbered", "owner": null, "kind": 1, "number": 5 },
+    { "type": "created", "creator": 20, "role": 37, "sources": [12] },
+    { "type": "numbered", "owner": 60, "kind": 51, "number": 1 },
+    { "type": "numbered", "owner": 60, "kind": 26, "number": 1 },
+    { "type": "numbered", "owner": null, "kind": 2, "number": 2 },
+    { "type": "created", "creator": 60, "role": 36, "sources": [] },
+    {
+      "type": "linked",
+      "base": 65,
+      "link": {
+        "kind": "Twin",
+        "feature": 60,
+        "key": {
+          "evidence": { "type": "bounded", "bounds": [{ "entity": 63, "side": "Left" }] },
+          "rank": 0,
+          "ambiguous": false
+        },
+        "group": 3
+      }
+    },
+    { "type": "numbered", "owner": null, "kind": 7, "number": 1 },
+    { "type": "created", "creator": 64, "role": 37, "sources": [63] },
+    { "type": "edge", "faces": [68, 61] }
+  ],
+  "groups": [
+    {
+      "keys": [
+        {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 8, "side": "Right" },
+              { "entity": 10, "side": "Right" },
+              { "entity": 11, "side": "Right" },
+              { "entity": 12, "side": "Right" },
+              { "entity": 9, "side": "Right" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        }
+      ],
+      "boxes": [
+        [
+          [-47.2635217615076, -53.58107798808331, 0.0],
+          [0.0, 87.57319579253326, 0.0]
+        ]
+      ]
+    },
+    {
+      "keys": [
+        {
+          "evidence": { "type": "bounded", "bounds": [{ "entity": 32, "side": "Left" }] },
+          "rank": 0,
+          "ambiguous": false
+        }
+      ],
+      "boxes": [
+        [
+          [-35.24045333313533, -80.80575868212448, 0.0],
+          [-31.286590189879863, -76.85189553886902, 0.0]
+        ]
+      ]
+    },
+    {
+      "keys": [
+        {
+          "evidence": {
+            "type": "bounded",
+            "bounds": [
+              { "entity": 55, "side": "Right" },
+              { "entity": 56, "side": "Right" },
+              { "entity": 53, "side": "Right" }
+            ]
+          },
+          "rank": 0,
+          "ambiguous": false
+        }
+      ],
+      "boxes": [
+        [
+          [-33.26352176150761, -48.147197012534946, 0.0],
+          [-31.286590189879867, -44.19424131787551, 0.0]
+        ]
+      ]
+    },
+    {
+      "keys": [
+        {
+          "evidence": { "type": "bounded", "bounds": [{ "entity": 63, "side": "Left" }] },
+          "rank": 0,
+          "ambiguous": false
+        }
+      ],
+      "boxes": [
+        [
+          [-42.293321423237586, -3.965359620689272, 0.0],
+          [-2.8408943004981886, 35.487067502050124, 0.0]
+        ]
+      ]
+    }
+  ],
+  "counters": [
+    { "kind": 1, "next": 6 },
+    { "kind": 2, "next": 3 },
+    { "kind": 4, "next": 2 },
+    { "kind": 5, "next": 2 },
+    { "kind": 7, "next": 2 },
+    { "kind": 19, "next": 2 },
+    { "kind": 86, "next": 2 }
+  ],
+  "features": [
+    {
+      "type": "sketch",
+      "name": 0,
+      "suppressed": false,
+      "hidden": true,
+      "placement": { "type": "base", "plane": "Top" },
+      "flip": false,
+      "sketch": {
+        "counters": [
+          { "kind": 25, "next": 5 },
+          { "kind": 27, "next": 2 },
+          { "kind": 51, "next": 8 },
+          { "kind": 52, "next": 7 }
+        ],
+        "nextPiece": 1,
+        "points": [
+          { "name": 1, "position": [-47.2635217615076, -53.581077988083294] },
+          { "name": 2, "position": [-47.2635217615076, 46.17117288950327] },
+          { "name": 3, "position": [-22.083323710673564, 87.57319579253326] },
+          { "name": 4, "position": [-0.6362103003003199, 46.17117288950327] },
+          { "name": 5, "position": [-40.47417844019006, 70.40013218588167] },
+          { "name": 6, "position": [0.0, 87.57319579253326] },
+          { "name": 7, "position": [0.0, -53.581077988083294] }
+        ],
+        "entities": [
+          { "name": 8, "geometry": { "type": "line", "start": 1, "end": 2 }, "construction": false },
+          {
+            "name": 9,
+            "geometry": { "type": "arc", "center": 4, "start": 2, "mid": 5, "end": 3 },
+            "construction": false
+          },
+          { "name": 10, "geometry": { "type": "line", "start": 3, "end": 6 }, "construction": false },
+          { "name": 11, "geometry": { "type": "line", "start": 6, "end": 7 }, "construction": false },
+          { "name": 12, "geometry": { "type": "line", "start": 7, "end": 1 }, "construction": false }
+        ],
+        "constraints": [
+          { "name": 13, "condition": { "type": "verticalLine", "line": 8 } },
+          { "name": 14, "condition": { "type": "tangent", "curveA": 9, "curveB": 8 } },
+          { "name": 15, "condition": { "type": "verticalPoints", "a": 6, "b": 16 } },
+          { "name": 17, "condition": { "type": "horizontalLine", "line": 10 } },
+          { "name": 18, "condition": { "type": "horizontalPoints", "a": 7, "b": 1 } },
+          { "name": 19, "condition": { "type": "verticalLine", "line": 11 } }
+        ]
+      }
+    },
+    {
+      "type": "revolve",
+      "name": 20,
+      "suppressed": false,
+      "regions": [{ "kind": "Region", "name": 22 }],
+      "axis": { "kind": "SketchEntity", "name": 11 },
+      "extent": { "type": "oneSide", "angle": 6.283185307179586 },
+      "flip": false,
+      "operation": "newBody"
+    },
+    {
+      "type": "moveFace",
+      "name": 23,
+      "suppressed": false,
+      "faces": [
+        { "kind": "Face", "name": 24 },
+        { "kind": "Face", "name": 25 }
+      ],
+      "distance": 14.0,
+      "flip": true
+    },
+    {
+      "type": "helix",
+      "name": 26,
+      "suppressed": false,
+      "hidden": true,
+      "circle": { "kind": "Edge", "name": 27 },
+      "size": { "type": "heightPitch", "height": 125.0, "pitch": 5.0 },
+      "taper": 0.0,
+      "leftHanded": false,
+      "startAngle": 0.0,
+      "reverse": false
+    },
+    {
+      "type": "sketch",
+      "name": 28,
+      "suppressed": false,
+      "hidden": true,
+      "placement": { "type": "base", "plane": "Top" },
+      "flip": false,
+      "sketch": {
+        "counters": [
+          { "kind": 26, "next": 2 },
+          { "kind": 32, "next": 2 }
+        ],
+        "nextPiece": 1,
+        "derivations": [
+          {
+            "name": 29,
+            "kind": { "type": "convert" },
+            "sources": [{ "kind": "CurvePoint", "name": 30 }],
+            "construction": true
+          }
+        ],
+        "points": [{ "name": 31, "position": [-33.2635217615076, -78.82882711049675], "derivation": 29 }],
+        "entities": [
+          {
+            "name": 32,
+            "geometry": { "type": "circle", "center": 31, "radius": 1.9769315716277336 },
+            "construction": false
+          }
+        ],
+        "constraints": []
+      }
+    },
+    {
+      "type": "sweep",
+      "name": 33,
+      "suppressed": false,
+      "regions": [{ "kind": "Region", "name": 35 }],
+      "path": [{ "kind": "Curve", "name": 26 }],
+      "operation": { "remove": [{ "kind": "Body", "name": 36 }] }
+    },
+    {
+      "type": "sketch",
+      "name": 37,
+      "suppressed": false,
+      "hidden": true,
+      "placement": { "type": "on", "reference": { "kind": "Face", "name": 38 } },
+      "flip": false,
+      "sketch": {
+        "counters": [{ "kind": 32, "next": 2 }],
+        "nextPiece": 1,
+        "derivations": [
+          {
+            "name": 39,
+            "kind": { "type": "convert" },
+            "sources": [{ "kind": "Face", "name": 38 }],
+            "construction": false
+          }
+        ],
+        "points": [
+          { "name": 42, "position": [-33.2635217615076, -46.17117288950324], "derivation": 39 },
+          { "name": 44, "position": [-33.2635217615076, -44.19424131787551], "derivation": 39 },
+          { "name": 46, "position": [-33.20362932379411, -48.147197012534946], "derivation": 39 },
+          { "name": 47, "position": [-31.28681706504711, -46.1412232335861], "derivation": 39 },
+          { "name": 49, "position": [-33.2635217615076, -46.171172889503254], "derivation": 39 },
+          { "name": 51, "position": [-0.6362103003003199, -46.17117288950327], "derivation": 39 },
+          { "name": 52, "position": [-33.24854521482159, -47.15963867531712], "derivation": 39 }
+        ],
+        "entities": [
+          {
+            "name": 53,
+            "geometry": { "type": "arc", "center": 42, "start": 44, "mid": 47, "end": 46 },
+            "construction": false,
+            "derivation": 39
+          },
+          {
+            "name": 55,
+            "geometry": { "type": "line", "start": 49, "end": 44 },
+            "construction": false,
+            "derivation": 39
+          },
+          {
+            "name": 56,
+            "geometry": { "type": "arc", "center": 51, "start": 46, "mid": 52, "end": 49 },
+            "construction": false,
+            "derivation": 39
+          }
+        ],
+        "constraints": []
+      }
+    },
+    {
+      "type": "extrude",
+      "name": 57,
+      "suppressed": false,
+      "regions": [{ "kind": "Region", "name": 59 }],
+      "extent": { "type": "oneSide", "end": { "type": "throughAll" } },
+      "flip": true,
+      "operation": { "remove": [{ "kind": "Body", "name": 36 }] }
+    },
+    {
+      "type": "sketch",
+      "name": 60,
+      "suppressed": false,
+      "hidden": true,
+      "placement": { "type": "on", "reference": { "kind": "Face", "name": 61 } },
+      "flip": false,
+      "sketch": {
+        "counters": [
+          { "kind": 26, "next": 2 },
+          { "kind": 51, "next": 2 }
+        ],
+        "nextPiece": 1,
+        "points": [{ "name": 62, "position": [-22.567107861867886, 15.760853940680425] }],
+        "entities": [
+          {
+            "name": 63,
+            "geometry": { "type": "circle", "center": 62, "radius": 19.726213561369697 },
+            "construction": false
+          }
+        ],
+        "constraints": []
+      }
+    },
+    {
+      "type": "extrude",
+      "name": 64,
+      "suppressed": false,
+      "regions": [{ "kind": "Region", "name": 66 }],
+      "extent": { "type": "oneSide", "end": { "type": "blind", "length": 10.0 } },
+      "flip": true,
+      "operation": { "remove": [{ "kind": "Body", "name": 36 }] }
+    },
+    {
+      "type": "fillet",
+      "name": 67,
+      "suppressed": false,
+      "sets": [{ "targets": [{ "kind": "Edge", "name": 69 }], "size": 3.0 }],
+      "propagate": true
+    }
+  ],
+  "rollback": 11
+}

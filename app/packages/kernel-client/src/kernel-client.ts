@@ -127,6 +127,83 @@ interface Job {
 }
 
 /**
+ * What a request is for, which decides whether `cancel` drops it while it waits:
+ *
+ * - `display`: it only computes what a view or a panel shows (a preview, the views at another quality, the input of a
+ *   feature page, an answer of an evaluation or a query). It leaves what the session holds as the UI knows it, and
+ *   whoever sent it keeps showing what it showed when it resolves `cancelled`. A newer one of its kind would replace it
+ *   anyway.
+ * - `command`: it changes what the session holds (the part, the open sketch or cage, the preview shown, the fonts, the
+ *   numbering of names), or it makes what the user asked for (a file, a bug report). Dropping it would leave the
+ *   session out of step with the UI, or the user without what they asked for.
+ */
+export type RequestRole = 'display' | 'command';
+
+/** The role of every request; a new kind of request is assigned one here before it compiles. */
+export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> = {
+  preview: 'display',
+  featureInput: 'display',
+  refresh: 'display',
+  previewSketch: 'display',
+  previewSubd: 'display',
+  inspect: 'display',
+  measure: 'display',
+  massProperties: 'display',
+  curvatureAt: 'display',
+  curvatureMap: 'display',
+  comb: 'display',
+  continuity: 'display',
+  interference: 'display',
+  interferenceRegion: 'display',
+  direction: 'display',
+  evaluate: 'display',
+  evaluateVariables: 'display',
+  dimensionCandidates: 'display',
+  tangentChain: 'display',
+  smoothNeighbours: 'display',
+  snapPoints: 'display',
+  unwrapStage: 'display',
+  subdFrame: 'display',
+  selectSubd: 'display',
+  checkSubd: 'display',
+  hello: 'command',
+  addFont: 'command',
+  resync: 'command',
+  newPart: 'command',
+  openPart: 'command',
+  savePart: 'command',
+  // Some requests of an assembly change it; the kind does not tell them apart.
+  assembly: 'command',
+  edit: 'command',
+  undo: 'command',
+  redo: 'command',
+  endPreview: 'command',
+  openSketch: 'command',
+  editSketch: 'command',
+  undoSketch: 'command',
+  redoSketch: 'command',
+  finishSketch: 'command',
+  cancelSketch: 'command',
+  // A drag moves the open sketch, and `endDrag` makes a step of the history of what it moved to.
+  dragSketch: 'command',
+  dragSketchEntity: 'command',
+  endDrag: 'command',
+  endSketchPreview: 'command',
+  openSubd: 'command',
+  editSubd: 'command',
+  undoSubd: 'command',
+  redoSubd: 'command',
+  finishSubd: 'command',
+  cancelSubd: 'command',
+  endSubdPreview: 'command',
+  removeSubdMatch: 'command',
+  exportStep: 'command',
+  exportStl: 'command',
+  exportSubdMesh: 'command',
+  captureBug: 'command',
+};
+
+/**
  * The requests whose successful reply carries the changed part. A preview's reply carries a part as well, which shows
  * the draft and is not applied.
  */
@@ -470,20 +547,34 @@ export class KernelClient {
   }
 
   /**
-   * Stops the running request of the user; it resolves `cancelled`. Where stopping ends the kernel's session (the
-   * worker), the waiting requests belonged to it and resolve `cancelled` as well, and the client restores the part.
-   * Where the kernel stops the request in place (the native kernel), the session lives on, the waiting requests run
-   * on and the listener gets `stopped`; a request that ends before the stop arrives resolves as it ends.
+   * Ends what the user waits for: stops the running request of the user, which resolves `cancelled`, and drops the
+   * waiting requests that only compute what is shown (`REQUEST_ROLES`), which resolve `cancelled` without being sent;
+   * the client sends none of those on its own. Where stopping ends the kernel's session (the worker), every other waiting request belonged to it and
+   * resolves `cancelled` as well, and the client restores the part. Where the kernel stops the request in place (the
+   * native kernel), the session lives on, the waiting commands run on and the listener gets `stopped`; a request that
+   * ends before the stop arrives resolves as it ends.
    *
-   * The client's own requests (the handshake, restoring the part, the autosave) are not stopped: a stopped one would
-   * leave the session without the part or the kept part stale.
+   * The client's own requests (the handshake, restoring the part, the autosave) are neither stopped nor dropped: a
+   * stopped one would leave the session without the part or the kept part stale.
    *
    * # Errors
-   * Returns false if no request of the user runs or the transport cannot cancel.
+   * Returns false if no request of the user runs or the transport cannot cancel; then nothing is dropped.
+   *
+   * # Cost
+   * O(waiting requests).
    */
   cancel(): boolean {
     if (this.#running?.purpose !== 'user' || !isCancellable(this.#transport)) {
       return false;
+    }
+    const kept: Job[] = [];
+    const dropped: Job[] = [];
+    for (const job of this.#queue) {
+      (REQUEST_ROLES[job.body.type] === 'display' ? dropped : kept).push(job);
+    }
+    this.#queue = kept;
+    for (const job of dropped) {
+      this.#settle(job, { kind: 'cancelled' }, 'cancelled', 'dropped by cancel');
     }
     this.#transport.cancel();
     return true;

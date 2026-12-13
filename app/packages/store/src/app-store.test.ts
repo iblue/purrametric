@@ -819,6 +819,27 @@ describe('createApp', () => {
     expect(transport.requestsOf('endPreview')).toHaveLength(0);
   });
 
+  it('cancels the opening of a feature page whole: its input is stopped and its preview never sent', async () => {
+    const { app, transport, kernel } = await started();
+    transport.stopsInPlace = true;
+    transport.setScript((request) =>
+      request.body.type === 'featureInput' ? { kind: 'hold', answer: kernel.answer(request) } : kernel.answer(request),
+    );
+    app.actions.beginFeature(extrusion(1), 4, true);
+    await settle();
+    expect(app.store.getState().busy).toMatchObject({ type: 'featureInput', cancellable: true });
+    app.actions.cancel();
+    await settle();
+    const { mode, busy, notices } = app.store.getState();
+    expect(busy).toBeNull();
+    expect(transport.requestsOf('preview')).toHaveLength(0);
+    expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
+      spec: extrusion(1),
+      preview: { status: 'none' },
+    });
+    expect(notices.map((notice) => notice.message)).toEqual([{ kind: 'stopped' }]);
+  });
+
   it('shows the original input in None and Ghost and reads it without constructing a preview', async () => {
     const { app, transport } = await started();
     app.actions.beginFeature(extrusion(1), 4, true, [], 'none');

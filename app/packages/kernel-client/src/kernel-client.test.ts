@@ -19,6 +19,7 @@ import {
   EARLIER_FORMAT,
   type FontFile,
   KernelClient,
+  REQUEST_ROLES,
   replacedDocument,
 } from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
@@ -557,6 +558,49 @@ describe('KernelClient', () => {
     expect(transport.renewals).toBe(0);
     expect(transport.requestsOf('newPart')).toHaveLength(0);
     expect(client.log.find((entry) => entry.type === 'undo')?.status).toBe('cancelled');
+  });
+
+  it('drops the waiting requests that only compute what is shown, and runs the waiting commands', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'featureInput' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    await client.connect();
+    const running = client.request({ type: 'featureInput', feature: 1, quality: null });
+    const preview = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    const command = client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect((await running).kind).toBe('cancelled');
+    expect((await preview).kind).toBe('cancelled');
+    expect((await command).kind).toBe('ok');
+    expect(transport.requestsOf('refresh')).toHaveLength(0);
+    expect(client.log.find((entry) => entry.type === 'refresh')).toMatchObject({
+      status: 'cancelled',
+      sentAt: null,
+      detail: 'dropped by cancel',
+    });
+  });
+
+  it('drops nothing when it cannot cancel', async () => {
+    const { client, transport } = setup((request) =>
+      request.body.type === 'hello' ? { kind: 'hold', answer: HELLO } : answer(request),
+    );
+    const connecting = client.connect();
+    const waiting = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    await settle();
+    expect(client.cancel()).toBe(false);
+    transport.release();
+    await connecting;
+    expect((await waiting).kind).toBe('ok');
+  });
+
+  it('gives every request a role, commands for every request the client sends on its own', () => {
+    for (const type of ['hello', 'addFont', 'openPart', 'newPart', 'savePart', 'assembly'] as const) {
+      expect(REQUEST_ROLES[type]).toBe('command');
+    }
+    expect(REQUEST_ROLES.preview).toBe('display');
+    expect(REQUEST_ROLES.endPreview).toBe('command');
   });
 
   it('does not cancel a request of its own', async () => {

@@ -40,6 +40,7 @@ A stop is an unwind with its own payload. It takes the path a bug takes, except 
 | The stop arrives after its exchange ended | The server ignores it for every later exchange: it stops only exchanges up to the number it names | Untouched |
 | The stop arrives before its exchange started on the server | The server keeps the number; the exchange starts with its token already set and ends at its first check | Unchanged |
 | The running request is the client's own (the handshake, restoring the part, an autosave) | The client does not offer to cancel it; the busy badge shows no button | — |
+| Requests wait behind the running one | The `display` requests among them are dropped at the click; the `command`s run after the stopped one | Unchanged by the dropped ones; changed by the commands as the UI expects |
 | The kernel as WebAssembly (worker) | No token is ever set and the check compiles to nothing. A panic aborts in WebAssembly, so the worker is ended as before | Lost, then restored from the autosave |
 
 ## Server
@@ -51,7 +52,12 @@ A stop is an unwind with its own payload. It takes the path a bug takes, except 
 ## Client
 
 - `HttpTransport` is cancellable. Its `cancel` posts the stop for the pending exchange and lets the exchange resolve with the kernel's reply: `Stopped`, or the normal reply if the request ended first. The contract of `CancellableTransport.cancel` names both ways: the session ends (worker), or the kernel answers (HTTP).
-- The client turns a `Stopped` reply into the outcome `cancelled` and reports the event `stopped`. The session lives on, so the requests waiting behind the stopped one stay in the queue (an `endPreview`, a refresh, an autosave). Only when the session is lost (worker) are they dropped, because they belonged to it.
+- The client turns a `Stopped` reply into the outcome `cancelled` and reports the event `stopped`. The session lives on.
+- **What Cancel ends: what the user waits for.** That is the running request, plus the waiting requests that only compute what is shown. The UI sends its work as several requests: a feature page reads the feature's input and then previews, and a refresh is followed by the preview again. A Cancel that stopped only the running request would let the computation the user meant run right after it. So the client drops the waiting requests whose role is `display`: they resolve `cancelled` without being sent. The waiting `command`s still run, because dropping one would leave the session out of step with the UI (`endPreview`, an edit, opening a part) or the user without what they asked for (an export). Every request has its role in one table, `REQUEST_ROLES` of the client; a new kind of request does not compile until it has one:
+  - `display`: preview, featureInput, refresh, previewSketch, previewSubd, and the queries that change nothing: inspect, measure, massProperties, curvatureAt, curvatureMap, comb, continuity, interference, interferenceRegion, direction, evaluate, evaluateVariables, dimensionCandidates, tangentChain, smoothNeighbours, snapPoints, unwrapStage, subdFrame, selectSubd, checkSubd.
+  - `command`: every other request. That includes the drags of a sketch, which move the open sketch that `endDrag` commits, and `assembly` as a whole, whose kind does not tell its changing requests from its queries. The client's own requests (the handshake, the fonts, restoring the part, the autosave) are all commands.
+  
+  Whoever sent a dropped request handles `cancelled` as it handles a stopped one: it keeps showing what it showed. When the session is lost (worker), the remaining commands are dropped as well, because they belonged to it.
 - The client cancels only requests of the user, both ways, because a stopped handshake, restore or autosave would leave the client without a part or with a stale autosave.
 - The store tells the user "Cancelled." on the event `stopped`. For a lost session it keeps its notice that the part was restored from the autosave.
 - A stopped preview returns the page to the last preview shown, with the parameters of that preview where the input was decided, as a refused preview does. A stopped refresh takes back the quality it announced, so that the next refresh asks again.
@@ -84,6 +90,9 @@ A sweep of the whole kernel against the rule is still open. A loop found without
 - A `Drop` that panics during an unwind aborts the process. This is not new; a stop only makes unwinds more frequent. None of the kernel's `Drop` implementations reaches a check.
 
 ## Rejected
+
+- **Stopping only the running request** (the first version of this design). It reproduced in the UI as "Cancel does not work": on a feature page, the click stopped the reading of the feature's input, and the preview queued behind it, the operation the user meant, ran for seconds afterwards.
+- **Marking the requests to drop by a flag the store sets when it sends them**, instead of the table by kind. The protocol knows what each kind of request does; one table keeps the decision in one place.
 
 - **One process per session, killed on cancel.** The debug bridge runs `pm-server` under gdb as one program. Breakpoints would not hit in the children, and the session would be lost, so restoring would regenerate the part, which may be the very computation that was cancelled.
 - **Checks only at spans.** Too coarse: a whole march, a whole sketch solve or a whole STEP import lies between two spans.

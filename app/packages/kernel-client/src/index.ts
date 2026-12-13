@@ -69,6 +69,8 @@ export {
   KernelClient,
   type RequestOptions,
   type RequestOutcome,
+  type RequestRole,
+  REQUEST_ROLES,
   replacedDocument,
   type SessionLossCause,
 } from './kernel-client';
