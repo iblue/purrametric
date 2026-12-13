@@ -27,6 +27,7 @@ export * from './BuildDirection';
 export * from './Bytes';
 export * from './CapturedName';
 export * from './CapturedObject';
+export * from './ChamferCorner';
 export * from './ChamferMeasure';
 export * from './ChamferSet';
 export * from './CircularDirection';
