@@ -3518,7 +3518,8 @@ fn step_plan(
 /// no face ([`Plan::nothing_left`]).
 ///
 /// # Preconditions
-/// At least one face, each named once; as many images as faces, not all the identity.
+/// At least one face, each named once; as many images as faces. Where all are the identity, the plan is a copy of the
+/// faces.
 ///
 /// # Cost
 /// Per place of a sharp edge and per corner at a vertex one point problem, per face one offset of its surface, per
@@ -3533,8 +3534,9 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
             "the faces of a skin are named once each"
         );
         assert!(
-            images.len() == faces.len() && !images.iter().all(FaceImage::is_identity),
-            "a skin has an image per face, not all the identity, got {images:?} for {} faces",
+            images.len() == faces.len(),
+            "a skin has an image per face, got {} for {} faces",
+            images.len(),
             faces.len()
         );
         let all: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();

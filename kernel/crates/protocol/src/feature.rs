@@ -338,7 +338,7 @@ pub enum FeatureSpec {
     OffsetSurface {
         /// The faces to offset, of surface bodies or of solids; at least one.
         faces: Vec<NameId>,
-        /// How far the new body lies from them, in mm; above 0.
+        /// How far the new body lies from them, in mm; not below 0, and at 0 the body is a copy of them.
         distance: f64,
         /// Whether it lies behind the faces; otherwise on the side they face.
         flip: bool,

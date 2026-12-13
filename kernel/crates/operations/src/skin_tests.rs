@@ -226,6 +226,30 @@ fn faces_tangent_along_their_edge_keep_it_between_their_offsets() {
 }
 
 #[test]
+fn the_skin_at_the_distance_0_is_a_copy_of_the_faces() {
+    // The general case at the distance 0: every face on its own surface, every edge on its own curve and every vertex
+    // at its own point, at a sharp corner of three faces, along a tangent edge and around a curved face alike.
+    let corner = |world: &mut World| sides(world, &[-Vec3::X, -Vec3::Y, Vec3::Z]);
+    for build in [corner, flat_into_round] {
+        let mut world = World::new();
+        let body = build(&mut world);
+        let skin = skin_of(&mut world, body, 0.0);
+        assert!(near(area(&world, skin), area(&world, body)));
+        for (face, copy) in world.body(body).faces().zip(world.body(skin).faces()) {
+            assert_eq!(copy.surface(), face.surface(), "the face lies on its own surface");
+            assert_eq!(copy.facing(), face.facing());
+        }
+        for vertex in world.body(body).vertices() {
+            assert!(
+                has_vertex(&world, skin, vertex.point()),
+                "the vertex at {:?}",
+                vertex.point()
+            );
+        }
+    }
+}
+
+#[test]
 fn a_rim_between_a_mantle_and_its_lid_is_where_their_offsets_meet() {
     // A cylinder of radius 5 and height 10 without its bottom: by 2 outwards the mantle has the radius 7 and reaches
     // up to the lid at the height 12; by 2 inwards the radius 3 up to the height 8. The rim is a circle.

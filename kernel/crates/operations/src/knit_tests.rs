@@ -1,6 +1,6 @@
 //! Tests of knitting: sheets that share whole edges and parts of edges, sheets that face different ways, a closed
-//! result as a sheet and as a solid, and the failures: a sheet apart, sheets that cross, more than two on an edge, a
-//! band that cannot be oriented, an open shell asked to be a solid.
+//! result as a sheet and as a solid, the groups of sheets that hang together, and the failures: a sheet apart, sheets
+//! that cross, more than two on an edge, a band that cannot be oriented, an open shell asked to be a solid.
 
 use std::f64::consts::TAU;
 
@@ -325,6 +325,60 @@ fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
     let on = [p(0.0, 0.0, 0.0), p(5.0, 0.0, 0.0), p(5.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &on, 2)];
     assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+}
+
+#[test]
+fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_together_lie_apart() {
+    let floor = [
+        p(0.0, 0.0, 0.0),
+        p(10.0, 0.0, 0.0),
+        p(10.0, 10.0, 0.0),
+        p(0.0, 10.0, 0.0),
+    ];
+    let wall = [
+        p(10.0, 0.0, 0.0),
+        p(10.0, 0.0, 6.0),
+        p(10.0, 10.0, 6.0),
+        p(10.0, 10.0, 0.0),
+    ];
+    // All sides of a box hang together: one group, which knits as all of them do.
+    let mut world = World::new();
+    let sides = box_sides(&mut world);
+    assert_eq!(world.knit_groups(&sides), Ok(vec![sides.clone()]));
+    assert!(world.knit(&sides, true).is_ok());
+    // A sheet far from two that share an edge, chosen first: a group of its own, first; the world unchanged.
+    let mut world = World::new();
+    let far = polygon(&mut world, &floor.map(|c| c + p(0.0, 0.0, 50.0)), 3);
+    let (a, b) = (polygon(&mut world, &floor, 1), polygon(&mut world, &wall, 2));
+    let before = (world.bodies().live(), world.edges().live(), world.vertices().live());
+    let groups = world.knit_groups(&[far, a, b]).expect("the table is built");
+    assert_eq!(groups, vec![vec![far], vec![a, b]]);
+    assert_eq!(
+        (world.bodies().live(), world.edges().live(), world.vertices().live()),
+        before
+    );
+    // Knitting all fails as apart; knitting each group does not.
+    assert_eq!(world.knit(&[far, a, b], false), Err(KnitError::Apart(a)));
+    for group in &groups {
+        assert!(world.knit(group, false).is_ok(), "{group:?}");
+    }
+    // Sheets that only touch in a corner, and sheets that cross, share no edge: a group each.
+    let corner = [
+        p(10.0, 10.0, 0.0),
+        p(20.0, 10.0, 0.0),
+        p(20.0, 20.0, 0.0),
+        p(10.0, 20.0, 0.0),
+    ];
+    let across = [p(5.0, 2.0, -3.0), p(5.0, 2.0, 3.0), p(5.0, 8.0, 3.0), p(5.0, 8.0, -3.0)];
+    for other in [corner, across] {
+        let mut world = World::new();
+        let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &other, 2)];
+        assert_eq!(world.knit_groups(&sheets), Ok(vec![vec![sheets[0]], vec![sheets[1]]]));
+    }
+    // A single sheet is its own group.
+    let mut world = World::new();
+    let one = polygon(&mut world, &floor, 1);
+    assert_eq!(world.knit_groups(&[one]), Ok(vec![vec![one]]));
 }
 
 #[test]

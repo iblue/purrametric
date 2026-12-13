@@ -370,17 +370,7 @@ impl MoveFaceFeature {
     /// The resolutions, the quadrature of the area of every face chosen where the motion moves something, and per
     /// solid the local operation, about the objects of the solid.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let valid = self.distance.is_finite()
-            && compare_exact(
-                self.distance,
-                0.0,
-                "a distance as the user gave it, checked against the rule of the parameter: it has no sign",
-            ) != Ordering::Less;
-        if !valid {
-            return Err(FeatureError::Parameter(ParameterError::DistanceNegative {
-                distance: self.distance,
-            }));
-        }
+        ParameterError::check_distance(self.distance).map_err(FeatureError::Parameter)?;
         self.motion.check().map_err(FeatureError::Parameter)?;
         let chosen = ctx.resolve_faces(0..self.faces.len())?;
         let solids = solids_of(ctx.input().world(), Vec::new(), &chosen)?;

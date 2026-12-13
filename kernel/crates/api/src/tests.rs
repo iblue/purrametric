@@ -7622,10 +7622,10 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     };
     assert_eq!(error.code, "Operation.Offset.Collapses");
     assert_eq!(error.objects.len(), 1);
-    // A distance of zero is no distance.
+    // A negative distance has no side: the direction chooses it.
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
-            spec: offset(faces.clone(), 0.0, false),
+            spec: offset(faces.clone(), -2.0, false),
             expressions: Vec::new(),
         },
         quality: None,
@@ -7633,7 +7633,7 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     let FeatureStatus::Failed { error } = &failed.features[2].status else {
         panic!("{:?}", failed.features[2].status);
     };
-    assert_eq!(error.code, "Parameter.LengthNotPositive");
+    assert_eq!(error.code, "Parameter.DistanceNegative");
 
     // Outwards by 2: a surface body of six faces beside the block.
     let spec = offset(faces.clone(), 2.0, false);

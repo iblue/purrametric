@@ -11,16 +11,17 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
 use pm_features::Located;
 use pm_features::{
-    BooleanFeature, BooleanSpec, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
-    ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary, MeowNurbsFeature, Motion,
-    OffsetSurfaceFeature, PlanarSurfaceFeature, ThickenFeature, ThickenSide, TransformFeature, TrimKeep,
-    TrimSurfaceFeature, TrimTool,
+    BooleanFeature, BooleanSpec, CopyOf, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
+    ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary, MeowNurbsFeature,
+    MirrorFeature, Motion, OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice, Seed, ThickenFeature, ThickenSide,
+    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::Continuity;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance};
 use pm_operations::MEOW_STRENGTH_DEFAULT;
+use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Closedness, EdgeId, FaceId, VertexId};
 
@@ -35,6 +36,21 @@ enum Facing {
     Same,
     /// The normals point opposite ways.
     Opposite,
+}
+
+/// A trim at a sheet as the kernel built it, for a mirror that does it again: the old mirror of a sheet that lies on
+/// its own image trimmed that sheet again with the mirrored tool of the trim that made it.
+///
+/// Invariant: `trim` names a Trim Surface of the part, `tool` the features of the part that built its tool sheet,
+/// `bodies` the bodies of that sheet as the trim took them. Established by [`Builder::trim_surface`].
+#[derive(Clone, Debug)]
+pub(super) struct Trimmed {
+    /// The Trim Surface.
+    trim: Name,
+    /// The features of the old feature that made the tool sheet.
+    tool: Vec<Name>,
+    /// The bodies of the tool sheet.
+    bodies: Vec<Name>,
 }
 
 impl Builder {
@@ -138,24 +154,68 @@ impl Builder {
         Ok(())
     }
 
-    /// Knits `sheets` into one sheet, a solid where the knit sheet is closed, as the old fills and mirrors join their
-    /// sheets: the sheet is the old sheet `key`, a solid joins the solid.
-    pub(super) fn knit_closing(&mut self, key: &str, sheets: Vec<Name>) -> Step {
-        let refs = sheets
+    /// Knits `sheets` as an old knit joined its sheets: where their boundary edges lie on each other, the rest kept
+    /// as pieces of its one body, which are bodies of their own here. Each group of the sheets that hang together
+    /// through boundary edges they share ([`OperationsWorld::knit_groups`]) becomes one Knit with `result`, the groups
+    /// and their sheets in the order of `sheets`; a group of one sheet stays as it is where `result` is a sheet and is
+    /// knit alone where it is a solid (a closed sheet becomes the solid, an open one fails as the old knit failed).
+    /// Sheets the kernel cannot group (a body that is no sheet, a failure of the table of the arrangement) are one
+    /// group, whose Knit fails with that error.
+    ///
+    /// # Returns
+    /// The names of the bodies the sheets became, or the failure of a Knit, which ends the part.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] for a sheet that is not in the state.
+    fn knit_groups(
+        &mut self,
+        sheets: &[Name],
+        result: KnitResult,
+    ) -> Result<Result<Vec<Name>, FeatureFailure>, TranslationError> {
+        let bodies = sheets
             .iter()
-            .map(|n| reference(self.state(), n.clone()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let name = self.part.new_feature_name(Token::Knit);
+            .map(|n| {
+                self.body_named(n)
+                    .ok_or_else(|| TranslationError::Unresolved(format!("no sheet {}", n.to_text())))
+            })
+            .collect::<Result<Vec<BodyId>, _>>()?;
+        let world = self.state().world();
+        let all_sheets = bodies.iter().all(|&b| world.body(b).kind() == BodyKind::Sheet);
+        let groups = if all_sheets {
+            world.knit_groups(&bodies).unwrap_or_else(|_| vec![bodies.clone()])
+        } else {
+            vec![bodies.clone()]
+        };
+        let groups: Vec<Vec<Name>> = groups
+            .iter()
+            .map(|group| group.iter().map(|&b| world.body(b).name().clone()).collect())
+            .collect();
         let before = self.body_names();
-        let at = self.part.insert(Feature::Knit(KnitFeature::new(
-            name.clone(),
-            refs.clone(),
-            KnitResult::Sheet,
-        )));
-        if let Err(failure) = self.part.regenerate(at) {
-            return Ok(Err(failure));
+        for group in groups {
+            if group.len() == 1 && result == KnitResult::Sheet {
+                continue;
+            }
+            let refs = group
+                .iter()
+                .map(|n| reference(self.state(), n.clone()))
+                .collect::<Result<Vec<_>, _>>()?;
+            let name = self.part.new_feature_name(Token::Knit);
+            if let Err(failure) = self.add(Feature::Knit(KnitFeature::new(name, refs, result))) {
+                return Ok(Err(failure));
+            }
         }
-        let made = self.left(&before, &sheets);
+        Ok(Ok(self.left(&before, sheets)))
+    }
+
+    /// Knits `sheets` as the old fills, mirrors and deleted faces joined their sheets ([`Builder::knit_groups`]): into
+    /// sheets, and into solids where every sheet that leaves is closed. The sheets are the old sheet `key`; the solids
+    /// join the solid.
+    pub(super) fn knit_closing(&mut self, key: &str, sheets: Vec<Name>) -> Step {
+        let first = self.part.features().len();
+        let made = match self.knit_groups(&sheets, KnitResult::Sheet)? {
+            Ok(made) => made,
+            Err(failure) => return Ok(Err(failure)),
+        };
         let closed = !made.is_empty()
             && made.iter().all(|n| {
                 self.body_named(n).is_some_and(|b| {
@@ -170,13 +230,13 @@ impl Builder {
             self.surfaces.insert(key.to_string(), made);
             return Ok(Ok(()));
         }
-        self.part
-            .replace(at, Feature::Knit(KnitFeature::new(name, refs, KnitResult::Solid)));
-        if let Err(failure) = self.part.regenerate(at) {
-            return Ok(Err(failure));
+        while self.part.features().len() > first {
+            self.part.remove(self.part.features().len() - 1);
         }
-        let made = self.left(&before, &sheets);
-        Ok(self.join_solids(&made))
+        match self.knit_groups(&sheets, KnitResult::Solid)? {
+            Ok(made) => Ok(self.join_solids(&made)),
+            Err(failure) => Ok(Err(failure)),
+        }
     }
 
     /// The guides of an old fill (`guides`: curves of sketches and edges) and their strength (`guideStrength`, by
@@ -489,15 +549,11 @@ impl Builder {
         if !solid {
             return self.knit_closing(f.id(), sheets);
         }
-        let refs = sheets
-            .iter()
-            .map(|n| reference(self.state(), n.clone()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let name = self.part.new_feature_name(Token::Knit);
-        Ok(self.add(Feature::Knit(KnitFeature::new(name, refs, KnitResult::Solid))))
+        Ok(self.knit_groups(&sheets, KnitResult::Solid)?.map(|_| ()))
     }
 
-    /// An old `knit` of sheets by their keys as a Knit, a solid with `solid`; the solid joins the solid.
+    /// An old `knit` of sheets by their keys as Knits of the sheets that hang together ([`Builder::knit_groups`]),
+    /// solids with `solid`; the solids join the solid.
     pub(super) fn knit(&mut self, f: &OldFeature<'_>) -> Step {
         if f.get("tolerance").is_some() {
             return Err(unsupported("a knit with a tolerance of its own"));
@@ -512,24 +568,18 @@ impl Builder {
         if sheets.is_empty() {
             return Err(TranslationError::Unresolved("a knit of no surface".into()));
         }
-        let refs = sheets
-            .iter()
-            .map(|n| reference(self.state(), n.clone()))
-            .collect::<Result<Vec<_>, _>>()?;
         let result = if f.flag("solid") {
             KnitResult::Solid
         } else {
             KnitResult::Sheet
         };
-        let name = self.part.new_feature_name(Token::Knit);
-        let before = self.body_names();
-        if let Err(failure) = self.add(Feature::Knit(KnitFeature::new(name, refs, result))) {
-            return Ok(Err(failure));
-        }
+        let made = match self.knit_groups(&sheets, result)? {
+            Ok(made) => made,
+            Err(failure) => return Ok(Err(failure)),
+        };
         for key in &keys {
             self.surfaces.remove(*key);
         }
-        let made = self.left(&before, &sheets);
         match result {
             KnitResult::Solid => Ok(self.join_solids(&made)),
             KnitResult::Sheet => {
@@ -544,7 +594,8 @@ impl Builder {
     /// other with `flip`); with `mutual` and a tool sheet both sheets trimmed at each other ([`Builder::trim_mutual`]).
     /// With `deleteTool` a tool sheet is deleted after the trim; a plane is no body, and the old regeneration only took
     /// it from later references, which then failed there. `flipTool` concerns the tool of a mutual trim only, and a
-    /// `plane` beside a tool sheet is not used, as in the old regeneration.
+    /// `plane` beside a tool sheet is not used, as in the old regeneration. A trim at a tool sheet that is not mutual
+    /// is recorded for a mirror that does it again ([`Builder::mirror_on_image`]).
     ///
     /// # Errors
     /// [`TranslationError::Unresolved`] for a key without sheets, a trim without a tool or a side that is not read;
@@ -589,7 +640,7 @@ impl Builder {
         };
         let name = self.part.new_feature_name(Token::TrimSurface);
         let before = self.body_names();
-        let trim = TrimSurfaceFeature::new(name, targets, tool, kept_side(flip, facing));
+        let trim = TrimSurfaceFeature::new(name.clone(), targets, tool, kept_side(flip, facing));
         if let Err(failure) = self.add(Feature::TrimSurface(trim)) {
             return Ok(Err(failure));
         }
@@ -598,6 +649,14 @@ impl Builder {
         }
         let made = self.left(&before, &target_names);
         self.surfaces.insert(f.id().to_string(), made);
+        if let Some(key) = tool_key {
+            let trimmed = Trimmed {
+                trim: name,
+                tool: self.features.get(key).cloned().unwrap_or_default(),
+                bodies: tool_bodies.iter().map(|r| r.name().clone()).collect(),
+            };
+            self.trims.insert(f.id().to_string(), trimmed);
+        }
         if let (true, Some(key)) = (delete_tool, tool_key) {
             self.surfaces.remove(key);
             let name = self.part.new_feature_name(Token::DeleteBody);
@@ -672,6 +731,76 @@ impl Builder {
         Ok(Ok(()))
     }
 
+    /// An old `mirror` in `plane` of the sheets `keys`, of which those `on_image` lie on their own images. The old
+    /// mirror made no image of such a sheet: it trimmed the sheet again with the mirrored tool of the trim that made
+    /// it, and the sheet is the mirror's own. So it is a Mirror of the features of those trims and of the features
+    /// that built their tools: the tool regenerated as its mirror image, the trim done again with it on the same
+    /// sheet (a feature that is not a seed stays where it is). The images of the tools, which the old mirror never
+    /// made bodies, are deleted after it. The sheets are the old sheet of the mirror.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] where only some of the sheets lie on their images, and where a sheet on its
+    /// image was not made by a trim at a sheet (a trim at a plane, whose image the Mirror of the kernel does not
+    /// regenerate) or was made by a mutual trim.
+    pub(super) fn mirror_on_image(
+        &mut self,
+        f: &OldFeature<'_>,
+        plane: PlaneChoice,
+        keys: &[String],
+        on_image: &[String],
+    ) -> Step {
+        if keys.iter().any(|k| !on_image.contains(k)) {
+            return Err(unsupported(
+                "a mirror of sheets of which only some lie on their own images",
+            ));
+        }
+        // The old mirror merged images, and here it makes none.
+        f.unused(&["merge"]);
+        let mut seeds: Vec<Name> = Vec::new();
+        let mut tools: Vec<Name> = Vec::new();
+        for key in keys {
+            let trimmed = self
+                .trims
+                .get(key)
+                .ok_or_else(|| unsupported("a mirror of a sheet on its own image that no trim at a sheet made"))?;
+            for feature in trimmed.tool.iter().chain(std::iter::once(&trimmed.trim)) {
+                if !seeds.contains(feature) {
+                    seeds.push(feature.clone());
+                }
+            }
+            tools.extend(trimmed.bodies.iter().cloned());
+        }
+        let sheets: Vec<Name> = keys.iter().flat_map(|k| self.surfaces[k].clone()).collect();
+        let name = self.part.new_feature_name(Token::Mirror);
+        let before = self.body_names();
+        let mirror = MirrorFeature::new(name.clone(), plane, Seed::Features(seeds), false);
+        if let Err(failure) = self.add(Feature::Mirror(mirror)) {
+            return Ok(Err(failure));
+        }
+        let image = CopyOf {
+            owner: name,
+            instance: None,
+        };
+        let images: Vec<Name> = tools
+            .iter()
+            .map(|t| image.copied(t))
+            .filter(|n| self.body_named(n).is_some())
+            .collect();
+        let images = self.references_to(&images)?;
+        if !images.is_empty() {
+            let delete = self.part.new_feature_name(Token::DeleteBody);
+            if let Err(failure) = self.add(Feature::DeleteBody(DeleteBodyFeature::new(delete, images))) {
+                return Ok(Err(failure));
+            }
+        }
+        for key in keys {
+            self.surfaces.remove(key);
+        }
+        let made = self.left(&before, &sheets);
+        self.surfaces.insert(f.id().to_string(), made);
+        Ok(Ok(()))
+    }
+
     /// An old `cutWithSurface`: the solids cut at the sheet `surface`, as a Cut With Surface that keeps the part
     /// behind the side the old sheet faces (in front of it with `flip`). The sheet stays.
     ///
@@ -735,14 +864,15 @@ impl Builder {
         Ok(self.join_solids(&names))
     }
 
-    /// An old `surfacePlanar` of the curves of a sketch as a Planar Surface.
+    /// An old `surfacePlanar` of a sketch as a Planar Surface of the regions of its profile, which the old one filled
+    /// as an extrude takes them (curves that cross divide them).
     pub(super) fn planar_surface(&mut self, f: &OldFeature<'_>) -> Step {
         let sketch = self
             .sketches
             .get(f.text("sketch").unwrap_or_default())
             .cloned()
             .ok_or_else(|| TranslationError::Unresolved("no sketch of a planar surface".into()))?;
-        let boundary = self.curves(&sketch, None)?;
+        let boundary = self.regions(&sketch)?;
         let name = self.part.new_feature_name(Token::PlanarSurface);
         let before = self.body_names();
         let result = self.add(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, boundary)));
@@ -752,7 +882,8 @@ impl Builder {
     }
 
     /// An old `surfaceOffset` of faces as an Offset Surface, along the old normals of the faces (against them with
-    /// `flip`).
+    /// `flip`, and once more against them for a negative distance, which the old offset took as the other side); by 0
+    /// a copy of the faces.
     pub(super) fn offset_surface(&mut self, f: &OldFeature<'_>) -> Step {
         let mut faces = Vec::new();
         let mut located = Vec::new();
@@ -760,13 +891,19 @@ impl Builder {
             faces.extend(self.faces(f, name)?);
             located.extend(f.face_normals(name)?);
         }
+        let distance = f.number("distance", 0.0)?;
+        let behind = compare_exact(
+            distance,
+            0.0,
+            "a distance as the old file gives it: its sign is the side",
+        ) == Ordering::Less;
         let flip = match self.facing(&located)? {
-            Facing::Same => f.flag("flip"),
-            Facing::Opposite => !f.flag("flip"),
+            Facing::Same => f.flag("flip") != behind,
+            Facing::Opposite => f.flag("flip") == behind,
         };
+        let distance = distance.abs();
         let name = self.part.new_feature_name(Token::OffsetSurface);
         let before = self.body_names();
-        let distance = f.number("distance", 0.0)?;
         let result = self.add(Feature::OffsetSurface(OffsetSurfaceFeature::new(
             name, faces, distance, flip,
         )));

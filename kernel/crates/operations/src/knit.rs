@@ -8,7 +8,7 @@
 //! |---|---|
 //! | 1 Meeting | where the sheets meet: the table of the arrangement, one participant per sheet |
 //! | 2 Crossing | nothing may meet in the interior of a face ([`crossing`]) |
-//! | 3 Together | every sheet shares an edge with the others, directly or through others ([`apart`]) |
+//! | 3 Together | every sheet shares an edge with the others, directly or through others ([`together`]) |
 //! | 4 Splitting | edges split at the vertices of the others, and the pairs of counterparts (stamping) |
 //! | 5 Turning | no curve carries more than two edges ([`crowded`]); sheets turned so that the lanes of every pair run against each other ([`turned`]) |
 //! | 6 Joining | the pairs joined; a pair that would get more than two lanes fails |
@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
-use pm_numerics::Vec3;
+use pm_numerics::{DisjointSets, Vec3};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, ShellId, VertexId, World};
 
 use crate::arrangement::join::{join, seal_tolerances, separate_fans};
@@ -139,32 +139,61 @@ fn crossing(world: &World, table: &Table) -> Option<(FaceId, FaceId)> {
     None
 }
 
-/// The first sheet that shares no edge with the first one, neither directly nor through others: by the sections of
-/// edges that lie on edges of another sheet.
+/// The sets of the sheets that hang together through the edges they share, directly or through others, by the
+/// sections of edges that lie on edges of another sheet: member k is the sheet at position k of the participants.
 ///
 /// # Cost
-/// O(sheets · sections).
-fn apart(participants: &Participants, table: &Table, sheets: &[BodyId]) -> Option<BodyId> {
-    let mut reached = vec![false; sheets.len()];
-    reached[0] = true;
-    let mut grew = true;
-    while grew {
-        grew = false;
-        for section in &table.sections {
-            let SectionPartner::OnEdge { edge, .. } = &section.partner else {
-                continue;
-            };
-            let (Some(a), Some(b)) = (participants.of_edge(section.edge), participants.of_edge(*edge)) else {
-                continue;
-            };
-            if reached[a.0] != reached[b.0] {
-                reached[a.0] = true;
-                reached[b.0] = true;
-                grew = true;
-            }
+/// O(sheets + sections · α(sheets)).
+fn together(participants: &Participants, table: &Table, sheets: usize) -> DisjointSets {
+    let mut sets = DisjointSets::new(sheets);
+    for section in &table.sections {
+        let SectionPartner::OnEdge { edge, .. } = &section.partner else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (participants.of_edge(section.edge), participants.of_edge(*edge)) {
+            sets.union(a.0, b.0);
         }
     }
-    reached.iter().position(|&is| !is).map(|k| sheets[k])
+    sets
+}
+
+/// The participants of knitting `sheets`, one per sheet with all its faces, embedded, imprinting faces.
+///
+/// # Preconditions
+/// At least two sheets.
+fn participants(world: &World, sheets: &[BodyId]) -> Participants {
+    let specs = sheets
+        .iter()
+        .map(|&sheet| ParticipantSpec {
+            faces: world.body(sheet).faces().map(|f| f.id()).collect(),
+            imprint: Imprint::Faces,
+            embedded: true,
+            continued: Vec::new(),
+        })
+        .collect();
+    Participants::new(world, specs)
+}
+
+/// Asserts that `sheets` are sheets of `world`, at least one, each named once.
+fn assert_sheets(world: &World, sheets: &[BodyId]) {
+    assert!(!sheets.is_empty(), "at least one sheet is knit");
+    for (k, &sheet) in sheets.iter().enumerate() {
+        assert!(
+            world.body(sheet).kind() == BodyKind::Sheet && !sheets[..k].contains(&sheet),
+            "the bodies to knit are sheets, each named once"
+        );
+    }
+}
+
+/// See [`crate::OperationsWorld::knit_groups`].
+pub(crate) fn knit_groups(world: &World, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError> {
+    assert_sheets(world, sheets);
+    if sheets.len() == 1 {
+        return Ok(vec![sheets.to_vec()]);
+    }
+    let participants = participants(world, sheets);
+    let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
+    Ok(together(&participants, &table, sheets.len()).groups_of(sheets))
 }
 
 /// The edges of the first pairs of counterparts that put more than two edges on one curve: an edge with two
@@ -251,32 +280,19 @@ fn turned(
 
 /// See [`crate::OperationsWorld::knit`].
 pub(crate) fn knit(world: &mut World, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
-    assert!(!sheets.is_empty(), "at least one sheet is knit");
-    for (k, &sheet) in sheets.iter().enumerate() {
-        assert!(
-            world.body(sheet).kind() == BodyKind::Sheet && !sheets[..k].contains(&sheet),
-            "the bodies to knit are sheets, each named once"
-        );
-    }
+    assert_sheets(world, sheets);
     let body = sheets[0];
     let mut joined: Vec<EdgeId> = Vec::new();
     if sheets.len() > 1 {
-        let specs = sheets
-            .iter()
-            .map(|&sheet| ParticipantSpec {
-                faces: world.body(sheet).faces().map(|f| f.id()).collect(),
-                imprint: Imprint::Faces,
-                embedded: true,
-                continued: Vec::new(),
-            })
-            .collect();
-        let participants = Participants::new(world, specs);
+        let participants = participants(world, sheets);
         let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
         if let Some((a, b)) = crossing(world, &table) {
             return Err(KnitError::Crosses(a, b));
         }
-        if let Some(sheet) = apart(&participants, &table, sheets) {
-            return Err(KnitError::Apart(sheet));
+        // The first sheet that hangs together with the first one neither directly nor through others.
+        let mut sets = together(&participants, &table, sheets.len());
+        if let Some(k) = (1..sheets.len()).find(|&k| sets.find(k) != 0) {
+            return Err(KnitError::Apart(sheets[k]));
         }
         let stamped = Stamping::plan(world, &participants, &table)?.imprint(world)?;
         if let Some(edges) = crowded(&stamped) {

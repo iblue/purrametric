@@ -490,7 +490,7 @@ distance: number, } | { "type": "offsetSurface",
  */
 faces: Array<NameId>, 
 /**
- * How far the new body lies from them, in mm; above 0.
+ * How far the new body lies from them, in mm; not below 0, and at 0 the body is a copy of them.
  */
 distance: number, 
 /**

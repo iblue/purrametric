@@ -28,6 +28,7 @@ What the old regeneration did before it solved is no condition of the solver and
 | a point | a point at its solved place, carried through space from the old frame of the sketch into the frame this kernel gives the sketch on the same plane |
 | two points related by `coincident` or `concentric` | one point: this kernel holds two points together by making them one. It lies where the first fixed point of the group lies, else its first point |
 | two points within the join distance (the smallest edge the kernel builds, 10⁻⁴ mm) | one point, so that the regions close where the old profiles closed |
+| in a planar sketch, a free end of a curve (one no other end of a curve shares) within the gap of the old profile (1 µm) of the end of another curve | the place of the nearest such end, with every point at its place: the old profile ended the curve there. Free ends of lines go first, then those of other curves, each in the order of the file, and a joined end is no longer free; a curve whose free end lies within the gap of its own other end stays as it is. An end on the inside of another curve counts as free, where the old profile split that curve at it (*decided while translating old files, to be confirmed by the user*) |
 | the origin `O`, where its place is the origin of this kernel's frame | the origin of the sketch |
 | a fixed point (`fixed`), also the origin where it lies elsewhere | the point, held by `Fix` |
 | an inner control point of a spline | a point of its own, also where another point lies: only ends join by their place |

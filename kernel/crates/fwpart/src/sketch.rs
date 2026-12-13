@@ -25,9 +25,9 @@
 //! in several planes (a cap cut in two at different heights), of which the old kernel took one.
 //!
 //! Ends of entities that lie within [`JOIN_DISTANCE`] of each other in the kernel's frame are one point, so that the
-//! regions close where the old profiles did; so are two points the old sketch relates as coincident. The old origin
-//! (`O`) is the origin of the kernel's sketch where it lies there, and a point at its place joins it as it joins any
-//! point.
+//! regions close where the old profiles did; so are two points the old sketch relates as coincident, and a free end of
+//! a curve within [`PROFILE_GAP`] of the end of another, which the old profile ended there. The old origin (`O`) is
+//! the origin of the kernel's sketch where it lies there, and a point at its place joins it as it joins any point.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -56,6 +56,11 @@ use crate::TranslationError;
 /// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
 /// edge the kernel could build between the ends.
 pub const JOIN_DISTANCE: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+
+/// The distance within which the profile of an old sketch ended a free end of a curve at the end of another, in mm: 1
+/// micron, a value of the old format. Its regions closed such a gap, which no snap of the old sketch closed (a curve
+/// converted from an edge of the model ending a third of a micron beside the vertex the next line was snapped to).
+pub const PROFILE_GAP: f64 = 1e-3;
 
 /// The lever over which the normal of an old sketch and that of the kernel's sketch on the same plane are compared, in
 /// mm: a millimetre of the plane, so that the linear resolution bounds the angle between them. Both come from the same
@@ -412,8 +417,9 @@ impl Builder {
     /// Adds the sketch feature `feature` makes of `name` and the sketch `blank` with the old sketch `f` on it, read by
     /// `reading`:
     ///
-    /// 1. **Points:** the points the old sketch relates as coincident take one place ([`constraints::unite`]); the old
-    ///    origin is the origin of the kernel's sketch where it lies there.
+    /// 1. **Points:** the points the old sketch relates as coincident take one place ([`constraints::unite`]); in a
+    ///    planar sketch the gaps its old profile closed are closed ([`close_gaps`]); the old origin is the origin of
+    ///    the kernel's sketch where it lies there.
     /// 2. **Geometry:** per old entity the entity of the kernel ([`entity`]), a leg of a control polygon left to the
     ///    kernel, which makes the polygon with its spline; then the points only constraints name.
     /// 3. **Constraints:** what the old solver held ([`Translated::held`]), added to the content of the sketch, which
@@ -441,6 +447,9 @@ impl Builder {
             .filter_map(|e| Some((text(e, "id")?, text(e, "c").or_else(|| text(e, "p"))?)))
             .collect();
         constraints::unite(f, reading.space, &mut reading.old, &|id| centers.get(id).copied())?;
+        if reading.space == SketchSpace::Planar {
+            close_gaps(f, &mut reading.old);
+        }
         let origin = Sketch::origin_name(&name);
         let mut points = Points::new();
         if let Ok(old_origin) = reading.point(Some(ORIGIN))
@@ -617,6 +626,121 @@ fn entity<'a>(
         (other, space) => return Err(unsupported(format!("the entity {other:?} of a {space:?} sketch"))),
     };
     Ok(Some(geometry))
+}
+
+/// Closes in `positions` (the places of the points of the old sketch `f` by id) the gaps its old profile closed: an end
+/// of a curve that no other end shares (a free end) and that lies within [`PROFILE_GAP`] of the end of another curve
+/// takes the place of the nearest such end, and so does every point at its place. As in the old profile, the free ends
+/// of lines go first and those of other curves after them, each in the order of the file, and an end that is joined is
+/// no longer free. A curve whose free end lies within the gap of its own other end hangs off by less than it: it stays
+/// as it is, and both its ends count as gone, as the old profile dropped it.
+///
+/// The ends are those of lines, arcs and open splines of both kinds that are not construction geometry; ends within
+/// [`JOIN_DISTANCE`] of each other are one, as [`Points`] joins them. **Limit:** an end that lies on the inside of
+/// another curve counts as free here, where the old profile split that curve at it.
+///
+/// # Cost
+/// O(ends²) per gap closed, over the few ends of a sketch.
+fn close_gaps<'a>(f: &OldFeature<'a>, positions: &mut BTreeMap<&'a str, Vec3>) {
+    // Per end of a curve: its point, the index of its curve and whether that is a line.
+    let mut ends: Vec<(&'a str, usize, bool)> = Vec::new();
+    for (k, e) in f
+        .get("entities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let text = |key: &str| e.get(key).and_then(Value::as_str);
+        let flag = |key: &str| e.get(key).and_then(Value::as_bool) == Some(true);
+        if e.get("leg").is_some() || flag("construction") {
+            continue;
+        }
+        let listed = || e.get("pts").and_then(Value::as_array).into_iter().flatten();
+        let (first, last, line) = match text("type") {
+            Some("line") => (text("p1"), text("p2"), true),
+            Some("arc") => (text("p1"), text("p2"), false),
+            Some("spline" | "cvspline") if !flag("closed") => (
+                listed().next().and_then(Value::as_str),
+                listed().last().and_then(Value::as_str),
+                false,
+            ),
+            _ => continue,
+        };
+        for id in [first, last].into_iter().flatten() {
+            if let Some((&id, _)) = positions.get_key_value(id) {
+                ends.push((id, k, line));
+            }
+        }
+    }
+    // Per end the first end at its place, which stands for the place, and per such end the number of ends there.
+    let mut node: Vec<usize> = (0..ends.len()).collect();
+    for i in 0..ends.len() {
+        let at = positions[ends[i].0];
+        if let Some(j) = (0..i).find(|&j| node[j] == j && positions[ends[j].0].coincides(at, JOIN_DISTANCE)) {
+            node[i] = j;
+        }
+    }
+    // Per place the number of ends there, and per end whether its curve is left (not dropped as hanging off).
+    let mut degree = vec![0usize; ends.len()];
+    for &n in &node {
+        degree[n] += 1;
+    }
+    let mut left = vec![true; ends.len()];
+    loop {
+        // The place nearest to the free end `i` within the gap, of the ends still there; of two at one distance the
+        // first, as either closes the gap.
+        let nearest = |i: usize| {
+            let at = positions[ends[i].0];
+            let mut best: Option<(usize, f64)> = None;
+            for n in (0..ends.len()).filter(|&n| node[n] == n && n != node[i] && degree[n] > 0) {
+                let distance = positions[ends[n].0].dist(at);
+                // A gap as wide as the old bound to the resolution is closed: a region that closes is what the old
+                // profile made of such a sketch.
+                let within = match compare_with_tolerance(distance, PROFILE_GAP, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+                let nearer = best.is_none_or(|(_, d)| match compare_with_tolerance(distance, d, LINEAR_RESOLUTION) {
+                    Comparison::Less => true,
+                    Comparison::Within | Comparison::Greater => false,
+                });
+                if within && nearer {
+                    best = Some((n, distance));
+                }
+            }
+            best.map(|(n, _)| n)
+        };
+        let free = |line: bool| {
+            (0..ends.len())
+                .filter(|&i| left[i] && ends[i].2 == line && degree[node[i]] == 1)
+                .find_map(|i| nearest(i).map(|n| (i, n)))
+        };
+        let Some((i, n)) = free(true).or_else(|| free(false)) else {
+            break;
+        };
+        let other = (0..ends.len()).find(|&j| j != i && ends[j].1 == ends[i].1);
+        if let Some(j) = other.filter(|&j| node[j] == n) {
+            degree[node[i]] -= 1;
+            degree[n] -= 1;
+            (left[i], left[j]) = (false, false);
+            continue;
+        }
+        let (from, to) = (positions[ends[i].0], positions[ends[n].0]);
+        for place in positions.values_mut() {
+            if place.coincides(from, JOIN_DISTANCE) {
+                *place = to;
+            }
+        }
+        let gone = node[i];
+        degree[n] += degree[gone];
+        degree[gone] = 0;
+        for at in &mut node {
+            if *at == gone {
+                *at = n;
+            }
+        }
+    }
 }
 
 /// The arc of an old 3D sketch about `c` from `a` to `b` (in the kernel's frame): the minor arc, its middle where the

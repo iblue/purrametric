@@ -736,6 +736,40 @@ impl ParameterError {
             Err(ParameterError::LengthNotPositive { length })
         }
     }
+
+    /// Checks a distance without a sign as the user gave it (how far faces move or a sheet lies from them, on the side
+    /// a flag chooses) against the rule of such a parameter: not below 0, since a negative one is the other side,
+    /// while 0 is a result of its own (the faces where they are); and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::DistanceNegative`] for a distance below 0, infinite or NaN.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    ///
+    /// for distance in [2.0, 0.0] {
+    ///     assert_eq!(ParameterError::check_distance(distance), Ok(()));
+    /// }
+    /// for distance in [-2.0, f64::INFINITY] {
+    ///     assert_eq!(ParameterError::check_distance(distance), Err(ParameterError::DistanceNegative { distance }));
+    /// }
+    /// assert!(matches!(ParameterError::check_distance(f64::NAN), Err(ParameterError::DistanceNegative { .. })));
+    /// ```
+    pub fn check_distance(distance: f64) -> Result<(), ParameterError> {
+        // NaN is not finite, so it is refused before the comparison, which takes numbers only.
+        let valid = distance.is_finite()
+            && compare_exact(
+                distance,
+                0.0,
+                "a distance as the user gave it, checked against the rule of the parameter: it has no sign",
+            ) != Ordering::Less;
+        if valid {
+            Ok(())
+        } else {
+            Err(ParameterError::DistanceNegative { distance })
+        }
+    }
 }
 
 impl ParameterError {

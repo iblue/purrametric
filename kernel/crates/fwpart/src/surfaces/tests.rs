@@ -1,5 +1,7 @@
-//! Tests of the translation of old trims and cuts at sheets: the side each keeps by the old normal and its flags, the
-//! tool a trim deletes, the mutual trim as five features of the kernel, and the cut of the solid at a sheet.
+//! Tests of the translation of old sheet features: the side a trim or a cut keeps by the old normal and its flags,
+//! the tool a trim deletes, the mutual trim as five features of the kernel, the cut of the solid at a sheet, the knits
+//! of the sheets that meet, the mirror of a sheet onto its own image, planar surfaces and the offset by 0. Where a test
+//! names what the earlier kernel built of its old part, the part is located as the earlier code base located it.
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -8,7 +10,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::BodyKind;
 use serde_json::{Value, json};
 
-use crate::tests::{block, translate};
+use crate::tests::{Translated, block, bounds, kinds, translate};
 
 /// The old sketch `id` on the standard plane `plane` with the line from `from` to `to`.
 fn line(id: &str, plane: &str, from: [f64; 2], to: [f64; 2]) -> Value {
@@ -42,7 +44,7 @@ fn located(key: &str, at: [f64; 3], normal: [f64; 3]) -> Value {
 
 /// The kinds of the bodies of the last state of `translation` with their volumes (of a solid) or areas (of a sheet),
 /// in the order of the state.
-fn measures(translation: &crate::tests::Translated) -> Vec<(BodyKind, f64)> {
+fn measures(translation: &Translated) -> Vec<(BodyKind, f64)> {
     let state = translation.part.current();
     state
         .bodies()
@@ -235,4 +237,292 @@ fn a_cut_with_surface_without_a_solid_is_not_translated() {
         translate(features),
         Err(crate::TranslationError::Unresolved(_))
     ));
+}
+
+// The knits, the mirror onto its own image, planar surfaces and the offset: the earlier kernel's areas are those of
+// its display mesh, which for planar faces bounded by lines are the areas of the sheets.
+
+/// The number of sheets of the last state of a translation and their area together.
+fn sheets(translation: &Translated) -> (usize, f64) {
+    let areas: Vec<f64> = measures(translation)
+        .into_iter()
+        .filter(|&(kind, _)| kind == BodyKind::Sheet)
+        .map(|(_, area)| area)
+        .collect();
+    (areas.len(), areas.iter().sum())
+}
+
+/// Asserts that `got` is `expected` to a millionth of it.
+fn assert_area(got: f64, expected: f64) {
+    assert!(near(got, expected), "{got} instead of {expected}");
+}
+
+/// The old sketch `id` on the old front plane (the x-y plane) of one line from `from` to `to`, located there.
+fn line_on_front(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
+    let mut sketch = line(id, "front", from, to);
+    sketch["located"] = json!({
+        "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]},
+        "points": {"p1": from, "p2": to}
+    });
+    sketch
+}
+
+/// The old surface extrude `id` of the sketch `sketch` along +z by `depth`, located.
+fn extruded(id: &str, sketch: &str, depth: f64) -> Value {
+    json!({
+        "id": id, "type": "surfaceExtrude", "sketch": sketch, "end": "blind", "depth": depth,
+        "located": {"direction": [0, 0, 1]}
+    })
+}
+
+/// The old strip from `from` to `to` on the front plane, 5 high, mirrored at the old right plane (the plane x = 0) and
+/// merged with its image, as the earlier code base located it.
+fn mirrored_strip(from: [f64; 2], to: [f64; 2]) -> Vec<Value> {
+    vec![
+        line_on_front("F1", from, to),
+        extruded("F2", "F1", 5.0),
+        json!({
+            "id": "F3", "type": "mirror", "seeds": ["F2"], "plane": {"kind": "std", "id": "right"},
+            "located": {"onImage": []}
+        }),
+    ]
+}
+
+#[test]
+fn a_merged_mirror_knits_a_sheet_to_its_image_where_they_meet_and_keeps_them_apart_where_not() {
+    // The earlier kernel: one sheet F3 of two faces, 100 in both cases.
+    let meeting = translate(mirrored_strip([0.0, 0.0], [10.0, 0.0])).expect("translated");
+    assert!(meeting.result.is_ok(), "{:?}", meeting.result);
+    assert_eq!(kinds(&meeting), ["Sketch", "Extrude", "Mirror", "Knit"]);
+    let (count, area) = sheets(&meeting);
+    assert_eq!(count, 1);
+    assert_area(area, 100.0);
+    // Apart, the general case gives each group of one sheet: no knit, the sheet and its image beside each other.
+    let apart = translate(mirrored_strip([10.0, 0.0], [20.0, 0.0])).expect("translated");
+    assert!(apart.result.is_ok(), "{:?}", apart.result);
+    assert_eq!(kinds(&apart), ["Sketch", "Extrude", "Mirror"]);
+    let (count, area) = sheets(&apart);
+    assert_eq!(count, 2);
+    assert_area(area, 100.0);
+}
+
+#[test]
+fn an_old_knit_joins_the_sheets_that_meet_and_keeps_a_sheet_that_meets_none_beside_them() {
+    // An L of two strips and a strip far from it, one old sheet; a strip on the open end of the L, another; knit. The
+    // earlier kernel: one sheet F5 of four faces, 200.
+    let mut features = vec![json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [
+            {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 10, "y": 0}, {"id": "p3", "x": 10, "y": 10},
+            {"id": "p4", "x": 30, "y": 0}, {"id": "p5", "x": 40, "y": 0}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+            {"id": "e3", "type": "line", "p1": "p4", "p2": "p5"}
+        ],
+        "constraints": [],
+        "located": {
+            "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]},
+            "points": {"p1": [0, 0], "p2": [10, 0], "p3": [10, 10], "p4": [30, 0], "p5": [40, 0]}
+        }
+    })];
+    features.push(extruded("F2", "F1", 5.0));
+    features.push(line_on_front("F3", [10.0, 10.0], [0.0, 10.0]));
+    features.push(extruded("F4", "F3", 5.0));
+    features.push(json!({"id": "F5", "type": "knit", "surfaces": ["F2", "F4"], "solid": false}));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        kinds(&translation).iter().filter(|k| k.as_str() == "Knit").count(),
+        1,
+        "one knit of the sheets that meet: {:?}",
+        kinds(&translation)
+    );
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 2);
+    assert_area(area, 200.0);
+}
+
+#[test]
+fn a_mirror_of_a_sheet_on_its_own_image_trims_it_again_with_the_image_of_the_tool() {
+    // A strip from x = -10 to 10, trimmed at the plane x = 5 by an extruded sheet that is deleted, the part beyond it
+    // cut off; mirrored at x = 0, where its image lies on it. The earlier kernel trims it again at x = -5: one sheet of
+    // 100.
+    let features = vec![
+        line_on_front("F1", [-10.0, 0.0], [10.0, 0.0]),
+        extruded("F2", "F1", 10.0),
+        json!({
+            "id": "F3", "type": "sketch", "plane": {"kind": "std", "id": "top"},
+            "points": [{"id": "p1", "x": 5, "y": -20}, {"id": "p2", "x": 5, "y": 20}],
+            "entities": [{"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}], "constraints": [],
+            "located": {
+                "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 0, -1], "z": [0, 1, 0]},
+                "points": {"p1": [5, -20], "p2": [5, 20]}
+            }
+        }),
+        json!({
+            "id": "F4", "type": "surfaceExtrude", "sketch": "F3", "end": "mid", "depth": 20,
+            "located": {"direction": [0, 1, 0]}
+        }),
+        json!({
+            "id": "F5", "type": "trimSurface", "surfaces": ["F2"], "toolSurface": "F4", "flip": true,
+            "deleteTool": true,
+            "located": {"sheets": {
+                "F2": [{"name": "F2.S.e1", "at": [-3.633802276324186, 0, 4.73250516799596], "normal": [0, -1, 0]}],
+                "F4": [{"name": "F4.S.e1", "at": [5, -0.53498966400808, 7.267604552648372], "normal": [1, 0, 0]}]
+            }}
+        }),
+        json!({
+            "id": "F6", "type": "mirror", "seeds": ["F5"], "plane": {"kind": "std", "id": "right"},
+            "located": {
+                "sheets": {
+                    "F5": [{"name": "F2.S.e1", "at": [-5.2253517072431395, 0, 4.73250516799596], "normal": [0, -1, 0]}]
+                },
+                "onImage": ["F5"]
+            }
+        }),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        kinds(&translation),
+        [
+            "Sketch",
+            "Extrude",
+            "Sketch",
+            "Extrude",
+            "TrimSurface",
+            "DeleteBody",
+            "Mirror",
+            "DeleteBody"
+        ]
+    );
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 1, "the image of the tool is deleted");
+    assert_area(area, 100.0);
+    let all = bounds(&translation);
+    assert!(
+        (all.min.x + 5.0).abs() < 1e-6 && (all.max.x - 5.0).abs() < 1e-6,
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_mirror_of_a_sheet_on_its_image_that_no_trim_at_a_sheet_made_is_unsupported() {
+    // A strip symmetric to the plane x = 0, mirrored there: the old regeneration failed it (a mirror onto itself).
+    let mut features = mirrored_strip([-10.0, 0.0], [10.0, 0.0]);
+    features[2]["located"]["onImage"] = json!(["F2"]);
+    let Err(crate::TranslationError::Unsupported(what)) = translate(features).map(|_| ()) else {
+        panic!("unsupported");
+    };
+    assert!(what.contains("no trim at a sheet"), "{what}");
+}
+
+#[test]
+fn an_old_planar_surface_fills_the_regions_of_its_sketch() {
+    // A circle of radius 10 and a line across it beyond its rim: the line divides the disc, its ends dangle. The
+    // earlier kernel fills the disc, its display mesh 313.52 of the 314.16 of the disc.
+    let features = vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": [{"id": "c", "x": 0, "y": 0}, {"id": "p1", "x": -15, "y": 0}, {"id": "p2", "x": 15, "y": 0}],
+            "entities": [
+                {"id": "e1", "type": "circle", "c": "c", "r": 10}, {"id": "e2", "type": "line", "p1": "p1", "p2": "p2"}
+            ],
+            "constraints": [],
+            "located": {
+                "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]},
+                "points": {"c": [0, 0], "p1": [-15, 0], "p2": [15, 0]}
+            }
+        }),
+        json!({"id": "F2", "type": "surfacePlanar", "sketch": "F1"}),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let (_, area) = sheets(&translation);
+    assert_area(area, std::f64::consts::PI * 100.0);
+}
+
+#[test]
+fn an_old_offset_by_0_is_a_copy_and_one_by_a_negative_distance_lies_on_the_other_side() {
+    // A strip 10 × 5 in the plane y = 0 whose old normal points to −y, offset by −2 and by 0. The earlier kernel: three
+    // sheets of 50, the one by −2 behind the strip, in y = 2.
+    let located = json!({"faces": {"F2.S.e1": [
+        {"name": "F2.S.e1", "at": [3.183098861837907, 0, 2.36625258399798], "normal": [0, -1, 0]}
+    ]}});
+    let offset = |id: &str, distance: f64| {
+        json!({
+            "id": id, "type": "surfaceOffset", "faces": ["F2.S.e1"], "distance": distance, "flip": false,
+            "located": located.clone()
+        })
+    };
+    let features = vec![
+        line_on_front("F1", [0.0, 0.0], [10.0, 0.0]),
+        extruded("F2", "F1", 5.0),
+        offset("F3", -2.0),
+        offset("F4", 0.0),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        kinds(&translation),
+        ["Sketch", "Extrude", "OffsetSurface", "OffsetSurface"]
+    );
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 3);
+    assert_area(area, 150.0);
+    let all = bounds(&translation);
+    assert!(all.min.y.abs() < 1e-9 && (all.max.y - 2.0).abs() < 1e-9, "{all:?}");
+}
+
+#[test]
+fn an_old_planar_surface_closes_the_gaps_its_profile_closed() {
+    // A rectangle of 20 × 10 whose last line ends at (0.0003, 0.0002), a third of a micron beside the start of the
+    // first, and a line on its top that ends nowhere. The old profile laid the start of the first line, a free end of a
+    // line within its gap, onto the end of the last one: the earlier kernel fills 199.9965, the rectangle less the two
+    // slivers that cut off.
+    let at = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 10.0],
+        [0.0, 10.0],
+        [0.0003, 0.0002],
+        [5.0, 10.0],
+        [15.0004, 10.0],
+    ];
+    let ids = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    let points: Vec<Value> = ids
+        .iter()
+        .zip(at)
+        .map(|(id, [x, y])| json!({"id": id, "x": x, "y": y}))
+        .collect();
+    let located: serde_json::Map<String, Value> =
+        ids.iter().zip(at).map(|(id, xy)| (id.to_string(), json!(xy))).collect();
+    let lines = [
+        ("e1", "p1", "p2"),
+        ("e2", "p2", "p3"),
+        ("e3", "p3", "p4"),
+        ("e4", "p4", "p5"),
+        ("e5", "p6", "p7"),
+    ];
+    let entities: Vec<Value> = lines
+        .iter()
+        .map(|(id, p1, p2)| json!({"id": id, "type": "line", "p1": p1, "p2": p2}))
+        .collect();
+    let features = vec![
+        json!({
+            "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+            "points": points, "entities": entities, "constraints": [],
+            "located": {
+                "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]},
+                "points": located
+            }
+        }),
+        json!({"id": "F2", "type": "surfacePlanar", "sketch": "F1"}),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 1);
+    assert_area(area, 199.9965);
 }

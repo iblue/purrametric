@@ -20,8 +20,8 @@ type OffsetSpec = SpecOf<'offsetSurface'>;
 /** The distance of a new offset in millimetres: a gap that shows on a part of usual size. */
 export const DEFAULT_OFFSET_DISTANCE = 5;
 
-/** The code of the error of a distance that is not above zero. */
-const DISTANCE_FAILURE = 'Parameter.LengthNotPositive';
+/** The code of the error of a distance below zero; at zero the offset is a copy of the faces. */
+const DISTANCE_FAILURE = 'Parameter.DistanceNegative';
 
 /** The field of the faces to offset; a pick toggles one. */
 const FACES = nameListField<OffsetSpec>(

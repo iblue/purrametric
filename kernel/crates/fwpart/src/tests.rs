@@ -145,7 +145,7 @@ fn rows(translation: &Translated) -> Vec<(String, String)> {
 }
 
 /// The box of the bodies of the last state of a translation.
-fn bounds(translation: &Translated) -> Box3 {
+pub(crate) fn bounds(translation: &Translated) -> Box3 {
     let state = translation.part.current();
     let mut all = Box3::from_points([]);
     for &b in state.bodies() {
@@ -157,7 +157,7 @@ fn bounds(translation: &Translated) -> Box3 {
 }
 
 /// The kinds of the features of a translation, by the token of their names.
-fn kinds(translation: &Translated) -> Vec<String> {
+pub(crate) fn kinds(translation: &Translated) -> Vec<String> {
     translation
         .part
         .features()

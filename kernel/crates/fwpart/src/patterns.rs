@@ -6,7 +6,7 @@
 //! | The old feature copies | How the old copies stood | Here |
 //! |---|---|---|
 //! | features (`seeds`) | their tools applied to the solid with the operation of each, an added copy that touches nothing a lump of its own; their blends made again | [`Seed::Geometry`] of the features of the kernel they became; an added copy that touches no body of its scope fails the feature |
-//! | sheets (`seeds` that are keys of sheets) | a sheet of the feature's own; the images of a mirror with `merge` knit to the seeds, a solid where that closes them | [`Seed::Bodies`] of the sheets as new bodies, the sheet of the feature; a Knit after a mirror with `merge` |
+//! | sheets (`seeds` that are keys of sheets) | a sheet of the feature's own; the images of a mirror with `merge` knit to the seeds where they meet, a solid where that closes them; a seed of a mirror that lies on its own image trimmed again with the image of the tool of its trim | [`Seed::Bodies`] of the sheets as new bodies, the sheet of the feature; Knits of the sheets that meet after a mirror with `merge` ([`Builder::knit_closing`]); seeds on their images as [`Builder::mirror_on_image`] |
 //! | bodies (`bodies`) | each copy a lump of its own, also where it touches another; the copies of sheets the sheet of the feature | [`Seed::Bodies`] as new bodies, the copies of sheets the sheet of the feature |
 //! | the solid (a mirror with `body`, which reads neither `seeds` nor `bodies`) | the image of every lump; with `merge` united with the solid where their boxes overlap, else a lump of its own, also where it touches | [`Seed::Bodies`] of every solid as new bodies |
 //!
@@ -29,7 +29,7 @@
 //! | `skip` | the instances skipped, by the keys `i:j` the old pattern matched as text against the indices of its instances, counted from 1 along each direction; a key that matched none (the seed's, which the old pattern never placed, and one written otherwise) is left out |
 //! | `plane` (mirror) | the plane |
 //! | `body`, `merge` (mirror) | the first table; `merge`, which the old mirror read for sheets and the solid only, is on where it is not `false` |
-//! | `imagesNamed` (mirror) | which seeds that lie on their images the old mirror copied instead of trimming them again; the block `located` lists the others (`onImage`), and a mirror of such a sheet is unsupported |
+//! | `imagesNamed` (mirror) | which seeds that lie on their images the old mirror copied instead of trimming them again; the block `located` lists the others (`onImage`), which are trimmed again ([`Builder::mirror_on_image`]) |
 //!
 //! `num`, `seq` and `visible` belong to the old application; its regeneration did not read them.
 
@@ -101,8 +101,8 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Malformed`] for a mirror without a plane; those of [`Builder::plane_choice`] and of
-    /// [`Builder::copied`]; [`TranslationError::Unsupported`] for a sheet that lies on its own image (which the old
-    /// mirror trims again with the mirrored tool of the trim that made it).
+    /// [`Builder::copied`]; those of [`Builder::mirror_on_image`] for sheets that lie on their own images, which the
+    /// old mirror trimmed again with the mirrored tool of the trim that made them.
     pub(super) fn mirror(&mut self, f: &OldFeature<'_>) -> Step {
         let plane = f
             .get("plane")
@@ -119,18 +119,24 @@ impl Builder {
             // The old mirror merged the images of sheets and of the solid only.
             f.unused(&["merge"]);
         }
-        if let Copied::Sheets(keys, _) = &copied {
-            let on_image = f.located().and_then(|l| l.get("onImage")).and_then(Value::as_array);
-            if on_image.is_some_and(|list| {
-                list.iter()
-                    .any(|k| k.as_str().is_some_and(|k| keys.iter().any(|s| s == k)))
-            }) {
-                return Err(unsupported("a mirror of a sheet that lies on its own image"));
-            }
-        }
         // The seeds named here the old mirror copied instead of trimming them again where they lay on their images;
         // the block `located` lists the seeds it trimmed again (`onImage`), so the field changes nothing more.
         f.unused(&["imagesNamed"]);
+        if let Copied::Sheets(keys, _) = &copied {
+            let on_image: Vec<String> = f
+                .located()
+                .and_then(|l| l.get("onImage"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|k| keys.iter().any(|s| s == k))
+                .map(str::to_string)
+                .collect();
+            if !on_image.is_empty() {
+                return self.mirror_on_image(f, plane, keys, &on_image);
+            }
+        }
         let name = self.part.new_feature_name(Token::Mirror);
         let mirror = Feature::Mirror(MirrorFeature::new(name, plane, copied.seed(), false));
         self.copies(f, mirror, copied)

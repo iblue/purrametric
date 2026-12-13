@@ -39,6 +39,15 @@
 //! of both chains) with the continuity of the edge points of the feature, else of the feature, and a Knit of the rest
 //! and the fills: a solid where the body was a solid, else a solid where the knit sheet is closed.
 //!
+//! The old knit joined its sheets where their boundaries met and kept the pieces that met none as further shells of
+//! its one sheet; so did the merge of a mirror, a fill and a thickening, which knit their sheets as well. Every such
+//! knit becomes one Knit per group of the sheets that share boundary edges, directly or through others
+//! ([`pm_operations::OperationsWorld::knit_groups`]): a group of one sheet stays as it is, and a solid is asked of each
+//! group. A mirror of a sheet that lies on its own image (`located.onImage`, a sheet the old mirror trimmed again with
+//! the image of the tool it was trimmed with) is the Mirror of the features of that trim, its tool and the trim, as
+//! seeds, and a Delete Body of the image of the tool: the image of the trimmed sheet is trimmed by the image of the
+//! tool as the old mirror did. A planar surface fills the regions of its sketch, as the old one did.
+//!
 //! References name objects by the names of the earlier code base (`F2.C1`, the end cap of feature F2), which another
 //! kernel does not reproduce, and an edge also by a point near it (`{"faces": [...], "at": [x, y, z]}`, which the old
 //! regeneration takes only to choose among the edges of the faces named). So the file is first located by the earlier
@@ -95,9 +104,9 @@
 //! pattern makes as a new solid join the solids they touch by a Boolean, as the old solid took them, but for a copy of
 //! a body and an image of the solid without `merge`, which stayed lumps of their own (module `patterns`). A feature
 //! type, an option or a sketch entity the kernel lacks makes its feature unsupported: among them a mutual trim of
-//! several surfaces, a mirror of a sheet that lies on its own image (which the old mirror trims again), a plane of a
-//! curve without three points that span it (a circular edge without vertices), a knit with a tolerance of its own, cut
-//! thickening and rotating moves.
+//! several surfaces, a mirror of sheets of which only some lie on their own images or of one on its image that no
+//! trim at a sheet made or that a mutual trim made, a plane of a curve without three points that span it (a circular
+//! edge without vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
 //!
 //! # Where a translation ends
 //!
@@ -308,6 +317,7 @@ pub(crate) fn translate_part_document(
         planes: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         features: BTreeMap::new(),
+        trims: BTreeMap::new(),
     };
     // The features of the file before its rollback; all of them where it has none.
     let before_rollback = match document.get("rollback").and_then(Value::as_u64) {
@@ -419,8 +429,9 @@ enum Standing {
 
 /// The state of a translation.
 ///
-/// Invariant: every name in `sketches`, `planes` and `surfaces` is that of a feature or a body of `part` as the old
-/// feature of the key left it; every feature of `part` is computed, but one that failed and ended the translation.
+/// Invariant: every name in `sketches`, `planes`, `surfaces` and `trims` is that of a feature or a body of `part` as
+/// the old feature of the key left it; every feature of `part` is computed, but one that failed and ended the
+/// translation.
 /// Established by the translation of each feature.
 struct Builder {
     part: Part,
@@ -432,6 +443,8 @@ struct Builder {
     surfaces: BTreeMap<String, Vec<Name>>,
     /// Per id of an old feature the names of the features of the kernel it became.
     features: BTreeMap<String, Vec<Name>>,
+    /// Per key of an old sheet made by a trim at a sheet, that trim as the kernel built it.
+    trims: BTreeMap<String, surfaces::Trimmed>,
 }
 
 impl Builder {
@@ -454,7 +467,12 @@ impl Builder {
             Standing::Ran { followed } => followed && self.failed_before(f),
         };
         let first = self.part.features().len();
-        let kept = (self.sketches.clone(), self.planes.clone(), self.surfaces.clone());
+        let kept = (
+            self.sketches.clone(),
+            self.planes.clone(),
+            self.surfaces.clone(),
+            self.trims.clone(),
+        );
         // A translation that ran to its end has read every field it judged; one with a value left unread is a field
         // it does not translate.
         let step = match self.translate(f) {
@@ -462,7 +480,7 @@ impl Builder {
             other => other,
         };
         if let Err(error) = &step {
-            (self.sketches, self.planes, self.surfaces) = kept;
+            (self.sketches, self.planes, self.surfaces, self.trims) = kept;
             while self.part.features().len() > first {
                 self.part.remove(self.part.features().len() - 1);
             }
@@ -481,7 +499,7 @@ impl Builder {
         if !did_nothing {
             return step;
         }
-        (self.sketches, self.planes, self.surfaces) = kept;
+        (self.sketches, self.planes, self.surfaces, self.trims) = kept;
         for at in first..self.part.features().len() {
             self.part.suppress(at, true);
         }

@@ -1824,6 +1824,81 @@ pub trait OperationsWorld {
     /// ```
     fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError>;
 
+    /// The groups of `sheets` that hang together through the boundary edges they share, directly or through others:
+    /// the sheets that [`OperationsWorld::knit`] would join into one body, where it does not refuse them for lying
+    /// apart. Two sheets share an edge where a boundary edge of one lies on a boundary edge of the other, by the table
+    /// of the arrangement that knitting builds first; nothing else is asked (whether faces cross, whether more than
+    /// two edges lie on one curve), so a group may still fail to knit.
+    ///
+    /// | The sheets | Groups |
+    /// |---|---|
+    /// | one | that sheet |
+    /// | all hang together | one, all of them |
+    /// | one shares no boundary edge with another | a group of that sheet alone |
+    /// | they only cross, touch or lie on each other in a face | apart: a group each |
+    ///
+    /// # Parameters
+    /// - `sheets`: the sheets, in an order the groups keep.
+    ///
+    /// # Returns
+    /// The groups, each in the order of `sheets`, the groups by their first sheet in that order.
+    ///
+    /// # Preconditions
+    /// At least one body; every body is a sheet of this world, named once.
+    ///
+    /// # Errors
+    /// The failures of the table of the arrangement, as for [`OperationsWorld::knit`]:
+    /// [`KnitError::IntersectionFailed`], [`KnitError::ToleranceExceeded`], [`KnitError::BelowMinimumSize`]. The world
+    /// is never changed.
+    ///
+    /// # Cost
+    /// The table of the arrangement of the sheets, as the first step of [`OperationsWorld::knit`]: a question per
+    /// pair of their objects whose boxes meet; nothing for a single sheet.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// // Squares of side 10: one on the ground, one standing on its edge at x = 10, one on the ground far away.
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let square = |world: &mut World, corners: [Vec3; 4], normal: Vec3, n: u32| {
+    ///     let segments = (0..4)
+    ///         .map(|i| {
+    ///             let d = corners[(i + 1) % 4] - corners[i];
+    ///             ProfileSegment {
+    ///                 curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///                 t0: 0.0,
+    ///                 t1: d.length(),
+    ///                 direction: Direction::Along,
+    ///                 name: named(Token::Line, 10 * n + i as u32),
+    ///             }
+    ///         })
+    ///         .collect();
+    ///     let frame = Frame::new(corners[0], normal, corners[1] - corners[0]).expect("not parallel");
+    ///     let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    ///     world
+    ///         .planar_sheet(Plane::new(frame), &loops, named(Token::Face, n), named(Token::Body, n))
+    ///         .expect("the corners match")
+    /// };
+    /// let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    /// let mut world = World::new();
+    /// let away = [p(50.0, 0.0, 0.0), p(60.0, 0.0, 0.0), p(60.0, 10.0, 0.0), p(50.0, 10.0, 0.0)];
+    /// let on_ground = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(10.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
+    /// let upright = [p(10.0, 0.0, 0.0), p(10.0, 0.0, 10.0), p(10.0, 10.0, 10.0), p(10.0, 10.0, 0.0)];
+    /// let far = square(&mut world, away, Vec3::Z, 1);
+    /// let floor = square(&mut world, on_ground, Vec3::Z, 2);
+    /// let wall = square(&mut world, upright, Vec3::X, 3);
+    ///
+    /// let groups = world.knit_groups(&[far, floor, wall]).expect("the table is built");
+    /// assert_eq!(groups, vec![vec![far], vec![floor, wall]]);
+    /// ```
+    fn knit_groups(&self, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError>;
+
     /// The skin of `faces` at `distance`: their offset along their normals as a new sheet, towards the side the faces
     /// face for a positive distance and behind them for a negative one. The offset keeps the topology and replaces
     /// the geometry: every face lies on the offset of its surface, every edge where the offsets of its faces meet,
@@ -1845,7 +1920,8 @@ pub trait OperationsWorld {
     ///
     /// # Parameters
     /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
-    /// - `distance`: the signed distance, in mm.
+    /// - `distance`: the signed distance, in mm; at 0 every image is the object itself, and the sheets are a copy of
+    ///   the faces.
     /// - `name`: the name of the new sheets and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
@@ -1854,7 +1930,7 @@ pub trait OperationsWorld {
     /// faces that share no edge become sheets of their own, also where they share a vertex.
     ///
     /// # Preconditions
-    /// At least one face, each named once; `distance` is finite and not zero.
+    /// At least one face, each named once; `distance` is finite.
     ///
     /// # Errors
     /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face;
@@ -3233,6 +3309,10 @@ impl OperationsWorld for World {
 
     fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
         knit::knit(self, sheets, solid)
+    }
+
+    fn knit_groups(&self, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError> {
+        knit::knit_groups(self, sheets)
     }
 
     fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {

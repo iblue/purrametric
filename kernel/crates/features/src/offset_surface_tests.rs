@@ -88,17 +88,54 @@ fn the_walls_of_a_box_are_offset_to_either_side_as_a_new_sheet() {
 }
 
 #[test]
-fn a_distance_that_is_not_positive_is_refused() {
-    for distance in [0.0, -2.0, f64::INFINITY] {
+fn a_distance_below_0_or_not_finite_is_refused() {
+    for distance in [-2.0, f64::INFINITY, f64::NAN] {
         let mut part = box_walls();
         let walls = faces(last(&part));
         let failed = offset(&mut part, &walls, distance, false);
         assert!(
             matches!(
                 failed,
-                Err(FeatureError::Parameter(ParameterError::LengthNotPositive { .. }))
+                Err(FeatureError::Parameter(ParameterError::DistanceNegative { .. }))
             ),
             "{distance}: {failed:?}"
+        );
+    }
+}
+
+#[test]
+fn the_walls_offset_by_0_are_a_copy_of_them_on_either_side() {
+    // The general case at the distance 0: a new sheet of four faces on the surfaces of the walls, 600 of area, named
+    // as every offset is; the side changes nothing.
+    for flip in [false, true] {
+        let mut part = box_walls();
+        let walls = faces(last(&part));
+        let at = offset(&mut part, &walls, 0.0, flip).expect("the walls have a copy");
+        let state = part.state_after(at).expect("computed");
+        assert_eq!(state.bodies().len(), 2, "the walls and their copy");
+        let world = state.world();
+        let (original, copy) = (world.body(state.bodies()[0]), world.body(state.bodies()[1]));
+        assert_eq!(copy.kind(), BodyKind::Sheet);
+        assert_eq!(
+            (copy.faces().count(), copy.edges().count(), copy.vertices().count()),
+            (4, 12, 8)
+        );
+        for face in copy.faces() {
+            assert!(
+                original.faces().any(|wall| wall.surface() == face.surface()),
+                "every face on the surface of a wall"
+            );
+        }
+        let feature = part.features()[at].header().name().clone();
+        assert!(copy.faces().all(|f| {
+            walls
+                .iter()
+                .any(|wall| f.name() == &Name::created(feature.clone(), Token::Face, vec![wall.clone()]))
+        }));
+        let area = areas(state);
+        assert!(
+            (area[0] - 600.0).abs() < 1e-6 && (area[1] - 600.0).abs() < 1e-6,
+            "{area:?}"
         );
     }
 }

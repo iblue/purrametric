@@ -15,8 +15,8 @@ use crate::regeneration::Regeneration;
 
 /// Faces offset by a distance as new sheets, one per connected piece.
 ///
-/// Invariant: at least one reference. Established by [`OffsetSurfaceFeature::new`]. That the distance is positive is
-/// checked when it regenerates.
+/// Invariant: at least one reference. Established by [`OffsetSurfaceFeature::new`]. That the distance is not below 0
+/// is checked when it regenerates.
 ///
 /// # Cost
 /// The header, the distance, the side and a pointer per face: about 60 bytes plus 8 per face.
@@ -34,7 +34,7 @@ impl OffsetSurfaceFeature {
     /// # Parameters
     /// - `name`: the name of the feature.
     /// - `faces`: references to the faces to offset, of sheets or of solids.
-    /// - `distance`: how far the new sheet lies from them, in mm.
+    /// - `distance`: how far the new sheet lies from them, in mm; at 0 it is a copy of them.
     /// - `flip`: whether it lies behind the faces; otherwise on the side they face.
     ///
     /// # Returns
@@ -112,25 +112,25 @@ impl OffsetSurfaceFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Checking** the distance: above 0 and finite.
+    /// 1. **Checking** the distance: not below 0 and finite.
     /// 2. **Resolving:** every reference with [`Need::Many`] to faces, double hits removed.
     /// 3. **The skin** ([`OperationsWorld::offset_faces`]) at the distance, on the side the faces face or, flipped,
     ///    behind them: a new sheet `Body()` per connected piece of the faces chosen, with a face `Face(source)` per
     ///    face, on the offset of its surface; every edge where the offsets of its faces meet, every vertex where its
-    ///    edges meet.
+    ///    edges meet. At the distance 0 every image is the object itself: the sheets are a copy of the faces.
     /// 4. **Naming** at the end of the feature, as for every feature: the edges and the vertices of the new sheets, and
     ///    the sheets where there are several.
     ///
     /// # Errors
-    /// [`ParameterError::LengthNotPositive`] for a distance not above 0; [`FeatureError::Reference`] for a face that
-    /// does not resolve; [`FeatureError::Operation`] with the error of the operation and the face, the edge or the
-    /// vertex it names: a surface without an offset at the distance, an edge that keeps no length or is lost, a
+    /// [`ParameterError::DistanceNegative`] for a distance below 0 or not finite; [`FeatureError::Reference`] for a
+    /// face that does not resolve; [`FeatureError::Operation`] with the error of the operation and the face, the edge
+    /// or the vertex it names: a surface without an offset at the distance, an edge that keeps no length or is lost, a
     /// vertex whose edges no longer meet in one point.
     ///
     /// # Cost
     /// The resolutions, and the operation: per face an offset of its surface, per sharp edge an intersection.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        ParameterError::check_length(self.distance).map_err(FeatureError::Parameter)?;
+        ParameterError::check_distance(self.distance).map_err(FeatureError::Parameter)?;
         let mut faces: Vec<FaceId> = Vec::new();
         for index in 0..self.faces.len() {
             for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
