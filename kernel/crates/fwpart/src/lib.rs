@@ -11,7 +11,7 @@
 //! | `sweep` | Sweep |
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer: the distances of a chamfer, also the one of an equal chamfer, as lengths along the faces from the edge, and the mitre of the old one where three of its chamfers close a corner |
-//! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
+//! | `plane` | Plane: offset, at an angle about an axis, through three points or the plane of a circle, or normal to a curve, by its mode (module `planes`) |
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit (module `surfaces`) |
 //! | `cutWithSurface` | Cut With Surface of every solid at the sheet, which stays; the old fallback for a sheet that does not divide the solid (the sheet thickened far into a tool) is not built |
 //! | `shell` | Hollow |
@@ -105,8 +105,8 @@
 //! a body and an image of the solid without `merge`, which stayed lumps of their own (module `patterns`). A feature
 //! type, an option or a sketch entity the kernel lacks makes its feature unsupported: among them a mutual trim of
 //! several surfaces, a mirror of sheets of which only some lie on their own images or of one on its image that no
-//! trim at a sheet made or that a mutual trim made, a plane of a curve without three points that span it (a circular
-//! edge without vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
+//! trim at a sheet made or that a mutual trim made, the old axis feature, a plane
+//! tangent to a face, a knit with a tolerance of its own, cut thickening and rotating moves.
 //!
 //! # Where a translation ends
 //!
@@ -142,6 +142,7 @@ mod hole;
 mod locate;
 mod loft;
 mod patterns;
+mod planes;
 mod sketch;
 mod solids;
 mod surfaces;

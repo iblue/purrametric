@@ -9321,6 +9321,7 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
     let shown = &views[0].sketches[0];
     assert!(shown.points.len() >= 3, "the view names the points of the sketch");
     let line = Some(shown.curves[0].entity);
+    let on_line = line.map(|reference| AxisChoice::On { reference });
     let other_line = Some(shown.curves[1].entity);
     // The first point of a sketch is its origin; the corners follow.
     let [a, b, c] = [1, 2, 3].map(|i| PointChoice::On {
@@ -9349,26 +9350,32 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
             of: PlaneMiddle::Points { first: a, second: b },
         },
         PlaneDefinition::AtAngle {
-            line,
+            line: on_line,
             from: None,
             angle: 0.5,
             reverse: false,
         },
         PlaneDefinition::AtAngle {
-            line,
+            line: on_line,
             from: Some(AngleFrom::Plane { plane: front }),
             angle: 0.5,
             reverse: true,
         },
         PlaneDefinition::AtAngle {
-            line,
+            line: on_line,
             from: Some(AngleFrom::Point { point: c }),
             angle: 0.5,
             reverse: false,
         },
         PlaneDefinition::AtAngle {
-            line,
+            line: on_line,
             from: other_line.map(|line| AngleFrom::Line { line }),
+            angle: 0.5,
+            reverse: false,
+        },
+        PlaneDefinition::AtAngle {
+            line: Some(AxisChoice::Base { axis: BaseAxis::X }),
+            from: Some(AngleFrom::Plane { plane: front }),
             angle: 0.5,
             reverse: false,
         },

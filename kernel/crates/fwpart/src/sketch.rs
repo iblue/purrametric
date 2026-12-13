@@ -65,7 +65,7 @@ pub const PROFILE_GAP: f64 = 1e-3;
 /// The lever over which the normal of an old sketch and that of the kernel's sketch on the same plane are compared, in
 /// mm: a millimetre of the plane, so that the linear resolution bounds the angle between them. Both come from the same
 /// plane, so they agree far closer; the check catches a sketch placed on another plane.
-const PLANE_LEVER: f64 = 1.0;
+pub(super) const PLANE_LEVER: f64 = 1.0;
 
 /// A sketch of the old part as the kernel has it.
 ///
@@ -111,7 +111,7 @@ pub(super) fn standard_plane(id: &str) -> Option<BasePlane> {
 }
 
 /// The frame `{"origin", "x", "y", "z"}` of the block `located`.
-fn located_frame(value: &Value) -> Option<Frame> {
+pub(super) fn located_frame(value: &Value) -> Option<Frame> {
     let axis = |key: &str| value.get(key).and_then(vec3);
     Some(Frame::from_axes(axis("origin")?, axis("x")?, axis("y")?, axis("z")?))
 }

@@ -15,12 +15,11 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use pm_expression::{Expression, NumberKind};
 use pm_features::FeatureParameter;
 use pm_features::{
-    AxisChoice, BaseAxis, BasePlane, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace,
+    AxisChoice, BasePlane, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace,
     DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent,
     ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature,
-    HollowSide, LipFeature, LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition,
-    PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature,
-    ThinWall, ToolOperation, TransformFeature,
+    HollowSide, LipFeature, LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, ProfileResult,
+    RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature, ThinWall, ToolOperation, TransformFeature,
 };
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
@@ -176,35 +175,6 @@ fn draft(spec: &Fields<'_>) -> Result<Option<Draft>, TranslationError> {
     )
 }
 
-/// Three of `points` that span a plane, by their indices: the first, the one farthest from it, the one farthest from
-/// their line, ordered so that the normal of a plane through three points, (third − first) × (second − first), runs
-/// along `normal`; none where they lie on one line within the linear resolution.
-fn spanning<T>(points: &[(Vec3, T)], normal: Vec3) -> Option<[usize; 3]> {
-    let farthest = |measure: &dyn Fn(Vec3) -> f64| -> Option<(usize, f64)> {
-        points
-            .iter()
-            .enumerate()
-            .map(|(i, (p, _))| (i, measure(*p)))
-            .max_by(|x, y| compare_exact(x.1, y.1, "measured distances, the farthest taken; a tie takes either"))
-    };
-    let a = points.first()?.0;
-    let (b, _) = farthest(&|p| (p - a).length())?;
-    let along = (points[b].0 - a).normalized()?;
-    let (c, off) = farthest(&|p| (p - a).cross(along).length())?;
-    match classify(off, LINEAR_RESOLUTION) {
-        Comparison::Less | Comparison::Within => return None,
-        Comparison::Greater => {}
-    }
-    let turned = (points[c].0 - a).cross(points[b].0 - a).normalized()?.dot(normal);
-    // The points lie in the plane of `normal`: the normal through them is `normal` or its opposite. One across it is a
-    // plane the points do not lie in.
-    match classify(turned, LINEAR_RESOLUTION) {
-        Comparison::Less => Some([0, c, b]),
-        Comparison::Greater => Some([0, b, c]),
-        Comparison::Within => None,
-    }
-}
-
 /// Whether the kernel's direction `kernel` runs against the old `old`; both are unit vectors along one line, e.g. two
 /// normals of one plane or the kernel's direction along an old picked one.
 pub(super) fn against(kernel: Vec3, old: Vec3) -> bool {
@@ -315,27 +285,6 @@ const DEFAULT_CHAMFER_DEGREES: f64 = 45.0;
 
 /// The place of the shoulder of an old conic fillet that gives no `rho`: the old default, the parabola.
 const DEFAULT_RHO: f64 = 0.5;
-
-/// The fields of an old plane that its mode `mode` did not read, of those the modes the translation maps take: the
-/// old plane offset from a plane (`offset`, the default) read `base`, `offset` and `flip`; through planar curves
-/// (`curve`) `curves`, `offset` and `flip`; through a line and a point (`linePoint`) `axis`, `points` and `flip`;
-/// normal to a path (`normal`) `path`, `atEnd` and `flip`. What a field of another mode holds the user set before
-/// choosing this one, and it changes nothing the plane is. Another mode: none, its translation judges its fields.
-fn unread_by_plane_mode(mode: &str) -> &'static [&'static str] {
-    match mode {
-        "offset" => &[
-            "base2", "axis", "angle", "path", "atEnd", "curves", "points", "face", "at", "second",
-        ],
-        "curve" => &["base", "base2", "angle", "path", "atEnd", "face", "at", "second"],
-        "linePoint" => &[
-            "base", "base2", "offset", "angle", "path", "atEnd", "face", "at", "second",
-        ],
-        "normal" => &[
-            "base", "base2", "axis", "offset", "angle", "curves", "points", "face", "at", "second",
-        ],
-        _ => &[],
-    }
-}
 
 impl Builder {
     /// The kernel's sketch of the old sketch `id`.
@@ -1367,131 +1316,6 @@ impl Builder {
         )))
     }
 
-    /// An old `plane` offset from a plane (mode `offset`) as a Plane, its normal that of the old plane; through
-    /// objects ([`Builder::plane_through`]) or normal to a curve feature ([`Builder::plane_normal_to_curve`]).
-    pub(super) fn plane(&mut self, f: &OldFeature<'_>) -> Step {
-        let mode = f.text("mode").unwrap_or("offset");
-        f.unused(unread_by_plane_mode(mode));
-        match mode {
-            "offset" => {}
-            "curve" => return self.plane_through(f, true),
-            "linePoint" => return self.plane_through(f, false),
-            "normal" => return self.plane_normal_to_curve(f),
-            other => return Err(unsupported(format!("a plane of the mode {other}"))),
-        }
-        let base = f
-            .get("base")
-            .ok_or_else(|| TranslationError::Malformed("the base of a plane".into()))?;
-        let (base, turned) = self.plane_choice(f, base)?;
-        let flip = f.flag("flip");
-        let values = self.part.variable_values();
-        let offset = f.driven_number("offset", 0.0, NumberKind::Length, values)?;
-        // The old plane lies at the offset along the old normal of the base, reversed with `flip`, and its normal is
-        // that normal, reversed with `flip`. The distance of the kernel is the offset where it runs the same way.
-        let against_base = flip != turned;
-        let along = if against_base { -offset.real() } else { offset.real() };
-        let (_, reverse) = side(along);
-        let distance = if against_base == reverse {
-            offset
-        } else {
-            offset.negated(values)?
-        };
-        let name = self.part.new_feature_name(Token::Plane);
-        self.planes.insert(f.id().to_string(), name.clone());
-        let definition = PlaneDefinition::Offset {
-            base,
-            distance: distance.real(),
-            reverse,
-        };
-        let mut plane = Feature::Plane(PlaneFeature::new(name, definition, against_base));
-        plane.set_drivers(distance.driver(FeatureParameter::Distance).into_iter().collect());
-        Ok(self.add(plane))
-    }
-
-    /// An old plane through objects (mode `curve`: the plane of planar edges, moved by `offset` along its normal;
-    /// `linePoint`: through a straight edge and a point) as a Plane through three of their points: the vertices of the
-    /// edges and the points named, the first of them, the one farthest from it and the one farthest from their line.
-    /// Its normal is turned to that of the old plane (as the earlier code base locates it after the feature, before
-    /// `flip`); an offset or a `flip` is a second Plane, offset from the first.
-    ///
-    /// # Errors
-    /// [`TranslationError::Unsupported`] where the objects give no three points that span a plane (a single circular
-    /// edge without vertices) or a curve is no edge; [`TranslationError::Unresolved`] for a reference that does not
-    /// resolve or a plane the earlier code base did not locate.
-    fn plane_through(&mut self, f: &OldFeature<'_>, offsets: bool) -> Step {
-        let state = self.state();
-        let mut edges = Vec::new();
-        for curve in f.list("curves") {
-            if curve.text("kind") != Some("edge") {
-                return Err(unsupported("a plane through a curve that is no edge"));
-            }
-            edges.push(self.edge(f, &old_edge(&curve)?)?);
-        }
-        if let Some(axis) = f.object("axis") {
-            if axis.text("kind").is_some_and(|kind| kind != "edge") {
-                return Err(unsupported("a plane through a line that is no edge"));
-            }
-            edges.push(self.edge(f, &old_edge(&axis)?)?);
-        }
-        let mut points: Vec<(Vec3, Reference)> = Vec::new();
-        for e in &edges {
-            let Some(Located::Edge(edge)) = state.locate(e.name()) else {
-                return Err(TranslationError::Unresolved(
-                    "an edge of a plane that is not there".into(),
-                ));
-            };
-            for v in state.world().edge(edge).vertices() {
-                points.push((v.point(), reference(state, state.name_of(Located::Vertex(v.id())))?));
-            }
-        }
-        for p in f.get("points").and_then(Value::as_array).into_iter().flatten() {
-            let r = self.point(p)?;
-            let Some(Located::Vertex(v)) = state.locate(r.name()) else {
-                return Err(unsupported("a plane through a point that is no vertex"));
-            };
-            points.push((state.world().vertex(v).point(), r));
-        }
-        let old = f
-            .located()
-            .and_then(|l| l.get("after"))
-            .and_then(|a| a.get("plane"))
-            .and_then(|p| p.get("z"))
-            .and_then(vec3)
-            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} is not located", f.id())))?;
-        let flip = f.flag("flip");
-        // The old plane through the objects, before `flip` reversed its normal.
-        let normal = if flip { -old } else { old };
-        let [a, b, c] = spanning(&points, normal)
-            .ok_or_else(|| unsupported("a plane through objects without three points that span it"))?;
-        let points = [a, b, c].map(|i| PointChoice::On(points[i].1.clone()));
-        let name = self.part.new_feature_name(Token::Plane);
-        let offset = if offsets { f.number("offset", 0.0)? } else { 0.0 };
-        let moved = compare_exact(offset, 0.0, "a distance as the old file gives it: 0 is none") != Ordering::Equal;
-        self.planes.insert(f.id().to_string(), name.clone());
-        let through = Feature::Plane(PlaneFeature::new(
-            name.clone(),
-            PlaneDefinition::ThreePoints { points },
-            false,
-        ));
-        if !moved && !flip {
-            return Ok(self.add(through));
-        }
-        if let Err(failure) = self.add(through) {
-            return Ok(Err(failure));
-        }
-        let along = if flip { -offset } else { offset };
-        let (distance, reverse) = side(along);
-        let base = PlaneChoice::On(reference(self.state(), name)?);
-        let second = self.part.new_feature_name(Token::Plane);
-        self.planes.insert(f.id().to_string(), second.clone());
-        let definition = PlaneDefinition::Offset {
-            base,
-            distance,
-            reverse,
-        };
-        Ok(self.add(Feature::Plane(PlaneFeature::new(second, definition, flip))))
-    }
-
     /// An old `shell`: the solid hollowed, open at the faces named, as a Hollow.
     pub(super) fn shell(&mut self, f: &OldFeature<'_>) -> Step {
         if f.get("walls").and_then(Value::as_array).is_some_and(|w| !w.is_empty()) {
@@ -1802,22 +1626,6 @@ impl Builder {
             }
         }
         Ok(result)
-    }
-
-    /// The axis of an old reference `{"kind": "axis", "axis": "x" | "y" | "z"}`.
-    ///
-    /// # Errors
-    /// [`TranslationError::Malformed`] for no reference; [`TranslationError::Unsupported`] for a reference of another
-    /// kind or axis.
-    pub(super) fn axis(&self, value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
-        let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
-        match (value.text("kind"), value.text("axis")) {
-            (Some("axis"), Some("x")) => Ok(AxisChoice::Base(BaseAxis::X)),
-            (Some("axis"), Some("y")) => Ok(AxisChoice::Base(BaseAxis::Y)),
-            (Some("axis"), Some("z")) => Ok(AxisChoice::Base(BaseAxis::Z)),
-            (Some("axis"), axis) => Err(unsupported(format!("the world axis {axis:?}"))),
-            (kind, _) => Err(unsupported(format!("an axis of the kind {kind:?}"))),
-        }
     }
 
     /// An old `deleteBody` as a Delete Body; the mode `keep` (delete the others) is unsupported.

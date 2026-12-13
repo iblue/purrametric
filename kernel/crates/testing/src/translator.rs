@@ -6067,7 +6067,7 @@ fn plane_definition(
                 _ => return Err(no()),
             };
             PlaneDefinition::AtAngle {
-                line: axis,
+                line: AxisChoice::On(axis),
                 from,
                 angle,
                 reverse: opposite,

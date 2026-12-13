@@ -30,6 +30,7 @@ import {
   ON_BOTH_TABS,
 } from './feature-module';
 import { hideCommands } from './hiding';
+import { type Axis, axisChoiceField, WorldAxisField } from './pattern';
 import {
   canStandOn,
   type Choice,
@@ -345,16 +346,23 @@ const MIDDLE_SECOND_POINT = pointField(
   ),
 );
 
-const ANGLE_LINE = lineField(
-  'angleLine',
-  'plane.line',
-  'plane.lineHint',
-  partOf(
-    'atAngle',
-    null,
-    (d) => d.line,
-    (d, line) => ({ ...d, line }),
-  ),
+/** The line a plane at an angle turns about, where the definition holds it: an axis of the world or a picked object. */
+const ANGLE_AXIS = partOf<'atAngle', Axis | null>(
+  'atAngle',
+  null,
+  (d) => d.line,
+  (d, line) => ({ ...d, line }),
+);
+
+/**
+ * The field of the line a plane at an angle turns about: a picked object, none for an axis of the world, which the page
+ * chooses beside it. The kernel decides whether the object gives a line.
+ */
+const ANGLE_LINE: SelectionField<'plane'> = axisChoiceField<PlaneSpec, Axis | null>(
+  { id: 'angleLine', label: 'plane.line', hint: 'plane.lineHint' },
+  ANGLE_AXIS.get,
+  ANGLE_AXIS.set,
+  null,
 );
 
 /** What a picked object means as what an angle is measured from; none if it can mean nothing. */
@@ -500,12 +508,13 @@ function basePlaneOf(definition: Definition): Choice {
   return definition.type === 'offset' || definition.type === 'throughPoint' ? definition.base : DEFAULT_PLANE_CHOICE;
 }
 
-/** The line of `definition`, if it has one, for the definition that replaces it. */
+/** The picked line of `definition`, if it has one, for the definition that replaces it. */
 function lineOf(definition: Definition): number | null {
   switch (definition.type) {
     case 'normalToLine':
-    case 'atAngle':
       return definition.line;
+    case 'atAngle':
+      return definition.line?.type === 'on' ? definition.line.reference : null;
     case 'normalToCurve':
       return definition.curve;
     case 'offset':
@@ -538,8 +547,16 @@ export function withPlaneKind(definition: Definition, kind: PlaneKind): Definiti
       return { type: 'normalToCurve', curve: lineOf(definition), point: DEFAULT_POINT_CHOICE };
     case 'middle':
       return { type: 'middle', of: withMiddleKind('planes') };
-    case 'atAngle':
-      return { type: 'atAngle', line: lineOf(definition), from: null, angle: DEFAULT_PLANE_ANGLE, reverse: false };
+    case 'atAngle': {
+      const line = lineOf(definition);
+      return {
+        type: 'atAngle',
+        line: line === null ? null : { type: 'on', reference: line },
+        from: null,
+        angle: DEFAULT_PLANE_ANGLE,
+        reverse: false,
+      };
+    }
     case 'fixed':
       // Offered only while the plane is fixed: its value is taken in context, never typed.
       return definition;
@@ -638,6 +655,12 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
         />
       )}
       {boxes}
+      {definition.type === 'atAngle' && (
+        <WorldAxisField
+          axis={definition.line}
+          setWorldAxis={(axis) => change(withDefinition(spec, { ...definition, line: { type: 'base', axis } }))}
+        />
+      )}
       {definition.type === 'offset' && (
         <MeasureField
           label="plane.distance"

@@ -1,6 +1,7 @@
 // What the linear and the circular pattern share on their pages: the choice of a direction or
 // an axis, which is an axis of the world or a picked object (an edge, a line, circle or arc of a sketch, a face or a
-// construction plane). Which direction or axis an object gives is the kernel's decision when the pattern regenerates.
+// construction plane); a plane at an angle takes the same choice for its line. Which direction or axis an object
+// gives is the kernel's decision when the feature regenerates.
 // Also the list of the instances to skip, which the user picks by the markers of the instances in the 3D view.
 import type { AxisChoice, BaseAxis, InstanceIndex, Revived } from '@purrametric/protocol';
 import { type AppState, shownAnswer } from '@purrametric/store';
@@ -146,31 +147,37 @@ export interface AxisRowProps<S> {
 
 /** Properties of the choice of an axis of the world. */
 export interface WorldAxisFieldProps {
-  /** The direction or the axis: an axis of the world, or another choice, for which the field shows `none`. */
-  readonly axis: Axis;
+  /**
+   * The direction or the axis: an axis of the world, or another choice or none yet (a line still to pick), for which
+   * the field shows `none`.
+   */
+  readonly axis: Axis | null;
   readonly setWorldAxis: (axis: BaseAxis) => void;
-  /** Whether the direction or the sense of the turn is reversed. */
-  readonly flip: boolean;
-  readonly setFlip: (flip: boolean) => void;
+  /** Whether the direction or the sense of the turn is reversed; without it the field has no button for it. */
+  readonly flip?: boolean;
+  readonly setFlip?: (flip: boolean) => void;
 }
 
 /**
- * The choice of an axis of the world for a direction or an axis, with the button that reverses it in front. It shows
- * `none` while the direction is another choice (a picked object or a dimension); choosing `none` changes nothing, as
- * the other choice is made where it is picked.
+ * The choice of an axis of the world for a direction or an axis, with the button that reverses it in front where the
+ * page gives `flip` (a plane at an angle has it beside its angle instead). It shows `none` while the direction is
+ * another choice (a picked object or a dimension) or none yet; choosing `none` changes nothing, as the other choice is
+ * made where it is picked.
  */
 export function WorldAxisField({ axis, setWorldAxis, flip, setFlip }: WorldAxisFieldProps) {
   return (
     <ChoiceField
       label="pattern.worldAxis"
-      value={axis.type === 'base' ? axis.axis : 'none'}
+      value={axis?.type === 'base' ? axis.axis : 'none'}
       options={WORLD_AXES}
       change={(value) => {
         if (value !== 'none') {
           setWorldAxis(value);
         }
       }}
-      leading={<DirectionToggle pressed={flip} change={setFlip} />}
+      leading={
+        flip === undefined || setFlip === undefined ? undefined : <DirectionToggle pressed={flip} change={setFlip} />
+      }
     />
   );
 }

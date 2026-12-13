@@ -1589,10 +1589,6 @@ fn a_plane_normal_to_an_old_curve_lies_at_the_end_where_the_old_plane_lay_and_a_
 
 #[test]
 fn what_the_translation_of_curves_lacks_is_unsupported() {
-    // A plane normal to the path of a sketch.
-    let mut features = projected_onto_the_top();
-    features.push(json!({"id": "F5", "type": "plane", "mode": "normal", "path": "F3"}));
-    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     // One side of the plane of a curve feature, whose old normal the file does not give.
     let mut features = projected_onto_the_top();
     features.push(json!({"id": "F5", "type": "projectCurve", "curve": "F4", "direction": "forward"}));

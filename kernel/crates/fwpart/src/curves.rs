@@ -28,16 +28,16 @@
 use pm_expression::NumberKind;
 use pm_features::{
     ControlMove, Coordinate, EditCurveFeature, FaceScope, Feature, FeatureParameter, HelixFeature, HelixSize, Located,
-    MoveFrame, PlaneDefinition, PlaneFeature, PointChoice, ProjectCurveFeature, ProjectionSense,
+    MoveFrame, ProjectCurveFeature, ProjectionSense,
 };
 use pm_geometric_algorithms::{Rebuild, RebuildMethod};
 use pm_geometry::greville_abscissae;
-use pm_naming::{Name, Reference, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, atan2, classify};
+use pm_naming::{Reference, Token};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, atan2, classify};
 use pm_sketch::EntityGeometry;
 use serde_json::Value;
 
-use super::document::{Fields, OldFeature, old_edge, old_number, vec3};
+use super::document::{Fields, OldFeature, old_edge, old_number};
 use super::solids::against;
 use super::{Builder, Step, reference, unsupported};
 use crate::TranslationError;
@@ -447,67 +447,6 @@ impl Builder {
         let mut feature = Feature::EditCurve(feature);
         feature.set_drivers(drivers);
         Ok(self.add(feature))
-    }
-
-    /// An old plane normal to a curve feature (mode `normal`, `path` the id of the curve feature) as a Plane normal to
-    /// its translated curve at the end where the old plane lay: the end at the origin of the old plane as the earlier
-    /// code base locates it after the feature, within the tolerance of the point and the linear resolution, its normal
-    /// that of the old plane. The old `atEnd` is not read: the translated curve need not run the way the old one ran.
-    ///
-    /// # Errors
-    /// [`TranslationError::Unsupported`] for a plane normal to the path of a sketch; [`TranslationError::Unresolved`]
-    /// for a curve that is not there, a plane the earlier code base did not locate, or one at neither end of the curve.
-    pub(super) fn plane_normal_to_curve(&mut self, f: &OldFeature<'_>) -> Step {
-        let id = f
-            .text("path")
-            .ok_or_else(|| TranslationError::Malformed("the path of a plane normal to it".into()))?;
-        if self.sketches.contains_key(id) {
-            return Err(unsupported("a plane normal to the path of a sketch"));
-        }
-        let curve = self.curve_feature(id)?;
-        // Which end of the path the old plane lay at and the way its normal ran are taken from the located plane
-        // below, the frame the old regeneration left after `atEnd` and `flip`.
-        f.unused(&["atEnd", "flip"]);
-        let located = f
-            .located()
-            .and_then(|l| l.get("after"))
-            .and_then(|a| a.get("plane"))
-            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} is not located", f.id())))?;
-        let (Some(origin), Some(normal)) = (located.get("origin").and_then(vec3), located.get("z").and_then(vec3))
-        else {
-            return Err(TranslationError::Unresolved(format!(
-                "the plane {} is not located",
-                f.id()
-            )));
-        };
-        let state = self.state();
-        let entry = state
-            .curves()
-            .find(|c| c.name() == curve.name())
-            .expect("the reference of a curve feature resolves to its curve");
-        let pieces = entry.chain().pieces();
-        let points = entry.point_names().len();
-        // The ends: the start, and of an open curve its end; their tangents in the direction of the curve.
-        let first = &pieces[0];
-        let last = &pieces[pieces.len() - 1];
-        let mut ends = vec![(0, first.tangent_at(first.start_parameter()))];
-        if !entry.chain().is_closed() {
-            ends.push((points - 1, last.tangent_at(last.end_parameter())));
-        }
-        let (index, tangent) = ends
-            .into_iter()
-            .find(|&(i, _)| entry.point(i).coincides(origin, entry.tolerance(i) + LINEAR_RESOLUTION))
-            .ok_or_else(|| TranslationError::Unresolved(format!("the plane {} lies at neither end of {id}", f.id())))?;
-        let tangent = tangent
-            .normalized()
-            .expect("a curve of the kernel is regular at its ends");
-        let point: Name = entry.point_names()[index].clone();
-        let point = PointChoice::On(reference(state, point)?);
-        let flip = against(tangent, normal);
-        let name = self.part.new_feature_name(Token::Plane);
-        self.planes.insert(f.id().to_string(), name.clone());
-        let definition = PlaneDefinition::NormalToCurve { curve, point };
-        Ok(self.add(Feature::Plane(PlaneFeature::new(name, definition, flip))))
     }
 }
 

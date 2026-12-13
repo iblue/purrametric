@@ -13,6 +13,7 @@ use pm_numerics::{
 };
 use pm_operations::BoundaryCurve;
 
+use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
@@ -70,8 +71,9 @@ pub enum PlaneDefinition {
     },
     /// Through a line, at an angle about it.
     AtAngle {
-        /// The line, as for [`PlaneDefinition::NormalToLine`].
-        line: Reference,
+        /// The line: a base axis, or an object that gives a line ([`AxisChoice::chosen`]: a straight edge or line of
+        /// a sketch, a circle or an arc for its axis, a face of revolution for its axis, a dimension of a sketch).
+        line: AxisChoice,
         /// What the angle is measured from; without it the plane of the rule of [`zero_normal`].
         from: Option<AngleFrom>,
         /// The angle in rad, about the line as its direction says; any number.
@@ -133,12 +135,14 @@ pub enum AngleFrom {
 /// reaches about that place, by which a mark of an angle gets its size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PlaneAxis {
-    /// The middle of a line, the centre of a circle.
+    /// The middle of a line, the centre of a circle; for a line without an extent of its own the origin of the line
+    /// ([`ChosenAxis::Line`]).
     place: Vec3,
     /// From the start of a line to its end; the axis of a circle.
     direction: Vec3,
-    /// The length of a line, the radius of a circle.
-    reach: f64,
+    /// The length of a line, the radius of a circle; none for a line without an extent of its own (a base axis, the
+    /// axis of a face, the line of a dimension).
+    reach: Option<f64>,
 }
 
 impl PlaneAxis {
@@ -147,7 +151,7 @@ impl PlaneAxis {
         PlaneAxis {
             place: line.eval((t0 + t1) / 2.0),
             direction: line.direction(),
-            reach: t1 - t0,
+            reach: Some(t1 - t0),
         }
     }
 }
@@ -260,21 +264,53 @@ impl PlaneInputs<'_, '_> {
         Ok((self.ctx.input().curve_pieces(hit)?, hit))
     }
 
-    /// The axis of a line, a circle or an arc.
+    /// The line of a choice, by the one rule of [`AxisChoice::chosen`]: a base axis, a straight edge or line of a
+    /// sketch, the axis of a circle, an arc or a face of revolution, the line of a dimension. Its place and reach are
+    /// those of the curve where the object is an edge or an entity of a sketch ([`PlaneAxis`]).
     ///
     /// # Errors
-    /// Those of [`PlaneInputs::curve`]; [`ParameterError::NoAxis`] for another curve.
-    fn axis(&mut self) -> Result<PlaneAxis, FeatureError> {
-        let (curve, hit) = self.curve()?;
-        match curve {
-            Some((Curve::Line(line), t0, t1)) => Ok(PlaneAxis::of_line(&line, t0, t1)),
-            Some((Curve::Circle(circle), ..)) => Ok(PlaneAxis {
+    /// Those of [`AxisChoice::chosen`]; [`ParameterError::NoAxis`] for an object that gives no line (a planar face, a
+    /// plane, a sketch, a curve of another kind).
+    fn axis(&mut self, choice: &AxisChoice) -> Result<PlaneAxis, FeatureError> {
+        let index = if choice.reference().is_some() { self.index() } else { 0 };
+        let input = self.ctx.input();
+        let ctx = &mut *self.ctx;
+        let mut hit = None;
+        let (chosen, object) = choice.chosen(input, |_| {
+            let resolution = ctx.resolve_among(index, &AxisChoice::KINDS, Need::One)?;
+            hit = Some(resolution.hits[0]);
+            Ok(resolution)
+        })?;
+        let Some(ChosenAxis::Line(line)) = chosen else {
+            return Err(FeatureError::Parameter(ParameterError::NoAxis {
+                object: object.expect("a base axis gives a line"),
+            }));
+        };
+        let ranged = match hit {
+            Some(curve @ (Located::Edge(_) | Located::SketchEntity(..))) => input.curve_of(curve)?,
+            _ => None,
+        };
+        Ok(match ranged {
+            Some((Curve::Line(line), t0, t1)) => PlaneAxis::of_line(&line, t0, t1),
+            Some((Curve::Circle(circle), ..)) => PlaneAxis {
                 place: circle.frame().origin(),
                 direction: circle.frame().z(),
-                reach: circle.radius(),
-            }),
-            _ => Err(self.no_axis(hit)),
-        }
+                reach: Some(circle.radius()),
+            },
+            _ => PlaneAxis {
+                place: line.origin(),
+                direction: line.direction(),
+                reach: None,
+            },
+        })
+    }
+
+    /// The axis of the next reference, a line of [`PlaneInputs::axis`].
+    ///
+    /// # Errors
+    /// Those of [`PlaneInputs::axis`].
+    fn axis_of(&mut self, reference: &Reference) -> Result<PlaneAxis, FeatureError> {
+        self.axis(&AxisChoice::On(reference.clone()))
     }
 
     /// The straight line of a reference.
@@ -465,7 +501,7 @@ impl PlaneFeature {
                     Some(AngleFrom::Point(point)) => point.reference(),
                     Some(AngleFrom::Line(second)) => Some(second),
                 };
-                [line].into_iter().chain(other).collect()
+                line.reference().into_iter().chain(other).collect()
             }
             PlaneDefinition::Fixed { .. } => Vec::new(),
         }
@@ -508,7 +544,7 @@ impl PlaneFeature {
                     Some(AngleFrom::Point(point)) => point.reference_mut(),
                     Some(AngleFrom::Line(second)) => Some(second),
                 };
-                [line].into_iter().chain(other).collect()
+                line.reference_mut().into_iter().chain(other).collect()
             }
             PlaneDefinition::Fixed { .. } => Vec::new(),
         };
@@ -557,8 +593,8 @@ impl PlaneFeature {
                 let (a, b, c) = (inputs.point(a)?, inputs.point(b)?, inputs.point(c)?);
                 ChosenPlane::through_points(a, b, c).ok_or_else(undetermined)
             }
-            PlaneDefinition::NormalToLine { point, .. } => {
-                let axis = inputs.axis()?;
+            PlaneDefinition::NormalToLine { line, point } => {
+                let axis = inputs.axis_of(line)?;
                 let through = inputs.point(point)?;
                 Ok(ChosenPlane::free(through, axis.direction))
             }
@@ -622,10 +658,10 @@ impl PlaneFeature {
     /// # Errors
     /// See [`PlaneFeature::regenerate`].
     fn angle_zero(&self, inputs: &mut PlaneInputs<'_, '_>) -> Result<(PlaneAxis, Vec3), FeatureError> {
-        let PlaneDefinition::AtAngle { from, .. } = &self.definition else {
+        let PlaneDefinition::AtAngle { line, from, .. } = &self.definition else {
             panic!("only a plane at an angle has an angle");
         };
-        let axis = inputs.axis()?;
+        let axis = inputs.axis(line)?;
         let d = axis.direction;
         let zero = match from {
             None => Some(zero_normal(d)),
@@ -637,8 +673,8 @@ impl PlaneFeature {
                 let through = inputs.point(point)?;
                 through_point(&axis, through)
             }
-            Some(AngleFrom::Line(_)) => {
-                let second = inputs.axis()?;
+            Some(AngleFrom::Line(second)) => {
+                let second = inputs.axis_of(second)?;
                 if d.is_parallel_within(second.direction, PLANE_EXTENT, LINEAR_RESOLUTION) {
                     through_point(&axis, second.place)
                 } else {
@@ -697,7 +733,8 @@ impl PlaneFeature {
     ///   the distance is the origin of the plane.
     /// - A plane at an angle: the angle as [`FeatureParameter::Angle`] on the circle about the line through the place
     ///   on the line, with the reach of the line as its radius, against the direction with `reverse`, so that the point
-    ///   at the angle lies in the plane.
+    ///   at the angle lies in the plane; none about a line without an extent of its own (a base axis, the axis of a
+    ///   face, the line of a dimension), which gives the circle no radius.
     /// - The others have no number.
     ///
     /// # Errors
@@ -719,8 +756,9 @@ impl PlaneFeature {
             PlaneDefinition::AtAngle { reverse, .. } => {
                 let (axis, zero) = self.angle_zero(&mut inputs)?;
                 let about = if *reverse { -axis.direction } else { axis.direction };
-                let from = axis.direction.cross(zero) * axis.reach;
-                Ok(ParameterGeometry::angular(axis.place, about, from, 1.0)
+                let from = axis.reach.map(|reach| axis.direction.cross(zero) * reach);
+                Ok(from
+                    .and_then(|from| ParameterGeometry::angular(axis.place, about, from, 1.0))
                     .map(|geometry| ParameterLocation {
                         parameter: FeatureParameter::Angle,
                         geometry,

@@ -875,8 +875,9 @@ pub enum PlaneDefinition {
     },
     /// Through a line, at an angle about it.
     AtAngle {
-        /// A straight edge or line of a sketch, or a circle or an arc for its axis. None while a draft awaits it.
-        line: Option<NameId>,
+        /// An axis of the world, or an object that gives a line: a straight edge or line of a sketch, a circle or an
+        /// arc for its axis, a face of revolution for its axis. None while a draft awaits it.
+        line: Option<AxisChoice>,
         /// What the angle is measured from; without it a plane that depends on the line alone.
         from: Option<AngleFrom>,
         /// The angle in radians, about the line as its direction says.
@@ -2509,12 +2510,21 @@ mod tests {
             ),
             (
                 PlaneDefinition::AtAngle {
-                    line: Some(NameId(3)),
+                    line: Some(AxisChoice::On { reference: NameId(3) }),
                     from: Some(AngleFrom::Point { point: origin }),
                     angle: 0.5,
                     reverse: false,
                 },
-                r#"{"type":"atAngle","line":3,"from":{"type":"point","point":{"type":"origin"}},"angle":0.5,"reverse":false}"#,
+                r#"{"type":"atAngle","line":{"type":"on","reference":3},"from":{"type":"point","point":{"type":"origin"}},"angle":0.5,"reverse":false}"#,
+            ),
+            (
+                PlaneDefinition::AtAngle {
+                    line: Some(AxisChoice::Base { axis: BaseAxis::X }),
+                    from: None,
+                    angle: 0.5,
+                    reverse: true,
+                },
+                r#"{"type":"atAngle","line":{"type":"base","axis":"X"},"from":null,"angle":0.5,"reverse":true}"#,
             ),
         ];
         for (definition, wire) in cases {

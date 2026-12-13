@@ -815,7 +815,7 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
             angle,
             reverse,
         } => PlaneDefinition::AtAngle {
-            line: Some(names.id(line.name())),
+            line: Some(axis_view(line, names)),
             from: from.as_ref().map(|from| match from {
                 KernelAngleFrom::Plane(plane) => AngleFrom::Plane {
                     plane: choice_view(plane, names),
@@ -864,7 +864,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
                 Some(AngleFrom::Point { point: on }) => point(on),
                 Some(AngleFrom::Line { line: second }) => Some(*second),
             };
-            line.iter().copied().chain(other).collect()
+            line.and_then(|line| line.name()).into_iter().chain(other).collect()
         }
         PlaneDefinition::Fixed { .. } => Vec::new(),
     }
@@ -2118,7 +2118,12 @@ fn kernel_definition(
             angle,
             reverse,
         } => KernelDefinition::AtAngle {
-            line: awaited(*line, CONSTRUCTION_REFERENCE, input, names)?,
+            line: kernel_axis(
+                line.as_ref()
+                    .ok_or_else(|| Refusal::BadRequest(CONSTRUCTION_REFERENCE.to_string()))?,
+                input,
+                names,
+            )?,
             from: match from {
                 None => None,
                 Some(AngleFrom::Plane { plane }) => Some(KernelAngleFrom::Plane(kernel_choice(plane, input, names)?)),

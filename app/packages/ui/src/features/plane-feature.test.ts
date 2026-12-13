@@ -85,7 +85,7 @@ describe('withPlaneKind', () => {
     const onLine: Definition = { type: 'normalToLine', line: LINE, point: ON_POINT };
     expect(withPlaneKind(onLine, 'atAngle')).toEqual({
       type: 'atAngle',
-      line: LINE,
+      line: { type: 'on', reference: LINE },
       from: null,
       angle: DEFAULT_PLANE_ANGLE,
       reverse: false,
@@ -94,6 +94,18 @@ describe('withPlaneKind', () => {
     expect(withPlaneKind({ type: 'normalToCurve', curve: LINE, point: ON_POINT }, 'normalToLine')).toMatchObject({
       line: LINE,
     });
+  });
+
+  it('keeps no axis of the world for a line that must be picked', () => {
+    const aboutX: Definition = {
+      type: 'atAngle',
+      line: { type: 'base', axis: 'X' },
+      from: null,
+      angle: 1,
+      reverse: false,
+    };
+    expect(withPlaneKind(aboutX, 'normalToLine')).toMatchObject({ line: null });
+    expect(planeComplete(specOf(aboutX))).toBe(true);
   });
 });
 
@@ -163,6 +175,16 @@ describe('the fields of a plane', () => {
     expect(picked(definition, 'normalLine', { kind: 'vertex', name: VERTEX })).toBeNull();
   });
 
+  it('take the line of a plane at an angle as a picked object, and show none for an axis of the world', () => {
+    const definition = withPlaneKind(OFFSET, 'atAngle');
+    expect(picked(definition, 'angleLine', { kind: 'edge', name: LINE })?.definition).toMatchObject({
+      line: { type: 'on', reference: LINE },
+    });
+    expect(picked(definition, 'angleLine', { kind: 'vertex', name: VERTEX })).toBeNull();
+    const aboutY = specOf({ type: 'atAngle', line: { type: 'base', axis: 'Y' }, from: null, angle: 1, reverse: false });
+    expect(PLANE_FEATURE.fields(aboutY)[0]?.items(aboutY)).toEqual([]);
+  });
+
   it('tell by the picked object what an angle is measured from', () => {
     const definition = withPlaneKind(OFFSET, 'atAngle');
     const from = (hit: PickedObject) => picked(definition, 'angleFrom', hit)?.definition;
@@ -180,7 +202,13 @@ describe('the fields of a plane', () => {
 
   it('leave what an angle is measured from empty, and show it as its object', () => {
     const line = { type: 'line', line: LINE } as const;
-    const spec = specOf({ type: 'atAngle', line: LINE, from: line, angle: 1, reverse: false });
+    const spec = specOf({
+      type: 'atAngle',
+      line: { type: 'on', reference: LINE },
+      from: line,
+      angle: 1,
+      reverse: false,
+    });
     const field = PLANE_FEATURE.fields(spec)[1];
     expect(field?.items(spec)).toEqual([{ kind: 'name', name: LINE }]);
     expect(field?.remove(spec, { kind: 'name', name: LINE }).definition).toMatchObject({ from: null });
@@ -201,10 +229,16 @@ describe('the fields of a plane', () => {
         },
       ],
       [
-        { type: 'atAngle', line: LINE, from: { type: 'point', point: ON_POINT }, angle: 1, reverse: false },
         {
           type: 'atAngle',
-          line: LINE + 100,
+          line: { type: 'on', reference: LINE },
+          from: { type: 'point', point: ON_POINT },
+          angle: 1,
+          reverse: false,
+        },
+        {
+          type: 'atAngle',
+          line: { type: 'on', reference: LINE + 100 },
           from: { type: 'point', point: { type: 'on', reference: POINT + 100 } },
           angle: 1,
           reverse: false,
@@ -223,7 +257,13 @@ describe('the fields of a plane', () => {
 
 describe('PLANE_MEASURES', () => {
   it('measures the angle of a plane about its line, as an angle', () => {
-    const spec = specOf({ type: 'atAngle', line: LINE, from: null, angle: 1, reverse: false });
+    const spec = specOf({
+      type: 'atAngle',
+      line: { type: 'on', reference: LINE },
+      from: null,
+      angle: 1,
+      reverse: false,
+    });
     expect(PLANE_MEASURES.unit({ type: 'angle' })).toBe('angle');
     expect(PLANE_MEASURES.value(spec, { type: 'angle' })).toBe(1);
     expect(PLANE_MEASURES.value(spec, { type: 'distance' })).toBeNull();

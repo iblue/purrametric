@@ -251,8 +251,9 @@ pub enum ParameterError {
     /// passes through, a line along the normal of the plane an angle is measured from, or an angle that is not a
     /// number.
     PlaneUndetermined,
-    /// Construction plane perpendicular to a line or at an angle about it: the object is neither straight nor a circle
-    /// or an arc with an axis.
+    /// Construction plane perpendicular to a line or at an angle about it: the object gives no line, being neither
+    /// straight nor a circle, an arc or a face of revolution with an axis (e.g. a planar face, which gives only a
+    /// normal); in the middle of a line: the object is not straight.
     NoAxis {
         /// The object.
         object: Name,

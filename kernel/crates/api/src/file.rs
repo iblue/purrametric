@@ -2540,7 +2540,7 @@ enum PlaneDefinitionFile {
         of: PlaneMiddleFile,
     },
     AtAngle {
-        line: ReferenceFile,
+        line: PlaneLineFile,
         from: Option<AngleFromFile>,
         angle: f64,
         reverse: bool,
@@ -2549,6 +2549,16 @@ enum PlaneDefinitionFile {
         point: [f64; 3],
         normal: [f64; 3],
     },
+}
+
+/// The line a construction plane turns about: an object as a reference, as files wrote it before a plane turned about
+/// an axis of the world; a base axis or a dimension as the choice of an axis. Added without a new version of the
+/// format: an older kernel refuses a file with a choice here as a reference without its kind.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum PlaneLineFile {
+    Reference(ReferenceFile),
+    Choice(AxisChoiceFile),
 }
 
 /// A point something passes through.
@@ -4389,7 +4399,10 @@ fn definition_file(definition: &PlaneDefinition, table: &mut NameWriter) -> Plan
             angle,
             reverse,
         } => PlaneDefinitionFile::AtAngle {
-            line: reference_file(line, table),
+            line: match line {
+                AxisChoice::On(on) => PlaneLineFile::Reference(reference_file(on, table)),
+                AxisChoice::Base(_) | AxisChoice::Dimension(_) => PlaneLineFile::Choice(axis_file(line, table)),
+            },
             from: from.as_ref().map(|from| match from {
                 AngleFrom::Plane(plane) => AngleFromFile::Plane {
                     plane: choice_file(plane, table),
@@ -5571,7 +5584,10 @@ impl<'f> NameReader<'f> {
                 angle,
                 reverse,
             } => PlaneDefinition::AtAngle {
-                line: self.reference(line)?,
+                line: match line {
+                    PlaneLineFile::Reference(on) => AxisChoice::On(self.reference(on)?),
+                    PlaneLineFile::Choice(choice) => self.axis(choice)?,
+                },
                 from: match from {
                     None => None,
                     Some(AngleFromFile::Plane { plane }) => Some(AngleFrom::Plane(self.choice(plane)?)),

@@ -673,7 +673,7 @@ fn a_plane_in_the_middle_of_a_line_points_or_planes() {
 fn a_plane_at_an_angle_turns_about_its_line_from_what_it_is_measured_from() {
     let (mut part, points, [line, second, _]) = sketch_of_objects();
     let at = |from: Option<AngleFrom>, angle: f64, reverse: bool| PlaneDefinition::AtAngle {
-        line: line.clone(),
+        line: crate::AxisChoice::On(line.clone()),
         from,
         angle,
         reverse,
@@ -711,13 +711,82 @@ fn a_plane_at_an_angle_turns_about_its_line_from_what_it_is_measured_from() {
 }
 
 #[test]
+fn a_plane_at_an_angle_about_a_base_axis_is_the_plane_about_a_line_along_it() {
+    let (mut part, _, [line, _, _]) = sketch_of_objects();
+    // The line of the sketch runs from the origin along X: the base axis X is the same line.
+    let from_top = Some(AngleFrom::Plane(PlaneChoice::Base(BasePlane::Top)));
+    for (angle, reverse) in [(0.0, false), (0.4, false), (0.4, true), (2.5, false)] {
+        let about = |line: crate::AxisChoice| PlaneDefinition::AtAngle {
+            line,
+            from: from_top.clone(),
+            angle,
+            reverse,
+        };
+        let on_line = made(&mut part, about(crate::AxisChoice::On(line.clone()))).expect("a plane");
+        let on_axis = made(&mut part, about(crate::AxisChoice::Base(crate::BaseAxis::X))).expect("a plane");
+        assert!(on_axis.z().dist(on_line.z()) < 1e-12, "{on_axis:?} {on_line:?}");
+        assert!(
+            on_axis.origin().dist(on_line.origin()) < 1e-12,
+            "{on_axis:?} {on_line:?}"
+        );
+    }
+    // At a quarter turn from Top, its normal reversed (−Z) turned about X: X × −Z = Y.
+    let frame = made(
+        &mut part,
+        PlaneDefinition::AtAngle {
+            line: crate::AxisChoice::Base(crate::BaseAxis::X),
+            from: from_top,
+            angle: std::f64::consts::FRAC_PI_2,
+            reverse: false,
+        },
+    )
+    .expect("a plane");
+    assert_plane(&frame, Vec3::Y, Vec3::ZERO);
+}
+
+#[test]
+fn a_plane_at_an_angle_about_an_object_that_gives_no_line_fails() {
+    let (mut part, _, _) = sketch_of_objects();
+    let sketch = {
+        let state = part.state_after(0).expect("computed");
+        Reference::new(state, part.features()[0].name().clone()).expect("the sketch exists")
+    };
+    let error = made(
+        &mut part,
+        PlaneDefinition::AtAngle {
+            line: crate::AxisChoice::On(sketch),
+            from: None,
+            angle: 0.0,
+            reverse: false,
+        },
+    )
+    .expect_err("a sketch gives only a normal");
+    assert!(matches!(error, FeatureError::Parameter(ParameterError::NoAxis { .. })));
+}
+
+#[test]
+fn the_angle_of_a_plane_about_a_base_axis_has_no_circle_to_lie_on() {
+    let (mut part, _, _) = sketch_of_objects();
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::AtAngle {
+        line: crate::AxisChoice::Base(crate::BaseAxis::Y),
+        from: None,
+        angle: 0.7,
+        reverse: false,
+    };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name, definition, false)));
+    part.regenerate(at).expect("a plane");
+    assert!(locations_at(&part, at).is_empty());
+}
+
+#[test]
 fn the_angle_of_a_plane_lies_in_the_plane_on_a_circle_about_its_line() {
     let (mut part, _, [line, _, _]) = sketch_of_objects();
     let name = part.new_feature_name(Token::Plane);
     let angle = 0.7;
     for reverse in [false, true] {
         let definition = PlaneDefinition::AtAngle {
-            line: line.clone(),
+            line: crate::AxisChoice::On(line.clone()),
             from: None,
             angle,
             reverse,
@@ -800,7 +869,7 @@ fn every_reference_of_a_definition_can_be_refreshed_and_keeps_its_place() {
         ),
         (
             PlaneDefinition::AtAngle {
-                line: line.clone(),
+                line: crate::AxisChoice::On(line.clone()),
                 from: Some(AngleFrom::Line(second.clone())),
                 angle: 0.0,
                 reverse: false,
