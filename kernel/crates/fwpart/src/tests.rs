@@ -1310,6 +1310,29 @@ fn boss_down_to_the_top(end: Value) -> Vec<Value> {
 }
 
 #[test]
+fn translation_hides_sketches_and_construction_planes_only_when_consumed() {
+    let mut features = boss_down_to_the_top(json!({"end": "upToFace"}));
+    let whole = translate_whole(features.clone(), Value::Null);
+    assert!(matches!(whole.end, End::Complete));
+    let [base, _, plane, circle, _] = whole.part.features() else {
+        panic!("the block, the plane, the circle and its extrusion");
+    };
+    assert_eq!(whole.part.hidden(), [base.name(), plane.name(), circle.name()]);
+
+    // Without the boss the circle is visible and still consumes the plane.
+    features.pop();
+    let without_boss = translate_whole(features.clone(), Value::Null);
+    assert!(matches!(without_boss.end, End::Complete));
+    assert_eq!(without_boss.part.hidden(), [base.name(), plane.name()]);
+
+    // Without the circle the plane is visible.
+    features.pop();
+    let without_circle = translate_whole(features, Value::Null);
+    assert!(matches!(without_circle.end, End::Complete));
+    assert_eq!(without_circle.part.hidden(), [base.name()]);
+}
+
+#[test]
 fn an_extrude_up_to_a_face_ends_at_the_face_moved_by_its_offset() {
     let up_to = translate(boss_down_to_the_top(json!({"end": "upToFace"}))).expect("translated");
     assert!(up_to.result.is_ok(), "{:?}", up_to.result);
@@ -2761,6 +2784,7 @@ fn a_translation_stops_before_the_first_feature_that_is_not_translated() {
     // The part is the box of the two features before it, computed; the fillet behind it is not translated.
     assert_eq!(translation.part.features().len(), 2);
     assert_eq!(translation.part.first_uncomputed(), None);
+    assert_eq!(translation.part.hidden(), [translation.part.features()[0].name()]);
     let volumes = part_volumes(&translation.part);
     assert!((volumes[0] - 1000.0).abs() < 1e-6, "{volumes:?}");
     // A feature the file gives no type stops the translation as one that is malformed, at its place.

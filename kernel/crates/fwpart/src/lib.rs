@@ -281,6 +281,8 @@ pub fn translate(text: &str, sink: Arc<dyn BugSink>, canonical: Canonical<'_>) -
 }
 
 /// Translates the located part file `text` of the earlier application into a part whose bugs go to `sink`.
+/// The part hides every sketch and construction plane consumed by a translated feature ([`Part::consumers`]),
+/// even when translation stops early.
 ///
 /// # Preconditions
 /// None.
@@ -294,7 +296,7 @@ pub fn translate(text: &str, sink: Arc<dyn BugSink>, canonical: Canonical<'_>) -
 ///
 /// # Cost
 /// One regeneration per feature of the kernel, of that feature only, and per reference a pass over the faces or edges
-/// of the bodies.
+/// of the bodies, plus one call to [`Part::consumers`].
 pub fn translate_part(text: &str, sink: Arc<dyn BugSink>) -> Result<Translation, TranslationError> {
     let document: Value =
         serde_json::from_str(text).map_err(|e| TranslationError::Malformed(format!("not JSON: {e}")))?;
@@ -382,6 +384,11 @@ pub(crate) fn translate_part_document(
     let mut part = builder.part;
     if let Some(rollback) = rollback {
         part.set_rollback(rollback);
+    }
+    for (at, consumer) in part.consumers().into_iter().enumerate() {
+        if consumer.is_some() {
+            part.hide(at, true);
+        }
     }
     Ok(Translation { part, end, notes })
 }
