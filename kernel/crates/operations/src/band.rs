@@ -718,18 +718,20 @@ fn end_on(
     }
 }
 
-/// The end of a curve a parameter `t` of it lies at, within the parameter resolution: 0 its start, 1 its end; none
-/// in between and for a ring.
-fn end_at(curve: &PlannedCurve, t: f64) -> Option<usize> {
+/// The end of a curve that its point at the parameter `t` lies at: 0 its start, 1 its end, where that point lies
+/// within `tol_uv` of the point of the end in the parameter plane of the region; none elsewhere and for a ring. `t` is
+/// the parameter of a meeting found within `tol_uv` ([`GeometricAlgorithmsPCurve::intersect_pcurve`]), which places
+/// the meeting no closer than that: a curve built to end on an edge meets it at its end within that tolerance, not
+/// within the parameter resolution. The start is asked first, for a curve not longer than the tolerance.
+///
+/// # Cost
+/// Three evaluations of the curve.
+fn end_at(curve: &PlannedCurve, t: f64, tol_uv: f64) -> Option<usize> {
     curve.ends?;
-    match (
-        compare_parameters(t, curve.range.0),
-        compare_parameters(t, curve.range.1),
-    ) {
-        (Comparison::Within, _) => Some(0),
-        (_, Comparison::Within) => Some(1),
-        _ => None,
-    }
+    let at = curve.pcurve.eval(t);
+    [curve.range.0, curve.range.1]
+        .into_iter()
+        .position(|end| at.coincides(curve.pcurve.eval(end), tol_uv))
 }
 
 /// Whether the planned point `point` may lie on `edge`, as it was built: a vertex on every edge at it, a new vertex
@@ -786,8 +788,8 @@ fn checked(
             lanes[region].push(lane);
         }
     }
-    // Each curve against the edges of its region.
-    let mut met: Vec<Vec<(LaneRef<'_>, CurveIntersection)>> = Vec::with_capacity(curves.len());
+    // Each curve against the edges of its region, with the tolerance in the parameter plane of each meeting.
+    let mut met: Vec<Vec<(LaneRef<'_>, CurveIntersection, f64)>> = Vec::with_capacity(curves.len());
     for curve in curves.iter() {
         let surface = regions.surfaces[curve.region];
         let own = curve.uv_box();
@@ -811,7 +813,7 @@ fn checked(
                 )
                 .map_err(|_| BandError::OffsetFailed(curve.chain))?;
             if !crossing.points.is_empty() || !crossing.overlaps.is_empty() {
-                found.push((lane, crossing));
+                found.push((lane, crossing, tol_uv));
             }
         }
         met.push(found);
@@ -819,7 +821,7 @@ fn checked(
     // A curve that lies on edges lies on whole edges that cover it; its ends are their vertices.
     for (curve, found) in curves.iter_mut().zip(&met) {
         let mut overlaps: Vec<(f64, f64, f64, f64, EdgeRef<'_>)> = Vec::new();
-        for (lane, crossing) in found {
+        for (lane, crossing, _) in found {
             let edge = lane.edge();
             for overlap in &crossing.overlaps {
                 if regions.parting(edge) {
@@ -867,7 +869,7 @@ fn checked(
         if !curve.on_edges.is_empty() {
             continue;
         }
-        for (lane, crossing) in found {
+        for &(lane, ref crossing, tol_uv) in found {
             let edge = lane.edge();
             let too_wide = BandError::TooWide(curve.chain, Some(edge.id()));
             // A point of the band inside the faces that lies on an edge between two faces of the region splits it
@@ -881,7 +883,9 @@ fn checked(
                     }),
                 };
             for point in &crossing.points {
-                let planned = end_at(curve, point.t).zip(curve.ends).map(|(end, ends)| ends[end]);
+                let planned = end_at(curve, point.t, tol_uv)
+                    .zip(curve.ends)
+                    .map(|(end, ends)| ends[end]);
                 match planned {
                     Some(p) if may_touch(world, &points[p], edge.id()) => continue,
                     Some(p) if regions.internal(edge) && matches!(points[p], PlannedPoint::At { on: None, .. }) => {
@@ -927,7 +931,7 @@ fn checked(
                 .map_err(|_| BandError::OffsetFailed(a.chain))?;
             let shared = |t: f64, s: f64| {
                 let ends = a.ends.zip(b.ends);
-                match (end_at(a, t), end_at(b, s), ends) {
+                match (end_at(a, t, tol_uv), end_at(b, s, tol_uv), ends) {
                     (Some(ea), Some(eb), Some((pa, pb))) => pa[ea] == pb[eb],
                     _ => false,
                 }
@@ -1136,4 +1140,56 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
         chain,
         sources,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_geometry::{Line, Line2};
+    use pm_numerics::{Vec2, parameter_resolution_at};
+
+    use super::*;
+    use crate::tests::{rectangle, sheet};
+
+    /// The planned curve along the line of the parameter plane from (0, 0) to (10, 0), in arc length, with ends unless
+    /// it is a ring.
+    fn straight(world: &mut World, ring: bool) -> PlannedCurve {
+        let body = sheet(world, &[rectangle(10.0, 10.0)]);
+        let chain = world.body(body).edges().next().expect("an edge").id();
+        PlannedCurve {
+            chain,
+            source: BandEdge::Offset(chain),
+            region: 0,
+            curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            range: (0.0, 10.0),
+            pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            tol: LINEAR_RESOLUTION,
+            ends: (!ring).then_some([0, 1]),
+            on_edges: Vec::new(),
+            cuts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_meeting_lies_at_an_end_of_a_curve_within_its_tolerance() {
+        let mut world = World::new();
+        let curve = straight(&mut world, false);
+        let tol_uv = LINEAR_RESOLUTION;
+        // The general case: a meeting at the parameters of the ends, and one between them.
+        assert_eq!(end_at(&curve, 0.0, tol_uv), Some(0));
+        assert_eq!(end_at(&curve, 10.0, tol_uv), Some(1));
+        assert_eq!(end_at(&curve, 5.0, tol_uv), None);
+        // A meeting found within the tolerance, farther from the end than the parameter resolution, lies at it.
+        let off = tol_uv / 2.0;
+        assert!(
+            off > 1e3 * parameter_resolution_at(10.0),
+            "beyond the parameter resolution"
+        );
+        assert_eq!(end_at(&curve, 10.0 - off, tol_uv), Some(1));
+        assert_eq!(end_at(&curve, off, tol_uv), Some(0));
+        // Beyond the tolerance it does not.
+        assert_eq!(end_at(&curve, 10.0 - 2.0 * tol_uv, tol_uv), None);
+        // A ring has no ends.
+        let ring = straight(&mut world, true);
+        assert_eq!(end_at(&ring, 0.0, tol_uv), None);
+    }
 }
