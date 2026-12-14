@@ -302,6 +302,8 @@ None. Decided at the sign-off:
 3. **A band across Faces of different Surfaces is refused with `LeavesSurface`** until a part needs it: `Offsets` measures on one Surface, and a band across a smooth Edge to a Face on another Surface needs geodesics that cross Edges. The old parts have planar rims.
 4. **Gaps, drafts and the mating pair** are not in this feature. The old parts give the groove a width 0.1 above that of the lip by hand; a draft of the sides and a gap would be parameters of the same rule later.
 
+**Open since 2026-12-14** (after the sign-off): the Lip of the translated hair dryer shells, whose walls are a round of the junction and a loft beside it, fails in the skin where both grow beyond the end of the loft, since the skin grows the loft straight and the round on the natural loft: see [hollow.md](hollow.md), "a blend on a loft in the skin" under the extension of the loft.
+
 ## As built
 
 Corrections of the signed-off design, made while building it; the text above is corrected:
