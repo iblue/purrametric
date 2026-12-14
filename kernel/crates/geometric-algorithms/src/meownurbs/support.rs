@@ -378,10 +378,12 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 const DOT_PARTS: usize = 4;
 
 /// Closed polygons in the plane of the domain: the outline of a fill over its parameters, the outer loop
-/// counterclockwise and holes clockwise. Each loop closes from its last point back to its first.
+/// counterclockwise and holes clockwise. Each loop closes from its last point back to its first. Or the strip of a
+/// band ([`Loops2::band`]): the rectangle [0, l] × [0, w] closed round u, whose sides u = 0 and u = l are one line, the
+/// start of the period, which bounds nothing.
 ///
-/// Invariant: `start` holds the index of the first segment of every loop and the total count. Established by
-/// [`Loops2::new`].
+/// Invariant: `start` holds the index of the first segment of every loop and the total count; a band's strip is its
+/// rectangle as one loop, counterclockwise. Established by [`Loops2::new`] and [`Loops2::band`].
 #[derive(Clone, Debug)]
 pub(super) struct Loops2 {
     pts: Vec<Vec<Vec2>>,
@@ -390,6 +392,8 @@ pub(super) struct Loops2 {
     bands: Vec<Vec<usize>>,
     y0: f64,
     dy: f64,
+    /// The length and the width of a band's strip.
+    strip: Option<(f64, f64)>,
 }
 
 /// Segments per band of the index of a polygon, about.
@@ -418,6 +422,7 @@ impl Loops2 {
             bands: vec![Vec::new(); count],
             y0,
             dy,
+            strip: None,
         };
         for i in 0..n {
             let (a, b) = out.seg(i);
@@ -427,6 +432,18 @@ impl Loops2 {
             }
         }
         out
+    }
+
+    /// The strip of a band of the length l round it and the width w across it.
+    ///
+    /// # Preconditions
+    /// l > 0, w > 0.
+    pub(super) fn band(l: f64, w: f64) -> Loops2 {
+        let corners = vec![v2(0.0, 0.0), v2(l, 0.0), v2(l, w), v2(0.0, w)];
+        Loops2 {
+            strip: Some((l, w)),
+            ..Loops2::new(vec![corners])
+        }
     }
 
     /// The band of y, clamped to the bands.
@@ -492,13 +509,20 @@ impl Loops2 {
             .sum()
     }
 
-    /// Whether q lies inside (a winding number other than 0).
+    /// Whether q lies inside (a winding number other than 0); of a band's strip, at every u as in the middle of the
+    /// period.
     pub(super) fn contains(&self, q: Vec2) -> bool {
-        self.winding(q) != 0
+        match self.strip {
+            Some((l, _)) => self.winding(v2(0.5 * l, q.y)) != 0,
+            None => self.winding(q) != 0,
+        }
     }
 
-    /// The distance of q from the nearest segment.
+    /// The distance of q from the nearest segment; of a band's strip, from the nearer of its lines v = 0 and v = w.
     pub(super) fn boundary_dist(&self, q: Vec2) -> f64 {
+        if let Some((_, w)) = self.strip {
+            return q.y.abs().min((w - q.y).abs());
+        }
         (0..self.len())
             .map(|i| {
                 let (a, b) = self.seg(i);

@@ -363,7 +363,7 @@ impl<'a> Meow<'a> {
             }
             let kink = if kinks
                 .iter()
-                .any(|&q| q.dist(s.uv) < Policy::DEFAULT.kink_spans * hs[si])
+                .any(|&q| f.grid.apart(q, s.uv) < Policy::DEFAULT.kink_spans * hs[si])
             {
                 Policy::DEFAULT.kink_weight
             } else {
@@ -993,7 +993,7 @@ fn meow_energy(grid: &Grid, poly: &Loops2, plate: f64) -> Banded {
     let mut k0 = asm.energy(
         &Squares(&squares),
         Layout::Scalar {
-            band: grid.p * grid.inner() + grid.p,
+            band: grid.scalar_band(),
         },
         Sum::PerCell,
     );

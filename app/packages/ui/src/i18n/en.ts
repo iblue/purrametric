@@ -2199,10 +2199,8 @@ export const en = {
   'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Meow.TooManyChains':
     'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
-  'error.Operation.Meow.NoDomain': 'The boundary folds over every plane it could be filled over.',
-  'error.Operation.Meow.RingStands':
-    'The ring between the two boundaries stands on the plane it could be filled over, and no band can be built around it.',
-  'error.Operation.Meow.RingNarrow': 'The ring between the two boundaries is too narrow to be filled.',
+  'error.Operation.Meow.NoDomain':
+    'The boundary folds over every plane it could be filled over, or the two boundaries of the ring lie on each other.',
   'error.Operation.Meow.Singular': 'The fill could not be solved: its system is singular.',
   'error.Operation.Meow.ContinuityNotMet':
     'The fill cannot meet its boundary with the continuity chosen: it would fold, run far off its edges or miss the tangency. Try a lower continuity.',

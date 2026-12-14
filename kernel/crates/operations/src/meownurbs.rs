@@ -38,6 +38,7 @@ use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, larger_tolerance};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::align::aligned;
 use crate::chains::{Chained, Corners, PieceEnd};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
@@ -612,8 +613,9 @@ fn planar(
 }
 
 /// The sheet of the fill: a vertex per joint of a chain, an edge per part with its curve on the fill, the lanes in the
-/// direction of the chains, and one face facing so that its outer loop runs counterclockwise about its normal (outward
-/// where the loop runs counterclockwise in the parameters); removed again where it is no valid face.
+/// direction of the chains, chained in the parameter plane where the fill is closed round a ring, and one face facing
+/// so that its outer loop runs counterclockwise about its normal (outward where the loop runs counterclockwise in the
+/// parameters); removed again where it is no valid face.
 fn built(
     world: &mut World,
     parts: &[Part],
@@ -628,7 +630,10 @@ fn built(
     for chain in chains {
         for &(part, _) in chain {
             let p = &parts[part];
-            let closed = chain.len() == 1;
+            // Periodic over one period of the curve; a part that closes on itself on a curve without a period (a
+            // closed B-spline) runs over its whole range and gets a curve in the parameter plane that ends where it
+            // starts, up to the winding.
+            let closed = chain.len() == 1 && p.curve.period().is_some();
             let laid = p
                 .curve
                 .pcurve_on(&surface, p.t0, p.t1, closed)
@@ -650,29 +655,7 @@ fn built(
     {
         return Err(MeowError::Fill(MeowFailure::OffEdges));
     }
-    // the facing: the outer loop counterclockwise in (u, v)
-    let outline: Vec<pm_numerics::Vec2> = chains[0]
-        .iter()
-        .flat_map(|&(part, forward)| {
-            let (p, pc) = (&parts[part], &pcurves[part].as_ref().expect("laid").0);
-            (0..PLANE_SAMPLES).map(move |i| {
-                let s = i as f64 / PLANE_SAMPLES as f64;
-                pc.eval(if forward {
-                    p.t0 + (p.t1 - p.t0) * s
-                } else {
-                    p.t1 - (p.t1 - p.t0) * s
-                })
-            })
-        })
-        .collect();
-    let uv_area: f64 = (0..outline.len())
-        .map(|i| outline[i].cross(outline[(i + 1) % outline.len()]))
-        .sum();
-    let facing = if uv_area >= 0.0 {
-        Facing::Outward
-    } else {
-        Facing::Inward
-    };
+    let facing = if fill.outward { Facing::Outward } else { Facing::Inward };
     let mut sources: Vec<Name> = parts.iter().map(|p| p.source.clone()).collect();
     sources.sort();
     sources.dedup();
@@ -709,13 +692,16 @@ fn built(
                 Some(tol),
                 Some(name(MeowCell::Edge(&p.source))),
             );
-            lanes.push(LaneSpec {
+            let lane = LaneSpec {
                 edge,
                 direction: if forward { Direction::Along } else { Direction::Against },
                 pcurve,
-            });
+            };
+            lanes.push((lane, p.t0, p.t1));
         }
-        specs.push(LoopSpec { lanes });
+        specs.push(LoopSpec {
+            lanes: aligned(world, &surface, lanes, None, facing),
+        });
     }
     let face = world.add_face(shell, surface, facing, name(MeowCell::Face(&sources)), None, specs);
     if !world.check_faces(&[face]).is_empty() {

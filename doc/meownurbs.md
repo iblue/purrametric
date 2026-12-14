@@ -1,6 +1,6 @@
 # meowNURBS
 
-**Status: the earlier implementation is ported as it was (decided by the user on 2026-11-28: port first, clean up afterwards).** Ported: the solver over a plane and over the rectangle of four corners, one chain or two over a plane (a ring trimmed by both), guides, the planar case, the operation and the feature. Not ported: the band of a ring that stands on its plane, and Delete Face › Delete and Fill. The principle and the open points below are not signed off; they are the target of the cleanup, which replaces the thresholds of the port by rules.
+**Status: the earlier implementation is ported as it was (decided by the user on 2026-11-28: port first, clean up afterwards).** Ported: the solver over a plane and over the rectangle of four corners, one chain or two over a plane (a ring trimmed by both), guides, the planar case, the operation and the feature. The band of a ring the plane does not hold (section 8) is built in the solver of the port, not ported from the earlier band. Not ported: Delete Face › Delete and Fill. The principle and the open points below are not signed off; they are the target of the cleanup, which replaces the thresholds of the port by rules.
 
 This document specifies the feature meowNURBS: a filled surface that closes a closed boundary of edges and curves with the fairest NURBS surface through it, meeting the faces beside its edges with the continuity asked for per edge (G0 to G3). The algorithm comes from an earlier code base of the same author (the fairing "meowNURBS" of its Filled Surface). This document takes over its principle and replaces what it decided case by case. The other surface features are specified in [surface-features.md](surface-features.md); the result is checked by the continuity measurement of the tab Evaluate (`pm-analysis`, module `continuity`). How the code is documented is described in [writing-docs.md](writing-docs.md).
 
@@ -122,6 +122,26 @@ The grid is refined while it misses the tolerances and has not reached its large
 
 Fills that today need more than one grid get other grids, so their surfaces change within the tolerance, and some that fail today may build.
 
+### 8. A ring: over its plane or over its band
+
+**Status: built without the user's sign-off (the translation of the earlier files needs it), to be confirmed.**
+
+**Rule: two closed chains (a ring, the fill between them) are filled over the plane of section 1 where that plane holds the ring, and over their band otherwise.** The plane holds the ring where the chains project onto it as two loops, one inside the other, neither crossing itself or the other (section 1); where the ring lies on the plane more than it stands on it (of each point of either chain and the other chain's point nearest to it over the plane, the rise along the plane's normal is at most twice their distance over the plane); and, where the ring is held beyond position, where the largest grid over the plane gives the ring's narrowest width as many spans as one function of the fill covers (its degree and one; on a narrower ring what the two rims ask for meets in the same control points and ripples the fill). Over the plane the fill is trimmed by both chains. The two thresholds are the earlier implementation's.
+
+**The band.** The domain is the cylinder [0, L) × [0, W], closed round u: L is the mean of the chains' lengths and W the mean distance of their points at the same u (below). Chain a lies on the line v = 0 and runs along +u, chain b on v = W and runs along −u: both have the fill on their left about its outward side S_u × S_v. The surface is periodic in u and clamped in v, and it is not trimmed: its two boundary lines are the chains, met by rows at samples as over a plane, and the energy of section 1 is taken over the cylinder, with A = L · W. Chains that lie on each other (L or W not above the linear resolution) bound no band and fail as `NoDomain`.
+
+**Where the chains lie on their lines.** Each chain lies on its line by length: each piece over its share of the chain's length, its points by their length along it. Vertices of the two chains that are each other's nearest points on the other chain (a rim and its offset: the ends of their pieces), in the same order round the ring, are anchors: chain b is laid so that its anchors lie at the u of their partners on chain a, by length between them, and the band joins them by straight lines of its grid. Without anchors chain b is turned round its line to where the band twists least: where the sum of the squared distances of the two chains' points at the same u is least.
+
+**The grid.** Even spans round and across, the knot lines of the joints of section 3, refined by section 7. The period starts in the middle of the widest gap between the knot lines of the joints. The vertices of a chain that are not joints (its corners) lie on straight lines over the band, so over the band every corner is a kink of section 3. **No span round the ring is shorter than the band's width over 400.** Over the plane a chain's shape lies in its curve over the plane; over the band each chain is a line of the grid, and the surface itself has to turn as the chain does, so a tight round of a chain asks for short spans round the ring wherever its curvature jumps (from a line into the round). The energy is of the parameters: a few spans far shorter than the band's width outweigh the rest of the band, which runs off along the round's line. Measured between a circle and, 60 away, a square with rounds of 3, 10 and 20: refined without the floor the band held 17 %, 45 % and 0.2 % less volume than the earlier band, with the floor 1.7 %, 0.3 % and 0.2 % (the earlier band's value of the floor, there the floor of its spans round the ring). Where spans of that length do not meet a chain within the tolerance, the fill is off its edges by what remains (section 7): the edges take it up to the bound of the model, and beyond it the fill fails (`OffEdges`). The earlier band met its rims exactly with these spans: it fitted each rim's row as a spline of its own with the rim's vertices as breaks, and solved only the rows between; a corner of a rim (a square's) and many tight joints (a scalloped rim) are met only so, and fail here. The unknowns run across first, and round the ring in the order 0, N − 1, 1, N − 2, … of the N functions round it: the functions on either side of the period's start then lie side by side, and the system stays banded (section Costs).
+
+| Ring | Domain |
+|---|---|
+| both chains project as nested loops, the ring lies on the plane, wide enough | the plane, trimmed by both chains |
+| the chains cross over every plane, or one does not lie inside the other | the band |
+| the ring stands on its plane (the walls of a tube between two outlines) | the band |
+| the ring is held beyond position and is narrower than p + 1 spans of the largest grid | the band |
+| the chains lie on each other | `NoDomain` |
+
 ## Cases
 
 | Boundary | Continuity | Result |
@@ -139,7 +159,8 @@ Fills that today need more than one grid get other grids, so their surfaces chan
 | a chain that folds over every plane it could be filled over, or lies on itself and encloses no area over any | | `NoDomain` |
 | continuity the fill cannot meet (walls round a gap it would run back between) | | `ContinuityNotMet`, naming the piece |
 | the fill folds over itself | | `Folds` |
-| two closed chains (a ring) | | `Unsupported` in the first build, see open point 5 |
+| two closed chains (a ring) the plane holds | G0 to G3 per edge | trimmed by both chains over the plane (section 8) |
+| two closed chains the plane does not hold (a tube's piece, one outline to another behind it) | G0 to G3 per edge | the band, periodic round the ring and not trimmed (section 8) |
 
 ## Layers
 
@@ -171,7 +192,7 @@ Freeform ([freeform.md](freeform.md), section 8) rebuilds Faces on the same piec
 
 ## Costs
 
-For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) control points per coordinate; the system is banded with half bandwidth about p (n_v + p) + p in the order of the shorter direction. The three coordinates share the matrix. A decomposition costs O(N b²) for N unknowns and band b, the memory N b values. At the largest grid of the earlier implementation (72 spans, degree 7): N ≈ 6200, b ≈ 560, about 2 · 10⁹ operations and 28 MB per decomposition. A pass decomposes once; a fill takes one pass per order plus one per round of the guides, on each grid it refines through. The energy is assembled once per grid (Gauss points per cell, the basis values cached per direction).
+For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) control points per coordinate; the system is banded with half bandwidth about p (n_v + p) + p in the order of the shorter direction. The three coordinates share the matrix. Over a band (section 8) the half bandwidth is 2 p (n_v + p) + p in the order round the ring, twice that of a plane's grid of the same spans: neighbours round the ring lie up to twice as far apart there. A decomposition costs O(N b²) for N unknowns and band b, the memory N b values. At the largest grid of the earlier implementation (72 spans, degree 7): N ≈ 6200, b ≈ 560, about 2 · 10⁹ operations and 28 MB per decomposition. A pass decomposes once; a fill takes one pass per order plus one per round of the guides, on each grid it refines through. The energy is assembled once per grid (Gauss points per cell, the basis values cached per direction).
 
 ## Stages
 
@@ -181,7 +202,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 4. Four corners over a rectangle.
 5. The operation and the feature, protocol, UI (tab "Surfaces", the tags of the continuity, preview), part tests.
 6. Guides.
-7. Open point 5 (rings), open point 6 (Delete Face › Delete and Fill), if signed off.
+7. Rings (section 8, built), open point 6 (Delete Face › Delete and Fill), if signed off.
 
 ## Open points
 
@@ -189,7 +210,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 2. **The tolerance of the fill.** A B-spline meets edges oblique to its grid only in least squares; the earlier implementation aimed for 2 · 10⁻⁶ of the size and accepted up to 10⁻³ of the size (0.1 mm on a fill of 100 mm) as tolerant edges. Proposal: the fill aims for the linear resolution and accepts at most a fixed tolerance of the fill, derived from the linear resolution, as the tolerance of its edges; over a rectangle (section 4) the boundary rows are the fitted edges and meet them to the accuracy of the fit. The value is to be decided.
 3. **The length of a relief.** The earlier implementation gave way over 0.3 of the pieces' mean length per radian of the mismatch, at least 0.108, 0.162, 0.216 of it for the orders 1 to 3, a third of every piece kept in full continuity, the rows within a relief at a thousandth of their weight. These are measured values, not a rule. Proposal: derive the length from the mismatch and the curvature the fill may take to absorb it (the normal turns by the mismatch over the relief, with a curvature of the order of one over the size of the fill), with the grid's span as its lower bound. To be decided with measurements in stage 3.
 4. **Slivers.** The earlier implementation took a piece shorter than a quarter of a span for a sliver. Proposal: a piece whose samples cannot stand apart on the grid (shorter than one span) is of its vertex. A sliver then depends on the grid, which refines; to be checked that the result stays the same across refinements.
-5. **Rings.** The earlier implementation filled two closed chains (the ring between two rims) either as one face trimmed by both over a plane, or as a band whose grid has both rims as lines, with about 30 further thresholds of its own. Proposal: not in the first build; the feature rejects two chains with `Unsupported` until a principle for the ring is signed off.
+5. **Rings.** Built as section 8, to be confirmed. The earlier implementation filled the band with a solver of its own, about 30 further thresholds: the rows along the rims fitted as splines of their own with the rims' vertices as breaks, graded spans round the ring by the turn of the rims. Section 8 takes the band into the solver of the plane instead, so that the band is refined, measured and accepted by the same rules. The earlier implementation also fell back to the band where the fill over the plane failed for any other reason, and to a band of another fairing where the band failed; neither is taken over: a ring the plane holds whose fill fails there fails.
 6. **Delete Face › Delete and Fill.** The earlier implementation offered a third option of Delete Face that closes every hole with a fill and knits the result back. Proposal: after stage 5, as an option of Delete Face built on the same operation; [delete-and-patch.md](delete-and-patch.md) excludes it so far.
 7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`. **Built (2026-11-29):** the score of a plane counts at every corner the wedge it shows (section 1, the wedge at a corner); the steps over the tilts are still those of the earlier implementation.
 8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.

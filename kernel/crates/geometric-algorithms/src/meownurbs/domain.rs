@@ -57,6 +57,48 @@ pub(super) fn four_sides(src: &MeowSource, chain: &[FillEdge], prev: &[usize], l
     (corners.len() == 4 && loops == 1).then(|| Sides::new(src, chain, &corners))
 }
 
+/// A piece's parameter against its share of the piece's length: `SIDE_TABLE` steps even in the parameter, from the
+/// piece's start to its end in the chain's direction, each with the length of the chords up to it over the whole; and
+/// the piece's length, the sum of the chords.
+pub(super) fn length_table(src: &MeowSource, fe: &FillEdge) -> (Vec<(f64, f64)>, f64) {
+    let (a, b) = range(src, fe);
+    let c = src.curve(fe.edge);
+    let mut tb = vec![(a, 0.0)];
+    let mut acc = 0.0;
+    let mut prev = c.eval(a);
+    for k in 1..=SIDE_TABLE {
+        let t = a + (b - a) * k as f64 / SIDE_TABLE as f64;
+        let q = c.eval(t);
+        acc += q.dist(prev);
+        prev = q;
+        tb.push((t, acc));
+    }
+    for q in tb.iter_mut() {
+        q.1 /= acc.max(1e-300);
+    }
+    (tb, acc)
+}
+
+/// The value of a piece's table of (parameter, value) at the parameter t, linear between its entries; the parameters
+/// run from the piece's start to its end, rising or falling.
+pub(super) fn table_at(tb: &[(f64, f64)], t: f64) -> f64 {
+    let n = tb.len();
+    let (ta, tz) = (tb[0].0, tb[n - 1].0);
+    if (tz - ta).abs() < TINY {
+        return tb[0].1;
+    }
+    let i = tb
+        .partition_point(|q| (q.0 - ta) / (tz - ta) < (t - ta) / (tz - ta))
+        .clamp(1, n - 1);
+    let (a, b) = (tb[i - 1], tb[i]);
+    let f = if b.0 != a.0 {
+        ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    a.1 + (b.1 - a.1) * f
+}
+
 impl Sides {
     /// The four sides between the corners `corners` (their pieces' starts).
     fn new(src: &MeowSource, chain: &[FillEdge], corners: &[usize]) -> Sides {
@@ -65,22 +107,8 @@ impl Sides {
         let mut lens = vec![0.0; n];
         let mut table = Vec::with_capacity(n);
         for (pi, fe) in chain.iter().enumerate() {
-            let (a, b) = range(src, fe);
-            let c = src.curve(fe.edge);
-            let mut tb = vec![(a, 0.0)];
-            let mut acc = 0.0;
-            let mut prev = c.eval(a);
-            for k in 1..=SIDE_TABLE {
-                let t = a + (b - a) * k as f64 / SIDE_TABLE as f64;
-                let q = c.eval(t);
-                acc += q.dist(prev);
-                prev = q;
-                tb.push((t, acc));
-            }
-            for q in tb.iter_mut() {
-                q.1 /= acc.max(1e-300);
-            }
-            lens[pi] = acc;
+            let (tb, len) = length_table(src, fe);
+            lens[pi] = len;
             table.push(tb);
         }
         for (k, &start) in corners.iter().enumerate() {
@@ -325,11 +353,13 @@ pub(super) fn corners_of(
 /// correction bends the chain's course over the plane). A corner seen at
 /// another angle is mapped by the surface; one seen (nearly) straight, or
 /// folded back, is not.
-pub(super) fn kinks_of(src: &MeowSource, chain: &[FillEdge], prev: &[usize], dm: &Domain) -> Vec<Vec2> {
-    let plane = |t: Vec3| {
-        let q = dm.at(dm.o + t) - dm.at(dm.o);
-        q * (1.0 / q.length().max(1e-300))
-    };
+pub(super) fn kinks_of(
+    src: &MeowSource,
+    chain: &[FillEdge],
+    prev: &[usize],
+    over: &dyn Fn(usize, Vec3) -> Vec2,
+    at: &dyn Fn(usize, Vec3) -> Vec2,
+) -> Vec<Vec2> {
     let mut kinks = Vec::new();
     for i in 0..chain.len() {
         // (each piece's direction from its own derivative: the gap between the ends of the two pieces, within their
@@ -343,11 +373,11 @@ pub(super) fn kinks_of(src: &MeowSource, chain: &[FillEdge], prev: &[usize], dm:
         };
         let v = after.start();
         let turn3 = t_in.angle_to(t_out);
-        let turn2 = acos(plane(t_in).dot(plane(t_out)).clamp(-1.0, 1.0));
+        let turn2 = acos(over(prev[i], t_in).dot(over(i, t_out)).clamp(-1.0, 1.0));
         if turn3 > 2.0 * Policy::DEFAULT.kink_angle
             && (turn2 < Policy::DEFAULT.kink_kept * turn3 || turn2 > std::f64::consts::PI - Policy::DEFAULT.kink_angle)
         {
-            kinks.push(dm.at(v));
+            kinks.push(at(i, v));
         }
     }
     kinks

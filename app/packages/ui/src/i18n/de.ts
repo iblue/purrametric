@@ -2304,10 +2304,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Meow.TooManyChains':
     'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
-  'error.Operation.Meow.NoDomain': 'Die Grenze faltet sich über jeder Ebene, über der sie gefüllt werden könnte.',
-  'error.Operation.Meow.RingStands':
-    'Der Ring zwischen den beiden Grenzen steht auf der Ebene, über der er gefüllt werden könnte, und kein Band lässt sich um ihn bauen.',
-  'error.Operation.Meow.RingNarrow': 'Der Ring zwischen den beiden Grenzen ist zu schmal, um gefüllt zu werden.',
+  'error.Operation.Meow.NoDomain':
+    'Die Grenze faltet sich über jeder Ebene, über der sie gefüllt werden könnte, oder die beiden Grenzen des Rings liegen aufeinander.',
   'error.Operation.Meow.Singular': 'Die Füllung ließ sich nicht lösen: Ihr System ist singulär.',
   'error.Operation.Meow.ContinuityNotMet':
     'Die Füllung kann ihre Grenze nicht mit der gewählten Stetigkeit treffen: Sie würde sich falten, weit von ihren Kanten weglaufen oder die Tangente verfehlen. Eine niedrigere Stetigkeit versuchen.',

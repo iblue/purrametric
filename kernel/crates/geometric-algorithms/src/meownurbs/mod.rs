@@ -3,7 +3,9 @@
 //!
 //! The chain is projected onto its best-fit plane: that plane's coordinates are the fill's parameters, and the
 //! projected chain bounds its domain (a chain with four corners is mapped onto a rectangle instead, by length along
-//! its sides). The fill is one tensor-product B-spline over the domain's bounding rectangle, trimmed by the chain. Its
+//! its sides; the two chains of a ring the plane does not hold onto the band between them, a cylinder closed round u,
+//! see `band`). The fill is one tensor-product B-spline over the domain's bounding rectangle, trimmed by the chain
+//! (over a band periodic round it and not trimmed). Its
 //! control points minimize the energy of the third derivatives (the variation of curvature) with a share of the
 //! second's (the plate) over the domain, a trace of it outside, subject to rows at samples along each piece: G0 S(uv)
 //! = C(t); G1 the derivative across in the tangent plane of the face beside; G2 its normal curvature; G3 the rate of
@@ -31,6 +33,7 @@
     reason = "ported solver as it was, to be brought to the style of this kernel"
 )]
 
+mod band;
 mod domain;
 mod dome;
 mod meow;
@@ -38,15 +41,17 @@ mod policy;
 mod spline_ls;
 mod support;
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
     ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
     SurfaceEval,
 };
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact};
 
-use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width};
+use band::Band;
+use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
 use dome::dome_walls;
 use policy::Policy;
 use spline_ls::Grid;
@@ -55,12 +60,8 @@ use support::{Loops2, V2, V3, v2};
 /// Why meowNURBS builds no fill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MeowFailure {
-    /// The boundary folds over every plane it could be filled over.
+    /// The boundary folds over every plane it could be filled over, or the two chains of a ring lie on each other.
     NoDomain,
-    /// The ring between two boundaries stands on the plane it could be filled over, and no band can be built.
-    RingStands,
-    /// The ring between two boundaries is narrower than the functions of the fill over its plane.
-    RingNarrow,
     /// The system of the fill is singular.
     Singular,
     /// The fill cannot meet its boundary with the continuity asked for (it would fold, run far off its edges, run
@@ -254,6 +255,9 @@ pub struct MeowFill {
     pub deviation: f64,
     /// The tolerance the fill meets its pieces within, where it can.
     pub tolerance: f64,
+    /// Whether the fill's outward side is that of the surface's normal S_u × S_v: its chains run with the fill on
+    /// their left about that normal.
+    pub outward: bool,
 }
 
 /// The fill bounded by one or two closed chains (two: the ring between them), each running with the fill on its left
@@ -279,6 +283,12 @@ pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> 
 /// as many along the longer side.
 const SPANS_START: usize = 16;
 const SPANS_MAX: usize = 72;
+
+/// A band's spans round the ring are no shorter than its width over this. Each chain is a line of the band's grid, so
+/// a tight round of a chain asks for short spans round the ring where its curvature jumps; the energy is of the
+/// parameters, and a few spans much shorter than the band's width outweigh the rest of the band, which then runs off
+/// along the round's line. The value is the earlier implementation's floor of a band's spans round the ring.
+const BAND_SPANS_FINEST: f64 = 400.0;
 
 /// A boundary sample.
 struct Sample {
@@ -308,6 +318,12 @@ impl Domain {
         let q = p - self.o;
         v2(q.dot(self.e1), q.dot(self.e2))
     }
+
+    /// The unit direction over the plane of the direction t in space (zero where t stands square to the plane).
+    fn direction(&self, t: Vec3) -> Vec2 {
+        let q = self.at(self.o + t) - self.at(self.o);
+        q * (1.0 / q.length().max(1e-300))
+    }
 }
 
 /// A four-sided chain mapped onto the rectangle [0, w] × [0, h] by length along each side (side 0 along +u at v = 0,
@@ -324,23 +340,7 @@ struct Sides {
 
 impl Sides {
     fn uv(&self, pi: usize, t: f64) -> Vec2 {
-        let tb = &self.table[pi];
-        let n = tb.len();
-        let (ta, tz) = (tb[0].0, tb[n - 1].0);
-        let x = if (tz - ta).abs() < TINY {
-            0.0
-        } else {
-            let i = tb
-                .partition_point(|q| (q.0 - ta) / (tz - ta) < (t - ta) / (tz - ta))
-                .clamp(1, n - 1);
-            let (a, b) = (tb[i - 1], tb[i]);
-            let f = if b.0 != a.0 {
-                ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            a.1 + (b.1 - a.1) * f
-        };
+        let x = table_at(&self.table[pi], t);
         let (s0, s1) = self.along[pi];
         let f = s0 + (s1 - s0) * x;
         let (w, h) = (self.w, self.h);
@@ -362,25 +362,33 @@ fn axis_of(tangent: Vec2) -> usize {
 /// The lengths of the spans of a fill's grid, place by place: `base` on the first grid, halved once for every halving
 /// of a knot interval that holds the place.
 ///
-/// Invariant: every halved interval of an axis was a knot interval of the grid when it was halved. Established by
-/// [`Spans::halve`], whose caller takes it from the grid.
+/// Invariant: every halved interval of an axis was a knot interval of the grid when it was halved, and of a grid closed
+/// round u its u intervals lie in the period that starts at `period`'s start. Established by [`Spans::halve`], whose
+/// caller takes it from the grid.
 struct Spans {
     /// The span of the first grid, the larger of its two ways.
     base: f64,
     /// Per axis the intervals halved so far, nested ones among them.
     halved: [Vec<(f64, f64)>; 2],
+    /// Of a grid closed round u: where its period starts, and its length.
+    period: Option<(f64, f64)>,
 }
 
 impl Spans {
-    fn new(base: f64) -> Spans {
+    fn new(base: f64, period: Option<(f64, f64)>) -> Spans {
         Spans {
             base,
             halved: [Vec::new(), Vec::new()],
+            period,
         }
     }
 
-    /// How often the interval of the axis that holds x has been halved.
+    /// How often the interval of the axis that holds x has been halved (x of a closed u taken in its period).
     fn level(&self, axis: usize, x: f64) -> u32 {
+        let x = match (axis, self.period) {
+            (0, Some((start, l))) => start + (x - start).rem_euclid(l),
+            _ => x,
+        };
         self.halved[axis].iter().filter(|&&(a, b)| x >= a && x < b).count() as u32
     }
 
@@ -442,9 +450,21 @@ fn tol_of(size: f64) -> f64 {
     (size * Policy::DEFAULT.fit_rel).max(LINEAR_RESOLUTION)
 }
 
+/// What a fill's parameters are: the coordinates of the plane its chains are projected onto, the rectangle whose sides
+/// are a four-sided chain's sides, or the band of a ring the plane does not hold.
+enum Over {
+    Plane,
+    Rectangle(Sides),
+    Band(Band),
+}
+
 /// A fill's setup: its chains' pieces in a row (each with its neighbours in its chain), points along them
-/// (`CHAIN_SAMPLES` per piece), its size and tolerance; the domain (a plane, or the rectangle of a four-sided chain),
-/// the chains over it, the grid's rectangle; the corners, the kinks, the pieces' starts; the degree.
+/// (`CHAIN_SAMPLES` per piece), its size and tolerance; the domain (a plane, the rectangle of a four-sided chain, or
+/// the band of a ring), the chains over it, the grid's rectangle; the corners, the kinks, the pieces' starts; the
+/// degree.
+///
+/// Invariant: over a plane, a ring lies on the plane more than it stands on it and, held beyond position, is wide
+/// enough for a grid over it ([`Setup::holds_ring`]). Established by [`Setup::new`].
 struct Setup<'a> {
     src: &'a MeowSource,
     loops: &'a [Vec<FillEdge>],
@@ -454,7 +474,7 @@ struct Setup<'a> {
     size: f64,
     tol: f64,
     dm: Domain,
-    sides: Option<Sides>,
+    over: Over,
     poly: Loops2,
     lo: Vec2,
     hi: Vec2,
@@ -477,38 +497,33 @@ impl<'a> Setup<'a> {
             .collect();
         let size = diagonal(&pts).max(LINEAR_RESOLUTION);
         let tol = tol_of(size);
+        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
         let sides = four_sides(src, &chain, &prev, loops.len());
         let (domain, _) = fill_plane(src, loops, &chain, &prev, &next, &pts, sides.is_some());
-        // (over a rectangle: the plane only for the origin)
+        // (over a rectangle or a band: the plane only for the origin)
         let centre = pts.iter().fold(Vec3::ZERO, |s, &p| s + p) * (1.0 / pts.len() as f64);
-        let dm = match (&sides, domain) {
-            (_, Some(d)) => d,
-            (Some(_), None) => Domain {
-                o: centre,
-                e1: Vec3::X,
-                e2: Vec3::Y,
-            },
+        let free = Domain {
+            o: centre,
+            e1: Vec3::X,
+            e2: Vec3::Y,
+        };
+        let (over, dm) = match (sides, domain) {
+            (Some(sd), d) => (Over::Rectangle(sd), d.unwrap_or(free)),
+            (None, Some(d)) => (Over::Plane, d),
+            (None, None) if loops.len() == 2 => (Over::Band(Band::new(src, &chain, loops[0].len())?), free),
             (None, None) => return Err(MeowFailure::NoDomain),
         };
-        // (a ring that stands on its plane more than it lies on it: not over the plane, see `ring_steepness`)
-        let n0 = loops[0].len() * CHAIN_SAMPLES;
-        if loops.len() == 2
-            && sides.is_none()
-            && ring_steepness(&dm, &pts[..n0], &pts[n0..]) > Policy::DEFAULT.ring_steep
-        {
-            return Err(MeowFailure::RingStands);
-        }
         // the degree: the third derivatives' energy, so degree 5; over a plane the edges run oblique to the grid,
         // and the curvature and its rate need a degree more each to be carried along them
-        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
-        let p = match (sides.is_some(), top) {
-            (false, Continuity::G2) => 6,
-            (false, Continuity::G3) => 7,
+        let p = match (&over, top) {
+            (Over::Plane, Continuity::G2) => 6,
+            (Over::Plane, Continuity::G3) => 7,
             _ => 5,
         };
-        let poly: Loops2 = match &sides {
-            Some(sd) => Loops2::new(vec![vec![v2(0.0, 0.0), v2(sd.w, 0.0), v2(sd.w, sd.h), v2(0.0, sd.h)]]),
-            None => polys_of(loops, &pts.iter().map(|&q| dm.at(q)).collect::<Vec<_>>()),
+        let poly: Loops2 = match &over {
+            Over::Rectangle(sd) => Loops2::new(vec![vec![v2(0.0, 0.0), v2(sd.w, 0.0), v2(sd.w, sd.h), v2(0.0, sd.h)]]),
+            Over::Band(band) => Loops2::band(band.l, band.w),
+            Over::Plane => polys_of(loops, &pts.iter().map(|&q| dm.at(q)).collect::<Vec<_>>()),
         };
         let mut s = Setup {
             src,
@@ -519,7 +534,7 @@ impl<'a> Setup<'a> {
             size,
             tol,
             dm,
-            sides,
+            over,
             poly,
             lo: Vec2::ZERO,
             hi: Vec2::ZERO,
@@ -528,7 +543,26 @@ impl<'a> Setup<'a> {
             kinks: Vec::new(),
         };
         s.place(&prev);
+        // (a ring its plane does not hold: its band)
+        if loops.len() == 2 && matches!(s.over, Over::Plane) && !s.holds_ring() {
+            let band = Band::new(src, &s.chain, loops[0].len())?;
+            s.poly = Loops2::band(band.l, band.w);
+            (s.over, s.dm, s.p) = (Over::Band(band), free, 5);
+            s.place(&prev);
+        }
         Ok(s)
+    }
+
+    /// Whether the plane holds the ring of the two chains: the ring lies on the plane more than it stands on it (see
+    /// `ring_steepness`), and, held beyond position, the largest grid over the plane gives its narrowest width as many
+    /// spans as one of the fill's functions covers (see `ring_width`).
+    ///
+    /// # Preconditions
+    /// Two chains over a plane.
+    fn holds_ring(&self) -> bool {
+        let n0 = self.loops[0].len() * CHAIN_SAMPLES;
+        ring_steepness(&self.dm, &self.pts[..n0], &self.pts[n0..]) <= Policy::DEFAULT.ring_steep
+            && (self.top == Continuity::G0 || self.ring_spans(self.base_spans()).is_some())
     }
 
     /// The kinks over the domain and the grid's rectangle.
@@ -538,15 +572,22 @@ impl<'a> Setup<'a> {
             lo = v2(lo.x.min(q.x), lo.y.min(q.y));
             hi = v2(hi.x.max(q.x), hi.y.max(q.y));
         }
-        let pad = if self.sides.is_some() {
-            v2(0.0, 0.0)
-        } else {
-            (hi - lo) * 0.02 + v2(self.tol, self.tol)
+        let pad = match self.over {
+            Over::Plane => (hi - lo) * 0.02 + v2(self.tol, self.tol),
+            Over::Rectangle(_) | Over::Band(_) => v2(0.0, 0.0),
         };
-        self.kinks = if self.sides.is_none() {
-            kinks_of(self.src, &self.chain, prev, &self.dm)
-        } else {
-            Vec::new()
+        let dm = self.dm;
+        self.kinks = match &self.over {
+            Over::Plane => kinks_of(self.src, &self.chain, prev, &|_, t| dm.direction(t), &|_, v| dm.at(v)),
+            Over::Rectangle(_) => Vec::new(),
+            // (over the band a chain runs straight along its line: every corner of it is a kink)
+            Over::Band(band) => kinks_of(
+                self.src,
+                &self.chain,
+                prev,
+                &|pi, _| v2(if band.of_b(pi) { -1.0 } else { 1.0 }, 0.0),
+                &|pi, _| band.uv(pi, range(self.src, &self.chain[pi]).0),
+            ),
         };
         (self.lo, self.hi) = (lo - pad, hi + pad);
     }
@@ -612,9 +653,10 @@ impl<'a> Setup<'a> {
 
     /// Piece pi's point at its parameter t over the domain.
     fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
-        match &self.sides {
-            Some(sd) => sd.uv(pi, t),
-            None => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
+        match &self.over {
+            Over::Rectangle(sd) => sd.uv(pi, t),
+            Over::Band(band) => band.uv(pi, t),
+            Over::Plane => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
         }
     }
 
@@ -628,35 +670,89 @@ impl<'a> Setup<'a> {
         (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
     }
 
-    /// The spans to start from: over a plane, curvature and up, about a dozen spans per edge at the least; a ring
-    /// held to its faces beyond position over the plane only where the grid gives its width as many spans as one of
-    /// the fill's functions covers (see `ring_width`), and from the first grid on that does.
-    fn first_spans(&self) -> Result<usize, MeowFailure> {
-        let mut spans = if self.sides.is_none() && self.top >= Continuity::G2 {
-            SPANS_START * 3 / 2
-        } else {
-            SPANS_START
-        };
-        if self.loops.len() == 2 && self.sides.is_none() && self.top > Continuity::G0 {
-            let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
-            let n0 = self.loops[0].len() * CHAIN_SAMPLES;
-            let width = ring_width(&self.dm, &self.pts[..n0], &self.pts[n0..]);
-            let across = |spans: usize| {
-                let (nu, nv) = self.dims(spans);
-                width / (w / nu as f64).max(h / nv as f64)
-            };
-            let next = |spans: usize| (spans as f64 * Policy::DEFAULT.spans_grow).round() as usize;
-            while across(spans) < (self.p + 1) as f64
-                && next(spans) <= SPANS_MAX
-                && self.dims(next(spans)) != self.dims(spans)
-            {
-                spans = next(spans);
-            }
-            if across(spans) < (self.p + 1) as f64 {
-                return Err(MeowFailure::RingNarrow);
-            }
+    /// The spans along the longer side for a domain: over a plane, curvature and up, about a dozen spans per edge at
+    /// the least.
+    fn base_spans(&self) -> usize {
+        match (&self.over, self.top >= Continuity::G2) {
+            (Over::Plane, true) => SPANS_START * 3 / 2,
+            _ => SPANS_START,
         }
-        Ok(spans)
+    }
+
+    /// The spans to start from: [`Setup::base_spans`], and for a ring held to its faces beyond position over the plane
+    /// the first grid that gives its width as many spans as one of the fill's functions covers ([`Setup::ring_spans`]).
+    fn first_spans(&self) -> usize {
+        let spans = self.base_spans();
+        match self.over {
+            Over::Plane if self.loops.len() == 2 && self.top > Continuity::G0 => self
+                .ring_spans(spans)
+                .expect("a ring held beyond position over its plane is wide enough for its grid, see `Setup::new`"),
+            _ => spans,
+        }
+    }
+
+    /// The spans along the longer side, from `spans` on, at which the grid over the plane gives the ring's narrowest
+    /// width (see `ring_width`) as many spans as one of the fill's functions covers; None where no grid up to the
+    /// largest does.
+    fn ring_spans(&self, mut spans: usize) -> Option<usize> {
+        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+        let n0 = self.loops[0].len() * CHAIN_SAMPLES;
+        let width = ring_width(&self.dm, &self.pts[..n0], &self.pts[n0..]);
+        let across = |spans: usize| {
+            let (nu, nv) = self.dims(spans);
+            width / (w / nu as f64).max(h / nv as f64)
+        };
+        let next = |spans: usize| (spans as f64 * Policy::DEFAULT.spans_grow).round() as usize;
+        while across(spans) < (self.p + 1) as f64
+            && next(spans) <= SPANS_MAX
+            && self.dims(next(spans)) != self.dims(spans)
+        {
+            spans = next(spans);
+        }
+        (across(spans) >= (self.p + 1) as f64).then_some(spans)
+    }
+
+    /// Where the period of a band's grid starts: in the middle of the widest gap round the ring between the knot lines
+    /// `us` of its joints, at 0 without any; None for a domain that is not closed.
+    fn seam(&self, us: &[f64]) -> Option<f64> {
+        let Over::Band(band) = &self.over else { return None };
+        let mut xs: Vec<f64> = us.iter().map(|&x| x.rem_euclid(band.l)).collect();
+        xs.sort_by(f64::total_cmp);
+        let widest = (0..xs.len())
+            .map(|i| {
+                let next = if i + 1 < xs.len() { xs[i + 1] } else { xs[0] + band.l };
+                (next - xs[i], 0.5 * (xs[i] + next))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        Some(widest.map_or(0.0, |(_, middle)| middle.rem_euclid(band.l)))
+    }
+
+    /// Whether the knot interval `interval` of the axis is halved where the fill misses in it: always over the plane
+    /// and across a band; round a band while its halves are no shorter than the band's width over
+    /// [`BAND_SPANS_FINEST`].
+    fn halves(&self, axis: usize, (a, b): (f64, f64)) -> bool {
+        match (&self.over, axis) {
+            (Over::Band(band), 0) => {
+                compare_exact(
+                    0.5 * (b - a),
+                    band.w / BAND_SPANS_FINEST,
+                    "a half of a knot interval against the finest span of the band: a policy, a tie halves",
+                ) != Ordering::Less
+            }
+            _ => true,
+        }
+    }
+
+    /// The first grid of nu × nv spans with the knot lines `us` and `vs` of the joints: over a band closed round u,
+    /// its period starting at `seam`.
+    fn first_grid(&self, nu: usize, nv: usize, us: &[f64], vs: &[f64], seam: Option<f64>) -> Grid {
+        let grid = match (&self.over, seam) {
+            (Over::Band(band), Some(start)) => {
+                Grid::closed_u(self.p, (start, start + band.l), (0.0, band.w), nu.max(self.p + 1), nv)
+            }
+            _ => Grid::new(self.p, (self.lo.x, self.hi.x), (self.lo.y, self.hi.y), nu, nv),
+        };
+        grid.with_lines(us, vs, self.p - 2)
     }
 
     /// The fill on one grid of the spans `spans`.
@@ -674,7 +770,7 @@ impl<'a> Setup<'a> {
             guides,
             spans,
             self.size,
-            self.sides.is_none(),
+            matches!(self.over, Over::Plane),
         )
     }
 
@@ -683,7 +779,7 @@ impl<'a> Setup<'a> {
     /// fill, which changes its curvature as little as it can, goes on turning).
     fn dives(&self, grid: &Grid, x: &[f64]) -> bool {
         let nrm = self.dm.e1.cross(self.dm.e2);
-        if !(self.loops.len() == 1 && self.sides.is_none() && dome_walls(self.src, &self.chain, nrm)) {
+        if !(self.loops.len() == 1 && matches!(self.over, Over::Plane) && dome_walls(self.src, &self.chain, nrm)) {
             return false;
         }
         let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
@@ -726,13 +822,20 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 ///
 /// The first grid has even spans and the knot lines of the joints ([`Setup::joint_lines`]). After each solve, every
 /// knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where the fill is
-/// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]).
+/// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where
+/// it may be ([`Setup::halves`]).
 fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
-    let (nu, nv) = s.dims(s.first_spans()?);
+    let (nu, nv) = s.dims(s.first_spans());
     let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
-    let mut spans = Spans::new((w / nu as f64).max(h / nv as f64));
-    let (us, vs) = s.joint_lines(spans.base);
-    let first = || Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv).with_lines(&us, &vs, s.p - 2);
+    let base = (w / nu as f64).max(h / nv as f64);
+    let (us, vs) = s.joint_lines(base);
+    let seam = s.seam(&us);
+    let period = match (&s.over, seam) {
+        (Over::Band(band), Some(start)) => Some((start, band.l)),
+        _ => None,
+    };
+    let mut spans = Spans::new(base, period);
+    let first = || s.first_grid(nu, nv, &us, &vs, seam);
     let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
     let mut grid = first();
     let mut best: Option<(f64, Grid, Solved)> = None;
@@ -751,6 +854,9 @@ fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
         let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
         for &(q, axis) in &out.missed {
             let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
+            if !s.halves(axis, interval) {
+                continue;
+            }
             if !marked[axis].contains(&interval) {
                 marked[axis].push(interval);
             }
@@ -804,7 +910,7 @@ struct Solved {
 const FOOT_ROUNDS: usize = 12;
 
 /// The foot of p on the fill (control points x, relative to origin o), from `start`: Gauss-Newton on the distance,
-/// kept in the grid's rectangle, at most [`FOOT_ROUNDS`] steps; the best point found.
+/// kept in the grid's rectangle (round a closed u free), at most [`FOOT_ROUNDS`] steps; the best point found.
 fn foot(grid: &Grid, x: &[f64], o: Vec3, p: Vec3, start: Vec2) -> Vec2 {
     let [(u0, u1), (v0, v1)] = grid.rectangle();
     let mut q = start;
@@ -828,7 +934,11 @@ fn foot(grid: &Grid, x: &[f64], o: Vec3, p: Vec3, start: Vec2) -> Vec2 {
         }
         let (gu, gv) = (su.dot(r), sv.dot(r));
         let step = v2((c * gu - b * gv) / det, (a * gv - b * gu) / det);
-        let next = v2((q.x - step.x).clamp(u0, u1), (q.y - step.y).clamp(v0, v1));
+        let u = match grid.period {
+            Some(_) => q.x - step.x,
+            None => (q.x - step.x).clamp(u0, u1),
+        };
+        let next = v2(u, (q.y - step.y).clamp(v0, v1));
         if next.dist(q) <= (u1 - u0).max(v1 - v0) * 1e-14 {
             q = next;
             break;
@@ -867,8 +977,9 @@ struct Fit<'a> {
 }
 
 /// Whether the fill folds over itself inside the domain: its normals at neighbouring points of a grid
-/// (`FOLD_SAMPLES` to a span) more than a quarter turn apart. Across a fold the parameters' sense turns over and the
-/// normal with it, a half turn within a step; a sound fill's turns a few degrees from one point to the next.
+/// (`FOLD_SAMPLES` to a span; closed round u, the last row beside the first) more than a quarter turn apart. Across a
+/// fold the parameters' sense turns over and the normal with it, a half turn within a step; a sound fill's turns a few
+/// degrees from one point to the next.
 fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
     let (us, vs) = (
         grid.within_intervals(0, FOLD_SAMPLES),
@@ -883,22 +994,25 @@ fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
         let at = grid.at(q, 1);
         grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1)).try_normalize()
     };
+    let turned = |a: Option<Vec3>, b: Option<Vec3>| matches!((a, b), (Some(m), Some(n)) if m.dot(n) < 0.0);
     // (each point against the one before it in its row and in its column)
     let mut row: Vec<Option<Vec3>> = vec![None; nv];
+    let mut first: Vec<Option<Vec3>> = Vec::new();
     for i in 0..nu {
         let mut before: Option<Vec3> = None;
         for (j, beside) in row.iter_mut().enumerate() {
             let n = normal(i, j);
-            if let Some(n) = n
-                && (before.is_some_and(|m| m.dot(n) < 0.0) || beside.is_some_and(|m| m.dot(n) < 0.0))
-            {
+            if turned(before, n) || turned(*beside, n) {
                 return true;
             }
             before = n;
             *beside = n;
         }
+        if i == 0 {
+            first = row.clone();
+        }
     }
-    false
+    grid.period.is_some() && row.iter().zip(&first).any(|(&last, &n)| turned(last, n))
 }
 
 /// A piece's parameters on its edge, the chain's way.
@@ -1010,7 +1124,7 @@ fn finish(
             .chain([b]);
         for t in params {
             let pt = src.curve(fe.edge).eval(t);
-            let hint = hint_at(&feet, next, pi, t, a, b);
+            let hint = hint_at(grid, &feet, next, pi, t, a, b);
             let q = foot(grid, &x, dm.o, pt, hint);
             let d = (grid.point(&x, &grid.at(q, 0), 0, 0) + dm.o).dist3(pt);
             dev = dev.max(d);
@@ -1018,8 +1132,8 @@ fn finish(
                 // (its direction over the domain from the samples' feet)
                 let step = (b - a) * DIRECTION_STEP;
                 let (lo, hi) = (a.min(b), a.max(b));
-                let tangent = hint_at(&feet, next, pi, (t + step).clamp(lo, hi), a, b)
-                    - hint_at(&feet, next, pi, (t - step).clamp(lo, hi), a, b);
+                let tangent = hint_at(grid, &feet, next, pi, (t + step).clamp(lo, hi), a, b)
+                    - hint_at(grid, &feet, next, pi, (t - step).clamp(lo, hi), a, b);
                 missed.push((hint, axis_of(tangent)));
             }
         }
@@ -1048,14 +1162,15 @@ fn finish(
 }
 
 /// A domain point near the foot of piece pi's point at t (in [a, b]): the samples' feet interpolated (the next
-/// piece's first after the last).
-fn hint_at(feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t: f64, a: f64, b: f64) -> Vec2 {
+/// piece's first after the last; round a closed u the shorter way).
+fn hint_at(grid: &Grid, feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t: f64, a: f64, b: f64) -> Vec2 {
     let f = &feet[pi];
     let next = feet[next[pi]].first().map(|x| (b, x.1));
     // (in the direction of the piece: x from a to b)
     let x = |t: f64| (t - a) / (b - a);
     let xt = x(t);
     let between = |from: (f64, Vec2), to: (f64, Vec2)| {
+        let to = (to.0, v2(grid.unwrap_near(to.1.x, from.1.x), to.1.y));
         let (x0, x1) = (x(from.0), x(to.0));
         (xt >= x0 && xt <= x1).then(|| from.1 + (to.1 - from.1) * if x1 > x0 { (xt - x0) / (x1 - x0) } else { 0.0 })
     };
@@ -1075,10 +1190,13 @@ fn hint_at(feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t: f64, a: f64,
 /// walls standing round the gap).
 fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
     let src = s.src;
-    let mut ctrl: Vec<Vec3> = Vec::with_capacity(grid.cu * grid.cv);
-    for iu in 0..grid.cu {
+    // (closed round u, the surface's control point i is the grid's function i + p, whose support starts at the knot
+    // k_i of the period)
+    let shift = if grid.period.is_some() { grid.p } else { 0 };
+    let mut ctrl: Vec<Vec3> = Vec::with_capacity(grid.scalar_count());
+    for iu in 0..grid.functions_u() {
         for iv in 0..grid.cv {
-            let i = grid.idx(iu, iv, 0);
+            let i = grid.idx(iu + shift, iv, 0);
             ctrl.push(Vec3::new(out.x[i], out.x[i + 1], out.x[i + 2]) + s.dm.o);
         }
     }
@@ -1119,16 +1237,21 @@ fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> 
     if far {
         return Err(MeowFailure::ContinuityNotMet);
     }
-    let knots = |k: &[f64]| KnotVector::new(grid.p, k.to_vec(), false).map(Arc::new);
+    let knots = |k: &[f64], periodic: bool| KnotVector::new(grid.p, k.to_vec(), periodic).map(Arc::new);
+    let ku = match grid.period {
+        Some(_) => knots(grid.range_knots(0), true),
+        None => knots(&grid.ku, false),
+    };
     let (ku, kv) = (
-        knots(&grid.ku).map_err(|_| MeowFailure::Surface)?,
-        knots(&grid.kv).map_err(|_| MeowFailure::Surface)?,
+        ku.map_err(|_| MeowFailure::Surface)?,
+        knots(&grid.kv, false).map_err(|_| MeowFailure::Surface)?,
     );
     let surface = NurbsSurface::new(ku, kv, ctrl, Vec::new()).map_err(|_| MeowFailure::Surface)?;
     Ok(MeowFill {
         surface,
         deviation: out.dev,
         tolerance: s.tol,
+        outward: s.poly.area() >= 0.0,
     })
 }
 

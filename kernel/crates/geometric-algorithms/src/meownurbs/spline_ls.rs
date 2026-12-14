@@ -34,9 +34,17 @@ const MAX_LOCAL: usize = ORDER * ORDER;
 /// added in order (`Sum::PerCell`).
 const CELL_BATCH: usize = 16;
 
-/// The fill's B-spline setup: degree, clamped knots both ways, control
-/// points cu × cv, and the order of the unknowns (v inner when there are
-/// fewer control points along v, which keeps the band narrow).
+/// The fill's B-spline setup: degree, knots both ways, control points cu × cv, and the order of the unknowns (v inner
+/// when there are fewer control points along v, which keeps the band narrow).
+///
+/// Clamped both ways, or closed round u (a band, `period`): `ku` then holds one period of knots k_0 … k_N continued
+/// by the degree beyond each end (k_−j = k_N−j − L, k_N+j = k_j + L for the period L), `cu` = N + p counts the
+/// functions over them, and function i is function i mod N of the N distinct ones; v is inner, and the distinct
+/// functions of u lie in the folded order 0, N − 1, 1, N − 2, … (`at_scalar`), in which the functions at either side
+/// of the seam lie side by side and the system stays banded.
+///
+/// Invariant: `cu` = `ku.len()` − p − 1 and `cv` = `kv.len()` − p − 1; closed round u, N ≥ p + 1 and `v_inner`.
+/// Established by the constructors and kept by `with_lines` and `with_knots`.
 pub struct Grid {
     pub p: usize,
     pub ku: Vec<f64>,
@@ -45,6 +53,27 @@ pub struct Grid {
     pub cv: usize,
     /// v inner in the unknowns' order (else u).
     pub v_inner: bool,
+    /// The period of u where the grid is closed round u.
+    pub period: Option<f64>,
+}
+
+/// One period of knots k_0 … k_N continued by `p` knots beyond each end: k_−j = k_N−j − L and k_N+j = k_j + L, L =
+/// k_N − k_0.
+///
+/// # Preconditions
+/// N ≥ p.
+fn unrolled(base: &[f64], p: usize) -> Vec<f64> {
+    let n = base.len() - 1;
+    assert!(
+        n >= p,
+        "a closed knot vector of degree {p} has at least {p} intervals, got {n}"
+    );
+    let l = base[n] - base[0];
+    let mut out = Vec::with_capacity(n + 1 + 2 * p);
+    out.extend((1..=p).rev().map(|j| base[n - j] - l));
+    out.extend_from_slice(base);
+    out.extend((1..=p).map(|j| base[j] + l));
+    out
 }
 
 /// Basis values and derivatives at a point: per direction, ders[k][j] for
@@ -75,7 +104,74 @@ impl Grid {
             cu,
             cv,
             v_inner: cv <= cu,
+            period: None,
         }
+    }
+    /// Uniform knots closed round u, nu spans over the period u0..u1, and clamped along v, nv spans over v0..v1.
+    ///
+    /// # Preconditions
+    /// nu > p; u0 < u1.
+    pub fn closed_u(p: usize, (u0, u1): (f64, f64), (v0, v1): (f64, f64), nu: usize, nv: usize) -> Grid {
+        assert!(
+            nu > p,
+            "a band has more spans round it than its degree, got {nu} at degree {p}"
+        );
+        let base: Vec<f64> = (0..=nu).map(|i| u0 + (u1 - u0) * i as f64 / nu as f64).collect();
+        let ku = unrolled(&base, p);
+        let clamped = Grid::new(p, (u0, u1), (v0, v1), nu, nv);
+        Grid {
+            p,
+            cu: ku.len() - p - 1,
+            ku,
+            kv: clamped.kv,
+            cv: clamped.cv,
+            v_inner: true,
+            period: Some(u1 - u0),
+        }
+    }
+    /// The knots of the axis (0: u, 1: v) over its range: of a clamped axis from the last of the first equal knots to
+    /// the first of the last ones, of a closed one the period k_0 … k_N.
+    pub fn range_knots(&self, axis: usize) -> &[f64] {
+        let (k, c) = if axis == 0 {
+            (&self.ku, self.cu)
+        } else {
+            (&self.kv, self.cv)
+        };
+        &k[self.p..=c]
+    }
+    /// The distinct functions along u: N of a closed axis, `cu` of a clamped one.
+    pub fn functions_u(&self) -> usize {
+        if self.period.is_some() {
+            self.cu - self.p
+        } else {
+            self.cu
+        }
+    }
+    /// u in the period that starts at k_0, where the grid is closed round u; u itself otherwise.
+    pub fn wrap_u(&self, u: f64) -> f64 {
+        match self.period {
+            Some(l) => {
+                let u0 = self.ku[self.p];
+                u0 + (u - u0).rem_euclid(l)
+            }
+            None => u,
+        }
+    }
+    /// x moved by whole periods to lie within half a period of `near`, where the grid is closed round u; x itself
+    /// otherwise.
+    pub fn unwrap_near(&self, x: f64, near: f64) -> f64 {
+        match self.period {
+            Some(l) => near + (x - near + 0.5 * l).rem_euclid(l) - 0.5 * l,
+            None => x,
+        }
+    }
+    /// The distance of the points a and b of the domain, round the period where the grid is closed round u.
+    pub fn apart(&self, a: Vec2, b: Vec2) -> f64 {
+        (Vec2::new(self.unwrap_near(a.x, b.x), a.y) - b).length()
+    }
+    /// The coordinate x of the axis (0: u, 1: v), in the period of a closed u.
+    fn coordinate(&self, axis: usize, x: f64) -> f64 {
+        if axis == 0 { self.wrap_u(x) } else { x }
     }
     /// The grid of `new` with a knot line of multiplicity `mult` at each of `us` (the lines u = x) and `vs` (v = y):
     /// per line the uniform interior knot nearest to it gives way to it, so that the spans stay about as long as
@@ -90,9 +186,10 @@ impl Grid {
             mult + 2 <= p,
             "a knot line keeps the curvature continuous, got multiplicity {mult} at degree {p}"
         );
-        let place = |k: &mut Vec<f64>, lines: &[f64]| {
-            let (lo, hi) = (k[0], k[k.len() - 1]);
-            let mut uniform: Vec<f64> = k[p + 1..k.len() - p - 1].to_vec();
+        let place = |k: &mut Vec<f64>, lines: &[f64], closed: bool| {
+            let count = k.len() - p - 1;
+            let (lo, hi) = (k[p], k[count]);
+            let mut uniform: Vec<f64> = k[p + 1..count].to_vec();
             assert!(lines.len() <= uniform.len(), "at most one line per uniform knot");
             let mut inner = Vec::with_capacity(uniform.len() + lines.len() * mult);
             for &x in lines {
@@ -108,16 +205,25 @@ impl Grid {
             }
             inner.extend(uniform);
             inner.sort_by(f64::total_cmp);
-            let mut knots = vec![lo; p + 1];
-            knots.extend(inner);
-            knots.extend(std::iter::repeat_n(hi, p + 1));
-            *k = knots;
+            *k = if closed {
+                let mut base = vec![lo];
+                base.extend(inner);
+                base.push(hi);
+                unrolled(&base, p)
+            } else {
+                let mut knots = vec![lo; p + 1];
+                knots.extend(inner);
+                knots.extend(std::iter::repeat_n(hi, p + 1));
+                knots
+            };
         };
-        place(&mut self.ku, us);
-        place(&mut self.kv, vs);
+        let closed = self.period.is_some();
+        let us: Vec<f64> = us.iter().map(|&x| self.wrap_u(x)).collect();
+        place(&mut self.ku, &us, closed);
+        place(&mut self.kv, vs, false);
         self.cu = self.ku.len() - p - 1;
         self.cv = self.kv.len() - p - 1;
-        self.v_inner = self.cv <= self.cu;
+        self.v_inner = closed || self.cv <= self.cu;
         self
     }
     /// The grid with one more knot at each of `us` (u = x) and `vs` (v = y): where an interval is halved, its middle.
@@ -126,19 +232,36 @@ impl Grid {
     /// Each knot lies inside the range of its axis and is none of its knots.
     pub fn with_knots(mut self, us: &[f64], vs: &[f64]) -> Grid {
         let p = self.p;
-        for (knots, added) in [(&mut self.ku, us), (&mut self.kv, vs)] {
-            for &x in added {
-                let at = knots.partition_point(|&k| k < x);
-                assert!(
-                    at > p && at < knots.len() - p && knots[at] != x,
-                    "a new knot inside the range, got {x}"
-                );
-                knots.insert(at, x);
-            }
+        let closed = self.period.is_some();
+        let us: Vec<f64> = us.iter().map(|&x| self.wrap_u(x)).collect();
+        let mut base_u = self.range_knots(0).to_vec();
+        for &x in &us {
+            let at = base_u.partition_point(|&k| k < x);
+            assert!(
+                at > 0 && at < base_u.len() && base_u[at] != x,
+                "a new knot inside the range, got {x}"
+            );
+            base_u.insert(at, x);
         }
+        for &x in vs {
+            let at = self.kv.partition_point(|&k| k < x);
+            assert!(
+                at > p && at < self.kv.len() - p && self.kv[at] != x,
+                "a new knot inside the range, got {x}"
+            );
+            self.kv.insert(at, x);
+        }
+        self.ku = if closed {
+            unrolled(&base_u, p)
+        } else {
+            let mut ku = vec![base_u[0]; p];
+            ku.extend_from_slice(&base_u);
+            ku.extend(std::iter::repeat_n(base_u[base_u.len() - 1], p));
+            ku
+        };
         self.cu = self.ku.len() - p - 1;
         self.cv = self.kv.len() - p - 1;
-        self.v_inner = self.cv <= self.cu;
+        self.v_inner = closed || self.cv <= self.cu;
         self
     }
     /// The knot interval of the axis (0: u, 1: v) that holds x, the last one for x at the end of the range.
@@ -148,14 +271,13 @@ impl Grid {
         } else {
             (&self.kv, self.cv)
         };
-        let s = find_span(count - 1, self.p, x, knots);
+        let s = find_span(count - 1, self.p, self.coordinate(axis, x), knots);
         (knots[s], knots[s + 1])
     }
     /// The parameters of `per` equal steps in every knot interval of the axis (0: u, 1: v), each at the middle of its
     /// step.
     pub fn within_intervals(&self, axis: usize, per: usize) -> Vec<f64> {
-        let knots = if axis == 0 { &self.ku } else { &self.kv };
-        knots
+        self.range_knots(axis)
             .windows(2)
             .filter(|w| w[1] > w[0])
             .flat_map(|w| (0..per).map(move |i| w[0] + (w[1] - w[0]) * (i as f64 + 0.5) / per as f64))
@@ -163,16 +285,28 @@ impl Grid {
     }
     /// The work to factor a system of this grid, N · b² for its N control points and half bandwidth b.
     pub fn solve_work(&self) -> f64 {
-        let band = (self.p * self.inner() + self.p) as f64;
-        (self.cu * self.cv) as f64 * band * band
+        let band = self.scalar_band() as f64;
+        self.scalar_count() as f64 * band * band
     }
     /// Unknowns of the full fill (three coordinates per control point).
     pub fn unknowns(&self) -> usize {
-        self.cu * self.cv * 3
+        self.scalar_count() * 3
+    }
+    /// Unknowns of a scalar field, one per distinct control point.
+    pub fn scalar_count(&self) -> usize {
+        self.functions_u() * self.cv
+    }
+    /// The half bandwidth of a scalar field's systems: p rows of the inner direction and p beyond, or closed round u
+    /// 2p rows and p beyond, as neighbours round u lie up to twice as far apart in the folded order.
+    pub fn scalar_band(&self) -> usize {
+        match self.period {
+            Some(_) => 2 * self.p * self.cv + self.p,
+            None => self.p * self.inner() + self.p,
+        }
     }
     /// The half bandwidth of the full fill's systems.
     pub fn band(&self) -> usize {
-        (self.p * self.inner() + self.p) * 3 + 2
+        self.scalar_band() * 3 + 2
     }
     /// Control points along the inner direction of the unknowns' order.
     pub fn inner(&self) -> usize {
@@ -187,29 +321,30 @@ impl Grid {
     pub fn idx(&self, iu: usize, iv: usize, c: usize) -> usize {
         self.at_scalar(iu, iv) * 3 + c
     }
-    /// How far the unknown of a scalar field lies from that of the control point before it along u and along v:
-    /// `at_scalar(iu, iv)` = `iu` · strides.0 + `iv` · strides.1.
-    #[inline]
-    pub fn scalar_strides(&self) -> (usize, usize) {
-        if self.v_inner { (self.cv, 1) } else { (1, self.cu) }
-    }
-    /// The unknown of control point (iu, iv) of a scalar field (one per
-    /// control point, the order of `idx`).
+    /// The unknown of control point (iu, iv) of a scalar field (one per distinct control point, the order of `idx`):
+    /// closed round u, function iu is that of iu mod N, in the folded order.
     #[inline]
     pub fn at_scalar(&self, iu: usize, iv: usize) -> usize {
-        if self.v_inner {
-            iu * self.cv + iv
-        } else {
-            iv * self.cu + iu
+        match self.period {
+            Some(_) => {
+                let n = self.cu - self.p;
+                let i = iu % n;
+                let folded = if 2 * i < n { 2 * i } else { 2 * (n - 1 - i) + 1 };
+                folded * self.cv + iv
+            }
+            None if self.v_inner => iu * self.cv + iv,
+            None => iv * self.cu + iu,
         }
     }
+    /// The basis at q, closed round u in the period of q.
     pub fn at(&self, q: Vec2, nd: usize) -> At {
         let p = self.p;
-        let su = find_span(self.cu - 1, p, q.x, &self.ku);
+        let u = self.wrap_u(q.x);
+        let su = find_span(self.cu - 1, p, u, &self.ku);
         let sv = find_span(self.cv - 1, p, q.y, &self.kv);
         let mut du = [[0.0; MAX_ORDER]; MAX_DERS + 1];
         let mut dv = [[0.0; MAX_ORDER]; MAX_DERS + 1];
-        ders_basis_funs(su, q.x, p, nd, &self.ku, &mut du);
+        ders_basis_funs(su, u, p, nd, &self.ku, &mut du);
         ders_basis_funs(sv, q.y, p, nd, &self.kv, &mut dv);
         At { su, sv, du, dv }
     }
@@ -291,12 +426,9 @@ impl Grid {
         }
         s
     }
-    /// The grid's rectangle: its parameters' ranges.
+    /// The grid's rectangle: its parameters' ranges, closed round u its period.
     pub fn rectangle(&self) -> [(f64, f64); 2] {
-        [
-            (self.ku[0], self.ku[self.ku.len() - 1]),
-            (self.kv[0], self.kv[self.kv.len() - 1]),
-        ]
+        [(self.ku[self.p], self.ku[self.cu]), (self.kv[self.p], self.kv[self.cv])]
     }
 }
 
@@ -641,10 +773,10 @@ impl<'a> Assembler<'a> {
     pub fn energy(&self, f: &dyn Integrand, layout: Layout, sum: Sum) -> Banded {
         let g = self.grid;
         let band = match layout {
-            Layout::Coupled => g.p * g.inner() + g.p,
+            Layout::Coupled => g.scalar_band(),
             Layout::Scalar { band } => band,
         };
-        let mut k = Banded::new(g.cu * g.cv, band);
+        let mut k = Banded::new(g.scalar_count(), band);
         self.energy_into(f, sum, &mut k);
         match layout {
             Layout::Coupled => coupled(g, &k),
@@ -1080,12 +1212,10 @@ impl Rows {
     fn scalar_unknowns(&self, grid: &Grid, r: usize) -> [usize; MAX_LOCAL] {
         let m1 = self.p + 1;
         let (su, sv) = self.first[r];
-        let (by_u, by_v) = grid.scalar_strides();
-        let base = su * by_u + sv * by_v;
         let mut ix = [0; MAX_LOCAL];
         for i in 0..m1 {
             for j in 0..m1 {
-                ix[i * m1 + j] = base + i * by_u + j * by_v;
+                ix[i * m1 + j] = grid.at_scalar(su + i, sv + j);
             }
         }
         ix

@@ -298,7 +298,7 @@ fn a_grid_takes_the_middle_of_a_halved_interval_as_a_knot() {
 
 #[test]
 fn a_span_is_halved_once_for_every_halving_of_an_interval_that_holds_the_place() {
-    let mut spans = Spans::new(8.0);
+    let mut spans = Spans::new(8.0, None);
     spans.halve(0, (0.0, 8.0));
     spans.halve(0, (0.0, 4.0));
     let at = |x: f64, axis: usize| spans.at(v2(x, x), axis);
@@ -344,7 +344,7 @@ fn kinks_on_the_ground((src, fills): (MeowSource, Vec<FillEdge>)) -> Vec<Vec2> {
         e1: Vec3::X,
         e2: Vec3::Y,
     };
-    domain::kinks_of(&src, &all, &prev, &plane)
+    domain::kinks_of(&src, &all, &prev, &|_, t| plane.direction(t), &|_, v| plane.at(v))
 }
 
 #[test]
@@ -458,5 +458,250 @@ fn a_banded_system_is_solved_as_the_envelope_of_the_numerics_solves_it() {
     k.solve(&mut y);
     for (got, want) in y.iter().zip(reference.values()) {
         assert!((got - want).abs() < 1e-13, "{got} against {want}");
+    }
+}
+
+/// A field of control points on `grid` whose coordinates differ from point to point (each distinct control point once).
+fn uneven_field(grid: &Grid) -> Vec<f64> {
+    (0..grid.unknowns())
+        .map(|i| pm_numerics::sin(1.7 * i as f64) + 0.01 * i as f64)
+        .collect()
+}
+
+#[test]
+fn a_band_grid_sums_to_one_and_runs_on_across_its_seam() {
+    let (p, period) = (5, 2.0);
+    let grid = Grid::closed_u(p, (0.3, 0.3 + period), (0.0, 1.0), 8, 4);
+    assert_eq!((grid.functions_u(), grid.cu, grid.cv), (8, 8 + p, 4 + p));
+    assert_eq!(grid.rectangle(), [(0.3, 2.3), (0.0, 1.0)]);
+    let ones = vec![1.0; grid.unknowns()];
+    let x = uneven_field(&grid);
+    for u in [0.3, 0.31, 1.0, 2.29, 2.3, 5.0, -1.4] {
+        let at = grid.at(v2(u, 0.4), 2);
+        assert!(
+            (grid.point(&ones, &at, 0, 0) - Vec3::new(1.0, 1.0, 1.0)).len() < 1e-12,
+            "at {u}"
+        );
+        // one period on, the same point and derivatives
+        let on = grid.at(v2(u + period, 0.4), 2);
+        for (a, b) in [(0, 0), (1, 0), (2, 0), (1, 1)] {
+            let (here, there) = (grid.point(&x, &at, a, b), grid.point(&x, &on, a, b));
+            assert!((here - there).len() < 1e-9 * (1.0 + here.len()), "at {u}: {a}, {b}");
+        }
+    }
+    // either side of the start of the period the field and its derivatives agree
+    let (before, after) = (grid.at(v2(0.3 - 1e-9, 0.6), 3), grid.at(v2(0.3 + 1e-9, 0.6), 3));
+    for a in 0..=3 {
+        let (l, r) = (grid.point(&x, &before, a, 0), grid.point(&x, &after, a, 0));
+        assert!(
+            (l - r).len() < 1e-5 * (1.0 + l.len()),
+            "the derivative {a} across the seam: {l:?} and {r:?}"
+        );
+    }
+}
+
+#[test]
+fn the_unknowns_of_a_band_keep_its_neighbours_within_the_band_of_its_system() {
+    let (p, n) = (5, 9);
+    let grid = Grid::closed_u(p, (0.0, 1.0), (0.0, 1.0), n, 3);
+    // every distinct control point once
+    let mut seen: Vec<usize> = (0..n)
+        .flat_map(|i| (0..grid.cv).map(move |j| (i, j)))
+        .map(|(i, j)| grid.at_scalar(i, j))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..grid.scalar_count()).collect::<Vec<_>>());
+    // the functions of a cell, round the seam as well, within the half bandwidth
+    for cell in 0..n {
+        for i in 0..=p {
+            for k in 0..=p {
+                for (j, l) in [(0, grid.cv - 1), (grid.cv - 1, 0), (1, 2)] {
+                    let (a, b) = (grid.at_scalar(cell + i, j), grid.at_scalar(cell + k, l));
+                    assert!(a.abs_diff(b) <= grid.scalar_band(), "cell {cell}: {i}, {k}");
+                }
+            }
+        }
+    }
+    // the function n is the function 0 again
+    assert_eq!(grid.at_scalar(n, 1), grid.at_scalar(0, 1));
+}
+
+#[test]
+fn knot_lines_and_halvings_of_a_band_keep_its_knots_periodic() {
+    let p = 5;
+    let grid = Grid::closed_u(p, (1.0, 11.0), (0.0, 2.0), 10, 4)
+        .with_lines(&[13.2, 4.5], &[], p - 2)
+        .with_knots(&[17.25], &[]);
+    let l = 10.0;
+    let n = grid.functions_u();
+    for j in 0..grid.ku.len() - n {
+        assert!(
+            (grid.ku[j + n] - grid.ku[j] - l).abs() < 1e-12,
+            "the knot {j} and the one a period on"
+        );
+    }
+    let base = grid.range_knots(0);
+    assert_eq!((base[0], base[base.len() - 1]), (1.0, 11.0));
+    // the lines at 3.2 and 4.5 of the period, the halving at 7.25
+    for x in [3.2, 4.5, 7.25] {
+        assert!(base.iter().any(|&k| (k - x).abs() < 1e-12), "{x} in {base:?}");
+    }
+    assert!(KnotVector::new(p, base.to_vec(), true).is_ok());
+}
+
+/// The edges of a ring between a circle of `ra` at the height 0 and one of `rb` at `height`, both about z, and its
+/// two chains, each with the fill on its left about the outward side of the ring's wall.
+fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEdge>>) {
+    let circle = |r: f64, z: f64| MeowEdge {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"),
+            r,
+        )),
+        t0: 0.0,
+        t1: TAU,
+        beside: None,
+    };
+    let src = MeowSource {
+        edges: vec![circle(ra, 0.0), circle(rb, height)],
+    };
+    let piece = |edge: usize, forward: bool| FillEdge {
+        edge,
+        forward,
+        continuity: Continuity::G0,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    };
+    (src, vec![vec![piece(0, true)], vec![piece(1, false)]])
+}
+
+#[test]
+fn a_tube_between_two_circles_is_filled_by_its_band() {
+    let (src, loops) = ring_of_circles(10.0, 10.0, 20.0);
+    let fill = meow_fill(&src, &loops, &Guides::NONE).expect("a band");
+    assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
+    assert!(fill.surface.periods().0.is_some(), "the band is closed round the ring");
+    assert!(
+        fill.outward,
+        "the chains run with the band on their left about its normal"
+    );
+    // its wall about the axis, between the rims, facing outward
+    let r = fill.surface.knot_range();
+    for (u, v) in [(0.1, 0.5), (0.6, 0.3), (0.95, 0.9)] {
+        let (u, v) = (r.min.x + (r.max.x - r.min.x) * u, r.min.y + (r.max.y - r.min.y) * v);
+        let d = fill.surface.derivatives(u, v, 1);
+        let q = d.at(0, 0);
+        let radial = Vec3::new(q.x, q.y, 0.0);
+        assert!(
+            radial.len() > 5.0 && radial.len() < 10.5 && q.z > -0.1 && q.z < 20.1,
+            "{q:?}"
+        );
+        assert!(
+            d.at(1, 0).cross(d.at(0, 1)).dot(radial) > 0.0,
+            "the normal at {q:?} points inward"
+        );
+    }
+}
+
+#[test]
+fn a_ring_that_stands_on_its_plane_is_filled_by_its_band_and_a_flat_one_over_its_plane() {
+    // A cone's wall from a circle of 10 to one of 8 twenty above it: the ring stands on its plane.
+    let (src, loops) = ring_of_circles(10.0, 8.0, 20.0);
+    let standing = meow_fill(&src, &loops, &Guides::NONE).expect("a band");
+    assert!(standing.surface.periods().0.is_some() && standing.outward);
+    assert!(
+        standing.deviation <= standing.tolerance,
+        "off its edges by {}",
+        standing.deviation
+    );
+    // The flat ring between a circle of 10 and one of 5 in one plane, its outer chain first.
+    let (src, loops) = ring_of_circles(10.0, 5.0, 0.0);
+    let flat = meow_fill(&src, &loops, &Guides::NONE).expect("a fill over the plane");
+    assert!(flat.surface.periods().0.is_none(), "trimmed over the plane");
+    assert!(flat.deviation <= flat.tolerance, "off its edges by {}", flat.deviation);
+}
+
+/// A ring between a circle of `radius` about z at the height 0 and, `height` above it, a square of the half sides
+/// `(a, b)` whose corners are rounded with `round`; the circle is chain a, the square chain b, run the other way.
+fn ring_of_circle_and_rounded_square(radius: f64, (a, b, round): (f64, f64, f64), height: f64) -> MeowSource {
+    let line = |from: Vec3, to: Vec3| {
+        let d = to - from;
+        MeowEdge {
+            curve: Curve::Line(Line::new(from, d * (1.0 / d.len()))),
+            t0: 0.0,
+            t1: d.len(),
+            beside: None,
+        }
+    };
+    let arc = |centre: Vec3, from: f64| MeowEdge {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+            round,
+        )),
+        t0: from,
+        t1: from + 0.25 * TAU,
+        beside: None,
+    };
+    let (x, y, z) = (a - round, b - round, height);
+    let mut edges = vec![MeowEdge {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            radius,
+        )),
+        t0: 0.0,
+        t1: TAU,
+        beside: None,
+    }];
+    edges.extend([
+        line(Vec3::new(-x, -b, z), Vec3::new(x, -b, z)),
+        arc(Vec3::new(x, -y, z), 0.75 * TAU),
+        line(Vec3::new(a, -y, z), Vec3::new(a, y, z)),
+        arc(Vec3::new(x, y, z), 0.0),
+        line(Vec3::new(x, b, z), Vec3::new(-x, b, z)),
+        arc(Vec3::new(-x, y, z), 0.25 * TAU),
+        line(Vec3::new(-a, y, z), Vec3::new(-a, -y, z)),
+        arc(Vec3::new(-x, -y, z), 0.5 * TAU),
+    ]);
+    MeowSource { edges }
+}
+
+#[test]
+fn a_band_keeps_its_spans_round_the_ring_no_shorter_than_its_finest_and_does_not_run_off() {
+    // Following the rounds of 3 to the tolerance would take spans round the ring far shorter than the band's width
+    // over BAND_SPANS_FINEST; with them the band ran off along the rounds' lines and held a sixth less volume.
+    let src = ring_of_circle_and_rounded_square(30.0, (31.0, 30.0, 3.0), 60.0);
+    let piece = |edge: usize, forward: bool| FillEdge {
+        edge,
+        forward,
+        continuity: Continuity::G0,
+        joins: true,
+        joint_tolerance: LINEAR_RESOLUTION,
+    };
+    let square: Vec<FillEdge> = (1..=8).rev().map(|edge| piece(edge, false)).collect();
+    let fill = meow_fill(&src, &[vec![piece(0, true)], square], &Guides::NONE).expect("a band");
+    assert!(fill.surface.periods().0.is_some(), "closed round the ring");
+    let knots = fill.surface.u_knots().knots();
+    let width = 60.0;
+    let finest = knots
+        .windows(2)
+        .map(|k| k[1] - k[0])
+        .filter(|&d| d > 1e-9)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        finest >= 0.99 * width / BAND_SPANS_FINEST,
+        "a span round the ring of {finest}"
+    );
+    // every point of the band lies between the circle and the square's corners about the axis, and between the two
+    let r = fill.surface.knot_range();
+    for i in 0..64 {
+        for j in 0..=8 {
+            let u = r.min.x + (r.max.x - r.min.x) * i as f64 / 64.0;
+            let v = r.min.y + (r.max.y - r.min.y) * j as f64 / 8.0;
+            let q = fill.surface.derivatives(u, v, 0).at(0, 0);
+            let off_axis = Vec3::new(q.x, q.y, 0.0).len();
+            assert!(
+                off_axis > 25.0 && off_axis < 44.0 && q.z > -0.01 && q.z < 60.01,
+                "{q:?}"
+            );
+        }
     }
 }

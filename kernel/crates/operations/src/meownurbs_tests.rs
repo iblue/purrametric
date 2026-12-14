@@ -1,16 +1,17 @@
 //! Tests of the meowNURBS fill as an operation: a tangent cap on a tube that knits to it, a planar boundary that is a
-//! planar face, a boundary off every plane from curves, an open chain closed by a line, and the failures of the
-//! chains.
+//! planar face, a boundary off every plane from curves, an open chain closed by a line, a closed curve without a
+//! period, the band between two circles one above the other, and the failures of the chains.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, Line, Surface};
+use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, EdgeId, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, World};
 
 use crate::boolean_tests::tube;
 use crate::prelude::*;
@@ -252,4 +253,108 @@ fn two_open_chains_do_not_close() {
         world.meow_fill(&pieces, &[], 0.0, named),
         Err(MeowError::NotClosed(_))
     ));
+}
+
+/// The rim of a saddle as one closed cubic B-spline without a period: clamped at one point of the rim, which it
+/// leaves and reaches again, over the parameters 0 to 6, through a circle of radius 5 in plan that rises and falls by
+/// 1.5 twice around.
+fn saddle_rim() -> Curve {
+    let n = 8;
+    let mut points: Vec<Vec3> = (0..n)
+        .map(|k| {
+            let a = TAU * k as f64 / n as f64;
+            Vec3::new(5.0 * cos(a), 5.0 * sin(a), 1.5 * cos(2.0 * a))
+        })
+        .collect();
+    points.push(points[0]);
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 6.0];
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("clamped cubic knots"));
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(knots, points, Vec::new()).expect("a cubic B-spline"),
+    ))
+}
+
+/// A range of the saddle's rim as a piece of a sketch, named by n.
+fn rim_piece(t0: f64, t1: f64, n: u32) -> MeowPiece {
+    MeowPiece {
+        source: MeowSource::Curve(BoundaryCurve {
+            curve: saddle_rim(),
+            t0,
+            t1,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::ControlPointSpline, n),
+        }),
+        continuity: Continuity::G0,
+    }
+}
+
+#[test]
+fn a_closed_curve_without_a_period_bounds_the_fill_its_halves_bound() {
+    // The rim closes on itself, but its curve has no period: its curve on the fill is fitted over its whole range and
+    // ends where it starts. The general case is the same rim as two halves, each fitted as an open piece.
+    assert_eq!(saddle_rim().period(), None);
+    let mut world = World::new();
+    let whole = world
+        .meow_fill(&[rim_piece(0.0, 6.0, 1)], &[], 0.0, named)
+        .expect("a fill");
+    let halves = world
+        .meow_fill(&[rim_piece(0.0, 3.0, 1), rim_piece(3.0, 6.0, 2)], &[], 0.0, named)
+        .expect("a fill");
+    let area = |body: BodyId| {
+        world
+            .body(body)
+            .faces()
+            .next()
+            .expect("a face")
+            .area()
+            .expect("an area")
+    };
+    assert_eq!(world.body(whole).edges().count(), 1);
+    assert!(matches!(
+        world.body(whole).faces().next().expect("a face").surface(),
+        Surface::Nurbs(_)
+    ));
+    let (a, b) = (area(whole), area(halves));
+    assert!((a - b).abs() < 1e-3 * b, "the whole rim bounds {a}, its halves {b}");
+}
+
+/// The circle of `radius` about z at the height `z` as a piece of a sketch, named by n.
+fn circle(radius: f64, z: f64, n: u32) -> MeowPiece {
+    let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    MeowPiece {
+        source: MeowSource::Curve(BoundaryCurve {
+            curve: Curve::Circle(Circle::new(frame, radius)),
+            t0: 0.0,
+            t1: TAU,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Circle, n),
+        }),
+        continuity: Continuity::G0,
+    }
+}
+
+#[test]
+fn the_ring_between_two_circles_one_above_the_other_is_a_band() {
+    // No plane holds the ring: it is the wall between the circles, one face closed round them.
+    let mut world = World::new();
+    let band = world
+        .meow_fill(&[circle(10.0, 0.0, 1), circle(10.0, 20.0, 2)], &[], 0.0, named)
+        .expect("a band");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let sheet = world.body(band);
+    assert_eq!((sheet.faces().count(), sheet.edges().count()), (1, 2));
+    let face = sheet.faces().next().expect("a face");
+    assert!(face.surface().periods().0.is_some(), "closed round the ring");
+    // the wall draws in a little between the circles, it does not bulge out
+    let cylinder = TAU * 10.0 * 20.0;
+    let area = face.area().expect("an area");
+    assert!(
+        area > 0.8 * cylinder && area < 1.001 * cylinder,
+        "the band's area {area}"
+    );
+    let middle = face.space_box();
+    assert!(
+        middle.max.x < 10.0 + 1e-3 && middle.min.z > -1e-3 && middle.max.z < 20.0 + 1e-3,
+        "{middle:?}"
+    );
 }

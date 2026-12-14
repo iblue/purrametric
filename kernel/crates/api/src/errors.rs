@@ -1034,8 +1034,6 @@ impl Coded for OperationFailure {
                     MeowError::NotAChain(_) => "NotAChain",
                     MeowError::TooManyChains => "TooManyChains",
                     MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
-                    MeowError::Fill(MeowFailure::RingStands) => "RingStands",
-                    MeowError::Fill(MeowFailure::RingNarrow) => "RingNarrow",
                     MeowError::Fill(MeowFailure::Singular) => "Singular",
                     MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
                     MeowError::Fill(MeowFailure::Folds) => "Folds",

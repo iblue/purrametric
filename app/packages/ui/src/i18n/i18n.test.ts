@@ -192,8 +192,6 @@ describe('the codes of a meowNURBS fill', () => {
         'NotAChain',
         'TooManyChains',
         'NoDomain',
-        'RingStands',
-        'RingNarrow',
         'Singular',
         'ContinuityNotMet',
         'Folds',
