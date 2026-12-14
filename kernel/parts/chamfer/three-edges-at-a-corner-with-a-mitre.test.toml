@@ -1,0 +1,15 @@
+# Checked by hand: the volume, by the derivation in the description, to 10⁻⁶ of it, and the counts: the corner vertex
+# gives way to the point of the three planes and the three meetings of the contact lines, each far vertex of an edge
+# to two vertices on its other edges. Area and centroid are the result of the kernel, read but not derived.
+description = "Three edges at a corner of a cube by 1 that ask for the mitre: of the box of side w at the corner the solid a + b ≥ w, b + c ≥ w, a + c ≥ w stays, w³/4, and beyond it each edge loses its prism over 10 − w. The flat triangle of three-edges-at-a-corner removes w³/12 more."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 985.75
+area = 580.7444263558534
+centroid = [5.043801251162398, 5.043801251162398, 4.956198748837602]

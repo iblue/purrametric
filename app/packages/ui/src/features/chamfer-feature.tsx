@@ -191,8 +191,10 @@ function complete(spec: ChamferSpec): boolean {
 }
 
 /**
- * The parameters of a new chamfer: one set with equal offsets of the default width, taking tangent edges along, that
- * cuts `on` if it is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
+ * The parameters of a new chamfer: one set with equal offsets of the default width, taking tangent edges along, with a
+ * flat face where three chamfers close a corner, that cuts `on` if it is an edge (e.g. what a context menu was opened
+ * on), else the selected edges and faces. The page keeps the corner of a chamfer it edits and does not offer it: the
+ * mitre is what a translated part of the earlier application holds.
  *
  * # Preconditions
  * None.
@@ -203,6 +205,7 @@ export function newChamfer(state: AppState, on: PickedObject | null = null): Cha
     sets: [{ targets: newTargets(state, on), measure: { type: 'equal', width: DEFAULT_CHAMFER_WIDTH } }],
     propagate: true,
     propagatesOver: 'bodyAsRounded',
+    corner: 'face',
   };
 }
 

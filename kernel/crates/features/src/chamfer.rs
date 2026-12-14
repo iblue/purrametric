@@ -15,7 +15,9 @@ use pm_numerics::{
     larger_exact, part_bounds, sin,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, Propagation, SectionCourses};
+use pm_operations::{
+    BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, CornerStyle, Propagation, SectionCourses,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, LaneRef, World};
 
@@ -321,6 +323,31 @@ pub struct ChamferSet {
     pub measure: ChamferMeasure,
 }
 
+/// What a chamfer builds at a vertex where three of its chamfers of one convexity end and every sharp edge at it is cut:
+/// a flat face, or the bands cut against each other. At every other vertex where chamfers end together they cut each
+/// other pairwise, whatever the choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChamferCorner {
+    /// A flat triangle through the three points where the contact curves of the chamfers meet pairwise on the faces at
+    /// the vertex; each band loses the triangle of its mitre. A vertex of four or more such chamfers, through whose
+    /// meetings no plane passes, is refused. The default, the corner of CADFS.
+    #[default]
+    Face,
+    /// The chamfers cut each other pairwise, and the corner stays sharp: three chamfer planes meet in their common
+    /// point, more meet in the edges of their cuts. The corner of the earlier application.
+    Mitre,
+}
+
+impl ChamferCorner {
+    /// The treatment of corners the blend operation is asked for.
+    fn style(self) -> Option<CornerStyle> {
+        match self {
+            ChamferCorner::Face => None,
+            ChamferCorner::Mitre => Some(CornerStyle::Mitre),
+        }
+    }
+}
+
 /// Edges cut along a straight chord, with a measure per set.
 ///
 /// Invariant: at least one set. Established by [`ChamferFeature::new`].
@@ -329,6 +356,7 @@ pub struct ChamferFeature {
     header: FeatureHeader,
     sets: Vec<ChamferSet>,
     propagation: Propagation,
+    corner: ChamferCorner,
 }
 
 impl ChamferFeature {
@@ -341,6 +369,8 @@ impl ChamferFeature {
     ///   the feature leave it ([`Propagation::BodyAsRounded`]; [`ChamferFeature::with_propagation`] for another
     ///   choice).
     ///
+    /// The corners are flat faces ([`ChamferCorner::Face`]; [`ChamferFeature::with_corner`] for the other choice).
+    ///
     /// # Returns
     /// The feature.
     ///
@@ -352,6 +382,7 @@ impl ChamferFeature {
             header: FeatureHeader::new(name),
             sets,
             propagation: crate::fillet::propagation_of(propagate),
+            corner: ChamferCorner::default(),
         }
     }
 
@@ -366,6 +397,18 @@ impl ChamferFeature {
     /// Along which tangential edges the chamfers go on.
     pub fn propagation(&self) -> Propagation {
         self.propagation
+    }
+
+    /// The chamfer with `corner` at the vertices where three of its chamfers close a corner.
+    #[must_use]
+    pub fn with_corner(mut self, corner: ChamferCorner) -> ChamferFeature {
+        self.corner = corner;
+        self
+    }
+
+    /// What the chamfer builds where three of its chamfers close a corner.
+    pub fn corner(&self) -> ChamferCorner {
+        self.corner
     }
 
     /// The name and whether the feature is suppressed.
@@ -456,11 +499,12 @@ impl ChamferFeature {
     ///    the blend asks; an opening that changes along an edge is an error.
     /// 4. **Per body** one blend, a chain per edge. The chains go in the order of the sets and their targets, so that
     ///    the first edge of a set comes first in its chain and gives the chain its direction, which the sides of the
-    ///    cross section refer to. Faces are named as for a fillet.
+    ///    cross section refer to. Faces are named as for a fillet; a flat corner `Corner` after its vertex.
     /// 5. **Effect:** no face from all blends together is an error.
     ///
-    /// A chamfer overflows only by a notch ([`Overflow::KeepSurface`]). Older rounds in the way are left to the
-    /// defaults of the blend, which rebuilds them where it fails on the body as it is.
+    /// A chamfer overflows only by a notch ([`Overflow::KeepSurface`]). Its corners are those of
+    /// [`ChamferFeature::corner`]. Older rounds in the way are left to the defaults of the blend, which rebuilds them
+    /// where it fails on the body as it is.
     ///
     /// Limit: the opening of an edge that the blend adds by propagation is known only after the blend, which reports it
     /// through the names of its faces. A change of the opening along such an edge fails the feature afterwards, and in
@@ -495,6 +539,7 @@ impl ChamferFeature {
         )?;
         let options = BlendOptions {
             propagation: self.propagation,
+            corner: self.corner.style(),
             overflow: Overflow::KeepSurface.policy(),
             ..BlendOptions::default()
         };

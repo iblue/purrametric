@@ -94,7 +94,7 @@ mod trim_surface;
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
-pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
+pub use chamfer::{ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use curves::{ChainFailure, CurveEntry, CurveFailure, CurveFit, PieceOnFace, curve_piece_names};
 pub use cut_with_surface::CutWithSurfaceFeature;

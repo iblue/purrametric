@@ -33,8 +33,8 @@ use pm_arena::PersistentMap;
 use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
-    BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
-    ControlMove, ControlPlace, Coordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
+    BugSink, BuildDirection, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
+    CircularSecond, ControlMove, ControlPlace, Coordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
     DeleteFaceOption, Draft, DraftFeature, EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature,
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl,
     FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
@@ -596,6 +596,8 @@ enum FeatureFile {
         propagate: bool,
         #[serde(default, skip_serializing_if = "PropagatesOverFile::is_default")]
         propagates_over: PropagatesOverFile,
+        #[serde(default, skip_serializing_if = "ChamferCornerFile::is_default")]
+        corner: ChamferCornerFile,
     },
     Plane {
         name: NameIndex,
@@ -1248,6 +1250,39 @@ impl PropagatesOverFile {
             (false, _) => Propagation::None,
             (true, PropagatesOverFile::BodyAsGiven) => Propagation::BodyAsGiven,
             (true, PropagatesOverFile::BodyAsRounded) => Propagation::BodyAsRounded,
+        }
+    }
+}
+
+/// What a chamfer builds where three of its chamfers close a corner. The default, the flat face, is not written, so
+/// that files written before the choice existed read as they were, and files that keep the default stay as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ChamferCornerFile {
+    #[default]
+    Face,
+    Mitre,
+}
+
+impl ChamferCornerFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        *self == ChamferCornerFile::Face
+    }
+
+    /// The choice of a feature for the file.
+    fn of(corner: ChamferCorner) -> ChamferCornerFile {
+        match corner {
+            ChamferCorner::Face => ChamferCornerFile::Face,
+            ChamferCorner::Mitre => ChamferCornerFile::Mitre,
+        }
+    }
+
+    /// The choice of the feature this file names.
+    fn corner(self) -> ChamferCorner {
+        match self {
+            ChamferCornerFile::Face => ChamferCorner::Face,
+            ChamferCornerFile::Mitre => ChamferCorner::Mitre,
         }
     }
 }
@@ -3913,6 +3948,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .collect(),
             propagate: f.propagate(),
             propagates_over: PropagatesOverFile::of(f.propagation()),
+            corner: ChamferCornerFile::of(f.corner()),
         },
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
@@ -6006,6 +6042,7 @@ impl<'f> NameReader<'f> {
                 sets,
                 propagate,
                 propagates_over,
+                corner,
                 ..
             } => {
                 if sets.is_empty() {
@@ -6031,7 +6068,8 @@ impl<'f> NameReader<'f> {
                     .collect::<Result<_, Refusal>>()?;
                 Feature::Chamfer(
                     ChamferFeature::new(self.at(*name)?, sets, *propagate)
-                        .with_propagation(propagates_over.propagation(*propagate)),
+                        .with_propagation(propagates_over.propagation(*propagate))
+                        .with_corner(corner.corner()),
                 )
             }
             FeatureFile::Plane {

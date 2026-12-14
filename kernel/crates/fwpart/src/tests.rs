@@ -278,6 +278,28 @@ fn a_fillet_rounds_the_edge_at_its_point() {
     assert_volumes(&translation, &[1000.0 - removed]);
 }
 
+#[test]
+fn a_chamfer_of_three_edges_at_a_corner_keeps_the_mitre_of_the_old_one() {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "chamfer", "distance": 1,
+        "edges": [
+            {"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]},
+            {"faces": ["F2.C1", "F2.S.e2"], "at": [20, 5, 5]},
+            {"faces": ["F2.S.e1", "F2.S.e2"], "at": [20, 0, 2.5]}
+        ]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok());
+    let Feature::Chamfer(chamfer) = &translation.part.features()[2] else {
+        panic!("a chamfer");
+    };
+    assert_eq!(chamfer.corner(), pm_features::ChamferCorner::Mitre);
+    // The earlier kernel builds 983.25: each edge loses the triangle of 1 × 1 over its length less the corner box of
+    // side 1, 19 + 9 + 4 halves, and of the box the mitre leaves the solid a + b ≥ 1, b + c ≥ 1, a + c ≥ 1, a quarter.
+    assert_volumes(&translation, &[1000.0 - (19.0 + 9.0 + 4.0) / 2.0 - 0.75]);
+}
+
 /// The control values of the one set of the fillet of `translation`, the third feature, with the points of their
 /// vertices in the state before it.
 fn variable_controls(translation: &Translated) -> Vec<(Vec3, Option<f64>, Option<f64>)> {

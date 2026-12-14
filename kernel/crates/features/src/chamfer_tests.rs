@@ -13,8 +13,8 @@ use crate::chamfer::sides;
 use crate::prelude::*;
 use crate::tests::{block, face_reference};
 use crate::{
-    ChamferFeature, ChamferMeasure, ChamferSet, Feature, FeatureError, FeatureParameter, ParameterError, Part,
-    ReferenceError,
+    ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, Feature, FeatureError, FeatureParameter, ParameterError,
+    Part, ReferenceError,
 };
 
 const EPS: f64 = 1e-12;
@@ -492,6 +492,110 @@ fn the_faces_of_a_chamfer_are_named_after_its_edges_with_the_feature_as_creator(
         .filter(|(_, f)| f.name().features().contains(&feature))
         .count();
     assert_eq!(blends, 1);
+}
+
+/// The block with every edge cut by `width` with `corner`, by one set of all its edges: the volume after the chamfer
+/// and the number of its faces.
+fn every_edge_cut(width: f64, corner: ChamferCorner) -> (f64, u32) {
+    let mut block = block();
+    let state = block.part.current();
+    let targets = state
+        .world()
+        .edges()
+        .iter()
+        .map(|(_, e)| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+        .collect();
+    let name = block.part.new_feature_name(Token::Chamfer);
+    let feature = ChamferFeature::new(
+        name,
+        vec![ChamferSet {
+            targets,
+            measure: equal(width),
+        }],
+        true,
+    )
+    .with_corner(corner);
+    let at = block.part.insert(Feature::Chamfer(feature));
+    block.part.regenerate(at).expect("the chamfer regenerates");
+    let faces = block.part.state_after(at).expect("computed").world().faces().live();
+    (volume(&block.part, at), faces)
+}
+
+#[test]
+fn a_chamfer_closes_a_corner_of_three_with_a_flat_face_unless_it_asks_for_the_mitre() {
+    // The block 20 × 10 × 5 with every edge cut by w. Each edge loses the triangle w²/2 over its length less the boxes
+    // of side w at its two corners, 140 − 24w together; of each of the eight boxes the flat face a + b + c = 2w leaves
+    // the tetrahedron w³/6, the mitre the solid a + b ≥ w, b + c ≥ w, a + c ≥ w, w³/4.
+    let w = 1.0;
+    let edges = w * w / 2.0 * (140.0 - 24.0 * w);
+    let (face, faces) = every_edge_cut(w, ChamferCorner::Face);
+    assert_eq!(
+        faces,
+        6 + 12 + 8,
+        "the sides, a band per edge and a triangle per corner"
+    );
+    assert!(
+        (face - (1000.0 - edges - 8.0 * w * w * w * 5.0 / 6.0)).abs() < 1e-6,
+        "{face}"
+    );
+    let (mitre, faces) = every_edge_cut(w, ChamferCorner::Mitre);
+    assert_eq!(faces, 6 + 12, "no face at a corner");
+    assert!(
+        (mitre - (1000.0 - edges - 8.0 * w * w * w * 3.0 / 4.0)).abs() < 1e-6,
+        "{mitre}"
+    );
+}
+
+#[test]
+fn where_only_two_chamfers_meet_the_corner_changes_nothing() {
+    // The four edges of the lid: their chamfers meet in mitres at the corners of the lid, whose third edges stay sharp.
+    let built = |corner: ChamferCorner| {
+        let mut block = block();
+        let lid = face_reference(&block.part, 1, Token::End);
+        let name = block.part.new_feature_name(Token::Chamfer);
+        let feature = ChamferFeature::new(
+            name,
+            vec![ChamferSet {
+                targets: vec![lid],
+                measure: equal(1.0),
+            }],
+            true,
+        )
+        .with_corner(corner);
+        let at = block.part.insert(Feature::Chamfer(feature));
+        block.part.regenerate(at).expect("the chamfer regenerates");
+        (
+            volume(&block.part, at),
+            block.part.state_after(at).expect("computed").world().faces().live(),
+        )
+    };
+    let (face, mitre) = (built(ChamferCorner::Face), built(ChamferCorner::Mitre));
+    assert_eq!(face.1, mitre.1);
+    assert!((face.0 - mitre.0).abs() < 1e-9, "{face:?} {mitre:?}");
+}
+
+#[test]
+fn a_new_chamfer_has_a_flat_corner_and_keeps_the_corner_it_is_given() {
+    let name = Name::numbered(None, Token::Chamfer, 1);
+    let sets = vec![ChamferSet {
+        targets: Vec::new(),
+        measure: equal(1.0),
+    }];
+    let feature = ChamferFeature::new(name, sets, true);
+    assert_eq!(feature.corner(), ChamferCorner::Face);
+    assert_eq!(ChamferCorner::default(), ChamferCorner::Face);
+    let mitred = feature.clone().with_corner(ChamferCorner::Mitre);
+    assert_eq!(mitred.corner(), ChamferCorner::Mitre);
+    assert_eq!(mitred.with_corner(ChamferCorner::Face), feature);
+    assert_eq!(
+        feature
+            .clone()
+            .with_corner(ChamferCorner::Mitre)
+            .with_size(2.0)
+            .corner(),
+        ChamferCorner::Mitre,
+        "scaled to a size, the corner stays"
+    );
 }
 
 #[test]

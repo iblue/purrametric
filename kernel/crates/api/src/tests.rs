@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
-    CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
+    AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner, ChamferMeasure,
+    ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
     DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
     FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame,
     GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
@@ -1455,6 +1455,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
                     sets: Vec::new(),
                     propagate: true,
                     propagates_over: PropagatesOver::BodyAsRounded,
+                    corner: ChamferCorner::Face,
                 }, expressions: Vec::new()
             },
             quality: None,
@@ -1468,6 +1469,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
         }],
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
+        corner: ChamferCorner::Face,
     };
     let bad = ChamferMeasure::OffsetAngle {
         width: 1.0,
@@ -1638,6 +1640,7 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         }],
         propagate: true,
         propagates_over,
+        corner: ChamferCorner::Face,
     };
     let over = |spec: &FeatureSpec| match spec {
         FeatureSpec::Fillet { propagates_over, .. } | FeatureSpec::Chamfer { propagates_over, .. } => *propagates_over,
@@ -1692,6 +1695,69 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(over(&opened.features[2].spec), PropagatesOver::BodyAsGiven);
     }
+}
+
+#[test]
+fn the_corner_of_a_chamfer_survives_an_edit_and_the_file_which_writes_only_the_mitre() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let chamfer = |corner: ChamferCorner| FeatureSpec::Chamfer {
+        sets: vec![ChamferSet {
+            targets: vec![lid],
+            measure: ChamferMeasure::Equal { width: 2.0 },
+        }],
+        propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
+        corner,
+    };
+    let corner_of = |spec: &FeatureSpec| match spec {
+        FeatureSpec::Chamfer { corner, .. } => *corner,
+        other => panic!("a chamfer: {other:?}"),
+    };
+    let (flat, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: chamfer(ChamferCorner::Face),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(flat.features[2].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        !content.contains(r#""corner":"#),
+        "the default is not written: {content}"
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(
+        corner_of(&opened.features[2].spec),
+        ChamferCorner::Face,
+        "a file without the field has the flat corner"
+    );
+    // The lid of a block has no corner of three chamfers: both choices build the same body.
+    let (mitred, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: flat.features[2].name,
+            spec: chamfer(ChamferCorner::Mitre),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(mitred.features[2].status, FeatureStatus::Ok);
+    assert_eq!(mitred.features[2].spec, chamfer(ChamferCorner::Mitre));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""corner":"mitre""#), "{content}");
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(corner_of(&opened.features[2].spec), ChamferCorner::Mitre);
 }
 
 #[test]

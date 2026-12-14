@@ -15,12 +15,12 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use pm_expression::{Expression, NumberKind};
 use pm_features::FeatureParameter;
 use pm_features::{
-    AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace, DEFAULT_CURVATURE_SHAPE,
-    DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
-    Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LipFeature,
-    LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature, ThinWall, ToolOperation,
-    TransformFeature,
+    AxisChoice, BaseAxis, BasePlane, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace,
+    DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent,
+    ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature,
+    HollowSide, LipFeature, LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature,
+    ThinWall, ToolOperation, TransformFeature,
 };
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
@@ -1314,8 +1314,9 @@ impl Builder {
         })
     }
 
-    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer; tangent edges are taken
-    /// along unless `propagate` is `false`.
+    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer with the corner of the old
+    /// feature; tangent edges are taken along unless `propagate` is `false`. Where three of its chamfers close a corner
+    /// they cut each other in a point ([`ChamferCorner::Mitre`]).
     pub(super) fn chamfer(&mut self, f: &OldFeature<'_>) -> Step {
         let targets = f
             .edges("edges")?
@@ -1353,11 +1354,10 @@ impl Builder {
         // The old chamfer propagated unless the file says it does not, as the old fillet.
         let propagate = f.get("propagate").and_then(Value::as_bool) != Some(false);
         let name = self.part.new_feature_name(Token::Chamfer);
-        Ok(self.add(Feature::Chamfer(ChamferFeature::new(
-            name,
-            vec![ChamferSet { targets, measure }],
-            propagate,
-        ))))
+        Ok(self.add(Feature::Chamfer(
+            ChamferFeature::new(name, vec![ChamferSet { targets, measure }], propagate)
+                .with_corner(ChamferCorner::Mitre),
+        )))
     }
 
     /// An old `plane` offset from a plane (mode `offset`) as a Plane, its normal that of the old plane; through

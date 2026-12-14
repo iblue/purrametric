@@ -139,6 +139,7 @@ describe('the numbers of a chamfer', () => {
     ],
     propagate: true,
     propagatesOver: 'bodyAsRounded',
+    corner: 'face',
   };
 
   it('are lengths, and an acute angle', () => {

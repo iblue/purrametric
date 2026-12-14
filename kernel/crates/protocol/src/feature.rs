@@ -147,6 +147,8 @@ pub enum FeatureSpec {
         propagate: bool,
         /// Which body those tangential edges are read from.
         propagates_over: PropagatesOver,
+        /// What is built where three chamfers close a corner.
+        corner: ChamferCorner,
     },
     /// Holes at points of sketches, cut into the bodies of the scope.
     Hole {
@@ -1982,6 +1984,19 @@ pub struct ChamferSet {
     pub measure: ChamferMeasure,
 }
 
+/// What a chamfer builds at a vertex where three of its chamfers of one convexity end and every sharp edge at it is cut.
+/// Where chamfers end together at any other vertex they cut each other pairwise, whatever the choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ChamferCorner {
+    /// A flat triangle through the points where the contact lines of the chamfers meet on the faces at the vertex; the
+    /// default.
+    Face,
+    /// The chamfers cut each other pairwise, and the corner stays sharp.
+    Mitre,
+}
+
 /// Which body the tangential edges of a fillet or chamfer with propagation are read from. The two differ where rounds
 /// of different convexity meet: an edge that continues a chosen edge tangentially only over the rim of another round
 /// of the same feature is a tangential edge of the body as the rounds leave it, and none of the body as given.
@@ -2245,6 +2260,7 @@ mod tests {
                 }],
                 propagate: true,
                 propagates_over: PropagatesOver::BodyAsRounded,
+                corner: ChamferCorner::Face,
             };
             let json = serde_json::to_string(&spec).expect("a spec serializes");
             assert_eq!(
@@ -2252,7 +2268,7 @@ mod tests {
                 format!(
                     concat!(
                         r#"{{"type":"chamfer","sets":[{{"targets":[2],"measure":{text}}}],"#,
-                        r#""propagate":true,"propagatesOver":"bodyAsRounded"}}"#
+                        r#""propagate":true,"propagatesOver":"bodyAsRounded","corner":"face"}}"#
                     ),
                     text = text
                 )
@@ -2352,9 +2368,29 @@ mod tests {
                 }],
                 propagate: true,
                 propagates_over: over,
+                corner: ChamferCorner::Face,
             };
             let json = serde_json::to_string(&spec).expect("a spec serializes");
             assert!(json.contains(&format!(r#""propagatesOver":"{wire}""#)), "{json}");
+            let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
+            assert_eq!(back, spec);
+        }
+    }
+
+    #[test]
+    fn a_chamfer_names_its_corner_on_the_wire() {
+        for (corner, wire) in [(ChamferCorner::Face, "face"), (ChamferCorner::Mitre, "mitre")] {
+            let spec = FeatureSpec::Chamfer {
+                sets: vec![ChamferSet {
+                    targets: vec![NameId(2)],
+                    measure: ChamferMeasure::Equal { width: 1.0 },
+                }],
+                propagate: true,
+                propagates_over: PropagatesOver::BodyAsRounded,
+                corner,
+            };
+            let json = serde_json::to_string(&spec).expect("a spec serializes");
+            assert!(json.contains(&format!(r#""corner":"{wire}""#)), "{json}");
             let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
             assert_eq!(back, spec);
         }

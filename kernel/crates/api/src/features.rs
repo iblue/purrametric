@@ -7,32 +7,33 @@ use std::sync::Arc;
 use pm_features::prelude::*;
 use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
-    BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
-    ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
-    CircularSecond as KernelSecond, ControlMove as KernelControlMove, ControlPlace as KernelControlPlace,
-    Coordinate as KernelCoordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
-    DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft, DraftFeature, EditCurveFeature,
-    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion, FaceScope, Feature, FeatureError, FeatureFailure,
-    FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame as KernelFreeformFrame, HelixFeature,
-    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    ImportFeature, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LipFeature,
-    LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature,
-    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, MotionSpace as KernelMotionSpace,
-    MoveFaceFeature, MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
-    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
-    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
-    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
+    BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec,
+    ChamferCorner as KernelChamferCorner, ChamferFeature, ChamferMeasure as KernelChamferMeasure,
+    ChamferSet as KernelChamferSet, CircularDirection as KernelCircular, CircularSecond as KernelSecond,
+    ControlMove as KernelControlMove, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
+    CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature,
+    ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
+    FaceScope, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl,
+    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
+    FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
+    HollowSide as KernelHollowSide, ImportFeature, KnitFeature, KnitResult as KernelKnitResult,
+    LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature,
+    LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    Motion as KernelMotion, MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame,
+    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State,
+    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
+    Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
@@ -42,21 +43,21 @@ use pm_operations::{GuideInfluence as KernelInfluence, Propagation};
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
-    AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
-    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView, ControlMove,
-    ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView, CurveRebuild, DeleteFaceOption,
-    DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion,
-    FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
-    FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec,
-    FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView,
-    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView,
-    KnitResult, LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin,
-    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner,
+    ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet, CircularDirection, CircularSecond,
+    ControlMarkerView, ControlMove, ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView,
+    CurveRebuild, DeleteFaceOption, DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition,
+    ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec, FilletControl as WireFilletControl,
+    FilletCrossSection as WireCrossSection, FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind,
+    FilletTransition, FreeformEdgeSpec, FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView,
+    FreeformFrame, FreeformView, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
+    InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView,
+    LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense,
+    PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces,
+    SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -142,6 +143,22 @@ fn kernel_propagation(propagate: bool, over: PropagatesOver) -> Propagation {
         (false, _) => Propagation::None,
         (true, PropagatesOver::BodyAsGiven) => Propagation::BodyAsGiven,
         (true, PropagatesOver::BodyAsRounded) => Propagation::BodyAsRounded,
+    }
+}
+
+/// The wire form of what a chamfer builds where three of its chamfers close a corner.
+fn wire_chamfer_corner(corner: KernelChamferCorner) -> ChamferCorner {
+    match corner {
+        KernelChamferCorner::Face => ChamferCorner::Face,
+        KernelChamferCorner::Mitre => ChamferCorner::Mitre,
+    }
+}
+
+/// The kernel's choice of what a chamfer builds where three of its chamfers close a corner.
+fn kernel_chamfer_corner(corner: ChamferCorner) -> KernelChamferCorner {
+    match corner {
+        ChamferCorner::Face => KernelChamferCorner::Face,
+        ChamferCorner::Mitre => KernelChamferCorner::Mitre,
     }
 }
 
@@ -433,6 +450,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .collect(),
             propagate: f.propagate(),
             propagates_over: wire_propagates_over(f.propagation()),
+            corner: wire_chamfer_corner(f.corner()),
         },
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: definition_view(f.definition(), names),
@@ -1499,6 +1517,7 @@ pub fn build_feature(
             sets,
             propagate,
             propagates_over,
+            corner,
         } => {
             if sets.is_empty() {
                 return Err(Refusal::BadRequest("a chamfer has at least one set".to_string()));
@@ -1514,7 +1533,8 @@ pub fn build_feature(
                 .collect::<Result<_, Refusal>>()?;
             Ok(Feature::Chamfer(
                 ChamferFeature::new(name, sets, *propagate)
-                    .with_propagation(kernel_propagation(*propagate, *propagates_over)),
+                    .with_propagation(kernel_propagation(*propagate, *propagates_over))
+                    .with_corner(kernel_chamfer_corner(*corner)),
             ))
         }
         FeatureSpec::Plane { definition, flip } => {

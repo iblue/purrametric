@@ -1187,7 +1187,13 @@ describe('newLoft', () => {
 
 /** A chamfer of one set. */
 const chamferOf = (targets: readonly number[], measure: SpecOf<'chamfer'>['sets'][number]['measure']) =>
-  ({ type: 'chamfer', sets: [{ targets, measure }], propagate: true, propagatesOver: 'bodyAsRounded' }) as const;
+  ({
+    type: 'chamfer',
+    sets: [{ targets, measure }],
+    propagate: true,
+    propagatesOver: 'bodyAsRounded',
+    corner: 'face',
+  }) as const;
 
 describe('a chamfer', () => {
   const measures = {
@@ -1204,6 +1210,7 @@ describe('a chamfer', () => {
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
+      corner: 'face',
     });
     expect(newChamfer(stateWithFaces([1, 6]), { kind: 'edge', name: 5 }).sets[0]?.targets).toEqual([5]);
     expect(DEFAULT_CHAMFER_WIDTH).toBe(1);
@@ -1244,7 +1251,13 @@ describe('a chamfer', () => {
     expect(FEATURES.chamfer.complete(chamferOf([1], zero))).toBe(false);
     expect(FEATURES.chamfer.complete(chamferOf([1], rightAngle))).toBe(false);
     expect(
-      FEATURES.chamfer.complete({ type: 'chamfer', sets: [], propagate: true, propagatesOver: 'bodyAsRounded' }),
+      FEATURES.chamfer.complete({
+        type: 'chamfer',
+        sets: [],
+        propagate: true,
+        propagatesOver: 'bodyAsRounded',
+        corner: 'face',
+      }),
     ).toBe(false);
     expect(FEATURES.chamfer.previewModes).toBe(true);
   });
@@ -1258,6 +1271,7 @@ describe('a chamfer', () => {
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
+      corner: 'face',
     } as const;
     expect(FEATURES.chamfer.fields(chamfer).map((field) => field.id)).toEqual(['set:0', 'set:1']);
     expect(SPEC_NAMES.names(chamfer)).toEqual([1]);
