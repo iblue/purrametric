@@ -504,8 +504,9 @@ pub(crate) fn continued_on(
 }
 
 /// `curve` with the curves of `carriers` itself where all three reach over [from, target] (or [target, from]), each
-/// curve of a carrier held over that range ([`held_over`]); empty where they are NURBS data that end before the target
-/// at the end of their data ([`DomainLimit::EndOfData`]) and a continuation is traced ([`ContinuedEnd`]).
+/// curve of a carrier held over that range ([`held_over`]); empty where they are NURBS and the data of the branch end
+/// before the target at the end of their data ([`DomainLimit::EndOfData`]), a curve of a carrier ending there too or
+/// reaching on, and a continuation is traced ([`ContinuedEnd`]).
 ///
 /// # Errors
 /// The reason where one of them ends before the target otherwise: nothing continues it; that of [`held_over`].
@@ -549,10 +550,14 @@ fn reaching(
             ],
         }));
     }
+    // The data of the branch end (its curve), and nothing ends for another reason: a curve of a carrier that reaches
+    // on is no obstacle, since the continuation is traced with curves of its own on both surfaces.
+    let continued = ends[0] == Some(DomainLimit::EndOfData)
+        && ends[1..]
+            .iter()
+            .all(|why| matches!(why, None | Some(DomainLimit::EndOfData)));
     match (curve, &carriers[0].pcurve, &carriers[1].pcurve) {
-        (Curve::Nurbs(_), PCurve::Nurbs2(_), PCurve::Nurbs2(_)) if ends == [Some(DomainLimit::EndOfData); 3] => {
-            Ok(None)
-        }
+        (Curve::Nurbs(_), PCurve::Nurbs2(_), PCurve::Nurbs2(_)) if continued => Ok(None),
         _ => Err(ends
             .into_iter()
             .flatten()

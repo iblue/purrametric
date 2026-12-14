@@ -2122,3 +2122,34 @@ fn a_loop_that_returns_to_its_seed_beside_a_pole_closes_once_around() {
         );
     }
 }
+
+#[test]
+fn an_intersection_whose_data_end_is_continued_though_its_curve_on_one_surface_reaches_on() {
+    // The x axis as the meeting of the planes z = 0 and y = 0, data over x in [0, 5] that end there; its curve on the
+    // first plane ends with the data, its curve on the second goes on beyond (a curve of a face that covers more than
+    // the edge). The data of the branch end, nothing ends for another reason: the continuation is traced on to x = 7.
+    use pm_geometry::{Continuation, CurveEval, DomainLimit, Frame, NurbsCurve, NurbsCurve2, PCurve, Plane, Surface};
+    let along: [Vec3; 6] = std::array::from_fn(|k| Vec3::new(k as f64, 0.0, 0.0));
+    let flat: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 0.0));
+    let curve = NurbsCurve::from_c2_quintics(&[0.0, 5.0], &[along], None)
+        .expect("regular")
+        .bounded([DomainLimit::EndOfData; 2]);
+    let ending = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[flat], None)
+        .expect("regular")
+        .bounded([DomainLimit::EndOfData; 2]);
+    let reaching_on = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[flat], None).expect("regular");
+    let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("a frame")));
+    let continuation = crate::IntersectionContinuation::new(
+        pm_geometry::Curve::Nurbs(std::sync::Arc::new(curve)),
+        [
+            (floor, PCurve::Nurbs2(std::sync::Arc::new(ending))),
+            (wall, PCurve::Nurbs2(std::sync::Arc::new(reaching_on))),
+        ],
+    );
+    let beyond = continuation.beyond(None, 1, 7.0).expect("traced on beyond the data");
+    for x in [5.5, 6.0, 7.0] {
+        let p = beyond.curve.eval(x);
+        assert!(p.dist(Vec3::new(x, 0.0, 0.0)) < 1e-9, "{x}: {p:?}");
+    }
+}
