@@ -310,15 +310,16 @@ impl AlongSpine for Spin<'_> {
 }
 
 /// How the frame of a sweep takes its binormal B from the direction d of its motion, decided once when the motion is
-/// made ([`Binormal::of`]). Both give the same frame within the angular resolution where the first applies; the first
-/// computes it in the closed form of a plane spine, which is cheaper and gives tighter bounds.
+/// made ([`Binormal::of`]). The first two have the same axes ([`SweepMotion::axes`]); the first computes the angular
+/// velocity in the closed form of a plane spine, which is cheaper and gives tighter bounds, and which differs from
+/// that of the second by the lean of the tangents on the plane.
 ///
 /// # Cost
 /// 1 byte, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Binormal {
-    /// The spine lies in a plane across d: B = d and N = d × T along the whole spine, and the frame turns about d
-    /// alone, by the signed curvature of the spine in its plane.
+    /// The spine lies in a plane across d: B = d and N = d × T along the whole spine where its tangents lie in the
+    /// plane, and the frame turns about d alone, by the signed curvature of the spine in its plane.
     Fixed,
     /// Any spine: B = (d − (d · T) T) / |d × T| and N = (d × T) / |d × T|, turning with the tangent.
     Turning,
@@ -1421,24 +1422,21 @@ impl SweepMotion {
         Frame::from_axes(self.spine.eval(self.at), normal, binormal, tangent)
     }
 
-    /// The axes N and B of the frame by the direction d where the unit tangent of the spine is `tangent`: across the
-    /// direction, N = d × T and B = d; otherwise N = (d × T) / |d × T| and B = T × N, which is (d − (d · T) T) /
-    /// |d × T|. For a rotation-minimizing frame the frame it turns from by ψ ([`Binormal::Minimizing`]).
+    /// The axes N and B of the frame by the direction d where the unit tangent of the spine is `tangent`:
+    /// N = (d × T) / |d × T| and B = T × N, which is (d − (d · T) T) / |d × T|, perpendicular to T and to each other
+    /// for every binormal. Across the direction ([`Binormal::Fixed`]) that is N = d × T and B = d; a spine that lies
+    /// in its plane within a tolerance has tangents that lean on it, and B leans with them. For a rotation-minimizing
+    /// frame the frame it turns from by ψ ([`Binormal::Minimizing`]).
     ///
     /// # Preconditions
     /// `tangent` is a unit tangent of the spine.
     pub fn axes(&self, tangent: Vec3) -> (Vec3, Vec3) {
-        let d = self.direction;
-        match self.binormal {
-            Binormal::Fixed => (d.cross(tangent), d),
-            Binormal::Turning | Binormal::Minimizing => {
-                let normal = d
-                    .cross(tangent)
-                    .normalized()
-                    .expect("no tangent of the spine of a sweep is parallel to its direction");
-                (normal, tangent.cross(normal))
-            }
-        }
+        let normal = self
+            .direction
+            .cross(tangent)
+            .normalized()
+            .expect("no tangent of the spine of a sweep is parallel to its direction");
+        (normal, tangent.cross(normal))
     }
 
     /// The same motion under the similarity `t`. The direction is carried as a direction, and the frame it gives is the

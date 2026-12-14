@@ -1116,6 +1116,42 @@ fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
 }
 
 #[test]
+fn a_spine_in_its_plane_within_the_linear_resolution_has_the_axes_of_the_general_frame() {
+    // The S of `nurbs_spine` with its second control point a tenth of the linear resolution above the others: the
+    // spine lies in their plane within the linear resolution, so its binormal is fixed, but its tangent at the start
+    // leans on that plane by about 5·10⁻⁸, far beyond the angular resolution. The frame where the motion starts takes
+    // the axes of the general formula, the same as along the spine.
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.25),
+        Vec3::new(2.0, 1.0, 0.25 + LINEAR_RESOLUTION / 10.0),
+        Vec3::new(4.0, -1.0, 0.25),
+        Vec3::new(6.0, 1.5, 0.25),
+        Vec3::new(8.0, 0.0, 0.25),
+    ];
+    let spine = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ));
+    let at = 0.0;
+    let fixed = SweepMotion::new(spine.clone(), Vec3::Z, at, Twist::Rate(0.0));
+    assert!(fixed.lies_across());
+    let tangent = spine.derivative(at).normalized().expect("a tangent");
+    assert!(
+        tangent.dot(Vec3::Z).abs() > ANGULAR_RESOLUTION,
+        "the tangent leans on the plane"
+    );
+    let general = SweepMotion::with_binormal(spine, Vec3::Z, Binormal::Turning, at, Twist::Rate(0.0));
+    let (a, b) = (fixed.start(), general.start());
+    assert_eq!((a.x(), a.y(), a.z()), (b.x(), b.y(), b.z()));
+    assert_eq!(a.z(), tangent);
+    for v in [at, 0.3, 0.8] {
+        let p = Vec3::new(0.3, -0.2, 0.1);
+        let (x, y) = (fixed.transform(v).apply_point(p), general.transform(v).apply_point(p));
+        assert!(x.dist(y) < SAME_FORMULAS, "at {v}: {x:?} against {y:?}");
+    }
+}
+
+#[test]
 fn the_binormal_is_fixed_only_along_a_spine_in_a_plane_across_the_direction() {
     let tilted = Vec3::new(0.3, -0.2, 1.0).normalized().expect("not zero");
     let fixed = |spine: &Curve, d: Vec3, at: f64| Binormal::of(spine, d, at) == Binormal::Fixed;
