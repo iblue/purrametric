@@ -104,6 +104,8 @@ export * from './EvidenceView';
 export * from './ExplodeMotionView';
 export * from './ExplodeStepView';
 export * from './ExplodedViewView';
+export * from './ExtendEnd';
+export * from './ExtendShape';
 export * from './ExtrudeExtent';
 export * from './ExtrudeStart';
 export * from './F32Buffer';

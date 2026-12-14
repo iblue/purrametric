@@ -348,6 +348,38 @@ describe('the codes of an extrusion of curves in space', () => {
   });
 });
 
+describe('the codes of the shapes of Extend Surface and of the tolerance of a knit', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Operation.Extend.TargetNotReached',
+      'Operation.Extend.CornerNotBuilt',
+      'Parameter.EndNotForShape',
+      'Parameter.ToleranceAboveBound',
+    ];
+    const keys = [
+      'extendSurface.shape',
+      'extendSurface.shape.sameSurface',
+      'extendSurface.shape.linear',
+      'extendSurface.shape.soft',
+      'extendSurface.end',
+      'extendSurface.end.distance',
+      'extendSurface.end.upToSurface',
+      'extendSurface.target',
+      'extendSurface.targetHint',
+      'knit.gapControl',
+      'knit.tolerance',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      for (const key of keys) {
+        expect([locale, key, Object.hasOwn(DICTIONARIES[locale], key)]).toEqual([locale, key, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a loft', () => {
   it('have a text in both languages', () => {
     const codes = [

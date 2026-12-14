@@ -516,7 +516,7 @@ A cut shows in the faces of the result: a solid that is cut holds a face it did 
 
 ### Extend Surface
 
-A feature of its own, only on the tab "Surfaces": it pushes boundary edges of a sheet outward by a distance d.
+A feature of its own, only on the tab "Surfaces": it extends a sheet at boundary edges. Its shape says how the sheet runs on: on the surfaces of its faces (Same surface, the rule below, by a distance d), or by new faces beside the edges (Linear and Soft, [Shapes and ends](#shapes-and-ends)).
 
 **Rule: what moves is the boundary of the sheet. The selected edge travels; everything that is already there grows according to its own definition.**
 
@@ -621,9 +621,67 @@ Limits: the intersection pieces of a running Boolean and the curves of a blend s
 
 The reports at which earlier versions failed are regression tests under `kernel/parts/bugs/`: `report-184355` (the intersection edge across a blend travels back into the cutout, the neighbor runs away at one end), `report-184456` (a ring without a closed form; the area grows by length times distance, 47.650255 · 5), `report-192932` (two faces and then the blend between them, extended one after the other: sewn, 29 instead of 35 edges, 24 / 250 / 67 ms instead of 18 / 5,664 / 1,536 ms), `report-202331` (boundaries next to faces that are already extended further: each face is sewn to the boundary the neighbor has there) and `report-202455` (the boundary next to an intersection curve whose data end at the boundary: the edge grows along the further traced intersection). The areas of the last two are recomputed by hand feature by feature (half disc whose diameter travels between two growing circular arcs: h · R · cos(d / R) + R · d with h = R · sin(d / R)). In addition a test extends every boundary edge of every sheet of all part tests individually by 1 and by 5 as a feature: every extension passes the check at the end of the feature or is cleanly declined. In the three reports with the fillet between cylinder and torus (`192932`, `202331`, `202455`) the contact curves grow at both ends beyond their fit on the first extension; since they follow the blend there instead of the continuation of the fit, the areas are smaller by 0.0033 mm² (32,941.0743 instead of 32,941.0776 in the first), the topology is the same.
 
-**Interfaces:** `Surface::path` (a path of constant geodesic curvature with its fanning, the geodesic as a special case), `Offsets` (the points and curves at a distance from a curve on a surface, between two foot points). `OperationsWorld::extend_edges(edges, distance)` plans all new boundaries before it changes the World. The table of the new vertices at the ends of a moved edge is one crate-private function (`moved_end` in the module `extend`) with a signed distance, which the band of a Lip or a Groove uses as well, inward by its width ([lip.md](lip.md)). On a closed curve of an edge that is not chosen (a circle), the new vertex is the point on the edge or on the rest of the turn the edge leaves free beyond its vertex, whichever holds it: the edge shrinks at a reflex corner and grows at a convex one (test `an_arc_at_a_reflex_corner_shrinks_to_the_moved_edge`). The feature `ExtendSurfaceFeature` (token `ExtendSurface`) holds the references to the edges and the distance; in the protocol `FeatureSpec::ExtendSurface { edges, distance }`, in the file `extendSurface`. The errors of the operation come as `Operation.Extend.*` with the edge or the face as object, a distance ≤ 0 as `Parameter.LengthNotPositive`. The page is only on the tab "Surfaces": a field for the edges and the distance; the preview lies as a ghost over the input.
+**Interfaces:** `Surface::path` (a path of constant geodesic curvature with its fanning, the geodesic as a special case), `Offsets` (the points and curves at a distance from a curve on a surface, between two foot points). `OperationsWorld::extend_edges(edges, distance)` plans all new boundaries before it changes the World. The table of the new vertices at the ends of a moved edge is one crate-private function (`moved_end` in the module `extend`) with a signed distance, which the band of a Lip or a Groove uses as well, inward by its width ([lip.md](lip.md)). On a closed curve of an edge that is not chosen (a circle), the new vertex is the point on the edge or on the rest of the turn the edge leaves free beyond its vertex, whichever holds it: the edge shrinks at a reflex corner and grows at a convex one (test `an_arc_at_a_reflex_corner_shrinks_to_the_moved_edge`). The feature `ExtendSurfaceFeature` (token `ExtendSurface`) holds the references to the edges, the shape and the end ([Shapes and ends](#shapes-and-ends)); in the protocol `FeatureSpec::ExtendSurface { edges, shape, end }`, in the file `extendSurface`. The errors of the operation come as `Operation.Extend.*` with the edge or the face as object, a distance ≤ 0 as `Parameter.LengthNotPositive`. The page is only on the tab "Surfaces": a field for the edges, the extension type, the end condition and the distance or the plane; the preview lies as a ghost over the input.
 
-**Not built:** the linear extension (tangent, as a new face), the ends "up to point" and "up to surface", shortening (negative distance), taking along tangentially connecting edges (propagate), a dimension for dragging in the 3D view. A boundary edge from an intersection does not remember the surface that cut it; until it does, it has no definition beyond its end on a curved surface (`EdgeEnds`). Limits in growing a blend:
+#### Shapes and ends
+
+**The shape** says how the sheet runs on beyond a chosen edge, **the end** how far.
+
+| Shape | What the extension is | How it meets the face at the edge |
+|---|---|---|
+| Same surface | the face itself, grown on its surface (the rule above) | it is the face |
+| Linear | a new face beside the edge, ruled: straight on along the tangent of the face across the edge | tangent (G1) |
+| Soft | a new face beside the edge, whose sections across the edge leave it with the curvature of the face across the edge and run out straight | curvature continuous (G2) |
+
+| End | How far |
+|---|---|
+| Distance | the distance d, along the surface for Same surface, along each section for Linear and Soft |
+| Up to surface | for Linear and Soft: each section as far as its end reaches the target, a base plane, a construction plane or a planar face, taken as its whole plane |
+
+**Rule of Linear and Soft: the chosen edge stays where it is and becomes the edge between its face and a new face beside it, swept by the section of the shape along the edge.**
+
+At every point P of the edge the face gives a frame: `out`, the unit vector in the tangent plane of the face perpendicular to the edge, pointing away from the face; `n`, the normal of the face; and κ, the normal curvature of the face along `out`, positive where the face bends towards n. The section at P lies in the plane of `out` and n, and has the length L along it:
+
+| Shape | The section at P, s from 0 to 1 |
+|---|---|
+| Linear | the line P + s · L · out |
+| Soft | the cubic Bézier with the control points P, P + a · out, P + 2a · out + h · n, P + 3a · out + 2h · n, h = 3/2 · κ · a², its leg a such that its arc length is L |
+
+The soft section leaves P along `out` with the curvature κ: its second derivative at P is 6h · n, so its curvature there is 2h / (3a²) = κ, and since it shares the tangent plane and the edge with the face, the two agree to second order across the edge. Its last three control points lie on one line, so it ends straight; it turns from `out` by less than a right angle however curved the face is. Its length grows with a, from 0 without bound, so every length has its leg.
+
+The new face lies on the surface S(t, s) of the sections at the points of parameter t of the edge, a NURBS surface fitted to them (`NurbsSurface::fit`, within the accuracy of a fit), closed in t where the curve of the edge repeats over its range (a ring, or an edge closed at its vertex as smoothly as its curve runs on). Its boundary: the chosen edge (s = 0), the far edge (s = 1, the ends of the sections), and for an edge with two ends the sections at its ends (t at the ends of the edge). It faces as the face does at the edge, so the sheet stays oriented.
+
+**The length of the sections.** With Distance every section has the length d. Up to surface, the end of the section moves on a known curve as its length grows: along `out` for Linear, on the parabola P + 3a · out + 3κa² · n for Soft. Each section ends where that curve first reaches the plane of the target ahead of the edge: for Linear at the length of the crossing of the line with the plane, for Soft at the length of the section of the leg of the first crossing of the parabola, a root of a quadratic. A target that a section cannot reach ahead of the edge (the line parallel to the plane or leading away from it, the parabola turning away before it, the edge on the plane) fails.
+
+What meets a chosen edge at its ends (Linear and Soft):
+
+| At an end of the chosen edge | The side of the new face there |
+|---|---|
+| nothing: the curve of the edge repeats over its range | none: the new face is a band around |
+| the edge itself, closed at a vertex where its curve does not repeat (a corner of the curve) | not built (`CornerNotBuilt`) |
+| another chosen edge whose section there is the same: the two edges meet tangentially, their faces agree there to the order of the shape (the tangent plane for Linear, also the curvature across for Soft) and the sections have the same length | one edge, the side of both new faces |
+| another chosen edge whose section there is not the same within the tolerance of the vertex (a corner, or faces that meet with another curvature), or two or more other chosen edges | not built: the corner between new faces would need a face of its own or a mitre (`CornerNotBuilt`) |
+| anything else: a boundary edge not chosen, an edge between two faces of the sheet | a boundary edge of the sheet: the section at the end |
+
+Failure (Linear and Soft), always as an error of the feature:
+
+| Situation | Error |
+|---|---|
+| the edge lies between two faces | `NotBoundary` |
+| the face has no tangent plane at a point of the edge (a pole) | `SurfaceEnds` with the reason `Pole` |
+| a section does not reach the target ahead of the edge | `TargetNotReached` with the edge |
+| chosen edges meet at a vertex where their sections differ, or more than two of them | `CornerNotBuilt` with the vertex |
+| the surface of the sections cannot be fitted | `NotConverged` with the face |
+| the new face is no valid face (it runs through itself: a section longer than the radius of an edge hollow towards the outside) | `CrossesItself` with the face |
+| the shape Same surface with the end up to surface | `Parameter.EndNotForShape` (not built) |
+
+**Costs:** per chosen edge the fit of one surface: per sample of the fit the frame of the face at a point of the edge (the derivatives of its surface up to the second order) and, for Soft by a distance, the leg of the length (a few lengths of a cubic); per end of the edge a comparison of two sections. Nothing is searched over the sheet.
+
+**In the kernel:** `OperationsWorld::extend_beside(edges, shape, length, name)` (module `extend_beside`) plans the surface of every chosen edge and the shared sides before it changes the World, builds the new faces into the shell of the face of each edge, and checks them (`AnalysisWorld::check_faces`); after an error the World is what it was. The feature holds the shape (`ExtendShape::{SameSurface, Linear, Soft}`) and the end (`ExtendEnd::Distance(d)` or `ExtendEnd::UpToSurface(PlaneChoice)`); in the protocol `FeatureSpec::ExtendSurface { edges, shape, end }`, in the file `extendSurface` with `shape` (not written for Same surface, which a file without it means) and `distance` or `upTo`. The new faces are named `Side(edge)` after the edge they lie beside; their edges and vertices get their names at the end of the feature. The errors `Operation.Extend.TargetNotReached` (with the edge) and `Operation.Extend.CornerNotBuilt` (with the vertex), and `Parameter.EndNotForShape`. The page offers the extension type, and the end condition up to a surface only with Linear and Soft, with a field for the plane.
+
+**Not built:** the shape Reflective of the earlier application, the end up to a point, up to a curved surface (the target must be planar; a curved face fails with `NotPlanarFace`), up to surface with Same surface, and the corner between two new faces at an angle.
+
+**Not built (Same surface):** the ends "up to point" and "up to surface", shortening (negative distance), taking along tangentially connecting edges (propagate), a dimension for dragging in the 3D view. A boundary edge from an intersection does not remember the surface that cut it; until it does, it has no definition beyond its end on a curved surface (`EdgeEnds`). Limits in growing a blend:
 
 - A support surface whose own data end (a blend that lies on another blend) is not enlarged along: the blend ends where its data end.
 - If the filleted edge runs on a closed curve (e.g. the intersection of two cylinders), the blend grows only until it reaches its own other end (`Loop`).
@@ -711,6 +769,23 @@ A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet
 
 **The tolerance** is the sum of the tolerances of the two edges, as everywhere in the kernel. What this kernel builds itself (Planar Surface at the edges of a body, Trim, Extend) lies on each other by construction.
 
+**The tolerance of a knit (gap control).** A knit may be given a tolerance of its own, for sheets whose boundaries were built apart by more than their own tolerances (curves of a sketch drawn onto edges, imported geometry). **Rule: what lies within the tolerance of the knit counts as lying on each other.** Every boundary edge of the sheets, and every vertex on one, takes part with at least half the tolerance, so that two of them within the tolerance of each other meet by the sum of their tolerances, as everywhere in the kernel; the edges joined across a gap carry the gap as their tolerance afterwards, and every other edge and vertex the tolerance it had, or the one its geometry needs where that is more. A boundary edge no longer than the tolerance is no edge at it: it lies within the tolerance of a point, and it collapses into one vertex before the sheets are sewn (the sliver a fill leaves where it closes a gap between two ends of its boundary).
+
+| Two boundary objects of different sheets | Without a tolerance of its own | With the tolerance t |
+|---|---|---|
+| within the sum of their own tolerances | on each other | on each other |
+| farther apart than that, within t | apart: they stay boundary | on each other: joined, the gap their tolerance |
+| farther apart than t | apart | apart |
+
+| A boundary edge of one sheet | Without | With t |
+|---|---|---|
+| longer than t | an edge | an edge |
+| no longer than t (its ends within t of each other) | an edge | collapsed into one vertex, the loop of its face closes through it |
+
+The tolerance is at most the bound of a stored tolerance (10⁻³ mm): a gap wider than that is a gap of the model, not one of computation, and no edge of the kernel holds it (`Parameter.ToleranceAboveBound`).
+
+**In the kernel (tolerance):** `OperationsWorld::knit(sheets, solid, tolerance)` collapses the short boundary edges (`World::collapse_edge`, the start vertex keeping the points of both) and raises the tolerances of the boundary edges and of their vertices to half the tolerance before step 1, and after step 8 sets every edge and vertex it raised, and every piece of such an edge, to what it had (a piece: the floor of the tolerances) or to what its geometry deviates (`AnalysisEdgeRef::deviation`, `AnalysisVertexRef::deviation`), whichever is more (module `knit_gap`). The feature holds the tolerance as an option (`KnitFeature::with_tolerance`), a number that expressions can drive (`FeatureParameter::Tolerance`); it checks it before it resolves (`Parameter.LengthNotPositive`, `Parameter.ToleranceAboveBound`). The page has the check box "Gap control" and the field of the tolerance, which starts at half the bound.
+
 **In the kernel:** `OperationsWorld::knit(sheets, solid)` runs on the arrangement (`arrangement`) that the Boolean also takes: its table of the pairs of objects of two participants, the stamping that splits edges at the vertices of the others and names the pairs of counterparts, and the joining of the pairs (`join`). Each sheet is a participant; between stamping and joining there is no selection, because every face stays; the feature merges the faces across the sewn edges afterwards, as the union of solids does. The Boolean still does not admit the union with a sheet (`SheetOperands`): sewing is not a Boolean, because nothing is classified and nothing discarded.
 
 | Step | What |
@@ -726,13 +801,13 @@ A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet
 
 Up to step 3 the World stays unchanged; from step 4 it is changed, and an error leaves it to the feature, which then discards its state. In addition there are the errors of the arrangement with the same codes as for the Boolean: `IntersectionFailed`, `ToleranceExceeded`, `BelowMinimumSize`, `SeamedRing`.
 
-**The groups of sheets that knit:** `OperationsWorld::knit_groups(sheets)` answers, without changing the World, which sheets hang together through common boundary edges, directly or via others: steps 1 and 3 of the table without the refusal of `Apart`, the groups in the order of their first sheets, each in the order given. Each group with more than one sheet passes step 3 by itself. The feature stays all or nothing; the query is for a caller that knits each group by itself, the translation of old files (the old knit kept a sheet that met none as a further shell of its one sheet). Its errors are those of the arrangement in step 1.
+**The groups of sheets that knit:** `OperationsWorld::knit_survey(sheets, tolerance)` answers, without changing the World, which sheets hang together through common boundary edges, directly or via others, and which two faces of different sheets first meet in the interior of one: steps 1 to 3 of the table without the refusals of `Crosses` and `Apart`, the groups in the order of their first sheets, each in the order given; with a tolerance, on a copy of the World loosened as the knit loosens it. Each group with more than one sheet passes step 3 by itself. The feature stays all or nothing; the query is for a caller that knits each group by itself, the translation of old files (the old knit kept a sheet that met none as a further shell of its one sheet). Its errors are those of the arrangement in step 1.
 
 A correction to the arrangement came along in building: in stamping, each participant got a vertex at each used group. With two participants that is the same as "everyone involved there"; with more, vertices without edges remained. Now a participant gets a vertex only where an event of the group lies on it.
 
-**Status:** built. The feature `KnitFeature` (token `Knit`) holds the references of the sheets in the order of selection and the result (`KnitResult::Sheet` or `Solid`); in the protocol `FeatureSpec::Knit { bodies, result }`, in the file `knit`. A solid among the selected bodies is `Parameter.NotSheet`; the errors of the operation come as `Operation.Knit.*` with the sheet, the faces or the edges as objects. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face) and the choice of the result, which starts with "Surface body": a knit joins surfaces, and the solid is the choice for surfaces that close (it started with "Solid body" until 2026-11-29; bug report 2026-11-28-232058 took the failure of two open surfaces for a knit that cannot knit surfaces, and the text of `NotClosed` now names the other result). Part tests under `kernel/parts/knit/`: walls, bottom and lid as a solid (volume 2000), walls and bottom as a sheet, the same as a solid (fails with `NotClosed`), a bottom over half the base area (the long boundary edges are split: 15 edges, 10 vertices).
+**Status:** built. The feature `KnitFeature` (token `Knit`) holds the references of the sheets in the order of selection and the result (`KnitResult::Sheet` or `Solid`); in the protocol `FeatureSpec::Knit { bodies, result, tolerance }`, in the file `knit` (with `tolerance` where it has one). A solid among the selected bodies is `Parameter.NotSheet`; the errors of the operation come as `Operation.Knit.*` with the sheet, the faces or the edges as objects. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face) and the choice of the result, which starts with "Surface body": a knit joins surfaces, and the solid is the choice for surfaces that close (it started with "Solid body" until 2026-11-29; bug report 2026-11-28-232058 took the failure of two open surfaces for a knit that cannot knit surfaces, and the text of `NotClosed` now names the other result). Part tests under `kernel/parts/knit/`: walls, bottom and lid as a solid (volume 2000), walls and bottom as a sheet, the same as a solid (fails with `NotClosed`), a bottom over half the base area (the long boundary edges are split: 15 edges, 10 vertices).
 
-**Not planned in this step:** an adjustable tolerance for gaps in imported geometry, the merging of faces on the same surface (`merge_faces_along` exists; the faces keep their names here), several closed shells inside each other (cavity).
+**Not planned in this step:** the merging of faces on the same surface (`merge_faces_along` exists; the faces keep their names here), several closed shells inside each other (cavity).
 
 ### Offset Surface and Thicken
 

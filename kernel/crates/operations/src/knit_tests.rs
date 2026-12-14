@@ -14,7 +14,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, World};
 
 use crate::boolean_tests::name_all;
 use crate::prelude::*;
-use crate::{KnitError, ProfileLoop, ProfileSegment};
+use crate::{KnitError, KnitSurvey, ProfileLoop, ProfileSegment};
 
 fn named(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -22,7 +22,7 @@ fn named(token: Token, n: u32) -> Name {
 
 /// The planar sheet bounded by the polygon through `corners`, facing the side from which they run counterclockwise,
 /// named after `n`.
-fn polygon(world: &mut World, corners: &[Vec3], n: u32) -> BodyId {
+pub(crate) fn polygon(world: &mut World, corners: &[Vec3], n: u32) -> BodyId {
     let count = corners.len();
     let segments = (0..count)
         .map(|i| {
@@ -47,7 +47,7 @@ fn polygon(world: &mut World, corners: &[Vec3], n: u32) -> BodyId {
         .expect("the corners match")
 }
 
-fn p(x: f64, y: f64, z: f64) -> Vec3 {
+pub(crate) fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
@@ -81,13 +81,13 @@ fn box_sides(world: &mut World) -> Vec<BodyId> {
 }
 
 /// The topology and the geometry of `body` hold.
-fn checked(world: &mut World, body: BodyId) {
+pub(crate) fn checked(world: &mut World, body: BodyId) {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     name_all(world);
     assert_eq!(world.deep_check(Some(body)), vec![], "the full check");
 }
 
-fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+pub(crate) fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
     let b = world.body(body);
     (b.faces().count(), b.edges().count(), b.vertices().count())
 }
@@ -97,7 +97,7 @@ fn the_sides_of_a_box_become_a_solid_that_faces_outward_however_they_faced() {
     let mut world = World::new();
     let sides = box_sides(&mut world);
     let name = world.body(sides[0]).name().clone();
-    let knitted = world.knit(&sides, true).expect("the sides close");
+    let knitted = world.knit(&sides, true, None).expect("the sides close");
     assert_eq!(knitted.body, sides[0]);
     assert_eq!(world.bodies().live(), 1, "the other bodies go");
     let body = world.body(knitted.body);
@@ -126,7 +126,7 @@ fn a_closed_result_stays_a_sheet_unless_a_solid_is_asked_for_and_the_first_sheet
     let sides = box_sides(&mut world);
     // The second side, the top, faces into the box; chosen first, it keeps that.
     let order: Vec<BodyId> = [1, 0, 2, 3, 4, 5].iter().map(|&k| sides[k]).collect();
-    let knitted = world.knit(&order, false).expect("the sides close");
+    let knitted = world.knit(&order, false, None).expect("the sides close");
     assert_eq!(knitted.body, sides[1]);
     let body = world.body(knitted.body);
     assert_eq!(body.kind(), BodyKind::Sheet);
@@ -148,7 +148,7 @@ fn a_closed_result_stays_a_sheet_unless_a_solid_is_asked_for_and_the_first_sheet
         );
     }
     // That sheet alone, asked to be a solid, is turned outward.
-    let alone = world.knit(&[knitted.body], true).expect("a closed sheet");
+    let alone = world.knit(&[knitted.body], true, None).expect("a closed sheet");
     assert_eq!(world.body(alone.body).kind(), BodyKind::Solid);
     assert!(alone.joined.is_empty());
     let top = world
@@ -167,13 +167,13 @@ fn an_open_result_is_a_sheet_and_no_solid() {
     let sides = box_sides(&mut world);
     let open: Vec<BodyId> = sides.iter().copied().filter(|&s| s != sides[1]).collect();
     let mut as_solid = world.clone();
-    let knitted = world.knit(&open, false).expect("five sides hang together");
+    let knitted = world.knit(&open, false, None).expect("five sides hang together");
     assert_eq!(counts(&world, knitted.body), (5, 12, 8));
     assert_eq!(knitted.joined.len(), 8);
     assert_eq!(world.body(knitted.body).kind(), BodyKind::Sheet);
     checked(&mut world, knitted.body);
     // Asked to be a solid, the four edges of the rim are named.
-    let Err(KnitError::NotClosed(rim)) = as_solid.knit(&open, true) else {
+    let Err(KnitError::NotClosed(rim)) = as_solid.knit(&open, true, None) else {
         panic!("an open shell is no solid");
     };
     assert_eq!(rim.len(), 4);
@@ -207,7 +207,9 @@ fn an_edge_that_ends_in_the_middle_of_another_splits_it_and_the_common_part_is_j
         ],
         2,
     );
-    let knitted = world.knit(&[floor, wall], false).expect("the wall stands on the floor");
+    let knitted = world
+        .knit(&[floor, wall], false, None)
+        .expect("the wall stands on the floor");
     // Four edges each, one of the floor split in two, the common part once.
     assert_eq!(counts(&world, knitted.body), (2, 8, 7));
     assert_eq!(knitted.joined.len(), 1);
@@ -252,7 +254,7 @@ fn a_join_along_a_copy_of_an_edge_knits_as_one_along_an_edge_built_apart() {
             .body(sheets[1])
             .edges()
             .any(|e| e.is_same_edge_as(world.edge(shared)));
-        let knitted = world.knit(&sheets, false).expect("the sheets share an edge");
+        let knitted = world.knit(&sheets, false, None).expect("the sheets share an edge");
         assert_eq!(knitted.joined.len(), 1);
         let area = world.body(knitted.body).area(1e-9).expect("converges");
         results.push((copy, counts(&world, knitted.body), area));
@@ -265,7 +267,7 @@ fn a_join_along_a_copy_of_an_edge_knits_as_one_along_an_edge_built_apart() {
     // they are intersected as any pair, which finds them on each other.
     let mut world = World::new();
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &floor, 2)];
-    assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+    assert!(matches!(world.knit(&sheets, false, None), Err(KnitError::Crosses(..))));
 }
 
 #[test]
@@ -290,7 +292,7 @@ fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
         polygon(&mut world, &floor.map(|c| c + p(0.0, 0.0, 50.0)), 3),
     ];
     let before = (world.bodies().live(), world.edges().live(), world.vertices().live());
-    assert_eq!(world.knit(&sheets, false), Err(KnitError::Apart(sheets[2])));
+    assert_eq!(world.knit(&sheets, false, None), Err(KnitError::Apart(sheets[2])));
     assert_eq!(
         (world.bodies().live(), world.edges().live(), world.vertices().live()),
         before
@@ -304,13 +306,13 @@ fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
         p(10.0, 20.0, 0.0),
     ];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &corner, 2)];
-    assert_eq!(world.knit(&sheets, false), Err(KnitError::Apart(sheets[1])));
+    assert_eq!(world.knit(&sheets, false, None), Err(KnitError::Apart(sheets[1])));
     // A wall through the middle of the floor: its lower edge lies in the floor.
     let mut world = World::new();
     let through = [p(5.0, 2.0, 0.0), p(5.0, 2.0, 6.0), p(5.0, 8.0, 6.0), p(5.0, 8.0, 0.0)];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &through, 2)];
     let before = (world.bodies().live(), world.edges().live(), world.vertices().live());
-    assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+    assert!(matches!(world.knit(&sheets, false, None), Err(KnitError::Crosses(..))));
     assert_eq!(
         (world.bodies().live(), world.edges().live(), world.vertices().live()),
         before
@@ -319,12 +321,12 @@ fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
     let mut world = World::new();
     let across = [p(5.0, 2.0, -3.0), p(5.0, 2.0, 3.0), p(5.0, 8.0, 3.0), p(5.0, 8.0, -3.0)];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &across, 2)];
-    assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+    assert!(matches!(world.knit(&sheets, false, None), Err(KnitError::Crosses(..))));
     // A second floor on half of the first.
     let mut world = World::new();
     let on = [p(0.0, 0.0, 0.0), p(5.0, 0.0, 0.0), p(5.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
     let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &on, 2)];
-    assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+    assert!(matches!(world.knit(&sheets, false, None), Err(KnitError::Crosses(..))));
 }
 
 #[test]
@@ -344,23 +346,27 @@ fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_toge
     // All sides of a box hang together: one group, which knits as all of them do.
     let mut world = World::new();
     let sides = box_sides(&mut world);
-    assert_eq!(world.knit_groups(&sides), Ok(vec![sides.clone()]));
-    assert!(world.knit(&sides, true).is_ok());
+    let survey = world.knit_survey(&sides, None).expect("the table is built");
+    assert_eq!((survey.groups, survey.crossing), (vec![sides.clone()], None));
+    assert!(world.knit(&sides, true, None).is_ok());
     // A sheet far from two that share an edge, chosen first: a group of its own, first; the world unchanged.
     let mut world = World::new();
     let far = polygon(&mut world, &floor.map(|c| c + p(0.0, 0.0, 50.0)), 3);
     let (a, b) = (polygon(&mut world, &floor, 1), polygon(&mut world, &wall, 2));
     let before = (world.bodies().live(), world.edges().live(), world.vertices().live());
-    let groups = world.knit_groups(&[far, a, b]).expect("the table is built");
+    let groups = world
+        .knit_survey(&[far, a, b], None)
+        .expect("the table is built")
+        .groups;
     assert_eq!(groups, vec![vec![far], vec![a, b]]);
     assert_eq!(
         (world.bodies().live(), world.edges().live(), world.vertices().live()),
         before
     );
     // Knitting all fails as apart; knitting each group does not.
-    assert_eq!(world.knit(&[far, a, b], false), Err(KnitError::Apart(a)));
+    assert_eq!(world.knit(&[far, a, b], false, None), Err(KnitError::Apart(a)));
     for group in &groups {
-        assert!(world.knit(group, false).is_ok(), "{group:?}");
+        assert!(world.knit(group, false, None).is_ok(), "{group:?}");
     }
     // Sheets that only touch in a corner, and sheets that cross, share no edge: a group each.
     let corner = [
@@ -370,15 +376,23 @@ fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_toge
         p(10.0, 20.0, 0.0),
     ];
     let across = [p(5.0, 2.0, -3.0), p(5.0, 2.0, 3.0), p(5.0, 8.0, 3.0), p(5.0, 8.0, -3.0)];
-    for other in [corner, across] {
+    for (other, crosses) in [(corner, false), (across, true)] {
         let mut world = World::new();
         let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &other, 2)];
-        assert_eq!(world.knit_groups(&sheets), Ok(vec![vec![sheets[0]], vec![sheets[1]]]));
+        let survey = world.knit_survey(&sheets, None).expect("the table is built");
+        assert_eq!(survey.groups, vec![vec![sheets[0]], vec![sheets[1]]]);
+        assert_eq!(survey.crossing.is_some(), crosses, "the knit refuses them as crossing");
     }
     // A single sheet is its own group.
     let mut world = World::new();
     let one = polygon(&mut world, &floor, 1);
-    assert_eq!(world.knit_groups(&[one]), Ok(vec![vec![one]]));
+    assert_eq!(
+        world.knit_survey(&[one], None),
+        Ok(KnitSurvey {
+            groups: vec![vec![one]],
+            crossing: None
+        })
+    );
 }
 
 #[test]
@@ -417,7 +431,7 @@ fn three_sheets_on_one_edge_are_refused() {
             3,
         ),
     ];
-    let result = world.knit(&sheets, false);
+    let result = world.knit(&sheets, false, None);
     assert!(matches!(result, Err(KnitError::NonManifold(_))), "{result:?}");
 }
 
@@ -434,14 +448,14 @@ fn a_band_with_a_half_twist_cannot_be_oriented() {
     let band: Vec<BodyId> = (0..5)
         .map(|k| polygon(&mut world, &[point(k), point(k + 1), point(k + 2)], k as u32 + 1))
         .collect();
-    let result = world.knit(&band, false);
+    let result = world.knit(&band, false, None);
     assert!(matches!(result, Err(KnitError::NotOrientable(_))), "{result:?}");
     // Without the last triangle the band is open at both ends and can be oriented.
     let mut world = World::new();
     let strip: Vec<BodyId> = (0..4)
         .map(|k| polygon(&mut world, &[point(k), point(k + 1), point(k + 2)], k as u32 + 1))
         .collect();
-    let knitted = world.knit(&strip, false).expect("a strip of four triangles");
+    let knitted = world.knit(&strip, false, None).expect("a strip of four triangles");
     assert_eq!(counts(&world, knitted.body), (4, 9, 6));
     checked(&mut world, knitted.body);
 }

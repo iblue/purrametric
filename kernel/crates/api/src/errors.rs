@@ -396,6 +396,12 @@ impl Coded for ParameterError {
             ParameterError::EndTrimsSurface => {
                 data.segment("EndTrimsSurface");
             }
+            ParameterError::EndNotForShape => {
+                data.segment("EndNotForShape");
+            }
+            ParameterError::ToleranceAboveBound { tolerance, bound } => {
+                data.segment("ToleranceAboveBound").number(*tolerance).number(*bound);
+            }
             ParameterError::SurfaceCrossesItself => {
                 data.segment("SurfaceCrossesItself");
             }
@@ -874,6 +880,8 @@ impl Coded for OperationFailure {
                     ExtendError::SurfaceEnds(..) => "SurfaceEnds",
                     ExtendError::SidesDoNotMeet(_) => "SidesDoNotMeet",
                     ExtendError::CrossesItself(_) => "CrossesItself",
+                    ExtendError::TargetNotReached(_) => "TargetNotReached",
+                    ExtendError::CornerNotBuilt(_) => "CornerNotBuilt",
                 });
             }
             OperationError::Patch(error) => {

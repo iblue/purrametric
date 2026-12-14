@@ -89,8 +89,15 @@ pub enum ExtendError {
     /// periodic surface, the face that grew is no valid face ([`AnalysisWorld::check_faces`]), or its surface folds over
     /// itself inside it ([`AnalysisWorld::fold_check_faces`]).
     CrossesItself(FaceId),
-    /// The curve of the moved edge of this face could not be fitted to its accuracy.
+    /// The curve of the moved edge of this face, or the surface of the sections of a new face beside an edge of it,
+    /// could not be fitted to its accuracy.
     NotConverged(FaceId),
+    /// A section of a new face beside this edge does not reach the plane it is to end at ahead of the edge: the end of
+    /// the section moves along it or away from it, or the edge lies on it.
+    TargetNotReached(EdgeId),
+    /// Chosen edges meet at this vertex with new faces beside them whose sections there differ, or more than two of
+    /// them: the corner between the new faces would need a face of its own, which is not built.
+    CornerNotBuilt(VertexId),
 }
 
 /// What extending a sheet left.

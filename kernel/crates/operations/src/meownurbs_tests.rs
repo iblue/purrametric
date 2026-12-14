@@ -99,7 +99,7 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     ));
     let top = sheet.faces().next().expect("a face").space_box().max.z;
     assert!(top > 5.0 && top < 15.0, "the cap's top at {top}");
-    let knitted = world.knit(&[body, cap], false).expect("the cap shares the rim");
+    let knitted = world.knit(&[body, cap], false, None).expect("the cap shares the rim");
     assert_eq!(knitted.joined.len(), 1);
     let joined = knitted.joined[0];
     let measured = world.continuity(&[joined], Continuity::G1, &tolerances(), 64);

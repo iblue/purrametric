@@ -297,7 +297,8 @@ export const en = {
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.splitLine': 'Split the faces of a surface sketch along its curves, into the pieces its regions are.',
-  'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
+  'tip.extendSurface':
+    'Extend surface bodies at boundary edges: along their surfaces, or by new faces beside the edges, linear or soft.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
@@ -1037,8 +1038,17 @@ export const en = {
   'transform.to': 'To point',
   'extendSurface.section': 'Extend surface',
   'extendSurface.edges': 'Edges to extend',
-  'extendSurface.edgesHint': 'Pick boundary edges of surface bodies. Each moves outward along its surface.',
+  'extendSurface.edgesHint': 'Pick boundary edges of surface bodies where they are to be extended.',
   'extendSurface.distance': 'Distance',
+  'extendSurface.shape': 'Extension type',
+  'extendSurface.shape.sameSurface': 'Same surface',
+  'extendSurface.shape.linear': 'Linear',
+  'extendSurface.shape.soft': 'Soft',
+  'extendSurface.end': 'End condition',
+  'extendSurface.end.distance': 'Distance',
+  'extendSurface.end.upToSurface': 'Up to surface',
+  'extendSurface.target': 'Surface',
+  'extendSurface.targetHint': 'Pick a plane or a planar face. Each new face ends where it reaches it.',
   'offsetSurface.section': 'Offset surface',
   'offsetSurface.faces': 'Faces to offset',
   'offsetSurface.facesHint': 'Pick faces of surface bodies or solids. Their offset is a new surface body.',
@@ -1053,6 +1063,8 @@ export const en = {
   'knit.result': 'Result',
   'knit.result.solid': 'Solid',
   'knit.result.sheet': 'Surface body',
+  'knit.gapControl': 'Gap control',
+  'knit.tolerance': 'Knitting tolerance',
   'thicken.section': 'Thicken',
   'thicken.bodies': 'Surfaces to thicken',
   'thicken.bodiesHint': 'Pick a face of each surface body. It becomes a solid under its name.',
@@ -1733,6 +1745,8 @@ export const en = {
   'error.Parameter.EndTrimsSurface':
     'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
     'vertex or a plane parallel to the sketch.',
+  'error.Parameter.EndNotForShape':
+    'Same surface extends by a distance only. Choose Linear or Soft to extend up to a surface.',
   'error.Parameter.DraftAngleOutOfRange': 'The draft angle must lie between 0° and 90°.',
   'error.Parameter.DraftOnSurface': 'A surface has no draft: its contours have no outside. Turn the draft off.',
   'error.Parameter.DraftOblique':
@@ -1759,6 +1773,8 @@ export const en = {
   'error.Parameter.BodiesBehindSketch':
     'The bodies lie behind the sketch or in its plane (distance {n0} mm): there is nothing to extrude through. Reverse the direction.',
   'error.Parameter.LengthNotPositive': 'The length must be greater than 0 (it is {n0} mm).',
+  'error.Parameter.ToleranceAboveBound':
+    'The tolerance of {n0} mm is larger than an edge can hold ({n1} mm). Close wider gaps in the model itself.',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
   'error.Parameter.PlaneUndetermined':
     'These references determine no plane, e.g. points on one line, or a line along the normal of the plane the angle is measured from.',
@@ -2281,6 +2297,9 @@ export const en = {
   'error.Operation.Extend.SidesDoNotMeet':
     'The edges at the ends of the extended edge do not close its new boundary ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} would run through itself: the distance is too large.',
+  'error.Operation.Extend.TargetNotReached': 'The new face beside {o0} does not reach the plane ahead of the edge.',
+  'error.Operation.Extend.CornerNotBuilt':
+    'The new faces of the edges at {o0} meet at a corner, which cannot be built yet. Extend them one at a time.',
   'error.Operation.Band.EdgeNotOnFaces': '{o0} is no edge of exactly one of the rim faces.',
   'error.Operation.Band.TooWide': 'The band along {o0} is too wide for its rim faces.',
   'error.Operation.Band.LeavesSurface':

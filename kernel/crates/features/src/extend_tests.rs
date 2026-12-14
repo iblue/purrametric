@@ -4,16 +4,18 @@
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::ExtendError;
 use pm_topology::{BodyId, EdgeRef};
 
+use crate::prelude::*;
 use crate::surface_tests::polyline;
 use crate::tests::Collect;
 use crate::tool_tests::{reference, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError,
-    OperationError, ParameterError, Part, ProfileResult, State,
+    BasePlane, EndCondition, ExtendEnd, ExtendShape, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature,
+    FeatureError, OperationError, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult,
+    State,
 };
 
 /// A part with a sheet over the open polyline through `corners` on Top, `height` high along z.
@@ -68,12 +70,20 @@ fn at_height(edge: EdgeRef<'_>, z: f64) -> bool {
     edge.vertices().all(|v| (v.point().z - z).abs() < 1e-9)
 }
 
-/// Inserts an extend surface feature of the edges named `edges` by `distance` and regenerates it; its index or the
-/// error.
+/// Inserts an extend surface feature of the edges named `edges` on their surfaces by `distance` and regenerates it;
+/// its index or the error.
 fn extend(part: &mut Part, edges: &[Name], distance: f64) -> Result<usize, FeatureError> {
+    extend_as(part, edges, ExtendShape::SameSurface, ExtendEnd::Distance(distance))
+}
+
+/// Inserts an extend surface feature of the edges named `edges` of the shape `shape` up to `end` and regenerates it;
+/// its index or the error.
+fn extend_as(part: &mut Part, edges: &[Name], shape: ExtendShape, end: ExtendEnd) -> Result<usize, FeatureError> {
     let edges = edges.iter().map(|name| reference(part, name)).collect();
     let name = part.new_feature_name(Token::ExtendSurface);
-    let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(name, edges, distance)));
+    let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+        name, edges, shape, end,
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -194,10 +204,113 @@ fn the_references_of_an_extension_are_its_edges() {
     let mut feature = ExtendSurfaceFeature::new(
         Name::numbered(None, Token::ExtendSurface, 1),
         references[..2].to_vec(),
-        3.0,
+        ExtendShape::SameSurface,
+        ExtendEnd::Distance(3.0),
     );
     assert_eq!(feature.references(), vec![&references[0], &references[1]]);
     feature.set_reference(1, references[2].clone());
     assert_eq!(feature.references(), vec![&references[0], &references[2]]);
-    assert_eq!(feature.distance(), 3.0);
+    assert_eq!(feature.end(), &ExtendEnd::Distance(3.0));
+    // Up to a construction plane, its reference follows the edges.
+    let plane = Reference::restore(EntityKind::Plane, Name::numbered(None, Token::Plane, 1));
+    let mut feature = ExtendSurfaceFeature::new(
+        Name::numbered(None, Token::ExtendSurface, 1),
+        references[..1].to_vec(),
+        ExtendShape::Linear,
+        ExtendEnd::UpToSurface(PlaneChoice::On(plane.clone())),
+    );
+    assert_eq!(feature.references(), vec![&references[0], &plane]);
+    feature.set_reference(1, references[3].clone());
+    assert_eq!(
+        feature.end(),
+        &ExtendEnd::UpToSurface(PlaneChoice::On(references[3].clone()))
+    );
+}
+
+/// A part with the wall 30 wide and 10 high of [`sheet_over`] and a construction plane `height` above Top; the part,
+/// the name of the top edge of the wall and the reference to the plane.
+fn wall_and_plane(height: f64) -> (Part, Name, Reference) {
+    let mut part = sheet_over(&[(-15.0, 0.0), (15.0, 0.0)], 10.0);
+    let top = edges_where(last(&part), |e| at_height(e, 10.0));
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Top),
+        distance: height,
+        reverse: false,
+    };
+    let plane = part.insert(Feature::Plane(PlaneFeature::new(name.clone(), definition, false)));
+    part.regenerate(plane).expect("the plane regenerates");
+    let plane = Reference::new(part.state_after(plane).expect("computed"), name).expect("the plane");
+    (part, top[0].clone(), plane)
+}
+
+#[test]
+fn a_linear_or_soft_extension_adds_a_face_beside_the_edge_named_after_it() {
+    // The top of the wall by 5: a new face of 30 by 5 above it, flat for both shapes, named Side(top).
+    for shape in [ExtendShape::Linear, ExtendShape::Soft] {
+        let (mut part, top, _) = wall_and_plane(12.0);
+        let at = extend_as(&mut part, std::slice::from_ref(&top), shape, ExtendEnd::Distance(5.0))
+            .expect("the wall runs on");
+        let state = part.state_after(at).expect("computed");
+        assert!(near(area(state), 30.0 * 15.0), "{shape:?}: {}", area(state));
+        let world = state.world();
+        let feature = part.features()[at].header().name().clone();
+        let side = Name::created(feature, Token::Side, vec![top.clone()]);
+        assert_eq!(world.body(body(state)).faces().filter(|f| f.name() == &side).count(), 1);
+        assert!(
+            world.body(body(state)).edges().all(|e| e.name().is_some()),
+            "named at the end"
+        );
+        assert!(world.body(body(state)).vertices().all(|v| v.name().is_some()));
+    }
+}
+
+#[test]
+fn an_extension_up_to_a_plane_ends_on_it() {
+    // The top of the wall up to a construction plane 12 above Top: a face of 30 by 2.
+    let (mut part, top, plane) = wall_and_plane(12.0);
+    let end = ExtendEnd::UpToSurface(PlaneChoice::On(plane));
+    let at = extend_as(&mut part, std::slice::from_ref(&top), ExtendShape::Linear, end).expect("reaches the plane");
+    let state = part.state_after(at).expect("computed");
+    assert!(near(area(state), 30.0 * 12.0), "{}", area(state));
+    assert_eq!(
+        edges_where(state, |e| at_height(e, 12.0)).len(),
+        1,
+        "the far edge lies on the plane"
+    );
+}
+
+#[test]
+fn an_extension_with_a_shape_names_what_it_cannot_do() {
+    // Same surface ends at a distance only.
+    let (mut part, top, plane) = wall_and_plane(12.0);
+    let end = ExtendEnd::UpToSurface(PlaneChoice::On(plane.clone()));
+    let same = extend_as(&mut part, std::slice::from_ref(&top), ExtendShape::SameSurface, end);
+    assert!(
+        matches!(same, Err(FeatureError::Parameter(ParameterError::EndNotForShape))),
+        "{same:?}"
+    );
+    let failed = part.features().len() - 1;
+    part.remove(failed);
+
+    // The plane Top lies behind the top of the wall.
+    let behind = ExtendEnd::UpToSurface(PlaneChoice::Base(BasePlane::Top));
+    match extend_as(&mut part, std::slice::from_ref(&top), ExtendShape::Linear, behind) {
+        Err(FeatureError::Operation(failure)) => {
+            assert!(matches!(
+                failure.error,
+                OperationError::Extend(ExtendError::TargetNotReached(_))
+            ));
+            assert_eq!(failure.objects, vec![top.clone()]);
+        }
+        other => panic!("a plane behind the edge, got {other:?}"),
+    }
+    let failed = part.features().len() - 1;
+    part.remove(failed);
+
+    // A soft extension by no distance.
+    match extend_as(&mut part, &[top], ExtendShape::Soft, ExtendEnd::Distance(0.0)) {
+        Err(FeatureError::Parameter(ParameterError::LengthNotPositive { length })) => assert_eq!(length, 0.0),
+        other => panic!("a distance of zero, got {other:?}"),
+    }
 }

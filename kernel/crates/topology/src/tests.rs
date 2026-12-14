@@ -4627,3 +4627,94 @@ fn the_faces_of_a_body_by_name_hold_every_face_of_a_name() {
     assert_eq!(named.named(&name(10)), &[faces[0], faces[1]]);
     assert_eq!(named.named(&name(11)), &[]);
 }
+
+/// The corners of a flat sheet whose second side is a sliver 3.4 · 10⁻⁴ long, as a fill leaves where it closes a gap.
+const SLIVER_PENTAGON: [(f64, f64); 5] = [(0.0, 0.0), (1.0, 0.0), (1.00034, 0.00004), (1.0, 1.0), (0.0, 1.0)];
+
+/// A flat sheet of one face in the plane z = 0 over the polygon `corners`, counterclockwise, its edges lines by length
+/// and unnamed; the sheet and its edges in the order of the polygon.
+fn flat_polygon(world: &mut World, corners: &[(f64, f64)]) -> (BodyId, Vec<EdgeId>) {
+    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let vertices: Vec<VertexId> = points.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let n = points.len();
+    let mut edges = Vec::new();
+    let mut lanes = Vec::new();
+    for i in 0..n {
+        let (p, q) = (points[i], points[(i + 1) % n]);
+        let d = (q - p).normalized().expect("corners apart");
+        let length = p.dist(q);
+        let edge = world.add_edge(
+            Curve::Line(Line::new(p, d)),
+            0.0,
+            length,
+            Some(vertices[i]),
+            Some(vertices[(i + 1) % n]),
+            None,
+            None,
+        );
+        edges.push(edge);
+        lanes.push(LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: PCurve::Line2(Line2::new(Vec2::new(p.x, p.y), Vec2::new(d.x, d.y))),
+        });
+    }
+    world.add_face(shell, plane(), Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+    (body, edges)
+}
+
+#[test]
+fn a_collapsed_edge_leaves_its_loop_and_its_end_merges_into_its_start() {
+    let mut world = World::new();
+    let (body, edges) = flat_polygon(&mut world, &SLIVER_PENTAGON);
+    let sliver = edges[1];
+    let (start, end) = (
+        world.edge(sliver).start().expect("a vertex").id(),
+        world.edge(sliver).end().expect("a vertex").id(),
+    );
+    let gap = world.vertex(start).point().dist(world.vertex(end).point());
+    world.collapse_edge(sliver, gap);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let face = world.body(body).faces().next().expect("a face");
+    assert_eq!(face.lanes().count(), 4);
+    assert_eq!(
+        (world.body(body).edges().count(), world.body(body).vertices().count()),
+        (4, 4)
+    );
+    assert!(world.edges().try_get(sliver).is_none() && world.vertices().try_get(end).is_none());
+    let next = world.edge(edges[2]);
+    assert_eq!(
+        next.start().map(|v| v.id()),
+        Some(start),
+        "the next edge starts at the vertex kept"
+    );
+    assert_eq!(world.vertex(start).tolerance(), gap);
+}
+
+#[test]
+fn preconditions_of_collapsing_an_edge_are_bugs() {
+    let mut world = World::new();
+    let (_, edges) = flat_polygon(&mut world, &SLIVER_PENTAGON);
+    let expect_bug = |world: &World, call: fn(&mut World, EdgeId), edge: EdgeId, why: &str| {
+        let mut w = world.clone();
+        let payload = Bug::guard(move || call(&mut w, edge)).expect_err(why);
+        assert_eq!(payload.kind, BugKind::LocalInvariant, "{why}");
+    };
+    // A ring edge has no lane and no vertices.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ring = world.add_edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None, None, None, None);
+    expect_bug(
+        &world,
+        |w, e| w.collapse_edge(e, LINEAR_RESOLUTION),
+        ring,
+        "no lane, no vertices",
+    );
+    expect_bug(
+        &world,
+        |w, e| w.collapse_edge(e, MAX_LOCAL_TOL * 2.0),
+        edges[1],
+        "a tolerance above the bound",
+    );
+}

@@ -325,13 +325,16 @@ pub enum FeatureSpec {
         /// Which part of them remains.
         keep: TrimKeep,
     },
-    /// Boundary edges of sheets moved outward across the surfaces of their faces, which grow up to them. What joins a
-    /// moved edge at its ends runs on along its own curve up to it.
+    /// Boundary edges of sheets extended outward. With the shape Same surface they move across the surfaces of their
+    /// faces, which grow up to them, and what joins a moved edge at its ends runs on along its own curve up to it;
+    /// with the shapes Linear and Soft each edge stays and gets a new face beside it.
     ExtendSurface {
-        /// The boundary edges to move; at least one.
+        /// The boundary edges to extend; at least one.
         edges: Vec<NameId>,
-        /// How far they move, in mm, measured along the surface; above 0.
-        distance: f64,
+        /// How the sheet runs on beyond them.
+        shape: ExtendShape,
+        /// Where the extension ends.
+        end: ExtendEnd,
     },
     /// Faces moved by a distance along their normals, as a new surface body with their topology on the offsets of
     /// their surfaces. The faces named stay as they are.
@@ -387,6 +390,9 @@ pub enum FeatureSpec {
         bodies: Vec<NameId>,
         /// What they become.
         result: KnitResult,
+        /// The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
+        /// at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
+        tolerance: Option<f64>,
     },
     /// Surface bodies made solids of a thickness: the solid between the offset of a surface body in front of it and
     /// the one behind it, closed along its boundary. The solid takes the place of its surface body.
@@ -628,6 +634,38 @@ pub enum ThickenSide {
     Behind,
     /// On both sides, the thickness on each.
     Both,
+}
+
+/// How an extend surface feature runs its sheet on beyond the edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ExtendShape {
+    /// The faces grow on their own surfaces; no face is created.
+    SameSurface,
+    /// A new face beside each edge, straight on along the tangent of the face across it.
+    Linear,
+    /// A new face beside each edge that leaves it with the curvature of the face across it and runs out straight.
+    Soft,
+}
+
+/// Where an extend surface feature ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ExtendEnd {
+    /// At a distance from the edges.
+    Distance {
+        /// The distance in mm, along the surface for the same surface and along each new face for the others; above
+        /// 0.
+        distance: f64,
+    },
+    /// Where each section of a new face first reaches a plane ahead of its edge; only with the shapes Linear and
+    /// Soft.
+    UpToSurface {
+        /// The plane: a base plane, a planar face or a construction plane.
+        plane: PlaneChoice,
+    },
 }
 
 /// What a knit feature makes of its surface bodies.

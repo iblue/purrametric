@@ -12,9 +12,9 @@ use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_features::Located;
 use pm_features::{
     BooleanFeature, BooleanSpec, CopyOf, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
-    ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary, MeowNurbsFeature,
-    MirrorFeature, Motion, OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice, Seed, ThickenFeature, ThickenSide,
-    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool,
+    ExtendEnd, ExtendShape, ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary,
+    MeowNurbsFeature, MirrorFeature, Motion, OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice, Seed,
+    ThickenFeature, ThickenSide, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::Continuity;
@@ -24,6 +24,7 @@ use pm_operations::MEOW_STRENGTH_DEFAULT;
 use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Closedness, EdgeId, FaceId, VertexId};
+use serde_json::Value;
 
 use super::document::{OldFeature, continuity};
 use super::{Builder, Step, locate, reference, unsupported};
@@ -157,11 +158,11 @@ impl Builder {
 
     /// Knits `sheets` as an old knit joined its sheets: where their boundary edges lie on each other, the rest kept
     /// as pieces of its one body, which are bodies of their own here. Each group of the sheets that hang together
-    /// through boundary edges they share ([`OperationsWorld::knit_groups`]) becomes one Knit with `result`, the groups
-    /// and their sheets in the order of `sheets`; a group of one sheet stays as it is where `result` is a sheet and is
-    /// knit alone where it is a solid (a closed sheet becomes the solid, an open one fails as the old knit failed).
-    /// Sheets the kernel cannot group (a body that is no sheet, a failure of the table of the arrangement) are one
-    /// group, whose Knit fails with that error.
+    /// through boundary edges they share ([`OperationsWorld::knit_survey`], within `tolerance` where it is given)
+    /// becomes one Knit with `result` and `tolerance`, the groups and their sheets in the order of `sheets`; a group of
+    /// one sheet stays as it is where `result` is a sheet and is knit alone where it is a solid (a closed sheet becomes
+    /// the solid, an open one fails as the old knit failed). Sheets the kernel cannot group (a body that is no sheet, a
+    /// failure of the table of the arrangement) are one group, whose Knit fails with that error.
     ///
     /// # Returns
     /// The names of the bodies the sheets became, or the failure of a Knit, which ends the part.
@@ -172,6 +173,7 @@ impl Builder {
         &mut self,
         sheets: &[Name],
         result: KnitResult,
+        tolerance: Option<f64>,
     ) -> Result<Result<Vec<Name>, FeatureFailure>, TranslationError> {
         let bodies = sheets
             .iter()
@@ -183,7 +185,9 @@ impl Builder {
         let world = self.state().world();
         let all_sheets = bodies.iter().all(|&b| world.body(b).kind() == BodyKind::Sheet);
         let groups = if all_sheets {
-            world.knit_groups(&bodies).unwrap_or_else(|_| vec![bodies.clone()])
+            world
+                .knit_survey(&bodies, tolerance)
+                .map_or_else(|_| vec![bodies.clone()], |survey| survey.groups)
         } else {
             vec![bodies.clone()]
         };
@@ -201,7 +205,8 @@ impl Builder {
                 .map(|n| reference(self.state(), n.clone()))
                 .collect::<Result<Vec<_>, _>>()?;
             let name = self.part.new_feature_name(Token::Knit);
-            if let Err(failure) = self.add(Feature::Knit(KnitFeature::new(name, refs, result))) {
+            let knit = KnitFeature::new(name, refs, result).with_tolerance(tolerance);
+            if let Err(failure) = self.add(Feature::Knit(knit)) {
                 return Ok(Err(failure));
             }
         }
@@ -213,7 +218,7 @@ impl Builder {
     /// join the solid.
     pub(super) fn knit_closing(&mut self, key: &str, sheets: Vec<Name>) -> Step {
         let first = self.part.features().len();
-        let made = match self.knit_groups(&sheets, KnitResult::Sheet)? {
+        let made = match self.knit_groups(&sheets, KnitResult::Sheet, None)? {
             Ok(made) => made,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -234,7 +239,7 @@ impl Builder {
         while self.part.features().len() > first {
             self.part.remove(self.part.features().len() - 1);
         }
-        match self.knit_groups(&sheets, KnitResult::Solid)? {
+        match self.knit_groups(&sheets, KnitResult::Solid, None)? {
             Ok(made) => Ok(self.join_solids(&made)),
             Err(failure) => Ok(Err(failure)),
         }
@@ -393,9 +398,11 @@ impl Builder {
         Ok(result)
     }
 
-    /// An old `deleteFace` of the mode `fill`: the faces deleted, each hole they leave filled by a meowNURBS (two
-    /// holes of one region of deleted faces bordering different pieces of the rest by one band through both), and the
-    /// rest knit with the fills: a solid where the body was one.
+    /// An old `deleteFace` of the mode `fill`: the faces deleted, each hole they leave filled by a meowNURBS, and the
+    /// rest knit with the fills: a solid where the body was one. The two holes of one region of deleted faces are one
+    /// band through both where they border different pieces of the rest; where they border one piece, a patch each,
+    /// unless a patch fails or the patches cross each other or the rest (the knit would meet them in the interior of a
+    /// face, [`OperationsWorld::knit_survey`]), then the band, as the old Delete Face filled them.
     fn delete_and_fill(
         &mut self,
         f: &OldFeature<'_>,
@@ -458,7 +465,7 @@ impl Builder {
             };
             if let [a, b] = same.as_slice() {
                 // A band where the holes border different pieces of the rest; else a patch each, a band only where
-                // the patches fail.
+                // the patches fail or cross.
                 let band = piece(&holes[*a]) != piece(&holes[*b]);
                 groups.push((vec![*a, *b], band));
                 done[*a] = true;
@@ -517,11 +524,13 @@ impl Builder {
                 }
                 made.extend(self.left(&before, &[]));
             }
-            if let Some(failure) = failed {
-                if together.len() == 1 {
-                    return Ok(Err(failure));
-                }
-                // The patches fail: the band through both holes instead.
+            if let Some(failure) = &failed
+                && together.len() == 1
+            {
+                return Ok(Err(failure.clone()));
+            }
+            if failed.is_some() || (together.len() > 1 && self.cross(&rest, &made)) {
+                // The patches fail or cross: the band through both holes instead.
                 while self.part.features().len() > at {
                     self.part.remove(self.part.features().len() - 1);
                 }
@@ -555,15 +564,30 @@ impl Builder {
             }
             return step;
         }
-        Ok(self.knit_groups(&sheets, KnitResult::Solid)?.map(|_| ()))
+        Ok(self.knit_groups(&sheets, KnitResult::Solid, None)?.map(|_| ()))
+    }
+
+    /// Whether the sheets `fills` cross each other or the sheets `rest` (those of them that are in the state): a knit of
+    /// them all would meet two faces in the interior of one ([`OperationsWorld::knit_survey`]). Sheets the kernel
+    /// cannot survey (a failure of the table of the arrangement) count as not crossing; their Knit fails with that
+    /// error.
+    fn cross(&self, rest: &[Name], fills: &[Name]) -> bool {
+        let bodies: Vec<BodyId> = rest.iter().chain(fills).filter_map(|n| self.body_named(n)).collect();
+        let world = self.state().world();
+        bodies.iter().all(|&b| world.body(b).kind() == BodyKind::Sheet)
+            && world
+                .knit_survey(&bodies, None)
+                .is_ok_and(|survey| survey.crossing.is_some())
     }
 
     /// An old `knit` of sheets by their keys as Knits of the sheets that hang together ([`Builder::knit_groups`]),
-    /// solids with `solid`; the solids join the solid.
+    /// solids with `solid`, with the `tolerance` of the old knit as theirs; the solids join the solid. The old knit
+    /// took a tolerance of 0 for none.
     pub(super) fn knit(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.get("tolerance").is_some() {
-            return Err(unsupported("a knit with a tolerance of its own"));
-        }
+        // The old knit joined within its `tolerance`, at least within that of its edges; 0 asked for no more.
+        let tolerance = Some(f.number("tolerance", 0.0)?).filter(|&t| {
+            compare_exact(t, 0.0, "a tolerance of the file, of which 0 is the old default") != Ordering::Equal
+        });
         let keys = f.strings("surfaces");
         let mut sheets = Vec::new();
         for key in &keys {
@@ -579,7 +603,7 @@ impl Builder {
         } else {
             KnitResult::Sheet
         };
-        let made = match self.knit_groups(&sheets, result)? {
+        let made = match self.knit_groups(&sheets, result, tolerance)? {
             Ok(made) => made,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -920,11 +944,46 @@ impl Builder {
         Ok(result)
     }
 
-    /// An old `extend` of edges of a sheet by a distance as an Extend Surface; other shapes and ends are unsupported.
+    /// An old `extend` of edges of one sheet as an Extend Surface: its `shape` (`same`, the default, `linear` or `soft`)
+    /// and its `end`: `distance` (the default) by its `distance`, or `surface` up to the plane `target`, which the old
+    /// extension crossed and was trimmed at (`trim` absent or true). Each linear section then ends where it reaches the
+    /// plane, as the old trimmed one did. Unsupported: the shape `reflective`, the end up to a vertex, up to a surface
+    /// with the same surface or the soft shape (the old soft sections all had one length, cut at the target, where those
+    /// of this kernel end at it each with its own), up to a sheet or a curved face, and an extension up to a surface
+    /// left untrimmed.
     pub(super) fn extend(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.text("shape").is_some_and(|s| s != "same") || f.text("end").is_some_and(|e| e != "distance") {
-            return Err(unsupported("an extend of another shape or end"));
-        }
+        let shape = match f.text("shape") {
+            None | Some("same") => ExtendShape::SameSurface,
+            Some("linear") => ExtendShape::Linear,
+            Some("soft") => ExtendShape::Soft,
+            Some(other) => return Err(unsupported(format!("an extend of the shape {other}"))),
+        };
+        let end = match f.text("end") {
+            None | Some("distance") => {
+                // The target, the trim and the point of the other ends, which the old extension read only there.
+                f.unused(&["target", "trim", "point"]);
+                ExtendEnd::Distance(f.number("distance", 0.0)?)
+            }
+            Some("surface") => {
+                if shape != ExtendShape::Linear {
+                    return Err(unsupported("an extend up to a surface of another shape than linear"));
+                }
+                // The old extension was trimmed at its target unless `trim` is false.
+                if f.get("trim").and_then(Value::as_bool) == Some(false) {
+                    return Err(unsupported("an extend up to a surface that is not trimmed at it"));
+                }
+                // The distance and the point of the other ends, which the old extension read only there.
+                f.unused(&["distance", "point"]);
+                let target = f
+                    .get("target")
+                    .ok_or_else(|| TranslationError::Malformed("an extend up to a surface without a target".into()))?;
+                match target.get("kind").and_then(Value::as_str) {
+                    Some("std" | "feature" | "face") => ExtendEnd::UpToSurface(self.plane_choice(f, target)?.0),
+                    other => return Err(unsupported(format!("an extend up to a target of the kind {other:?}"))),
+                }
+            }
+            Some(other) => return Err(unsupported(format!("an extend up to a {other}"))),
+        };
         let edges = f
             .edges("edges")?
             .iter()
@@ -947,8 +1006,9 @@ impl Builder {
         let keys = self.keys_of(&sheet_refs);
         let name = self.part.new_feature_name(Token::ExtendSurface);
         let before = self.body_names();
-        let distance = f.number("distance", 0.0)?;
-        let result = self.add(Feature::ExtendSurface(ExtendSurfaceFeature::new(name, edges, distance)));
+        let result = self.add(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+            name, edges, shape, end,
+        )));
         for key in &keys {
             self.surfaces.remove(key);
         }
@@ -1073,5 +1133,7 @@ fn holes(state: &pm_features::State, rest: &[Name], was_open: &[Vec3]) -> Vec<Ve
     out
 }
 
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod tests;

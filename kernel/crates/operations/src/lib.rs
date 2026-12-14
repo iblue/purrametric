@@ -33,12 +33,14 @@ mod delete;
 mod draft;
 mod drafted;
 mod extend;
+mod extend_beside;
 mod face_motion;
 mod freeform;
 mod import;
 mod imprint;
 mod interference;
 mod knit;
+mod knit_gap;
 mod local;
 mod loft;
 mod meownurbs;
@@ -72,6 +74,7 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
 pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
+pub use extend_beside::{Beside, BesideShape, SectionLength};
 pub use face_motion::MoveFacesError;
 pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, FreeformSpec, NoChartReason};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
@@ -80,7 +83,7 @@ pub use interference::{
     Contact, InterferenceCache, InterferenceItem, InterferencePair, InterferenceSolid, Meeting, PairRegion,
     SharedVolume, Undecided, interference, pair_region,
 };
-pub use knit::{KnitError, Knitted};
+pub use knit::{KnitError, KnitSurvey, Knitted};
 pub use local::{LocalOperationError, RebuildError};
 pub use loft::{
     GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection,
@@ -1820,6 +1823,12 @@ pub trait OperationsWorld {
     /// | touching in a point only | nothing is joined there |
     /// | three or more on one curve | [`KnitError::NonManifold`] |
     /// | farther apart than their tolerances | they stay boundary |
+    /// | farther apart than their tolerances, within `tolerance` | as on one curve: joined, the gap their tolerance |
+    ///
+    /// With `tolerance`, the gap control, what lies within it counts as lying on each other: a boundary edge no longer
+    /// than it collapses into one vertex before the sheets are sewn, every other boundary edge and vertex on one takes
+    /// part with at least half of it, and after the knit every object so raised carries what it had or what its
+    /// geometry needs, whichever is more (module `knit_gap`).
     ///
     /// | The sheets | Result |
     /// |---|---|
@@ -1840,16 +1849,19 @@ pub trait OperationsWorld {
     /// - `sheets`: the sheets, in the order chosen: the first gives the result its body and its name and keeps the
     ///   way it faces as a sheet.
     /// - `solid`: whether the result is to be a solid.
+    /// - `tolerance`: the tolerance of its own in mm, the gap control; none for the tolerances of the sheets.
     ///
     /// # Returns
     /// The body of the result and the edges along which sheets were joined ([`Knitted`]).
     ///
     /// # Preconditions
-    /// At least one body; every body is a sheet of this world, named once.
+    /// At least one body; every body is a sheet of this world, named once; a tolerance lies in (0,
+    /// [`pm_numerics::MAX_LOCAL_TOL`]].
     ///
     /// # Errors
-    /// [`KnitError`]. The world is unchanged where the sheets cross, where one lies apart and where the table of
-    /// the arrangement fails; after any other error it is changed and to be given up.
+    /// [`KnitError`]. Without a tolerance the world is unchanged where the sheets cross, where one lies apart and where
+    /// the table of the arrangement fails; after any other error, and after every error with a tolerance, it is changed
+    /// and to be given up.
     ///
     /// # Cost
     /// The arrangement of the sheets: a question per pair of their objects whose boxes meet; a split per vertex of
@@ -1893,35 +1905,40 @@ pub trait OperationsWorld {
     /// let floor = square(&mut world, on_ground, Vec3::Z, 1);
     /// let wall = square(&mut world, upright, Vec3::X, 2);
     ///
-    /// let knitted = world.knit(&[floor, wall], false).expect("the squares share an edge");
+    /// let knitted = world.knit(&[floor, wall], false, None).expect("the squares share an edge");
     /// assert_eq!(knitted.body, floor);
     /// let sheet = world.body(floor);
     /// assert_eq!((sheet.kind(), sheet.faces().count(), sheet.edges().count()), (BodyKind::Sheet, 2, 7));
     /// assert_eq!(knitted.joined.len(), 1);
     /// ```
-    fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError>;
+    fn knit(&mut self, sheets: &[BodyId], solid: bool, tolerance: Option<f64>) -> Result<Knitted, KnitError>;
 
-    /// The groups of `sheets` that hang together through the boundary edges they share, directly or through others:
-    /// the sheets that [`OperationsWorld::knit`] would join into one body, where it does not refuse them for lying
-    /// apart. Two sheets share an edge where a boundary edge of one lies on a boundary edge of the other, by the table
-    /// of the arrangement that knitting builds first; nothing else is asked (whether faces cross, whether more than
-    /// two edges lie on one curve), so a group may still fail to knit.
+    /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
+    /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
+    /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the first
+    /// two faces of different sheets that meet in the interior of one of them (which it refuses as crossing). Two
+    /// sheets share an edge where a boundary edge of one lies on a boundary edge of the other, by the table of the
+    /// arrangement that knitting builds first, with the sheets loosened to the tolerance where one is given; nothing
+    /// else is asked (whether more than two edges lie on one curve), so a group may still fail to knit.
     ///
-    /// | The sheets | Groups |
-    /// |---|---|
-    /// | one | that sheet |
-    /// | all hang together | one, all of them |
-    /// | one shares no boundary edge with another | a group of that sheet alone |
-    /// | they only cross, touch or lie on each other in a face | apart: a group each |
+    /// | The sheets | Groups | Crossing |
+    /// |---|---|---|
+    /// | one | that sheet | none |
+    /// | all hang together | one, all of them | none |
+    /// | one shares no boundary edge with another | a group of that sheet alone | none |
+    /// | they only cross, touch or lie on each other in a face, or a boundary of one ends inside the other | apart: a group each | the first two faces that do |
     ///
     /// # Parameters
     /// - `sheets`: the sheets, in an order the groups keep.
+    /// - `tolerance`: the tolerance of the knit of its own, as for [`OperationsWorld::knit`]; none for the tolerances
+    ///   of the sheets.
     ///
     /// # Returns
-    /// The groups, each in the order of `sheets`, the groups by their first sheet in that order.
+    /// The groups, each in the order of `sheets`, the groups by their first sheet in that order; and the crossing.
     ///
     /// # Preconditions
-    /// At least one body; every body is a sheet of this world, named once.
+    /// At least one body; every body is a sheet of this world, named once; a tolerance lies in (0,
+    /// [`pm_numerics::MAX_LOCAL_TOL`]].
     ///
     /// # Errors
     /// The failures of the table of the arrangement, as for [`OperationsWorld::knit`]:
@@ -1930,7 +1947,8 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// The table of the arrangement of the sheets, as the first step of [`OperationsWorld::knit`]: a question per
-    /// pair of their objects whose boxes meet; nothing for a single sheet.
+    /// pair of their objects whose boxes meet; nothing for a single sheet. With a tolerance, a copy of the world (O(1))
+    /// loosened as the knit loosens it.
     ///
     /// # Examples
     /// ```
@@ -1971,10 +1989,11 @@ pub trait OperationsWorld {
     /// let floor = square(&mut world, on_ground, Vec3::Z, 2);
     /// let wall = square(&mut world, upright, Vec3::X, 3);
     ///
-    /// let groups = world.knit_groups(&[far, floor, wall]).expect("the table is built");
-    /// assert_eq!(groups, vec![vec![far], vec![floor, wall]]);
+    /// let survey = world.knit_survey(&[far, floor, wall], None).expect("the table is built");
+    /// assert_eq!(survey.groups, vec![vec![far], vec![floor, wall]]);
+    /// assert_eq!(survey.crossing, None);
     /// ```
-    fn knit_groups(&self, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError>;
+    fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError>;
 
     /// The skin of `faces` at `distance`: their offset along their normals as a new sheet, towards the side the faces
     /// face for a positive distance and behind them for a negative one. The offset keeps the topology and replaces
@@ -2728,6 +2747,101 @@ pub trait OperationsWorld {
     /// ```
     fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError>;
 
+    /// Extends sheets by a new face beside each of the boundary edges `edges`, swept by the section of `shape` along
+    /// it (see the module `extend_beside`): the edge stays where it is and becomes the edge between its face and the
+    /// new face, which leaves it tangent (Linear) or with its curvature across the edge (Soft). Every section has the
+    /// arc length of [`SectionLength::Distance`], or ends where its end first reaches the plane of
+    /// [`SectionLength::UpToPlane`] ahead of the edge. The new face lies on a NURBS surface fitted to the sections, in
+    /// the shell of the face of the edge and facing as that face does; it is closed around where the curve of the edge
+    /// repeats over its range, and has the sections at the ends of the edge as sides otherwise. Where exactly two
+    /// chosen edges end at a vertex with the same section there, within the tolerance of the vertex, their new faces
+    /// share the side.
+    ///
+    /// | At an end of a chosen edge | The side of its new face |
+    /// |---|---|
+    /// | none: the curve of the edge repeats over its range | none: the face is a band around |
+    /// | one other chosen edge with the same section there | shared by both new faces |
+    /// | another chosen edge whose section differs, or two or more others | the corner is not built: an error |
+    /// | anything else | a boundary edge of the sheet, the section at the end |
+    ///
+    /// # Parameters
+    /// - `edges`: the boundary edges, in an order the new faces keep; one named twice counts once.
+    /// - `shape`: the shape of the sections.
+    /// - `length`: how long the sections are.
+    /// - `name`: the name of the new face beside an edge.
+    ///
+    /// # Returns
+    /// The new faces, one per edge in the order given; their edges and vertices have no name.
+    ///
+    /// # Preconditions
+    /// At least one edge, each of this world; a distance above 0 and finite.
+    ///
+    /// # Errors
+    /// [`ExtendError::NotBoundary`] for an edge that has not exactly one face; [`ExtendError::SurfaceEnds`] with
+    /// [`pm_geometry::DomainLimit::Pole`] where the face has no tangent plane at a point of its edge;
+    /// [`ExtendError::TargetNotReached`] where a section does not reach the plane ahead of its edge;
+    /// [`ExtendError::CornerNotBuilt`] at a vertex where chosen edges meet as the table says;
+    /// [`ExtendError::NotConverged`] where a surface or the leg of a soft section cannot be found;
+    /// [`ExtendError::CrossesItself`] where a new face is no valid face ([`pm_analysis::AnalysisWorld::check_faces`]).
+    /// The world is unchanged after an error.
+    ///
+    /// # Cost
+    /// Per edge the fit of one surface ([`pm_geometry::NurbsSurface::fit`]): per place of the fit the frame of the
+    /// face at a point of the edge, and for Soft by a distance the leg of the length, a few lengths of a cubic; the
+    /// check of the new faces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{BesideShape, ProfileLoop, ProfileSegment, SectionLength};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// // A square of side 10 on the ground; its edge along y = 10 gets a linear face of 10 by 5 beside it.
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// let segments = (0..4)
+    ///     .map(|i| {
+    ///         let d = corners[(i + 1) % 4] - corners[i];
+    ///         ProfileSegment {
+    ///             curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///             t0: 0.0,
+    ///             t1: d.length(),
+    ///             direction: Direction::Along,
+    ///             name: named(Token::Line, i as u32),
+    ///         }
+    ///     })
+    ///     .collect();
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .planar_sheet(Plane::new(frame), &loops, named(Token::Face, 1), named(Token::Body, 1))
+    ///     .expect("the corners match");
+    /// let top = world
+    ///     .body(sheet)
+    ///     .edges()
+    ///     .find(|e| e.vertices().all(|v| (v.point().y - 10.0).abs() < 1e-9))
+    ///     .map(|e| e.id())
+    ///     .expect("the edge at the top");
+    /// let beside = world
+    ///     .extend_beside(&[top], BesideShape::Linear, &SectionLength::Distance(5.0), |_| named(Token::Side, 1))
+    ///     .expect("a flat face runs on");
+    /// assert_eq!(beside.faces.len(), 1);
+    /// let area = world.body(sheet).area(1e-9).expect("converges");
+    /// assert!((area - 150.0).abs() < 1e-6);
+    /// ```
+    fn extend_beside(
+        &mut self,
+        edges: &[EdgeId],
+        shape: BesideShape,
+        length: &SectionLength,
+        name: impl FnMut(EdgeId) -> Name,
+    ) -> Result<Beside, ExtendError>;
+
     /// Rebuilds every Face of `spec` as a B-spline net of the space asked over its square map, nearest to the Face
     /// while it meets the condition of each held Edge, and moves the control points of the net as the edits say, the
     /// ones a held Edge binds left where they are; see the module `freeform`. The topology stays: no ID and no name
@@ -3393,16 +3507,26 @@ impl OperationsWorld for World {
         thicken::thicken(self, sheet, front, behind, name)
     }
 
-    fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
-        knit::knit(self, sheets, solid)
+    fn knit(&mut self, sheets: &[BodyId], solid: bool, tolerance: Option<f64>) -> Result<Knitted, KnitError> {
+        knit::knit(self, sheets, solid, tolerance)
     }
 
-    fn knit_groups(&self, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError> {
-        knit::knit_groups(self, sheets)
+    fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
+        knit::knit_survey(self, sheets, tolerance)
     }
 
     fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
         extend::extend_edges(self, edges, distance)
+    }
+
+    fn extend_beside(
+        &mut self,
+        edges: &[EdgeId],
+        shape: BesideShape,
+        length: &SectionLength,
+        name: impl FnMut(EdgeId) -> Name,
+    ) -> Result<Beside, ExtendError> {
+        extend_beside::extend_beside(self, edges, shape, length, name)
     }
 
     fn freeform(&mut self, spec: &FreeformSpec) -> Result<FreeformReport, FreeformError> {
@@ -3527,6 +3651,8 @@ mod drafted_tests;
 #[cfg(test)]
 mod edit_face_fuzz_tests;
 #[cfg(test)]
+mod extend_beside_tests;
+#[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
 mod face_motion_sweep_tests;
@@ -3534,6 +3660,8 @@ mod face_motion_sweep_tests;
 mod face_motion_tests;
 #[cfg(test)]
 mod freeform_tests;
+#[cfg(test)]
+mod knit_gap_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]

@@ -109,7 +109,7 @@ pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
-pub use extend_surface::ExtendSurfaceFeature;
+pub use extend_surface::{ExtendEnd, ExtendShape, ExtendSurfaceFeature};
 pub use extrude::{Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{

@@ -485,6 +485,45 @@ impl World {
         e.end = None;
     }
 
+    /// Collapses an edge of one lane into its start vertex: the lane leaves its loop, the end vertex is merged into the
+    /// start ([`World::merge_vertices`], every other edge of the end then ends at the start), and the edge goes. The
+    /// loop then runs from the lane before it straight into the lane after it, through the start vertex: for an edge so
+    /// short that it lies within the tolerance `tol` of one point, e.g. a sliver of the rim of a sheet that knitting
+    /// with a tolerance closes. `tol` is the new tolerance of the start vertex, enclosing the points of both vertices
+    /// and the ends of the curves of the lanes that meet there, which the caller computes; the start keeps its name.
+    ///
+    /// Euler–Poincaré stays balanced: a vertex and an edge fewer.
+    ///
+    /// # Preconditions
+    /// The edge has one lane and two different vertices, and its loop another lane; `tol` at most `MAX_LOCAL_TOL`.
+    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of the loop + edges of the end vertex · edges of the start).
+    pub fn collapse_edge(&mut self, edge: EdgeId, tol: f64) {
+        let e = self.edges.get(edge);
+        let fail = |detail: &str| -> ! { local_invariant(&e.name, detail.to_string()) };
+        let [Some(lane), None] = e.lanes else {
+            fail("a collapsed edge has one lane");
+        };
+        let (Some(start), Some(end)) = (e.start, e.end) else {
+            fail("a collapsed edge has two vertices");
+        };
+        if start == end {
+            fail("a collapsed edge has two different vertices");
+        }
+        let r#loop = self.lanes.get(lane).r#loop;
+        if self.loops.get(r#loop).lanes.len() < 2 {
+            fail("the loop of a collapsed edge keeps another lane");
+        }
+        let at = self.position(r#loop, lane);
+        self.loops.get_mut(r#loop).lanes.remove(at);
+        self.unlink_lane(lane);
+        self.lanes.remove(lane);
+        self.merge_vertices(start, end, tol);
+        self.remove_edge(edge);
+    }
+
     /// Joins the loops of the lanes `p` and `q` of one edge, which run against each other in two different loops,
     /// where the edge was: the loop of p, running p X, becomes X Y with Y the loop of q after q; the loop of q goes,
     /// and so does the loop of p if it is left empty. Then the edge goes with its vertices that have no other edges.

@@ -12,7 +12,8 @@ use pm_features::{
     ChamferSet as KernelChamferSet, CircularDirection as KernelCircular, CircularSecond as KernelSecond,
     ControlMove as KernelControlMove, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
-    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature,
+    Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject,
+    ExtendEnd as KernelExtendEnd, ExtendShape as KernelExtendShape, ExtendSurfaceFeature,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
     FaceScope, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl,
     FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
@@ -46,18 +47,19 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner,
     ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet, CircularDirection, CircularSecond,
     ControlMarkerView, ControlMove, ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView,
-    CurveRebuild, DeleteFaceOption, DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition,
-    ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec, FilletControl as WireFilletControl,
-    FilletCrossSection as WireCrossSection, FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind,
-    FilletTransition, FreeformEdgeSpec, FreeformEdgeView, FreeformEntrySpec, FreeformEntryView, FreeformFaceView,
-    FreeformFrame, FreeformView, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView,
-    LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense,
-    PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces,
-    SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    CurveRebuild, DeleteFaceOption, DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtendEnd,
+    ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
+    FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletPreviewView,
+    FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEdgeView,
+    FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, GuideInfluence, HelixSize,
+    HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
+    LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
+    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin,
+    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -543,7 +545,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::ExtendSurface(f) => FeatureSpec::ExtendSurface {
             edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
-            distance: f.distance(),
+            shape: match f.shape() {
+                KernelExtendShape::SameSurface => ExtendShape::SameSurface,
+                KernelExtendShape::Linear => ExtendShape::Linear,
+                KernelExtendShape::Soft => ExtendShape::Soft,
+            },
+            end: match f.end() {
+                KernelExtendEnd::Distance(distance) => ExtendEnd::Distance { distance: *distance },
+                KernelExtendEnd::UpToSurface(plane) => ExtendEnd::UpToSurface {
+                    plane: choice_view(plane, names),
+                },
+            },
         },
         Feature::OffsetSurface(f) => FeatureSpec::OffsetSurface {
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
@@ -608,6 +620,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelKnitResult::Sheet => KnitResult::Sheet,
                 KernelKnitResult::Solid => KnitResult::Solid,
             },
+            tolerance: f.tolerance(),
         },
         Feature::Thicken(f) => FeatureSpec::Thicken {
             bodies: f.sheets().iter().map(|r| names.id(r.name())).collect(),
@@ -1781,10 +1794,24 @@ pub fn build_feature(
                 kernel_trim_keep(*keep),
             )))
         }
-        FeatureSpec::ExtendSurface { edges, distance } => {
-            let edges = references(edges, "an extend surface feature moves at least one edge", input, names)?;
+        FeatureSpec::ExtendSurface { edges, shape, end } => {
+            let edges = references(
+                edges,
+                "an extend surface feature extends at least one edge",
+                input,
+                names,
+            )?;
+            let shape = match shape {
+                ExtendShape::SameSurface => KernelExtendShape::SameSurface,
+                ExtendShape::Linear => KernelExtendShape::Linear,
+                ExtendShape::Soft => KernelExtendShape::Soft,
+            };
+            let end = match end {
+                ExtendEnd::Distance { distance } => KernelExtendEnd::Distance(*distance),
+                ExtendEnd::UpToSurface { plane } => KernelExtendEnd::UpToSurface(kernel_choice(plane, input, names)?),
+            };
             Ok(Feature::ExtendSurface(ExtendSurfaceFeature::new(
-                name, edges, *distance,
+                name, edges, shape, end,
             )))
         }
         FeatureSpec::OffsetSurface { faces, distance, flip } => {
@@ -1895,13 +1922,19 @@ pub fn build_feature(
                 edits,
             )))
         }
-        FeatureSpec::Knit { bodies, result } => {
+        FeatureSpec::Knit {
+            bodies,
+            result,
+            tolerance,
+        } => {
             let sheets = references(bodies, "a knit feature joins at least one surface body", input, names)?;
             let result = match result {
                 KnitResult::Sheet => KernelKnitResult::Sheet,
                 KnitResult::Solid => KernelKnitResult::Solid,
             };
-            Ok(Feature::Knit(KnitFeature::new(name, sheets, result)))
+            Ok(Feature::Knit(
+                KnitFeature::new(name, sheets, result).with_tolerance(*tolerance),
+            ))
         }
         FeatureSpec::Thicken {
             bodies,
@@ -2701,7 +2734,12 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(tool.references());
             found.extend(targets);
         }
-        Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
+        Some(FeatureSpec::ExtendSurface { edges, end, .. }) => {
+            found.extend(edges);
+            if let ExtendEnd::UpToSurface { plane } = end {
+                found.extend(plane.reference());
+            }
+        }
         Some(FeatureSpec::OffsetSurface { faces, .. }) | Some(FeatureSpec::MoveFace { faces, .. }) => {
             found.extend(faces)
         }

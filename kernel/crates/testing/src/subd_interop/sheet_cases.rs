@@ -2,10 +2,10 @@
 //! Surface, Trim Surface, Extend Surface, Knit, meowNURBS, Delete Face and Loft.
 
 use pm_features::{
-    BasePlane, DeleteFaceFeature, DeleteFaceOption, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeStart, Feature,
-    KnitFeature, KnitResult, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, OffsetSurfaceFeature,
-    PlanarSurfaceFeature, PlaneChoice, ProfileResult, ThickenFeature, ThickenSide, ToolOperation, TrimKeep,
-    TrimSurfaceFeature, TrimTool,
+    BasePlane, DeleteFaceFeature, DeleteFaceOption, ExtendEnd, ExtendShape, ExtendSurfaceFeature, ExtrudeExtent,
+    ExtrudeStart, Feature, KnitFeature, KnitResult, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature,
+    OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice, ProfileResult, ThickenFeature, ThickenSide, ToolOperation,
+    TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_geometry::Continuity;
 use pm_naming::Token;
@@ -178,7 +178,13 @@ fn saddle_extended(keep: fn(Vec3) -> bool) -> Scene {
     let mut scene = saddle_scene();
     let rim = scene.boundary_edges(keep);
     let name = scene.name(Token::ExtendSurface);
-    let _ = scene.push(Feature::ExtendSurface(ExtendSurfaceFeature::new(name, rim, EXTENSION)));
+    let end = ExtendEnd::Distance(EXTENSION);
+    let _ = scene.push(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+        name,
+        rim,
+        ExtendShape::SameSurface,
+        end,
+    )));
     scene
 }
 

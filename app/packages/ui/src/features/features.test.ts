@@ -56,7 +56,7 @@ import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
 import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
-import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
+import { DEFAULT_KNIT_RESULT, DEFAULT_KNIT_TOLERANCE, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
@@ -2668,7 +2668,7 @@ describe('the selected faces and edges of any body', () => {
 
 describe('the knit feature', () => {
   // 3 is the face of the surface body 11, 1 a face of the solid 9.
-  const knit = { type: 'knit' as const, bodies: [11], result: 'solid' as const };
+  const knit = { type: 'knit' as const, bodies: [11], result: 'solid' as const, tolerance: null };
 
   it('starts from the surface bodies of the selected faces, each once, knit into a surface body', () => {
     expect(DEFAULT_KNIT_RESULT).toBe('sheet');
@@ -2699,6 +2699,11 @@ describe('the knit feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names({ ...knit, bodies: [11, 9] })).toEqual([11, 9]);
     expect(SPEC_NAMES.renamed(knit, (name) => name + 100)).toEqual({ ...knit, bodies: [111] });
+  });
+
+  it('has the tolerance of the gap control as its number where it has one', () => {
+    expect(FEATURES.knit.numbers(knit)).toEqual([]);
+    expect(FEATURES.knit.numbers({ ...knit, tolerance: DEFAULT_KNIT_TOLERANCE })).toEqual([{ type: 'tolerance' }]);
   });
 });
 
@@ -2903,15 +2908,28 @@ describe('the offset surface feature', () => {
 });
 
 describe('the extend surface feature', () => {
-  const extension = { type: 'extendSurface' as const, edges: [5], distance: 3 };
+  const extension = {
+    type: 'extendSurface' as const,
+    edges: [5],
+    shape: 'sameSurface' as const,
+    end: { type: 'distance' as const, distance: 3 },
+  };
+  const upTo = {
+    ...extension,
+    shape: 'linear' as const,
+    end: { type: 'upToSurface' as const, plane: { type: 'on' as const, reference: 7 } },
+  };
 
-  it('starts from the selected edges, moved by the default distance', () => {
+  it('starts from the selected edges, extended on their surfaces by the default distance', () => {
     // 5 is an edge, 1 a face.
-    expect(newExtendSurface(stateWithFaces([1, 5]))).toEqual({ ...extension, distance: DEFAULT_EXTEND_DISTANCE });
+    expect(newExtendSurface(stateWithFaces([1, 5]))).toEqual({
+      ...extension,
+      end: { type: 'distance', distance: DEFAULT_EXTEND_DISTANCE },
+    });
     expect(newExtendSurface(stateWithFaces([1])).edges).toEqual([]);
   });
 
-  it('is complete with an edge to move and shows the result as a ghost over the input', () => {
+  it('is complete with an edge to extend and shows the result as a ghost over the input', () => {
     expect(FEATURES.extendSurface.complete(extension)).toBe(true);
     expect(FEATURES.extendSurface.previewable(extension)).toBe(true);
     expect(FEATURES.extendSurface.complete({ ...extension, edges: [] })).toBe(false);
@@ -2928,9 +2946,22 @@ describe('the extend surface feature', () => {
     expect(edges?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
   });
 
-  it('holds its names in its field', () => {
+  it('has the distance as its number, and a field of the plane only up to a surface', () => {
+    expect(FEATURES.extendSurface.numbers(extension)).toEqual([{ type: 'distance' }]);
+    expect(FEATURES.extendSurface.numbers(upTo)).toEqual([]);
+    expect(FEATURES.extendSurface.fields(extension).map((field) => field.id)).toEqual(['edges']);
+    expect(FEATURES.extendSurface.fields(upTo).map((field) => field.id)).toEqual(['edges', 'target']);
+  });
+
+  it('holds its names in its fields, the plane of an end up to a surface among them', () => {
     expect(SPEC_NAMES.names({ ...extension, edges: [5, 7] })).toEqual([5, 7]);
     expect(SPEC_NAMES.renamed(extension, (name) => name + 100)).toEqual({ ...extension, edges: [105] });
+    expect(SPEC_NAMES.names(upTo)).toEqual([5, 7]);
+    expect(SPEC_NAMES.renamed(upTo, (name) => name + 100)).toEqual({
+      ...upTo,
+      edges: [105],
+      end: { type: 'upToSurface', plane: { type: 'on', reference: 107 } },
+    });
   });
 });
 

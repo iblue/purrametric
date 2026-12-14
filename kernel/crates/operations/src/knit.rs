@@ -27,8 +27,12 @@
 //! **Limit:** a ring along which two neighbours cross inside both is not seen. Every other pair of faces is
 //! intersected, also faces that leave a join on the same side, folded back onto each other.
 //!
-//! The world is unchanged where steps 1 to 3 fail; from step 4 on it is changed, and a failure leaves it to whoever
-//! asked to give it up.
+//! **A tolerance of its own** (the gap control, module `knit_gap`): before step 1 the boundary edges no longer than it
+//! collapse and every other boundary edge and vertex on one takes at least half of it, so that what lies within it
+//! meets; after step 8 every object so raised carries what it had or what its geometry needs.
+//!
+//! Without a tolerance of its own the world is unchanged where steps 1 to 3 fail; from step 4 on, and with a tolerance
+//! of its own from the start, it is changed, and a failure leaves it to whoever asked to give it up.
 
 use std::collections::BTreeMap;
 
@@ -41,6 +45,7 @@ use crate::arrangement::join::{join, seal_tolerances, separate_fans};
 use crate::arrangement::stamp::{Stamped, Stamping};
 use crate::arrangement::table::{Carrier, Neighbours, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, CandidatePair, Imprint, ParticipantSpec, Participants};
+use crate::knit_gap::{loosened, tightened};
 
 /// Why sheets cannot be knit. All are failures, not bugs: they depend on the model.
 #[derive(Clone, Debug, PartialEq)]
@@ -185,15 +190,42 @@ fn assert_sheets(world: &World, sheets: &[BodyId]) {
     }
 }
 
-/// See [`crate::OperationsWorld::knit_groups`].
-pub(crate) fn knit_groups(world: &World, sheets: &[BodyId]) -> Result<Vec<Vec<BodyId>>, KnitError> {
+/// What knitting a set of sheets would meet in its first steps, [`crate::OperationsWorld::knit_survey`].
+///
+/// Invariant: `groups` partition the sheets surveyed, each in their order, the groups by their first sheet. Established
+/// by [`knit_survey`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnitSurvey {
+    /// The groups of the sheets that hang together through the boundary edges they share (step 3).
+    pub groups: Vec<Vec<BodyId>>,
+    /// The first two faces of different sheets that meet in the interior of one of them (step 2), if any.
+    pub crossing: Option<(FaceId, FaceId)>,
+}
+
+/// See [`crate::OperationsWorld::knit_survey`].
+pub(crate) fn knit_survey(world: &World, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError> {
     assert_sheets(world, sheets);
     if sheets.len() == 1 {
-        return Ok(vec![sheets.to_vec()]);
+        return Ok(KnitSurvey {
+            groups: vec![sheets.to_vec()],
+            crossing: None,
+        });
     }
+    // With a tolerance, the sheets take part as knitting loosens them, in a copy of the world.
+    let mut loose = world.clone();
+    let world = match tolerance {
+        Some(tolerance) => {
+            loosened(&mut loose, sheets, tolerance)?;
+            &loose
+        }
+        None => world,
+    };
     let participants = participants(world, sheets);
     let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
-    Ok(together(&participants, &table, sheets.len()).groups_of(sheets))
+    Ok(KnitSurvey {
+        groups: together(&participants, &table, sheets.len()).groups_of(sheets),
+        crossing: crossing(world, &table),
+    })
 }
 
 /// The edges of the first pairs of counterparts that put more than two edges on one curve: an edge with two
@@ -279,8 +311,14 @@ fn turned(
 }
 
 /// See [`crate::OperationsWorld::knit`].
-pub(crate) fn knit(world: &mut World, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
+pub(crate) fn knit(
+    world: &mut World,
+    sheets: &[BodyId],
+    solid: bool,
+    tolerance: Option<f64>,
+) -> Result<Knitted, KnitError> {
     assert_sheets(world, sheets);
+    let loose = tolerance.map(|t| loosened(world, sheets, t)).transpose()?;
     let body = sheets[0];
     let mut joined: Vec<EdgeId> = Vec::new();
     if sheets.len() > 1 {
@@ -328,6 +366,9 @@ pub(crate) fn knit(world: &mut World, sheets: &[BodyId], solid: bool) -> Result<
         joined.sort_unstable();
         joined.dedup();
         seal_tolerances(world, &joined)?;
+    }
+    if let Some(loose) = &loose {
+        tightened(world, body, loose)?;
     }
     if solid {
         let open: Vec<EdgeId> = world

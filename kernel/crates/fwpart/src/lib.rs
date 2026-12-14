@@ -12,7 +12,7 @@
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer: the distances of a chamfer, also the one of an equal chamfer, as lengths along the faces from the edge, and the mitre of the old one where three of its chamfers close a corner |
 //! | `plane` | Plane: offset, at an angle about an axis, through three points or the plane of a circle, or normal to a curve, by its mode (module `planes`) |
-//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit (module `surfaces`) |
+//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit; an `extend` of the shapes same, linear and soft by a distance, linear also up to a plane; a `knit` with its `tolerance` as that of its Knits (module `surfaces`) |
 //! | `cutWithSurface` | Cut With Surface of every solid at the sheet, which stays; the old fallback for a sheet that does not divide the solid (the sheet thickened far into a tool) is not built |
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
@@ -36,14 +36,16 @@
 //! no counterpart). With `merge`, the old fill was joined to the sheets its edges lie on, a solid where that closed
 //! them: a Knit of those sheets and the fill after it, a solid where the knit sheet is closed. A Delete Face of the
 //! mode `fill` is a Delete Face, a meowNURBS per hole the deletion leaves (a closed chain of the new boundary edges;
-//! the two holes of one connected region of deleted faces that border different pieces of the rest are one band, a fill
-//! of both chains) with the continuity of the edge points of the feature, else of the feature, and a Knit of the rest
-//! and the fills: a solid where the body was a solid, else a solid where the knit sheet is closed.
+//! the two holes of one connected region of deleted faces are one band, a fill of both chains, where they border
+//! different pieces of the rest, and where a patch of each fails or the patches cross each other or the rest) with the
+//! continuity of the edge points of the feature, else of the feature, and a Knit of the rest and the fills: a solid
+//! where the body was a solid, else a solid where the knit sheet is closed. A fill whose curves leave one gap closes
+//! it by a line between the ends, as meowNURBS closes one open chain, where the old fill joined the two ends.
 //!
 //! The old knit joined its sheets where their boundaries met and kept the pieces that met none as further shells of
 //! its one sheet; so did the merge of a mirror, a fill and a thickening, which knit their sheets as well. Every such
 //! knit becomes one Knit per group of the sheets that share boundary edges, directly or through others
-//! ([`pm_operations::OperationsWorld::knit_groups`]): a group of one sheet stays as it is, and a solid is asked of each
+//! ([`pm_operations::OperationsWorld::knit_survey`]): a group of one sheet stays as it is, and a solid is asked of each
 //! group. A mirror of a sheet that lies on its own image (`located.onImage`, a sheet the old mirror trimmed again with
 //! the image of the tool it was trimmed with) is the Mirror of the features of that trim, its tool and the trim, as
 //! seeds, and a Delete Body of the image of the tool: the image of the trimmed sheet is trimmed by the image of the
@@ -110,8 +112,9 @@
 //! which stayed lumps of their own (module `patterns`). A feature
 //! type, an option or a sketch entity the kernel lacks makes its feature unsupported: among them a mutual trim of
 //! several surfaces, a mirror of sheets of which only some lie on their own images or of one on its image that no
-//! trim at a sheet made or that a mutual trim made, the old axis feature, a plane
-//! tangent to a face, a knit with a tolerance of its own, cut thickening and rotating moves.
+//! trim at a sheet made or that a mutual trim made, the old axis feature, a plane tangent to a face, an extend of
+//! the shape reflective, up to a vertex or of a shape other than linear up to a surface, cut thickening and
+//! rotating moves.
 //!
 //! # Where a translation ends
 //!

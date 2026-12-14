@@ -1,6 +1,6 @@
-//! Tests of extending a sheet at boundary edges: what joins a moved edge at its ends (a side that grows, another moved
-//! edge, an edge between two faces, a smooth neighbour), faces extended one after the other, curved surfaces, where the
-//! distance is measured along the surface, edges without a closed form, and the failures.
+//! Tests of extending a sheet at boundary edges: what joins a moved edge at its ends (a side that grows, another
+//! moved edge, an edge between two faces, a smooth neighbour), faces extended one after the other, curved surfaces,
+//! where the distance is measured along the surface, edges without a closed form, and the failures.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
@@ -38,12 +38,12 @@ fn arc(centre: (f64, f64), r: f64, from: f64, to: f64, n: u32) -> ProfileSegment
     }
 }
 
-fn at(x: f64, y: f64) -> Vec3 {
+pub(crate) fn at(x: f64, y: f64) -> Vec3 {
     Vec3::new(x, y, 0.0)
 }
 
 /// The flat sheet in the ground plane bounded by the lines through `corners`, counterclockwise.
-fn polygon(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
+pub(crate) fn polygon(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
     let points: Vec<Vec3> = corners.iter().map(|&(x, y)| at(x, y)).collect();
     let n = points.len();
     let segments = (0..n)
@@ -59,7 +59,7 @@ fn polygon(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
 }
 
 /// The edge of `body` whose middle lies nearest to `point`.
-fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
+pub(crate) fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
     world
         .body(body)
         .edges()
@@ -68,7 +68,7 @@ fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
         .expect("a body has edges")
 }
 
-fn area(world: &World, body: BodyId) -> f64 {
+pub(crate) fn area(world: &World, body: BodyId) -> f64 {
     world.body(body).area(1e-9).expect("converges")
 }
 

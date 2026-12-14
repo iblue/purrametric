@@ -11,6 +11,7 @@ use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
 /// What a knit feature makes of its sheets.
@@ -25,15 +26,17 @@ pub enum KnitResult {
 
 /// Sheets of the part knit into one body.
 ///
-/// Invariant: at least one reference. Established by [`KnitFeature::new`].
+/// Invariant: at least one reference. Established by [`KnitFeature::new`]. That a tolerance of its own lies in (0,
+/// [`pm_numerics::MAX_LOCAL_TOL`]] is checked when it regenerates.
 ///
 /// # Cost
-/// The header, the result and a pointer per sheet: about 50 bytes plus 8 per sheet.
+/// The header, the result, the tolerance and a pointer per sheet: about 70 bytes plus 8 per sheet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnitFeature {
     header: FeatureHeader,
     sheets: Vec<Reference>,
     result: KnitResult,
+    tolerance: Option<f64>,
 }
 
 impl KnitFeature {
@@ -46,7 +49,8 @@ impl KnitFeature {
     /// - `result`: whether the result is a sheet or a solid.
     ///
     /// # Returns
-    /// The feature; nothing is resolved or checked before it regenerates.
+    /// The feature without a tolerance of its own ([`KnitFeature::with_tolerance`]); nothing is resolved or checked
+    /// before it regenerates.
     ///
     /// # Preconditions
     /// At least one reference.
@@ -68,7 +72,26 @@ impl KnitFeature {
             header: FeatureHeader::new(name),
             sheets,
             result,
+            tolerance: None,
         }
+    }
+
+    /// The feature with the tolerance of its own `tolerance`, its gap control: boundaries of the sheets that lie within
+    /// it of each other are joined ([`OperationsWorld::knit`]); none joins them within their own tolerances.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{KnitFeature, KnitResult};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let sheet = Reference::restore(EntityKind::Body, Name::numbered(None, Token::Body, 1));
+    /// let knit = KnitFeature::new(Name::numbered(None, Token::Knit, 1), vec![sheet], KnitResult::Sheet);
+    /// assert_eq!(knit.tolerance(), None);
+    /// assert_eq!(knit.with_tolerance(Some(4e-4)).tolerance(), Some(4e-4));
+    /// ```
+    pub fn with_tolerance(mut self, tolerance: Option<f64>) -> KnitFeature {
+        self.tolerance = tolerance;
+        self
     }
 
     /// The name and whether the feature is suppressed.
@@ -91,6 +114,19 @@ impl KnitFeature {
         self.result
     }
 
+    /// The tolerance of its own, in mm; none for the tolerances of the sheets.
+    pub fn tolerance(&self) -> Option<f64> {
+        self.tolerance
+    }
+
+    /// The numbers the feature has, to read or write: its tolerance of its own, where it has one.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match &mut self.tolerance {
+            Some(tolerance) => vec![(FeatureParameter::Tolerance, NumberSlot::length(tolerance))],
+            None => Vec::new(),
+        }
+    }
+
     /// The references: the sheets.
     pub fn references(&self) -> Vec<&Reference> {
         self.sheets.iter().collect()
@@ -109,17 +145,22 @@ impl KnitFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Resolving:** every reference with [`crate::Need::Many`] to bodies, double hits removed; each is a sheet.
-    /// 2. **Knitting** ([`OperationsWorld::knit`]): the sheets are joined along the boundary edges they share; sheets
+    /// 1. **Checking** a tolerance of its own: above 0 and at most [`pm_numerics::MAX_LOCAL_TOL`], the bound of a stored
+    ///    tolerance.
+    /// 2. **Resolving:** every reference with [`crate::Need::Many`] to bodies, double hits removed; each is a sheet.
+    /// 3. **Knitting** ([`OperationsWorld::knit`]): the sheets are joined along the boundary edges they share, within
+    ///    the tolerance of its own where it has one; sheets
     ///    chosen later are reversed where they face the other way; all faces go into the body of the first sheet,
     ///    which keeps its name, and the other bodies go. For [`KnitResult::Solid`] the closed result becomes a solid
     ///    that faces outward.
-    /// 3. **Merging** ([`knit_merged`]): faces that lie side by side on one surface across a joined edge become one.
-    /// 4. **Naming** at the end of the feature, as for every feature. Every face keeps its name, a merged face the
+    /// 4. **Merging** ([`knit_merged`]): faces that lie side by side on one surface across a joined edge become one.
+    /// 5. **Naming** at the end of the feature, as for every feature. Every face keeps its name, a merged face the
     ///    names of its parts, and a joined edge the name of the edge of the sheet chosen earlier.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a sheet that does not resolve; [`ParameterError::NotSheet`] for a body that is
+    /// [`ParameterError::LengthNotPositive`] for a tolerance not above 0; [`ParameterError::ToleranceAboveBound`] for
+    /// one above the bound; [`FeatureError::Reference`] for a sheet that does not resolve; [`ParameterError::NotSheet`]
+    /// for a body that is
     /// a solid; [`FeatureError::Operation`] with the error of the operation and what it names: a sheet that shares
     /// no boundary edge with the others, faces that cross, edges that would get more than two faces, a band that
     /// cannot be oriented, the boundary edges left of a result that is to be a solid, and the failures of the
@@ -128,6 +169,9 @@ impl KnitFeature {
     /// # Cost
     /// The resolutions, and the operation: the arrangement of the sheets.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        if let Some(tolerance) = self.tolerance {
+            ParameterError::check_tolerance(tolerance).map_err(FeatureError::Parameter)?;
+        }
         let mut sheets: Vec<(Name, BodyId)> = Vec::new();
         for hit in ctx.resolve_bodies(0..self.sheets.len())? {
             if !sheets.iter().any(|(_, body)| *body == hit.1) {
@@ -143,25 +187,33 @@ impl KnitFeature {
         }
         let bodies: Vec<BodyId> = sheets.iter().map(|&(_, body)| body).collect();
         let solid = self.result == KnitResult::Solid;
-        let knitted = ctx.operation(OperationKind::Knit, |world| knit_merged(world, &bodies, solid));
+        let tolerance = self.tolerance;
+        let knitted = ctx.operation(OperationKind::Knit, |world| {
+            knit_merged(world, &bodies, solid, tolerance)
+        });
         knitted
             .map(|_| ())
             .map_err(|error| knit_failure(ctx.state().world(), &sheets, error))
     }
 }
 
-/// The sheets `bodies` knit into the body of the first ([`OperationsWorld::knit`], a solid where `solid`), and the faces
-/// that lie side by side on one surface across a joined edge merged into one ([`OperationsWorld::merge_faces_along`]),
-/// as a union merges the faces of its operands.
+/// The sheets `bodies` knit into the body of the first ([`OperationsWorld::knit`], a solid where `solid`, within the
+/// tolerance `tolerance` where it is given), and the faces that lie side by side on one surface across a joined edge
+/// merged into one ([`OperationsWorld::merge_faces_along`]), as a union merges the faces of its operands.
 ///
 /// # Errors
 /// The errors of knitting ([`KnitError`]); nothing is merged then.
 ///
 /// # Cost
 /// The arrangement of the sheets, and the merge along the joined edges: proportional to the faces across them.
-pub(crate) fn knit_merged(world: &mut World, bodies: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
+pub(crate) fn knit_merged(
+    world: &mut World,
+    bodies: &[BodyId],
+    solid: bool,
+    tolerance: Option<f64>,
+) -> Result<Knitted, KnitError> {
     world
-        .knit(bodies, solid)
+        .knit(bodies, solid, tolerance)
         .inspect(|knitted| world.merge_faces_along(&knitted.joined))
 }
 

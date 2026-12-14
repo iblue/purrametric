@@ -192,7 +192,10 @@ fn flat_into_round(world: &mut World) -> BodyId {
             name(Token::Body, 2),
         )
         .expect("corners apart");
-    world.knit(&[flat, round], false).expect("one edge in common").body
+    world
+        .knit(&[flat, round], false, None)
+        .expect("one edge in common")
+        .body
 }
 
 #[test]
@@ -404,7 +407,10 @@ fn triangles_around(world: &mut World, apex: Vec3, base: [Vec3; 4]) -> BodyId {
             .expect("a triangle");
         sheets.push(side);
     }
-    let pyramid = world.knit(&sheets, false).expect("sides that share their edges").body;
+    let pyramid = world
+        .knit(&sheets, false, None)
+        .expect("sides that share their edges")
+        .body;
     assert_eq!(counts(world, pyramid), (4, 8, 5));
     pyramid
 }
@@ -564,7 +570,7 @@ fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
             name(Token::Body, 8),
         )
         .expect("a quadrilateral");
-    let body = world.knit(&[sides, bottom], true).expect("a closed surface").body;
+    let body = world.knit(&[sides, bottom], true, None).expect("a closed surface").body;
     name_all(&mut world);
     let offset = world
         .offset_solid(body, |_| FaceImage::offset(-1.0), keep)

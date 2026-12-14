@@ -692,6 +692,7 @@ impl Feature {
             Feature::Hole(f) => f.numbers(),
             Feature::Pattern(f) => f.numbers(),
             Feature::ExtendSurface(f) => f.numbers(),
+            Feature::Knit(f) => f.numbers(),
             Feature::OffsetSurface(f) => f.numbers(),
             Feature::MeowNurbs(f) => f.numbers(),
             Feature::Freeform(f) => f.numbers(),
@@ -711,7 +712,6 @@ impl Feature {
             | Feature::TrimSurface(_)
             | Feature::CutWithSurface(_)
             | Feature::PlanarSurface(_)
-            | Feature::Knit(_)
             | Feature::SplitLine(_)
             | Feature::PipeCut(_)
             | Feature::Subd(_)

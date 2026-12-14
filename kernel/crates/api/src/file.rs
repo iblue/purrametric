@@ -35,19 +35,19 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BugSink, BuildDirection, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     CircularSecond, ControlMove, ControlPlace, Coordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
-    DeleteFaceOption, Draft, DraftFeature, EditCurveFeature, EndCondition, EndObject, ExtendSurfaceFeature,
-    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Feature, FeatureParameter, FilletControl,
-    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature, FreeformFrame,
-    HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
-    ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind, LoftConnection, LoftFeature,
-    LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MotionSpace,
-    MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
-    PipeCutFeature, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
-    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
-    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    DeleteFaceOption, Draft, DraftFeature, EditCurveFeature, EndCondition, EndObject, ExtendEnd, ExtendShape,
+    ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Feature,
+    FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry,
+    FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart,
+    HollowFeature, HollowSide, ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind,
+    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part,
+    PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
+    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -793,7 +793,18 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         drivers: Vec<DriverFile>,
         edges: Vec<ReferenceFile>,
-        distance: f64,
+        /// How the sheet runs on beyond the edges. Absent in files written before the shapes, which extended on the
+        /// same surface, and not written for it; added without a new version of the format, an older kernel refuses a
+        /// file with it as an unknown field.
+        #[serde(default, skip_serializing_if = "ExtendShapeFile::is_same_surface")]
+        shape: ExtendShapeFile,
+        /// The distance of an end at a distance; absent for an end up to a surface.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distance: Option<f64>,
+        /// The plane of an end up to a surface, written instead of the distance; an older kernel refuses it as an
+        /// unknown field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up_to: Option<PlaneChoiceFile>,
     },
     OffsetSurface {
         name: NameIndex,
@@ -856,6 +867,10 @@ enum FeatureFile {
         drivers: Vec<DriverFile>,
         bodies: Vec<ReferenceFile>,
         result: KnitResultFile,
+        /// The tolerance of its own, its gap control; absent without one, as in files written before it existed.
+        /// Added without a new version of the format: an older kernel refuses a file with it as an unknown field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
     },
     Thicken {
         name: NameIndex,
@@ -1401,6 +1416,24 @@ impl DeleteFaceOptionFile {
     /// Whether the option is the one a file without it means.
     fn is_delete(&self) -> bool {
         *self == DeleteFaceOptionFile::Delete
+    }
+}
+
+/// How an extend surface feature runs its sheet on; a file without it extends on the same surface, as all did before
+/// the shapes existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ExtendShapeFile {
+    #[default]
+    SameSurface,
+    Linear,
+    Soft,
+}
+
+impl ExtendShapeFile {
+    /// Whether the shape is the one a file without it means.
+    fn is_same_surface(&self) -> bool {
+        *self == ExtendShapeFile::SameSurface
     }
 }
 
@@ -4166,7 +4199,19 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
             edges: f.edges().iter().map(|r| reference(r, table)).collect(),
-            distance: f.distance(),
+            shape: match f.shape() {
+                ExtendShape::SameSurface => ExtendShapeFile::SameSurface,
+                ExtendShape::Linear => ExtendShapeFile::Linear,
+                ExtendShape::Soft => ExtendShapeFile::Soft,
+            },
+            distance: match f.end() {
+                ExtendEnd::Distance(distance) => Some(*distance),
+                ExtendEnd::UpToSurface(_) => None,
+            },
+            up_to: match f.end() {
+                ExtendEnd::Distance(_) => None,
+                ExtendEnd::UpToSurface(plane) => Some(choice_file(plane, table)),
+            },
         },
         Feature::OffsetSurface(f) => FeatureFile::OffsetSurface {
             name: table.name(f.header().name()),
@@ -4224,6 +4269,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 KnitResult::Sheet => KnitResultFile::Sheet,
                 KnitResult::Solid => KnitResultFile::Solid,
             },
+            tolerance: f.tolerance(),
         },
         Feature::Thicken(f) => FeatureFile::Thicken {
             name: table.name(f.header().name()),
@@ -6392,7 +6438,12 @@ impl<'f> NameReader<'f> {
                 ))
             }
             FeatureFile::ExtendSurface {
-                name, edges, distance, ..
+                name,
+                edges,
+                shape,
+                distance,
+                up_to,
+                ..
             } => {
                 if edges.is_empty() {
                     return Err(Refusal::BadRequest(
@@ -6400,7 +6451,21 @@ impl<'f> NameReader<'f> {
                     ));
                 }
                 let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
-                Feature::ExtendSurface(ExtendSurfaceFeature::new(self.at(*name)?, edges, *distance))
+                let shape = match shape {
+                    ExtendShapeFile::SameSurface => ExtendShape::SameSurface,
+                    ExtendShapeFile::Linear => ExtendShape::Linear,
+                    ExtendShapeFile::Soft => ExtendShape::Soft,
+                };
+                let end = match (distance, up_to) {
+                    (Some(distance), None) => ExtendEnd::Distance(*distance),
+                    (None, Some(plane)) => ExtendEnd::UpToSurface(self.choice(plane)?),
+                    _ => {
+                        return Err(Refusal::BadRequest(
+                            "an extend surface feature with neither or both of a distance and a plane".to_string(),
+                        ));
+                    }
+                };
+                Feature::ExtendSurface(ExtendSurfaceFeature::new(self.at(*name)?, edges, shape, end))
             }
             FeatureFile::OffsetSurface {
                 name,
@@ -6498,7 +6563,11 @@ impl<'f> NameReader<'f> {
                 ))
             }
             FeatureFile::Knit {
-                name, bodies, result, ..
+                name,
+                bodies,
+                result,
+                tolerance,
+                ..
             } => {
                 if bodies.is_empty() {
                     return Err(Refusal::BadRequest("a knit feature without a surface body".to_string()));
@@ -6511,7 +6580,7 @@ impl<'f> NameReader<'f> {
                     KnitResultFile::Sheet => KnitResult::Sheet,
                     KnitResultFile::Solid => KnitResult::Solid,
                 };
-                Feature::Knit(KnitFeature::new(self.at(*name)?, sheets, result))
+                Feature::Knit(KnitFeature::new(self.at(*name)?, sheets, result).with_tolerance(*tolerance))
             }
             FeatureFile::Thicken {
                 name,

@@ -10,15 +10,15 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner, ChamferMeasure,
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
-    DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
-    FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition, FreeformEntrySpec, FreeformFrame,
-    GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
-    LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, MotionSpace, MoveFrame,
-    MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
-    PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild,
-    ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide,
-    ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion,
+    FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
+    FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
+    InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
+    MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
+    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
+    SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
@@ -7071,7 +7071,11 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
         .find(|(_, faces)| *faces == 2)
         .expect("an edge between two sides")
         .0;
-    let extend = |edges: Vec<NameId>, distance: f64| FeatureSpec::ExtendSurface { edges, distance };
+    let extend = |edges: Vec<NameId>, distance: f64| FeatureSpec::ExtendSurface {
+        edges,
+        shape: ExtendShape::SameSurface,
+        end: ExtendEnd::Distance { distance },
+    };
     let spec = extend(vec![top], 5.0);
     let (extended, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -7129,6 +7133,28 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    // The moved edge gets a linear face beside it, which survives the file with its shape.
+    let linear = FeatureSpec::ExtendSurface {
+        edges: vec![top],
+        shape: ExtendShape::Linear,
+        end: ExtendEnd::Distance { distance: 3.0 },
+    };
+    let (beside, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(beside.features[3].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies[0].faces.len(), 5, "a face beside the edge");
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""shape":"linear""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[3].spec, linear);
 }
 
 #[test]
@@ -7539,7 +7565,11 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     let mut ui = Ui::new();
     let sheets = box_of_sheets(&mut ui);
     assert_eq!(sheets.len(), 3);
-    let knit = |bodies: Vec<NameId>, result: KnitResult| FeatureSpec::Knit { bodies, result };
+    let knit = |bodies: Vec<NameId>, result: KnitResult| FeatureSpec::Knit {
+        bodies,
+        result,
+        tolerance: None,
+    };
 
     // Without the lid the shell stays open: no solid, and the failure names the four edges of the rim.
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
@@ -7565,8 +7595,12 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     assert_eq!(views[0].bodies.len(), 2, "the knitted sheet and the lid");
     assert!(views[0].bodies.iter().any(|body| !body.solid && body.faces.len() == 5));
 
-    // All three close: one solid of six faces under the name of the first.
-    let spec = knit(sheets.clone(), KnitResult::Solid);
+    // All three close: one solid of six faces under the name of the first, also with a tolerance of its own.
+    let spec = FeatureSpec::Knit {
+        bodies: sheets.clone(),
+        result: KnitResult::Solid,
+        tolerance: Some(5e-4),
+    };
     let (built, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: spec.clone(),
@@ -7595,6 +7629,7 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
         panic!("a file")
     };
     assert!(content.contains(r#""type":"knit""#) && content.contains(r#""result":"solid""#));
+    assert!(content.contains(r#""tolerance":0.0005"#));
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 5);
     assert_eq!(reopened.features[4].spec, spec, "the same names in the same session");

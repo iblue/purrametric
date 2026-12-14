@@ -310,7 +310,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
   'tip.splitLine': 'Die Flächen einer Flächenskizze entlang ihrer Kurven in die Stücke teilen, die ihre Bereiche sind.',
-  'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
+  'tip.extendSurface':
+    'Flächenkörper an Randkanten verlängern: entlang ihrer Fläche oder durch neue Flächen neben den Kanten, ' +
+    'linear oder weich.',
   'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
   'tip.knit':
     'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
@@ -1079,6 +1081,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'knit.result': 'Ergebnis',
   'knit.result.solid': 'Volumenkörper',
   'knit.result.sheet': 'Flächenkörper',
+  'knit.gapControl': 'Spaltkontrolle',
+  'knit.tolerance': 'Zusammenfügetoleranz',
   'thicken.section': 'Aufdicken',
   'thicken.bodies': 'Aufzudickende Flächen',
   'thicken.bodiesHint': 'Eine Fläche jedes Flächenkörpers wählen. Er wird ein Volumenkörper unter seinem Namen.',
@@ -1205,8 +1209,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.kept': '{n0} % bleiben',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
-  'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen. Jede wandert entlang ihrer Fläche nach außen.',
+  'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen, an denen sie verlängert werden.',
   'extendSurface.distance': 'Abstand',
+  'extendSurface.shape': 'Verlängerungsart',
+  'extendSurface.shape.sameSurface': 'Gleiche Fläche',
+  'extendSurface.shape.linear': 'Linear',
+  'extendSurface.shape.soft': 'Weich',
+  'extendSurface.end': 'Endbedingung',
+  'extendSurface.end.distance': 'Abstand',
+  'extendSurface.end.upToSurface': 'Bis Fläche',
+  'extendSurface.target': 'Fläche',
+  'extendSurface.targetHint': 'Eine Ebene oder planare Fläche wählen. Jede neue Fläche endet, wo sie sie erreicht.',
   'offsetSurface.section': 'Offset-Fläche',
   'offsetSurface.faces': 'Zu versetzende Flächen',
   'offsetSurface.facesHint':
@@ -1793,6 +1806,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',
+  'error.Parameter.EndNotForShape':
+    'Gleiche Fläche verlängert nur um einen Abstand. Für „Bis Fläche“ Linear oder Weich wählen.',
   'error.Parameter.DraftAngleOutOfRange': 'Der Winkel der Formschräge muss zwischen 0° und 90° liegen.',
   'error.Parameter.DraftOnSurface':
     'Eine Fläche hat keine Formschräge: Ihre Konturen haben kein Außen. Die Formschräge ausschalten.',
@@ -1822,6 +1837,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.BodiesBehindSketch':
     'Die Körper liegen hinter der Skizze oder in ihrer Ebene (Abstand {n0} mm): Es gibt nichts, durch das extrudiert werden kann. Die Richtung umkehren.',
   'error.Parameter.LengthNotPositive': 'Die Länge muss größer als 0 sein (sie ist {n0} mm).',
+  'error.Parameter.ToleranceAboveBound':
+    'Die Toleranz von {n0} mm ist größer, als eine Kante halten kann ({n1} mm). Breitere Spalte im Modell selbst schließen.',
   'error.Parameter.DistanceNegative': 'Der Abstand darf nicht negativ sein (er ist {n0} mm).',
   'error.Parameter.PlaneUndetermined':
     'Diese Referenzen bestimmen keine Ebene, z. B. Punkte auf einer Linie, oder eine Linie entlang der Normale der Ebene, von der aus der Winkel gemessen wird.',
@@ -2399,6 +2416,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Extend.SidesDoNotMeet':
     'Die Kanten an den Enden der verlängerten Kante schließen deren neuen Rand nicht ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} würde sich selbst durchdringen: Der Abstand ist zu groß.',
+  'error.Operation.Extend.TargetNotReached': 'Die neue Fläche neben {o0} erreicht die Ebene vor der Kante nicht.',
+  'error.Operation.Extend.CornerNotBuilt':
+    'Die neuen Flächen der Kanten an {o0} treffen sich in einer Ecke, die noch nicht gebaut werden kann. ' +
+    'Die Kanten einzeln verlängern.',
   'error.Operation.Band.EdgeNotOnFaces': '{o0} ist keine Kante genau einer der Randflächen.',
   'error.Operation.Band.TooWide': 'Das Band entlang {o0} ist zu breit für seine Randflächen.',
   'error.Operation.Band.LeavesSurface':

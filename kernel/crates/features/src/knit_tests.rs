@@ -3,9 +3,11 @@
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
+use pm_numerics::MAX_LOCAL_TOL;
 use pm_operations::KnitError;
 use pm_topology::BodyKind;
 
+use crate::parameter::FeatureParameter;
 use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part, planar};
 use crate::tests::rectangle;
 use crate::tool_tests::{reference, region, sketch_on};
@@ -16,9 +18,22 @@ use crate::{
 
 /// Inserts a knit feature of the bodies named `sheets` and regenerates it; its index or the error.
 fn knit(part: &mut Part, sheets: &[Name], result: KnitResult) -> Result<usize, FeatureError> {
+    knit_within(part, sheets, result, None)
+}
+
+/// Inserts a knit feature of the bodies named `sheets` with the tolerance of its own `tolerance` and regenerates it;
+/// its index or the error.
+fn knit_within(
+    part: &mut Part,
+    sheets: &[Name],
+    result: KnitResult,
+    tolerance: Option<f64>,
+) -> Result<usize, FeatureError> {
     let sheets: Vec<Reference> = sheets.iter().map(|name| reference(part, name)).collect();
     let name = part.new_feature_name(Token::Knit);
-    let at = part.insert(Feature::Knit(KnitFeature::new(name, sheets, result)));
+    let at = part.insert(Feature::Knit(
+        KnitFeature::new(name, sheets, result).with_tolerance(tolerance),
+    ));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -197,4 +212,66 @@ fn a_solid_among_the_sheets_and_a_sheet_apart_are_refused_by_name() {
         "{failure:?}"
     );
     assert_eq!(failure.objects, vec![far]);
+}
+
+/// The gap between the bottom and the walls of [`box_with_a_gap`], 3 · 10⁻⁴ mm.
+const GAP: f64 = 3e-4;
+
+/// A part with the walls of [`box_walls`], a lid on their rim at the top and a bottom sketched on Top [`GAP`] beside
+/// their rim along x: the bodies in this order.
+fn box_with_a_gap() -> Part {
+    let mut part = box_walls();
+    let rim = edges_where(last(&part), |e| e.lanes().count() == 1 && at_height(e, 10.0));
+    let boundary = rim.iter().map(|name| reference(&part, name)).collect();
+    planar(&mut part, boundary).expect("the rim closes");
+    // From GAP to 20: the gap lies along the wall at x = 0, and the bottom meets the wall at x = 20.
+    sketch_on(&mut part, BasePlane::Top, &rectangle(GAP, 0.0, 20.0 - GAP, 10.0));
+    let gap = region(&part, 0);
+    planar(&mut part, vec![gap]).expect("a region");
+    part
+}
+
+#[test]
+fn a_knit_with_a_tolerance_of_its_own_closes_a_gap_within_it() {
+    // Without a tolerance the bottom stays apart where it lies beside the walls; with 4.1 · 10⁻⁴ the box closes.
+    let mut part = box_with_a_gap();
+    let sheets = bodies(last(&part));
+    assert_eq!(sheets.len(), 3);
+    assert!(knit(&mut part, &sheets, KnitResult::Solid).is_err());
+    let failed = part.features().len() - 1;
+    part.remove(failed);
+    let at = knit_within(&mut part, &sheets, KnitResult::Solid, Some(4.1e-4)).expect("the box closes");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    assert_eq!((body.kind(), body.faces().count()), (BodyKind::Solid, 6));
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 2000.0).abs() < 1e-2, "{volume}");
+}
+
+#[test]
+fn the_tolerance_of_a_knit_is_its_number_and_lies_within_the_bound() {
+    let sheet = Reference::restore(pm_naming::EntityKind::Body, Name::numbered(None, Token::Body, 1));
+    let mut feature = KnitFeature::new(Name::numbered(None, Token::Knit, 1), vec![sheet], KnitResult::Sheet);
+    assert!(feature.numbers().is_empty());
+    let mut feature = feature.with_tolerance(Some(4e-4));
+    let numbers: Vec<FeatureParameter> = feature.numbers().into_iter().map(|(p, _)| p).collect();
+    assert_eq!(numbers, vec![FeatureParameter::Tolerance]);
+    for (tolerance, expected) in [
+        (0.0, ParameterError::LengthNotPositive { length: 0.0 }),
+        (
+            0.01,
+            ParameterError::ToleranceAboveBound {
+                tolerance: 0.01,
+                bound: MAX_LOCAL_TOL,
+            },
+        ),
+    ] {
+        let mut part = box_with_a_gap();
+        let sheets = bodies(last(&part));
+        match knit_within(&mut part, &sheets, KnitResult::Sheet, Some(tolerance)) {
+            Err(FeatureError::Parameter(error)) => assert_eq!(error, expected),
+            other => panic!("{tolerance}: refused, got {other:?}"),
+        }
+    }
 }

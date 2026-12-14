@@ -1703,7 +1703,7 @@ fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) ->
         .collect();
     let bodies: Vec<BodyId> = sheets.iter().map(|&(_, b)| b).collect();
     let knitted = ctx.operation(OperationKind::Knit, |world| {
-        crate::knit::knit_merged(world, &bodies, false)
+        crate::knit::knit_merged(world, &bodies, false, None)
     });
     match knitted {
         Ok(_) => Ok(()),

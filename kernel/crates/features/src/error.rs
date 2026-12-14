@@ -16,7 +16,7 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{MAX_LOCAL_TOL, Vec3, compare_exact, exceeds_local_tolerance};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError,
     PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
@@ -154,6 +154,16 @@ pub enum ParameterError {
     /// the next body, up to a body, up to a face on a plane tilted against the sketch or on a curved surface). A sheet
     /// ends where its profile arrives after a length.
     EndTrimsSurface,
+    /// Extend Surface: an end up to a surface with the shape Same surface, which grows the faces on their surfaces and
+    /// ends at a distance only; the ends up to a surface are those of the new faces of the shapes Linear and Soft.
+    EndNotForShape,
+    /// Knit: a tolerance of its own above the bound of a stored tolerance: no edge of the kernel holds a gap that wide.
+    ToleranceAboveBound {
+        /// The tolerance asked for, in mm.
+        tolerance: f64,
+        /// The bound, [`pm_numerics::MAX_LOCAL_TOL`], in mm.
+        bound: f64,
+    },
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
     /// Extrude, Draft: a draft angle outside (0, π/2), both ends excluded, or not finite.
@@ -811,6 +821,38 @@ impl ParameterError {
         } else {
             Err(ParameterError::DraftAngleOutOfRange { angle })
         }
+    }
+
+    /// Checks a tolerance of its own as the user gave it (the gap control of a knit) against the rule of such a
+    /// parameter: above 0, as a length is, and at most [`MAX_LOCAL_TOL`], the bound of every stored tolerance, which
+    /// the edges joined across the gaps carry.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a tolerance not above 0, infinite or NaN;
+    /// [`ParameterError::ToleranceAboveBound`] for one above the bound.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    /// use pm_numerics::MAX_LOCAL_TOL;
+    ///
+    /// assert_eq!(ParameterError::check_tolerance(4e-4), Ok(()));
+    /// assert_eq!(ParameterError::check_tolerance(MAX_LOCAL_TOL), Ok(()));
+    /// assert_eq!(ParameterError::check_tolerance(0.0), Err(ParameterError::LengthNotPositive { length: 0.0 }));
+    /// assert_eq!(
+    ///     ParameterError::check_tolerance(0.01),
+    ///     Err(ParameterError::ToleranceAboveBound { tolerance: 0.01, bound: MAX_LOCAL_TOL })
+    /// );
+    /// ```
+    pub fn check_tolerance(tolerance: f64) -> Result<(), ParameterError> {
+        ParameterError::check_length(tolerance)?;
+        if exceeds_local_tolerance(tolerance) {
+            return Err(ParameterError::ToleranceAboveBound {
+                tolerance,
+                bound: MAX_LOCAL_TOL,
+            });
+        }
+        Ok(())
     }
 }
 

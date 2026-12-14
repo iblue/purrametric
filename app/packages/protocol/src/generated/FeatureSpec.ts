@@ -9,6 +9,8 @@ import type { ControlMove } from "./ControlMove";
 import type { CurveRebuild } from "./CurveRebuild";
 import type { DeleteFaceOption } from "./DeleteFaceOption";
 import type { Draft } from "./Draft";
+import type { ExtendEnd } from "./ExtendEnd";
+import type { ExtendShape } from "./ExtendShape";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FaceMotion } from "./FaceMotion";
@@ -478,13 +480,17 @@ tool: TrimTool,
  */
 keep: TrimKeep, } | { "type": "extendSurface", 
 /**
- * The boundary edges to move; at least one.
+ * The boundary edges to extend; at least one.
  */
 edges: Array<NameId>, 
 /**
- * How far they move, in mm, measured along the surface; above 0.
+ * How the sheet runs on beyond them.
  */
-distance: number, } | { "type": "offsetSurface", 
+shape: ExtendShape, 
+/**
+ * Where the extension ends.
+ */
+end: ExtendEnd, } | { "type": "offsetSurface", 
 /**
  * The faces to offset, of surface bodies or of solids; at least one.
  */
@@ -546,7 +552,12 @@ bodies: Array<NameId>,
 /**
  * What they become.
  */
-result: KnitResult, } | { "type": "thicken", 
+result: KnitResult, 
+/**
+ * The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
+ * at most the bound of a stored tolerance. None: within the tolerances of the surface bodies.
+ */
+tolerance: number | null, } | { "type": "thicken", 
 /**
  * The surface bodies to thicken; at least one.
  */

@@ -389,6 +389,9 @@ fn band_failure(chain: EdgeId, error: ExtendError) -> BandError {
         | ExtendError::SurfaceEnds(..)
         | ExtendError::CrossesItself(_)
         | ExtendError::NotBoundary(_) => BandError::TooWide(chain, None),
+        ExtendError::TargetNotReached(_) | ExtendError::CornerNotBuilt(_) => {
+            unreachable!("a band moves edges across their faces, and adds no face beside them")
+        }
     }
 }
 

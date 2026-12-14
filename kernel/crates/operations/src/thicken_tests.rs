@@ -1,6 +1,6 @@
-//! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge where
-//! they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones, and the
-//! failure of a skin.
+//! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge
+//! where they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones,
+//! and the failure of a skin.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -350,7 +350,7 @@ fn sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge()
     let first = face_with_an_arc(&mut world, flat, 1);
     let second = face_with_an_arc(&mut world, upright, 2);
     let folded = world
-        .knit(&[first, second], false)
+        .knit(&[first, second], false, None)
         .expect("the faces share the fold")
         .body;
     assert_eq!(counts(&world, folded), (2, 7, 6));
@@ -381,10 +381,11 @@ fn flat(world: &mut World, frame: Frame, corners: &[(f64, f64)], n: u32) -> Body
 
 #[test]
 fn a_vertex_of_the_rim_that_splits_closes_with_a_triangle_between_its_images() {
-    // Two flat faces along a fold at x = 20, z = 0, facing +z and +x: (0,0) (20,0) (20,20) (0,10) in z = 0 and (20,0,0)
-    // (20,0,−15) (20,24,−15) (20,20,0) in x = 20. Their rims meet the fold obliquely at (20, 20, 0), so the images of
-    // the two rims meet the image of the fold at two points, and the vertex splits in the skin. The side along each rim
-    // runs to the point where its image ends, and the triangle between the vertex and the two points closes the corner.
+    // Two flat faces along a fold at x = 20, z = 0, facing +z and +x: (0,0) (20,0) (20,20) (0,10) in z = 0 and
+    // (20,0,0) (20,0,−15) (20,24,−15) (20,20,0) in x = 20. Their rims meet the fold obliquely at (20, 20, 0), so the
+    // images of the two rims meet the image of the fold at two points, and the vertex splits in the skin. The side
+    // along each rim runs to the point where its image ends, and the triangle between the vertex and the two points
+    // closes the corner.
     for (front, behind, expected, between) in [
         (
             2.0,
@@ -415,7 +416,7 @@ fn a_vertex_of_the_rim_that_splits_closes_with_a_triangle_between_its_images() {
             2,
         );
         let folded = world
-            .knit(&[first, second], false)
+            .knit(&[first, second], false, None)
             .expect("the faces share the fold")
             .body;
         let solid = thickened(&mut world, folded, front, behind);

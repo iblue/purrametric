@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use pm_api::file::read_part;
-use pm_features::{ExtendSurfaceFeature, Feature, FeatureError, OperationError, Part};
+use pm_features::{ExtendEnd, ExtendShape, ExtendSurfaceFeature, Feature, FeatureError, OperationError, Part};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::ExtendError;
 use pm_testing::{BugFiles, PartSource, PartTest, in_parallel, processors, repository_parts};
@@ -131,7 +131,8 @@ fn extended(part: &Part, edge: &Name, distance: f64) -> Option<FeatureError> {
     let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
         name,
         vec![reference],
-        distance,
+        ExtendShape::SameSurface,
+        ExtendEnd::Distance(distance),
     )));
     part.regenerate(at).err().map(|failure| failure.error)
 }
