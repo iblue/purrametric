@@ -19,10 +19,10 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::tests::segment;
+use crate::tests::{faces_only, segment};
 use crate::{
-    BoolOp, BooleanError, BooleanResult, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ProfileLoop,
-    ProfileSegment, SweepCell, SweepEnd,
+    BoolOp, BooleanError, BooleanResult, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ProfileContour,
+    ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -1443,6 +1443,65 @@ fn a_sheet_that_ends_in_a_sheet_or_lies_on_it_does_not_divide_it() {
                 "{frame:?} {op:?}"
             );
         }
+    }
+}
+
+/// A sheet bent along the polyline through `corners` (x, y) in the plane z = `z`, extruded by `height` along z: one face
+/// per segment, named after `n`.
+fn bent_sheet(world: &mut World, n: u32, corners: &[(f64, f64)], z: f64, height: f64) -> BodyId {
+    let corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, z)).collect();
+    let contour = ProfileContour {
+        segments: (0..corners.len() - 1)
+            .map(|i| segment(corners[i], corners[i + 1], 10 * n + i as u32))
+            .collect(),
+        corners: corners.clone(),
+        ends: Some([name(Token::SketchPoint, 10 * n), name(Token::SketchPoint, 10 * n + 1)]),
+    };
+    let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
+    let profile = world.curve_profile(plane, &[contour]).expect("a valid profile");
+    let sheets = world
+        .extrude_curves(&profile, Vec3::new(0.0, 0.0, height), name(Token::Body, n), faces_only)
+        .expect("a height");
+    world.remove_curve_profile(profile);
+    assert_eq!(sheets.len(), 1, "one contour, one sheet");
+    sheets[0]
+}
+
+#[test]
+fn a_sheet_that_divides_a_sheet_and_ends_inside_it_elsewhere_trims_it_along_the_cut_that_divides() {
+    // The square of side 30 at z = 0 and a sheet bent along (−20, 5), (20, 5), (20, 10), (10, 10), from z = −5 to 5: its
+    // first face divides the square along y = 5, its last enters it at x = 15 and ends at x = 10, where the square lies
+    // on both sides of it. That chain separates nothing: the square is trimmed along y = 5 alone, and no slit is left.
+    let (above, below) = (30.0 * 10.0, 30.0 * 20.0);
+    for op in [BoolOp::Subtract, BoolOp::Intersect] {
+        let mut world = World::new();
+        let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+        let tool = bent_sheet(
+            &mut world,
+            2,
+            &[(-20.0, 5.0), (20.0, 5.0), (20.0, 10.0), (10.0, 10.0)],
+            -5.0,
+            10.0,
+        );
+        let across = world
+            .body(tool)
+            .faces()
+            .find(|f| (f.point(f.inner_point()).y - 5.0).abs() < 1e-9)
+            .expect("the face along y = 5");
+        // In front of the tool lies the side its normals point to.
+        let facing_up = across.normal(across.inner_point()).y > 0.0;
+        let area = if facing_up == (op == BoolOp::Subtract) {
+            above
+        } else {
+            below
+        };
+        let result = run_sheets(&mut world, target, &[tool], op, &[area]);
+        assert_eq!(result.bodies, vec![target], "{op:?}: the target keeps its ID");
+        assert_eq!(
+            world.body(target).faces().count(),
+            1,
+            "{op:?}: the square stays one face"
+        );
     }
 }
 

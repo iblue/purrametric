@@ -5,7 +5,7 @@
 //!
 //! Stamping has two halves, [`Stamping::plan`] and [`Stamping::imprint`], so that the operation can look at the edges
 //! planned for the faces before they are inserted: the boolean refuses a sheet tool whose cut edges end inside a face
-//! of the target.
+//! of a solid target.
 //!
 //! Beside the imprint, stamping has its second operation for a face that is continued: a cut piece beyond such a face
 //! becomes an edge without a lane there ([`Stamped::beyond`]), and [`Stamped::reroute`] replaces a run of lanes of the

@@ -1,5 +1,5 @@
-//! The boolean: union, difference and intersection of solids in one world. Because both operands lie in the same world
-//! nothing is copied; faces of the tool move into the result.
+//! The boolean: union, difference and intersection of solids in one world. The frame is the classic one:
+//! intersect, imprint, classify, assemble. Because both operands lie in the same world nothing is copied; faces of the tool move into the result.
 //!
 //! | Phase | What | Module |
 //! |---|---|---|
@@ -22,7 +22,7 @@
 //! Phases 1 to 5 are the arrangement of the operands (module `arrangement`), which knows no operation: the faces of
 //! the target are its participant [`TARGET`], those of the tools its participant [`TOOL`], and its errors become those
 //! of the boolean with the same codes. Between the two halves of phase 5 the boolean checks that a sheet tool divides
-//! the target ([`loose_end`]). The selection (phases 6 and 7 but the joining) is the boolean's.
+//! a solid target ([`loose_end`]). The selection (phases 6 and 7 but the joining) is the boolean's.
 //!
 //! All results of phases 1 to 4 lie in one table. The phases run one after the other, in the fixed order of the pairs;
 //! the result is the same as that of the phases run in parallel per pair.
@@ -47,10 +47,12 @@
 //! they face each other, as the table of the selection has it for every operand.
 //!
 //! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
-//! ([`BooleanError::NotDividing`]). In a solid that is a rim inside the material or a chain of cut edges that ends in a
-//! face; in a sheet, which has no material, the chain that ends in a face. A union with a sheet is no boolean of the
+//! ([`BooleanError::NotDividing`]). In a solid that is a rim inside the material or a chain of cut edges that ends in
+//! a face. A sheet has no material: a chain of cut edges that ends inside one of its faces separates nothing there. It
+//! is imprinted as a slit, the classification reads no side at it, and assembling removes it; only a region of the
+//! sheet that holds such a slit and no seam that decides it has no side. A union with a sheet is no boolean of the
 //! kernel ([`BooleanError::SheetOperands`]): the union of a solid and a sheet is no solid, and joining sheets is
-//! stitching.
+//! stitching. This kernel keeps solids and sheets apart.
 
 mod assemble;
 mod regions;
@@ -126,7 +128,8 @@ pub enum BooleanError {
     IntersectionFailed(CandidatePair, IntersectionError),
     /// A sheet in a union, which the boolean does not join.
     SheetOperands(BodyId),
-    /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there.
+    /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there (for a
+    /// sheet target: a region of it that only chains of cut edges ending inside its faces reach).
     NotDividing(BodyId),
     /// A ring edge of an operand that the other operand cuts has a curve that does not repeat over its range
     /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
@@ -575,7 +578,9 @@ fn classified(world: &mut World, bodies: &[BodyId], tools: &[BodyId]) -> Result<
     let operands = Operands::new(world, bodies, tools);
     let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
+    // A chain that ends inside a face of a sheet target becomes a slit, at which the classification reads no side.
     if operands.sheets[TOOL.0]
+        && !operands.sheets[TARGET.0]
         && stamping
             .imprints_of(TARGET)
             .iter()

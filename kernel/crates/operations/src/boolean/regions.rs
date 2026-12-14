@@ -4,12 +4,12 @@
 //!
 //! **Locally at the seams.** At a seam the class of an adjacent piece follows from the geometry there without a new
 //! question: with `inward` of its lane, the direction into the piece, it is inside if `inward` points against the
-//! normal of the face of the other operand in whose interior the seam lies, or into the wedge of material of the
-//! counterpart edge (on the material side of both tangent planes at a convex edge, of at least one at a concave edge).
-//! A dot product perpendicular by the rule for directions over the seam decides nothing, and another seam of the region
-//! is used; two seams that contradict each other are a bug, unless one of them says nothing to the second order
-//! ([`is_touch`]). A seam is a cut edge with a counterpart in the other operand, and for a sheet target, whose tool is
-//! not imprinted, a cut edge of the target with what it lies on there ([`Against`]).
+//! normal of the face of the other operand in whose interior the seam lies, or into the wedge of material of the counterpart edge
+//! (on the material side of both tangent planes at a convex edge, of at least one at a concave edge). A dot product
+//! perpendicular by the rule for directions over the seam decides nothing, and another seam of the region is used; two
+//! seams that contradict each other are a bug, unless one of them says nothing to the second order ([`is_touch`]).
+//! A seam is a cut edge with a counterpart in the other operand, and for a sheet target, whose tool is not imprinted,
+//! a cut edge of the target with what it lies on there ([`Against`]).
 //!
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
 //! classified by the point in body at an inner point of their faces, the first that does not lie on the boundary of
@@ -20,6 +20,12 @@
 //! without one by the side of the sheet at its inner point. A region of the target that is inside at one seam and
 //! outside at another reaches around the rim of the sheet, and one whose inner points lie in the surface of the sheet
 //! beyond its rim has no side of it at all: the sheet does not divide the target.
+//!
+//! **Slits of a sheet target cut by a sheet** ([`AtSlits`]): a chain of cut edges that ends inside a face of the target,
+//! where the tool passes through the face and ends, is a slit of the face and separates nothing: no side is read at
+//! it, and the other seams of its region decide. A region that holds such a slit and no seam that decides it lies on
+//! both sides of the tool there and has no side. Elsewhere a slit is read from both sides as every seam: the contact of
+//! an edge lying on a face, whose two sides agree where the other operand only touches the face.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -54,6 +60,18 @@ pub(crate) enum Class {
     On(Orientation),
 }
 
+/// What the classification reads at a slit among the seams of a region: a cut edge whose two lanes lie in one loop of
+/// a face ([`pm_topology::EdgeRef::is_slit`]), which separates nothing there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AtSlits {
+    /// Both sides, as at every seam: the contact of an edge lying on a face, whose sides agree where the other operand
+    /// only touches the face.
+    Read,
+    /// Nothing, for a sheet target cut by a sheet: a chain of cut edges that ends inside a face, where the tool passes
+    /// through the face and ends. A region that holds such a slit and no seam that decides it has no side.
+    BoundNothing,
+}
+
 /// The classes of all faces of both operands after imprinting.
 #[derive(Clone, Debug)]
 pub(crate) struct Classes {
@@ -73,8 +91,9 @@ impl Class {
 /// Phase 6, see the module.
 ///
 /// # Errors
-/// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool, or in its surface
-/// beyond its rim, where the sheet has no side.
+/// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool (for a sheet target also
+/// where only slits of chains ending inside its faces reach it), or in its surface beyond its rim, where the sheet has
+/// no side.
 pub(crate) fn classify(
     world: &World,
     ops: &Operands,
@@ -125,8 +144,13 @@ pub(crate) fn classify(
             }
             let others = OnceCell::new();
             let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
+            let at_slits = if ops.sheets[0] && ops.sheets[1] {
+                AtSlits::BoundNothing
+            } else {
+                AtSlits::Read
+            };
             for region in regions.iter() {
-                let decided = match region_class(world, region, &seams, &on) {
+                let decided = match region_class(world, region, &seams, &on, at_slits) {
                     Ok(Some(class)) => Ok(class),
                     Ok(None) => {
                         by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(())
@@ -220,16 +244,23 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
     on
 }
 
-/// The class of a region from its pieces lying on the other operand or from its seams; empty if neither decides.
+/// The class of a region from its pieces lying on the other operand or from its seams, read at its slits as `at_slits`
+/// says; empty if neither decides.
 ///
 /// # Errors
 /// Two seams or two pieces lying on the other operand that contradict each other: an undecided region against a solid,
-/// a sheet that does not divide the target against a sheet.
+/// a sheet that does not divide the target against a sheet. With [`AtSlits::BoundNothing`] also a region that holds a
+/// slit and no seam that decides it, which lies on both sides of the tool there.
+///
+/// # Cost
+/// Per lane of the region a lookup of its edge among the seams; per seam the test of a slit, O(1) where its two lanes
+/// lie in two loops, and its reading ([`at_seam`]).
 fn region_class(
     world: &World,
     region: &[FaceId],
     seams: &BTreeMap<EdgeId, Vec<Against>>,
     on: &BTreeMap<FaceId, Orientation>,
+    at_slits: AtSlits,
 ) -> Result<Option<Class>, ()> {
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
     if let Some(&orientation) = on_faces.first() {
@@ -240,17 +271,27 @@ fn region_class(
         }
         return Ok(Some(Class::On(orientation)));
     }
-    let seams = || {
+    let all_seams = || {
         region.iter().flat_map(|&f| world.face(f).lanes()).flat_map(|lane| {
             let others = seams.get(&lane.edge().id()).map_or(&[][..], |o| &o[..]);
             others.iter().map(move |against| (lane, against))
         })
     };
+    let bounds_nothing = |lane: LaneRef<'_>| at_slits == AtSlits::BoundNothing && lane.edge().is_slit();
+    let seams = || all_seams().filter(|&(lane, _)| !bounds_nothing(lane));
+    // Where no seam decides, a slit that bounds nothing leaves the region on both sides of the tool.
+    let undecided = || {
+        if all_seams().any(|(lane, _)| bounds_nothing(lane)) {
+            Err(())
+        } else {
+            Ok(None)
+        }
+    };
     // At most the first seam that decides and the first one against it are looked at twice: a region almost never
     // holds a seam that only touches.
     let mut classes = seams().filter_map(|(lane, c)| at_seam(world, lane, c));
     let Some(first) = classes.next() else {
-        return Ok(None);
+        return undecided();
     };
     if classes.all(|class| class == first) {
         return Ok(Some(first));
@@ -259,7 +300,7 @@ fn region_class(
         .filter(|&(lane, c)| !is_touch(world, lane, c))
         .filter_map(|(lane, c)| at_seam(world, lane, c));
     let Some(first) = firm.next() else {
-        return Ok(None);
+        return undecided();
     };
     match firm.find(|&class| class != first) {
         Some(_) => Err(()),
