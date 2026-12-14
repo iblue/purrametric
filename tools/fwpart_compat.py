@@ -64,6 +64,8 @@ BUILD_MEMORY_LIMIT = "8G"
 EARLIER_TIMEOUT = 7200
 # The seconds this kernel gets to translate one file.
 TRANSLATE_TIMEOUT = 600
+# The threads of the kernel's pool one translation gets: the files are what runs side by side.
+THREADS_PER_FILE = 1
 # The exit code of `timeout` for a process it ended.
 TIMED_OUT = 124
 
@@ -152,10 +154,14 @@ def measure_earlier(cache, name, root, file):
 
 
 def translate(binary, located):
-    """What this kernel makes of the located file: whether it reached its end, where it stopped, what it measures."""
+    """What this kernel makes of the located file: whether it reached its end, where it stopped, what it measures.
+
+    The translation runs on one thread of the kernel's pool (`RAYON_NUM_THREADS`): the files run side by side
+    (`--jobs`), and the results do not depend on the number of threads."""
     command = [binary, "translate-fwpart", "--measure", located]
+    environment = dict(os.environ, RAYON_NUM_THREADS=str(THREADS_PER_FILE))
     done = subprocess.run(limited(MEMORY_LIMIT, TRANSLATE_TIMEOUT, command), stdout=subprocess.DEVNULL,
-                          stderr=subprocess.PIPE, text=True)
+                          stderr=subprocess.PIPE, text=True, env=environment)
     stops, notes, measure = [], [], None
     for line in done.stderr.strip().splitlines():
         stop = STOP.match(line)
@@ -296,7 +302,7 @@ def main():
     parser.add_argument("--earlier", action="store_true", help="let the earlier kernel locate and measure what is new")
     parser.add_argument("--build", action="store_true", help="build the translator of this checkout first")
     parser.add_argument("--binary", default=str(DEFAULT_BINARY), help="the translator, `pm-testing`")
-    parser.add_argument("--jobs", type=int, default=4, help="files at a time")
+    parser.add_argument("--jobs", type=int, default=3, help="files at a time")
     parser.add_argument("--list", action="store_true", help="list the files that count and are not ok")
     parser.add_argument("--all", action="store_true", help="with --list: also the files that do not count")
     parser.add_argument("--causes", action="store_true", help="rank what ends the translations of files that count")
