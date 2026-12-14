@@ -2813,7 +2813,7 @@ fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
 }
 
 /// The path of the centre of the ball of a face that is a round of `radius` ([`cross_circle_about`]): the axis of a
-/// cylinder, the middle circle of a torus, the line of the centres of a blend surface over a line.
+/// cylinder, the middle circle of a torus, the line of the centres of a blend surface of circles over a line.
 /// Empty for every other surface or where the radius differs, within the linear resolution. A ball of that radius
 /// about a point of the path touches the face along a whole cross circle, so its offset by the radius collapses onto
 /// this curve.
@@ -2824,7 +2824,7 @@ fn spine_of_round(surface: &Surface, radius: f64) -> Option<Curve> {
             cylinder.radius(),
         ),
         Surface::Torus(torus) => (Curve::Circle(Circle::new(*torus.frame(), torus.major())), torus.minor()),
-        Surface::Blend(blend) => {
+        Surface::Blend(blend) if blend.profile().is_circle() => {
             let Curve::Line(line) = blend.edge() else {
                 return None;
             };

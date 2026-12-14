@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendStart, BlendSupport, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit,
-    SectionPoint, SectionSolution, SplineEnds,
+    SectionPoint, SectionProfile, SectionSolution, SplineEnds,
 };
 use pm_numerics::{
     Box2, Comparison, Placement, Range, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters,
@@ -623,10 +623,15 @@ impl Build<'_> {
                 circle.nearest_place(carried(&p, 0)),
                 circle.nearest_place(carried(&p, 1)),
             );
-            values.push(if circle.chord {
-                Tagged::value("ball", TracedPolyline::new(vec![circle.at(v0), circle.at(v1)]))
-            } else {
-                Tagged::value("ball", TracedPolyline::arc(p.centre, p.x, p.y, (v0, v1), DRAWN_CHORDS))
+            values.push(match circle.profile {
+                SectionProfile::Chord => Tagged::value("ball", TracedPolyline::new(vec![circle.at(v0), circle.at(v1)])),
+                SectionProfile::Circle => {
+                    Tagged::value("ball", TracedPolyline::arc(p.centre, p.x, p.y, (v0, v1), DRAWN_CHORDS))
+                }
+                SectionProfile::Conic { .. } => Tagged::value(
+                    "ball",
+                    TracedPolyline::new(part_bounds(v0, v1, DRAWN_CHORDS).map(|v| circle.at(v)).collect()),
+                ),
             });
         }
         values

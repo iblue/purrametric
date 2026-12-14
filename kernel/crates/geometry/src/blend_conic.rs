@@ -19,8 +19,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, clamp_exact, classify, compare_exact,
-    smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Transform, Vec3, clamp_exact, classify,
+    compare_exact, smaller_exact, sqrt,
 };
 
 use crate::curve::Curve;
@@ -124,7 +124,17 @@ impl ConicArc {
     /// assert!((arc.apex - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-12);
     /// ```
     pub fn of_ball(centre: Vec3, left: Vec3, right: Vec3, rho: f64) -> Option<ConicArc> {
-        let weight = ConicArc::weight_of(rho);
+        ConicArc::of_ball_weighted(centre, left, right, ConicArc::weight_of(rho))
+    }
+
+    /// The arc of [`ConicArc::of_ball`] for the weight `weight` of its apex instead of its shoulder.
+    ///
+    /// # Preconditions
+    /// As for [`ConicArc::of_ball`]; `weight` > 0.
+    ///
+    /// # Cost
+    /// O(1): two square roots.
+    pub fn of_ball_weighted(centre: Vec3, left: Vec3, right: Vec3, weight: f64) -> Option<ConicArc> {
         let (l, r) = (left - centre, right - centre);
         let radius = sqrt(l.length() * r.length());
         let cos_two = l.dot(r) / (radius * radius);
@@ -140,15 +150,30 @@ impl ConicArc {
             Comparison::Greater => return None,
             Comparison::Less | Comparison::Within => {}
         }
-        let mut arc = ConicArc {
+        Some(ConicArc {
             left,
-            apex: centre + (l + r) * (1.0 / (1.0 + cos_two)),
+            apex: ConicArc::apex_of(Jet3::of([centre]), Jet3::of([left]), Jet3::of([right])).at(0),
             right,
             weight,
-            reach: 0.0,
-        };
-        arc.reach = arc.default_reach();
-        Some(arc)
+            reach: ConicArc::reach_of_weight(weight),
+        })
+    }
+
+    /// The apex of the arc of the ball with the centre `centre` that touches its supports at `left` and `right`, where
+    /// the tangents of its circle at both contact points meet: C + (L + R − 2C) / (1 + cos 2α) with cos 2α =
+    /// (L − C) · (R − C) / r², r² = |L − C| · |R − C| ([`ConicArc::of_ball`]). On jets of the three points along a
+    /// variable, the apex with its derivatives along it, for the rate of a conic along the edge of a blend surface.
+    ///
+    /// # Preconditions
+    /// As for [`ConicArc::of_ball`], where the apex is decided.
+    ///
+    /// # Cost
+    /// O(N²): products, quotients and square roots of jets.
+    pub fn apex_of<const N: usize>(centre: Jet3<f64, N>, left: Jet3<f64, N>, right: Jet3<f64, N>) -> Jet3<f64, N> {
+        let (l, r) = (left.minus(centre), right.minus(centre));
+        let squared = l.dot(l).root().times(r.dot(r).root());
+        let cos_two = l.dot(r).over(squared);
+        centre.plus(l.plus(r).times(Jet::constant(1.0).plus(cos_two).reciprocal()))
     }
 
     /// The distance between the contact points.
@@ -183,7 +208,7 @@ impl ConicArc {
     }
 
     /// How far the curve of the arc reaches in t beyond each contact point: as [`ConicArc::of_ball`] sets it
-    /// ([`ConicArc::default_reach`]), or as [`ConicArc::within`] narrowed it.
+    /// ([`ConicArc::reach_of_weight`] of its weight), or as [`ConicArc::within`] narrowed it.
     ///
     /// # Cost
     /// O(1).
@@ -227,15 +252,28 @@ impl ConicArc {
         Some(ConicArc { reach: near, ..*self })
     }
 
-    /// How far the arc reaches in t beyond each contact point by itself: [`CONIC_REACH`], no farther than where a
-    /// weight of the rational quadratic over [−δ, 1 + δ] falls to [`CONIC_REACH_WEIGHT`] of its value on the band. Its
-    /// weights are 1 − 2 (w − 1) δ (1 + δ) at both ends (1 on the band) and w + 2 (w − 1) δ (1 + δ) in the middle (w on
-    /// the band): on a hyperbola (w > 1) the ends fall, on an ellipse (w < 1) the middle, a parabola keeps them all.
+    /// How far an arc of the weight `weight` reaches in t beyond each contact point by itself: [`CONIC_REACH`], no
+    /// farther than where a weight of the rational quadratic over [−δ, 1 + δ] falls to [`CONIC_REACH_WEIGHT`] of its
+    /// value on the band. Its weights are 1 − 2 (w − 1) δ (1 + δ) at both ends (1 on the band) and w + 2 (w − 1) δ
+    /// (1 + δ) in the middle (w on the band): on a hyperbola (w > 1) the ends fall, on an ellipse (w < 1) the middle, a
+    /// parabola keeps them all. A function of the weight alone, so the conics of one weight along a blend surface reach
+    /// alike ([`crate::SectionProfile::Conic`]).
+    ///
+    /// # Preconditions
+    /// `weight` > 0.
     ///
     /// # Cost
     /// O(1): a square root.
-    fn default_reach(&self) -> f64 {
-        let w = self.weight;
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CONIC_REACH, ConicArc};
+    ///
+    /// assert_eq!(ConicArc::reach_of_weight(1.0), CONIC_REACH);
+    /// assert!(ConicArc::reach_of_weight(9.0) < CONIC_REACH);
+    /// ```
+    pub fn reach_of_weight(weight: f64) -> f64 {
+        let w = weight;
         // The weight that falls reaches c times its value on the band where δ (1 + δ) = k.
         let k = match compare_exact(
             w,
@@ -328,6 +366,24 @@ impl ConicArc {
             right: t.apply_point(self.right),
             weight: self.weight,
             reach: self.reach,
+        }
+    }
+
+    /// The arc of this weight and reach on the control points `left`, `apex` and `right`: the conic of the same shape
+    /// in the frame of another triangle, as a procedural blend surface carries it from place to place
+    /// ([`crate::SectionProfile::Conic`]).
+    ///
+    /// # Preconditions
+    /// `left` and `right` differ; `apex` lies on the axis of their triangle, off the line through them.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn on_triangle(&self, left: Vec3, apex: Vec3, right: Vec3) -> ConicArc {
+        ConicArc {
+            left,
+            apex,
+            right,
+            ..*self
         }
     }
 
@@ -468,6 +524,54 @@ mod tests {
     }
 
     #[test]
+    fn the_arc_of_a_weight_is_that_of_its_shoulder() {
+        for rho in [0.2, 0.5, 0.9] {
+            let by_rho = corner(rho);
+            let by_weight = ConicArc::of_ball_weighted(
+                Vec3::new(2.0, 2.0, 0.0),
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(0.0, 2.0, 0.0),
+                ConicArc::weight_of(rho),
+            )
+            .expect("a right angle decides its apex");
+            assert_eq!(by_weight, by_rho);
+        }
+    }
+
+    #[test]
+    fn the_apex_on_jets_moves_with_the_ball_and_its_contact_points() {
+        // A ball that grows and turns along a variable s: centre (2 + s, 2, s²), contact points on the planes y = 0
+        // and x = 0 at a quarter turn about it, tilted with s.
+        let points = |s: f64| {
+            let centre = Vec3::new(2.0 + s, 2.0, s * s);
+            let (left, right) = (Vec3::new(2.0 + s, 0.0, s), Vec3::new(0.0, 2.0 + s * s, -s));
+            (centre, left, right)
+        };
+        let apex = |s: f64| {
+            let (c, l, r) = points(s);
+            ConicArc::apex_of(Jet3::of([c]), Jet3::of([l]), Jet3::of([r])).at(0)
+        };
+        let (c, l, r) = points(0.0);
+        let rates = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        );
+        let moving = ConicArc::apex_of(Jet3::of([c, rates.0]), Jet3::of([l, rates.1]), Jet3::of([r, rates.2]));
+        assert!(
+            moving.at(0).length() < TOL,
+            "the corner of the planes is the apex at s = 0"
+        );
+        let step = 1e-6;
+        let difference = (apex(step) - apex(-step)) * (0.5 / step);
+        assert!(
+            (moving.at(1) - difference).length() < 1e-8,
+            "{:?} against {difference:?}",
+            moving.at(1)
+        );
+    }
+
+    #[test]
     fn the_weight_of_the_circle_of_the_ball_gives_the_circle() {
         // At a right angle the circle is the conic with w = cos 45°, ρ = w / (1 + w).
         let rho = FRAC_1_SQRT_2 / (1.0 + FRAC_1_SQRT_2);
@@ -511,17 +615,17 @@ mod tests {
     #[test]
     fn a_hyperbola_stops_before_its_asymptote_and_an_ellipse_before_its_half_turn() {
         let hyperbola = corner(0.9);
-        let reach = hyperbola.default_reach();
+        let reach = ConicArc::reach_of_weight(hyperbola.weight);
         assert!(reach < CONIC_REACH);
         let (_, end) = hyperbola.blossom(1.0 + reach, 1.0 + reach);
         assert!((end - CONIC_REACH_WEIGHT).abs() < 1e-12);
         let ellipse = corner(0.15);
-        let reach = ellipse.default_reach();
+        let reach = ConicArc::reach_of_weight(ellipse.weight);
         assert!(reach < CONIC_REACH);
         let (_, middle) = ellipse.blossom(-reach, 1.0 + reach);
         assert!((middle - CONIC_REACH_WEIGHT * ellipse.weight).abs() < 1e-12);
-        assert_eq!(corner(0.5).default_reach(), CONIC_REACH);
-        assert_eq!(corner(0.7).reach(), corner(0.7).default_reach());
+        assert_eq!(ConicArc::reach_of_weight(corner(0.5).weight), CONIC_REACH);
+        assert_eq!(corner(0.7).reach(), ConicArc::reach_of_weight(corner(0.7).weight));
     }
 
     #[test]
@@ -582,5 +686,20 @@ mod tests {
         let motion = Transform::from_translation(Vec3::new(0.0, 0.0, 3.0));
         let moved = arc.transformed(&motion);
         assert!((moved.point(0.3) - motion.apply_point(arc.point(0.3))).length() < TOL);
+    }
+
+    #[test]
+    fn an_arc_on_another_triangle_keeps_its_shape_in_it() {
+        let arc = corner(0.4);
+        // The triangle moved: the arc moved.
+        let motion = Transform::from_translation(Vec3::new(0.0, 0.0, 3.0));
+        let [l, a, r] = [arc.left, arc.apex, arc.right].map(|p| motion.apply_point(p));
+        assert_eq!(arc.on_triangle(l, a, r), arc.transformed(&motion));
+        // The triangle stretched across its base: the shoulder still lies at rho from the middle towards the apex.
+        let middle = (arc.left + arc.right) * 0.5;
+        let apex = middle + (arc.apex - middle) * 2.5;
+        let stretched = arc.on_triangle(arc.left, apex, arc.right);
+        assert!((stretched.point(0.5) - (middle + (apex - middle) * 0.4)).length() < TOL);
+        assert_eq!((stretched.weight, stretched.reach()), (arc.weight, arc.reach()));
     }
 }

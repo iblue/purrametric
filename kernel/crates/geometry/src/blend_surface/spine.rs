@@ -119,7 +119,7 @@ impl BlendSurface {
             best: None,
         };
         for (fit, shift) in self.chunks_over(u0, u1) {
-            let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.is_chord()));
+            let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.profile()));
             index.centre_tree.visit_near(q, f64::INFINITY, |k| {
                 foot.span(index, k, shift, us);
                 foot.reach()

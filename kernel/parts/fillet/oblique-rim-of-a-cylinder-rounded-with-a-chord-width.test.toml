@@ -1,0 +1,21 @@
+description = "The rim of fillet/oblique-rim-of-a-cylinder-rounded-with-a-parabola rounded with the chord width 4: the angle between the supports changes along the ellipse, so the radius of the ball whose contact points lie 4 apart changes with it, solved per place by the procedural surface."
+
+# Checked against the kernel of the earlier application on the same part: volume 250989.16802920448, area
+# 27881.439282975094, centroid (−0.4892759091752655, 100.10567460709476, 0), within 1.1·10⁻⁸ of the volume and
+# 6.2·10⁻⁸ of the area; the two kernels agree within 4·10⁻¹⁰ on the circle of this rim and within 2·10⁻¹¹ on its
+# conics. The faces meet at angles from 45° to 135° along the rim, so the radius of the width runs from
+# 4 / (2 cos 22.5°) = 2.16 to 4 / (2 cos 67.5°) = 5.23.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 250989.17079964594
+area = 27881.437559205304
+centroid = [-0.48927589742399696, 100.10567659759072, 0.000000000000450758104948216]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -8,7 +8,7 @@ use pm_numerics::{Vec2, Vec3};
 
 use super::{
     BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSurfaceError, GivenSupport, RunOutEnd, RunOutStart,
-    SectionCircle, SectionPoint, SectionShape, chunk_end_of,
+    SectionCircle, SectionPoint, SectionProfile, SectionShape, chunk_end_of,
 };
 use crate::blend::{BlendSection, BlendSupport, ContactPoint};
 use crate::curve::Curve;
@@ -288,16 +288,24 @@ impl BlendDefinition {
         self.offset_scale
     }
 
-    /// Whether the cross section is a chord ([`BlendSection::Chamfer`]) and not a circle.
+    /// Whether the cross section is a chord ([`BlendSection::Chamfer`]), not the curve of a ball.
     ///
     /// # Cost
     /// O(1).
     pub fn is_chord(&self) -> bool {
-        matches!(self.section.as_ref(), BlendSection::Chamfer(..))
+        matches!(self.profile, SectionProfile::Chord)
+    }
+
+    /// The profile of the cross section ([`SectionProfile`]): the curve in the frame of its fitted vectors.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn profile(&self) -> SectionProfile {
+        self.profile
     }
 
     /// The cross section of the fitted point `p` as a line of the surface, in the space `p` is in: the circle of its
-    /// centre and axes, or the line of a chord.
+    /// centre and axes, the line of a chord or the conic in its frame.
     ///
     /// # Cost
     /// O(1).
@@ -350,7 +358,7 @@ impl BlendDefinition {
             centre: p.centre,
             x: p.x,
             y: p.y,
-            chord: self.is_chord(),
+            profile: self.profile,
         }
     }
 
@@ -510,6 +518,44 @@ mod tests {
             box_definition(BlendSection::Chamfer(varying, Law::Constant(2.0))),
             Err(BlendSurfaceError::Unsupported)
         ));
+    }
+
+    #[test]
+    fn the_profile_follows_from_the_curve_of_the_section_and_a_conic_that_varies_has_none() {
+        let circle = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
+        assert_eq!(circle.profile(), SectionProfile::Circle);
+        let chord = box_definition(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0))).expect("a chord");
+        assert_eq!(chord.profile(), SectionProfile::Chord);
+        let conic = box_definition(BlendSection::conic(Law::Constant(2.0), Law::Constant(0.6))).expect("a conic");
+        assert_eq!(conic.profile(), SectionProfile::conic(0.6));
+        assert_eq!(conic.offset_scale(), [1.0, 1.0]);
+        // A conic of a radius that varies keeps its profile; one whose ρ varies has none.
+        let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+        let radius = box_definition(BlendSection::conic(growing, Law::Constant(0.6))).expect("a conic of a course");
+        assert_eq!(radius.profile(), SectionProfile::conic(0.6));
+        let rho = Law::linear(Sample { at: 0.0, value: 0.4 }, Sample { at: 1.0, value: 0.6 });
+        assert!(matches!(
+            box_definition(BlendSection::conic(Law::Constant(2.0), rho)),
+            Err(BlendSurfaceError::Unsupported)
+        ));
+        // A width is the circle or the conic of the ball of its place.
+        let width = |curve: crate::blend::BallCurve| BlendSection::Ball {
+            size: crate::blend::BallSize::Width(Law::Constant(2.0)),
+            curve,
+        };
+        let circle_of_a_width = box_definition(width(crate::blend::BallCurve::Arc)).expect("a width");
+        assert_eq!(circle_of_a_width.profile(), SectionProfile::Circle);
+        let conic_of_a_width = box_definition(width(crate::blend::BallCurve::Conic {
+            rho: Law::Constant(0.6),
+        }))
+        .expect("the conic of a width");
+        assert_eq!(conic_of_a_width.profile(), SectionProfile::conic(0.6));
+        // The curvature-continuous curve is no profile.
+        let curvature = BlendSection::Ball {
+            size: crate::blend::BallSize::Radius(Law::Constant(2.0)),
+            curve: crate::blend::BallCurve::Curvature { shape: 0.5, g3: false },
+        };
+        assert!(matches!(box_definition(curvature), Err(BlendSurfaceError::Unsupported)));
     }
 
     #[test]

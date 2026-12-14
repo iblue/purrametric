@@ -1,22 +1,20 @@
-description = "The edge where the two swept tori of fillet/round-where-two-swept-tori-meet meet, rounded with the chord width √2 instead of the radius 1: the blend between the curved supports does not fold, and the procedural surface does not take a chord width yet, so the fillet fails as unsupported and the body stays as the sweeps leave it."
+description = "The edge where the two swept tori of fillet/round-where-two-swept-tori-meet meet, rounded with the chord width √2 instead of the radius 1: the blend between the curved supports does not fold, and the procedural surface solves per place the ball whose contact points lie √2 apart."
 
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.Surface"
-
-# Not checked by hand: the body of the sweeps as the kernel measures it, which fillet/round-where-two-swept-tori-meet
-# rounds; its round of radius 1 adds r²·(1 − π/4)·L = 24.26 with L ≈ 113 to the volume, as there.
+# Not checked by hand: the values are the kernel's. Against the radius 1 of fillet/round-where-two-swept-tori-meet the
+# band adds 0.84 times the volume (20.38 against 24.26) and takes 0.90 times the area off (40.61 against 44.98): the
+# ratios of r² and of r for a ball of radius about 0.91, whose contact points lie √2 apart in a wedge of about 78°
+# between the tori, where those of the ball of radius 1 lie 1.55 apart.
 
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
-faces = 8
-edges = 18
-vertices = 12
+faces = 9
+edges = 21
+vertices = 14
 genus = 0
-volume = 1073362.553727585
-area = 156104.09461059343
-centroid = [-336.2951029751671, -60.61271597603651, 9.638424298435766]
+volume = 1073382.9295681326
+area = 156063.4809687247
+centroid = [-336.2971601980031, -60.613059366076676, 9.63842304281616]
 
 [budget.time_ms]
 "Fillet 2" = 30

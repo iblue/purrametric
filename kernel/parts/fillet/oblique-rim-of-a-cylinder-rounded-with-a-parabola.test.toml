@@ -1,0 +1,22 @@
+description = "The rim where the plane x + y = 200, at 45 degrees to the axis, cuts a cylinder of radius 20 about y, rounded with a conic of radius 3 and rho 0.5: the angle between the supports changes along the ellipse, so the blend does not fold and the procedural surface carries the parabola in the frame of its contact points and apex."
+
+# Checked against the kernel of the earlier application, which builds the same part from its file (the oblique rim of
+# the probe parts with this cut) with its own procedural conic: volume 251007.3873885149, area 27889.995344502113,
+# centroid (−0.4872121514539561, 100.11091857746497, 0), within 2·10⁻¹¹ of the volume and 5·10⁻¹¹ of the area. The
+# circle of radius 3 on this rim leaves 250822.596 (both kernels): the parabola stays outside the arc of the ball,
+# whose shoulder lies at rho = cos α / (1 + cos α) < 0.5 (α half the angle between the contact radii), and takes less
+# off.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 251007.38739295336
+area = 27889.995343368253
+centroid = [-0.4872121514136144, 100.11091857987056, 0.00000000000035330495119687885]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -35,7 +35,7 @@ use crate::pieces::Pieces;
 /// that definition (the precondition of the setters). Established by [`BlendBuild::new`] and kept by the setters.
 ///
 /// # Cost
-/// The definition and the data by value, 1848 bytes on 64-bit targets (measured by
+/// The definition and the data by value, 1872 bytes on 64-bit targets (measured by
 /// `the_sizes_of_a_blend_surface_and_its_parts`); the continuation is shared.
 pub struct BlendBuild {
     definition: BlendDefinition,

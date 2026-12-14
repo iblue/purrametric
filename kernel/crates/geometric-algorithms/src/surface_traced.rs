@@ -8863,13 +8863,14 @@ fn split_at(
 
 /// The side P of the blend surface where the way along the cross sections applies (see the module [`sections`]), with
 /// the signed distance of the other side X ([`sections::Distance::of`] over its range in `region`): one side a blend
-/// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over its
-/// range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube that is
-/// not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where the tube of the other one is
-/// proven on the first level of the proof and that of X is not, the other way round as well; where neither has one,
-/// or where both have one radius and share a ball ([`tubes_touch`]) while the caller reports no touch (`reported`,
-/// see [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice the tolerance
-/// `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
+/// surface whose bend the bound of its speed bounds ([`pm_geometry::SectionProfile::bend_within_speed`]: a circle or a
+/// chord, not a conic), the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer
+/// spans over its range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a
+/// tube that is not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where the tube of the
+/// other one is proven on the first level of the proof and that of X is not, the other way round as well; where neither
+/// has one, or where both have one radius and share a ball ([`tubes_touch`]) while the caller reports no touch
+/// (`reported`, see [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice
+/// the tolerance `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
 ///
 /// The proofs of both tubes on their first level ([`pm_geometry::BlendSurface::on_its_tube`] without halvings) come
 /// before either whole proof, so that a tube proven by the cells of its spans is X even where the other one has more
@@ -8900,19 +8901,22 @@ fn sections_side<'s>(
             // The proofs on their first level for both sides first, then the whole proofs.
             [0, TUBE_PROOF_HALVINGS].into_iter().find_map(|halvings| {
                 order.into_iter().find_map(|p| {
-                    let (x, range) = if p == Side::A {
-                        (b, region.uv_b)
+                    let (own, x, range) = if p == Side::A {
+                        (blend_a, b, region.uv_b)
                     } else {
-                        (a, region.uv_a)
+                        (blend_b, a, region.uv_a)
                     };
+                    if !own.profile().bend_within_speed() {
+                        return None;
+                    }
                     sections::Distance::of(x, range, &space, halvings).map(|d| (p, d))
                 })
             })
         }
-        (Surface::Blend(_), other) => {
+        (Surface::Blend(blend), other) if blend.profile().bend_within_speed() => {
             sections::Distance::of(other, region.uv_b, &space, TUBE_PROOF_HALVINGS).map(|d| (Side::A, d))
         }
-        (other, Surface::Blend(_)) => {
+        (other, Surface::Blend(blend)) if blend.profile().bend_within_speed() => {
             sections::Distance::of(other, region.uv_a, &space, TUBE_PROOF_HALVINGS).map(|d| (Side::B, d))
         }
         _ => None,

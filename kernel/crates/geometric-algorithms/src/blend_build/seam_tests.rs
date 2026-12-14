@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_geometry::test_support::blend_fixtures::box_parts;
 use pm_geometry::{
     BlendBuild, BlendCourse, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, DomainLimit, Law,
-    NormalSide, SectionFit, SupportSide, Surface, SurfaceEval,
+    NormalSide, SectionFit, SectionProfile, SupportSide, Surface, SurfaceEval,
 };
 use pm_numerics::{Vec2, Vec3};
 
@@ -40,7 +40,7 @@ fn the_fitted_point_carries_the_circle_and_the_contact_points_of_the_fit() {
         let circle = b.circle(u);
         assert_eq!((p.centre, p.x, p.y), (circle.centre, circle.x, circle.y), "at {u}");
         let line = b.definition().section_circle(&p);
-        assert_eq!((line.centre, line.chord), (circle.centre, false));
+        assert_eq!((line.centre, line.profile), (circle.centre, SectionProfile::Circle));
         // The contact points the fit carries lie on the supports and on the fitted circle, within the fit.
         for side in [0, 1] {
             let (contact, on_circle) = b.definition().carried_contact(&p, side);

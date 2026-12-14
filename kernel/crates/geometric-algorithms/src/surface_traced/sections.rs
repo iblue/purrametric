@@ -737,7 +737,8 @@ impl Search<'_> {
 }
 
 /// The bounds of the derivatives of the blend surface `surface` over [u0, u1] and the whole turn of v, see
-/// [`TurnBounds`]; empty where they are not finite.
+/// [`TurnBounds`]; empty where they are not finite, and for a profile whose bend the bound of its speed does not bound
+/// ([`pm_geometry::SectionProfile::bend_within_speed`]).
 ///
 /// # Cost
 /// [`SurfaceEval::derivative_bounds`] over that range: the patches of its spans over the four quarters of the turn.
@@ -745,9 +746,14 @@ fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
     let Surface::Blend(blend) = surface else {
         return None;
     };
+    if !blend.profile().bend_within_speed() {
+        return None;
+    }
     let b = surface.derivative_bounds(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, TAU)))?;
     let turn = blend.turn_rate_bound(u0, u1);
-    let second = (!blend.is_chord())
+    let second = blend
+        .profile()
+        .is_circle()
         .then(|| blend.acceleration_bounds(u0, u1))
         .filter(|(along, turning)| along.is_finite() && turning.is_finite());
     (b.x.is_finite() && b.y.is_finite() && turn.is_finite()).then_some(TurnBounds {

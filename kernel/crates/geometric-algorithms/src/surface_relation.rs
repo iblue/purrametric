@@ -4,12 +4,12 @@
 //!
 //! Two relations are known:
 //!
-//! - **A blend surface and its support.** A blend of a circular cross section (a round) touches each support given as
-//!   a surface along its contact curve, which its fit carries in both parameter planes ([`BlendSurface`], the contact
-//!   curves of the build). The support is the other surface if it is the same value, placed like the blend, or the
-//!   same set of points under another value as far as the definitions tell ([`Surface::coincidence`], `Same`): the
-//!   twin faces of a surface that comes back at another place with another value. On a twin the curve in the
-//!   parameter plane of the other surface is fitted to the contact curve.
+//! - **A blend surface and its support.** A blend of a cross section tangent to its supports (a round, or a conic)
+//!   touches each support given as a surface along its contact curve, which its fit carries in both parameter planes
+//!   ([`BlendSurface`], the contact curves of the build). The support is the other surface if it is the same value,
+//!   placed like the blend, or the same set of points under another value as far as the definitions tell
+//!   ([`Surface::coincidence`], `Same`): the twin faces of a surface that comes back at another place with another
+//!   value. On a twin the curve in the parameter plane of the other surface is fitted to the contact curve.
 //! - **Two rounds at a joint.** Two rounds whose regions both end at a cross section, where both cross sections are
 //!   one circle within the tolerance of the joint (the pieces of a chain on both sides of a joint), touch along the
 //!   arc of that circle that both regions hold. The tolerance of a joint is the linear resolution, or the deviation
@@ -24,7 +24,8 @@
 //! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
 //! (so that it need not find a touch it cannot trace) and the search decides the rest.
 //!
-//! - A round against a support with a signed distance ([`Surface::implicit`]: plane, cylinder, cone, sphere, torus):
+//! - A round against a support with a signed distance ([`Surface::implicit`]: plane, cylinder, cone, sphere, torus;
+//!   not a conic, whose points do not lie on the spheres of its balls, so that its touches are known branches only):
 //!   the centre c(u) of every ball of the blend lies at the distance ρ(u) from the support by construction (its cross
 //!   sections are solved so), and every point of the blend lies on the sphere of its ball. The signed distance d is
 //!   1-Lipschitz ([`pm_geometry::DISTANCE_LIPSCHITZ`]), so on the side of the centres σ·d(q) ≥ σ·d(c) − |q − c| = 0
@@ -58,7 +59,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendSupport, BlendSurface, Coincidence, Curve, CurveEval, Frame, Implicit, Line, Line2, PCurve, PCurveEval,
-    ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
+    ParameterAxis, SectionProfile, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
     Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, compare_exact, equal_exact, is_sliver, larger_exact,
@@ -250,6 +251,7 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, hints: &H
         let Surface::Blend(blend) = x else {
             continue;
         };
+        // A chord crosses its supports; a round and a conic touch them along their contact curves.
         if blend.is_chord() {
             continue;
         }
@@ -267,7 +269,10 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, hints: &H
                 continue;
             };
             let implicit = y.implicit();
-            all &= contact.whole && implicit.is_some_and(|d| touch_is_all(x, blend, &contact, d, uv_x, tol));
+            // The rule that the touch is all holds for the points on the spheres of the balls, those of a circle.
+            all &= contact.whole
+                && blend.profile().is_circle()
+                && implicit.is_some_and(|d| touch_is_all(x, blend, &contact, d, uv_x, tol));
             related.blend_first |= blend_is_a && matches!(y, Surface::Loft(_) | Surface::GuidedLoft(_));
             related
                 .branches
@@ -776,25 +781,29 @@ impl<'s> Canal<'s> {
 
     /// The cross section at the place `at` along them: of a blend the circle of its fit there or its chord
     /// ([`BlendSurface::circle`]), otherwise the parameter line where it is a circle or a line. None where it is
-    /// neither (a circle of a radius within the linear resolution).
+    /// neither (a circle of a radius within the linear resolution, the conic of a blend).
     fn section(&self, at: f64) -> Option<Section> {
         match self.surface {
             Surface::Blend(blend) => {
                 let fitted = blend.circle(at);
-                if fitted.chord {
-                    let along = fitted.x.normalized()?;
-                    Some(Section {
-                        curve: Curve::Line(Line::new(fitted.centre, along)),
-                        scale: fitted.x.length(),
-                        plane: Frame::new(fitted.centre, along.cross(fitted.y), along),
-                    })
-                } else {
-                    let circle = fitted.to_circle()?;
-                    Some(Section {
-                        plane: Some(*circle.frame()),
-                        curve: Curve::Circle(circle),
-                        scale: 1.0,
-                    })
+                match fitted.profile {
+                    SectionProfile::Chord => {
+                        let along = fitted.x.normalized()?;
+                        Some(Section {
+                            curve: Curve::Line(Line::new(fitted.centre, along)),
+                            scale: fitted.x.length(),
+                            plane: Frame::new(fitted.centre, along.cross(fitted.y), along),
+                        })
+                    }
+                    SectionProfile::Circle => {
+                        let circle = fitted.to_circle()?;
+                        Some(Section {
+                            plane: Some(*circle.frame()),
+                            curve: Curve::Circle(circle),
+                            scale: 1.0,
+                        })
+                    }
+                    SectionProfile::Conic { .. } => None,
                 }
             }
             other => match other.parameter_line(self.around, at)? {

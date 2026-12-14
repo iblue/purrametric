@@ -157,8 +157,8 @@ pub use blend_curvature::{
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
-    CrossSection, RunOutEnd, RunOutSection, RunOutStart, SectionCircle, SectionFit, SectionPoint, SectionSolution,
-    TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
+    CrossSection, RunOutEnd, RunOutSection, RunOutStart, SectionCircle, SectionFit, SectionPoint, SectionProfile,
+    SectionSolution, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;

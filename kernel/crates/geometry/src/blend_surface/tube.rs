@@ -293,7 +293,7 @@ impl BlendSurface {
         let sigma = self.tube_side();
         let mut cone: Option<NormalCone> = None;
         for (fit, shift) in self.chunks_over(u0, u1) {
-            let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.is_chord()));
+            let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.profile()));
             let toward = Toward {
                 c,
                 h,

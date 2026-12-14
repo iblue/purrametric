@@ -2,7 +2,7 @@
 
 Status: signed off, not built.
 
-This document specifies the variable fillet and the rule it rests on: every value of a cross section (the radius, the rho of a conic, the width of a chord-width fillet, the offsets of a chamfer) may be a course along a run of Edges, and the cross section at a place is the cross section of the constant blend with the values at that place. The full round ([fillet-full-round.md](fillet-full-round.md)) and the profiles "curvature continuous" and "chord width" ([fillet-profiles.md](fillet-profiles.md)) build on the same rule. The rules for the band, its ends, joints, runouts and corners are those of the bottom-up construction, the chain end design, the blend joint design and the run-out design. This document says which inputs of those rules a course changes, and names the two statements of them that a course does change (section "How the signed-off rules take a course").
+This document specifies the variable fillet and the rule it rests on: every value of a cross section (the radius, the rho of a conic, the width of a chord-width fillet, the offsets of a chamfer) may be a course along a run of Edges, and the cross section at a place is the cross section of the constant blend with the values at that place. The full round ([fillet-full-round.md](fillet-full-round.md)) and the profiles "curvature continuous" and "chord width" ([fillet-profiles.md](fillet-profiles.md)) build on the same rule. The rules for the band, its ends, joints, runouts and corners are those of the rules of Vertex, Edge and Face, the rule of the end of a chain, the rule of the joints of a blend and the rule of the run-out of a blend. This document says which inputs of those rules a course changes, and names the two statements of them that a course does change (section "How the signed-off rules take a course").
 
 ## Goal
 
@@ -17,8 +17,8 @@ This document specifies the variable fillet and the rule it rests on: every valu
 **Kernel today.**
 
 - pm-geometry knows courses: `Law::Constant`, `Law::Linear` over the fraction of the arc length of an Edge, and `Law::Part`. `BlendSection` carries them, but the fillet feature passes only constant radii.
-- The procedural surface (`BlendSurface`) defines the cross section of a varying radius as the envelope of the balls: the circle in which neighbouring balls meet, in the plane across the motion of the ball, off the ball's centre by r·r′ over the speed of the centre (`Build::circle_of` in `blend_build/section.rs`). For a linear radius between two planes along a straight Edge that envelope is a right circular cone (the exact construction for two planes).
-- A `Law::Linear` with an inner sample fails with `NoSection` at the sample: the envelope's circle jumps where the slope does (the exact construction for two planes).
+- The procedural surface (`BlendSurface`) defines the cross section of a varying radius as the envelope of the balls: the circle in which neighbouring balls meet, in the plane across the motion of the ball, off the ball's centre by r·r′ over the speed of the centre (`Build::circle_of` in `blend_build/section.rs`). For a linear radius between two planes along a straight Edge that envelope is a right circular cone (the design notes).
+- A `Law::Linear` with an inner sample fails with `NoSection` at the sample: the envelope's circle jumps where the slope does (the design notes).
 - What else does not hold is listed under "Found in the kernel".
 
 **Goal.** One rule for a value of a cross section that varies:
@@ -40,15 +40,15 @@ Every fillet profile is a ball and a curve between the ball's contacts with the 
 | curvature continuous | radius r·q(shape) given | two transitions and a middle arc, G2 (G3) to the supports | [fillet-profiles.md](fillet-profiles.md) |
 | chord width | solved: its contacts lie w apart | the arc of the ball | [fillet-profiles.md](fillet-profiles.md) |
 | full round | solved: it touches a third support | the arc of the ball through the three contacts | [fillet-full-round.md](fillet-full-round.md) |
-| chamfer (for comparison) | none: two offsets | the line between the contacts | the chamfer proposal |
+| chamfer (for comparison) | none: two offsets | the line between the contacts | the design notes |
 
 The values a user gives (r, w, rho, offsets) are the **values of the section**. Each of them may be a course.
 
 ### 2. A course is a value at every place of a run
 
-**The run.** A run is a path of Edges of the Body in which each goes on into the next at their common Vertex by the rule of the propagation (`continues_within` of phase A, with the kink of the propagation; `continues` between the Edges given where propagation is off): the Edges of the set and the Edges propagation reaches from them. A closed run has no ends. A closed Edge that goes on into itself at its Vertex is a closed run of one Edge, closed at that Vertex: the same run as the ring Edge on the same Curve, and the two give the same band. Whether an Edge goes on into another is asked of their ends at the Vertex, and the two ends of one closed Edge there are two ends like any others; the chain of the blend over such an Edge is closed as well (the blend joint design, "The two ends of a closed Edge at its Vertex"). The run is formed with the largest size of the set (the set's value and all its control values, `BlendSection::max_size`) as the lever that turns an angle into a distance, as today's chain is, so it exists before any value at a place is known.
+**The run.** A run is a path of Edges of the Body in which each goes on into the next at their common Vertex by the rule of the propagation (`continues_within` of phase A, with the kink of the propagation; `continues` between the Edges given where propagation is off): the Edges of the set and the Edges propagation reaches from them. A closed run has no ends. A closed Edge that goes on into itself at its Vertex is a closed run of one Edge, closed at that Vertex: the same run as the ring Edge on the same Curve, and the two give the same band. Whether an Edge goes on into another is asked of their ends at the Vertex, and the two ends of one closed Edge there are two ends like any others; the chain of the blend over such an Edge is closed as well (the rule of the joints of a blend, "The two ends of a closed Edge at its Vertex"). The run is formed with the largest size of the set (the set's value and all its control values, `BlendSection::max_size`) as the lever that turns an angle into a distance, as today's chain is, so it exists before any value at a place is known.
 
-The run is not the chain. A chain of the blend (the blend joint design) is a stretch of a run over which the band has common cross sections: a run-out inside an Edge (the run-out design) and a mitre between two Edges whose balls do not meet (Proposal G) cut the band, not the course. So the values on both sides of such a place are those of one course.
+The run is not the chain. A chain of the blend (the rule of the joints of a blend) is a stretch of a run over which the band has common cross sections: a run-out inside an Edge (the rule of the run-out of a blend) and a mitre between two Edges whose balls do not meet (Proposal G) cut the band, not the course. So the values on both sides of such a place are those of one course.
 
 The run is made of the Edges phase A keeps for the blend and links, and of the pieces phase A splits one of them into. An Edge on which no blend can be built (smooth, laminar) is not kept, so it is on no run: it ends the runs beside it, and each of them has a course of its own from the control places on it.
 
@@ -78,12 +78,12 @@ What follows:
 
 **The cross section at a place is the cross section of the constant blend with the values at that place: the ball of the place, its contacts, and the curve of the profile between them, in the plane of the ball's centre and the contacts. For the circle it is the arc of the great circle through the two contacts.** With three contacts (the full round) it is the one circle on the ball through all three.
 
-It is not the envelope of the balls (see "Rejected"); for a constant radius the two are the same circle.
+This is the definition the old files have: the ball is frozen at each place and its arc taken. It is not the envelope of the balls (see "Rejected"); for a constant radius the two are the same circle.
 
 Why this rule:
 
 1. **The band is tangent to its supports for every course.** At a contact A the arc is tangent to the ball, and the ball is tangent to the support, so the arc's direction lies in the tangent plane of the support. The contact curve A(s) lies on the support, so its direction lies there too. The two span the tangent plane of the band at A wherever the contact curve runs across the section, which it does wherever the band has a width.
-2. **Two pieces with the same values at a place share their cross section there.** The section depends on the ball and the supports alone. So at every Vertex of a run and at every control place the band is closed without a rule of its own, and the joint rule of the blend joint design (a common cross section) applies as written. The envelope has a gap there instead: its circle depends on the rate.
+2. **Two pieces with the same values at a place share their cross section there.** The section depends on the ball and the supports alone. So at every Vertex of a run and at every control place the band is closed without a rule of its own, and the joint rule of the rule of the joints of a blend (a common cross section) applies as written. The envelope has a gap there instead: its circle depends on the rate.
 3. **Everything that asks for the cross section of the ball at a place gets the cross section of a constant blend.** This covers the cap points, the walls, the mitres, the runout and the corners (section "How the signed-off rules take a course").
 4. **A section through a control place measures what the user entered:** a circular arc of the radius given there, in the plane across the Edge wherever the supports are symmetric to it.
 5. **A constant course is today's blend.** For a constant radius the centre moves across the plane of its centre and contacts, so that plane is the plane of today's circle.
@@ -143,20 +143,20 @@ Each row was read against the rule's document and the code. "Changes" names what
 
 | Rule | Where | What a course changes | What follows unchanged |
 |---|---|---|---|
-| The band is closed before it is sewn: the walk of the rim, the stretches, the turns, the wall, the sections | the bottom-up construction | nothing: the walk asks the band for its contact curves and cross sections | the five rules and both tables |
-| Chain end: the wall, the cap points P, the turns Q, the plane of the cross section as the wall where no Face ends the Edge | the chain end design, the bottom-up construction | a cap point is the ball of its own place, before or beyond the end of the chain (Principle 5); beyond the end the last piece is continued (Principle 2). `cap_points` takes the section of the piece instead of `constant_offsets()` | the rule; `LiftedCurve::first_reaching` with a constant lift where the piece is constant there |
-| Joint: a common cross section; the gap is the opening times the radius against the largest local tolerance | the blend joint design, Rule and Proposal G | the radius is the value at the Vertex; a control place inside an Edge is a joint at a new Vertex (Principle 4) | the rule and Proposal G (joint or mitre) |
-| Change of support across a smooth Edge, and the minimum size of a part between two changes (Proposal M) | the blend joint design | nothing in the rule. The two parts are creased where the course varies across a change onto a Face of another curvature (Principle 6) | the rule |
-| The minimum size of an object: a place not certainly farther than the minimum size from a Vertex is the Vertex, two places that near are one | the run-out design, consequence 3 | it applies to control places: such a control place is the Vertex or the other place; two different values there are an error | the rule |
-| Runout | the run-out design | an apex is a place where both contact curves meet the Edge (consequence 2: a point); it is given by the course, not searched (Algorithm, step 6). The ball of the side test is the ball of the place | rows 1 to 13; a run-out is no joint |
-| Several blends at one Vertex: X, Y, P, mitres | the bottom-up construction | X and Y are solved with the ball at its place (Principle 5) | the mitres and their rule |
-| Sphere corner: three or more blends of one convexity and one constant radius | the bottom-up construction | "one constant radius" is asked of the pieces that end at the Vertex: each is constant with the same value. A piece whose course varies there has no common ball with the others | the rule; every other corner stays `Unsupported.Vertex` until the corner patch (the vertex blend design, a draft) |
-| Overflow: cliff edge, notch, `KeepEdge`, `KeepSurface` | the bottom-up construction, the blend joint design | the ball that rolls along a cliff edge has the radius of its place | the table of overflows |
+| The band is closed before it is sewn: the walk of the rim, the stretches, the turns, the wall, the sections | the rules of Vertex, Edge and Face | nothing: the walk asks the band for its contact curves and cross sections | the five rules and both tables |
+| Chain end: the wall, the cap points P, the turns Q, the plane of the cross section as the wall where no Face ends the Edge | the rule of the end of a chain, the rules of Vertex, Edge and Face | a cap point is the ball of its own place, before or beyond the end of the chain (Principle 5); beyond the end the last piece is continued (Principle 2). `cap_points` takes the section of the piece instead of `constant_offsets()` | the rule; `LiftedCurve::first_reaching` with a constant lift where the piece is constant there |
+| Joint: a common cross section; the gap is the opening times the radius against the largest local tolerance | the rule of the joints of a blend, Rule and Proposal G | the radius is the value at the Vertex; a control place inside an Edge is a joint at a new Vertex (Principle 4) | the rule and Proposal G (joint or mitre) |
+| Change of support across a smooth Edge, and the minimum size of a part between two changes (Proposal M) | the rule of the joints of a blend | nothing in the rule. The two parts are creased where the course varies across a change onto a Face of another curvature (Principle 6) | the rule |
+| The minimum size of an object: a place not certainly farther than the minimum size from a Vertex is the Vertex, two places that near are one | the rule of the run-out of a blend, consequence 3 | it applies to control places: such a control place is the Vertex or the other place; two different values there are an error | the rule |
+| Runout | the rule of the run-out of a blend | an apex is a place where both contact curves meet the Edge (consequence 2: a point); it is given by the course, not searched (Algorithm, step 6). The ball of the side test is the ball of the place | rows 1 to 13; a run-out is no joint |
+| Several blends at one Vertex: X, Y, P, mitres | the rules of Vertex, Edge and Face | X and Y are solved with the ball at its place (Principle 5) | the mitres and their rule |
+| Sphere corner: three or more blends of one convexity and one constant radius | the rules of Vertex, Edge and Face | "one constant radius" is asked of the pieces that end at the Vertex: each is constant with the same value. A piece whose course varies there has no common ball with the others | the rule; every other corner stays `Unsupported.Vertex` until the corner patch (the rule of a blend at a Vertex, a draft) |
+| Overflow: cliff edge, notch, `KeepEdge`, `KeepSurface` | the rules of Vertex, Edge and Face, the rule of the joints of a blend | the ball that rolls along a cliff edge has the radius of its place | the table of overflows |
 | `ChainConflict`: Edges of different sets that continue each other | `links` in phase A | the sections compared carry their courses: sets with different courses conflict as sets with different radii do | as today |
 | Older rounds rebuilt around a new one | `reblend.rs` | nothing: an older round whose section is not constant is not rebuilt, as today (`constant_size()` is empty) | as today |
 | Folding: cylinder, torus, sphere, extrusion and sweep of a conic | `Surface::folded_blend` | a piece with a constant course folds as today; a varying one does not (`NotFolded::CourseNotConstant`) | as today |
-| **Changed:** the Edge of a cross section between two pieces is smooth | the bottom-up construction, table "Edges" and "Stretches" | it is smooth where measured so (Principle 6); between two constant pieces it is, as today | – |
-| **Not extended:** the band that folds is the part of the envelope of the balls that no other ball covers (signed off, not built) | the blend joint design, "The band of a blend that folds over the part it keeps" | the band of a varying piece is not the envelope, so that statement holds for constant pieces only. The fold itself is found as today: `band_folds` reads the motion of the fitted band across the plane of its section and needs no envelope. A varying piece that folds fails with `TooBig`, as every fold does today | `band_folds`, `TooBig` |
+| **Changed:** the Edge of a cross section between two pieces is smooth | the rules of Vertex, Edge and Face, table "Edges" and "Stretches" | it is smooth where measured so (Principle 6); between two constant pieces it is, as today | – |
+| **Not extended:** the band that folds is the part of the envelope of the balls that no other ball covers (signed off, not built) | the rule of the joints of a blend, "The band of a blend that folds over the part it keeps" | the band of a varying piece is not the envelope, so that statement holds for constant pieces only. The fold itself is found as today: `band_folds` reads the motion of the fitted band across the plane of its section and needs no envelope. A varying piece that folds fails with `TooBig`, as every fold does today | `band_folds`, `TooBig` |
 
 ## Cases
 
@@ -174,7 +174,7 @@ The cases follow from four questions: where the control places lie, how the cour
 | 8 | values only at the ends of a tangent run (line, arc, line) | interpolated over the run; the inner Vertices are places | one Face per Edge; at the joints of line and arc a crease of the order r′·r·Δκ (Principle 6) |
 | 9 | as 8, with a value at each inner Vertex, smooth | the course stationary at every Vertex | one Face per Edge, tangent at every joint |
 | 10 | closed run (a ring of tangent Edges, or a ring Edge) | the control places follow each other around it | nothing held; a ring Edge is split at its control places |
-| 11 | the value 0 at a Vertex at the end of the run | apex: both contact curves meet the Edge at the Vertex | a three-sided Face that ends in the point (the run-out design, row 5) |
+| 11 | the value 0 at a Vertex at the end of the run | apex: both contact curves meet the Edge at the Vertex | a three-sided Face that ends in the point (the rule of the run-out of a blend, row 5) |
 | 12 | the value 0 at a control place inside the run | apex; a run-out is no joint | two pieces, each ending in the point (rows 3 and 4 there) |
 | 13 | the value 0 at two control places that follow each other | the course is 0 between them | no band on that stretch; the Edge stays |
 | 14 | a control value neither 0 as given nor certainly above the minimum size | – | `TooSmall(edge)` |
@@ -188,7 +188,7 @@ The cases follow from four questions: where the control places lie, how the cour
 | 22 | two control places not certainly farther than the minimum size from each other, or one that near to a Vertex | one place | equal values: one control; different values: `ControlsCoincide` |
 | 23 | an Edge of another set continues the run | `ChainConflict` | as today |
 | 24 | the course varies along a cliff edge | the ball rolls along the cliff with the radius of its place | the overflow table |
-| 25 | a conic with a rho course and a radius course | each value its own course over the same places | the conic of [conic-fillet.md](conic-fillet.md) at each place; `Unsupported.Surface` until the procedural surface knows the conic |
+| 25 | a conic with a rho course and a radius course | each value its own course over the same places | the conic of [conic-fillet.md](conic-fillet.md) at each place: with a constant rho the procedural surface of the conic ([fillet-profiles.md](fillet-profiles.md), stage 4); a rho that varies changes the shape of the conic in its frame and fails with `Unsupported.Surface` |
 | 26 | a straight Edge between two planes, straight radius course (the old domain) | every section lies in the plane across the Edge | procedural; the Surface is a cone over a circle oblique to its axis |
 | 27 | an Edge on which no blend can be built (smooth, laminar) between Edges of the set, or a run-out inside an Edge of the run | the Edge without a blend is on no run and ends the runs beside it; across a run-out inside an Edge the course runs on by arc length | the band is cut there; beyond a run-out the values are those of the course; beyond an Edge without a blend those of the course of the other run, the set's value where no control place lies on it |
 | 28 | the band of a varying piece folds | `band_folds` | `TooBig(edge, t)` |
@@ -280,7 +280,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
 
 ### Stages
 
-1. **Positive courses:** steps 1 to 11 for control values above the minimum size. This opens the old files. Built, with a course of the radius on a circular or conic section and of the rho on a conic (the conic fails with `Unsupported.Surface` where it varies, as the table says); the second round of the blend does not propagate from an Edge whose own section varies.
+1. **Positive courses:** steps 1 to 11 for control values above the minimum size. This opens the old files. Built, with a course of the radius on a circular or conic section and of the rho on a conic (a conic whose radius varies is the procedural surface of the conic, one whose rho varies fails with `Unsupported.Surface`, as the table says); the second round of the blend does not propagate from an Edge whose own section varies.
 2. **The apex:** the value 0, which needs an end of the blend surface where the circle has the radius 0 (`RunOutEnd::Apex`, a pole of the Surface). Until it is built, a control value of 0 fails with `Unsupported.RunOut`.
 3. **A course at a tangent run-out** (case 17).
 
@@ -327,8 +327,8 @@ Nothing new is needed in pm-numerics. No spline is solved: a transition is a clo
 
 - **A constant piece** folds where today's blend folds: cylinder, torus, sphere, and extrusion or sweep of the conic.
 - **A varying piece** is the procedural `BlendSurface`. Per station it holds the ball's centre, the two radius vectors, and the parameters of the contacts (today's 13 coordinates), fitted as today in quintic pieces along u. Across, the circle is exact.
-- **A varying conic** is the conic through the contacts with the rho of the place. The procedural surface does not know the conic today (the open point of [conic-fillet.md](conic-fillet.md)), so it fails with `Unsupported.Surface` until it does.
-- **A straight course on two planes along a straight Edge** (the old domain) has every section in the plane across the Edge, with a linear radius and a centre that moves on a line: every section is the first one scaled about the point where the radius is 0. That Surface is a rational NURBS of degree 2 across and 1 along, exactly. It is not built as a fold: the exact construction for two planes measured that the cut of a plane with a cone that is not a circle costs as much as the cut with the fitted blend (0.6 to 0.9 ms), so a closed form of the Surface alone gains nothing in phase C. It is the special case to add when a measurement of the operation shows a gain, tested against the procedural surface.
+- **A varying conic** is the conic through the contacts with the rho of the place. Where only its radius varies, the procedural surface carries it as the profile of the conic in the frame of its contact points and apex ([fillet-profiles.md](fillet-profiles.md), stage 4); where its rho varies, its shape in that frame changes along u, it has no profile and fails with `Unsupported.Surface`.
+- **A straight course on two planes along a straight Edge** (the old domain) has every section in the plane across the Edge, with a linear radius and a centre that moves on a line: every section is the first one scaled about the point where the radius is 0. That Surface is a rational NURBS of degree 2 across and 1 along, exactly. It is not built as a fold: the design notes measured that the cut of a plane with a cone that is not a circle costs as much as the cut with the fitted blend (0.6 to 0.9 ms), so a closed form of the Surface alone gains nothing in phase C. It is the special case to add when a measurement of the operation shows a gain, tested against the procedural surface.
 
 ## Contracts
 
@@ -357,7 +357,7 @@ Nothing new is needed in pm-numerics. No spline is solved: a transition is a clo
 | course per run | none | one arc length per Edge (one quadrature each), one closed form per control place; no solve |
 | value at a station | O(1) | O(1): the piece has one polynomial; no allocation |
 | section per station | the circle of the ball | the same circle; r′ and r″ from the law for the fit's data |
-| surface | folded on planes, cylinders and coaxial surfaces of revolution: 0.1 to 20 ms per fillet (the fillet performance measurements) | procedural: the march and the fit, and phase C intersects a fitted surface: as for a procedural blend today, 100 ms to 1.9 s per fillet on curved supports. The exact construction for two planes measured the operation on the edge of a cube with a linear law at about 4 ms against 0.2 ms for the constant radius |
+| surface | folded on planes, cylinders and coaxial surfaces of revolution: 0.1 to 20 ms per fillet (the measurements of the fillet) | procedural: the march and the fit, and phase C intersects a fitted surface: as for a procedural blend today, 100 ms to 1.9 s per fillet on curved supports. the design notes measured the operation on the edge of a cube with a linear law at about 4 ms against 0.2 ms for the constant radius |
 | P, X, Y | closed forms and Newton on three or four unknowns | one unknown more where the piece varies there |
 | splits | none | one Vertex and one Face more per control place inside an Edge; one cross section per joint |
 | memory per run | one value | two numbers per control place |
@@ -483,7 +483,7 @@ The findings as they were:
 
 1. **`blend_of_edge` passes the section of the whole chain.** It passes `chain.section_along(edge)` to `edge_blend` (`kernel/crates/operations/src/blend/trace.rs`, line 326), and `Build::radius` reads a law over the fraction of the arc length of that one Edge (`kernel/crates/geometric-algorithms/src/blend_build/system.rs`, line 128). So each Edge of a chain would run the whole course over its own length. `Chain::section_of`, which restricts the course to the Edge's share (`kernel/crates/operations/src/blend/definition.rs`, line 119), is used only for the blend kind stored on the Face (`trace.rs`, lines 10111 and 12094), and it does not turn the course round for an Edge that runs against the chain. The other readers of `section_along` (`trace.rs` lines 3823, 4948, 5170, 5588, 5908; `cap.rs` lines 3044, 3086, 3146) take the whole chain's course too.
 2. **`Chain::section_of` falls back silently.** It measures an Edge whose length fails by its parameter range (`unwrap_or(x.t1() - x.t0())`, `definition.rs`, line 128), and the fractions are then wrong for a Curve not parametrised by arc length.
-3. **`Law::Linear` admits inner samples that no blend surface holds, and its documentation says otherwise.** The doc comment of `Law` says the surface of a piecewise linear course "is only G1 across the cross sections" at an inner sample (`kernel/crates/geometry/src/blend.rs`, lines 80 and 81). With the envelope the cross section jumps there, and the measured result is `NoSection` (the exact construction for two planes).
+3. **`Law::Linear` admits inner samples that no blend surface holds, and its documentation says otherwise.** The doc comment of `Law` says the surface of a piecewise linear course "is only G1 across the cross sections" at an inner sample (`kernel/crates/geometry/src/blend.rs`, lines 80 and 81). With the envelope the cross section jumps there, and the measured result is `NoSection` (the design notes).
 4. **`Law::is_constant`, `min` and `max` of a `Law::Part` answer for the whole course** (`blend.rs`, lines 181, 209 and 224): a part over a stretch where the whole is constant does not fold, and its bounds are those of the whole.
 5. **`Build::radius` assumes a second derivative of 0** ("every course is piecewise linear", `system.rs`, lines 124 to 158).
 6. **Phase A raises `TooSmall` from the smallest size of the whole section** (`definition.rs`, line 298 and lines 466 to 470), so a course that reaches 0 at a Vertex would be rejected.
@@ -500,7 +500,7 @@ None. Decided at the sign-off:
 2. **A Vertex without a value is interpolated or held** (Principle 2). With a default per Vertex, a course over a tangent run would fall back to the set's value at every inner Vertex.
 3. **The page offers as courses the radius or the width and, for a conic, rho,** as the old application does. The rule takes the offsets of a chamfer as courses unchanged; the page adds them when a user needs them. The shape of a curvature-continuous section stays constant: a course of it would change the ball as well ([fillet-profiles.md](fillet-profiles.md)).
 4. **The apex, a radius of 0, is stage 2,** after the positive course, since it needs a new end of the blend surface. No old file has one (the old refused it).
-5. **Corners of three blends with a course fail until the corner patch exists** (the vertex blend design); no old file needs them, and the design of the corner patch takes the varying ball.
+5. **Corners of three blends with a course fail until the corner patch exists** (the rule of a blend at a Vertex); no old file needs them, and the design of the corner patch takes the varying ball.
 
 ## Rejected
 
@@ -515,7 +515,6 @@ None. Decided at the sign-off:
 
 - [README.md](../README.md): the fillet in the feature list, variable radius, with a link here.
 - [conic-fillet.md](conic-fillet.md), "Open": rho as a course.
-- The bottom-up construction, the blend sections: "the ball at its place" for a course; in the tables "Edges" and "Stretches", that the Edge of a cross section between two pieces is smooth where measured so.
-- The blend joint design: a control place is a joint; in "The band of a blend that folds over the part it keeps", that its principle speaks of constant pieces.
-- The run-out design: an apex is a place where both contact curves meet the Edge, given by the course.
-- The exact construction for two planes: the envelope and its cone superseded by Principle 3.
+- the rules of Vertex, Edge and Face, the blend sections: "the ball at its place" for a course; in the tables "Edges" and "Stretches", that the Edge of a cross section between two pieces is smooth where measured so.
+- the rule of the joints of a blend: a control place is a joint; in "The band of a blend that folds over the part it keeps", that its principle speaks of constant pieces.
+- the rule of the run-out of a blend: an apex is a place where both contact curves meet the Edge, given by the course.

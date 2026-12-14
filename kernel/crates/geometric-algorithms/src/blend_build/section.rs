@@ -1,14 +1,15 @@
-//! The cross section of a blend from a solution of its system: the circle or the chord with its contact points, its
-//! derivatives by u in closed form for the nodes of the fit, and its deviation from a fitted point.
+//! The cross section of a blend from a solution of its system: the circle, the chord or the conic with its contact
+//! points, its derivatives by u in closed form for the nodes of the fit, and its deviation from a fitted point.
 
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    BlendGuide, BlendStart, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint, SectionSolution,
+    BlendGuide, BlendStart, ConicArc, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint,
+    SectionProfile, SectionSolution,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3, atan2,
-    classify, compare_exact, largest_exact, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Comparison, Jet3, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3,
+    atan2, classify, compare_exact, largest_exact, sin_cos, sqrt,
 };
 
 use super::Build;
@@ -32,28 +33,40 @@ struct SectionCircleOf {
 }
 
 impl Build<'_> {
-    /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the radius
-    /// vectors X and Y and the parameters of the contact points, in closed form from the solution and its second
-    /// order ([`Self::accelerations`]): of the great circle of the ball through both contact points
-    /// ([`Self::circle_rate`]), of a chord ([`Self::chord_rate`]).
+    /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the vectors X
+    /// and Y and the parameters of the contact points, in closed form from the solution: of the great circle of the
+    /// ball through both contact points with its second order ([`Self::accelerations`], [`Self::circle_rate`]; for a
+    /// width with the second derivative of its radius, [`Self::width_acceleration`]), of a chord
+    /// ([`Self::chord_rate`]) and of a conic ([`Self::conic_rate`]) from its first order.
     ///
     /// # Preconditions
     /// The solution has a cross section ([`Self::cross_section`]).
     ///
     /// # Errors
-    /// As for [`Self::accelerations`].
+    /// As for [`Self::accelerations`] on a circle and [`Self::chord_rate`] on a chord.
     ///
     /// # Cost
-    /// That of [`Self::accelerations`] and a first derivative of the edge.
+    /// That of [`Self::accelerations`] and a first derivative of the edge on a circle; O(1) on a chord and a conic.
     pub(crate) fn section_rate(&self, s: &SectionSolution) -> Result<SectionPoint, SolveError> {
         if let Some(limit) = self.run_out_at(s.u) {
             return Ok(limit.rate);
         }
-        if self.definition.is_chord() {
-            return self.chord_rate(s);
+        match self.definition.profile() {
+            SectionProfile::Chord => self.chord_rate(s),
+            SectionProfile::Conic { .. } => Ok(self.conic_rate(s)),
+            SectionProfile::Circle => {
+                // The radius of a width is solved per place, and its second derivative with the second order.
+                let s = match self.width(s.u)? {
+                    Some(_) => SectionSolution {
+                        radius_accel: self.width_acceleration(s)?,
+                        ..*s
+                    },
+                    None => *s,
+                };
+                let (_, ball_accel) = self.accelerations(&s)?;
+                Ok(self.circle_rate(&s, ball_accel))
+            }
         }
-        let (_, ball_accel) = self.accelerations(s)?;
-        Ok(self.circle_rate(s, ball_accel))
     }
 
     /// The point of the fit at a node and its derivative by u ([`Self::fit_point`], [`Self::section_rate`]) of the
@@ -86,7 +99,7 @@ impl Build<'_> {
                 let inside = compare_exact(f, 0.0, "a place on the stretch of a run-out, of one parameter")
                     == Ordering::Greater
                     && compare_exact(f, 1.0, "a place on the stretch of a run-out, of one parameter") == Ordering::Less;
-                (inside && !self.definition.is_chord() && !self.resolves_its_motion(s)).then(|| {
+                (inside && self.definition.profile().is_circle() && !self.resolves_its_motion(s)).then(|| {
                     let delta = limit.solution.ball_rate - anchor.ball_rate - accel * h;
                     let d = s.u - anchor.u;
                     (
@@ -233,6 +246,68 @@ impl Build<'_> {
         })
     }
 
+    /// The derivative by u of the point of the fit of a conic ([`Self::conic_section`]), in closed form from the first
+    /// order of the solution: M′ = (L′ + R′) / 2, X′ = (R′ − L′) / 2, and the apex with its rate from those of the
+    /// centre of the ball and of the contact points ([`ConicArc::apex_of`] on jets), Y′ = P1′ − M′. The parameters
+    /// move by the rates of the solution.
+    ///
+    /// # Preconditions
+    /// The solution has a cross section ([`Self::cross_section`]) on a conic.
+    ///
+    /// # Cost
+    /// O(1): the first order of the solution is at hand.
+    fn conic_rate(&self, s: &SectionSolution) -> SectionPoint {
+        let jet = |point: Vec3, rate: Vec3| Jet3::<f64, 2>::of([point, rate]);
+        let apex = ConicArc::apex_of(
+            jet(s.ball, s.ball_rate),
+            jet(s.contacts[0], s.contact_rates[0]),
+            jet(s.contacts[1], s.contact_rates[1]),
+        );
+        let middle_rate = (s.contact_rates[0] + s.contact_rates[1]) * 0.5;
+        SectionPoint {
+            centre: middle_rate,
+            x: (s.contact_rates[1] - s.contact_rates[0]) * 0.5,
+            y: apex.at(1) - middle_rate,
+            left: Vec2::new(s.rate[0], s.rate[1]),
+            right: Vec2::new(s.rate[2], s.rate[3]),
+        }
+    }
+
+    /// The cross section of a solution on a conic of the weight `weight`, whose contact points lie on the sides of the
+    /// shoulder ([`Self::cross_section`]): the arc of the folded conic between them ([`ConicArc::of_ball_weighted`]) in
+    /// the frame of the middle M of the contact points, half the chord X and the apex less M as Y, the contact points
+    /// at v = ∓1 ([`pm_geometry::SectionProfile::Conic`]).
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the contact points lie closer than [`MIN_CHORD_WIDTH`], or the apex is not
+    /// decided: the tangents of the supports run almost parallel ([`ConicArc::of_ball`]).
+    ///
+    /// # Cost
+    /// O(1).
+    fn conic_section(&self, s: &SectionSolution, weight: f64) -> Result<CrossSection, SolveError> {
+        let d = s.contacts[1] - s.contacts[0];
+        match classify(d.length(), MIN_CHORD_WIDTH) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let arc =
+            ConicArc::of_ball_weighted(s.ball, s.contacts[0], s.contacts[1], weight).ok_or(SolveError::NotConverged)?;
+        let centre = (s.contacts[0] + s.contacts[1]) * 0.5;
+        let contact = |side: usize, v: f64| ContactPoint {
+            position: s.contacts[side],
+            uv: Vec2::new(s.x[2 * side], s.x[2 * side + 1]),
+            v,
+        };
+        Ok(CrossSection {
+            ball: s.ball,
+            centre,
+            x: d * 0.5,
+            y: arc.apex - centre,
+            contacts: [contact(0, -1.0), contact(1, 1.0)],
+            contact_rates: s.contact_rates,
+        })
+    }
+
     /// The cross section of a solution on a chord, whose contact points lie on the sides of the shoulder
     /// ([`Self::cross_section`]): the line through them, see the module.
     ///
@@ -278,7 +353,8 @@ impl Build<'_> {
     }
 
     /// The cross section of a solution: the great circle of its ball through both contact points ([`Self::circle_of`])
-    /// with both contact points on their sides of its shoulder; where a spine guides the cross sections
+    /// with both contact points on their sides of its shoulder, on a chord the line through them and on a conic its arc
+    /// between them ([`Self::chord_section`], [`Self::conic_section`]); where a spine guides the cross sections
     /// ([`BlendGuide::Spine`]), with the contact points in their order around the circle, the left one first: the edge
     /// lies on its supports only within its tolerance, and beside the run-out at which the spine ends the band is
     /// narrower than that, so the point of the edge tells no side there.
@@ -318,8 +394,10 @@ impl Build<'_> {
                 return Err(SolveError::NotConverged);
             }
         }
-        if self.definition.is_chord() {
-            return self.chord_section(s);
+        match self.definition.profile() {
+            SectionProfile::Chord => return self.chord_section(s),
+            SectionProfile::Conic { weight, .. } => return self.conic_section(s, weight),
+            SectionProfile::Circle => {}
         }
         // At the run-out itself both contact points lie at the shoulder by definition, with what rounding leaves of it.
         let (vl, vr) = if self.run_out_at(s.u).is_some() {
@@ -462,10 +540,14 @@ impl Build<'_> {
     /// # Cost
     /// An exact cross section at hand; on a surface that runs out three points of the circle.
     pub(super) fn section_deviation(&self, f: SectionPoint, s: &SectionSolution) -> Result<f64, SolveError> {
-        // Over the band of a chord, v in [−1, 1], |ΔM + v · ΔX| ≤ |ΔM| + |ΔX|; its Y is no part of the surface.
-        if self.definition.is_chord() {
+        // Over the band of a chord and a conic, v in [−1, 1], |ΔM + a(v) · ΔX + b(v) · ΔY| ≤ |ΔM| + |a| · |ΔX| + |b| ·
+        // |ΔY| with the bounds of the profile over the band: 1 and 0 on a chord, whose Y is no part of the surface, 1
+        // and ρ on a conic.
+        let profile = self.definition.profile();
+        if !profile.is_circle() {
             let e = self.fit_point(s)?;
-            return Ok((f.centre - e.centre).length() + (f.x - e.x).length());
+            let (along, across) = profile.band_reach();
+            return Ok((f.centre - e.centre).length() + (f.x - e.x).length() * along + (f.y - e.y).length() * across);
         }
         if !matches!(self.definition.start(), BlendStart::RunOuts(_)) {
             return Ok(Build::deviation(f, self.fit_point(s)?));

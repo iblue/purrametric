@@ -1,14 +1,15 @@
 //! The conic cross section that folds against the circle of the same ball: the same contact points and contact curves,
 //! the arc tangent to the supports at them with its shoulder at rho, the circle itself where rho is that of the circle;
-//! and a conic that does not fold is not supported.
+//! the procedural conic against the fold where both exist, on an edge without symmetry, and without a profile where
+//! its rho varies.
 
-use std::f64::consts::{FRAC_1_SQRT_2, PI};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::seeds;
 use pm_geometry::test_support::plane;
 use pm_geometry::*;
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Box2, Vec2, Vec3};
 
 use crate::prelude::*;
 
@@ -173,14 +174,299 @@ fn the_conic_of_the_circle_is_the_circle() {
     }
 }
 
+/// How close the fit comes to the closed form: its accuracy, doubled for the error between the places of measurement.
+const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
+
+/// How close an exact cross section comes to the closed form: the target of Newton.
+const SECTION_MATCH: f64 = pm_numerics::LINEAR_RESOLUTION / pm_numerics::TARGET_DIVISOR;
+
+/// The rims of the tests on the procedural surface that does not fold: the shoulders of an ellipse, the parabola and a
+/// hyperbola.
+const RHOS: [f64; 3] = [0.2, 0.5, 0.9];
+
+/// The procedural conic against the folded one of the same supports, edge and range: the same ball, the same contact
+/// points, and the points and normals at the same fraction of the band (the fold measures its place as a length, the
+/// procedural surface from −1 to 1).
+fn compare_with_the_fold(left: &Surface, right: &Surface, edge: &Curve, range: (f64, f64), us: &[f64]) {
+    let start = BlendStart::Edge(seeds(left, right, edge, range.0));
+    let supports = (
+        BlendSupport::Surface(left.clone(), NormalSide::Negative),
+        BlendSupport::Surface(right.clone(), NormalSide::Negative),
+    );
+    for rho in RHOS {
+        let section = conic(2.0, rho);
+        let general = Surface::blend(&supports.0, &supports.1, &section, edge, range.0, range.1, false, start)
+            .expect("the procedural conic");
+        let folded = fold(left, right, &section, edge, range);
+        let Surface::Blend(procedural) = &general.surface else {
+            panic!("a blend surface, got {:?}", general.surface)
+        };
+        assert_eq!(procedural.profile(), SectionProfile::conic(rho));
+        assert_eq!(general.contact_places(), (-1.0, 1.0));
+        assert_eq!((general.radius(), general.size()), (None, 2.0));
+        assert!(general.contacts_tangential() && general.edges_smooth());
+        let (lo, hi) = general.section_range();
+        assert!(lo < -1.0 && hi > 1.0);
+        let (vl, vr) = folded.contact_places();
+        for &u in us {
+            let c = procedural.section_at(u).expect("a cross section");
+            assert!(
+                c.ball.dist(folded.centre_at(u)) < SECTION_MATCH,
+                "{rho}: the centre at {u}"
+            );
+            for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
+                let want = folded.contact_at(side, u).expect("folded");
+                assert!(
+                    c.contacts[i].position.dist(want) < SECTION_MATCH,
+                    "{rho}: the contact point {i} at {u}"
+                );
+            }
+            for k in 0..=8 {
+                let fraction = k as f64 / 8.0;
+                let (v_f, v_p) = (vl + (vr - vl) * fraction, -1.0 + 2.0 * fraction);
+                let f = folded.on_surface(u, v_f);
+                let (on_fold, on_fit) = (folded.surface.eval(f.x, f.y), procedural.eval(u, v_p));
+                assert!(
+                    on_fit.dist(on_fold) < FIT_MATCH,
+                    "{rho}: the surface at {u}, {fraction}"
+                );
+                let sign = if folded.normal_reversed { -1.0 } else { 1.0 };
+                let (n_f, n_p) = (folded.surface.normal(f.x, f.y) * sign, procedural.normal(u, v_p));
+                assert!(
+                    n_f.dist(n_p) < 1e-5,
+                    "{rho}: the normal at {u}, {fraction}: {n_f:?} {n_p:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
-fn a_conic_that_does_not_fold_is_not_supported() {
+fn the_procedural_conic_along_the_edge_of_a_box_is_its_extrusion() {
+    let (front, top, edge) = box_edge();
+    compare_with_the_fold(&front, &top, &edge, (0.0, 5.0), &[0.0, 1.3, 5.0]);
+}
+
+#[test]
+fn the_procedural_conic_about_the_rim_of_a_cylinder_is_its_sweep() {
+    let (mantle, top, rim) = rim_of_a_cylinder();
+    compare_with_the_fold(&mantle, &top, &rim, (0.0, 2.0 * PI), &[0.0, 1.0, 3.0]);
+}
+
+/// The rim of a cylinder of radius 5 about z cut by the plane through (0, 0, 3) tilted by [`TILT`] about the y axis,
+/// the material inside and below: the edge is an ellipse, along which the blend has no symmetry.
+fn oblique_rim() -> (Surface, Surface, Curve) {
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let (s, c) = pm_numerics::sin_cos(TILT);
+    let normal = Vec3::new(s, 0.0, c);
+    let cut = plane(Vec3::new(0.0, 0.0, 3.0), normal);
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), normal, Vec3::new(c, 0.0, -s)).expect("a frame");
+    (mantle, cut, Curve::Ellipse(Ellipse::new(frame, 5.0 / c, 5.0)))
+}
+
+/// The tilt of the plane of [`oblique_rim`] against the axis of the cylinder.
+const TILT: f64 = 0.35;
+
+#[test]
+fn a_conic_on_an_edge_without_symmetry_touches_its_supports_with_its_shoulder_at_rho() {
+    let (mantle, cut, rim) = oblique_rim();
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    let supports = [mantle.clone(), cut.clone()];
+    for rho in RHOS {
+        let surface = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(cut.clone(), NormalSide::Negative),
+            conic(1.5, rho),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            start,
+        )
+        .expect("the conic of a ball that fits");
+        assert!(surface.is_closed() && !surface.is_chord());
+        for k in 0..12 {
+            let u = 2.0 * PI * k as f64 / 12.0;
+            let c = surface.section_at(u).expect("a cross section");
+            // The contact points are the feet of the ball, at its radius from it and on their supports.
+            for (i, support) in supports.iter().enumerate() {
+                let contact = c.contacts[i];
+                assert!(
+                    (contact.position.dist(c.ball) - 1.5).abs() < SECTION_MATCH,
+                    "{rho} at {u}: the radius"
+                );
+                let uv = support.uv_of(contact.position, contact.uv).expect("on the support");
+                assert!(support.eval(uv.x, uv.y).dist(contact.position) < SECTION_MATCH);
+                // The surface meets the contact point at its fixed place and is tangent to the support there.
+                let v = if i == 0 { -1.0 } else { 1.0 };
+                assert_eq!(contact.v, v);
+                assert!(
+                    surface.eval(u, v).dist(contact.position) < FIT_MATCH,
+                    "{rho} at {u}: the contact {i}"
+                );
+                let (n, m) = (surface.normal(u, v), support.normal(uv.x, uv.y));
+                assert!(n.cross(m).length() < 1e-5, "{rho} at {u}: tangent to the support {i}");
+            }
+            // The shoulder at rho from the middle of the contact points towards the apex of the tangents.
+            let (l, r) = (c.contacts[0].position, c.contacts[1].position);
+            let arc = ConicArc::of_ball(c.ball, l, r, rho).expect("decided");
+            let middle = (l + r) * 0.5;
+            let shoulder = middle + (arc.apex - middle) * rho;
+            assert!(
+                surface.eval(u, 0.0).dist(shoulder) < FIT_MATCH,
+                "{rho} at {u}: the shoulder"
+            );
+            assert!(c.centre.dist(middle) < SECTION_MATCH && (c.y - (arc.apex - middle)).length() < SECTION_MATCH);
+            // The exact point at a place is the point of the arc there.
+            let exact = surface.exact(u, 0.4).expect("a cross section");
+            assert!(
+                exact.dist(arc.point(0.7)) < SECTION_MATCH,
+                "{rho} at {u}: the exact point"
+            );
+        }
+        // The band of the rim moves forward everywhere.
+        assert_eq!(surface.band_folds(0.0, 2.0 * PI), None);
+        assert!(surface.area_density(1.0, 0.3) > 0.0);
+    }
+}
+
+#[test]
+fn boxes_cones_and_the_nearest_point_hold_for_a_conic() {
+    let (mantle, cut, rim) = oblique_rim();
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    for rho in RHOS {
+        let surface = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(cut.clone(), NormalSide::Negative),
+            conic(1.5, rho),
+            rim.clone(),
+            0.0,
+            2.0 * PI,
+            start,
+        )
+        .expect("the conic of a ball that fits");
+        let (lo, hi) = surface.profile().place_range().expect("a range");
+        let region = Box2::new(Vec2::new(0.3, lo), Vec2::new(FRAC_PI_2 + 0.3, hi));
+        let (bounds, cone, spans) = (
+            surface.bounding_box(region),
+            surface.normal_cone(region),
+            surface.span_boxes(region),
+        );
+        let derivative = surface.derivative_bounds(region).expect("bounds");
+        let higher = surface.higher_derivative_bounds(region).expect("bounds");
+        for i in 0..=8 {
+            for j in 0..=8 {
+                let u = 0.3 + FRAC_PI_2 * i as f64 / 8.0;
+                let v = lo + (hi - lo) * j as f64 / 8.0;
+                let p = surface.eval(u, v);
+                assert!(bounds.distance_to(p) < 1e-9, "{rho}: the box holds {p:?}");
+                assert!(
+                    spans.iter().any(|b| b.distance_to(p) < 1e-9),
+                    "{rho}: a span box holds {p:?}"
+                );
+                assert!(
+                    cone.contains(surface.normal(u, v)),
+                    "{rho}: the cone holds the normal at {u}, {v}"
+                );
+                let d = surface.derivatives(u, v, 3);
+                assert!(d.at(1, 0).length() <= derivative.x + 1e-9 && d.at(0, 1).length() <= derivative.y + 1e-9);
+                for (k, bound) in higher.third.iter().enumerate() {
+                    assert!(
+                        d.at(k, 3 - k).length() <= bound.value() + 1e-9,
+                        "{rho}: the third bound {k}"
+                    );
+                }
+                // A point just off the surface has its foot there.
+                let off = p + surface.normal(u, v) * 0.01;
+                let (uv, distance) = surface.nearest(off, region, 1e-9);
+                assert!(
+                    distance <= 0.01 + 1e-7,
+                    "{rho}: the nearest of {off:?}: {distance} at {uv:?}"
+                );
+            }
+        }
+        // The place of a point of the cross section is the place it came from, and the plane of the section holds it.
+        for v in [-1.0, -0.4, 0.0, 0.8, 1.0] {
+            let p = surface.eval(2.0, v);
+            assert!(
+                (surface.circle(2.0).nearest_place(p) - v).abs() < 1e-9,
+                "{rho}: the place of {v}"
+            );
+            let u = surface
+                .section_through(p, 1.9)
+                .expect("a cross section through the point");
+            assert!(
+                (u - 2.0).abs() < 1e-7,
+                "{rho}: the section through the point at {v}: {u}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_blend_of_a_conic_without_symmetry_answers_for_its_procedural_surface() {
+    let (mantle, cut, rim) = oblique_rim();
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    let section = conic(1.5, 0.7);
+    let blended = Surface::blend(
+        &BlendSupport::Surface(mantle, NormalSide::Negative),
+        &BlendSupport::Surface(cut, NormalSide::Negative),
+        &section,
+        &rim,
+        0.0,
+        2.0 * PI,
+        true,
+        start,
+    )
+    .expect("the conic of a ball that fits");
+    let Some(surface) = blended.procedural() else {
+        panic!(
+            "an ellipse between a cylinder and a plane does not fold, got {:?}",
+            blended.surface
+        )
+    };
+    assert_eq!(blended.contact_places(), (-1.0, 1.0));
+    assert_eq!(
+        blended.section_range(),
+        surface.profile().place_range().expect("a range")
+    );
+    for u in [0.0, 1.0, 2.5, 4.0] {
+        let centre = blended.centre_at(u);
+        let left = blended.contact_at(SupportSide::Left, u).expect("a cross section");
+        let shoulder = surface.eval(u, 0.0);
+        let towards = (shoulder - centre).normalized().expect("apart");
+        // Beyond the arc away from the centre, before it towards the centre.
+        assert!(blended.beyond_section(shoulder + towards * 0.05, u, centre, left) > 0.0);
+        assert!(blended.beyond_section(shoulder - towards * 0.05, u, centre, left) < 0.0);
+        // The place of the parameters of a point of the band is where it lies.
+        let place = blended.place_of(Vec2::new(u, 0.3), u);
+        assert!(
+            (place.x - u).abs() < 1e-12 && (place.y - 0.3).abs() < 1e-12,
+            "{u}: {place:?}"
+        );
+    }
+    // The contact curves lie on the fixed places of the band.
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let curve = blended.contact(side, 0.0, 2.0 * PI).expect("a contact curve");
+        let v = if side == SupportSide::Left { -1.0 } else { 1.0 };
+        for k in 0..=8 {
+            let t = 2.0 * PI * k as f64 / 8.0;
+            assert!((curve.on_blend.eval(t).y - v).abs() < 1e-6, "{side:?} at {t}");
+        }
+    }
+}
+
+#[test]
+fn a_conic_whose_rho_varies_has_no_procedural_surface() {
     let (front, top, edge) = box_edge();
     let start = BlendStart::Edge(seeds(&front, &top, &edge, 0.0));
+    let rho = Law::linear(Sample { at: 0.0, value: 0.4 }, Sample { at: 1.0, value: 0.6 });
     let built = BlendSurface::new(
         BlendSupport::Surface(front, NormalSide::Negative),
         BlendSupport::Surface(top, NormalSide::Negative),
-        conic(2.0, 0.5),
+        Arc::new(BlendSection::conic(Law::Constant(2.0), rho)),
         edge,
         0.0,
         5.0,

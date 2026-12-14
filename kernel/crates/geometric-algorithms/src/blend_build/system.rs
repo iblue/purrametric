@@ -3,18 +3,19 @@
 //! theorem, the march with a step control by the turn of the ball, the first cross section by continuation in the
 //! radius, and the second order of the solution.
 
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendRunOuts, BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, RunOutStart, SectionSolution,
+    BallSize, BlendRunOuts, BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, RunOutStart, SectionProfile,
+    SectionSolution,
 };
 use pm_numerics::{
-    Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, TracedPoints, TracedPolyline, Vec2,
-    Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
-    solve_small,
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS,
+    Newton, SolveError, TracedPoints, TracedPolyline, Vec2, Vec3, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, larger_exact, part_bounds, same_parameter, smaller_exact, solve_small,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
@@ -90,6 +91,17 @@ pub(super) struct SectionPlane {
     tangent_rate: Vec3,
 }
 
+/// The motion of a cross section per radius at a fixed u ([`Build::radius_response`]): of its unknowns, of its contact
+/// points and of the centre of its ball, what a width changes with its radius.
+///
+/// Invariant: all three are those of one solution. Established by [`Build::radius_response`].
+#[derive(Clone, Copy)]
+struct RadiusResponse {
+    x: [f64; 4],
+    contacts: [Vec3; 2],
+    ball: Vec3,
+}
+
 /// The system of a cross section evaluated at one x ([`Build::system_in`]): the offsets of the balls there, the
 /// values, the Jacobian and the partial derivative by u at fixed x.
 ///
@@ -136,7 +148,7 @@ impl Build<'_> {
         let law = match section.as_ref() {
             BlendSection::Ball { .. } => section
                 .ball_radius()
-                .expect("the ball of a procedural surface has a radius ([`BlendDefinition::new`])"),
+                .expect("a ball whose size is no width has a radius ([`BlendDefinition::new`])"),
             // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`Self::sigma`] gives
             // both.
             BlendSection::Chamfer(left, right) => {
@@ -148,6 +160,37 @@ impl Build<'_> {
                 return Ok([size, 0.0, 0.0]);
             }
         };
+        self.course_at(law, u)
+    }
+
+    /// The width of a ball whose contact points lie the course of a width apart ([`BallSize::Width`]) at u, with its
+    /// first two derivatives by u as [`Self::radius`] takes those of a radius ([`Self::course_at`]); empty for every
+    /// other section.
+    ///
+    /// # Errors
+    /// Those of the arc length of the edge.
+    ///
+    /// # Cost
+    /// O(1) for a constant course; one arc length from t0 otherwise.
+    pub(super) fn width(&self, u: f64) -> Result<Option<[f64; 3]>, SolveError> {
+        match self.definition.section().ball_size() {
+            Some(BallSize::Width(law)) => self.course_at(law, u).map(Some),
+            Some(BallSize::Radius(_)) | None => Ok(None),
+        }
+    }
+
+    /// The course `law` of a size at u and its first two derivatives by u: the course at the fraction f = s(u) / L of
+    /// the arc length of the edge from t0, f′ = |E′| / L and f″ = (T · E″) / L, so value′ = law′(f) · f′ and
+    /// value″ = law″(f) · f′² + law′(f) · f″, with the speed of the edge and its change from
+    /// [`Curve::arc_length_from`] ([`Law::derivative`], [`Law::second_derivative`]). A constant course gives
+    /// value′ = value″ = 0 exactly.
+    ///
+    /// # Errors
+    /// Those of the arc length of the edge.
+    ///
+    /// # Cost
+    /// O(1) for a constant course; one arc length from t0 otherwise.
+    fn course_at(&self, law: &Law, u: f64) -> Result<[f64; 3], SolveError> {
         if let Law::Constant(r) = law {
             return Ok([*r, 0.0, 0.0]);
         }
@@ -356,8 +399,23 @@ impl Build<'_> {
         if let Some(limit) = self.run_out_at(u) {
             return Ok(limit.solution);
         }
+        match self.width(u)? {
+            Some(width) => self.solve_width(u, x0, width),
+            None => Ok(self.solve_at_radius(u, x0, self.radius(u)?)?.0),
+        }
+    }
+
+    /// The cross section at u of the ball of the radius `r` (with its first two derivatives by u) solved from the
+    /// start x0, with its derivatives, and the evaluation of the system at the solution: what [`Self::solve`] gives for
+    /// a section of a radius, and each step of the solve of a width ([`Self::solve_width`]).
+    ///
+    /// # Errors
+    /// As for [`Self::solve`].
+    ///
+    /// # Cost
+    /// A Newton solve of the system of four unknowns.
+    fn solve_at_radius(&self, u: f64, x0: [f64; 4], r: [f64; 3]) -> Result<(SectionSolution, Evaluation), SolveError> {
         Trace::count(Counter::BlendSections, 1);
-        let r = self.radius(u)?;
         let plane = self.section_plane(u);
         let orientation = Orientation::default();
         // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
@@ -413,7 +471,7 @@ impl Build<'_> {
         let rate = solve_small(at.jacobian, at.partial.map(|p| -p)).ok_or(SolveError::Singular)?;
         let sa = self.sigma(0) * r[0];
         let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r[1]);
-        Ok(SectionSolution {
+        let solution = SectionSolution {
             u,
             x,
             rate,
@@ -424,7 +482,189 @@ impl Build<'_> {
             radius_accel: r[2],
             contacts: [a.point, b.point],
             contact_rates: [a.su * rate[0] + a.sv * rate[1], b.su * rate[2] + b.sv * rate[3]],
+        };
+        Ok((solution, at))
+    }
+
+    /// The motion of the cross section of the solution `s` (evaluated as `at`) per radius at fixed u: dx/dr =
+    /// −F_x⁻¹ F_r with F_r the derivative of the system by the radius, σ_A n_A − σ_B n_B for the centres and
+    /// σ_A n_A · T for the plane, and with it the motion of the contact points A_r, B_r and of the centre of the ball
+    /// C_r = K_A · x_A,r + σ_A n_A ([`RadiusResponse`]).
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the Jacobian has no inverse.
+    ///
+    /// # Cost
+    /// The tangent of the course at u and one solve of four unknowns.
+    fn radius_response(&self, s: &SectionSolution, at: &Evaluation) -> Result<RadiusResponse, SolveError> {
+        let Offsets { a, b, .. } = at.offsets;
+        let (sa, sb) = (self.sigma(0), self.sigma(1));
+        let tangent = self.section_plane(s.u).tangent;
+        let centres = a.normal * sa - b.normal * sb;
+        let by_radius = [centres.x, centres.y, centres.z, a.normal.dot(tangent) * sa];
+        let x = solve_small(at.jacobian, by_radius.map(|p| -p)).ok_or(SolveError::Singular)?;
+        let r = s.radius;
+        Ok(RadiusResponse {
+            x,
+            contacts: [a.su * x[0] + a.sv * x[1], b.su * x[2] + b.sv * x[3]],
+            ball: (a.su + a.nu * (sa * r)) * x[0] + (a.sv + a.nv * (sa * r)) * x[1] + a.normal * sa,
         })
+    }
+
+    /// The radius of the ball whose contact points lie `width` apart between two planes with the normals of the
+    /// supports at the unknowns x: the contact points lie at C − σ_A r n_A and C − σ_B r n_B, so they lie
+    /// r · |σ_A n_A − σ_B n_B| apart, and r = w / |σ_A n_A − σ_B n_B| ([`pm_geometry::BallSize::radius_of_width`] in
+    /// vector form). Where the supports are not planes, the start of the solve of a width ([`Self::solve_width`]).
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] at a pole of a support; [`SolveError::NotConverged`] where the normals do not turn by
+    /// more than the angular resolution: the supports are tangent there and no ball of the width touches both.
+    ///
+    /// # Cost
+    /// The first derivatives of both supports.
+    fn planar_radius(&self, x: &[f64; 4], width: f64) -> Result<f64, SolveError> {
+        let normal = |side: usize| {
+            self.support_point(side, x[2 * side], x[2 * side + 1])
+                .map(|p| p.normal * self.sigma(side))
+                .ok_or(SolveError::Singular)
+        };
+        let turn = (normal(0)? - normal(1)?).length();
+        match classify(turn, ANGULAR_RESOLUTION) {
+            Comparison::Greater => Ok(width / turn),
+            Comparison::Less | Comparison::Within => Err(SolveError::NotConverged),
+        }
+    }
+
+    /// The cross section at u of a width ([`BallSize::Width`]) of the value and derivatives `width` from the start x0:
+    /// the ball whose contact points lie the width apart. Newton on its radius r for g(r) = |A(r) − B(r)| − w, each
+    /// step a solve of the system of that radius ([`Self::solve_at_radius`]) from the unknowns of the step before,
+    /// with g′(r) = ĝ · (A_r − B_r) ([`Self::radius_response`]), started from the radius of the planar wedge of the
+    /// normals at x0 ([`Self::planar_radius`]) to the target of the corrector, a length. Then the rate of the radius
+    /// from g′(u) = w′: r′ = (w′ − ĝ · (A_u − B_u)) / (ĝ · (A_r − B_r)) with the motion A_u, B_u of the contact points
+    /// at the fixed radius, and the rates of the solution moved by r′ times the response to the radius; the second
+    /// derivative of the radius comes with the second order of the solution ([`Self::width_acceleration`]).
+    ///
+    /// A radius whose system has no solve is no iterate ([`Newton::solve_held`]): the step to it is shrunk.
+    ///
+    /// # Errors
+    /// Those of the planar radius and of the solve at it; [`SolveError::NotConverged`] where Newton on the radius does
+    /// not converge, the radius ends within the linear resolution of 0, or the contact points coincide;
+    /// [`SolveError::Singular`] where the width does not change with the radius (ĝ · (A_r − B_r) = 0).
+    ///
+    /// # Cost
+    /// A few solves of the system of four unknowns, each a Newton warm started from the one before, and a solve of
+    /// four unknowns per step for the response to the radius.
+    fn solve_width(&self, u: f64, x0: [f64; 4], width: [f64; 3]) -> Result<SectionSolution, SolveError> {
+        let start = RefCell::new(x0);
+        let at_radius = |r: f64| -> Result<(SectionSolution, RadiusResponse, f64, f64), SolveError> {
+            let (s, at) = self.solve_at_radius(u, *start.borrow(), [r, 0.0, 0.0])?;
+            *start.borrow_mut() = s.x;
+            let response = self.radius_response(&s, &at)?;
+            let apart = s.contacts[0] - s.contacts[1];
+            let along = apart.normalized().ok_or(SolveError::NotConverged)?;
+            let slope = along.dot(response.contacts[0] - response.contacts[1]);
+            Ok((s, response, apart.length() - width[0], slope))
+        };
+        let planar = self.planar_radius(&x0, width[0])?;
+        // A radius whose system has no solve is no iterate: Newton shrinks the step to it, and where the start radius
+        // has none, the failure of its solve is the failure of the width.
+        let failure = Cell::new(None);
+        let solved = Newton::solve_held(
+            |r: &[f64; 1]| match at_radius(r[0]) {
+                Ok((_, _, gap, slope)) => ([gap], [[slope]], true),
+                Err(e) => {
+                    failure.set(Some(e));
+                    ([0.0], [[0.0]], false)
+                }
+            },
+            [planar],
+            ([0.0], [f64::INFINITY]),
+            CORRECTOR_TARGET,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        );
+        let [r] = match solved {
+            Err(SolveError::Unheld) => {
+                return Err(failure
+                    .get()
+                    .expect("a start that is not held is one whose solve failed"));
+            }
+            other => other?,
+        };
+        match classify(r, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let (s, response, _, slope) = at_radius(r)?;
+        if compare_exact(
+            slope,
+            0.0,
+            "a rate of a width, zero only where the radius moves nothing",
+        ) == Ordering::Equal
+        {
+            return Err(SolveError::Singular);
+        }
+        let along = (s.contacts[0] - s.contacts[1])
+            .normalized()
+            .ok_or(SolveError::NotConverged)?;
+        let r1 = (width[1] - along.dot(s.contact_rates[0] - s.contact_rates[1])) / slope;
+        Ok(SectionSolution {
+            rate: std::array::from_fn(|i| s.rate[i] + response.x[i] * r1),
+            ball_rate: s.ball_rate + response.ball * r1,
+            radius_rate: r1,
+            contact_rates: [
+                s.contact_rates[0] + response.contacts[0] * r1,
+                s.contact_rates[1] + response.contacts[1] * r1,
+            ],
+            ..s
+        })
+    }
+
+    /// The second derivative of the radius of a width ([`BallSize::Width`]) along the solution `s`, from
+    /// g″(u) = w″ for g = |D|, D = A − B: g″ = ĝ · D″ + (|D′|² − (ĝ · D′)²) / |D|, with D″ = D″₀ + (A_r − B_r) · r″,
+    /// D″₀ the second derivative of the contact points at r″ = 0 (A″ = K_A · x″₀ + S_A″[x′_A, x′_A] from
+    /// [`Self::accelerations`]) and x″ = x″₀ + x_r · r″ linear in it ([`Self::radius_response`]).
+    ///
+    /// # Preconditions
+    /// The section is a width and `s` its solution ([`Self::solve_width`]).
+    ///
+    /// # Errors
+    /// Those of [`Self::accelerations`] and of the response to the radius; [`SolveError::Singular`] where the width
+    /// does not change with the radius.
+    ///
+    /// # Cost
+    /// That of [`Self::accelerations`] and of the second derivatives of both supports, a solve of the system once more.
+    pub(super) fn width_acceleration(&self, s: &SectionSolution) -> Result<f64, SolveError> {
+        let width = self.width(s.u)?.expect("the section of a width has a width");
+        let still = SectionSolution {
+            radius_accel: 0.0,
+            ..*s
+        };
+        let (accel, _) = self.accelerations(&still)?;
+        let (_, at) = self.solve_at_radius(s.u, s.x, [s.radius, s.radius_rate, 0.0])?;
+        let response = self.radius_response(s, &at)?;
+        let contact_accel = |side: usize| -> Result<Vec3, SolveError> {
+            let (point, bend) = self
+                .support_bent(side, s.x[2 * side], s.x[2 * side + 1])
+                .ok_or(SolveError::Singular)?;
+            let w = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
+            Ok(point.su * accel[2 * side] + point.sv * accel[2 * side + 1] + bend.along(&point, w, [0.0; 3]))
+        };
+        let d = s.contacts[0] - s.contacts[1];
+        let d_rate = s.contact_rates[0] - s.contact_rates[1];
+        let d_accel = contact_accel(0)? - contact_accel(1)?;
+        let length = d.length();
+        let along = d * (1.0 / length);
+        let slope = along.dot(response.contacts[0] - response.contacts[1]);
+        if compare_exact(
+            slope,
+            0.0,
+            "a rate of a width, zero only where the radius moves nothing",
+        ) == Ordering::Equal
+        {
+            return Err(SolveError::Singular);
+        }
+        let across = (d_rate.dot(d_rate) - along.dot(d_rate) * along.dot(d_rate)) / length;
+        Ok((width[2] - across - along.dot(d_accel)) / slope)
     }
 
     /// The residual the solve of a cross section corrects to: [`CORRECTOR_TARGET`] over the amplification of the system
@@ -786,8 +1026,12 @@ impl Build<'_> {
         seeds: [Vec2; 2],
         grown: &mut Vec<Vec3>,
     ) -> Result<SectionSolution, SolveError> {
-        let r = self.radius(at)?;
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
+        // A width grows the ball of its planar wedge at the edge, from which its solve finds its own radius.
+        let r = match self.width(at)? {
+            Some(width) => [self.planar_radius(&x, width[0])?, 0.0, 0.0],
+            None => self.radius(at)?,
+        };
         let (lower, upper) = self.bounds(&x);
         let plane = self.section_plane(at);
         let orientation = Orientation::default();
@@ -828,13 +1072,25 @@ impl Build<'_> {
             Tagged::value("contact.point", TracedPoints::new(s.contacts.to_vec())),
         ];
         if let Ok(section) = self.cross_section(s) {
-            values.push(if self.definition.is_chord() {
-                Tagged::value("ball", TracedPolyline::new(vec![s.contacts[0], s.contacts[1]]))
-            } else {
-                Tagged::value(
+            let profile = self.definition.profile();
+            values.push(match profile {
+                SectionProfile::Chord => Tagged::value("ball", TracedPolyline::new(vec![s.contacts[0], s.contacts[1]])),
+                SectionProfile::Circle => Tagged::value(
                     "ball",
                     TracedPolyline::arc(section.centre, section.x, section.y, (0.0, TAU), DRAWN_CHORDS),
-                )
+                ),
+                // The curve over its band, from the left contact point at −1 to the right one at 1.
+                SectionProfile::Conic { .. } => Tagged::value(
+                    "ball",
+                    TracedPolyline::new(
+                        part_bounds(-1.0, 1.0, DRAWN_CHORDS)
+                            .map(|v| {
+                                let (a, b) = profile.point(v);
+                                section.centre + section.x * a + section.y * b
+                            })
+                            .collect(),
+                    ),
+                ),
             });
         }
         values

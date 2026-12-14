@@ -19,7 +19,8 @@ use pm_numerics::{
 };
 
 use super::{
-    BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, SectionShape, section_derivatives,
+    ARC_POINTS, BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, SectionProfile, SectionShape,
+    section_derivatives,
 };
 use crate::bernstein::derivative_coefficient_ranges;
 use crate::eval::SurfaceEval;
@@ -79,27 +80,44 @@ pub(super) struct SpanBound {
 }
 
 impl SpanIndex {
-    /// The spans of `fit` with their bounds. A span lies in the convex hull of the Bézier points of the fit over it
-    /// (the cross section of each a circle about its centre, an ellipse for its x and y), so its box is the union of the
-    /// boxes of those circles ([`SectionPoint::circle_box`]); and S_u = M′ + cos v · X′ + sin v · Y′ is a convex
-    /// combination of the differences of the Bézier points times degree / width, so |S_u| ≤ that times the largest
-    /// |ΔM| + [`SectionPoint::largest_radius`] of ΔX, ΔY ([`crate::bernstein::Segment::derivative_bound`] in that
-    /// seminorm), for every v. Along the axis of the middle circle each of those circles reaches its centre ± the
-    /// amplitude of its x and y along the axis ([`Wave::amplitude`]), so the surface lies in the slab of their union:
-    /// thin where the circles of the span stand across the axis as the cross sections do, its width the length of the
-    /// span along the spine and the tilt of the circles. The centres M of the span lie in the box of the centres of
-    /// those points, which are the Bézier points of the centres.
+    /// The spans of `fit` with their bounds, for the cross sections of the profile `profile`. A span lies in the convex
+    /// hull of the Bézier points of the fit over it: on a circle the cross section of each a circle about its centre
+    /// (an ellipse for its x and y), so its box is the union of the boxes of those circles
+    /// ([`SectionPoint::circle_box`]); on a chord and a conic the hull of the patch of the span over the range of the
+    /// profile, so its box is that of their control points. S_u = M′ + a(v) · X′ + b(v) · Y′ is a convex combination of
+    /// the differences of the Bézier points times degree / width, so |S_u| ≤ that times the largest |ΔM| + reach ·
+    /// [`SectionPoint::largest_radius`] of ΔX, ΔY ([`crate::bernstein::Segment::derivative_bound`] in that seminorm),
+    /// reach the bound of √(a² + b²) over the range of the profile ([`SectionProfile::reaches`], 1 on a circle; on a
+    /// chord |a| ≤ [`CHORD_PLACE_REACH`] times |ΔX|), for every v. Along the axis of the middle circle each of those
+    /// circles reaches its centre ± the amplitude of its x and y along the axis ([`Wave::amplitude`]), so the surface
+    /// lies in the slab of their union: thin where the circles of the span stand across the axis as the cross sections
+    /// do, its width the length of the span along the spine and the tilt of the circles; a chord and a conic have no
+    /// slab. The centres M of the span lie in the box of the centres of those points, which are the Bézier points of
+    /// the centres.
     ///
     /// # Cost
-    /// Per span a cut of its piece to it, a box and a slab of six circles, a bound of the speed and an evaluation of
-    /// the fit; the tree O(n log n).
-    pub(super) fn new(fit: &SectionFit, chord: bool) -> SpanIndex {
+    /// Per span a cut of its piece to it, a box and a slab of six circles (or the control points of a patch), a bound
+    /// of the speed and an evaluation of the fit; the tree O(n log n).
+    pub(super) fn new(fit: &SectionFit, profile: SectionProfile) -> SpanIndex {
         let (lo, hi) = fit.spline.range();
         let ends = fit.spline.spans(lo, hi);
         let mut spans = Vec::with_capacity(ends.len() - 1);
         let mut boxes = Vec::with_capacity(ends.len() - 1);
         let mut centre_points = Vec::with_capacity(ends.len() - 1);
         let mut centre_rounding = Vec::with_capacity(ends.len() - 1);
+        // The pieces of a profile with a range over the whole of it, whose patches bound a span over every v, and the
+        // bound of √(a² + b²) over every v by which the axes enter the speed (|a| on a chord).
+        let pieces = profile
+            .place_range()
+            .map(|(lo, hi)| profile.pieces(lo, hi))
+            .unwrap_or_default();
+        let reach = match profile {
+            SectionProfile::Circle => 1.0,
+            SectionProfile::Chord => CHORD_PLACE_REACH,
+            SectionProfile::Conic { .. } => profile
+                .place_range()
+                .map_or(f64::INFINITY, |(lo, hi)| profile.reaches(Range::new(lo, hi))[0].value()),
+        };
         for w in ends.windows(2) {
             let segment = fit.spline.segment_over(w[0], w[1]);
             let mut centres = [Vec3::ZERO; PIECE_POINTS];
@@ -108,15 +126,17 @@ impl SpanIndex {
             }
             centre_rounding.push(centre_rounding_of(fit, &centres, (w[0], w[1])));
             centre_points.push(centres);
-            boxes.push(segment.hull().fold(Box3::empty(), |b, p| {
-                b.union(&if chord {
-                    Box3::from_points([p.centre - p.x * CHORD_PLACE_REACH, p.centre + p.x * CHORD_PLACE_REACH])
-                } else {
-                    p.circle_box()
-                })
+            boxes.push(segment.hull().fold(Box3::empty(), |b, p| match profile {
+                SectionProfile::Circle => b.union(&p.circle_box()),
+                SectionProfile::Chord | SectionProfile::Conic { .. } => pieces.iter().fold(b, |b, piece| {
+                    (0..ARC_POINTS).fold(b, |b, k| {
+                        let point = piece.numerator((p.centre, p.x, p.y), k) * (1.0 / piece.weights[k]);
+                        b.union(&Box3::from_point(point))
+                    })
+                }),
             }));
             let middle = fit.spline.eval((w[0] + w[1]) / 2.0);
-            let (axis, along) = match middle.x.cross(middle.y).normalized().filter(|_| !chord) {
+            let (axis, along) = match middle.x.cross(middle.y).normalized().filter(|_| profile.is_circle()) {
                 Some(axis) => {
                     let along = segment.hull().map(|p| {
                         let wave = Wave::new(p.centre.dot(axis), p.x.dot(axis), p.y.dot(axis));
@@ -134,17 +154,18 @@ impl SpanIndex {
                 hi: w[1],
                 speed: segment.derivative_bound(|d: SectionPoint| {
                     d.centre.length()
-                        + if chord {
-                            CHORD_PLACE_REACH * d.x.length()
-                        } else {
-                            d.largest_radius()
-                        }
+                        + reach
+                            * if profile.reads_y() {
+                                d.largest_radius()
+                            } else {
+                                d.x.length()
+                            }
                 }),
                 middle: SectionCircle {
                     centre: middle.centre,
                     x: middle.x,
                     y: middle.y,
-                    chord,
+                    profile,
                 },
                 axis,
                 along,
@@ -289,7 +310,7 @@ impl BlendSurface {
             compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
             "the accuracy of the nearest point is positive, got {accuracy}"
         );
-        // A chord ends at its reach: the bounds of its spans hold up to there.
+        // A chord and a conic end at the range of their profile: the bounds of their spans hold up to there.
         let mut search = Search {
             blend: self,
             p,
@@ -351,7 +372,8 @@ impl BlendSurface {
     }
 
     /// `region` cut in u to the data of the fit ([`BlendSurface::held_at_ends`]), beyond which the surface has no
-    /// points, and with the range of v of a chord held to its reach, where the bounds of its spans hold.
+    /// points, and with the range of v of a chord and a conic held to the range of the profile, where the bounds of
+    /// their spans hold.
     ///
     /// # Preconditions
     /// `region` meets the data of the fit in u.
@@ -366,15 +388,15 @@ impl BlendSurface {
             "the region of a search on a blend surface meets its data {:?}, got {region:?}",
             self.data_range()
         );
-        if !self.is_chord() {
+        let Some((lo, hi)) = self.profile().place_range() else {
             return region;
-        }
+        };
         let held = |v: f64| {
             clamp_exact(
                 v,
-                -CHORD_PLACE_REACH,
-                CHORD_PLACE_REACH,
-                "a place held to the fixed ends of a chord, whose ends are the bounds",
+                lo,
+                hi,
+                "a place held to the fixed ends of a profile, whose ends are the bounds",
             )
         };
         Box2::new(
@@ -413,7 +435,7 @@ impl Search<'_> {
         let chunks = blend.chunks_over(u0, u1);
         let indices: Vec<&SpanIndex> = chunks
             .iter()
-            .map(|(fit, _)| fit.spans.get_or_build(|| SpanIndex::new(fit, blend.is_chord())))
+            .map(|(fit, _)| fit.spans.get_or_build(|| SpanIndex::new(fit, blend.profile())))
             .collect();
         let q = search.q;
         let mut walks: Vec<_> = indices
@@ -538,7 +560,7 @@ impl Search<'_> {
         let fitted = self.blend.shaped(u, 1);
         let circle = self.blend.definition.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
-        let d = section_derivatives(&fitted, v, 1, circle.chord, |p| p, |d| d);
+        let d = section_derivatives(&fitted, v, 1, &circle.profile, |p| p, |d| d);
         let offset = d.at(0, 0) - self.q;
         let slope = offset.dot(d.at(1, 0));
         let (before, after) = self
@@ -561,13 +583,13 @@ impl Search<'_> {
     /// minimizers and, from below, the largest. With S = M + cos v · X + sin v · Y and S_u = M′ + cos v · X′ +
     /// sin v · Y′, g is a trigonometric polynomial of degree 2 in v, whose extremes over the arc lie at its ends or
     /// where its derivative vanishes. For a constant radius, whose surface is tangent to the ball along the circle,
-    /// g = 0 on the whole circle. None where the point lies off the axis, and on a chord, whose nearest place is
-    /// always determined.
+    /// g = 0 on the whole circle. None where the point lies off the axis, and on a chord and a conic, whose nearest
+    /// place is always determined: their curves have no axis from which every point lies equally far.
     ///
     /// # Cost
     /// O(1) and a test off the axis; on it the roots of a trigonometric polynomial of degree 2 and a few allocations.
     fn slopes_over_the_arc(&self, fitted: &[SectionShape; 4], circle: &SectionCircle) -> Option<(f64, f64)> {
-        if circle.chord {
+        if !circle.profile.is_circle() {
             return None;
         }
         let axis = circle.x.cross(circle.y).normalized()?;
@@ -617,7 +639,7 @@ impl Search<'_> {
         let circle = self.blend.definition.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let ([slope, _], h) =
-            section_derivatives(&fitted, v, 2, circle.chord, |p| p, |d| d).squared_distance_derivatives(self.q);
+            section_derivatives(&fitted, v, 2, &circle.profile, |p| p, |d| d).squared_distance_derivatives(self.q);
         let curvature = if free {
             h[0][0] - h[0][1] * h[0][1] / h[1][1]
         } else {
@@ -780,14 +802,14 @@ mod tests {
             crate::test_support::blend_fixtures::growing(),
         ] {
             let fit = s.core_fit();
-            let index = SpanIndex::new(fit, false);
+            let index = SpanIndex::new(fit, SectionProfile::Circle);
             for (k, span) in index.spans.iter().enumerate() {
                 for i in 0..=8 {
                     let u = span.lo + (span.hi - span.lo) * i as f64 / 8.0;
                     let fitted = fit.shape.derivatives_at(u, 1);
                     for j in 0..32 {
                         let v = TAU * j as f64 / 32.0;
-                        let d = section_derivatives(&fitted, v, 1, false, |p| p, |d| d);
+                        let d = section_derivatives(&fitted, v, 1, &SectionProfile::Circle, |p| p, |d| d);
                         let p = d.at(0, 0);
                         assert!(
                             index.boxes[k].expanded(1e-12).contains(p),
@@ -813,7 +835,7 @@ mod tests {
     fn the_spans_of_a_chunk_cover_it_in_order() {
         let s = crate::test_support::blend_fixtures::rim_round();
         let fit = s.core_fit();
-        let index = SpanIndex::new(fit, false);
+        let index = SpanIndex::new(fit, SectionProfile::Circle);
         let (lo, hi) = fit.spline.range();
         assert!(index.spans.len() > 2, "a curved edge has several spans");
         assert_eq!(index.spans[0].lo, lo);

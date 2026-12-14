@@ -20,7 +20,9 @@ use pm_trace::{Module, Tagged, Trace, TraceValue};
 
 use crate::blend_conic::ConicArc;
 use crate::blend_curvature::{CurvatureArc, SpringJet};
-use crate::blend_surface::{BlendGuide, BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
+use crate::blend_surface::{
+    BlendGuide, BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection, SectionProfile,
+};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -1580,7 +1582,8 @@ impl ContactCurve {
 /// exact because whoever builds the surface knows them, where a later projection would be slower and approximate.
 ///
 /// Invariant: folded (`symmetry` set), `surface` is the analytic type of the cross section at `t_ref` moved by the
-/// symmetry; otherwise it is a [`Surface::Blend`], and the cross section is circular. The contact points at `t_ref` lie
+/// symmetry; otherwise it is a [`Surface::Blend`], and the cross section a circle, a chord or a conic, the profiles of
+/// such a surface ([`SectionProfile`]). The contact points at `t_ref` lie
 /// on their supports at the distance of the section from the centre (its radius, or its offset of that side), the left
 /// one at negative, the right one at positive place on the cross section. Established by `Surface::blend` and
 /// `Blended::new`.
@@ -1618,8 +1621,8 @@ pub struct Blended {
 enum CrossShape {
     /// A circle about the centre; v is the angle from the shoulder point, periodic.
     Arc { radius: f64 },
-    /// The conic arc between the contact points ([`ConicArc`]); v is linear in its parameter, ±half the distance of the
-    /// contact points at them.
+    /// The conic arc between the contact points ([`ConicArc`]); v is linear in its parameter, folded ±half the
+    /// distance of the contact points at them, on a blend surface ±1 ([`SectionProfile::Conic`]).
     Conic {
         /// The arc at the reference.
         arc: ConicArc,
@@ -3065,22 +3068,36 @@ impl Blended {
             s.clone()
         });
         let radius = (c.contacts[0].position - c.ball).length();
-        let shape = if surface.is_chord() {
-            let offsets = [SupportSide::Left, SupportSide::Right]
-                .map(|side| (c.contacts[side.index()].position - c.ball).length());
-            CrossShape::Chord {
-                offsets,
-                middle: c.centre,
-                along: c.x,
-                range: (-CHORD_PLACE_REACH, CHORD_PLACE_REACH),
+        let (shape, shoulder) = match surface.profile() {
+            SectionProfile::Chord => {
+                let offsets = [SupportSide::Left, SupportSide::Right]
+                    .map(|side| (c.contacts[side.index()].position - c.ball).length());
+                let shape = CrossShape::Chord {
+                    offsets,
+                    middle: c.centre,
+                    along: c.x,
+                    range: (-CHORD_PLACE_REACH, CHORD_PLACE_REACH),
+                };
+                (shape, c.y)
             }
-        } else {
-            CrossShape::Arc { radius }
-        };
-        let shoulder = if surface.is_chord() {
-            c.y
-        } else {
-            c.x.normalized().expect("the circle of a cross section has a radius")
+            SectionProfile::Circle => (
+                CrossShape::Arc { radius },
+                c.x.normalized().expect("the circle of a cross section has a radius"),
+            ),
+            SectionProfile::Conic { weight, .. } => {
+                let range = surface
+                    .profile()
+                    .place_range()
+                    .expect("the profile of a conic has a range");
+                let arc = ConicArc::of_ball_weighted(c.ball, c.centre - c.x, c.centre + c.x, weight)
+                    .expect("the build solved the cross section of a conic where its apex is decided");
+                let shape = CrossShape::Conic { arc, radius, range };
+                (
+                    shape,
+                    c.y.normalized()
+                        .expect("the apex of a conic lies off the middle of its contact points"),
+                )
+            }
         };
         Blended {
             surface: Surface::Blend(Arc::new(surface)),
@@ -3463,8 +3480,10 @@ impl Blended {
 
     /// The signed distance of `x` beyond the cross section at u, away from the centre: on a circle the distance from
     /// the centre less the radius, on a chord the distance from the line of the chord along its normal away from the
-    /// centre, on a conic the distance from the arc along the ray from the centre ([`ConicArc::beyond`]). Positive where `x` lies beyond the sheet, seen from the centre, negative on the side of the centre. On a
-    /// blend surface the cross section of the exact solve at u, without one the one at the reference.
+    /// centre, on a conic the distance from the arc along the ray from the centre ([`ConicArc::beyond`]). Positive
+    /// where `x` lies beyond the sheet, seen from the centre, negative on the side of the centre. On a blend surface
+    /// the cross section of the fit at u (the line and the conic) or the radius of the exact ball; folded the cross
+    /// section at the reference moved along the edge.
     ///
     /// Which side of the sheet a point lies on, in the cross section, for every kind.
     ///
@@ -3525,11 +3544,18 @@ impl Blended {
                     (x - motion.apply_point(*middle)).dot(motion.apply_vector(self.shoulder))
                 }
             },
-            // A conic folds always ([`BallCurve::Conic`] has no procedural surface).
-            CrossShape::Conic { arc, .. } => {
-                let motion = self.folded().motion(u - self.t_ref);
-                arc.transformed(&motion).beyond(x, centre)
-            }
+            // On a blend surface the conic of the fitted cross section at u; folded the arc moved along the edge.
+            CrossShape::Conic { arc, .. } => match self.procedural() {
+                Some(b) => {
+                    let line = b.circle(u);
+                    arc.on_triangle(line.centre - line.x, line.centre + line.y, line.centre + line.x)
+                        .beyond(x, centre)
+                }
+                None => {
+                    let motion = self.folded().motion(u - self.t_ref);
+                    arc.transformed(&motion).beyond(x, centre)
+                }
+            },
             // A curvature-continuous curve folds always as well.
             CrossShape::Curvature { arc, .. } => {
                 let motion = self.folded().motion(u - self.t_ref);
@@ -3541,7 +3567,8 @@ impl Blended {
     /// By how much the place v on this cross section grows per place on the cross section of `other` where the two
     /// share one: 1 on circles, whose place is an angle; on a chord the width between the contact places over that of
     /// `other`, since a chord that folds measures its place as a length and a procedural one from −1 to 1; the same on
-    /// a conic, whose place is linear in the parameter of its arc, scaled to the distance of its contact points.
+    /// a conic, whose place is linear in the parameter of its arc, folded scaled to the distance of its contact points
+    /// and procedural from −1 to 1.
     ///
     /// What a cross curve shared by two pieces of a chain needs to be a line of both surfaces.
     ///
@@ -3854,7 +3881,7 @@ impl Blended {
             (u, self.folded().motion(self.t_ref - u).apply_point(p))
         };
         match &self.shape {
-            CrossShape::Conic { arc, .. } => {
+            CrossShape::Conic { arc, .. } if self.procedural().is_none() => {
                 let (u, back) = through();
                 return Vec2::new(u, arc.place_of(back));
             }
@@ -3862,7 +3889,7 @@ impl Blended {
                 let (u, back) = through();
                 return Vec2::new(u, arc.place_of(back));
             }
-            CrossShape::Arc { .. } | CrossShape::Chord { .. } => {}
+            CrossShape::Arc { .. } | CrossShape::Chord { .. } | CrossShape::Conic { .. } => {}
         }
         let near = self.on_surface(near_u, 0.0);
         let s = self

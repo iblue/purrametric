@@ -39,7 +39,7 @@ use pm_geometry::{
     SupportSide,
 };
 use pm_numerics::{
-    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, cos, same_parameter, sin,
+    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
 };
 
 mod blended;
@@ -81,6 +81,8 @@ mod spine_tests;
 pub(crate) mod tests;
 #[cfg(test)]
 mod tube_tests;
+#[cfg(test)]
+mod width_tests;
 
 #[cfg(test)]
 pub(crate) use chunks::nearest_solution;
@@ -706,10 +708,8 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
 
     fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError> {
         let c = self.section_at(u)?;
-        if self.is_chord() {
-            return Ok(self.placement().apply_point(c.centre + c.x * v));
-        }
-        Ok(self.placement().apply_point(c.centre + c.x * cos(v) + c.y * sin(v)))
+        let (a, b) = self.profile().point(v);
+        Ok(self.placement().apply_point(c.centre + c.x * a + c.y * b))
     }
 
     fn contact(&self, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError> {
