@@ -8,11 +8,12 @@
 //! |---|---|
 //! | side face of a line | the plane through the line, tilted by the draft angle against the direction |
 //! | side face of an arc or a circle | the cone about the axis of the circle with the draft angle as its half opening angle |
-//! | side edge at a tangential join | the common generator of both faces, a line |
+//! | side face of an ellipse or a spline | the swept ruling: the line through each point of the edge tilted by the draft angle in the plane across the edge there, carried along it without a turn about its tangent, the drafted surface of its straight extrusion ([`GeometricAlgorithmsSurface::drafted`]) |
+//! | side edge at a tangential join | the common generator of both faces, a line; beside an ellipse or a spline its ruling at the vertex |
 //! | side edge between two lines | the line in which their planes meet |
 //! | side edge between a line and an arc, or two arcs | the conic in which their surfaces meet, exact as a rational quadratic curve: a plane meets a cone in a conic of the plane, and two cones with parallel axes and the same angle meet in a plane, because the squares of the height cancel in the difference of their equations |
 //! | copy of an edge at the start | the edge as it is |
-//! | copy of an edge at the end | the edge moved along its normal: a parallel line, a concentric circle of the radius grown or shrunk, cut where the side edges reach the end |
+//! | copy of an edge at the end | the edge moved along its normal: a parallel line, a concentric circle of the radius grown or shrunk, cut where the side edges reach the end; for an ellipse or a spline the parameter line of its swept ruling at the end fitted in space, a NURBS curve in the plane of the cap |
 //! | caps | the face of the profile, and the face of the moved edges at the end |
 //!
 //! **One rule for every corner.** At height s the corner is the crossing of the two moved edges next to it. In the
@@ -25,7 +26,11 @@
 //! **Checked at the end.** A drafted body is valid where its end is: the length of a line between two corners and the
 //! radius of a circle are linear in the height, so positive between two positive values; a corner exists over the
 //! whole height where D does (its minimum over the height in closed form); a boundary that overlaps itself somewhere
-//! overlaps further, because every edge moves at the same rate in the same sense relative to the face.
+//! overlaps further, because every edge moves at the same rate in the same sense relative to the face. An ellipse or a
+//! spline is checked over the whole height: its swept ruling is proven regular over the side face, else its moved copy
+//! reaches a centre of its curvature on the way ([`SweepError::DraftCollapses`]). A corner beside one is built where
+//! the join is tangential; a sharp one would have as its side edge the curve in which the swept ruling meets the
+//! surface of the neighbour, which has no closed form ([`SweepError::Unsupported`]).
 //!
 //! **A loop that closes.** A loop ends where its moved copy encloses no area any more: its side faces meet in what
 //! remains of it. Built where that is a point ([`LoopEnd::Apex`]): a circle alone that shrinks to its centre (a cone
@@ -43,14 +48,15 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+use pm_geometric_algorithms::Draft as NeutralDraft;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    AnalyticSurface, Circle, Cone, Curve, CurveEval, Frame, KnotVector, Line, Line2, NurbsCurve, PCurve, PCurveEval,
-    Plane, Surface, SurfaceEval, unroll,
+    AnalyticSurface, Circle, Cone, Curve, CurveEval, ExtrusionSurface, Frame, KnotVector, Line, Line2, NormalSide,
+    NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval, unroll,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan, atan2,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan, atan2,
     classify, compare_exact, compare_with_tolerance, cos, largest_tolerance, smallest_exact, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
@@ -69,10 +75,11 @@ use crate::unnamed;
 /// edge of the profile: what [`Swept::Drafted`] holds.
 ///
 /// Invariant: `start` is the copy of the edge at the start on `surface`, `end` the moved copy at the end; both run with
-/// the parameter of the edge (a moved line and a concentric circle keep it). Established by [`drafted_edge`].
+/// the parameter of the edge (a moved line, a concentric circle and a parameter line of the swept ruling keep it).
+/// Established by [`drafted_edge`].
 #[derive(Clone, Debug)]
 pub(crate) struct DraftedSide {
-    /// The plane or the cone.
+    /// The plane, the cone or the swept ruling.
     pub(crate) surface: Surface,
     /// The copy of the edge at the start, in the parameter plane.
     pub(crate) start: PCurve,
@@ -90,6 +97,9 @@ enum Shape {
     /// A circle about `centre` of `radius`, whose radius grows by `rate` per unit of height (`taper` where the face lies
     /// inside the circle, −`taper` where it lies outside).
     Circle { centre: Vec3, radius: f64, rate: f64 },
+    /// An ellipse or a spline, whose side face is its swept ruling: its moved copies are parameter lines of that
+    /// surface, without a closed form a sharp corner beside it could be found by.
+    Swept,
 }
 
 /// An edge of the profile with what the draft makes of it.
@@ -99,9 +109,12 @@ struct DraftedEdge {
     shape: Shape,
     /// Its side face.
     side: DraftedSide,
-    /// Its moved copy at the end, over the whole curve: a line or a circle in the parameter of the edge; none for a
-    /// circle that shrinks to its centre by the end.
+    /// Its moved copy at the end, over the whole curve: a line, a circle or the fit of the parameter line of a swept
+    /// ruling, in the parameter of the edge; none for a circle that shrinks to its centre by the end.
     end_curve: Option<Curve>,
+    /// How far the moved copy lies from the rim at the end of the side face at most: 0 where it is the rim (a line, a
+    /// circle), the deviation of the fit for a swept ruling.
+    deviation: f64,
 }
 
 /// Where a loop of the profile ends, by the rule of the module.
@@ -346,7 +359,7 @@ fn built(
     for &e in p.edges.iter().filter(|e| !closed(loop_of[e])) {
         ends.insert(e, end_range(world, e, &edges[&e], &corners, draft)?);
     }
-    check_end(p, &edges, &ends, &corners, draft)?;
+    check_end(world, p, &edges, &ends, &corners, draft)?;
 
     let mut face_name = |world: &World, cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
     let start_cap = face_name(world, SweepCell::Cap(face.face, SweepEnd::Start));
@@ -400,7 +413,13 @@ fn built(
         };
         let end = (at(&top_vertex, data.start()), at(&top_vertex, data.end()));
         let moved = name(world, SweepCell::EdgeCopy(e, 1));
-        let top = world.add_edge(curve.clone(), t0, t1, end.0, end.1, data.tol(), moved);
+        // A line and a circle are the rims of their side faces; the fit of the moved copy of an ellipse or a spline
+        // lies as far from the rim of its swept ruling as the fit deviates.
+        let tol = match edges[&e].shape {
+            Shape::Line { .. } | Shape::Circle { .. } => data.tol(),
+            Shape::Swept => Some(largest_tolerance(data.tol().into_iter().chain([edges[&e].deviation]))),
+        };
+        let top = world.add_edge(curve.clone(), t0, t1, end.0, end.1, tol, moved);
         top_edge.insert(e, top);
     }
     // Per vertex its side edge, and its curve in the parameter plane of the side face of each edge beside it.
@@ -548,7 +567,7 @@ fn outward(world: &World, e: EdgeId, direction: Direction, t: f64, normal: Vec3)
 /// copy, none for a circle that shrinks to its centre by the end.
 ///
 /// # Errors
-/// [`SweepError::Unsupported`] for an edge that is neither a line nor a circle.
+/// Those of [`swept_edge`] for an edge that is neither a line nor a circle.
 fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -> Result<DraftedEdge, SweepError> {
     let edge = world.edge(e);
     let n = draft.direction;
@@ -578,6 +597,7 @@ fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -
                 shape,
                 side,
                 end_curve: Some(end_curve),
+                deviation: 0.0,
             })
         }
         Curve::Circle(circle) => {
@@ -619,10 +639,78 @@ fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -
                 rate,
             };
             let side = side_of(Surface::Cone(cone), start, end, edge.curve(), middle, n);
-            Ok(DraftedEdge { shape, side, end_curve })
+            Ok(DraftedEdge {
+                shape,
+                side,
+                end_curve,
+                deviation: 0.0,
+            })
         }
-        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => Err(SweepError::Unsupported(e, 0)),
+        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => swept_edge(world, e, direction, draft),
     }
+}
+
+/// The edge `e` of the profile, an ellipse, a spline or another curve without a drafted surface of a closed form, whose
+/// lane runs `direction`, under the draft: its side face the drafted surface of its straight extrusion about the plane
+/// of the profile ([`GeometricAlgorithmsSurface::drafted`]), the line through each point of the edge tilted by the
+/// draft angle in the plane across the edge, out of the face where the draft goes outward, carried along the edge
+/// without a turn about its tangent; its moved copy the parameter line of that surface at the height of the end,
+/// fitted in space with the parameter of the edge (periodic for a ring), a NURBS curve in the plane of the end.
+///
+/// The drafted surface takes the length along the straight lines of the extrusion to that along its rulings, so that
+/// the end at the height h lies at the length h / cos α along the rulings, α the draft angle.
+///
+/// # Errors
+/// [`SweepError::Unsupported`] where the edge has no drafted surface: it leaves the plane of the profile or has no
+/// spine ([`pm_geometric_algorithms::DraftRefusal`]), or where the fit of its moved copy does not reach its accuracy;
+/// [`SweepError::DraftCollapses`] where the swept ruling is not proven regular over the side face: the moved copy
+/// reaches a centre of curvature of the edge before the end.
+///
+/// # Cost
+/// The drafted surface (a sweep surface, or the spine of a curve without its higher derivatives fitted), the proof of
+/// its regularity over the side face and the fit of the moved copy.
+fn swept_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -> Result<DraftedEdge, SweepError> {
+    let edge = world.edge(e);
+    let n = draft.direction;
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let middle = 0.5 * (t0 + t1);
+    let curve = edge.curve();
+    let angle = atan(draft.taper.abs());
+    let reach = draft.height / cos(angle);
+    let straight = Surface::Extrusion(Arc::new(ExtrusionSurface::new(curve.clone(), n)));
+    // The part narrows along the pull: against the travel where the boundary moves outward, along it inward.
+    let widening = compare_exact(draft.taper, 0.0, "a taper as given, which is not 0") == Ordering::Greater;
+    let pull = if widening { -n } else { n };
+    let out = outward(world, e, direction, middle, draft.normal);
+    // The straight side face faces out of the face or into it, never along its boundary.
+    let outside = match classify(straight.normal(middle, 0.0).dot(out), ANGULAR_RESOLUTION) {
+        Comparison::Greater => NormalSide::Positive,
+        Comparison::Less => NormalSide::Negative,
+        Comparison::Within => panic!("the extrusion of an edge of a planar profile along its normal faces across it"),
+    };
+    let region = Box2::new(Vec2::new(t0, 0.0), Vec2::new(t1, reach));
+    let neutral = NeutralDraft::new(curve.eval(middle), pull, angle);
+    let (surface, map) = straight
+        .drafted(region, &neutral, outside, draft.tol)
+        .map_err(|_| SweepError::Unsupported(e, 0))?;
+    let corners = [(t0, 0.0), (t1, 0.0), (t0, reach), (t1, reach)].map(|(u, v)| map.global(Vec2::new(u, v)));
+    if !surface.is_proven_regular_over(Box2::from_points(corners)) {
+        return Err(SweepError::DraftCollapses(e));
+    }
+    let rim = |along: f64| PCurve::Line2(Line2::new(map.global(Vec2::new(0.0, along)), map.x()));
+    let (start, end) = (rim(0.0), rim(reach));
+    let on_side = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), end.clone())));
+    let ring = edge.start().is_none();
+    let (fit, deviation) = on_side
+        .fitted(t0, t1, ring)
+        .map_err(|_| SweepError::Unsupported(e, 0))?;
+    let side = side_of(surface, start, end, curve, middle, n);
+    Ok(DraftedEdge {
+        shape: Shape::Swept,
+        side,
+        end_curve: Some(Curve::Nurbs(Arc::new(fit))),
+        deviation,
+    })
 }
 
 /// The side face on `surface` with the rims `start` and `end` of the edge on `curve`, its normal compared at the middle
@@ -795,9 +883,12 @@ fn loop_end(
 /// the rate of the taper), so a(s) is too. The sign of β, and of v − cₐ along ŵ, is that of a quantity a sharp corner
 /// keeps away from 0: it is 0 only where the line or the second circle is tangent to the circle at v.
 ///
+/// A sharp corner beside an ellipse or a spline has no track of a closed form: the moved edges meet where the swept
+/// ruling meets the surface of the neighbour.
+///
 /// # Errors
 /// [`SweepError::DraftCollapses`] with the incoming edge for two lines that turn back on each other, whose moved lines
-/// do not meet.
+/// do not meet; [`SweepError::Unsupported`] with the ellipse or the spline at a sharp corner beside one.
 fn corner_track(
     world: &World,
     v: VertexId,
@@ -832,6 +923,8 @@ fn corner_track(
         if side == Ordering::Greater { 1.0 } else { -1.0 }
     };
     match (edges[&incoming.edge].shape, edges[&outgoing.edge].shape) {
+        (Shape::Swept, _) => Err(SweepError::Unsupported(incoming.edge, 0)),
+        (_, Shape::Swept) => Err(SweepError::Unsupported(outgoing.edge, 0)),
         (Shape::Line { outward: a, .. }, Shape::Line { outward: b, .. }) => {
             let opening = 1.0 + a.dot(b);
             // The normals of two lines that turn back on each other are opposite: their moved lines never meet.
@@ -940,7 +1033,8 @@ fn rail_curve(track: &Track, h: f64, tol: f64) -> (Curve, (f64, f64)) {
 /// The curve of the side edge of `corner` in the parameter plane of the side face `side`, whose edge has the parameter
 /// `at_vertex` at the vertex, with the deviation of the curve: exact on a plane
 /// ([`GeometricAlgorithmsCurve::on_plane`]), fitted on a cone from the parameters of its points unrolled next to the
-/// vertex ([`Surface::fit_pcurve`]).
+/// vertex ([`Surface::fit_pcurve`]), and on a swept ruling, beside which every corner is tangential, the ruling at the
+/// vertex: the parameter line through the points of the rims there, exact.
 ///
 /// # Errors
 /// [`pm_numerics::SolveError`] where the fit does not converge.
@@ -953,16 +1047,23 @@ fn rail_pcurve(corner: &Corner, side: &DraftedSide, at_vertex: f64) -> Result<(P
             side.surface
                 .fit_pcurve(vec![r0, r1], None, |t| Ok(cone.uv_of(corner.curve.eval(t), near)))
         }
-        other => panic!("a drafted side face lies on a plane or a cone, not on {other:?}"),
+        Surface::Sweep(_) => {
+            let (from, to) = (side.start.eval(at_vertex), side.end.eval(at_vertex));
+            let rate = (to - from) * (1.0 / (r1 - r0));
+            Ok((PCurve::Line2(Line2::new(from - rate * r0, rate)), 0.0))
+        }
+        other => panic!("a drafted side face lies on a plane, a cone or a swept ruling, not on {other:?}"),
     }
 }
 
 /// The range of the moved copy of the edge `e` at the end, between the corners at its vertices: a line from the
 /// projection of the one corner to that of the other, an arc between their angles unrolled next to those of the edge;
-/// the range of the edge for a ring.
+/// the range of the edge for a ring and for an ellipse or a spline, whose corners are tangential and whose moved copy,
+/// a parameter line of its swept ruling, keeps the parameter of the edge.
 ///
 /// # Errors
-/// [`SweepError::DraftCollapses`] where the moved copy is no longer than the minimum size, or runs backwards.
+/// [`SweepError::DraftCollapses`] where the moved copy is no longer than the minimum size, or runs backwards; for an
+/// ellipse or a spline also where its length does not converge, which proves no length.
 fn end_range(
     world: &World,
     e: EdgeId,
@@ -971,14 +1072,23 @@ fn end_range(
     draft: &Draft,
 ) -> Result<(f64, f64), SweepError> {
     let edge = world.edge(e);
-    let (Some(start), Some(end)) = (edge.start(), edge.end()) else {
-        return Ok((edge.t0(), edge.t1()));
-    };
-    let (from, to) = (corners[&start.id()].top, corners[&end.id()].top);
     let curve = drafted
         .end_curve
         .as_ref()
         .expect("an edge of a loop that stays open has a moved copy at the end");
+    if let Shape::Swept = drafted.shape {
+        let length = curve
+            .length(edge.t0(), edge.t1())
+            .map_err(|_| SweepError::DraftCollapses(e))?;
+        return match compare_with_tolerance(length, MIN_FEATURE_FACTOR * draft.tol, draft.tol) {
+            Comparison::Greater => Ok((edge.t0(), edge.t1())),
+            Comparison::Within | Comparison::Less => Err(SweepError::DraftCollapses(e)),
+        };
+    }
+    let (Some(start), Some(end)) = (edge.start(), edge.end()) else {
+        return Ok((edge.t0(), edge.t1()));
+    };
+    let (from, to) = (corners[&start.id()].top, corners[&end.id()].top);
     let (t0, t1, length) = match curve {
         Curve::Line(line) => {
             let at = |p: Vec3| (p - line.origin()).dot(line.direction());
@@ -1004,7 +1114,7 @@ fn end_range(
 
 /// Checks that the moved copies of the edges at the end, those with a range in `ends` (of the loops that stay open),
 /// bound a face: no two of them meet elsewhere than at the corner between two that follow each other in a loop
-/// ([`first_meeting`]).
+/// ([`first_meeting`]), the moved copy of a ring edge following itself at its start.
 ///
 /// # Errors
 /// [`SweepError::DraftCrosses`] with the first two edges whose moved copies meet.
@@ -1012,6 +1122,7 @@ fn end_range(
 /// # Cost
 /// As [`first_meeting`] for the edges of the profile.
 fn check_end(
+    world: &World,
     p: &Profile,
     edges: &BTreeMap<EdgeId, DraftedEdge>,
     ends: &BTreeMap<EdgeId, (f64, f64)>,
@@ -1032,19 +1143,26 @@ fn check_end(
         })
         .collect();
     let index = |e: EdgeId| open.iter().position(|&x| x == e);
-    let joints: Vec<SpanJoint> = p
-        .vertices
+    let rings = open
         .iter()
-        .filter_map(|v| {
-            let (incoming, outgoing) = p.joins[v].through().expect("a vertex inside a closed loop");
-            Some(SpanJoint {
-                first: index(incoming.edge)?,
-                second: index(outgoing.edge)?,
-                point: corners[v].top,
-                tol: draft.tol,
-            })
+        .enumerate()
+        .filter(|&(_, &e)| world.edge(e).start().is_none())
+        .map(|(i, _)| SpanJoint {
+            first: i,
+            second: i,
+            point: spans[i].curve.eval(spans[i].t0),
+            tol: draft.tol,
+        });
+    let corners_met = p.vertices.iter().filter_map(|v| {
+        let (incoming, outgoing) = p.joins[v].through().expect("a vertex inside a closed loop");
+        Some(SpanJoint {
+            first: index(incoming.edge)?,
+            second: index(outgoing.edge)?,
+            point: corners[v].top,
+            tol: draft.tol,
         })
-        .collect();
+    });
+    let joints: Vec<SpanJoint> = rings.chain(corners_met).collect();
     match first_meeting(&spans, &joints, &|_, _, _| true) {
         Some((i, j)) => Err(SweepError::DraftCrosses(open[i], open[j])),
         None => Ok(()),
