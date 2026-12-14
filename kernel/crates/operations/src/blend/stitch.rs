@@ -419,6 +419,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     }
     let body = world.face(sheet.supports[0]).body().id();
     let shells = world.body(body).shells().count();
+    // The rim of a sheet body before anything is split: its edges with one lane, which keep their one lane where no
+    // blend reaches them.
+    let sheet_rim: BTreeSet<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.data().lane_count() == 1)
+        .map(|e| e.id())
+        .collect();
     let body_faces: Vec<FaceId> = {
         let mut faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
         faces.sort_unstable();
@@ -1491,6 +1499,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         &lost,
         &cuts,
         &free_edges,
+        &sheet_rim,
         &edge_ranges,
         &|e| sheet_body.key(e),
     );
@@ -6567,7 +6576,8 @@ pub(super) fn align(
         .collect()
 }
 
-/// C6, the choice: which regions stay so that every edge has exactly two lanes, which run against each other. A region
+/// C6, the choice: which regions stay so that every edge has exactly two lanes, which run against each other, but for
+/// an edge of the rim of a sheet body (`rim`) that no region uses, which keeps its one lane. A region
 /// at a free curve of the sheet goes; a region in the wedge of another blend of the round goes
 /// ([`in_another_wedge`]), the first decision for every region; at a cut between two pieces that meet in no mitre inside a common support, of the regions still
 /// open the one of each on the side of the edge of the other goes; then an edge with one lane of the body asks for
@@ -6590,6 +6600,7 @@ fn choose(
     lost: &BTreeSet<FaceId>,
     cuts: &[SewCut],
     free_edges: &BTreeSet<EdgeId>,
+    rim: &BTreeSet<EdgeId>,
     edge_ranges: &[(f64, f64)],
     key: &dyn Fn(EdgeId) -> EdgeId,
 ) -> Result<Vec<bool>, BlendError> {
@@ -6750,12 +6761,14 @@ fn choose(
             wrong.push(x.middle());
         }
     }
-    // Every edge of a face that stays, also one no region uses (it loses a lane with the lost faces, or is a rim of
-    // the sheet no region took): the body would be open there.
+    // Every edge of a face that stays, also one no region uses, keeps the lanes it had: two, or the one of an edge of
+    // the rim of a sheet body (`rim`). With fewer it loses a lane with the lost faces, or is a rim of the blend's
+    // sheet no region took: the body would be open there.
     for f in world.body(body).faces().filter(|f| !lost.contains(&f.id())) {
         for l in f.lanes() {
             let e = l.edge().id();
-            if !at_edge.contains_key(&e) && lanes_of(e).len() != 2 {
+            let had = if rim.contains(&e) { 1 } else { 2 };
+            if !at_edge.contains_key(&e) && lanes_of(e).len() != had {
                 let x = world.edge(e);
                 wrong.push(x.middle());
             }

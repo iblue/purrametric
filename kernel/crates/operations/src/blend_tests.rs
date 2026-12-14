@@ -133,7 +133,7 @@ pub(crate) fn blend_sections(
 
 /// Asserts that the blend of the mirror image of `body` (`image`, in `mirrored`) ended as the blend of the body
 /// (`result`, in `world`): with an error of the same kind, or with a body of as many faces, edges and vertices, that
-/// passes the full check if the body does, and has its volume.
+/// passes the full check if the body does, and has its volume (a sheet its area).
 fn assert_mirrored_alike(
     world: &World,
     result: &Result<BlendResult, BlendError>,
@@ -171,11 +171,18 @@ fn assert_mirrored_alike(
             "the full check of the mirror image"
         );
     }
-    let volume = |w: &World| w.body(body).mass_properties(VOLUME_TARGET * 1000.0).map(|m| m.volume);
-    if let (Ok(v), Ok(m)) = (volume(&named), volume(mirrored)) {
+    // The measure of a solid is its volume, that of a sheet its area.
+    let measure = |w: &World| {
+        let b = w.body(body);
+        match b.kind() {
+            pm_topology::BodyKind::Solid => b.mass_properties(VOLUME_TARGET * 1000.0).map(|m| m.volume),
+            pm_topology::BodyKind::Sheet => b.area(VOLUME_TARGET * 1000.0),
+        }
+    };
+    if let (Ok(v), Ok(m)) = (measure(&named), measure(mirrored)) {
         assert!(
             (m - v).abs() <= 1e-6 * v.abs(),
-            "the volume {m} of the mirror image against {v}"
+            "the measure {m} of the mirror image against {v}"
         );
     }
 }
@@ -211,6 +218,50 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
     assert_eq!(result.faces.len(), 1);
     assert_eq!(world.body(body).faces().count(), 7);
     assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * 4.0 * 10.0);
+}
+
+#[test]
+fn a_round_inside_an_open_box_keeps_the_rim_of_the_sheet() {
+    // The cube without its bottom is a sheet whose rim, the four edges at z = 0, has one lane each. The round of its
+    // top edge along x at y = 0 with r = 2 reaches none of them: the sheet keeps its rim, and its faces are those of
+    // the round of the closed cube, the general case, without the bottom of area 100.
+    let bottom_of = |world: &World, body: BodyId| {
+        world
+            .body(body)
+            .faces()
+            .find(|f| {
+                f.lanes()
+                    .flat_map(|l| l.edge().vertices())
+                    .all(|v| v.point().z.abs() < 1e-9)
+            })
+            .map(|f| f.id())
+            .expect("the bottom of the cube")
+    };
+    let area = |world: &World, body: BodyId| world.body(body).area(VOLUME_TARGET * 1000.0).expect("converges");
+    let top_front = Vec3::new(0.0, 0.0, 10.0);
+    let mut closed = World::new();
+    let solid = cube(&mut closed);
+    let edge = edge_between(&closed, solid, top_front, Vec3::new(10.0, 0.0, 10.0));
+    fillet(&mut closed, solid, &[(vec![edge], 2.0)]).expect("the blend of the closed cube succeeds");
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let bottom = bottom_of(&world, body);
+    world.delete_faces(&[bottom]);
+    let edge = edge_between(&world, body, top_front, Vec3::new(10.0, 0.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend of the open box succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).kind(), pm_topology::BodyKind::Sheet);
+    assert_eq!(world.body(body).faces().count(), 6);
+    let rim = world.body(body).edges().filter(|e| e.data().lane_count() == 1).count();
+    assert_eq!(rim, 4, "the rim of the sheet");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the sheet");
+    let expected = area(&closed, solid) - 100.0;
+    let got = area(&world, body);
+    assert!(
+        (got - expected).abs() <= 1e-6 * expected,
+        "area {got} against {expected}"
+    );
 }
 
 #[test]
