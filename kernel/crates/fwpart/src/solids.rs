@@ -18,9 +18,9 @@ use pm_features::{
     AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, ControlPlace, DEFAULT_CURVATURE_SHAPE,
     DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
     Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LipFeature,
-    LipKind, LoftFeature, LoftPoints, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition,
-    PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature,
-    ThinWall, ToolOperation, TransformFeature,
+    LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
+    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature, ThinWall, ToolOperation,
+    TransformFeature,
 };
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
@@ -332,7 +332,7 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Unresolved`] if the sketch has no region or one does not resolve.
-    fn regions(&self, sketch: &OldSketch) -> Result<Vec<Reference>, TranslationError> {
+    pub(super) fn regions(&self, sketch: &OldSketch) -> Result<Vec<Reference>, TranslationError> {
         let entry = self
             .state()
             .sketch(&sketch.feature)
@@ -1030,58 +1030,9 @@ impl Builder {
         self.swept(f, Token::Sweep, surface, profile, &make)
     }
 
-    /// An old `loft` through the profiles of sketches, without guides, as a Loft.
-    ///
-    /// # Errors
-    /// [`TranslationError::Unsupported`] for guides, edge profiles, a centre line, connectors (`connectors`, a start
-    /// point on a profile) and a condition at an end (`startNormal`, `startTangent`, `endNormal`, `endTangent` other
-    /// than none or `false`), which the translation does not map.
-    pub(super) fn loft(&mut self, f: &OldFeature<'_>) -> Step {
-        let listed = |key: &str| f.get(key).and_then(Value::as_array).is_some_and(|l| !l.is_empty());
-        if listed("guides") || f.get("profiles").is_some() || f.get("centreLine").is_some() {
-            return Err(unsupported("a loft with guides, edge profiles or a centre line"));
-        }
-        if f.get("connectors")
-            .and_then(Value::as_array)
-            .is_some_and(|c| c.iter().any(|x| !x.is_null()))
-        {
-            return Err(unsupported("a loft with connectors"));
-        }
-        for key in ["startNormal", "startTangent", "endNormal", "endTangent"] {
-            if f.get(key).is_some_and(|v| v.as_bool() != Some(false)) {
-                return Err(unsupported(format!("a loft with {key}")));
-            }
-        }
-        // The continuity at an end the old loft read only with a tangent there, the following of the normal only
-        // along a centre line.
-        f.unused(&["startContinuity", "endContinuity", "followNormal"]);
-        let surface = f.flag("surface");
-        let mut profile = Vec::new();
-        for id in f.strings("sketches") {
-            let sketch = self.old_sketch(Some(id))?.clone();
-            profile.extend(if surface {
-                self.curves(&sketch, None)?
-            } else {
-                self.regions(&sketch)?
-            });
-        }
-        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
-            Feature::Loft(LoftFeature::new(
-                name,
-                profile,
-                None,
-                Vec::new(),
-                Vec::new(),
-                LoftPoints::NONE,
-                result,
-            ))
-        };
-        self.swept(f, Token::Loft, surface, profile, &make)
-    }
-
     /// Inserts the feature `make` builds for the old feature `f` that sweeps `profile`: as a surface, its sheets the
     /// old sheet of `f`; as a solid, a tool of the old operation on the solid ([`Builder::add_tool`]).
-    fn swept(
+    pub(super) fn swept(
         &mut self,
         f: &OldFeature<'_>,
         token: Token,

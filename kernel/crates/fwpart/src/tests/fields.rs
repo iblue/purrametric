@@ -199,6 +199,4 @@ fn a_sweep_along_guides_and_a_loft_with_connectors_or_an_end_condition_are_unsup
     };
     assert!(unsupported(loft("connectors", json!([null, 0.85]))).contains("connectors"));
     assert!(unsupported(loft("startNormal", json!(1))).contains("startNormal"));
-    // Guides of curves, which are objects, are guides as well.
-    assert!(unsupported(loft("guides", guides)).contains("guides"));
 }

@@ -8,7 +8,8 @@
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, held by the constraints of the kernel for what the old solver held |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
 //! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch; a `surfaceExtrude` of `curves`, Edges and curve features, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
-//! | `sweep`, `loft` | Sweep, Loft |
+//! | `sweep` | Sweep |
+//! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
 //! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit (module `surfaces`) |
@@ -85,7 +86,7 @@
 //! another mode, of an end of another kind, of the type the feature was switched from) is marked as judged and changes
 //! nothing. Thus a chamfer of equal distances passes its `distance2` and `angle`, a plane offset from a plane the
 //! fields of the other modes, a Delete Face that deletes or patches how the mode `fill` would have filled; a sweep
-//! along guides and a loft with connectors or a condition at an end are unsupported.
+//! along guides and a loft with connectors and no guides or with a condition at an end are unsupported.
 //!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
@@ -128,6 +129,7 @@ mod curves;
 mod document;
 mod freeform;
 mod locate;
+mod loft;
 mod patterns;
 mod sketch;
 mod solids;
