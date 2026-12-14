@@ -59,6 +59,10 @@ EXACT = 1e-6
 FOLDER_DEPTH = 3
 # The memory limit of a process that does not compile, and of one that does (the rule of the project).
 MEMORY_LIMIT = "6G"
+# The memory limit of one translation: the parts of the sets take well under a gigabyte to translate and measure, and
+# a translation that grows past this has run away; several of them run side by side (`--jobs`, and several checkouts
+# measuring at once), so the limit of the project for one process would let them exhaust the machine.
+TRANSLATE_MEMORY_LIMIT = "3G"
 BUILD_MEMORY_LIMIT = "8G"
 # The seconds the earlier kernel gets for one file; its slowest files of the sets at hand take half an hour.
 EARLIER_TIMEOUT = 7200
@@ -160,7 +164,7 @@ def translate(binary, located):
     (`--jobs`), and the results do not depend on the number of threads."""
     command = [binary, "translate-fwpart", "--measure", located]
     environment = dict(os.environ, RAYON_NUM_THREADS=str(THREADS_PER_FILE))
-    done = subprocess.run(limited(MEMORY_LIMIT, TRANSLATE_TIMEOUT, command), stdout=subprocess.DEVNULL,
+    done = subprocess.run(limited(TRANSLATE_MEMORY_LIMIT, TRANSLATE_TIMEOUT, command), stdout=subprocess.DEVNULL,
                           stderr=subprocess.PIPE, text=True, env=environment)
     stops, notes, measure = [], [], None
     for line in done.stderr.strip().splitlines():
