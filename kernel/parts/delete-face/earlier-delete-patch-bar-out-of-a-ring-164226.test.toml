@@ -1,0 +1,23 @@
+# Checked against closed forms that do not use the kernel. The ring of radii R = 60.947393453362835 and
+# r = 47.26383228476962, 10 deep, keeps the part of the bar inside its hole: x from x0 = 6.077839324670151 to the inner
+# circle, z from z1 = −7.122756613034076 to z2 = 10.175698620995627. Section of that part: the integral of
+# √(r² − z²) − x0 over [z1, z2], [z/2·√(r² − z²) + r²/2·asin(z/r)] − x0·(z2 − z1) = 707.4336710463. Volume
+# 10·(π·(R² − r²) + 707.4336710463) = 53592.3680625026 (the earlier kernel 53592.368062502544). Area: the front and
+# the back, 2·(π·(R² − r²) + 707.43…), the outer side 2πR·10, the inner side less the arc the bar covers,
+# (2πr − r·(asin(z2/r) − asin(z1/r)))·10, and the three faces of the bar in the hole,
+# 10·((√(r² − z2²) − x0) + (√(r² − z1²) − x0) + (z2 − z1)): 18323.7481521267. Centroid: the moments of the section of
+# the bar, the integrals of (r² − z² − x0²)/2 and of z·(√(r² − z²) − x0), over the section of the whole:
+# (3.5016013856, 5, 0.1988707088), the middle of the depth in y. Seven faces; the circles of the outer side are rings
+# without vertices, the hole leaves genus 1.
+description = "The fixture delete-patch-bar-out-of-a-ring-164226 of the earlier code base, translated feature by feature (pm-testing translate-fwpart): a ring of radii 60.947 and 47.264, 10 deep, with a bar through its wall from inside its hole to beyond it, and the three faces of the bar outside the ring deleted with Delete and Patch. Around the gap lie the front, the outer side, the back and the outer side again: the outer side grows over the gap from both ends until it meets itself, along a slit that goes, the arcs of the front and the back close into circles, and the part of the bar inside the hole stays. The earlier result: 53592.368 (volume)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 14
+vertices = 8
+genus = 1
+volume = 53592.36806250257
+area = 18323.748152126722
+centroid = [3.501601385596509, 5.0, 0.1988707087903816]

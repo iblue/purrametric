@@ -1558,7 +1558,7 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
                 let sides = [moving[0].side_at(uv[0]), moving[1].side_at(uv[1]), in_plane];
                 let found = MeetingPoint::at_distances(sides, point).ok()?;
                 let feet = [found.feet[0], found.feet[1]];
-                ((0..2).all(|face| within_reach(&moving[face].surface, reach[face], feet[face]))
+                ((0..2).all(|face| moving[face].surface.region_holds(reach[face], feet[face]))
                     && grows_to(lanes[k], moving[k], t, uv[k], found.position, ring.tolerance()))
                 .then_some(Beside {
                     position: found.position,
@@ -1742,7 +1742,10 @@ fn side_of_ring(lane: LaneRef<'_>, point: Vec3, tol: f64) -> Ordering {
 
 /// The reach of the face `face` around a gap: the image of its box in the parameter plane of its base surface, with
 /// the feet on that surface of the points of the gap `points`, each sought from the place of the base surface given
-/// with it, widened by `room` ([`Needed::widened`]). A point without a foot is not held.
+/// with it, a place of the boundary of the face beside the gap, and taken in the turn of a periodic surface at that
+/// place, widened by `room` ([`Needed::widened`]). The gap lies beyond the boundary of the face there, not on its box:
+/// a face around most of a turn (the side of a column around a bar through it) has the gap in the rest of the turn.
+/// A point without a foot is not held.
 ///
 /// # Cost
 /// A projection onto the base surface per point.
@@ -1751,16 +1754,10 @@ fn reach_around(face: &Moving, points: impl IntoIterator<Item = (Vec3, Vec2)>, r
     let mut held = Needed::of(face);
     for (point, near) in points {
         if let Ok(foot) = face.surface.foot(point, near, domain, PROJECTION_TARGET) {
-            held.hold(face.surface.unrolled(foot, face.own.center()));
+            held.hold(face.surface.unrolled(foot, near));
         }
     }
     held.widened(&face.surface, room)
-}
-
-/// Whether the place `uv` of the surface `surface` lies within the reach `reach` of a face on it ([`reach_around`]), in
-/// the turn of the reach on a periodic surface.
-fn within_reach(surface: &Surface, reach: Box2, uv: Vec2) -> bool {
-    reach.contains(surface.unrolled(uv, reach.center()))
 }
 
 /// Where a corner of a face of a skin ends: the point at which its two new edges meet on the offset of the face.
@@ -2820,7 +2817,7 @@ fn vertex_points<'w>(
             reaches
                 .iter()
                 .filter(|(of, ..)| *of == face)
-                .all(|&(_, surface, held)| within_reach(surface, held, uv))
+                .all(|&(_, surface, held)| surface.region_holds(held, uv))
         })
     };
     let points: Vec<Option<CornerPoint>> = corners
@@ -2872,9 +2869,6 @@ fn vertex_points<'w>(
         ones,
     }
 }
-
-/// The ends of an edge: two, its start and its end. A node at which no more ends of edges lie is that of one edge alone.
-const ENDS_OF_AN_EDGE: usize = 2;
 
 /// The faces, and the edges, at each vertex of a pair that meets ([`met_with`]): three, a closed fan of three faces,
 /// each a loop of two sides between the two vertices (the wedge of three lenses where the rim of a column crosses a
@@ -3721,9 +3715,10 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         // The edges and the nodes in the order they first occur in the loops of the faces.
         let mut edge_ids: Vec<EdgeId> = Vec::new();
         let mut vertex_ids: Vec<VertexId> = Vec::new();
-        // The edges outside the gaps that join two vertices of one node, and per node the ends of edges at it.
+        // The edges outside the gaps that join two vertices of one node, and the edges that are the one edge of a loop
+        // outside the gaps.
         let mut closing: Vec<(EdgeId, VertexId)> = Vec::new();
-        let mut ends_at: BTreeMap<VertexId, usize> = BTreeMap::new();
+        let mut alone: BTreeSet<EdgeId> = BTreeSet::new();
         // The loops all of whose lanes lie on edges of the gaps, each by its face and its node.
         let mut inner: Vec<(FaceId, Option<VertexId>)> = Vec::new();
         for &face in faces {
@@ -3732,14 +3727,14 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 if lane_loop.iter().all(|lane| gaps.closes(lane.edge().id())) {
                     continue;
                 }
-                let mut kept = false;
+                let mut kept: Vec<EdgeId> = Vec::new();
                 for &lane in &lane_loop {
                     if gaps.holds_edge(lane.edge().id()) {
                         continue;
                     }
                     // The other edge of a face of two edges that vanishes is drawn into the one of the lower ID.
                     let edge = world.edge(gaps.kept_of(lane.edge().id()));
-                    kept = true;
+                    kept.push(edge.id());
                     if !edge_ids.contains(&edge.id()) {
                         edge_ids.push(edge.id());
                         let nodes: Vec<VertexId> = gaps
@@ -3755,17 +3750,19 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                             closing.push((edge.id(), *a));
                         }
                         for node in nodes {
-                            *ends_at.entry(node).or_default() += 1;
                             if !vertex_ids.contains(&node) {
                                 vertex_ids.push(node);
                             }
                         }
                     }
                 }
+                if let [edge] = kept[..] {
+                    alone.insert(edge);
+                }
                 // A loop of a face that loses every edge to the gaps beside it, the face not vanishing itself, is the
                 // inner loop of an annulus at a node, which the new edges of the node replace. A face without loops (a
                 // whole sphere) has no edge to lose: its image is the whole of its image surface.
-                if !kept {
+                if kept.is_empty() {
                     inner.push((face, gaps.node_of_loop(&lane_loop)));
                 }
             }
@@ -3783,9 +3780,11 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 _ => Stop::Fails(gaps.first_cause().unwrap_or(SkinError::LoopsPass(face))),
             });
         }
-        // An edge outside a gap that joins two of its vertices closes on the node. Alone at the node it is the one
-        // edge of the two faces around the gap and runs on into itself; beside another edge the gap is no disk, and
-        // the edge joins two corners of one cycle of an annulus, or the gap is not closed.
+        // An edge outside a gap that joins two of its vertices closes on the node. Where it is the one edge of a loop
+        // of a face outside the gaps, the corner of that face runs from one of its ends to the other through the gap,
+        // and the edge runs on into itself there (alone at the node it is that of the two faces around the gap);
+        // otherwise the gap is no disk, and the edge joins two corners of one cycle of an annulus, or the gap is not
+        // closed.
         for (edge, node) in closing {
             let annulus = || {
                 matches!(
@@ -3793,7 +3792,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     Some(split::Around::Annulus(_))
                 )
             };
-            if ends_at[&node] != ENDS_OF_AN_EDGE && !annulus() {
+            if !alone.contains(&edge) && !annulus() {
                 return Err(Stop::Fails(at_node(node, SkinError::Collapses(edge))));
             }
         }
@@ -5454,12 +5453,32 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
 /// Merges the faces of the new body of `skin` across its new edges between two points of a vertex that run between two
 /// faces on one surface facing one side: two faces that are one face of the image, joined by the split of a vertex
 /// along a curve on their surface ([`split`]), are one face, and that edge goes with the edges it split where they
-/// run on through its ends ([`crate::merge::merge_faces_along`]). The maps of `skin` name the face and the edges that
-/// are left, and lose the edges between the two and the vertices that are gone.
+/// run on through its ends ([`crate::merge::merge_faces_along`]). One face that lay around a node twice, joined to
+/// itself so, has that edge in one loop on both sides: a slit, which goes ([`World::remove_slit`]), and with it the
+/// two points where they carry no shape then ([`merged_at`]). The maps of `skin` name the face and the edges that are
+/// left, and lose the edges between the two and the vertices that are gone.
 ///
 /// # Cost
-/// Per new edge between points of a vertex its two faces; per merge that of [`crate::merge::merge_faces_along`].
+/// Per new edge between points of a vertex its two faces; per merge that of [`crate::merge::merge_faces_along`], per
+/// slit O(length of its loop).
 fn made_one(world: &mut World, skin: &mut Skin) {
+    let slits: Vec<EdgeId> = skin
+        .corners
+        .iter()
+        .map(|&(_, edge)| edge)
+        .filter(|&edge| world.edge(edge).is_slit())
+        .collect();
+    if !slits.is_empty() {
+        let ends: BTreeSet<VertexId> = slits
+            .iter()
+            .flat_map(|&edge| world.edge(edge).vertices().map(|v| v.id()).collect::<Vec<_>>())
+            .collect();
+        for &edge in &slits {
+            world.remove_slit(edge);
+        }
+        skin.corners.retain(|(_, edge)| !slits.contains(edge));
+        merged_at(world, skin, &ends);
+    }
     let joining: Vec<EdgeId> = skin
         .corners
         .iter()

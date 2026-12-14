@@ -15,7 +15,7 @@
 //! | open | the corners of two neighbours end at different points of their edge | their edge ends at the first of the two; from there to the other one the face that reaches further is bounded by a free edge on the same curve |
 //! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours; where the two points are one, the new neighbours meet in it only |
 //! | closed, of three faces | end at different points | none: three faces have one common point, or the curves do not belong together |
-//! | closed, with two faces that are one face of the image (one surface, one facing, one image) | end at different points | the triangulations that join the two: their new edge is a curve on their surface, straight in its parameter plane, and the two are merged along it once the body is built; a triple of them and a third face meets where their surface meets the third, nearest the middle of the node |
+//! | closed, with two faces that are one face of the image (one surface, one facing, one image) | end at different points | the triangulations that join the two: their new edge is a curve on their surface, straight in its parameter plane the short way between its points, and the two are merged along it once the body is built; a triple of them and a third face meets where their surface meets the third, nearest the middle of the node |
 //! | two cycles around an annulus, at least one with corners | – | a triangulation between the two cycles: each triangle a side of one cycle (the edge at a corner of it) and a face of the other, the point where that edge, run on into the gap, meets that face; between two triangles that follow each other a new edge between a face of each cycle. An inner face is bounded by those new edges alone |
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
@@ -46,7 +46,7 @@ use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, part_bound, smaller_exact,
 };
-use pm_topology::{Direction, EdgeId, FaceId, LaneRef, VertexId};
+use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
 
 use super::{
     Beside, Corner, CornerPlan, CornerPoint, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, Inner,
@@ -1154,10 +1154,20 @@ impl Closure<'_> {
         self.layout.faces[i].face
     }
 
-    /// Whether the faces `i` and `j` of the split are one face of the image.
+    /// The loop of the face `i` at the node: that of its corner, or its inner loop.
+    fn loop_of(&self, i: usize) -> Option<LoopId> {
+        let member = &self.layout.faces[i];
+        member
+            .corner
+            .map(|corner| corner.into.r#loop().id())
+            .or_else(|| member.inner.map(Inner::id))
+    }
+
+    /// Whether the faces `i` and `j` of the split are one face of the image: one face that lies around the node twice,
+    /// or two faces that are one ([`Closure::ones`]).
     fn is_one(&self, i: usize, j: usize) -> bool {
         let (a, b) = (self.face(i), self.face(j));
-        self.ones.contains(&(a.min(b), a.max(b)))
+        a == b || self.ones.contains(&(a.min(b), a.max(b)))
     }
 
     /// The unit normal of the offset of the face `i` on the side its image faces, at (u, v).
@@ -1165,10 +1175,11 @@ impl Closure<'_> {
         self.plans[i].normal(uv)
     }
 
-    /// Whether the region of the offset of the face `i` holds (u, v), up to whole periods.
+    /// Whether the region of the offset of the face `i` holds (u, v), up to whole periods
+    /// ([`SurfaceEval::region_holds`]).
     fn holds(&self, i: usize, uv: Vec2) -> bool {
         let FacePlan { surface, region, .. } = self.plans[i];
-        region.contains(surface.unrolled(uv, region.center()))
+        surface.region_holds(*region, uv)
     }
 
     /// (u, v) of the point `triple` on the offset of the face `i` of it.
@@ -1267,12 +1278,16 @@ impl Closure<'_> {
     /// the intersection of their offsets, followed from the one where they cut more steeply and straight through the
     /// one where they are tangent. The offsets are tangent at an end where their normals there are parallel within
     /// the tolerance of the edge over its length, the distance between its ends: over that extent a smaller angle
-    /// moves no point of it by more than its tolerance. Between two faces that are one face of the image, the curve
-    /// on their offset straight in its parameter plane from the one point to the other: the two faces become one
-    /// along it, and it goes. None where the faces are one, a point lies beyond the region of an offset, or the
-    /// offsets are tangent at both or do not meet so. Around an annulus (`along`: a face of the pair with a corner, and
-    /// the two points in the order of its walk) a closed branch has two arcs between the points, and the new edge is
-    /// the one along the ring of that face ([`Closure::arc`]).
+    /// moves no point of it by more than its tolerance. Between two faces that are one face of the image
+    /// ([`Closure::is_one`]), the curve on their offset straight in its parameter plane from the one point to the
+    /// other, taken in the turn of a periodic surface nearest the first (the short way between them, where the two were
+    /// found from either side of the gap): the two faces become one along it, and it goes; of one face that lies around
+    /// the node twice, in one loop,
+    /// it is a slit of that face, which splits that loop in two. None where a point lies beyond the region of an
+    /// offset, or the offsets are tangent at both or do not meet so; and for one face that lies around the node in two
+    /// of its loops, which the face joined to itself would make one loop, and the build does not join. Around an
+    /// annulus (`along`: a face of the pair with a corner, and the two points in the order of its walk) a closed branch
+    /// has two arcs between the points, and the new edge is the one along the ring of that face ([`Closure::arc`]).
     fn diagonal(
         &self,
         pair: (usize, usize),
@@ -1280,14 +1295,17 @@ impl Closure<'_> {
         along: Option<(usize, [&TriplePoint; 2])>,
     ) -> Option<Diagonal> {
         let (i, j) = pair;
-        if self.face(i) == self.face(j) {
+        if self.face(i) == self.face(j) && self.loop_of(i) != self.loop_of(j) {
             return None;
         }
         let (a, b) = (self.plans[i], self.plans[j]);
         if self.is_one(i, j) {
             let tol = floored_tolerance(self.tolerance);
             let on = |k: usize| {
-                let (from, to) = (self.uv_on(k, ends[0])?, self.uv_on(k, ends[1])?);
+                // The second end in the turn nearest the first: the straight line runs the short way between them,
+                // through the gap, where one face lies around it twice and its two points were found from either side.
+                let from = self.uv_on(k, ends[0])?;
+                let to = self.plans[k].surface.unrolled(self.uv_on(k, ends[1])?, from);
                 if !self.holds(k, from) || !self.holds(k, to) {
                     return None;
                 }

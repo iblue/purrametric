@@ -838,6 +838,34 @@ fn a_block_around_a_column_deleted_leaves_the_column() {
 }
 
 #[test]
+fn a_bar_through_the_side_of_a_column_deleted_outside_it_leaves_the_column() {
+    // A column of radius 10 and height 4 united with a bar from x = 5 to x = 15, 6 wide and as high: the top and the
+    // bottom of the bar are one face with those of the column, and the bar pokes out of the side. Its end and its two
+    // sides outside the column deleted, the top, the side of the column, the bottom and the side again lie around the
+    // gap: the side lies around it twice and is one face with itself across it, and the arcs of the top and the bottom,
+    // each the one edge of its face there, run on into themselves. The column: 3 faces, 2 ring edges, no vertex.
+    let mut world = World::new();
+    let solid = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 4.0);
+    let bar = block(&mut world, 2, Vec3::new(5.0, -3.0, 0.0), Vec3::new(15.0, 3.0, 4.0));
+    let done = world
+        .boolean(solid, &[bar], BoolOp::Unite)
+        .expect("the column with the bar");
+    world.merge_faces_along(&done.edges);
+    let body = done.bodies[0];
+    assert_eq!(counts(&world, body), (6, 12, 8));
+    let outside = [
+        face_at(&world, body, 0, 15.0),
+        face_at(&world, body, 1, 3.0),
+        face_at(&world, body, 1, -3.0),
+    ];
+    let patched = world
+        .delete_and_patch_faces(&outside)
+        .expect("the side closes on itself across the bar");
+    assert_eq!(counts(&world, patched[0]), (3, 2, 0));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(PI * 10.0 * 10.0 * 4.0));
+}
+
+#[test]
 fn a_column_standing_in_a_ball_deleted_leaves_the_whole_ball() {
     // The side, the start and the end of the column stand on the one loop of the sphere, which reaches beyond it: the
     // loop bounds a disc of the sphere away from it, and the sphere covers it. One face without edges, 4/3 · π · 30³.

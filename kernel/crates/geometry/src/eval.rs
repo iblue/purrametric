@@ -307,6 +307,33 @@ pub trait SurfaceEval {
         Vec2::new(along(uv.x, near.x, pu), along(uv.y, near.y, pv))
     }
 
+    /// Whether the region `region` of the parameter plane holds the place `uv` in some turn of the surface: the
+    /// representative of `uv` nearest to the middle of the region lies in it ([`SurfaceEval::unrolled`]). In a
+    /// direction in which the region covers a period ([`crate::covers_period`]) it holds every place, also one that
+    /// lies half a period from its middle, whose representative the rounding of the whole periods may put a little
+    /// beyond either end.
+    ///
+    /// # Preconditions
+    /// `region` is not empty, and `uv` and the middle of `region` are finite.
+    ///
+    /// # Cost
+    /// O(1).
+    fn region_holds(&self, region: Box2, uv: Vec2) -> bool {
+        let (pu, pv) = self.periods();
+        let open = Box2::unbounded();
+        // The ends of the region along one direction, or no ends where it covers a period that way.
+        let ends = |lo: f64, hi: f64, period: Option<f64>, unbounded: (f64, f64)| {
+            if period.is_some_and(|p| crate::covers_period(lo, hi, p)) {
+                unbounded
+            } else {
+                (lo, hi)
+            }
+        };
+        let (u0, u1) = ends(region.min.x, region.max.x, pu, (open.min.x, open.max.x));
+        let (v0, v1) = ends(region.min.y, region.max.y, pv, (open.min.y, open.max.y));
+        Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)).contains(self.unrolled(uv, region.center()))
+    }
+
     /// `pcurve` moved by whole periods of the surface so that at its parameter `t` it lies at the representative of
     /// that place nearest to `near` ([`SurfaceEval::unrolled`]): the same curve on the surface, laid where another
     /// curve lies there, e.g. a continuation laid where the curve of a lane lies after the alignment of its loop moved

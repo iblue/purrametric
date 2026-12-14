@@ -3795,6 +3795,38 @@ mod tests {
     }
 
     #[test]
+    fn a_region_holds_a_place_in_some_turn_and_every_place_along_a_period_it_covers() {
+        use std::f64::consts::TAU;
+
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        // A region over most of a turn: a place beside it in u, in any turn, is not held, one in it is in every turn.
+        let most = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(5.5, 10.0));
+        assert!(cylinder.region_holds(most, Vec2::new(3.0 + TAU, 5.0)));
+        assert!(!cylinder.region_holds(most, Vec2::new(0.1, 5.0)));
+        assert!(!cylinder.region_holds(most, Vec2::new(0.1 + TAU, 5.0)));
+        assert!(
+            !cylinder.region_holds(most, Vec2::new(3.0, 11.0)),
+            "beyond it along the axis"
+        );
+        // One period about its middle, as a region that covers a period is laid: the places half a period from the
+        // middle are held at both ends, as the general case holds the places just inside them.
+        let (lo, hi) = (-0.154_648_871_487_210_74, 6.128_536_435_692_375);
+        let period = Box2::new(Vec2::new(lo, -10.0), Vec2::new(hi, 0.0));
+        for u in [lo, hi, lo + 1e-9, hi - 1e-9, lo - TAU, hi + TAU, 3.0] {
+            assert!(cylinder.region_holds(period, Vec2::new(u, -5.0)), "u = {u}");
+        }
+        assert!(
+            !cylinder.region_holds(period, Vec2::new(hi, 1.0)),
+            "beyond it along the axis"
+        );
+        // A plane has no period: the region holds what it contains.
+        let plane = Surface::Plane(Plane::new(frame));
+        assert!(plane.region_holds(period, Vec2::new(hi, -5.0)));
+        assert!(!plane.region_holds(period, Vec2::new(hi + TAU, -5.0)));
+    }
+
+    #[test]
     fn only_analytic_surfaces_with_a_distance_are_implicit() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
