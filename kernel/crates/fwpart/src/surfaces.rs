@@ -54,6 +54,49 @@ pub(super) struct Trimmed {
     bodies: Vec<Name>,
 }
 
+/// The old keys of sheets in the order they were made: a feature's own sheets `<id>`, `<id>.2`, `<id>.3` … after one
+/// another, the features by their ids as numbers would order them (a shorter id first, then by its text), as the old
+/// Delete Face ordered its sheets.
+pub(super) fn creation_order(a: &str, b: &str) -> Ordering {
+    let split = |key: &str| match key.split_once('.') {
+        Some((id, k)) => (id.len(), id.to_string(), k.parse::<usize>().unwrap_or(0)),
+        None => (key.len(), key.to_string(), 1),
+    };
+    split(a).cmp(&split(b))
+}
+
+/// The positions of the old Delete Faces of `features` that took one sheet's faces at a time (`oneBody`), as the old
+/// regeneration marked them before it ran a part from before: those whose faces a later Delete Face names again, a
+/// shorter list all of whose names it has. The old Delete Face deleted on one sheet then and left the faces of the
+/// others to the later one; the whole list decides, also beyond a rollback.
+///
+/// # Cost
+/// O(n² · f²) for n Delete Faces of f faces each.
+pub(super) fn one_body(features: &[Value]) -> Vec<usize> {
+    let lists: Vec<Option<Vec<&str>>> = features
+        .iter()
+        .map(|f| {
+            (f.get("type").and_then(Value::as_str) == Some("deleteFace")).then(|| {
+                f.get("faces")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect()
+            })
+        })
+        .collect();
+    (0..features.len())
+        .filter(|&i| {
+            lists[i].as_ref().is_some_and(|mine| {
+                lists[i + 1..].iter().flatten().any(|later| {
+                    !later.is_empty() && later.len() < mine.len() && later.iter().all(|r| mine.contains(r))
+                })
+            })
+        })
+        .collect()
+}
+
 impl Builder {
     /// How the faces of this kernel at the points `located` (each with its old normal) of old faces that the features
     /// `makers` made ([`locate::face_at`]) face against the old ones.
@@ -327,7 +370,9 @@ impl Builder {
         self.knit_closing(f.id(), sheets)
     }
 
-    /// The faces an old `deleteFace` deletes: those of its names on the solids, else on the sheets.
+    /// The faces an old `deleteFace` deletes: those of its names on the solids, else on the sheets; with `oneBody`
+    /// ([`one_body`]) those on the one sheet whose old key was made last of the sheets they lie on, as the old Delete
+    /// Face of a part from before took them ([`creation_order`]).
     fn deleted_faces(&self, f: &OldFeature<'_>) -> Result<Vec<FaceId>, TranslationError> {
         let state = self.state();
         let mut faces = Vec::new();
@@ -343,7 +388,38 @@ impl Builder {
             .copied()
             .filter(|&x| state.world().face(x).body().kind() == BodyKind::Solid)
             .collect();
-        Ok(if on_solid.is_empty() { faces } else { on_solid })
+        if !on_solid.is_empty() {
+            // The old Delete Face took the solid alone where it had any of the faces, whatever `oneBody` says.
+            f.unused(&["oneBody"]);
+            return Ok(on_solid);
+        }
+        if !f.flag("oneBody") {
+            return Ok(faces);
+        }
+        // The latest old key of the sheet of a face: the keys of the old sheets it is, the one made last.
+        let latest_key = |face: FaceId| {
+            let body = state.world().face(face).body().name().clone();
+            self.surfaces
+                .iter()
+                .filter(|(_, names)| names.contains(&body))
+                .map(|(key, _)| key.as_str())
+                .max_by(|a, b| creation_order(a, b))
+        };
+        let Some(last) = faces
+            .iter()
+            .filter_map(|&x| latest_key(x))
+            .max_by(|a, b| creation_order(a, b))
+        else {
+            return Ok(faces);
+        };
+        let body_of = |face: FaceId| state.world().face(face).body().id();
+        let kept = faces
+            .iter()
+            .copied()
+            .find(|&x| latest_key(x) == Some(last))
+            .map(body_of)
+            .expect("the latest key is one of the faces'");
+        Ok(faces.into_iter().filter(|&x| body_of(x) == kept).collect())
     }
 
     /// An old `deleteFace`: Delete Face with the mode `delete`, "Delete and Patch" with `patch`; with `fill` the holes

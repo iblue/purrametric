@@ -3,6 +3,8 @@
 //! of the sheets that meet, the mirror of a sheet onto its own image, planar surfaces and the offset by 0. Where a test
 //! names what the earlier kernel built of its old part, the part is located as the earlier code base located it.
 
+use std::cmp::Ordering;
+
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_naming::Token;
@@ -525,4 +527,23 @@ fn an_old_planar_surface_closes_the_gaps_its_profile_closed() {
     let (count, area) = sheets(&translation);
     assert_eq!(count, 1);
     assert_area(area, 199.9965);
+}
+
+#[test]
+fn a_delete_face_whose_faces_a_later_one_names_again_takes_one_sheet_at_a_time() {
+    // The old part from before kept one sheet's faces per Delete Face where a later Delete Face names some of them
+    // again: the later one names a shorter list, all of whose names the earlier one has.
+    let delete = |id: &str, faces: &[&str]| json!({"id": id, "type": "deleteFace", "faces": faces, "mode": "delete"});
+    let features = vec![
+        json!({"id": "F1", "type": "sketch"}),
+        delete("F2", &["F9.P", "F8.P"]),
+        delete("F3", &["F8.P"]),
+        delete("F4", &["F7.P", "F6.P"]),
+        delete("F5", &["F7.P", "F6.P"]),
+    ];
+    assert_eq!(super::one_body(&features), vec![1]);
+    // The keys of sheets in the order the old part made them: by the feature, then its sheets.
+    for (a, b) in [("F9", "F10"), ("F10", "F10.2"), ("F10.2", "F10.3"), ("F9.3", "F10")] {
+        assert_eq!(super::creation_order(a, b), Ordering::Less, "{a} {b}");
+    }
 }

@@ -334,6 +334,21 @@ pub(crate) fn translate_part_document(
         Some(rollback) => usize::try_from(rollback).map_or(features.len(), |r| r.min(features.len())),
         None => features.len(),
     };
+    // The old Delete Faces that took one sheet's faces at a time, as the old regeneration marked them.
+    let marked = surfaces::one_body(features);
+    let features: Vec<Value> = features
+        .iter()
+        .enumerate()
+        .map(|(i, json)| {
+            let mut json = json.clone();
+            if marked.contains(&i)
+                && let Some(fields) = json.as_object_mut()
+            {
+                fields.insert("oneBody".to_string(), Value::Bool(true));
+            }
+            json
+        })
+        .collect();
     let suppressed = |json: &Value| json.get("suppressed").and_then(Value::as_bool) == Some(true);
     let mut end = End::Complete;
     // The number of features of the kernel that the old features before the rollback became.
