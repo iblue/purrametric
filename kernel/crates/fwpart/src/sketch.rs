@@ -101,7 +101,7 @@ pub(super) fn standard_frame(id: &str) -> Option<Frame> {
 }
 
 /// The base plane of the kernel in the plane of an old standard plane: front Top, top Front, right Right.
-fn standard_plane(id: &str) -> Option<BasePlane> {
+pub(super) fn standard_plane(id: &str) -> Option<BasePlane> {
     match id {
         "front" => Some(BasePlane::Top),
         "top" => Some(BasePlane::Front),

@@ -469,6 +469,49 @@ fn a_reference_resolves_in_the_definition_and_its_pose_is_the_composition_outerm
 }
 
 #[test]
+fn the_box_of_an_occurrence_bounds_its_bodies_or_its_members_under_the_motion() {
+    let mut sub = AssemblyDocument::new("Sub".into());
+    let inner = turned(FRAC_PI_2, Vec3::new(1.0, 2.0, 3.0));
+    insert(&mut sub, block(20.0, 10.0, 5.0), "Block", inner);
+    let mut document = AssemblyDocument::new("Top".into());
+    let part = insert(&mut document, block(20.0, 10.0, 5.0), "Block", Pose::IDENTITY);
+    let nested = document
+        .insert_component(Incoming::Document(sub), Pose::IDENTITY, &canonical)
+        .expect("inserted");
+    let empty = insert(&mut document, Part::new(Arc::new(NoBugs)), "Empty", Pose::IDENTITY);
+    document.regenerate();
+    let definition = |name: &Name| document.component(name).expect("there").definition;
+    let near = |b: pm_numerics::Box3, min: Vec3, max: Vec3| {
+        assert!(
+            b.min.dist(min) < 1e-6 && b.max.dist(max) < 1e-6,
+            "{b:?} against {min:?} to {max:?}"
+        );
+    };
+    near(
+        document.occurrence_box(definition(&part), &Transform::IDENTITY),
+        Vec3::ZERO,
+        Vec3::new(20.0, 10.0, 5.0),
+    );
+    let shift = Transform::from_translation(Vec3::new(100.0, 0.0, 0.0));
+    near(
+        document.occurrence_box(definition(&part), &shift),
+        Vec3::new(100.0, 0.0, 0.0),
+        Vec3::new(120.0, 10.0, 5.0),
+    );
+    // The block of the sub-assembly turned by a quarter about z and moved, as its member places it.
+    near(
+        document.occurrence_box(definition(&nested), &Transform::IDENTITY),
+        Vec3::new(-9.0, 2.0, 3.0),
+        Vec3::new(1.0, 22.0, 8.0),
+    );
+    assert!(
+        document
+            .occurrence_box(definition(&empty), &Transform::IDENTITY)
+            .is_empty()
+    );
+}
+
+#[test]
 fn instances_of_a_component_pattern_lie_at_the_instance_motions_after_their_seed() {
     let mut document = AssemblyDocument::new("Top".into());
     let seed_pose = turned(FRAC_PI_6, Vec3::new(0.0, 50.0, 0.0));

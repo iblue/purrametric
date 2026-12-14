@@ -414,11 +414,14 @@ impl AssemblyDocument {
     }
 
     /// The box of the definition `id` placed by `motion`: the union of the boxes of its bodies, of those of its
-    /// members that are not suppressed for an assembly.
+    /// members that are not suppressed for an assembly; empty for a definition without bodies.
+    ///
+    /// # Preconditions
+    /// `id` is a definition of the document, and the document is regenerated.
     ///
     /// # Cost
     /// Per body of every part placed its box under the motion.
-    pub(crate) fn occurrence_box(&self, id: DefinitionId, motion: &Transform) -> Box3 {
+    pub fn occurrence_box(&self, id: DefinitionId, motion: &Transform) -> Box3 {
         match self.state(id) {
             Some(state) => bodies_box(state, motion),
             None => self

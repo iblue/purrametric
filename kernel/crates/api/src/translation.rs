@@ -19,8 +19,9 @@ use crate::names::NameTable;
 /// How the translation of a file of the earlier application went, beside the document it gave.
 #[derive(Clone, Debug, Default)]
 pub struct TranslationReport {
-    /// The old features a translation stopped at, each with the label of the part it belongs to: none for the part of
-    /// a part file that is the document, the label of the component for a part inserted or embedded.
+    /// The old features a translation stopped at, each with the label of the part or assembly it belongs to: none for
+    /// the document itself (the part of a part file, the assembly of an assembly file), the label of the component for
+    /// a part or an assembly embedded in an assembly.
     pub stops: Vec<(Option<String>, Stop)>,
     /// What the translation left out without ending, for developers.
     pub notes: Vec<String>,
@@ -53,7 +54,7 @@ fn assembly_report(translation: AssemblyTranslation) -> (AssemblyDocument, Trans
         stops: translation
             .stops
             .into_iter()
-            .map(|stopped| (Some(stopped.part), stopped.stop))
+            .map(|stopped| (stopped.part, stopped.stop))
             .collect(),
         notes: translation.notes,
     };

@@ -1,6 +1,6 @@
 # Mates: placing components by relations
 
-Status: signed off, built; the translation of old mates waits for the located block.
+Status: signed off, built; the translation of old mates is built for the kinds of the corpus and waits for the placements of the components before each mate in the located block.
 
 This document specifies the mates of an assembly: what each kind of mate requires of the two components it relates, how a reference becomes the element a mate works with, the one rule by which all mates of an assembly are solved together, degrees of freedom, redundant and conflicting mates, dragging, limits, the coupled (mechanical) mates, tolerances, errors, costs, the UI and the translation of the earlier application's mates. The assembly itself (components, occurrences, references through occurrences, the file) is in [assemblies.md](assemblies.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -377,30 +377,31 @@ A block of several hundred components makes the dense step cost seconds. `GaussN
 
 ## Translation of old files
 
-An old `mate` feature becomes a mate; its references decode to occurrence references as in [assemblies.md](assemblies.md) and are located by the located block; the old `std` references become base planes.
+An old `mate` feature becomes a mate of the assembly it belongs to (a screw two), by the module `assembly` of the translator, whose documentation holds the table of every old kind and field. The rule: **an old mate becomes the mate of this kernel whose equations on the elements of this kernel are the old equations, and it is translated only where it holds at the translated poses.**
+
+**References.** A reference of an old mate names a face of a component by its old name with a mark per level of nesting (`F2.C1@F1.1@F2.1`: the face `F2.C1` of the part of the insert F1 inside the assembly of the insert F2), an edge or a vertex by the faces around it and a point, a standard plane, or a world axis. The marks decode to the occurrence path ([assemblies.md](assemblies.md)); the object in the definition at the end of the path is the one at the located point of the reference, carried into the coordinates of the definition. The located points of a mate lie where the old regeneration resolved its references, before the mate moved anything, so the located block of the mate gives the placement there of every component its references lie in (`placed`); a point in the definition is the inverse of that placement applied to the located point. Of a face name with several pieces the old mate took the first piece, which is the first of the located points. A standard plane is the base plane of the assembly in its plane (front Top, top Front, right Right), a world axis the base axis.
+
+**Kinds.** The old mates related a round face (a cylinder, a cone, a torus, a face of revolution) by its axis and took a circular edge in the form of the other side (`paired`: its plane with a plane, its centre with a point, its axis otherwise). The mates of this kernel take a circle in the same way, and relate a round face by its surface in a coincident and a tangent, by its core in a concentric and a distance. So:
 
 | Old | New |
 |---|---|
-| `coincident` of two axes in the old pairing (cylinders, circle with circle, circle with line) | concentric: the old equations were the axes' coincidence |
-| `coincident` otherwise | coincident (circle with point: the centre, as before) |
-| `concentric`, `parallel`, `perpendicular` | the same kind |
-| `distance` with `distance` | distance; the old side · d gives side and d |
-| `angle` with `angle`, `min`, `max` | angle: the old equation a · b = sign · cos θ is the new angle θ when the sign is +1 and π − θ when it is −1 (the bounds mapped likewise and swapped) |
-| `tangent` | tangent; the old `flip` of two cylinders is inside |
-| `lock` | lock; L from the translated poses (equal to the old held relative pose, since the lock held) |
-| `symmetric`, `width`, `slot`, `profileCenter` (with `offset`), `path`, `cam` | the same kinds; width centred |
-| `hinge` | hinge; the alignment of the planes from the old `sign2`; old limits on the turn need angle references, which the old mate does not name: the hinge without its limits, reported |
-| `gear` with `ratio`, `flip` | gear with q = ratio, reverse = flip, alignment from the old axis sign `sa` |
-| `rackPinion` | rack and pinion with L = the old lead, reverse from the old sign k |
-| `screw` with `pitch` | screw, reverse from the old sign k |
-| `linearCoupler` | linear coupler with the old q, reference: the assembly |
-| `universalJoint` | universal joint with the old pins `ya`, `yb` |
-| `flip` of any other kind | the alignment: taken from the old mate's sign (`Applied.sign`) in the located block, not recomputed |
-| a mate the old regeneration failed | a suppressed mate |
+| `coincident` where the old pairing gives two axes, or a point and an axis | concentric: the axes coincide, the point lies on the axis |
+| `coincident` of the axis of a round face and a plane | distance 0: the axis lies in the plane |
+| `coincident` otherwise (two planes, a point and a plane, two points) | coincident |
+| `concentric`, `parallel`, `perpendicular`, `tangent` | the same kind |
+| `distance` with `distance` | distance |
+| `angle` with `angle` (degrees) | angle in radians; with both `min` and `max`, the limits in radians |
+| `lock` | lock of the two occurrences as a whole; the relative pose from the translated poses, where the old lock held |
+| `width` (with `a2` a tab of two faces) | width, centred |
+| `gear` | gear: the ratio \|q\| and reverse where q < 0, of the signed ratio q the old mate held (`applied.held.q`: its `ratio`, or the ratio of the radii where it has none, negated by `flip`) |
+| `screw` with `pitch` | concentric and screw: the old screw also held the axes in line, which this kernel leaves to a concentric; the pitch \|p\|, reverse where `flip` and the sign of `pitch` make a left-hand thread |
+| `symmetric`, `slot`, `path`, `cam`, `profileCenter`, `hinge`, `rackPinion`, `linearCoupler`, `universalJoint` | not translated yet: no file of the corpus or of the download folder has one; the module documentation names what each needs |
+| `min` and `max` on another kind than an angle between two planes | not translated yet: the limits of an old distance, and those of an angle between directions this kernel may give the other way (below), need the old directions |
+| a mate that did nothing in the old assembly: suppressed, or failed by the old regeneration | a suppressed mate; where its references do not resolve (the old part had no face of the name), nothing, with a note |
 
-The old mate was applied with its sides swapped where its first reference was of a fixed component (`moving_side`, for the kinds in `SWAPPABLE`); the located block records the mate as applied, so that the roles of A and B of the directed kinds (gear, rack and pinion, screw, coupler, joint) are those of the old equations.
+**Alignment and side.** The old `sign` (`applied.sign`) says which way the two directions the mate relates pointed, and `flip` chose it. It carries over where the directions of both elements are the old ones in this kernel: the outward normals of planar faces and the normals of the base planes, of which the old top plane's (+Y) runs against Front's (−Y) and turns the sign. A line and the axis of a round face may run the other way here than in the earlier kernel, which the file does not tell; there, and for the side of a distance or a tangency, the alignment and the side are chosen as for a mate the user adds: the one under which the mate is nearer to holding at the stored poses, which are the old final placements where the old mate held. The old mate was applied with its sides swapped where its first reference was of a fixed component (`applied.swapped`), only for the kinds that mean the same so; the translation keeps the sides of the file.
 
-The translated poses are the old final placements, so every mate holds at them and the solve on opening moves nothing; this is the check of the translation ([assemblies.md](assemblies.md)). The degrees of freedom of each component equal those the old tree marked: `(f)` fixed, `(-)` free; the earlier application did not count them, so only free against fully defined is compared.
+**The check.** The translated poses are the old final placements, so every mate holds at them and the solve moves nothing. The translation adds each mate in the order of the file and solves the assembly: where the solve moves a component beyond the constraint resolution or does not find the new mate holding or redundant, the mate is not the old one, and the translation of the assembly stops before it ([assemblies.md](assemblies.md)). The earlier application computed the degrees of freedom of its components for its tree and stored none, so they are not compared.
 
 Old error codes: `mateConflict` → `Mate.Conflict`; `mateFixed` → none (above); `mateGeometry` → `Mate.Unsupported` or the specific geometric code; `mateSameBody` → `Mate.SameOccurrence`; `mateSides` → `Mate.SidesMixed`.
 
@@ -436,9 +437,12 @@ Built last: an icon of its own for every kind, drawn from the sketch relation of
 
 The cache of elements per definition revision (The solve, step 2) is an optimization the measured costs do not call for (Costs) and is not built.
 
-Not built yet, the one part of this design that the built part does not depend on:
+Built with the translation of old files (Translation of old files; the module `mates` of the assembly translation in `pm-fwpart`): the decoding of old face names to occurrence paths, the face of the definition at the located point carried into its coordinates, the base planes for the old standard planes, the kinds coincident (by the old pairing), concentric, parallel, perpendicular, tangent, distance, angle (with limits between planes), lock, width, gear and screw, the alignment from the old sign between planes, and the check that each mate holds at the old placements. Tested on small old assemblies written with the located block the translation reads.
 
-- The translation of old mates (Translation of old files). It needs, per old mate, the elements its references resolved to and its old sign from the located block ([assemblies.md](assemblies.md), item 2 of what the translator needs), which no file carries until the locator is rebuilt ([fwpart-compatibility.md](fwpart-compatibility.md)), and the decoding of old face names to occurrence references, which the component patterns and the exploded lumps need as well. An old assembly with a mate stays `Unsupported` in translation.
+Not built yet:
+
+- The kinds symmetric, slot, path, cam, profile centre, hinge, rack and pinion, linear coupler and universal joint of old files, the limits of an old distance and of an old angle between other elements than planes, and edges, vertices, world axes and sketch objects as references of old mates; no file of the corpus or of the download folder has one. The module documentation names what each needs.
+- The mates of the corpus do not translate yet: the located block of a mate gives the points of its references where the components lay before the mate, but not those placements (`placed`, [assemblies.md](assemblies.md), item 2 of what the translator needs), which the locator of the earlier code base does not write; until it does, every mate that the old regeneration did not fail ends the translation of its assembly with `Translation.Unresolved`.
 
 ## Not part of this design
 

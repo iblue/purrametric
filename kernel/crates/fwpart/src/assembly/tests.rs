@@ -13,7 +13,7 @@ use crate::Cause;
 use crate::tests::NoBugs;
 
 /// The canonical bytes of a content for the tests: what the features, the assembly or the original are.
-fn canonical(content: &Content) -> Vec<u8> {
+pub(super) fn canonical(content: &Content) -> Vec<u8> {
     match content {
         Content::Part(part) => format!("{:?}", part.features()),
         Content::Assembly(assembly) => format!("{assembly:?}"),
@@ -23,39 +23,52 @@ fn canonical(content: &Content) -> Vec<u8> {
 }
 
 /// The located old file of `kind` with `features`, as the earlier code base writes it.
-fn located(kind: &str, features: Vec<Value>) -> Value {
+pub(super) fn located(kind: &str, features: Vec<Value>) -> Value {
     json!({
         "format": FORMAT, "version": 1, "kind": kind, "located": {"version": LOCATED_VERSION}, "features": features
     })
 }
 
-/// The old box of 20 × 10 × `depth`: a rectangle on the old front plane extruded along +Z.
-fn old_box(depth: f64) -> Value {
+/// The old part of the rectangles `rectangles` (`[x, y, width, depth]`) and the circles `circles` (`[x, y, radius]`)
+/// of one sketch on the old front plane, extruded along +Z by `depth`: the extrude F2, its caps `F2.C0` at z = 0 and
+/// `F2.C1` at z = `depth`.
+pub(super) fn old_part(rectangles: &[[f64; 4]], circles: &[[f64; 3]], depth: f64) -> Value {
+    let (mut points, mut entities) = (Vec::new(), Vec::new());
+    for (k, &[x, y, w, d]) in rectangles.iter().enumerate() {
+        let corners = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
+        for (i, [px, py]) in corners.iter().enumerate() {
+            points.push(json!({"id": format!("p{k}_{i}"), "x": px, "y": py}));
+        }
+        for i in 0..4 {
+            entities.push(json!({
+                "id": format!("e{k}_{i}"), "type": "line", "p1": format!("p{k}_{i}"), "p2": format!("p{k}_{}", (i + 1) % 4)
+            }));
+        }
+    }
+    for (k, &[x, y, r]) in circles.iter().enumerate() {
+        points.push(json!({"id": format!("c{k}"), "x": x, "y": y}));
+        entities.push(json!({"id": format!("o{k}"), "type": "circle", "c": format!("c{k}"), "r": r}));
+    }
     located(
         "part",
         vec![
             json!({
                 "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
-                "points": [
-                    {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 20, "y": 0},
-                    {"id": "p3", "x": 20, "y": 10}, {"id": "p4", "x": 0, "y": 10}
-                ],
-                "entities": [
-                    {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"},
-                    {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
-                    {"id": "e3", "type": "line", "p1": "p3", "p2": "p4"},
-                    {"id": "e4", "type": "line", "p1": "p4", "p2": "p1"}
-                ],
-                "constraints": []
+                "points": points, "entities": entities, "constraints": []
             }),
             json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": depth, "sketch": "F1"}),
         ],
     )
 }
 
+/// The old box of 20 × 10 × `depth`: a rectangle on the old front plane extruded along +Z.
+pub(super) fn old_box(depth: f64) -> Value {
+    old_part(&[[0.0, 0.0, 20.0, 10.0]], &[], depth)
+}
+
 /// The old insert `id` of `part` named `name`, placed after the old regeneration at `origin` with the axes `x` and
 /// `y`; `dx` is where the old mates started, which the translation does not take.
-fn old_insert(id: &str, name: &str, part: Value, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Value {
+pub(super) fn old_insert(id: &str, name: &str, part: Value, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Value {
     json!({
         "id": id, "type": "insertPart", "name": name, "part": part.to_string(), "dx": 999,
         "located": {"placed": {"origin": origin, "x": x, "y": y}}
@@ -63,7 +76,7 @@ fn old_insert(id: &str, name: &str, part: Value, origin: [f64; 3], x: [f64; 3], 
 }
 
 /// Translates the located old assembly of `features` and the further fields `extra`.
-fn translate(features: Vec<Value>, extra: Value) -> Result<AssemblyTranslation, TranslationError> {
+pub(super) fn translate(features: Vec<Value>, extra: Value) -> Result<AssemblyTranslation, TranslationError> {
     let mut document = located("assembly", features);
     if let (Some(fields), Some(target)) = (extra.as_object(), document.as_object_mut()) {
         target.extend(fields.clone());
@@ -71,8 +84,20 @@ fn translate(features: Vec<Value>, extra: Value) -> Result<AssemblyTranslation, 
     translate_assembly(&document.to_string(), Arc::new(NoBugs), &canonical)
 }
 
-const X: [f64; 3] = [1.0, 0.0, 0.0];
-const Y: [f64; 3] = [0.0, 1.0, 0.0];
+/// The one stop of the assembly of the file in `translated`: the position, the id and the cause of the old feature.
+pub(super) fn own_stop(translated: &AssemblyTranslation) -> (usize, &str, &TranslationError) {
+    let own: Vec<&PartStop> = translated.stops.iter().filter(|s| s.part.is_none()).collect();
+    let [stop] = own.as_slice() else {
+        panic!("one stop of the assembly, got {:?}", translated.stops);
+    };
+    let Cause::NotTranslated(error) = &stop.stop.cause else {
+        panic!("a feature of an assembly is not translated, got {:?}", stop.stop.cause);
+    };
+    (stop.stop.position, stop.stop.id.as_str(), error)
+}
+
+pub(super) const X: [f64; 3] = [1.0, 0.0, 0.0];
+pub(super) const Y: [f64; 3] = [0.0, 1.0, 0.0];
 
 #[test]
 fn two_inserts_of_one_part_are_one_definition_at_their_located_placements() {
@@ -106,22 +131,44 @@ fn two_inserts_of_one_part_are_one_definition_at_their_located_placements() {
     let volume = rows[0].volume.expect("a volume");
     assert!((volume - 1000.0).abs() < 1e-6, "{volume}");
     assert!(translated.notes.iter().any(|n| n.contains("stdRefs")));
+    assert!(translated.stops.is_empty());
 }
 
 #[test]
-fn an_insert_the_old_regeneration_failed_is_suppressed() {
-    let mut failed = old_insert("F1", "Gone", Value::Null, [0.0; 3], X, Y);
-    failed["part"] = Value::Null;
-    failed["located"]["after"] = json!({"error": "InsertPartMissing"});
+fn an_insert_the_old_regeneration_failed_is_suppressed_at_its_placement_or_at_the_origin() {
+    // Without its part (`InsertPartMissing`) and without a placement: an empty part at the origin.
+    let mut missing = old_insert("F1", "Gone", Value::Null, [0.0; 3], X, Y);
+    missing["part"] = Value::Null;
+    missing["located"] = json!({"after": {"error": "insertPartMissing"}});
+    // With its part, whose old regeneration failed (`InsertPartErrors`): the part as far as it translates.
+    let mut erring = old_insert("F2", "Housing", old_box(2.0), [0.0; 3], X, Y);
+    erring["located"] = json!({"after": {"error": "insertPartErrors"}});
+    let mut suppressed = old_insert("F4", "Aside", old_box(3.0), [0.0, 40.0, 0.0], X, Y);
+    suppressed["suppressed"] = json!(true);
     let translated = translate(
-        vec![failed, old_insert("F2", "Box", old_box(5.0), [0.0; 3], X, Y)],
+        vec![
+            missing,
+            erring,
+            old_insert("F3", "Box", old_box(5.0), [7.0, 0.0, 0.0], X, Y),
+            suppressed,
+        ],
         Value::Null,
     )
     .expect("translated");
-    let components = translated.document.root_assembly().components();
-    assert!(components[0].suppressed && !components[1].suppressed);
-    let occurrences = translated.document.occurrences();
-    assert!(occurrences.list[0].suppressed);
+    assert!(translated.stops.is_empty(), "{:?}", translated.stops);
+    let document = &translated.document;
+    let components = document.root_assembly().components();
+    let suppressed: Vec<bool> = components.iter().map(|c| c.suppressed).collect();
+    assert_eq!(suppressed, [true, true, false, true]);
+    assert!(components[0].pose.origin().dist(Vec3::ZERO) < 1e-12);
+    assert!(components[3].pose.origin().dist(Vec3::new(0.0, 40.0, 0.0)) < 1e-12);
+    let housing = document.definition(components[1].definition);
+    let Content::Part(part) = &housing.content else {
+        panic!("a part");
+    };
+    assert_eq!(part.features().len(), 2, "the part the failed insert held");
+    let occurrences = document.occurrences();
+    assert!(occurrences.list[0].suppressed && !occurrences.list[2].suppressed);
 }
 
 #[test]
@@ -185,29 +232,89 @@ fn an_old_exploded_view_is_a_view_of_translations_or_of_one_spread() {
 }
 
 #[test]
-fn what_the_translation_leaves_out_makes_the_assembly_unsupported() {
-    let mate = json!({"id": "F3", "type": "mate", "kind": "coincident"});
-    let refused = translate(
-        vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y), mate],
-        Value::Null,
+fn a_feature_that_is_not_translated_ends_the_assembly_before_it_and_its_exploded_view() {
+    let pattern = json!({
+        "id": "F3", "type": "cpattern", "name": "Ring", "seeds": [], "bodies": [{"face": "F2.C1@F2.1"}],
+        "axis": {"kind": "axis", "axis": "z"}, "angle": 360, "count": 4, "equal": true
+    });
+    let translated = translate(
+        vec![
+            old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y),
+            old_insert("F2", "Plate", old_box(1.0), [0.0, 0.0, 10.0], X, Y),
+            pattern,
+            old_insert("F4", "Late", old_box(2.0), [0.0, 0.0, 20.0], X, Y),
+        ],
+        json!({"exploded": {"frozen": true, "offsets": {"S:F2": [0, 0, 25], "S:F3[1]": [0, 0, 5]}}}),
+    )
+    .expect("translated as far as it goes");
+    let (position, id, error) = own_stop(&translated);
+    assert_eq!((position, id), (2, "F3"));
+    assert!(matches!(error, TranslationError::Unsupported(_)), "{error:?}");
+    assert_eq!(translated.stops[0].stop.left, 1);
+    assert_eq!(translated.stops[0].stop.label.as_deref(), Some("Ring"));
+    let document = &translated.document;
+    assert_eq!(
+        document.root_assembly().components().len(),
+        2,
+        "the inserts before the pattern"
     );
-    assert!(matches!(refused, Err(TranslationError::Unsupported(_))));
+    assert!(document.root_assembly().explodes().is_empty());
+    assert!(translated.notes.iter().any(|n| n.contains("exploded view")));
+    // The same pattern suppressed did nothing in the old assembly: left out with a note, and the translation goes on.
+    let mut aside = json!({"id": "F3", "type": "cpattern", "suppressed": true, "bodies": []});
+    aside["located"] = json!({});
+    let translated = translate(
+        vec![
+            old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y),
+            aside,
+            old_insert("F4", "Late", old_box(2.0), [0.0, 0.0, 20.0], X, Y),
+        ],
+        Value::Null,
+    )
+    .expect("translated");
+    assert!(translated.stops.is_empty(), "{:?}", translated.stops);
+    assert_eq!(translated.document.root_assembly().components().len(), 2);
+    assert!(translated.notes.iter().any(|n| n.contains("did nothing")));
+}
+
+#[test]
+fn an_insert_without_its_placement_or_with_an_unread_field_ends_the_assembly() {
+    let mut unlocated = old_insert("F2", "Box", old_box(5.0), [0.0; 3], X, Y);
+    unlocated["located"] = Value::Null;
+    let skewed = old_insert("F2", "Box", old_box(5.0), [0.0; 3], X, [0.1, 1.0, 0.0]);
+    let mut unread = old_insert("F2", "Box", old_box(5.0), [0.0; 3], X, Y);
+    unread["scale"] = json!(2);
+    for (insert, malformed) in [(unlocated, true), (skewed, true), (unread, false)] {
+        let translated = translate(
+            vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y), insert],
+            Value::Null,
+        )
+        .expect("translated as far as it goes");
+        let (position, _, error) = own_stop(&translated);
+        assert_eq!(position, 1);
+        match (malformed, error) {
+            (true, TranslationError::Malformed(_)) | (false, TranslationError::Unsupported(_)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(translated.document.root_assembly().components().len(), 1);
+    }
+}
+
+#[test]
+fn what_is_wrong_before_any_feature_or_an_exploded_lump_refuses_the_assembly() {
+    let one = || vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y)];
     let lump = translate(
-        vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y)],
+        one(),
         json!({"exploded": {"frozen": true, "offsets": {"S:F1[2]": [0, 0, 5]}}}),
     );
     assert!(matches!(lump, Err(TranslationError::Unsupported(_))));
-    let mut unlocated = old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y);
-    unlocated["located"] = Value::Null;
-    assert!(matches!(
-        translate(vec![unlocated], Value::Null),
-        Err(TranslationError::Malformed(_))
-    ));
-    let skewed = old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, [0.1, 1.0, 0.0]);
-    assert!(matches!(
-        translate(vec![skewed], Value::Null),
-        Err(TranslationError::Malformed(_))
-    ));
+    let rolled_back = translate(one(), json!({"rollback": 0}));
+    assert!(matches!(rolled_back, Err(TranslationError::Unsupported(_))));
+    let unknown = translate(one(), json!({"variables": [{"name": "w", "expr": "5"}]}));
+    assert!(matches!(unknown, Err(TranslationError::Unsupported(text)) if text.contains("variables")));
+    // The fields the translation judges without taking: an assembly with them translates.
+    let judged = json!({"seq": 4, "counters": {"insertPart": 1}, "rollback": null, "material": "steel", "name": "A"});
+    assert!(translate(one(), judged).is_ok());
 }
 
 #[test]
@@ -236,7 +343,7 @@ fn an_embedded_part_whose_translation_stops_is_in_the_assembly_as_far_as_it_went
     let [stopped] = translated.stops.as_slice() else {
         panic!("one part stopped, got {:?}", translated.stops);
     };
-    assert_eq!(stopped.part, "Box");
+    assert_eq!(stopped.part.as_deref(), Some("Box"));
     assert_eq!(
         (stopped.stop.position, stopped.stop.id.as_str(), stopped.stop.left),
         (2, "F3", 0)
