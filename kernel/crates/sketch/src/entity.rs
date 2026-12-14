@@ -328,6 +328,42 @@ impl InterpolatingSplineEntity<Vec3> {
             CubicEnds::Closed => CubicEnds::Closed,
         }
     }
+
+    /// The place of the handle at an open end of a spline that gives the end the derivative `derivative` by the
+    /// parameter of the spline, the inverse of [`InterpolatingSplineEntity::derivatives`]: a third of the derivative
+    /// from the fit point there, towards the inside of the spline, P₀ + D/3 at the start and Pₙ − D/3 at the end.
+    ///
+    /// # Parameters
+    /// - `end`: which end, 0 for the start and 1 for the end.
+    /// - `point`: the fit point at that end.
+    /// - `derivative`: the derivative the end is to have, in the units of the positions per unit of the parameter.
+    ///
+    /// # Preconditions
+    /// `end` is 0 or 1.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::InterpolatingSplineEntity;
+    ///
+    /// // A start leaving along x at 3 mm per unit of the parameter has its handle 1 mm along x.
+    /// let at = InterpolatingSplineEntity::handle_place(0, Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+    /// assert_eq!(at, Vec3::new(1.0, 0.0, 0.0));
+    /// // At the end the handle lies behind the end, against the way the spline arrives.
+    /// let at = InterpolatingSplineEntity::handle_place(1, Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+    /// assert_eq!(at, Vec3::new(-1.0, 0.0, 0.0));
+    /// ```
+    pub fn handle_place(end: usize, point: Vec3, derivative: Vec3) -> Vec3 {
+        let third = derivative * (1.0 / 3.0);
+        match end {
+            0 => point + third,
+            1 => point - third,
+            other => panic!("an open spline has the ends 0 and 1, not {other}"),
+        }
+    }
 }
 
 impl<P> InterpolatingSplineEntity<P> {

@@ -47,7 +47,7 @@ use pm_sketch::{
 use pm_topology::FaceId;
 use serde_json::Value;
 
-use super::constraints::{self, Axes, ORIGIN, Translated};
+use super::constraints::{self, Axes, ORIGIN, ShapedEnd, Translated};
 use super::document::{OldFeature, number, vec3};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
@@ -274,6 +274,9 @@ struct Reading<'a> {
     to: Frame,
     /// The space of the sketch, on which what the old format means by an arc depends.
     space: SketchSpace,
+    /// Per id of an open spline through points, the `tangent` that shaped each of its ends
+    /// ([`constraints::shaped_ends`]).
+    shaped: BTreeMap<&'a str, [Option<ShapedEnd<'a>>; 2]>,
 }
 
 impl<'a> Reading<'a> {
@@ -383,6 +386,7 @@ impl Builder {
             from: old,
             to: kernel,
             space: SketchSpace::Planar,
+            shaped: constraints::shaped_ends(f, SketchSpace::Planar),
         };
         self.translate_sketch(f, name, blank, reading, |name, sketch| {
             SketchFeature::new(name, placement, false, sketch)
@@ -409,6 +413,7 @@ impl Builder {
             from: world,
             to: world,
             space: SketchSpace::Spatial,
+            shaped: constraints::shaped_ends(f, SketchSpace::Spatial),
         };
         let blank = Sketch::new_spatial(name.clone(), world);
         self.translate_sketch(f, name, blank, reading, SketchFeature::spatial)
@@ -527,6 +532,7 @@ impl Builder {
             space: reading.space,
             axes: Axes::of(&reading.from, &reading.to, size),
             values: self.part.variable_values(),
+            shaped: &reading.shaped,
         }
         .held(f)?;
         let sketch = if held.is_empty() {
@@ -618,7 +624,15 @@ fn entity<'a>(
                 minor: points.own(r.carry(q)),
             })
         }
-        (Some("spline"), _) => spline(&r.listed(e)?, closed, points)?,
+        (Some("spline"), _) => {
+            // The way the line of a shaping tangent runs on beyond the end it shares with the spline.
+            let beyond = |end: Option<ShapedEnd<'a>>| -> Result<Option<Vec3>, TranslationError> {
+                end.map(|end| Ok(r.point(Some(end.shared))?.at - r.point(Some(end.far))?.at))
+                    .transpose()
+            };
+            let shaped = key("id").and_then(|id| r.shaped.get(id)).copied().unwrap_or_default();
+            spline(&r.listed(e)?, closed, [beyond(shaped[0])?, beyond(shaped[1])?], points)?
+        }
         (Some("cvspline"), _) => control_point_spline(e, &r.listed(e)?, points)?,
         (Some("point"), _) => EntityGeometry::Point(PointEntity {
             point: points.at(r.point(key("p"))?),
@@ -870,15 +884,19 @@ fn control_point_spline<'a>(
     }))
 }
 
-/// The spline through `carried` (the fit points in the kernel's frame) as the old sketch draws it: open with natural
-/// ends at the chord-length nodes, or closed at the kernel's centripetal nodes, which the kernel takes for a closed
-/// spline; a point repeated in a row is dropped.
+/// The spline through `carried` (the fit points in the kernel's frame) as the old sketch draws it: open at the
+/// chord-length nodes, or closed at the kernel's centripetal nodes, which the kernel takes for a closed spline; a point
+/// repeated in a row is dropped. An end of an open spline is natural, but where `beyond` gives the way a line runs on
+/// beyond it (start, end), along which the old curve left that end at the speed 1 by the chord length: there it gets a
+/// handle that gives it that derivative by the parameter of the kernel, the chord length over the whole, L times the
+/// unit vector, L the sum of the chords ([`InterpolatingSplineEntity::handle_place`]).
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for fewer than two distinct points, three for a closed spline.
 fn spline<'a>(
     carried: &[OldPoint<'a>],
     closed: bool,
+    beyond: [Option<Vec3>; 2],
     points: &mut Points<'a>,
 ) -> Result<EntityGeometry<SketchRef>, TranslationError> {
     let mut fit: Vec<OldPoint<'a>> = Vec::with_capacity(carried.len());
@@ -897,6 +915,7 @@ fn spline<'a>(
     if fit.len() < 2 || closed && fit.len() < 3 {
         return Err(unsupported("a spline through too few points"));
     }
+    let refs: Vec<SketchRef> = fit.iter().map(|&p| points.at(p)).collect();
     let (ends, nodes) = if closed {
         (CubicEnds::Closed, None)
     } else {
@@ -906,12 +925,18 @@ fn spline<'a>(
             lengths.push(last + (pair[1].at - pair[0].at).length());
         }
         let total = lengths[lengths.len() - 1];
+        let at = [fit[0].at, fit[fit.len() - 1].at];
+        let handle = |k: usize, points: &mut Points<'a>| {
+            // Leaving the start along the line, arriving at the end against it.
+            let along = beyond[k]?.normalized()? * if k == 0 { total } else { -total };
+            Some(points.own(InterpolatingSplineEntity::handle_place(k, at[k], along)))
+        };
+        let handles = [handle(0, points), handle(1, points)];
         (
-            CubicEnds::Open([None, None]),
+            CubicEnds::Open(handles),
             Some(lengths.iter().map(|l| l / total).collect()),
         )
     };
-    let refs: Vec<SketchRef> = fit.iter().map(|&p| points.at(p)).collect();
     Ok(EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
         points: refs,
         ends,
@@ -953,6 +978,7 @@ mod tests {
             from: standard_frame("top").expect("a standard plane"),
             to: BasePlane::Front.frame(false),
             space: SketchSpace::Planar,
+            shaped: BTreeMap::new(),
         };
         let p = Vec3::new(3.0, 4.0, 0.0);
         let space = reading.from.global(p);
@@ -966,6 +992,7 @@ mod tests {
             from: world,
             to: world,
             space: SketchSpace::Spatial,
+            shaped: BTreeMap::new(),
         };
         let q = Vec3::new(3.0, 4.0, 5.0);
         assert_eq!(spatial.carry(q), q);
@@ -1041,13 +1068,50 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(4.0, 0.0, 0.0),
         ]);
-        let EntityGeometry::InterpolatingSpline(s) = spline(&fit, false, &mut points).expect("a spline") else {
+        let EntityGeometry::InterpolatingSpline(s) = spline(&fit, false, [None, None], &mut points).expect("a spline")
+        else {
             panic!("a spline");
         };
         assert_eq!(s.points.len(), 3);
         assert_eq!(s.nodes, Some(vec![0.0, 0.25, 1.0]));
         assert_eq!(s.ends, CubicEnds::Open([None, None]));
-        assert!(spline(&fit[..1], false, &mut points).is_err());
+        assert!(spline(&fit[..1], false, [None, None], &mut points).is_err());
+    }
+
+    #[test]
+    fn an_end_a_line_runs_on_beyond_gets_the_handle_of_the_old_speed_along_the_line() {
+        // Chords of 1 and 3: the derivative by the kernel's parameter is 4 times the unit vector, a third of it the leg.
+        let mut points = Points::new();
+        let fit = old_points(&[
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+        ]);
+        let beyond = [Some(Vec3::new(0.0, -2.0, 0.0)), Some(Vec3::new(0.0, 0.0, 5.0))];
+        let EntityGeometry::InterpolatingSpline(s) = spline(&fit, false, beyond, &mut points).expect("a spline") else {
+            panic!("a spline");
+        };
+        let place = |point: &SketchRef| match point {
+            SketchRef::Created { edit, .. } => match &points.edits[*edit] {
+                SketchEdit::AddPoint { position } => *position,
+                other => panic!("a point, not {other:?}"),
+            },
+            other => panic!("a created point, not {other:?}"),
+        };
+        let CubicEnds::Open([Some(start), Some(end)]) = &s.ends else {
+            panic!("two handles");
+        };
+        // The start leaves along −y, as the line it continues; the end arrives along −z into the line, which runs on
+        // from it down, so its handle lies above it.
+        assert!(place(start).dist(Vec3::new(0.0, -4.0 / 3.0, 0.0)) < 1e-15);
+        assert!(place(end).dist(Vec3::new(4.0, 0.0, 4.0 / 3.0)) < 1e-15);
+        // A closed spline has no ends to shape.
+        let ring = old_points(&[Vec3::ZERO, Vec3::X, Vec3::Y]);
+        let EntityGeometry::InterpolatingSpline(closed) = spline(&ring, true, beyond, &mut points).expect("a spline")
+        else {
+            panic!("a spline");
+        };
+        assert_eq!(closed.ends, CubicEnds::Closed);
     }
 
     #[test]

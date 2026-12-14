@@ -767,3 +767,82 @@ fn a_3d_sketch_takes_the_relations_and_dimensions_of_lines_and_arcs_in_space() {
         assert_eq!(held, expected, "{constraint}");
     }
 }
+
+/// An old 3D sketch: the line `l1` from (0, 0, 0) to (10, 0, 0), the line `l2` from (40, 20, 10) to (40, 20, 0), and
+/// the spline `s1` through (10, 0, 0), (25, 10, 0) and (40, 20, 0), which shares an end with each line, held by
+/// `constraints`.
+fn line_and_spline(constraints: Value) -> Value {
+    json!({
+        "id": "F1", "type": "sketch3d",
+        "points": [
+            {"id": "q0", "x": 0, "y": 0, "z": 0}, {"id": "q1", "x": 10, "y": 0, "z": 0},
+            {"id": "q2", "x": 25, "y": 10, "z": 0}, {"id": "q3", "x": 40, "y": 20, "z": 0},
+            {"id": "q4", "x": 40, "y": 20, "z": 10}
+        ],
+        "entities": [
+            {"id": "l1", "type": "line", "p1": "q0", "p2": "q1"},
+            {"id": "s1", "type": "spline", "pts": ["q1", "q2", "q3"]},
+            {"id": "l2", "type": "line", "p1": "q4", "p2": "q3"}
+        ],
+        "constraints": constraints
+    })
+}
+
+#[test]
+fn a_tangent_of_a_line_and_a_spline_through_points_holds_the_leg_of_the_end_along_the_line() {
+    let constraints = json!([
+        {"id": "t1", "type": "tangent", "refs": ["l1", "s1"]}, {"id": "t2", "type": "tangent", "refs": ["s1", "l2"]}
+    ]);
+    let translation = translate(vec![line_and_spline(constraints)]).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let sketch = sketch_of(&translation);
+    assert_eq!(variants(sketch), ["Tangent", "Tangent"]);
+    // Each tangent names a line of the old sketch and the leg of an end of the spline, a construction line on it.
+    for (_, c) in sketch.constraints() {
+        let Constraint::Geometric(G::Tangent { curve_a, curve_b }) = c.constraint else {
+            panic!("a tangent");
+        };
+        assert!(sketch.entity(curve_a).construction && !sketch.entity(curve_b).construction);
+    }
+    // The spline leaves (10, 0, 0) along +x, the way l1 runs on, and arrives at (40, 20, 0) along +z, into l2, each
+    // at the speed of the sum of its chords by its parameter, as the old curve by the chord length at the speed 1.
+    let (spline, _) = sketch
+        .entities()
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::InterpolatingSpline(_)))
+        .expect("the spline");
+    let curve = sketch.entity_curve(spline).expect("a curve").expect("a curve");
+    let chords = 2.0 * Vec3::new(15.0, 10.0, 0.0).length();
+    let derivative = |t: f64| pm_geometry::CurveEval::derivative(&curve.curve, t);
+    assert!(derivative(curve.t0).dist(Vec3::X * chords) < 1e-9 * chords);
+    assert!(derivative(curve.t1).dist(Vec3::Z * chords) < 1e-9 * chords);
+}
+
+#[test]
+fn a_tangent_that_shaped_no_end_of_the_spline_has_no_counterpart() {
+    let unsupported = |sketch: Value| {
+        matches!(
+            translate(vec![sketch]).map(|_| ()),
+            Err(TranslationError::Unsupported(_))
+        )
+    };
+    // The line meets the spline at no end of it.
+    let mut apart = line_and_spline(json!([{"id": "t1", "type": "tangent", "refs": ["l1", "s1"]}]));
+    apart["entities"][0]["p2"] = json!("q2");
+    assert!(unsupported(apart));
+    // A later tangent at the same end shaped it: the first held nothing.
+    let mut twice = line_and_spline(json!([
+        {"id": "t1", "type": "tangent", "refs": ["l1", "s1"]}, {"id": "t2", "type": "tangent", "refs": ["l2", "s1"]}
+    ]));
+    twice["entities"][2]["p2"] = json!("q1");
+    assert!(unsupported(twice));
+    // The old planar sketch knew no tangent of a spline through points.
+    let planar = old_sketch(
+        "front",
+        json!([{"id": "a", "x": 0, "y": 0}, {"id": "b", "x": 10, "y": 0}, {"id": "c", "x": 20, "y": 5}]),
+        json!([
+            {"id": "l1", "type": "line", "p1": "a", "p2": "b"}, {"id": "s1", "type": "spline", "pts": ["b", "c"]}
+        ]),
+        json!([{"id": "t1", "type": "tangent", "refs": ["l1", "s1"]}]),
+    );
+    assert!(unsupported(planar));
+}

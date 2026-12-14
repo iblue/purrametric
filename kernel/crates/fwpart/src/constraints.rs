@@ -21,6 +21,7 @@
 //! | `symmetric` | two points, a line | `Symmetric` |
 //! | `corner` (3D sketch) | a point, two lines | `PointOnCurve` on each line |
 //! | `tangent` | two of line, circle and arc | `Tangent` |
+//! | `tangent` (3D sketch) | a line and an open spline through points, an end of the spline an end of the line | `Tangent` of the line and the leg of the end of the spline, to the handle where the old curve left that end ([`shaped_ends`]) |
 //! | `g1`, `g2`, `g3` | an open spline by control points; a line, an arc or an open spline by control points | `Tangent`, `CurvatureContinuous`, `G3` |
 //! | `tension` | a spline by control points, its end `at` | `DistanceRatio`: the first leg at that end over the chord between the ends, in as many parts as the degree |
 //! | `onCurve` | a point; a line, an arc or an open spline by control points | `CurveFraction` |
@@ -48,7 +49,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_expression::{Expression, NumberKind, VariableValues};
-use pm_geometry::Frame;
+use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, largest_exact};
 use pm_sketch::{
@@ -207,6 +208,91 @@ pub(super) fn unite<'a>(
     Ok(())
 }
 
+/// The end of an open spline through points of an old 3D sketch that a `tangent` with a line shaped: the old curve
+/// left that end along the line, continued beyond the shared point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ShapedEnd<'a> {
+    /// The id of the `tangent` that shaped the end.
+    pub constraint: &'a str,
+    /// The id of the point the line and the spline share: the end of the spline.
+    pub shared: &'a str,
+    /// The id of the other end of the line.
+    pub far: &'a str,
+}
+
+/// Per id of an open spline through points of the old sketch `f`, the `tangent` with a line that shaped each of its two
+/// ends (start, end), as the old 3D sketch made its curve: a `tangent` of a line and the spline whose end is an end of
+/// the line, by the ids of the points, makes the spline leave that end along the line; of several such at one end the
+/// last in the order of the file does. A planar sketch's splines have no shaped ends: its old curve did not read them.
+///
+/// # Cost
+/// O(constraints · entities), over the few tangents of a sketch.
+pub(super) fn shaped_ends<'a>(f: &OldFeature<'a>, space: SketchSpace) -> BTreeMap<&'a str, [Option<ShapedEnd<'a>>; 2]> {
+    let mut shaped: BTreeMap<&'a str, [Option<ShapedEnd<'a>>; 2]> = BTreeMap::new();
+    if space == SketchSpace::Planar {
+        return shaped;
+    }
+    let entities: Vec<&'a Value> = f
+        .get("entities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let entity = |id: &str| {
+        entities
+            .iter()
+            .copied()
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(id))
+    };
+    let text = |e: &'a Value, key: &str| e.get(key).and_then(Value::as_str);
+    for c in f.get("constraints").and_then(Value::as_array).into_iter().flatten() {
+        let refs: Vec<&'a str> = c
+            .get("refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let (Some(constraint), "tangent", [a, b]) = (c.get("id").and_then(Value::as_str), kind_of(c), refs.as_slice())
+        else {
+            continue;
+        };
+        for (spline_id, line_id) in [(*a, *b), (*b, *a)] {
+            let (Some(spline), Some(line)) = (entity(spline_id), entity(line_id)) else {
+                continue;
+            };
+            let closed = spline.get("closed").and_then(Value::as_bool) == Some(true);
+            if text(spline, "type") != Some("spline") || closed || text(line, "type") != Some("line") {
+                continue;
+            }
+            let fit: Vec<&'a str> = spline
+                .get("pts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let (Some(&first), Some(&last), Some(p1), Some(p2)) =
+                (fit.first(), fit.last(), text(line, "p1"), text(line, "p2"))
+            else {
+                continue;
+            };
+            for (shared, far) in [(p1, p2), (p2, p1)] {
+                for (k, end) in [first, last].into_iter().enumerate() {
+                    if shared == end {
+                        shaped.entry(spline_id).or_default()[k] = Some(ShapedEnd {
+                            constraint,
+                            shared,
+                            far,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    shaped
+}
+
 /// The ids of the points the constraints of the old sketch `f` name directly (their references and `at`) among
 /// `points`, in the order of the file, each once: the points the translation of the geometry has to make although no
 /// entity may be built on them.
@@ -244,6 +330,9 @@ pub(super) struct Translated<'a> {
     pub axes: Axes,
     /// The values of the variables of the part, which the expressions of the dimensions are evaluated with.
     pub values: &'a VariableValues,
+    /// Per id of an old open spline through points, the `tangent` that shaped each of its ends ([`shaped_ends`]),
+    /// where the translation of the geometry put a handle.
+    pub shaped: &'a BTreeMap<&'a str, [Option<ShapedEnd<'a>>; 2]>,
 }
 
 /// A constraint of the kernel with the expression its dimension follows.
@@ -448,6 +537,9 @@ impl Translated<'_> {
                 })
                 .collect::<Result<Vec<Held>, TranslationError>>()?),
             "tangent" => {
+                if let Some(held) = self.leg_tangents(c, index)? {
+                    return Ok(held);
+                }
                 let touching = |k: usize| -> Result<Name, TranslationError> {
                     match entity(k)? {
                         (name, EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_)) => {
@@ -600,6 +692,58 @@ impl Translated<'_> {
             }
             _ => Err(none()),
         }
+    }
+
+    /// The constraints of the kernel for the old `tangent` `c` of a line and an open spline through points: per end of
+    /// the spline it shaped ([`shaped_ends`]), `Tangent` of the leg of that end, from the end to the handle the
+    /// translation of the geometry put where the old curve left the end, and the line. The two share the end, so the
+    /// kernel holds the leg along the line, and with it the direction the spline leaves the end in. None for a
+    /// `tangent` that names no line and spline through points.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a `tangent` that shaped no end of the spline: in a planar sketch, whose old
+    /// curve did not read it; where the line ends at no end of the spline, which the old solver refused; where a later
+    /// `tangent` shaped the end, so that this one held nothing. [`TranslationError::Malformed`] for a missing reference.
+    fn leg_tangents(&self, c: &Value, index: &Index<'_>) -> Result<Option<Vec<Held>>, TranslationError> {
+        let (a, b) = (self.entity(c, 0, index)?, self.entity(c, 1, index)?);
+        let (k, spline, line) = match (a.1, b.1) {
+            (EntityGeometry::InterpolatingSpline(spline), EntityGeometry::Line(_)) => (0, spline, b.0),
+            (EntityGeometry::Line(_), EntityGeometry::InterpolatingSpline(spline)) => (1, spline, a.0),
+            _ => return Ok(None),
+        };
+        let held_nothing = || {
+            unsupported(format!(
+                "the constraint tangent of the sketch as {} names it, which shaped no end of the spline",
+                id_of(c)
+            ))
+        };
+        let shaped = self.shaped.get(reference(c, k)?).ok_or_else(held_nothing)?;
+        let (CubicEnds::Open(handles), Some(first), Some(last)) =
+            (&spline.ends, spline.points.first(), spline.points.last())
+        else {
+            return Err(held_nothing());
+        };
+        let mut held = Vec::new();
+        for ((end, handle), point) in shaped.iter().zip(handles).zip([first, last]) {
+            if end.is_none_or(|end| end.constraint != id_of(c)) {
+                continue;
+            }
+            let leg = handle
+                .as_ref()
+                .and_then(|handle| leg(self.content, point, handle, &[]))
+                .ok_or_else(held_nothing)?;
+            held.push((
+                Constraint::Geometric(G::Tangent {
+                    curve_a: leg.clone(),
+                    curve_b: line.clone(),
+                }),
+                None,
+            ));
+        }
+        if held.is_empty() {
+            return Err(held_nothing());
+        }
+        Ok(Some(held))
     }
 
     /// The value of the dimension `c` as a number of `kind` takes it, and the expression it follows: the value of its

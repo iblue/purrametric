@@ -2,6 +2,7 @@
 //! ([`OpenSketch::spline`]).
 
 use pm_geometry::CubicEnds;
+use pm_numerics::Vec3;
 use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, SketchEdit, SketchRef};
 
 use super::{OpenSketch, TranslationError, syntax, unsupported};
@@ -76,12 +77,12 @@ impl OpenSketch {
         } else {
             let mut handle = |k: usize, d: Option<(f64, f64)>| {
                 d.map(|(dx, dy)| {
-                    let sense = if k == 0 { 1.0 } else { -1.0 };
                     let p = points[if k == 0 { 0 } else { last }];
-                    let at = (p.0 + sense * dx / 3.0, p.1 + sense * dy / 3.0);
+                    let at =
+                        InterpolatingSplineEntity::handle_place(k, Vec3::new(p.0, p.1, 0.0), Vec3::new(dx, dy, 0.0));
                     let edit = self.edits.len();
                     self.edits.push(SketchEdit::AddPoint {
-                        position: self.turn.apply(at),
+                        position: self.turn.apply((at.x, at.y)),
                     });
                     SketchRef::Created { edit, index: 0 }
                 })

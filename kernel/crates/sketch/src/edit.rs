@@ -1129,12 +1129,13 @@ impl Sketch {
         let curve = self
             .entity_curve(entity)?
             .ok_or_else(|| SketchError::WrongEntityKind(e.name.clone()))?;
-        let third = curve.curve.derivative(if k == 0 { curve.t0 } else { curve.t1 }) * (1.0 / 3.0);
-        if !beyond_resolution(third.length()) {
+        let derivative = curve.curve.derivative(if k == 0 { curve.t0 } else { curve.t1 });
+        let at = self.point(end).position;
+        let place = InterpolatingSplineEntity::handle_place(k, at, derivative);
+        if !beyond_resolution((place - at).length()) {
             return Err(SketchError::Degenerate(e.name));
         }
-        let at = self.point(end).position;
-        let (handle, _, names) = self.put_handle(end, if k == 0 { at + third } else { at - third });
+        let (handle, _, names) = self.put_handle(end, place);
         let mut handles = [spline.handles()[0].copied(), spline.handles()[1].copied()];
         handles[k] = Some(handle);
         let geometry = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {

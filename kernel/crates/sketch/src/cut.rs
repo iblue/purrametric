@@ -471,10 +471,10 @@ impl Sketch {
                 for (k, end) in [from, to].into_iter().enumerate() {
                     let at = self.point(end.point).position;
                     handles[k] = if end.cut {
-                        // The derivative by the parameter of the piece, a third of it towards the inside.
-                        let d = in_plane(curve.curve.derivative(end.t)) * (size / 3.0);
+                        // The derivative by the parameter of the piece.
+                        let d = in_plane(curve.curve.derivative(end.t)) * size;
                         let (handle, leg, [point, name]) =
-                            self.put_handle(end.point, if k == 0 { at + d } else { at - d });
+                            self.put_handle(end.point, InterpolatingSplineEntity::handle_place(k, at, d));
                         created.points.push(point);
                         created.legs.push((end.point, end.t, leg, name));
                         Some(handle)

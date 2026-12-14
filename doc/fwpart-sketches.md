@@ -110,8 +110,22 @@ The old angle held the angle from the first line to the second, each turned by i
 | `angle` | two lines; 0° to 180° | Angle, of the sector that has the value | yes |
 | `tangent` | a line and an arc that share an end | Tangent | yes |
 | `g1`, `g2`, `g3`, `tension`, `onCurve` | as in a planar sketch | as in a planar sketch | yes |
-| `tangent` | a line and a spline through points that share an end | none: the old relation shaped the end of the spline, whose end derivative the file does not hold; the earlier kernel has to locate it | no |
+| `tangent` | a line and a spline through points that share an end | Tangent of the line and the leg of that end of the spline ([The tangent of a line and a spline](#the-tangent-of-a-line-and-a-spline)) | yes |
 | `onPlane` | a point or a line; a plane | none: a plane of a 3D sketch of this kernel is a plane of its frame or one taken from the model | no |
+
+### The tangent of a line and a spline
+
+The old 3D sketch held no equation for the `tangent` of a line and a spline through points: the relation shaped the curve of the spline. Where an end of the line is an end of the spline (by the ids of the points), the old curve left that end along the line, continued beyond the shared point, at the speed 1 by its parameter, the chord length (the cubic spline through the points clamped there instead of natural); of several such relations at one end the last in the order of the file shaped it. The direction follows from the points of the line and the speed from the points of the spline, so the file holds the whole curve.
+
+This kernel's spline takes a derivative at an end by its handle, D = 3 · (H − P), and keeps a relation of direction of the end as the relation of its leg ([space-curves.md](space-curves.md), principle 11). So:
+
+| The old sketch | This kernel |
+|---|---|
+| an end of an open spline through points that a `tangent` with a line shaped | a handle where the end gets the old derivative by the parameter of the kernel, the chord length over the whole: L times the unit vector along the line, L the sum of the chords; the kernel makes the leg from the end to it |
+| the `tangent` | Tangent of the leg and the line, which share the end: the leg held along the line, so the spline leaves the end in the old direction |
+| a `tangent` that shaped no end: the line ends at no end of the spline (the old solver refused it), a later `tangent` shaped the end, or the sketch is planar (its old curve did not read the relation) | none |
+
+What this kernel leaves open that the old one held: the speed at the end. The handle stays where it is when the points move, as the nodes do, where the old curve took the speed anew from the chords; the leg can be dimensioned to hold it.
 
 ## Dimensions
 
@@ -138,7 +152,7 @@ Until the counterpart is built, such geometry stays where the old regeneration p
 
 ## Measured
 
-Every sketch of the 639 files of the corpus that lies on a standard plane or is a 3D sketch, translated on its own (1229 sketches, 778 with constraints): 1207 are built with all their conditions, none is refused or over-constrained by this kernel; 19 are 3D sketches with a reference to the model, which the geometry does not translate either, and 3 hold the tangent of a line and a spline through points. Among the constraints of this kernel that hold them, 2127 are the Fix of a point the old solver did not solve.
+Every sketch of the 639 files of the corpus that lies on a standard plane or is a 3D sketch, translated on its own (1229 sketches, 778 with constraints): 1207 are built with all their conditions, none is refused or over-constrained by this kernel; 19 are 3D sketches with a reference to the model, which the geometry does not translate either, and 3 held the tangent of a line and a spline through points, which is translated since (see [The tangent of a line and a spline](#the-tangent-of-a-line-and-a-spline)). Among the constraints of this kernel that hold them, 2127 are the Fix of a point the old solver did not solve.
 
 In 28 sketches a point moves by more than 10⁻⁶ mm when this kernel solves, at most by 3 · 10⁻⁴ mm. They hold an arc tangent to a line whose touching point is an end of the arc held on the line. The old solver wrote this tangency as the distance of the centre from the line, which leaves the touching point open to the square root of its residual; this kernel writes it at the point, radius across the line, and closes it.
 
@@ -149,5 +163,5 @@ The axes, over the located corpus (the frames the earlier kernel wrote for 1833 
 1. **What follows the model** becomes derivations of this kernel (Convert, Intersection), read with the sketch as stored content: the derivation with its sources, and what it yields at the old places, which the sketch feature brings up to date. It needs each reference resolved (the located middle of the edge, the entity of the other sketch) and the old points and entities matched to what the derivation yields.
 2. **A sketch turned in its plane:** `horizontal`, `vertical`, `hdist` and `vdist` on a plane where the old axes are not the axes of this kernel need a sketch whose axes are set, a feature of this kernel to be designed.
 3. **The radius difference** (`raddiff`), [sketch-radius-difference.md](sketch-radius-difference.md).
-4. **Planes in a 3D sketch** (`onPlane`), and the tangent of a line and a spline through points there.
+4. **Planes in a 3D sketch** (`onPlane`).
 5. **Labels of dimensions.**
