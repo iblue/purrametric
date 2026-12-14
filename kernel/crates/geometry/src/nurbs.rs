@@ -2157,14 +2157,16 @@ impl NurbsCurve {
         ]
     }
 
-    /// A range of the signed curvature about `normal` over [t0, t1] (see [`Curve::signed_curvature_range`]) from
-    /// boxes of the first and the second derivative: (C′ × C″) · n from them by interval arithmetic, over |C′|³
-    /// between the cubes of the nearest and the farthest point of the box of C′ from the origin. A curve that is not
-    /// rational takes per piece in Bernstein form the hulls of its first and second hodograph cut to its part in the
-    /// range ([`Segment::derivative_boxes_over`]); a rational one, whose hodographs have no Bernstein form of its
-    /// degree, its box of C′ ([`CurveEval::derivative_box`]) and the centred enclosure of C″
-    /// ([`NurbsCurve::centred_derivatives`]) over the whole range, which shrink with the range as well. Empty where
-    /// the box of C′ holds the origin. A range within the parameter resolution is the curvature at its middle.
+    /// A range of the curvature over [t0, t1] from boxes of the first and the second derivative: signed about `normal`
+    /// (see [`Curve::signed_curvature_range`]) as (C′ × C″) · n by interval arithmetic, or without a normal its
+    /// magnitude |C′ × C″| between the nearest and the farthest point of the box of the cross product from the origin
+    /// (see [`Curve::curvature_range`]); either over |C′|³ between the cubes of the nearest and the farthest point of
+    /// the box of C′ from the origin. A curve that is not rational takes per piece in Bernstein form the hulls of its
+    /// first and second hodograph cut to its part in the range ([`Segment::derivative_boxes_over`]); a rational one,
+    /// whose hodographs have no Bernstein form of its degree, its box of C′ ([`CurveEval::derivative_box`]) and the
+    /// centred enclosure of C″ ([`NurbsCurve::centred_derivatives`]) over the whole range, which shrink with the range
+    /// as well. Empty where the box of C′ holds the origin. A range within the parameter resolution is the curvature
+    /// at its middle.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `normal` is a unit vector.
@@ -2173,16 +2175,27 @@ impl NurbsCurve {
     /// Not rational: one pass over the pieces of the range ([`Nurbs::pieces`]), O(degree) per piece. Rational: the
     /// bounds of its derivatives up to the third over the range by the rule of Leibniz, two derivatives at its middle
     /// and its tangent cone.
-    pub(crate) fn curvature_range_about(&self, t0: f64, t1: f64, normal: Vec3) -> Option<Range> {
+    pub(crate) fn curvature_range_about(&self, t0: f64, t1: f64, normal: Option<Vec3>) -> Option<Range> {
         let ranges =
             |b: &Box3| -> [Range; 3] { std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))) };
+        let farthest = |b: &Box3| {
+            largest_exact(
+                b.corners().into_iter().map(Vec3::length),
+                0.0,
+                "distances of the corners of a box, the largest of which bounds its points; a tie changes nothing",
+            )
+        };
         let curvature = |d1: Box3, d2: Box3| -> Option<Range> {
             let (a, b) = (ranges(&d1), ranges(&d2));
             let cross = |i: usize, j: usize| a[i].times(b[j]).plus(a[j].times(b[i]).scaled(-1.0));
-            let turn = cross(1, 2)
-                .scaled(normal.x)
-                .plus(cross(2, 0).scaled(normal.y))
-                .plus(cross(0, 1).scaled(normal.z));
+            let (x, y, z) = (cross(1, 2), cross(2, 0), cross(0, 1));
+            let turn = match normal {
+                Some(n) => x.scaled(n.x).plus(y.scaled(n.y)).plus(z.scaled(n.z)),
+                None => {
+                    let product = Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi()));
+                    Range::new(product.distance_to(Vec3::ZERO), farthest(&product))
+                }
+            };
             let nearest = d1.distance_to(Vec3::ZERO);
             if compare_exact(
                 nearest,
@@ -2192,13 +2205,8 @@ impl NurbsCurve {
             {
                 return None;
             }
-            let farthest = largest_exact(
-                d1.corners().into_iter().map(Vec3::length),
-                0.0,
-                "distances of the corners of a box, the largest of which bounds the speed; a tie changes nothing",
-            );
             let cube = |x: f64| x * x * x;
-            Some(turn.times(Range::new(1.0 / cube(farthest), 1.0 / cube(nearest))))
+            Some(turn.times(Range::new(1.0 / cube(farthest(&d1)), 1.0 / cube(nearest))))
         };
         if same_parameter(t0, t1) {
             let d = self.derivatives_at((t0 + t1) / 2.0, 2);
@@ -3791,7 +3799,7 @@ mod tests {
             );
             let cone = c.tangent_cone(t0, t1).half_angle();
             assert!(cone < 1e-6, "[{t0}, {t1}]: {cone}");
-            let curvature = c.curvature_range_about(t0, t1, Vec3::Z).expect("a range");
+            let curvature = c.curvature_range_about(t0, t1, Some(Vec3::Z)).expect("a range");
             assert!(curvature.hi() - curvature.lo() < 1e-6, "[{t0}, {t1}]: {curvature:?}");
         }
         // A rational arc takes the default from its cone and bound, which holds its derivatives too.

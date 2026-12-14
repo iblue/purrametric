@@ -307,6 +307,8 @@ export const en = {
     'Edit faces of a solid: shift, turn or scale them with the handles, or move them along their normals by a distance; the faces around them follow.',
   'tip.lip':
     'Raise a band of rim faces along a chain of their edges (a lip) or sink it (a groove), so that two halves of a housing mate.',
+  'tip.pipeCut':
+    'Cut a strip out of solids and surface bodies along edges, as a ball of a radius running along them would; what is left are surface bodies.',
   'tip.draft':
     'Tilt faces of a solid to a draft angle against a pull direction, about where they cross a neutral plane.',
   'tip.planarSurface':
@@ -1105,6 +1107,12 @@ export const en = {
   'lip.height': 'Height',
   'lip.depth': 'Depth',
   'lip.propagate': 'Along tangent edges',
+  'pipeCut.section': 'Pipe Cut',
+  'pipeCut.edges': 'Edges',
+  'pipeCut.edgesHint': 'Pick the edges the ball runs along.',
+  'pipeCut.faces': 'Faces',
+  'pipeCut.facesHint': 'Pick faces: the ball runs along every edge of each.',
+  'pipeCut.radius': 'Radius',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -1608,6 +1616,7 @@ export const en = {
   'token.OffsetFace': 'Offset face',
   'token.MoveFace': 'Edit face',
   'token.DeleteFace': 'Delete face',
+  'token.PipeCut': 'Pipe Cut',
   'token.Knit': 'Knit',
   'token.MergeFaces': 'Merge faces',
   'token.Import': 'Import',
@@ -1849,7 +1858,7 @@ export const en = {
   'error.Parameter.NothingSplit':
     'No curve of {o0} splits a face: each lies on an edge of the faces, beyond them, or ends inside them. Draw curves that close or run from edge to edge.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
-  'error.Parameter.NoEdges': 'Choose the edges the band runs along.',
+  'error.Parameter.NoEdges': 'Choose at least one edge.',
   'error.Parameter.NoRimFaces': 'Choose the rim faces the band lies on.',
   'error.Parameter.NoRoomForWalls':
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',
@@ -2188,6 +2197,22 @@ export const en = {
   'error.Operation.Knit.IntersectionFailed.Tangential': '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Knit.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.PipeCut.Folds': '{o0} bends too tightly for this radius: it must be smaller than {n0} mm.',
+  'error.Operation.PipeCut.UnsupportedEdge': 'The kernel cannot cut along {o0} yet: its curve cannot be followed.',
+  'error.Operation.PipeCut.Cusp':
+    'Two of the chosen edges leave {o0} in the same direction, so the cut cannot separate them there.',
+  'error.Operation.PipeCut.ToleranceExceeded': 'The cut would need a tolerance of {n0} mm, more than the model allows.',
+  'error.Operation.PipeCut.BelowMinimumSize': '{objects} lie closer together than the model resolves.',
+  'error.Operation.PipeCut.SeamedRing': '{o0} is a closed edge with a seam and cannot be split there.',
+  'error.Operation.PipeCut.NoRing': 'The cut leaves a piece of {o0} without area.',
+  'error.Operation.PipeCut.IntersectionFailed.NotConverged':
+    'The zone of the ball cannot be intersected with the model here: the intersection does not converge.',
+  'error.Operation.PipeCut.IntersectionFailed.Coincident':
+    'The zone of the ball lies on the model here without an edge that bounds where it does.',
+  'error.Operation.PipeCut.IntersectionFailed.Tangential':
+    'The zone of the ball touches the model here along a curve the kernel cannot follow.',
+  'error.Operation.PipeCut.IntersectionFailed.Unsupported':
+    'The kernel cannot intersect the zone of the ball with the model here yet: it needs something it does not have.',
   'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
   'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
   'error.Operation.Planar.Crosses':

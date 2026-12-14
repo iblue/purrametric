@@ -629,7 +629,19 @@ height: number,
  * Whether each edge continues along the boundary of its rim through every vertex where the next edge
  * continues it smoothly.
  */
-propagate: boolean, } | { "type": "draft", 
+propagate: boolean, } | { "type": "pipeCut", 
+/**
+ * The Edges whose zone is removed.
+ */
+edges: Array<NameId>, 
+/**
+ * Faces every Edge of which is cut along; with `edges` at least one Edge when the feature regenerates.
+ */
+faces: Array<NameId>, 
+/**
+ * The radius of the zone, in mm; above 0.
+ */
+radius: number, } | { "type": "draft", 
 /**
  * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
  * for a face (away from the material of the face).

@@ -1302,21 +1302,58 @@ impl Curve {
     /// assert!((k.lo() - 0.25).abs() < 1e-12 && (k.hi() - 2.0).abs() < 1e-12);
     /// ```
     pub fn signed_curvature_range(&self, t0: f64, t1: f64, normal: Vec3) -> Option<Range> {
-        let conic = |frame: &Frame, a: f64, b: f64| {
-            let sign = frame.x().cross(frame.y()).dot(normal);
-            let half = (a * a - b * b) / 2.0;
-            let d = Wave::new((a * a + b * b) / 2.0, -half, 0.0).range(2.0 * t0, 2.0 * t1);
-            let kappa = |d: f64| a * b / (d * sqrt(d));
-            Range::spanning(kappa(d.lo()), kappa(d.hi())).scaled(sign)
-        };
+        let sign = |frame: &Frame| frame.x().cross(frame.y()).dot(normal);
         match self {
             Curve::Line(_) => Some(Range::point(0.0)),
-            Curve::Circle(c) => Some(conic(c.frame(), c.radius(), c.radius())),
-            Curve::Ellipse(e) => Some(conic(e.frame(), e.major(), e.minor())),
-            Curve::Nurbs(n) => n.curvature_range_about(t0, t1, normal),
+            Curve::Circle(c) => Some(conic_curvature(c.radius(), c.radius(), t0, t1).scaled(sign(c.frame()))),
+            Curve::Ellipse(e) => Some(conic_curvature(e.major(), e.minor(), t0, t1).scaled(sign(e.frame()))),
+            Curve::Nurbs(n) => n.curvature_range_about(t0, t1, Some(normal)),
             Curve::Surface(_) => None,
         }
     }
+
+    /// A range that surely holds the curvature κ = |C′ × C″| / |C′|³ over [t0, t1] of a curve in a plane or in none:
+    /// the sibling of [`Curve::signed_curvature_range`] without a normal, from the same closed forms on a line, a
+    /// circle and an ellipse and on a NURBS curve from the boxes of its first and second derivative, the box of the
+    /// cross product between its nearest and farthest point from the origin. Empty where that bound is empty (a NURBS
+    /// curve whose first derivative is not bounded away from 0) and for the curves of other types. Its upper end is a
+    /// curvature no point of the range exceeds, e.g. for the largest radius of a tube about the curve that does not
+    /// fold.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve one pass over its pieces in the range, O(degree²) each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle of radius 4 has the curvature 1/4 everywhere, whichever way its plane faces.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 2.0), Vec3::X).expect("not parallel");
+    /// let k = Curve::Circle(Circle::new(frame, 4.0)).curvature_range(0.0, 1.0).expect("a closed form");
+    /// assert!((k.lo() - 0.25).abs() < 1e-12 && (k.hi() - 0.25).abs() < 1e-12);
+    /// ```
+    pub fn curvature_range(&self, t0: f64, t1: f64) -> Option<Range> {
+        match self {
+            Curve::Line(_) => Some(Range::point(0.0)),
+            Curve::Circle(c) => Some(conic_curvature(c.radius(), c.radius(), t0, t1)),
+            Curve::Ellipse(e) => Some(conic_curvature(e.major(), e.minor(), t0, t1)),
+            Curve::Nurbs(n) => n.curvature_range_about(t0, t1, None),
+            Curve::Surface(_) => None,
+        }
+    }
+}
+
+/// The range of the curvature of an ellipse with the half axes `a` ≥ `b` over [t0, t1] of its parameter (a circle
+/// where they are equal): ab / D^(3/2) with D = a²·sin² t + b²·cos² t, whose range is that of a [`Wave`] in 2t.
+fn conic_curvature(a: f64, b: f64, t0: f64, t1: f64) -> Range {
+    let half = (a * a - b * b) / 2.0;
+    let d = Wave::new((a * a + b * b) / 2.0, -half, 0.0).range(2.0 * t0, 2.0 * t1);
+    let kappa = |d: f64| a * b / (d * sqrt(d));
+    Range::spanning(kappa(d.lo()), kappa(d.hi()))
 }
 
 impl fmt::Display for Curve {
@@ -2158,6 +2195,51 @@ mod tests {
         }
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(line.signed_curvature_range(0.0, 1.0, Vec3::Z), Some(Range::point(0.0)));
+    }
+
+    #[test]
+    fn the_unsigned_curvature_range_holds_the_sampled_curvatures_in_a_plane_and_in_none() {
+        let spatial = {
+            let k = Arc::new(
+                crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false)
+                    .expect("valid knots"),
+            );
+            let points = vec![
+                Vec3::ZERO,
+                Vec3::new(1.0, 1.0, 0.5),
+                Vec3::new(2.0, -1.0, 2.0),
+                Vec3::new(3.0, 2.0, -1.0),
+                Vec3::new(4.0, 0.5, 1.0),
+            ];
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(k, points, Vec::new()).expect("a regular cubic"),
+            ))
+        };
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Y, Vec3::new(1.0, -1.0, 2.0), Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        // Over ranges with and without an end of the major axis of the ellipse (at t = 0 and π).
+        for curve in [tilted_ellipse(), quintic(), circle, spatial] {
+            let kappa = |t: f64| {
+                let d = curve.derivatives(t, 2);
+                let speed = d.at(1).length();
+                d.at(1).cross(d.at(2)).length() / (speed * speed * speed)
+            };
+            for (t0, t1) in [(0.1, 0.9), (0.4, 0.45), (0.0, 0.3)] {
+                let r = curve.curvature_range(t0, t1).expect("a bound");
+                for i in 0..=20 {
+                    let k = kappa(t0 + (t1 - t0) * f64::from(i) / 20.0);
+                    assert!(r.lo() - 1e-12 <= k && k <= r.hi() + 1e-12, "{curve}: {k} outside {r:?}");
+                }
+            }
+        }
+        // In a plane the magnitude of the signed range, exact on the conics: the ellipse with the half axes 3 and 1.5
+        // is most curved at the end of its major axis, 3 / 1.5² = 4/3.
+        let ellipse = tilted_ellipse().curvature_range(-0.1, 0.1).expect("a closed form");
+        assert!((ellipse.hi() - 3.0 / (1.5 * 1.5)).abs() < 1e-12);
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.curvature_range(0.0, 1.0), Some(Range::point(0.0)));
     }
 
     #[test]

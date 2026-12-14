@@ -321,6 +321,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Flächen eines Volumenkörpers bearbeiten: mit den Griffen verschieben, drehen oder skalieren oder entlang ihrer Normalen um einen Abstand versetzen; die Flächen um sie folgen.',
   'tip.lip':
     'Ein Band von Randflächen entlang einer Kette ihrer Kanten anheben (Lippe) oder absenken (Nut), damit zwei Gehäusehälften ineinandergreifen.',
+  'tip.pipeCut':
+    'Einen Streifen aus Volumen- und Flächenkörpern entlang von Kanten schneiden, wie ihn eine Kugel mit einem Radius entlang der Kanten ausschneiden würde; übrig bleiben Flächenkörper.',
   'tip.draft':
     'Flächen eines Volumenkörpers um einen Winkel gegen eine Entformungsrichtung neigen, um die Linie, in der sie eine neutrale Ebene schneiden.',
   'tip.planarSurface':
@@ -1133,6 +1135,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'lip.height': 'Höhe',
   'lip.depth': 'Tiefe',
   'lip.propagate': 'Tangential fortsetzen',
+  'pipeCut.section': 'Rohrschnitt',
+  'pipeCut.edges': 'Kanten',
+  'pipeCut.edgesHint': 'Die Kanten wählen, entlang derer die Kugel läuft.',
+  'pipeCut.faces': 'Flächen',
+  'pipeCut.facesHint': 'Flächen wählen: Die Kugel läuft entlang jeder ihrer Kanten.',
+  'pipeCut.radius': 'Radius',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1666,6 +1674,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.OffsetFace': 'Fläche versetzen',
   'token.MoveFace': 'Fläche bearbeiten',
   'token.DeleteFace': 'Fläche löschen',
+  'token.PipeCut': 'Rohrschnitt',
   'token.Knit': 'Zusammenfügen',
   'token.MergeFaces': 'Flächen vereinigen',
   'token.Import': 'Import',
@@ -1928,7 +1937,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NothingSplit':
     'Keine Kurve von {o0} teilt eine Fläche: Jede liegt auf einer Kante der Flächen, außerhalb von ihnen oder endet in ihnen. Kurven zeichnen, die sich schließen oder von Kante zu Kante laufen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
-  'error.Parameter.NoEdges': 'Die Kanten wählen, entlang derer das Band läuft.',
+  'error.Parameter.NoEdges': 'Mindestens eine Kante wählen.',
   'error.Parameter.NoRimFaces': 'Die Randflächen wählen, auf denen das Band liegt.',
   'error.Parameter.NoRoomForWalls':
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
@@ -2293,6 +2302,25 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
   'error.Operation.Knit.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
+  'error.Operation.PipeCut.Folds':
+    '{o0} ist für diesen Radius zu stark gekrümmt: Der Radius muss kleiner als {n0} mm sein.',
+  'error.Operation.PipeCut.UnsupportedEdge':
+    'Entlang {o0} kann der Kernel noch nicht schneiden: Er kann der Kurve der Kante nicht folgen.',
+  'error.Operation.PipeCut.Cusp':
+    'Zwei der gewählten Kanten verlassen {o0} in derselben Richtung, daher kann der Schnitt sie dort nicht trennen.',
+  'error.Operation.PipeCut.ToleranceExceeded':
+    'Der Schnitt bräuchte eine Toleranz von {n0} mm, mehr als das Modell zulässt.',
+  'error.Operation.PipeCut.BelowMinimumSize': '{objects} liegen enger zusammen, als das Modell auflöst.',
+  'error.Operation.PipeCut.SeamedRing': '{o0} ist eine geschlossene Kante mit Naht und lässt sich dort nicht teilen.',
+  'error.Operation.PipeCut.NoRing': 'Der Schnitt lässt ein Stück von {o0} ohne Fläche übrig.',
+  'error.Operation.PipeCut.IntersectionFailed.NotConverged':
+    'Die Zone der Kugel lässt sich hier nicht mit dem Modell schneiden: Der Schnitt konvergiert nicht.',
+  'error.Operation.PipeCut.IntersectionFailed.Coincident':
+    'Die Zone der Kugel liegt hier auf dem Modell, ohne dass eine Kante begrenzt, wo sie das tut.',
+  'error.Operation.PipeCut.IntersectionFailed.Tangential':
+    'Die Zone der Kugel berührt das Modell hier entlang einer Kurve, der der Kernel nicht folgen kann.',
+  'error.Operation.PipeCut.IntersectionFailed.Unsupported':
+    'Den Schnitt der Zone der Kugel mit dem Modell kann der Kernel hier noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
   'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Planar.Crosses':

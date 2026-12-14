@@ -1299,12 +1299,7 @@ impl SweepMotion {
         }
         let cone = spine.tangent_cone(t0, t1);
         assert!(
-            compare_exact(
-                cone.half_angle(),
-                FRAC_PI_2,
-                "a half angle grown by the angular resolution against a right angle, below which a direction across its \
-                 axis is across every tangent; a tie is not below"
-            ) == Ordering::Less,
+            cone.is_narrower_than_right_angle(),
             "a rotation-minimizing frame takes its reference across a tangent cone narrower than a right angle, got {}",
             cone.half_angle()
         );

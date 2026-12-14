@@ -411,6 +411,7 @@ The tab lists the commands of the features that work with sheets, plus Sketch an
 | Offset Surface | only there | builds a sheet at a distance from faces | |
 | Thicken | only there | makes a solid of the thickness from a sheet | |
 | Delete Face, Delete Body | yes | remove faces and bodies of solids and sheets | as on "Features" |
+| Pipe Cut | yes | removes from solids and sheets everything within a radius of chosen edges; the rest are sheets ([pipe-cut.md](pipe-cut.md)) | as on "Features" |
 | Fillet, Chamfer | no | the edge of a sheet is not manifold for the blend (`NotManifold`) | |
 | Hole | no | the scope takes only solids (`NotSolid`) | |
 
@@ -430,6 +431,8 @@ Two features of their own, both on the tabs "Features" and "Surfaces". They buil
 
 Edges that only the deleted faces used go along; edges between a deleted and a remaining face stay as boundary edges of the sheet, under the name they had. The operation is `delete_faces` in `pm-operations`; for this the topology changes the kind of a body (`BodyMut::set_kind`).
 
+Pipe Cut also turns a solid into sheets: it removes everything of the faces within a radius of chosen edges, and the rest are sheets by the same rule ([pipe-cut.md](pipe-cut.md)).
+
 **Delete Body** removes the selected bodies, solids or sheets, with everything that belongs to them. The other bodies stay as they are; a part may be left without a body.
 
 Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
@@ -437,6 +440,8 @@ Both pages open with the preview "Full": they only take away, a ghost over the i
 ### Trim Surface
 
 A feature of its own, only on the tab "Surfaces". It builds nothing new: the pieces keep the names of their faces, and the tool stays as it is.
+
+Where the tool would be the tube about edges of the sheet itself, Pipe Cut cuts by the distance from those edges instead ([pipe-cut.md](pipe-cut.md)).
 
 **Rule:** a sheet has no interior; in its place stands the side behind it, away from which its normals point. With this, trimming is the Boolean the kernel already has: of the sheet remains what lies in front of the tool (`Subtract`), or what lies behind it (`Intersect`). No face of the tool goes into the result, because a sheet has no volume it could close.
 

@@ -34,8 +34,8 @@ function oldBox(): unknown[] {
   ];
 }
 
-/** An old feature this kernel has no counterpart for, which the user named "Groove". */
-const PIPE_CUT = { id: 'F3', type: 'pipeCut', name: 'Groove', radius: 1, edges: [], faces: [] };
+/** An old feature this kernel has no counterpart for, which the user named "Cap". */
+const DOME = { id: 'F3', type: 'dome', name: 'Cap', faces: ['F2.C1'], height: 1 };
 
 /** An old fillet of the edge between the top of the box and its first side. */
 const FILLET = {
@@ -80,11 +80,11 @@ test('a located file of the earlier application opens as its translation, as far
 
   // A feature without a counterpart: the part is the box before it, and a notice says where the translation ended,
   // why, and that the feature after it is not translated.
-  await openFile(page, oldFile('groove.fwpart', [...oldBox(), PIPE_CUT, FILLET], true));
-  await expect(title).toHaveText('groove');
+  await openFile(page, oldFile('cap.fwpart', [...oldBox(), DOME, FILLET], true));
+  await expect(title).toHaveText('cap');
   await expect(
     page.getByText(
-      'The translation of the file ended at its feature 3, “Groove”. ' +
+      'The translation of the file ended at its feature 3, “Cap”. ' +
         'This application has no counterpart yet for that feature or for one of its options. ' +
         'The feature after it is not translated.',
     ),

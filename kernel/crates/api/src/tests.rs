@@ -8111,6 +8111,72 @@ fn a_rim_gets_a_lip_or_a_groove_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn a_pipe_cut_along_the_lid_leaves_sheets_of_the_block_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10, every Edge of its lid cut along with the radius 1: the block becomes sheets, its
+    // pieces.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, lid) = (views[0].bodies[0].name, face_named(&ui, &views[0], "· End("));
+    let cut = |faces: Vec<NameId>, radius: f64| FeatureSpec::PipeCut {
+        edges: Vec::new(),
+        faces,
+        radius,
+    };
+
+    // What it cannot do, it says: nothing chosen, no radius, and a radius that leaves nothing.
+    for (spec, code) in [
+        (cut(Vec::new(), 1.0), "Parameter.NoEdges"),
+        (cut(vec![lid], 0.0), "Parameter.LengthNotPositive"),
+        (cut(vec![lid], 20.0), "Parameter.NothingLeft"),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[2].status else {
+            panic!("{code}: {:?}", failed.features[2].status);
+        };
+        assert_eq!(error.code, code);
+    }
+
+    let spec = cut(vec![lid], 1.0);
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "PipeCut 1");
+    // The strip of 1 round the lid parts the rest of the lid from the walls: two sheets, each a piece of the block
+    // (the namer links every piece, also the one that keeps the block's ID).
+    assert_eq!(views[0].bodies.len(), 2);
+    let block_name = ui.text(body);
+    for sheet in &views[0].bodies {
+        let name = ui.text(sheet.name);
+        assert!(
+            name.starts_with(&block_name) && name.contains("PipeCut 1 Piece"),
+            "{name}"
+        );
+    }
+    assert!(views[0].bodies.iter().all(|b| !b.solid));
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"pipeCut""#), "{content}");
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
 fn faces_are_drafted_by_a_feature_that_keeps_their_names_and_survives_the_file() {
     // The block 20 × 10 × 10 with its sides drafted by 3° about the top plane: the solid keeps its name and its faces
     // with theirs. The reversed pull and the propagation are written only where they are on.

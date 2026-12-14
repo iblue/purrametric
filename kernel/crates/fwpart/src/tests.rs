@@ -1177,7 +1177,7 @@ fn an_extrude_up_to_a_face_ends_at_the_face_moved_by_its_offset() {
 #[test]
 fn a_type_or_an_option_the_kernel_lacks_is_unsupported() {
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "pipeCut", "radius": 1, "edges": [], "faces": ["F2.C1"]}));
+    features.push(json!({"id": "F3", "type": "dome", "faces": ["F2.C1"], "height": 1}));
     assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
     let mut features = block();
     // A mutual trim of several surfaces, which the old regeneration refused as well.
@@ -2587,14 +2587,14 @@ fn part_volumes(part: &Part) -> Vec<f64> {
 #[test]
 fn a_translation_stops_before_the_first_feature_that_is_not_translated() {
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "pipeCut", "name": "Groove", "radius": 1, "edges": [], "faces": []}));
+    features.push(json!({"id": "F3", "type": "dome", "name": "Cap", "faces": ["F2.C1"], "height": 1}));
     features.push(top_fillet("F4", 1.0));
     let translation = translate_whole(features, Value::Null);
     let End::Stopped(stop) = &translation.end else {
-        panic!("stopped at the pipe cut");
+        panic!("stopped at the dome");
     };
     assert_eq!((stop.position, stop.id.as_str(), stop.left), (2, "F3", 1));
-    assert_eq!(stop.label.as_deref(), Some("Groove"));
+    assert_eq!(stop.label.as_deref(), Some("Cap"));
     assert!(matches!(
         stop.cause,
         Cause::NotTranslated(TranslationError::Unsupported(_))
@@ -2668,7 +2668,7 @@ fn a_suppressed_feature_is_translated_suppressed_or_left_out_where_it_is_not_tra
     assert!(translation.part.features()[2].header().is_suppressed());
     // One that is not translated is left out with a note, and the translation goes on.
     let mut features = block();
-    features.push(json!({"id": "F3", "type": "pipeCut", "suppressed": true, "radius": 1, "edges": [], "faces": []}));
+    features.push(json!({"id": "F3", "type": "dome", "suppressed": true, "faces": ["F2.C1"], "height": 1}));
     features.push(top_fillet("F4", 1.0));
     let translation = translate_whole(features, Value::Null);
     assert!(matches!(translation.end, End::Complete));

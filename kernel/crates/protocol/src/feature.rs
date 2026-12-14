@@ -456,6 +456,17 @@ pub enum FeatureSpec {
         /// continues it smoothly.
         propagate: bool,
     },
+    /// Everything of the Faces of Bodies nearer than a radius to the Edges removed, and the rest kept as sheets: a
+    /// strip cut along a rim or a seam, for a fill or a knit that follows. Every kept piece of a Face keeps its name,
+    /// every Body its name; a new rim Edge is named by its Face and the Edge or Vertex it runs about.
+    PipeCut {
+        /// The Edges whose zone is removed.
+        edges: Vec<NameId>,
+        /// Faces every Edge of which is cut along; with `edges` at least one Edge when the feature regenerates.
+        faces: Vec<NameId>,
+        /// The radius of the zone, in mm; above 0.
+        radius: f64,
+    },
     /// Faces of solids tilted to a draft angle against a pull direction, about the curve in which they cross a
     /// neutral plane, so that the part narrows along the pull; the faces around them grow or are cut back to meet
     /// them. Every face keeps its name, every solid its name.

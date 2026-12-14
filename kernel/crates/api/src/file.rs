@@ -42,12 +42,12 @@ use pm_features::{
     ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind, LoftConnection, LoftFeature,
     LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MotionSpace,
     MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition,
-    PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent, RevolveFeature,
-    RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
-    ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    PipeCutFeature, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
+    RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
+    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -911,6 +911,17 @@ enum FeatureFile {
         /// In mm.
         height: f64,
         propagate: bool,
+    },
+    PipeCut {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow; not written where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        edges: Vec<ReferenceFile>,
+        faces: Vec<ReferenceFile>,
+        /// In mm.
+        radius: f64,
     },
     Draft {
         name: NameIndex,
@@ -4261,6 +4272,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             height: f.height(),
             propagate: f.propagate(),
         },
+        Feature::PipeCut(f) => FeatureFile::PipeCut {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            edges: f.edges().iter().map(|r| reference(r, table)).collect(),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            radius: f.radius(),
+        },
         Feature::Draft(f) => FeatureFile::Draft {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -6582,6 +6601,17 @@ impl<'f> NameReader<'f> {
                     *propagate,
                 ))
             }
+            FeatureFile::PipeCut {
+                name,
+                edges,
+                faces,
+                radius,
+                ..
+            } => {
+                let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::PipeCut(PipeCutFeature::new(self.at(*name)?, edges, faces, *radius))
+            }
             FeatureFile::Draft {
                 name,
                 neutral,
@@ -6807,6 +6837,9 @@ impl<'f> NameReader<'f> {
             suppressed, drivers, ..
         }
         | FeatureFile::Lip {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::PipeCut {
             suppressed, drivers, ..
         }
         | FeatureFile::Draft {

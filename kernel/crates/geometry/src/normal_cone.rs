@@ -92,6 +92,26 @@ impl NormalCone {
         ) != Ordering::Less
     }
 
+    /// True if the half angle is below a right angle: a direction across the axis is across every direction of the
+    /// cone, e.g. the reference of a frame carried along a curve whose tangents the cone holds. A tie is not below.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::Vec3;
+    ///
+    /// assert!(NormalCone::new(Vec3::Z, 1.5).is_narrower_than_right_angle());
+    /// assert!(!NormalCone::new(Vec3::Z, std::f64::consts::FRAC_PI_2).is_narrower_than_right_angle());
+    /// ```
+    pub fn is_narrower_than_right_angle(&self) -> bool {
+        compare_exact(
+            self.half_angle,
+            FRAC_PI_2,
+            "a half angle grown by the angular resolution against a right angle: the growth is the tolerance, and a \
+             tie is not below",
+        ) == Ordering::Less
+    }
+
     /// True if the unit vector `direction` lies in the cone (on its boundary included).
     pub fn contains(&self, direction: Vec3) -> bool {
         compare_exact(
@@ -355,6 +375,14 @@ mod tests {
 
     fn unit(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z).normalized().expect("not zero")
+    }
+
+    #[test]
+    fn narrower_than_a_right_angle_below_it_only() {
+        assert!(NormalCone::new(Vec3::Z, 0.0).is_narrower_than_right_angle());
+        assert!(NormalCone::new(Vec3::Z, FRAC_PI_2 - 1e-9).is_narrower_than_right_angle());
+        assert!(!NormalCone::new(Vec3::Z, FRAC_PI_2).is_narrower_than_right_angle());
+        assert!(!NormalCone::all().is_narrower_than_right_angle());
     }
 
     #[test]

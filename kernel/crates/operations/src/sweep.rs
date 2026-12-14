@@ -36,7 +36,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{PI, TAU};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
@@ -982,12 +982,8 @@ impl Motion {
             }
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
             Curve::Nurbs(_) => {
-                let wide = compare_exact(
-                    s.curve.tangent_cone(s.t0, s.t1).half_angle(),
-                    FRAC_PI_2,
-                    "a half angle grown by the angular resolution against a right angle: a tie may turn half a turn",
-                ) != Ordering::Less;
-                if wide {
+                // A cone not narrower than a right angle may hold a tangent that turned half a turn.
+                if !s.curve.tangent_cone(s.t0, s.t1).is_narrower_than_right_angle() {
                     return unsupported;
                 }
             }

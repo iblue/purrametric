@@ -33,8 +33,8 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NoChartReason, PatchError, PlanarError, ProfileError, RebuildError, SkinError, SweepEnd,
-    SweepError, ThickenError, Undecided,
+    LoftError, MeowError, NoChartReason, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
+    SweepEnd, SweepError, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -977,6 +977,35 @@ impl Coded for OperationFailure {
                     PlanarError::NotPlanar(Some(_)) => "NotPlanar",
                     PlanarError::NotPlanar(None) => "NoPlane",
                 });
+            }
+            OperationError::PipeCut(error) => {
+                data.segment("PipeCut");
+                match &**error {
+                    PipeCutError::Folds(_, radius) => {
+                        data.segment("Folds").number(*radius);
+                    }
+                    PipeCutError::UnsupportedEdge(_) => {
+                        data.segment("UnsupportedEdge");
+                    }
+                    PipeCutError::Cusp(_) => {
+                        data.segment("Cusp");
+                    }
+                    PipeCutError::IntersectionFailed(_, why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                    PipeCutError::ToleranceExceeded(_, needed) => {
+                        data.segment("ToleranceExceeded").number(*needed);
+                    }
+                    PipeCutError::BelowMinimumSize(..) => {
+                        data.segment("BelowMinimumSize");
+                    }
+                    PipeCutError::SeamedRing(_) => {
+                        data.segment("SeamedRing");
+                    }
+                    PipeCutError::NoRing(_) => {
+                        data.segment("NoRing");
+                    }
+                }
             }
             OperationError::Freeform(error) => {
                 data.segment("Freeform");
@@ -3074,6 +3103,51 @@ mod tests {
         ] {
             let view = warning_view(&warning, &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, vec![1.0]));
+        }
+    }
+
+    #[test]
+    fn a_pipe_cut_codes_its_failures_with_the_radius_and_the_tolerance_they_name() {
+        use pm_arena::Id;
+        use pm_numerics::Vec3;
+        use pm_topology::{EdgeId, FaceId, VertexId};
+
+        let mut names = NameTable::new();
+        let (edge, vertex) = (EdgeId::from_index(1), VertexId::from_index(2));
+        for (error, code, numbers) in [
+            (PipeCutError::Folds(edge, 2.5), "Operation.PipeCut.Folds", vec![2.5]),
+            (
+                PipeCutError::UnsupportedEdge(edge),
+                "Operation.PipeCut.UnsupportedEdge",
+                vec![],
+            ),
+            (PipeCutError::Cusp(vertex), "Operation.PipeCut.Cusp", vec![]),
+            (
+                PipeCutError::ToleranceExceeded(Vec3::ZERO, 0.25),
+                "Operation.PipeCut.ToleranceExceeded",
+                vec![0.25],
+            ),
+            (
+                PipeCutError::BelowMinimumSize(vertex, VertexId::from_index(3)),
+                "Operation.PipeCut.BelowMinimumSize",
+                vec![],
+            ),
+            (PipeCutError::SeamedRing(edge), "Operation.PipeCut.SeamedRing", vec![]),
+            (
+                PipeCutError::NoRing(FaceId::from_index(4)),
+                "Operation.PipeCut.NoRing",
+                vec![],
+            ),
+        ] {
+            let failure = FeatureError::Operation(OperationFailure {
+                operation: OperationKind::PipeCut,
+                error: OperationError::PipeCut(Box::new(error)),
+                objects: vec![face()],
+                position: None,
+            });
+            let view = error_view(&failure, &mut names);
+            assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
+            assert_eq!(view.objects, vec![names.id(&face())]);
         }
     }
 

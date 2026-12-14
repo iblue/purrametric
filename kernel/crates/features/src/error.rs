@@ -19,7 +19,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError,
-    PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
+    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -353,7 +353,7 @@ pub enum ParameterError {
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
-    /// Lip: no edge of a chain is chosen.
+    /// Lip, Pipe Cut: no edge of a chain is chosen, or no Edge is chosen or lies on a chosen Face.
     NoEdges,
     /// Lip: no rim face is chosen, so no band has faces to lie on.
     NoRimFaces,
@@ -375,7 +375,8 @@ pub enum ParameterError {
         body: Name,
     },
     /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
-    /// empty (the boolean of the pieces of a decomposed solid leaves nothing).
+    /// empty (the boolean of the pieces of a decomposed solid leaves nothing). Pipe Cut: nothing of any Body is left
+    /// outside the zone; the first Body.
     NothingLeft {
         /// The solid.
         body: Name,
@@ -911,6 +912,8 @@ pub enum OperationKind {
     Import,
     /// The projection of a curve onto Faces.
     Projection,
+    /// Removing what lies within a radius of Edges from the Faces of their Bodies.
+    PipeCut,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -954,6 +957,9 @@ pub enum OperationError {
     /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance
     /// grows beyond the bound.
     Image(ImageError),
+    /// Removing what lies within a radius of Edges; boxed, as the error of knitting, whose failures of the arrangement
+    /// it shares.
+    PipeCut(Box<PipeCutError>),
 }
 
 /// The result of a feature does not keep the minimum size.

@@ -431,6 +431,30 @@ export function selectedBodies(state: AppState, solid: boolean): NameId[] {
 }
 
 /**
+ * The selected faces of the input, of any body, in the order of the selection: those a new feature that works on faces
+ * of solids and of sheets starts with (a delete face, a pipe cut).
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedFaces(state: AppState): NameId[] {
+  const { faces } = inputView(state);
+  return state.selection.filter((name) => faces.has(name));
+}
+
+/**
+ * The selected edges of the input, of any body, in the order of the selection: those a new feature that works on edges
+ * of solids and of sheets starts with (an extend surface, a pipe cut).
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedEdges(state: AppState): NameId[] {
+  const objects = viewObjects(inputView(state));
+  return state.selection.filter((name) => objects.get(name)?.kind === 'edge');
+}
+
+/**
  * The selected faces of solids of the input, in the order of the selection: those a new feature that changes faces of
  * solids starts with.
  *
@@ -444,7 +468,7 @@ export function selectedSolidFaces(state: AppState): NameId[] {
 
 /**
  * The selected edges of solids of the input, in the order of the selection: those a new feature along edges of solids
- * starts with (a lip, a pipe cut).
+ * starts with (a lip).
  *
  * # Preconditions
  * None.

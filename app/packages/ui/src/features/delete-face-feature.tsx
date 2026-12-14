@@ -1,7 +1,7 @@
 // The delete face feature: faces removed from their bodies. By its option a body that loses a face is a sheet of its
 // other faces from then on, one sheet per piece where they share no edge any more, or the faces around the hole grow
 // until they close it and the body keeps its kind; the kernel decides that.
-import { type AppState, inputView } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { ChoiceField, type ChoiceOption, Section, SelectionBox } from './fields';
@@ -13,6 +13,7 @@ import {
   noNumbers,
   ON_BOTH_TABS,
   openPage,
+  selectedFaces,
   type SpecOf,
 } from './feature-module';
 
@@ -48,10 +49,9 @@ export function complete(spec: DeleteFaceSpec): boolean {
  * None.
  */
 export function newDeleteFace(state: AppState): DeleteFaceSpec {
-  const { faces } = inputView(state);
   return {
     type: 'deleteFace',
-    faces: state.selection.filter((name) => faces.has(name)),
+    faces: selectedFaces(state),
     option: DEFAULT_DELETE_FACE_OPTION,
   };
 }

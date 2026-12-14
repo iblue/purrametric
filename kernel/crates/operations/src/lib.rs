@@ -45,6 +45,7 @@ mod meownurbs;
 mod merge;
 mod nested;
 mod patch;
+mod pipe_cut;
 mod planar;
 mod product;
 mod profile;
@@ -87,6 +88,7 @@ pub use loft::{
 };
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
+pub use pipe_cut::{PipeCutError, PipeCutRim, PipeCutSource};
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{
     CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment, enclosed_area,
@@ -1627,6 +1629,81 @@ pub trait OperationsWorld {
     /// assert_eq!(open.outer_shell().expect("a shell").closedness(), Closedness::Open);
     /// ```
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId>;
+
+    /// Removes from the Faces of the Bodies of the Edges `edges` every point nearer to them than `radius`, and keeps
+    /// what lies at the radius or farther, as sheets: the pipe cut. The zone is the union of the open balls of the
+    /// radius about the points of the Edges, their Vertices included. Its boundary is made of a tube about every Edge
+    /// and a part of a sphere about every Vertex where the Edges leave directions behind them all, not trimmed against
+    /// each other; every Face is cut along all of them, and each piece is kept or removed by the distance of one inner
+    /// point from the Edges against the radius, where a distance at the radius within the tolerance of the Edge keeps
+    /// it. No Face is created: every kept piece is a piece of a Face of the Body on its Surface with its facing, and
+    /// the kept pieces of one Face that a cut does not separate are one Face again. A solid becomes sheets, one per
+    /// connected piece. A new Edge between a kept and a removed piece of a Face, a rim, is named by `name`; every
+    /// other new Edge and Vertex is left without a name.
+    ///
+    /// # Parameters
+    /// - `edges`: the Edges, sorted, each once; each lies on a Face, and every Body with one of them is cut by the zone
+    ///   of all of them.
+    /// - `radius`: the radius of the zone in mm.
+    /// - `name`: the name of a rim, from the World as it is then and the kept Face and the source of the rim
+    ///   ([`PipeCutRim`]).
+    ///
+    /// # Returns
+    /// Per Body of the Edges, in the order of their IDs, its sheets: the Body first where anything of it remains, then
+    /// its further pieces in the order of their smallest Face; empty where nothing remains, and the Body is gone.
+    ///
+    /// # Preconditions
+    /// `edges` is not empty, sorted, each once, every one an Edge of a Face of the World; `radius` is finite and above
+    /// 0.
+    ///
+    /// # Errors
+    /// [`PipeCutError::Folds`] for an Edge whose tube folds at the radius; [`PipeCutError::UnsupportedEdge`] for an
+    /// Edge the sweep cannot carry; [`PipeCutError::Cusp`] for a Vertex where two Edges leave in the same direction;
+    /// the failures of the arrangement ([`PipeCutError::IntersectionFailed`], [`PipeCutError::ToleranceExceeded`],
+    /// [`PipeCutError::BelowMinimumSize`], [`PipeCutError::SeamedRing`], [`PipeCutError::NoRing`]). The folds, the
+    /// carrying and the cusps are decided before the World changes; after a failure of the arrangement the World is
+    /// left as it stands, to be discarded.
+    ///
+    /// # Cost
+    /// Per Edge a tube (a sweep surface, closed forms about a line and a circle) and the proof that it does not fold;
+    /// per Vertex its joint; per Body the arrangement of its Faces with the zone, then per piece one inner point and a
+    /// projection onto each Edge within reach.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{EdgeId, Facing, World};
+    ///
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(plane, &[corners.to_vec()], Facing::Outward, named(Token::Face, 1), named(Token::Body, 1))
+    ///     .expect("corners apart");
+    /// let edge: EdgeId = world
+    ///     .body(sheet)
+    ///     .edges()
+    ///     .find(|e| e.vertices().all(|v| v.point().y.abs() < 1e-9))
+    ///     .map(|e| e.id())
+    ///     .expect("the edge y = 0");
+    ///
+    /// // Within 2 of the edge y = 0 lies the strip of the sheet below y = 2: 80 of its 100 remain.
+    /// let cut = world.pipe_cut(&[edge], 2.0, |_, _| named(Token::Boundary, 1)).expect("no fold");
+    /// assert_eq!(cut, vec![(sheet, vec![sheet])]);
+    /// let area: f64 = world.body(sheet).faces().map(|f| f.area().expect("converges")).sum();
+    /// assert!((area - 80.0).abs() < 1e-6);
+    /// ```
+    fn pipe_cut(
+        &mut self,
+        edges: &[EdgeId],
+        radius: f64,
+        name: impl FnMut(&World, PipeCutRim) -> Name,
+    ) -> Result<Vec<(BodyId, Vec<BodyId>)>, PipeCutError>;
 
     /// Removes the faces `faces` from their bodies and closes what they leave with the faces around them: each grows
     /// on its own surface, and each edge at the hole along its own curve, until they meet. The body keeps its kind, a
@@ -3240,6 +3317,15 @@ impl OperationsWorld for World {
         delete::delete_faces(self, faces)
     }
 
+    fn pipe_cut(
+        &mut self,
+        edges: &[EdgeId],
+        radius: f64,
+        name: impl FnMut(&World, PipeCutRim) -> Name,
+    ) -> Result<Vec<(BodyId, Vec<BodyId>)>, PipeCutError> {
+        pipe_cut::pipe_cut(self, edges, radius, name)
+    }
+
     fn delete_and_patch_faces(&mut self, faces: &[FaceId]) -> Result<Vec<BodyId>, PatchError> {
         patch::delete_and_patch_faces(self, faces)
     }
@@ -3460,6 +3546,8 @@ mod meownurbs_tests;
 mod nested_tests;
 #[cfg(test)]
 mod patch_tests;
+#[cfg(test)]
+mod pipe_cut_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

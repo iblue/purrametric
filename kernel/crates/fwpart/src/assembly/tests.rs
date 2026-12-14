@@ -338,7 +338,7 @@ fn an_embedded_part_whose_translation_stops_is_in_the_assembly_as_far_as_it_went
     part["features"]
         .as_array_mut()
         .expect("a list")
-        .push(json!({"id": "F3", "type": "pipeCut", "name": "Groove", "radius": 1, "edges": [], "faces": []}));
+        .push(json!({"id": "F3", "type": "dome", "name": "Cap", "faces": ["F2.C1"], "height": 1}));
     let translated = translate(vec![old_insert("F1", "Box", part, [0.0; 3], X, Y)], Value::Null).expect("translated");
     let [stopped] = translated.stops.as_slice() else {
         panic!("one part stopped, got {:?}", translated.stops);
@@ -348,7 +348,7 @@ fn an_embedded_part_whose_translation_stops_is_in_the_assembly_as_far_as_it_went
         (stopped.stop.position, stopped.stop.id.as_str(), stopped.stop.left),
         (2, "F3", 0)
     );
-    assert_eq!(stopped.stop.label.as_deref(), Some("Groove"));
+    assert_eq!(stopped.stop.label.as_deref(), Some("Cap"));
     assert!(matches!(
         stopped.stop.cause,
         Cause::NotTranslated(TranslationError::Unsupported(_))

@@ -42,9 +42,9 @@ fn old_fillet(id: &str, radius: f64) -> Value {
     })
 }
 
-/// An old feature the kernel has no counterpart for, named "Groove".
-fn old_pipe_cut(id: &str) -> Value {
-    json!({"id": id, "type": "pipeCut", "name": "Groove", "radius": 1, "edges": [], "faces": []})
+/// An old feature the kernel has no counterpart for, named "Cap".
+fn old_dome(id: &str) -> Value {
+    json!({"id": id, "type": "dome", "name": "Cap", "faces": ["F2.C1"], "height": 1})
 }
 
 /// Opens `document` as the part of the session: the part and the report of its translation.
@@ -104,7 +104,7 @@ fn a_located_part_file_of_the_earlier_application_opens_as_its_translation_and_i
 #[test]
 fn a_translation_that_stops_opens_the_part_as_far_as_it_went_and_the_reply_says_where_and_why() {
     let mut features = old_box();
-    features.push(old_pipe_cut("F3"));
+    features.push(old_dome("F3"));
     features.push(old_fillet("F4", 1.0));
     let mut ui = Ui::new();
     let (part, translated) = opened(&mut ui, &located("part", features));
@@ -115,13 +115,13 @@ fn a_translation_that_stops_opens_the_part_as_far_as_it_went_and_the_reply_says_
         panic!("one stop, got {report:?}");
     };
     assert_eq!(stop.part, None, "the part of the file is the document");
-    assert_eq!(stop.label.as_deref(), Some("Groove"));
+    assert_eq!(stop.label.as_deref(), Some("Cap"));
     assert_eq!(stop.cause.code, "Translation.Unsupported");
     // The third feature of the file, with one more behind it.
     assert_eq!(stop.cause.numbers, vec![3.0, 1.0]);
     assert!(stop.cause.objects.is_empty());
     assert!(
-        stop.detail.contains("F3") && stop.detail.contains("pipeCut"),
+        stop.detail.contains("F3") && stop.detail.contains("dome"),
         "{}",
         stop.detail
     );
@@ -208,7 +208,7 @@ fn old_insert(id: &str, name: &str, features: Vec<Value>, origin: [f64; 3]) -> V
 #[test]
 fn a_located_assembly_file_opens_as_its_translation_and_reports_the_parts_whose_translation_stopped() {
     let mut stopping = old_box();
-    stopping.push(old_pipe_cut("F3"));
+    stopping.push(old_dome("F3"));
     let mut document = located(
         "assembly",
         vec![
@@ -231,7 +231,7 @@ fn a_located_assembly_file_opens_as_its_translation_and_reports_the_parts_whose_
         panic!("one part stopped, got {report:?}");
     };
     assert_eq!(stop.part.as_deref(), Some("Bracket"));
-    assert_eq!(stop.label.as_deref(), Some("Groove"));
+    assert_eq!(stop.label.as_deref(), Some("Cap"));
     assert_eq!(stop.cause.code, "Translation.Unsupported");
     assert_eq!(stop.cause.numbers, vec![3.0, 0.0]);
     // The assembly is saved in the format of the kernel.
@@ -277,7 +277,7 @@ fn a_file_of_the_earlier_application_inserted_as_a_component_is_translated_and_i
     };
     // A part whose translation stops: the component is the box, and the stop is that of the component.
     let mut stopping = old_box();
-    stopping.push(old_pipe_cut("F3"));
+    stopping.push(old_dome("F3"));
     let (view, translated) = insert(&mut ui, located("part", stopping).to_string(), "Bracket");
     assert_eq!(view.occurrences.len(), 1);
     let report = translated.expect("a report");

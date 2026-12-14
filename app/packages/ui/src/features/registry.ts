@@ -43,6 +43,7 @@ import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { LIP_FEATURE } from './lip-feature';
 import { MOVE_FACE_FEATURE } from './move-face-feature';
+import { PIPE_CUT_FEATURE } from './pipe-cut-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
 import { POINT_FEATURE } from './point-feature';
@@ -86,6 +87,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   moveFace: MOVE_FACE_FEATURE,
   draft: DRAFT_FEATURE,
   lip: LIP_FEATURE,
+  pipeCut: PIPE_CUT_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
   extendSurface: EXTEND_SURFACE_FEATURE,
   freeform: FREEFORM_FEATURE,
@@ -146,6 +148,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.moveFace, spec);
     case 'lip':
       return apply(FEATURES.lip, spec);
+    case 'pipeCut':
+      return apply(FEATURES.pipeCut, spec);
     case 'draft':
       return apply(FEATURES.draft, spec);
     case 'plane':

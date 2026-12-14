@@ -42,7 +42,15 @@ import {
   withExtrudeResult,
   withStartKind,
 } from './extrude-feature';
-import { nameListField, optionalNameField, type PickedObject, selectedSolidFaces, type SpecOf } from './feature-module';
+import {
+  nameListField,
+  optionalNameField,
+  type PickedObject,
+  selectedEdges,
+  selectedFaces,
+  selectedSolidFaces,
+  type SpecOf,
+} from './feature-module';
 import { MIN_LOFT_SECTIONS, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
@@ -52,6 +60,7 @@ import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { DEFAULT_LIP_HEIGHT, DEFAULT_LIP_WIDTH, newLip } from './lip-feature';
+import { DEFAULT_PIPE_RADIUS, newPipeCut } from './pipe-cut-feature';
 import type { Handle } from '../modes/manipulator';
 import { DEFAULT_MOVE_DISTANCE, MOVE_FACE_MANIPULATOR, NEUTRAL_MOTION, newMoveFace } from './move-face-feature';
 import { newDraft } from './draft-feature';
@@ -1314,7 +1323,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']],
-      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip', 'pipeCut']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -1326,7 +1335,7 @@ describe('the registry of features', () => {
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
-      [['offsetSurface', 'extendSurface', 'freeform', 'rebuildFace', 'trimSurface', 'knit', 'thicken']],
+      [['pipeCut', 'offsetSurface', 'extendSurface', 'freeform', 'rebuildFace', 'trimSurface', 'knit', 'thicken']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'cutWithSurface', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -2536,6 +2545,53 @@ describe('the lip feature', () => {
   });
 });
 
+describe('the pipe cut feature', () => {
+  // 1 and 2 are faces of the solid 9, 5 an edge of face 1, 3 the face of the surface body 11, 7 a curve of a sketch.
+  const cut = { type: 'pipeCut' as const, edges: [5], faces: [3], radius: DEFAULT_PIPE_RADIUS };
+
+  it('takes the selected edges and the selected faces of solids and of surface bodies, cut with the default radius', () => {
+    expect(DEFAULT_PIPE_RADIUS).toBe(2);
+    expect(newPipeCut(stateWithFaces([1, 5, 3, 7], true))).toEqual({
+      type: 'pipeCut',
+      edges: [5],
+      faces: [1, 3],
+      radius: DEFAULT_PIPE_RADIUS,
+    });
+    expect(newPipeCut(stateWithFaces([], true))).toEqual({
+      type: 'pipeCut',
+      edges: [],
+      faces: [],
+      radius: DEFAULT_PIPE_RADIUS,
+    });
+  });
+
+  it('is complete with an edge or a face, stands on both tabs and shows a ghost over the input', () => {
+    expect(FEATURES.pipeCut.complete(cut)).toBe(true);
+    expect(FEATURES.pipeCut.complete({ ...cut, faces: [] })).toBe(true);
+    expect(FEATURES.pipeCut.complete({ ...cut, edges: [] })).toBe(true);
+    expect(FEATURES.pipeCut.complete({ ...cut, edges: [], faces: [] })).toBe(false);
+    expect(FEATURES.pipeCut.previewable({ ...cut, edges: [], faces: [] })).toBe(false);
+    expect(FEATURES.pipeCut.defaultPreview(cut)).toBe('ghost');
+    expect(FEATURES.pipeCut.tabs).toEqual(['features', 'surfaces']);
+    expect(FEATURES.pipeCut.group).toBe('modify');
+  });
+
+  it('takes edges and faces of any body, a pick toggling one', () => {
+    const state = stateWithFaces([], true);
+    const [edges, faces] = FEATURES.pipeCut.fields(cut);
+    expect(edges?.pick(cut, { kind: 'edge', name: 5 }, state)).toEqual({ ...cut, edges: [] });
+    expect(edges?.pick(cut, { kind: 'face', name: 2 }, state)).toBeNull();
+    expect(faces?.pick(cut, { kind: 'face', name: 2 }, state)).toEqual({ ...cut, faces: [3, 2] });
+    expect(faces?.pick(cut, { kind: 'face', name: 3 }, state)).toEqual({ ...cut, faces: [] });
+  });
+
+  it('holds its names in its fields and has no numbers', () => {
+    expect(SPEC_NAMES.names(cut)).toEqual([5, 3]);
+    expect(SPEC_NAMES.renamed(cut, (name) => name + 100)).toEqual({ ...cut, edges: [105], faces: [103] });
+    expect(SPEC_NUMBERS(cut)).toEqual([]);
+  });
+});
+
 describe('the draft feature', () => {
   // 1 and 2 are faces of the solid 9, 1 planar, 3 the face of the surface body 11.
   const drafted = {
@@ -2596,6 +2652,17 @@ describe('the selected faces of solids', () => {
     // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 7 no face.
     expect(selectedSolidFaces(stateWithFaces([2, 3, 7, 1], true))).toEqual([2, 1]);
     expect(selectedSolidFaces(stateWithFaces([], true))).toEqual([]);
+  });
+});
+
+describe('the selected faces and edges of any body', () => {
+  it('are the selected faces and edges of solids and of sheets in the order of the selection, without other objects', () => {
+    // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 5 an edge of face 1, 7 a curve of a sketch.
+    const state = stateWithFaces([2, 5, 3, 7, 1], true);
+    expect(selectedFaces(state)).toEqual([2, 3, 1]);
+    expect(selectedEdges(state)).toEqual([5]);
+    expect(selectedFaces(stateWithFaces([], true))).toEqual([]);
+    expect(selectedEdges(stateWithFaces([], true))).toEqual([]);
   });
 });
 

@@ -23,17 +23,17 @@ use pm_features::{
     LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
     Motion as KernelMotion, MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame,
     OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
-    ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError, RevolveExtent as KernelRevolveExtent,
-    RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State,
-    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
-    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
-    Vary as KernelVary, resolve_faces, seed_numbers,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature,
+    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
+    PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint,
+    ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
+    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
+    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
+    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
@@ -661,6 +661,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             height: f.height(),
             propagate: f.propagate(),
         },
+        Feature::PipeCut(f) => FeatureSpec::PipeCut {
+            edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
+            faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            radius: f.radius(),
+        },
         Feature::Draft(f) => FeatureSpec::Draft {
             neutral: choice_view(f.neutral(), names),
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
@@ -1234,6 +1239,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Hollow { .. } => Token::Hollow,
         FeatureSpec::MoveFace { .. } => Token::MoveFace,
         FeatureSpec::Lip { .. } => Token::Lip,
+        FeatureSpec::PipeCut { .. } => Token::PipeCut,
         FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
@@ -1988,6 +1994,18 @@ pub fn build_feature(
                 name, kind, rim, edges, *width, *height, *propagate,
             )))
         }
+        FeatureSpec::PipeCut { edges, faces, radius } => {
+            // Empty lists are taken: the feature fails with its own error when it regenerates.
+            let edges = edges
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            let faces = faces
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<Reference>, Refusal>>()?;
+            Ok(Feature::PipeCut(PipeCutFeature::new(name, edges, faces, *radius)))
+        }
         FeatureSpec::Draft {
             neutral,
             faces,
@@ -2721,6 +2739,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Lip { rim, edges, .. }) => {
             found.extend(rim);
             found.extend(edges);
+        }
+        Some(FeatureSpec::PipeCut { edges, faces, .. }) => {
+            found.extend(edges);
+            found.extend(faces);
         }
         None => {}
     }

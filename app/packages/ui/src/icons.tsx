@@ -1011,6 +1011,22 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M20.66 16.27L12 21.27L12 13.77L20.66 8.77Z" fill="${GREY_DARK}" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  // The cube of the part with a strip cut along the edge between its top and its left side: the strip on both faces in
+  // the accent, a fifth of the edges of the cube wide on each, and the ball that ran along the edge, shaded as in
+  // `curvature`, sitting on the middle of the edge.
+  pipeCut:
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L13.73 11L5.07 6Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 7L12 12L12 14L3.34 9Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.07 6L13.73 11M3.34 9L12 14" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="7.67" cy="9.5" r="2.2" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<circle cx="7.27" cy="9.1" r="1.5" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<circle cx="6.97" cy="8.8" r="0.9" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<circle cx="7.67" cy="9.5" r="2.2" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   // A grey block whose top moved up along its normal: the part the sides grew by in the accent, the arrow of the move.
   moveFace:
     `<path d="M12 6.4L18.93 10.4L12 14.4L5.07 10.4Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +

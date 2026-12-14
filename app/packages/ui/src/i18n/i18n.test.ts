@@ -301,6 +301,32 @@ describe('the codes of a draft', () => {
   });
 });
 
+describe('the codes of a pipe cut', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.NoEdges',
+      'Parameter.LengthNotPositive',
+      'Parameter.NothingLeft',
+      'Operation.PipeCut.Folds',
+      'Operation.PipeCut.UnsupportedEdge',
+      'Operation.PipeCut.Cusp',
+      'Operation.PipeCut.ToleranceExceeded',
+      'Operation.PipeCut.BelowMinimumSize',
+      'Operation.PipeCut.SeamedRing',
+      'Operation.PipeCut.NoRing',
+      'Operation.PipeCut.IntersectionFailed.NotConverged',
+      'Operation.PipeCut.IntersectionFailed.Coincident',
+      'Operation.PipeCut.IntersectionFailed.Tangential',
+      'Operation.PipeCut.IntersectionFailed.Unsupported',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of an extrusion of curves in space', () => {
   it('have a text in both languages', () => {
     const codes = [

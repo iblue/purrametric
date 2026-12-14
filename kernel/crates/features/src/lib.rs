@@ -66,6 +66,7 @@ mod offset_surface;
 mod parameter;
 mod part;
 mod pattern;
+mod pipe_cut;
 mod planar_surface;
 mod plane_choice;
 mod plane_feature;
@@ -141,6 +142,7 @@ pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
     PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
+pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
@@ -238,6 +240,8 @@ mod offset_surface_tests;
 mod pattern_tests;
 #[cfg(test)]
 mod piece_tests;
+#[cfg(test)]
+mod pipe_cut_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

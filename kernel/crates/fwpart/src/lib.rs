@@ -28,6 +28,7 @@
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
 //! | `freeform` | Freeform: its faces, net and entries, each edge held by the old default (module `freeform`) |
 //! | `hole` | Hole: at the points of its sketch, from the sketch, with the measures the old regeneration drilled, a standard size by the diameters of the old table (module `hole`) |
+//! | `pipeCut` | Pipe Cut: its edges, the faces of its names (the boundary of their union where a name is several faces), its radius (module `pipe_cut`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is translated as meowNURBS (the thin plate, which
@@ -142,6 +143,7 @@ mod hole;
 mod locate;
 mod loft;
 mod patterns;
+mod pipe_cut;
 mod planes;
 mod sketch;
 mod solids;
@@ -560,6 +562,7 @@ impl Builder {
             "rib" => self.rib(f),
             "freeform" => self.freeform(f),
             "hole" => self.hole(f),
+            "pipeCut" => self.pipe_cut(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }

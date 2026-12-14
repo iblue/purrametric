@@ -2,7 +2,7 @@
 // of their face, which grows up to them. Which edges are boundary edges and how what joins them runs on the kernel
 // decides.
 import type { FeatureParameter, Revived } from '@purrametric/protocol';
-import { type AppState, inputView, viewObjects } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { MeasureField, Section, SelectionBox } from './fields';
@@ -13,6 +13,7 @@ import {
   nameListField,
   ON_SURFACES_TAB,
   openPage,
+  selectedEdges,
   type SpecOf,
 } from './feature-module';
 
@@ -43,10 +44,9 @@ function complete(spec: ExtendSpec): boolean {
  * None.
  */
 export function newExtendSurface(state: AppState): ExtendSpec {
-  const objects = viewObjects(inputView(state));
   return {
     type: 'extendSurface',
-    edges: state.selection.filter((name) => objects.get(name)?.kind === 'edge'),
+    edges: selectedEdges(state),
     distance: DEFAULT_EXTEND_DISTANCE,
   };
 }
