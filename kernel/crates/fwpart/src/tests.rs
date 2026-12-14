@@ -1040,6 +1040,67 @@ fn sketch3d() -> Value {
     })
 }
 
+/// The old block with a 3D sketch `F3` on it: the reference `e1` to the front edge of its top, from (0, 0, 5) to
+/// (20, 0, 5), as the old Convert Entities kept it (construction), with the points `pts` and the block `located` of the
+/// faces it names, and the line `e2` from its end p2 up to (20, 0, 15).
+fn sketch_on_an_edge(pts: [&str; 2], kind: &str) -> Vec<Value> {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "sketch3d",
+        "points": [
+            {"id": "O", "x": 0, "y": 0, "z": 0, "fixed": true}, {"id": "p1", "x": 0, "y": 0, "z": 5, "fixed": true},
+            {"id": "p2", "x": 20, "y": 0, "z": 5, "fixed": true}, {"id": "p3", "x": 20, "y": 0, "z": 15},
+            {"id": "p4", "x": 10, "y": 0, "z": 7}
+        ],
+        "entities": [
+            {"id": "e1", "type": "ref", "construction": true, "pts": pts,
+             "ref": {"kind": kind, "faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5], "edge": [10, 0, 5]},
+             "curve": {"P": [[0, 0, 5], [20, 0, 5]], "p": 1, "knots": [0, 0, 20, 20]}},
+            {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"}
+        ],
+        "constraints": [],
+        "located": {"faces": {
+            "F2.C1": [{"name": "F2.C1", "at": [10, 5, 5], "normal": [0, 0, 1]}],
+            "F2.S.e1": [{"name": "F2.S.e1", "at": [10, 0, 2.5], "normal": [0, -1, 0]}]
+        }}
+    }));
+    features
+}
+
+#[test]
+fn an_old_reference_to_an_edge_in_a_sketch_is_the_convert_of_the_edge_and_its_points_are_the_converted_ones() {
+    let translation = translate(sketch_on_an_edge(["p1", "p2"], "edge")).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let state = translation.part.current();
+    let sketch = &state.sketches().last().expect("a sketch").sketch;
+    let derivations: Vec<_> = sketch.derivations().collect();
+    let [(id, derivation)] = derivations.as_slice() else {
+        panic!("one derivation, got {}", derivations.len());
+    };
+    assert_eq!(derivation.kind, pm_sketch::DerivationKind::Convert);
+    // The line of the user starts at the end of the converted edge: one point of the derivation, not one of its own.
+    let line = sketch
+        .entities()
+        .find_map(|(_, e)| match (&e.geometry, e.derivation) {
+            (EntityGeometry::Line(line), None) => Some(line.clone()),
+            _ => None,
+        })
+        .expect("the line of the user");
+    let start = sketch.point(line.start);
+    assert_eq!(start.derivation, Some(*id), "{start:?}");
+    assert!(start.position.dist(Vec3::new(20.0, 0.0, 5.0)) < 1e-9);
+    // A point of the entity off its edge, and a reference to anything but an edge, have no counterpart.
+    for features in [
+        sketch_on_an_edge(["p1", "p4"], "edge"),
+        sketch_on_an_edge(["p1", "p2"], "face"),
+    ] {
+        assert!(matches!(
+            translate(features).err(),
+            Some(TranslationError::Unsupported(_))
+        ));
+    }
+}
+
 #[test]
 fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
     let translation = translate(vec![sketch3d()]).expect("translated");

@@ -147,6 +147,7 @@ An old sketch refers to the model in three ways. The old solver saw each as fixe
 | an entity with `from` (Convert Entities) | an edge, or a curve of another sketch | its points fixed | Convert of the edge or the curve |
 | a circle or an ellipse with `from` | the same | as a circle with `ext`; of an ellipse the second semi-axis held by the distance of its centre from the end of that axis | Convert |
 | `pierce` | where a curve of another sketch, a curve feature or an edge crosses the plane | the point fixed (`Fix`) | Intersection of the curve |
+| an entity `ref` of the kind edge (a 3D sketch's Convert Entities, the curve of the edge kept as `curve`) | an edge | built: the Convert of the edge; its old points (`pts`) are the points the Convert yields where they lie, and the entities that end there share them | Convert of the edge |
 
 Until the counterpart is built, such geometry stays where the old regeneration put it and no longer follows the model, and what holds it shows in the sketch: a Fix per point, a dimension per radius. This is the largest open point of the sketches: [Open](#open).
 
@@ -160,7 +161,7 @@ The axes, over the located corpus (the frames the earlier kernel wrote for 1833 
 
 ## Open
 
-1. **What follows the model** becomes derivations of this kernel (Convert, Intersection), read with the sketch as stored content: the derivation with its sources, and what it yields at the old places, which the sketch feature brings up to date. It needs each reference resolved (the located middle of the edge, the entity of the other sketch) and the old points and entities matched to what the derivation yields.
+1. **What follows the model** (built for the entity `ref` of an edge) becomes derivations of this kernel (Convert, Intersection), read with the sketch as stored content: the derivation with its sources, and what it yields at the old places, which the sketch feature brings up to date. It needs each reference resolved (the located middle of the edge, the entity of the other sketch) and the old points and entities matched to what the derivation yields.
 2. **A sketch turned in its plane:** `horizontal`, `vertical`, `hdist` and `vdist` on a plane where the old axes are not the axes of this kernel need a sketch whose axes are set, a feature of this kernel to be designed.
 3. **The radius difference** (`raddiff`), [sketch-radius-difference.md](sketch-radius-difference.md).
 4. **Planes in a 3D sketch** (`onPlane`).

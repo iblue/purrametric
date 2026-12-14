@@ -558,9 +558,12 @@ impl Translated<'_> {
                     (name, EntityGeometry::ControlPointSpline(spline)) if !spline.closed => name,
                     _ => return Err(none()),
                 };
+                // The pairs the kernel's constraints take: a fixed curve (a curved edge taken into the sketch) for G2
+                // and G3, not for G1, which holds it only at a point the sketch puts on it.
                 let curve_b = match entity(1)? {
                     (name, EntityGeometry::Line(_) | EntityGeometry::Arc(_)) => name,
                     (name, EntityGeometry::ControlPointSpline(spline)) if !spline.closed => name,
+                    (name, EntityGeometry::FixedCurve(_)) if kind != "g1" => name,
                     _ => return Err(none()),
                 };
                 geometric(match kind {

@@ -663,14 +663,26 @@ pub(super) fn continuity(name: &str) -> Result<Continuity, TranslationError> {
     }
 }
 
-/// The old edge reference `value`: its `faces`, `edge`, `at` and `continuity`.
+/// The old edge reference `value`: its `faces`, `edge`, `at` and `continuity`, each field read.
 ///
 /// # Errors
 /// [`TranslationError::Malformed`] for a value without faces or a point; those of [`continuity`].
 pub(super) fn old_edge(value: &Fields<'_>) -> Result<OldEdge, TranslationError> {
+    edge_reference(|key| value.get(key))
+}
+
+/// The old edge reference `value` inside a field read whole (an entity of a sketch), as [`old_edge`].
+///
+/// # Errors
+/// Those of [`old_edge`].
+pub(super) fn old_edge_in(value: &Value) -> Result<OldEdge, TranslationError> {
+    edge_reference(|key| value.get(key))
+}
+
+/// The edge reference whose fields `get` gives (see [`old_edge`]).
+fn edge_reference<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Result<OldEdge, TranslationError> {
     let syntax = || TranslationError::Malformed("an edge reference".to_string());
-    let mut faces: Vec<String> = value
-        .get("faces")
+    let mut faces: Vec<String> = get("faces")
         .and_then(Value::as_array)
         .ok_or_else(syntax)?
         .iter()
@@ -678,10 +690,14 @@ pub(super) fn old_edge(value: &Fields<'_>) -> Result<OldEdge, TranslationError> 
         .collect();
     faces.sort();
     faces.dedup();
-    let resolved = value.get("edge").and_then(vec3);
-    let pick = value.get("at").and_then(vec3);
+    let resolved = get("edge").and_then(vec3);
+    let pick = get("at").and_then(vec3);
     let at = resolved.or(pick).ok_or_else(syntax)?;
-    let continuity = value.text("continuity").map(fill_continuity).transpose()?.flatten();
+    let continuity = get("continuity")
+        .and_then(Value::as_str)
+        .map(fill_continuity)
+        .transpose()?
+        .flatten();
     Ok(OldEdge {
         faces,
         at,

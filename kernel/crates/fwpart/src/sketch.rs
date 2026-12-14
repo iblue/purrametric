@@ -14,6 +14,7 @@
 //! | `spline` (pts), cubic through the points by chord length, natural ends | Spline through the points at the chord-length nodes |
 //! | `cvspline` (pts, degree, knots), by control points; its legs (`leg`) left out | Spline by control points, knots in [0, 1] |
 //! | `point` (p) | Point |
+//! | `ref` of the kind edge, with its points (`pts`) | the Convert of the edge, its yielded points the old points |
 //!
 //! An old 3D sketch (`sketch3d`) becomes a spatial sketch with its points where it has them, the old world being the
 //! kernel's: its lines, its arcs (the minor arc from p1 to p2 about c, its middle where the sum of the radii to its
@@ -33,7 +34,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use pm_features::{BasePlane, Feature, FeatureFailure, Part, PlaneChoice, SketchFeature};
+use pm_features::{BasePlane, Feature, FeatureFailure, Located, Part, PlaneChoice, SketchFeature};
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -41,14 +42,14 @@ use pm_numerics::{
     compare_with_tolerance, largest_exact, sin_cos,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EntityGeometry, InterpolatingSplineEntity,
-    LineEntity, PointEntity, Sketch, SketchEdit, SketchRef, SketchSpace,
+    ArcEntity, CircleEntity, ControlPointSplineEntity, DerivationKind, EllipseEntity, EntityGeometry,
+    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchEdit, SketchRef, SketchSpace,
 };
 use pm_topology::FaceId;
 use serde_json::Value;
 
 use super::constraints::{self, Axes, ORIGIN, ShapedEnd, Translated};
-use super::document::{OldFeature, number, vec3};
+use super::document::{OldFeature, number, old_edge_in, vec3};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
 
@@ -419,6 +420,86 @@ impl Builder {
         self.translate_sketch(f, name, blank, reading, SketchFeature::spatial)
     }
 
+    /// The old entity `e` of the sketch `f` that refers to an edge of the model (`ref`: an old Convert Entities,
+    /// the curve of the edge kept in the sketch as the old sketch drew it), as the Convert of that edge, construction
+    /// geometry where the old entity is: the edit that adds the derivation and the place of its entity among the
+    /// objects of the edit. The old points of the entity (`pts`) are the points the derivation yields where they lie,
+    /// and join the entities that end there.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a reference to an object other than an edge, for an edge the kernel
+    /// cannot take into the sketch and for an old point of the entity that is no point the derivation yields;
+    /// [`TranslationError::Malformed`] for an entity without its reference; those of [`Builder::edge_id`].
+    ///
+    /// # Cost
+    /// A resolution of the edge and its projection into the sketch; a comparison per old point and derived point.
+    fn reference_entity<'a>(
+        &self,
+        f: &OldFeature<'a>,
+        e: &'a Value,
+        reading: &Reading<'a>,
+        points: &mut Points<'a>,
+    ) -> Result<(usize, usize), TranslationError> {
+        let eid = e.get("id").and_then(Value::as_str).unwrap_or_default();
+        let construction = e.get("construction").and_then(Value::as_bool) == Some(true);
+        let reference = e
+            .get("ref")
+            .filter(|r| r.is_object())
+            .ok_or_else(|| TranslationError::Malformed(format!("the reference of the entity {eid}")))?;
+        match reference.get("kind").and_then(Value::as_str) {
+            Some("edge") => {}
+            other => return Err(unsupported(format!("a reference of a sketch to {other:?}"))),
+        }
+        // The old curve of the edge (`curve`) is not read: the derivation takes it anew from the edge.
+        let edge = self.edge_id(f, &old_edge_in(reference)?)?;
+        let derived = self
+            .state()
+            .derived(
+                DerivationKind::Convert,
+                &[Located::Edge(edge)],
+                &reading.to,
+                reading.space,
+                None,
+            )
+            .map_err(|e| unsupported(format!("the edge of the entity {eid} in the sketch: {e:?}")))?;
+        let [_] = derived.entities.as_slice() else {
+            return Err(unsupported(format!(
+                "the edge of the entity {eid} as {} entities",
+                derived.entities.len()
+            )));
+        };
+        let edit = points.edits.len();
+        // The derivation itself comes first among the objects of its edit, then its entities, then its points.
+        let first_point = 1 + derived.entities.len();
+        let ids = e
+            .get("pts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        for (k, id) in ids.enumerate() {
+            let old = reading.point(Some(id))?;
+            let j = derived
+                .points
+                .iter()
+                .position(|p| p.position.coincides(old.at, JOIN_DISTANCE))
+                .ok_or_else(|| unsupported(format!("the point {k} of the entity {eid} off its edge")))?;
+            let point = SketchRef::Created {
+                edit,
+                index: first_point + j,
+            };
+            points.by_id.insert(old.id, point.clone());
+            points.placed.push((old.at, point));
+        }
+        points.edits.push(SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![self.edge_reference(edge)?],
+            construction,
+            derived,
+        });
+        Ok((edit, 1))
+    }
+
     /// Adds the sketch feature `feature` makes of `name` and the sketch `blank` with the old sketch `f` on it, read by
     /// `reading`:
     ///
@@ -463,7 +544,8 @@ impl Builder {
             points.placed.push((Vec3::ZERO, SketchRef::Name(origin.clone())));
             points.by_id.insert(old_origin.id, SketchRef::Name(origin.clone()));
         }
-        let mut entities: Vec<(String, usize)> = Vec::new();
+        // Per old entity the edit that makes it and its place among the objects of that edit.
+        let mut entities: Vec<(String, usize, usize)> = Vec::new();
         let mut legs: Vec<(&str, OldPoint<'a>, OldPoint<'a>)> = Vec::new();
         for e in listed("entities") {
             let eid = text(e, "id").ok_or_else(|| TranslationError::Malformed("a sketch entity without id".into()))?;
@@ -472,10 +554,15 @@ impl Builder {
                 continue;
             }
             let construction = e.get("construction").and_then(Value::as_bool) == Some(true);
+            if text(e, "type") == Some("ref") {
+                let (edit, index) = self.reference_entity(f, e, &reading, &mut points)?;
+                entities.push((eid.to_string(), edit, index));
+                continue;
+            }
             let Some(geometry) = entity(e, &reading, &mut points)? else {
                 continue;
             };
-            entities.push((eid.to_string(), points.edits.len()));
+            entities.push((eid.to_string(), points.edits.len(), 0));
             points.edits.push(SketchEdit::AddEntity { geometry, construction });
         }
         for id in constraints::named_points(f, &reading.old) {
@@ -494,7 +581,7 @@ impl Builder {
         };
         let mut entities: BTreeMap<String, Name> = entities
             .into_iter()
-            .map(|(id, edit)| (id, names[edit][0].clone()))
+            .map(|(id, edit, index)| (id, names[edit][index].clone()))
             .collect();
         let mut named_points = BTreeMap::new();
         let mut size = Vec::with_capacity(reading.old.len());
