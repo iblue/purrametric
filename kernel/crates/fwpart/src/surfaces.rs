@@ -20,8 +20,8 @@ use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::Continuity;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance};
-use pm_operations::MEOW_STRENGTH_DEFAULT;
 use pm_operations::prelude::*;
+use pm_operations::{KnitError, MAX_KNIT_TOLERANCE, MEOW_STRENGTH_DEFAULT};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Closedness, EdgeId, FaceId, VertexId};
 use serde_json::Value;
@@ -52,6 +52,15 @@ pub(super) struct Trimmed {
     tool: Vec<Name>,
     /// The bodies of the tool sheet.
     bodies: Vec<Name>,
+}
+
+/// Whether `failure` is a Knit that leaves boundary edges where a solid was asked for.
+fn left_open(failure: &FeatureFailure) -> bool {
+    matches!(
+        &failure.error,
+        pm_features::FeatureError::Operation(op)
+            if matches!(&op.error, pm_features::OperationError::Knit(e) if matches!(**e, KnitError::NotClosed(_)))
+    )
 }
 
 /// The old keys of sheets in the order they were made: a feature's own sheets `<id>`, `<id>.2`, `<id>.3` … after one
@@ -684,8 +693,22 @@ impl Builder {
         } else {
             KnitResult::Sheet
         };
+        let at = self.part.features().len();
         let made = match self.knit_groups(&sheets, result, tolerance)? {
             Ok(made) => made,
+            // A solid asked for without a tolerance of its own that stays open: the old knit knit it again at its
+            // automatic gap of a micrometre (a sliver below it being no opening anyone drew) and kept that where it
+            // closed. The Knit of this kernel takes a tolerance up to its largest, a little below that gap, which the
+            // translation asks for.
+            Err(failure) if tolerance.is_none() && result == KnitResult::Solid && left_open(&failure) => {
+                while self.part.features().len() > at {
+                    self.part.remove(self.part.features().len() - 1);
+                }
+                match self.knit_groups(&sheets, result, Some(MAX_KNIT_TOLERANCE))? {
+                    Ok(made) => made,
+                    Err(_) => return Ok(Err(failure)),
+                }
+            }
             Err(failure) => return Ok(Err(failure)),
         };
         for key in &keys {

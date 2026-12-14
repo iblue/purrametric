@@ -16,10 +16,10 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
-use pm_numerics::{MAX_LOCAL_TOL, Vec3, compare_exact, exceeds_local_tolerance};
+use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
-    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MeowError, PatchError,
-    PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
+    BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
+    MeowError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -161,7 +161,7 @@ pub enum ParameterError {
     ToleranceAboveBound {
         /// The tolerance asked for, in mm.
         tolerance: f64,
-        /// The bound, [`pm_numerics::MAX_LOCAL_TOL`], in mm.
+        /// The bound, [`pm_operations::MAX_KNIT_TOLERANCE`], in mm.
         bound: f64,
     },
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
@@ -824,8 +824,8 @@ impl ParameterError {
     }
 
     /// Checks a tolerance of its own as the user gave it (the gap control of a knit) against the rule of such a
-    /// parameter: above 0, as a length is, and at most [`MAX_LOCAL_TOL`], the bound of every stored tolerance, which
-    /// the edges joined across the gaps carry.
+    /// parameter: above 0, as a length is, and at most [`MAX_KNIT_TOLERANCE`], the largest a knit takes so that the
+    /// edges and vertices it joins across the gaps stay within the bound of every stored tolerance.
     ///
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a tolerance not above 0, infinite or NaN;
@@ -834,25 +834,29 @@ impl ParameterError {
     /// # Examples
     /// ```
     /// use pm_features::ParameterError;
-    /// use pm_numerics::MAX_LOCAL_TOL;
+    /// use pm_operations::MAX_KNIT_TOLERANCE;
     ///
     /// assert_eq!(ParameterError::check_tolerance(4e-4), Ok(()));
-    /// assert_eq!(ParameterError::check_tolerance(MAX_LOCAL_TOL), Ok(()));
+    /// assert_eq!(ParameterError::check_tolerance(MAX_KNIT_TOLERANCE), Ok(()));
     /// assert_eq!(ParameterError::check_tolerance(0.0), Err(ParameterError::LengthNotPositive { length: 0.0 }));
     /// assert_eq!(
     ///     ParameterError::check_tolerance(0.01),
-    ///     Err(ParameterError::ToleranceAboveBound { tolerance: 0.01, bound: MAX_LOCAL_TOL })
+    ///     Err(ParameterError::ToleranceAboveBound { tolerance: 0.01, bound: MAX_KNIT_TOLERANCE })
     /// );
     /// ```
     pub fn check_tolerance(tolerance: f64) -> Result<(), ParameterError> {
         ParameterError::check_length(tolerance)?;
-        if exceeds_local_tolerance(tolerance) {
-            return Err(ParameterError::ToleranceAboveBound {
+        match compare_exact(
+            tolerance,
+            MAX_KNIT_TOLERANCE,
+            "a tolerance as the user gave it against its bound, a contract",
+        ) {
+            Ordering::Greater => Err(ParameterError::ToleranceAboveBound {
                 tolerance,
-                bound: MAX_LOCAL_TOL,
-            });
+                bound: MAX_KNIT_TOLERANCE,
+            }),
+            Ordering::Less | Ordering::Equal => Ok(()),
         }
-        Ok(())
     }
 }
 

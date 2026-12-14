@@ -32,6 +32,11 @@ use crate::knit::KnitError;
 /// the sum, the whole tolerance. From the rule of the sum of tolerances.
 const SHARE: f64 = 0.5;
 
+/// The largest tolerance of a knit of its own: two boundary objects within it of each other, each raised to [`SHARE`]
+/// of it, merge into one whose tolerance covers the other's ball, its share plus their distance, at most (1 + SHARE)
+/// times the tolerance; at this bound that stays within [`MAX_LOCAL_TOL`], the bound of every stored tolerance.
+pub const MAX_KNIT_TOLERANCE: f64 = MAX_LOCAL_TOL / (1.0 + SHARE);
+
 /// What [`loosened`] raised, for [`tightened`] to set back.
 ///
 /// Invariant: `edges` and `vertices` hold the stored tolerances of the objects raised, before; `before` every edge the
@@ -48,7 +53,7 @@ pub(crate) struct Loosened {
 /// at least half of it.
 ///
 /// # Preconditions
-/// The sheets are sheets of `world`; `tolerance` is above 0 and at most [`MAX_LOCAL_TOL`].
+/// The sheets are sheets of `world`; `tolerance` is above 0 and at most [`MAX_KNIT_TOLERANCE`].
 ///
 /// # Errors
 /// [`KnitError::ToleranceExceeded`] where the vertex a collapse leaves would need more than [`MAX_LOCAL_TOL`].
@@ -58,8 +63,12 @@ pub(crate) struct Loosened {
 pub(crate) fn loosened(world: &mut World, sheets: &[BodyId], tolerance: f64) -> Result<Loosened, KnitError> {
     assert!(
         compare_exact(tolerance, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater
-            && !exceeds_local_tolerance(tolerance),
-        "the tolerance of a knit lies in (0, {MAX_LOCAL_TOL}], got {tolerance}"
+            && compare_exact(
+                tolerance,
+                MAX_KNIT_TOLERANCE,
+                "a tolerance as given against its bound, a contract"
+            ) != Ordering::Greater,
+        "the tolerance of a knit lies in (0, {MAX_KNIT_TOLERANCE}], got {tolerance}"
     );
     let boundary = |world: &World| -> Vec<EdgeId> {
         sheets

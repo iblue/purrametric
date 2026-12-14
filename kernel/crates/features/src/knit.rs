@@ -27,7 +27,7 @@ pub enum KnitResult {
 /// Sheets of the part knit into one body.
 ///
 /// Invariant: at least one reference. Established by [`KnitFeature::new`]. That a tolerance of its own lies in (0,
-/// [`pm_numerics::MAX_LOCAL_TOL`]] is checked when it regenerates.
+/// [`pm_operations::MAX_KNIT_TOLERANCE`]] is checked when it regenerates.
 ///
 /// # Cost
 /// The header, the result, the tolerance and a pointer per sheet: about 70 bytes plus 8 per sheet.
@@ -145,7 +145,7 @@ impl KnitFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Checking** a tolerance of its own: above 0 and at most [`pm_numerics::MAX_LOCAL_TOL`], the bound of a stored
+    /// 1. **Checking** a tolerance of its own: above 0 and at most [`pm_operations::MAX_KNIT_TOLERANCE`], within the bound of a stored
     ///    tolerance.
     /// 2. **Resolving:** every reference with [`crate::Need::Many`] to bodies, double hits removed; each is a sheet.
     /// 3. **Knitting** ([`OperationsWorld::knit`]): the sheets are joined along the boundary edges they share, within

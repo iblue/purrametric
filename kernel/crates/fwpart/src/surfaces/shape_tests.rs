@@ -344,3 +344,30 @@ fn an_old_delete_face_fills_two_holes_of_one_face_by_a_band_where_their_patches_
         .count();
     assert_eq!(fills, 1, "one band, the patches gone");
 }
+
+#[test]
+fn an_old_solid_knit_without_a_tolerance_closes_a_gap_below_a_micron_as_the_old_one_did() {
+    // The lid leaves a gap of 0.3 µm along a wall and the knit names no tolerance: the old knit, asked for a solid,
+    // knit again at its automatic gap of 1 µm and closed the box (999.995 mm³ by the earlier kernel).
+    let mut features = box_with_lid(0.0003);
+    let mut knit = json!({"id": "F8", "type": "knit", "surfaces": ["F2", "F4", "F7"], "solid": true});
+    knit["located"] = json!({"sheets": {
+        "F2": [
+            {"name": "F2.S.e1", "at": [6.366197723675814, 0, 3.066563145999495], "normal": [0, -1, 0]},
+            {"name": "F2.S.e2", "at": [20, 3.183098861837907, 2.36625258399798], "normal": [1, 0, 0]},
+            {"name": "F2.S.e3", "at": [13.633802276324186, 10, 3.066563145999495], "normal": [0, 1, 0]},
+            {"name": "F2.S.e4", "at": [0, 6.816901138162093, 2.36625258399798], "normal": [-1, 0, 0]}
+        ],
+        "F4": [{"name": "F4.P", "at": [6.366197723675814, 4.73250516799596, 0], "normal": [0, 0, 1]}],
+        "F7": [{"name": "F7.P", "at": [6.3664022307099595, 6.13312629199899, 5], "normal": [0, 0, 1]}]
+    }});
+    features.push(knit);
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let strip = 0.000_41 * 10.0 * 5.0;
+    assert!(
+        (volume(&translation) - 999.995).abs() <= strip,
+        "{}",
+        volume(&translation)
+    );
+}

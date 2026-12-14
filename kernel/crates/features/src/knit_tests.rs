@@ -5,6 +5,7 @@ use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::MAX_LOCAL_TOL;
 use pm_operations::KnitError;
+use pm_operations::MAX_KNIT_TOLERANCE;
 use pm_topology::BodyKind;
 
 use crate::parameter::FeatureParameter;
@@ -250,6 +251,20 @@ fn a_knit_with_a_tolerance_of_its_own_closes_a_gap_within_it() {
 }
 
 #[test]
+fn a_knit_at_the_largest_tolerance_keeps_every_tolerance_within_the_bound_of_the_world() {
+    // The box with the gap knit at the largest tolerance a knit takes: the vertices it merges across the gap carry
+    // their share and the gap, within the bound of every stored tolerance.
+    let mut part = box_with_a_gap();
+    let sheets = bodies(last(&part));
+    let at = knit_within(&mut part, &sheets, KnitResult::Solid, Some(MAX_KNIT_TOLERANCE)).expect("the box closes");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    assert!(body.vertices().all(|v| v.tolerance() <= MAX_LOCAL_TOL));
+    assert!(body.edges().all(|e| e.tolerance() <= MAX_LOCAL_TOL));
+}
+
+#[test]
 fn the_tolerance_of_a_knit_is_its_number_and_lies_within_the_bound() {
     let sheet = Reference::restore(pm_naming::EntityKind::Body, Name::numbered(None, Token::Body, 1));
     let mut feature = KnitFeature::new(Name::numbered(None, Token::Knit, 1), vec![sheet], KnitResult::Sheet);
@@ -263,7 +278,15 @@ fn the_tolerance_of_a_knit_is_its_number_and_lies_within_the_bound() {
             0.01,
             ParameterError::ToleranceAboveBound {
                 tolerance: 0.01,
-                bound: MAX_LOCAL_TOL,
+                bound: MAX_KNIT_TOLERANCE,
+            },
+        ),
+        // At the bound of every stored tolerance a knit would raise a merged vertex past it.
+        (
+            MAX_LOCAL_TOL,
+            ParameterError::ToleranceAboveBound {
+                tolerance: MAX_LOCAL_TOL,
+                bound: MAX_KNIT_TOLERANCE,
             },
         ),
     ] {

@@ -41,6 +41,7 @@ mod imprint;
 mod interference;
 mod knit;
 mod knit_gap;
+pub use knit_gap::MAX_KNIT_TOLERANCE;
 mod local;
 mod loft;
 mod meownurbs;
@@ -1856,7 +1857,7 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least one body; every body is a sheet of this world, named once; a tolerance lies in (0,
-    /// [`pm_numerics::MAX_LOCAL_TOL`]].
+    /// [`MAX_KNIT_TOLERANCE`]].
     ///
     /// # Errors
     /// [`KnitError`]. Without a tolerance the world is unchanged where the sheets cross, where one lies apart and where
@@ -1938,7 +1939,7 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least one body; every body is a sheet of this world, named once; a tolerance lies in (0,
-    /// [`pm_numerics::MAX_LOCAL_TOL`]].
+    /// [`MAX_KNIT_TOLERANCE`]].
     ///
     /// # Errors
     /// The failures of the table of the arrangement, as for [`OperationsWorld::knit`]:
