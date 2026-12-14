@@ -5,7 +5,8 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_expression::{Number, Variable, VariableTable};
 use pm_features::{
-    Coordinate, FaceScope, Feature, FeatureParameter, FreeformFeatureReport, PlaneDefinition, ProjectionSense,
+    Coordinate, EndCondition, ExtrudeExtent, FaceScope, Feature, FeatureParameter, FreeformFeatureReport,
+    PlaneDefinition, ProjectionSense,
 };
 use pm_geometric_algorithms::NetSpace;
 use pm_geometry::Continuity;
@@ -606,6 +607,34 @@ fn a_fill_merged_with_the_sheet_of_its_edges_closes_it_to_a_solid() {
     };
     assert_eq!(knit.result(), pm_features::KnitResult::Solid);
     assert_volumes(&translation, &[1000.0]);
+}
+
+#[test]
+fn an_old_drafted_extrude_through_all_ends_where_the_old_one_did() {
+    // A cut through all of the box 20 × 10 × 5 from a sketch on its bottom, the old front plane, up into it (`flip`),
+    // drafted by 10°: the old extrusion ended a drafted side 1 mm beyond the far side of the solid, a blind end of 6
+    // here. Without a draft through all stays through all.
+    let cut = |draft: f64| {
+        let mut features = block();
+        features.push(rectangle_between(
+            "F3",
+            json!({"kind": "std", "id": "front"}),
+            [5.0, 2.0],
+            [15.0, 8.0],
+            Value::Null,
+        ));
+        features.push(json!({
+            "id": "F4", "type": "extrude", "op": "cut", "end": "through", "sketch": "F3", "draft": draft, "flip": true
+        }));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{draft}: {:?}", translation.result);
+        let Feature::Extrude(extrude) = &translation.part.features()[3] else {
+            panic!("an extrude");
+        };
+        extrude.extent().clone()
+    };
+    assert_eq!(cut(10.0), ExtrudeExtent::OneSide(EndCondition::Blind(6.0)));
+    assert_eq!(cut(0.0), ExtrudeExtent::OneSide(EndCondition::ThroughAll));
 }
 
 #[test]

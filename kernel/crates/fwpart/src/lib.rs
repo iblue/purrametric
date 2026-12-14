@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, held by the constraints of the kernel for what the old solver held |
 //! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
-//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, a solid not of a 3D sketch and not along a direction; an end up to a face at the located face; a `surfaceExtrude` of `curves`, Edges and curve features, of a 3D sketch or of a sketch along a picked `direction`, as an Extrude of those curves, its side from the picked `direction` or `located.direction` |
+//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, a solid not of a 3D sketch and not along a direction; an end up to a face at the located face; a `surfaceExtrude` of `curves`, Edges and curve features, of a 3D sketch or of a sketch along a picked `direction`, as an Extrude of those curves, its side from the picked `direction` or `located.direction`; a side through all with a draft, where the part has a solid, as a blind end where the old one ended (the far side of the solids plus 1 mm) |
 //! | `sweep` | Sweep |
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer: the distances of a chamfer, also the one of an equal chamfer, as lengths along the faces from the edge, and the mitre of the old one where three of its chamfers close a corner |

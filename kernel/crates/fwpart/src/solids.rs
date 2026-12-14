@@ -12,6 +12,7 @@ use pm_oriented_geometry::prelude::*;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use pm_analysis::prelude::*;
 use pm_expression::{Expression, NumberKind};
 use pm_features::FeatureParameter;
 use pm_features::{
@@ -21,10 +22,10 @@ use pm_features::{
     HollowSide, LipFeature, LipKind, Motion, MoveFaceFeature, ParameterError, PlaneChoice, ProfileResult,
     RevolveExtent, RevolveFeature, RibFeature, SizeKind, SweepFeature, ThinWall, ToolOperation, TransformFeature,
 };
-use pm_geometry::Surface;
+use pm_geometry::{Frame, Surface};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_exact,
+    Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_exact,
 };
 use pm_sketch::{ContourFoot, ContourSide, EntityGeometry, SketchContour, SketchSpace};
 use pm_topology::{BodyKind, EdgeId, FaceId};
@@ -41,6 +42,11 @@ type OldWall = (ThinWall, Vec<Reference>);
 /// The blind length of the trial extrusion whose first length tells the kernel's direction of an extrude of curves
 /// ([`Builder::extrude_curves`]): any positive length gives the same line.
 const TRIAL_LENGTH: f64 = 1.0;
+
+/// How far beyond the far side of the solids the old extrusion ended a drafted side through all, in millimetres: the
+/// value of the earlier application (`THROUGH_PAST`), which the translation keeps so that the old part's tool ends
+/// where it did.
+const OLD_THROUGH_PAST: f64 = 1.0;
 
 /// The chain of `contours` that the block `located` names by the point `at` of it, in the coordinates of the sketch:
 /// the chain nearest to `at`, with the foot of `at` on its nearest segment ([`SketchContour::normals_towards`],
@@ -732,6 +738,17 @@ impl Builder {
             },
             _ => None,
         };
+        let through = |end: EndCondition, draft: Option<Draft>, direction: Vec3| {
+            self.drafted_through(end, draft, sketch.old.origin(), direction)
+        };
+        let extent = match extent {
+            ExtrudeExtent::OneSide(end) => ExtrudeExtent::OneSide(through(end, first_draft, old_direction)),
+            ExtrudeExtent::TwoSides { first, second } => ExtrudeExtent::TwoSides {
+                first: through(first, first_draft, old_direction),
+                second: through(second, second_draft, -old_direction),
+            },
+            symmetric @ ExtrudeExtent::Symmetric(_) => symmetric,
+        };
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
             let mut feature = Feature::Extrude(
                 ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
@@ -906,6 +923,46 @@ impl Builder {
                 "an extrude along a direction of the kind {other:?}"
             ))),
         }
+    }
+
+    /// The end `end` of a side of an old extrude with the draft `draft` along `direction` from the plane of its sketch
+    /// through `origin`: an end through all that has a draft, where the part has a solid, as the old extrusion ended
+    /// it, at the far side of the box of the solids in the frame of the sketch along `direction`, plus
+    /// [`OLD_THROUGH_PAST`], as a blind end of that length; any other end as it is. The old extrusion ended a drafted
+    /// side there because a draft inward through the length of through all closes before its end; this kernel's
+    /// Through All reaches the diagonal of every body, beyond which such a side closes.
+    ///
+    /// # Cost
+    /// A box per face of the solids of the part.
+    fn drafted_through(&self, end: EndCondition, draft: Option<Draft>, origin: Vec3, direction: Vec3) -> EndCondition {
+        let (EndCondition::ThroughAll, Some(_)) = (&end, draft) else {
+            return end;
+        };
+        let state = self.state();
+        let solids: Vec<_> = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .filter(|b| b.kind() == BodyKind::Solid)
+            .collect();
+        if solids.is_empty() {
+            return end;
+        }
+        let frame = Frame::new(origin, direction, direction.any_perpendicular())
+            .expect("the direction of a side is a unit vector, the hint across it");
+        let into = frame.to_world().inverse();
+        let far = solids
+            .iter()
+            .map(|b| b.bounding_box(&into))
+            .fold(Box3::empty(), |all, b| all.union(&b))
+            .max
+            .z;
+        let reach = larger_exact(
+            far,
+            0.0,
+            "the far side of the solids or the plane of the sketch, whichever is ahead",
+        );
+        EndCondition::Blind(reach + OLD_THROUGH_PAST)
     }
 
     /// The extent of an old extrude and the drivers of its lengths: `mid` symmetric, `throughBoth` through all both
