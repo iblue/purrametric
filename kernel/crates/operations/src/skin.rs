@@ -4204,9 +4204,11 @@ fn turn_of(lanes: &[SideLane<'_>], surface: &Surface) -> Option<Ordering> {
 /// | at the corner of two lanes that turns left (towards the face) | left of both |
 /// | at the corner of two lanes that turns right | left of either |
 /// | at a corner without a turn (the lanes run on into each other) | left of the lane before it |
+/// | at a corner, p on the line of one of its lanes within the tolerances (on its extension beyond the corner) | left of the other: the lane on whose line p lies tells no side |
 ///
-/// Greater on the side of the face, Less on the other; Equal for a point on the loop within the tolerances, which lies
-/// on neither side, and for a loop without lanes.
+/// Greater on the side of the face, Less on the other; Equal for a point on the loop within the tolerances (within
+/// them of its lane, or at a corner of the lines of both lanes), which lies on neither side, and for a loop without
+/// lanes.
 ///
 /// # Cost
 /// A projection onto the curve of every lane of the loop.
@@ -4268,8 +4270,10 @@ fn side_of(lanes: &[SideLane<'_>], surface: &Surface, sign: f64, p: Vec3, tol: f
         tangent(&lanes[after], lanes[after].at(0.0)),
     );
     let (a, b) = (left_of(incoming), left_of(outgoing));
-    if a == Ordering::Equal || b == Ordering::Equal {
-        return Ordering::Equal;
+    // A lane on whose line p lies tells no side: p lies on its extension beyond the corner, and the other lane
+    // decides. On the lines of both, p lies on the loop at the corner.
+    if let (Ordering::Equal, side) | (side, Ordering::Equal) = (a, b) {
+        return side;
     }
     let inside = |side: Ordering| side == Ordering::Greater;
     // The sine of the turn of the loop at the corner, against the angular resolution.
@@ -5930,6 +5934,64 @@ mod tests {
                     assert!(beyond(Vec3::new(25.0, 20.0, 19.5)), "above the ring of the wall");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_point_on_the_line_of_a_lane_beyond_a_corner_lies_on_the_side_the_other_lane_tells() {
+        // A lane of 10 along the line `curve`, with its curve `pcurve` in the plane, in its direction.
+        fn side_lane((curve, pcurve): &(Curve, PCurve)) -> SideLane<'_> {
+            SideLane {
+                curve,
+                pcurve,
+                range: (0.0, 10.0),
+                along: true,
+                tol: LINEAR_RESOLUTION,
+            }
+        }
+        // A face on the plane z = 0, facing +z, with a corner of its loop at the origin: the lane before it arrives
+        // along +x, the face to its left (+y). The lane after it leaves along −y (a turn away from the face: the
+        // face covers three quarters around the corner) or along +y (a turn towards it: one quarter).
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let flat = |v: Vec3| Vec2::new(v.x, v.y);
+        let lane = |start: Vec3, direction: Vec3| {
+            (
+                Curve::Line(Line::new(start, direction)),
+                PCurve::Line2(pm_geometry::Line2::new(flat(start), flat(direction))),
+            )
+        };
+        let before = lane(Vec3::new(-10.0, 0.0, 0.0), Vec3::X);
+        let side = |after: Vec3, p: Vec3| {
+            let after = lane(Vec3::ZERO, after);
+            side_of(
+                &[side_lane(&before), side_lane(&after)],
+                &plane,
+                1.0,
+                p,
+                LINEAR_RESOLUTION,
+            )
+        };
+        // The points beside a line, off it by far more than the tolerances, by the corner as both lanes tell it or
+        // inside the lane before it.
+        let beside = 0.1;
+        for (after, inside) in [(-Vec3::Y, Ordering::Greater), (Vec3::Y, Ordering::Less)] {
+            // On the line of the lane after the corner, behind it, and on the line of the lane before it, ahead of
+            // it: each reads as the points beside it on both sides.
+            for (on, across) in [(-after * 5.0, Vec3::X), (Vec3::X * 5.0, Vec3::Y)] {
+                assert_eq!(side(after, on), inside, "on a line, the corner turning to {after:?}");
+                for off in [beside, -beside] {
+                    assert_eq!(
+                        side(after, on + across * off),
+                        inside,
+                        "beside the line, the corner turning to {after:?}"
+                    );
+                }
+            }
+            // At the corner itself the point lies on the loop.
+            let at = Vec3::new(LINEAR_RESOLUTION, LINEAR_RESOLUTION, 0.0) * 0.5;
+            assert_eq!(side(after, at), Ordering::Equal, "at the corner turning to {after:?}");
         }
     }
 

@@ -78,24 +78,21 @@
         "FaceIntersections": 4,
         "LeafCopies": 25,
         "Projections": 376,
-        "SurfaceEvaluations": 547,
+        "SurfaceEvaluations": 555,
         "SurfaceIntersections": 4
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CandidatePairs": 106,
-        "Classifications": 251,
-        "CurveEvaluations": 1404,
-        "CurveSurfaceIntersections": 23,
-        "FaceIntersections": 9,
+        "Classifications": 12,
+        "CurveEvaluations": 1261,
         "LeafCopies": 55,
-        "NewtonSolves": 80,
-        "NewtonSteps": 72,
-        "Projections": 602,
-        "SurfaceEvaluations": 1704,
-        "SurfaceIntersections": 17
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 232,
+        "SurfaceEvaluations": 1240,
+        "SurfaceIntersections": 4
       }
     }
   ]
