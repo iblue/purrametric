@@ -1047,12 +1047,13 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Vec<Piece>, Vec<Piece>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reading {
     /// The solid is the set of points its boundary encloses, and its image the regularized image of that boundary:
-    /// an offset of the solid, the inner side of a hollow. Its skin is its image wherever the skin holds.
+    /// an offset of the solid, the inner side of a hollow. Its skin is its image wherever the skin holds
+    /// ([`skin::solid_skin`]).
     Boundary,
     /// The solid is what it is made of: a face belongs to one piece of it and moves that piece alone (the end of a
-    /// column standing in a ball shortens the column and leaves the ball whole). Its skin is its image only while
-    /// the loops of every face that changed bound a region ([`skin::Skin::crossed`]) and it is still the union of the
-    /// images of the pieces ([`uncovered`], [`sides::not_the_union`], [`sides::skin_left_the_union`]).
+    /// column standing in a ball shortens the column and leaves the ball whole). Its skin is its image only where the
+    /// skin holds and is still the union of the images of the pieces ([`uncovered`], [`sides::not_the_union`],
+    /// [`sides::skin_left_the_union`]).
     Pieces,
 }
 
@@ -1391,9 +1392,8 @@ fn uncovered(
 /// [`sides::skin_left_the_union`]); else its pieces taken and combined ([`decomposed`]), each read alike. A
 /// piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin leaves nothing
 /// of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as a piece, none
-/// for a solid that is no piece. Read by its pieces ([`Reading::Pieces`]), the skin is asked the loops of the faces
-/// that changed before anything else ([`skin::LoopsAsked::Changed`]); read by its boundary, where every face moves,
-/// the skin is not asked that, and whoever takes the result checks its faces.
+/// for a solid that is no piece. Either way the skin holds only where the loops of every face that changed bound a
+/// region ([`skin::Skin::crossed`]), the first question of the skin.
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
@@ -1412,11 +1412,7 @@ fn regularized(
     if images.values().all(FaceImage::is_identity) {
         return Ok(vec![unchanged(world, body, name)]);
     }
-    let loops = match reading {
-        Reading::Boundary => skin::LoopsAsked::None,
-        Reading::Pieces => skin::LoopsAsked::Changed,
-    };
-    let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name, loops) {
+    let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
         // Every face vanishes, or the image is turned inside out: nothing is left, and nothing is uncovered.
         Ok(None) => return Ok(Vec::new()),
         Ok(Some(skin)) => {
@@ -2386,7 +2382,7 @@ mod tests {
             }
         };
         let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
-        let skin = skin::solid_skin(world, body, image, keep, skin::LoopsAsked::None)
+        let skin = skin::solid_skin(world, body, image, keep)
             .expect("the skin holds: the topology stays")
             .expect("something is left of the ball and the column");
         (body, images, skin)
@@ -2507,7 +2503,7 @@ mod tests {
             }
         };
         let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
-        let skin = skin::solid_skin(&mut world, body, image, keep, skin::LoopsAsked::None)
+        let skin = skin::solid_skin(&mut world, body, image, keep)
             .expect("the skin holds")
             .expect("something is left");
         assert_eq!(
@@ -2519,9 +2515,9 @@ mod tests {
     #[test]
     fn a_skin_with_a_face_whose_loops_cross_between_the_places_looked_at_does_not_hold() {
         // A ball of radius 19.5 and a column of radius 19 that lies obliquely across its rim, the ball grown by 1.75:
-        // the skin builds, since at the places its plan compares the loops of every face lie as they did, but between
-        // two of them an edge of one face has come to run across another. The skin is found by the face and does not
-        // hold; the solid built from its pieces is that of the general case.
+        // the plan of the skin holds, since at the places it compares the loops of every face lie as they did, but
+        // between two of them an edge of one face has come to run across another. The skin is found by that face and
+        // does not hold, and the world is as it was; the solid built from its pieces is that of the general case.
         use crate::local_sweep_tests::{Case, Outcome, run};
         let layout = Layout {
             centre: Vec3::new(-57.922540343213186, -21.708691958772175, -16.93085077705311),
@@ -2543,12 +2539,10 @@ mod tests {
                 FaceImage::identity()
             }
         };
-        let skin = skin::solid_skin(&mut world, body, image, keep, skin::LoopsAsked::None)
-            .expect("the skin builds")
-            .expect("something is left");
-        let face = skin.crossed(&world).expect("a face whose loops cross");
-        let new = skin.faces.iter().find(|(old, _)| *old == face).expect("its image").1;
-        assert!(!world.face(new).loop_crossings().is_empty());
+        let bodies = world.bodies().iter().count();
+        let skin = skin::solid_skin(&mut world, body, image, keep);
+        assert!(matches!(skin, Err(SkinError::LoopsPass(_))), "{skin:?}");
+        assert_eq!(world.bodies().iter().count(), bodies, "nothing is left behind");
         let outcome = run(&Case {
             layout,
             rounds: Vec::new(),
@@ -2588,7 +2582,7 @@ mod tests {
             }
         };
         let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
-        let skin = skin::solid_skin(&mut world, body, image, keep, skin::LoopsAsked::None)
+        let skin = skin::solid_skin(&mut world, body, image, keep)
             .expect("the skin holds")
             .expect("something is left");
         assert_eq!(world.body(skin.body).faces().count(), 3);
@@ -2654,12 +2648,12 @@ mod tests {
                 FaceImage::identity()
             }
         };
-        let skin = skin::solid_skin(&mut world, body, image, keep, skin::LoopsAsked::None)
-            .expect("the skin builds")
-            .expect("something is left");
-        assert_eq!(skin.crossed(&world), Some(back));
-        world.remove_body(skin.body);
         let bodies = world.bodies().iter().count();
+        assert_eq!(
+            skin::solid_skin(&mut world, body, image, keep),
+            Err(SkinError::LoopsPass(back))
+        );
+        assert_eq!(world.bodies().iter().count(), bodies, "the skin leaves nothing behind");
         assert_eq!(
             image_of_solid(&mut world, body, image, keep, Reading::Pieces),
             Err(SolidOffsetError::Skin(SkinError::LoopsPass(back)))

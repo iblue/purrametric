@@ -504,18 +504,6 @@ pub enum SkinCell<'a> {
     Step(EdgeId, Option<&'a Name>),
 }
 
-/// Which faces of the skin of a solid ([`solid_skin`]) are asked whether their loops bound a region
-/// ([`Skin::crossed`]), before any other question of the skin: the faces that cut each other and the orientation of the
-/// shells are found by points in faces, and a face whose loops cross has no inside.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LoopsAsked {
-    /// The faces that changed: the skin of a local operation, which moves few faces.
-    Changed,
-    /// None: the offset of a whole solid, where every face changes and the question would be the loop part of the
-    /// full check over the whole solid once more; whoever takes the skin checks its faces.
-    None,
-}
-
 /// A skin built by [`crate::OperationsWorld::offset_faces`] or [`crate::OperationsWorld::offset_solid`].
 ///
 /// Invariant: every face of the faces given has exactly one image in `body`, except those that keep no region on
@@ -4842,17 +4830,18 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 /// its outer shell is turned inside out.
 ///
 /// # Errors
-/// Those of [`planned`]; [`SkinError::LoopsPass`] with a face that changed whose loops cross in the new solid, where
-/// `loops` asks them ([`LoopsAsked`]), before any other question of the new solid; [`SkinError::Crosses`] where two
-/// faces of the new solid that share no edge and no vertex cut
-/// each other; the failure that showed the first gap of the plan where the image of a cavity is turned inside out, or
-/// the faces of one shell fall apart into several shells: the skin builds one solid with the shells of the solid
-/// given. The world is unchanged then.
+/// Those of [`planned`]; [`SkinError::LoopsPass`] with a face that changed whose loops cross or lie on each other in
+/// the new solid ([`Skin::crossed`]), before any other question of the new solid, each of which takes points in its
+/// faces; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut each other;
+/// the failure that showed the first gap of the plan where the image of a cavity is turned inside out, or the faces
+/// of one shell fall apart into several shells: the skin builds one solid with the shells of the solid given. The
+/// world is unchanged then.
 ///
 /// # Cost
-/// That of the plan for all faces of the solid, where asked the loops of the faces that changed ([`Skin::crossed`]),
-/// the check of the changed faces of the new solid against every face of
-/// it ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and, only where a face vanishes, per shell of
+/// That of the plan for all faces of the solid, the loops of the faces that changed ([`Skin::crossed`]; for the offset
+/// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the
+/// check of the changed faces of the new solid against every face of it
+/// ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and, only where a face vanishes, per shell of
 /// the solid and of its image the orientation of the shell ([`FaceAlgorithmsShellRef::points_outward`]): a shell
 /// turns only through a face that keeps no region.
 pub(crate) fn solid_skin(
@@ -4860,7 +4849,6 @@ pub(crate) fn solid_skin(
     body: BodyId,
     image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
-    loops: LoopsAsked,
 ) -> Result<Option<Skin>, SkinError> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
@@ -4884,11 +4872,7 @@ pub(crate) fn solid_skin(
         .chain(skin.steps.iter().map(|&(_, step)| step))
         .collect();
     // Every question below takes points in the faces of the skin, and a face whose loops cross has no inside.
-    let crossed = match loops {
-        LoopsAsked::Changed => skin.crossed(world),
-        LoopsAsked::None => None,
-    };
-    if let Some(face) = crossed {
+    if let Some(face) = skin.crossed(world) {
         world.remove_body(skin.body);
         return Err(SkinError::LoopsPass(face));
     }

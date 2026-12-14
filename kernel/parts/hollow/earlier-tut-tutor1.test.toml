@@ -1,0 +1,23 @@
+# Checked against closed forms that do not use the kernel, with s = 1 − π/4 the spandrel of a round of radius 1 and
+# r³·(5/3 − π/2) the overlap of the spandrels of two rounds of radius r meeting at a right angle (the integral of the
+# squared width of a spandrel). The solid before the Hollow: B = 120·80·50 − 4·s·10²·50 + 80·50·25 − 60·30·50
+# − (2·(80 + 50)·s·5² − 4·5³·(5/3 − π/2)) = 484360.9864999682. The solid taken out of it: the block offset by 5 to its
+# open bottom, (110·70 − 4·s·5²)·45, less the pocket grown by 5 (70 × 40 from 5 below the bottom of the pocket up),
+# which covers the offset of the boss and reaches 25 into the block, 70·40·25: O = 275534.2917352885. Volume B − O
+# = 208826.6947646797 (the earlier kernel 208826.69564756). Area: that of B less the bottom of O, (110·70 − 4·s·5²),
+# plus the sides, the top and the walls and floor of the grown pocket of O; the four rounds of the rim between their
+# mitres are 5·π·(70 + 40) + 4·50: 74411.5038378975. The height of the centroid from the moments of B and O, with the
+# depth 5·(10 − 3π)/(3·(4 − π)) of the centroid of a spandrel and a quadrature of the overlap: 38.5184510034; on the
+# axis by the symmetry of the part.
+description = "The tutorial part tut-tutor1 of the earlier code base, translated feature by feature (pm-testing translate-fwpart): a block of 120 × 80 × 50 with its four vertical edges rounded 10, a boss of 80 × 50 × 25 on it with the four edges of its top rounded 5, a pocket of 60 × 30, 50 deep through the boss into the block and 10 from the sides of the boss, and the whole hollowed by 5 inward without its bottom. The walls of the boss around the pocket are twice the thickness: the offsets of their two sides lie on each other, the rounds of the rim vanish, and the two Loops of the top of the boss lie on each other; the skin fails with LoopsPass, and the offset goes by features, the pocket taken out of the offset of the block with the boss. The earlier result: 208826.696 (volume)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 38
+edges = 92
+vertices = 60
+genus = 0
+volume = 208826.69476467994
+area = 74411.50383789752
+centroid = [0.0, 0.0, 38.51845100372307]

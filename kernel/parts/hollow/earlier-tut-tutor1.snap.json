@@ -1,0 +1,178 @@
+{
+  "test": "hollow/earlier-tut-tutor1",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 38,
+      "edges": 92,
+      "vertices": 60,
+      "genus": 0,
+      "volume": 208826.69476467994,
+      "area": 74411.50383789752,
+      "centroid": [
+        0.0,
+        0.0,
+        38.51845100372307
+      ],
+      "min": [
+        -60.0,
+        -40.0,
+        0.0
+      ],
+      "max": [
+        60.0,
+        40.0,
+        75.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Line 2)",
+        "Extrude 3 · Side(Sketch 3 / Line 3)",
+        "Extrude 3 · Side(Sketch 3 / Line 4)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 4), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)))",
+        "Hollow 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "Hollow 1 · Offset(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))",
+        "Hollow 1 · Offset(Extrude 3 · Side(Sketch 3 / Line 1))",
+        "Hollow 1 · Offset(Extrude 3 · Side(Sketch 3 / Line 2))",
+        "Hollow 1 · Offset(Extrude 3 · Side(Sketch 3 / Line 3))",
+        "Hollow 1 · Offset(Extrude 3 · Side(Sketch 3 / Line 4))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 384,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 28,
+        "CurveEvaluations": 508,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
+        "LeafCopies": 5,
+        "Projections": 100,
+        "SurfaceEvaluations": 341,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 25,
+        "Classifications": 40,
+        "CurveEvaluations": 536,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 8,
+        "LeafCopies": 5,
+        "Projections": 104,
+        "SurfaceEvaluations": 353,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 80,
+        "CurveEvaluations": 2580,
+        "CurveSurfaceIntersections": 56,
+        "IsolationParts": 1456,
+        "LeafCopies": 37,
+        "Projections": 356,
+        "RootSteps": 40,
+        "SurfaceEvaluations": 1764,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 96,
+        "CurveEvaluations": 5132,
+        "CurveSurfaceIntersections": 48,
+        "IsolationParts": 4116,
+        "LeafCopies": 30,
+        "NewtonSolves": 44,
+        "NewtonSteps": 108,
+        "Projections": 657,
+        "RootSteps": 142,
+        "SurfaceEvaluations": 1752,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 523,
+        "Classifications": 689,
+        "CurveEvaluations": 11800,
+        "CurveSurfaceIntersections": 188,
+        "FaceIntersections": 106,
+        "IsolationParts": 5456,
+        "LeafCopies": 14,
+        "NewtonSolves": 640,
+        "NewtonSteps": 140,
+        "Projections": 5051,
+        "QuadratureIntervals": 24,
+        "RootSteps": 128,
+        "SurfaceEvaluations": 10668,
+        "SurfaceIntersections": 186
+      }
+    }
+  ]
+}

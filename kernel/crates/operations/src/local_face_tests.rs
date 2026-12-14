@@ -1302,7 +1302,7 @@ fn the_hole_of_a_ball_around_its_pole_that_the_pole_leaves_is_a_loop_that_no_lon
             FaceImage::identity()
         }
     };
-    let skin = crate::skin::solid_skin(&mut world, body, image, keep, crate::skin::LoopsAsked::None)
+    let skin = crate::skin::solid_skin(&mut world, body, image, keep)
         .expect("the skin keeps the topology")
         .expect("something is left");
     name_all(&mut world);

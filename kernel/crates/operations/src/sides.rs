@@ -1871,7 +1871,6 @@ mod tests {
 
     use super::*;
     use crate::boolean_tests::{ball, block, column_on, extruded, extruded_from, name_all};
-    use crate::skin::LoopsAsked;
     use crate::tests::segment;
 
     /// The names of the image as the skin gives them: every face keeps its own.
@@ -3004,7 +3003,7 @@ mod tests {
     /// The skin of `body` with `face` moved by `distance` along its normal and every other face in its place.
     fn skin_of(world: &mut World, body: BodyId, face: FaceId, distance: f64) -> Skin {
         let moving = images(world, body, &[face], &FaceImage::offset(distance));
-        crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep, LoopsAsked::Changed)
+        crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
             .expect("the skin holds")
             .expect("something is left")
     }
@@ -3116,15 +3115,9 @@ mod tests {
             .expect("the two floors are of one piece");
         for (moved, kept) in [(vec![floor], false), (vec![floor, other_floor], true)] {
             let moving = images(&world, body, &moved, &FaceImage::offset(5.0));
-            let skin = crate::skin::solid_skin(
-                &mut world,
-                body,
-                |face| moving[&face].clone(),
-                keep,
-                LoopsAsked::Changed,
-            )
-            .expect("the skin holds")
-            .expect("something is left");
+            let skin = crate::skin::solid_skin(&mut world, body, |face| moving[&face].clone(), keep)
+                .expect("the skin holds")
+                .expect("something is left");
             let image_of: BTreeMap<FaceId, FaceId> = skin.faces.iter().copied().collect();
             assert_eq!(keeps_its_sides(&world, piece, &image_of), kept, "{moved:?}");
             assert_eq!(outgrown(&world, body, &skin, &pieces), None, "{moved:?}");
@@ -3490,7 +3483,7 @@ mod tests {
             .expect("a plane turns")
             .surface;
         let moving = images(world, body, &[bottom], &FaceImage::moved(plane));
-        let skin = crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep, LoopsAsked::Changed)
+        let skin = crate::skin::solid_skin(world, body, |face| moving[&face].clone(), keep)
             .expect("the skin holds")
             .expect("something is left");
         (skin, body, bottom, side)
