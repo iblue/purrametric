@@ -1042,6 +1042,49 @@ fn a_face_without_a_located_point_fails_the_translation() {
     assert!(matches!(translate(features), Err(TranslationError::Unresolved(_))));
 }
 
+/// The old box cut through from x = 5 to 8 into two pieces, x from 0 to 5 (250 mm³) and from 8 to 20 (600 mm³), whose
+/// tops are the pieces `F2.C1~1` and `F2.C1~2`, then a Delete Body of `bodies` whose block locates the top of the box
+/// at `tops`, as the earlier code base wrote it.
+fn cut_block_deleted(bodies: Value, tops: Value) -> Vec<Value> {
+    let mut features = block();
+    let mut located = top_located();
+    located["frame"] = json!({"origin": [0, 0, 5], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]});
+    let face = json!({"kind": "face", "id": "F2.C1"});
+    features.push(rectangle_between("F3", face, [5.0, -1.0], [8.0, 11.0], located));
+    features.push(json!({"id": "F4", "type": "extrude", "op": "cut", "end": "through", "sketch": "F3"}));
+    features.push(json!({
+        "id": "F5", "type": "deleteBody", "mode": "delete", "bodies": bodies, "located": {"faces": {"F2.C1": tops}}
+    }));
+    features
+}
+
+#[test]
+fn a_body_named_by_a_face_alone_is_that_of_the_first_face_of_the_name() {
+    let left = json!({"name": "F2.C1~1", "at": [2.5, 5, 5], "normal": [0, 0, 1]});
+    let right = json!({"name": "F2.C1~2", "at": [14, 5, 5], "normal": [0, 0, 1]});
+    let by_name = json!([{"face": "F2.C1"}]);
+    let first_left = translate(cut_block_deleted(by_name.clone(), json!([left, right]))).expect("translated");
+    assert!(first_left.result.is_ok(), "{:?}", first_left.result);
+    assert_volumes(&first_left, &[600.0]);
+    let first_right = translate(cut_block_deleted(by_name.clone(), json!([right, left]))).expect("translated");
+    assert_volumes(&first_right, &[250.0]);
+    // A point names the body of the face at it, whatever the order of the block.
+    let at_right = json!([{"face": "F2.C1", "at": [14, 5, 5]}]);
+    assert_volumes(
+        &translate(cut_block_deleted(at_right, json!([left, right]))).expect("translated"),
+        &[250.0],
+    );
+    // A name no face of the old part has names no body, and a reference names a face or a key.
+    assert!(matches!(
+        translate(cut_block_deleted(by_name, json!([]))),
+        Err(TranslationError::Unresolved(_))
+    ));
+    assert!(matches!(
+        translate(cut_block_deleted(json!([{}]), json!([left]))),
+        Err(TranslationError::Malformed(_))
+    ));
+}
+
 /// An old 3D sketch `F1`: a line from the origin up z to p2, the minor arc about p2 from p2 + 5 x to p2 + 5 y, and a
 /// cubic by five control points from p2 + 5 y on, its legs lines marked `leg`, and a point entity.
 fn sketch3d() -> Value {

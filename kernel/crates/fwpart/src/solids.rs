@@ -1621,8 +1621,14 @@ impl Builder {
         Ok(Some(if on_face != flip { -normal } else { normal }))
     }
 
-    /// The references to the old bodies `{"face", "at"}` (the body of the face at the point) or `{"surface"}` (the
-    /// sheets of that key); none named: every body.
+    /// The references to the old bodies `{"face", "at"}` (the body of the face at the point), `{"face"}` (the body of
+    /// the first face of that name in the state before the feature, as the old regeneration takes it: the first its
+    /// block `located` lists) or `{"surface"}` (the sheets of that key); none named: every body.
+    ///
+    /// # Errors
+    /// [`TranslationError::Malformed`] for a reference with neither a face nor a key or with a point that is none;
+    /// [`TranslationError::Unresolved`] for a face without a point whose name the block does not locate or no face of
+    /// the old part has; those of [`Builder::surface`] and [`locate::body_at`].
     pub(super) fn old_bodies(&self, f: &OldFeature<'_>) -> Result<Vec<Reference>, TranslationError> {
         let list = f.get("bodies").and_then(Value::as_array).cloned().unwrap_or_default();
         if list.is_empty() {
@@ -1638,15 +1644,15 @@ impl Builder {
                 out.extend(self.surface(key)?);
                 continue;
             }
-            let at = b
-                .get("at")
-                .and_then(vec3)
-                .ok_or_else(|| TranslationError::Malformed("a body reference".into()))?;
-            let makers = b
-                .get("face")
-                .and_then(Value::as_str)
-                .map(|face| self.makers(face))
-                .unwrap_or_default();
+            let face = b.get("face").and_then(Value::as_str);
+            let at = match (b.get("at"), face) {
+                (Some(at), _) => vec3(at).ok_or_else(|| TranslationError::Malformed("the point of a body".into()))?,
+                (None, Some(face)) => f.face_points(face)?.first().copied().ok_or_else(|| {
+                    TranslationError::Unresolved(format!("no face {face} names a body for {}", f.id()))
+                })?,
+                (None, None) => return Err(TranslationError::Malformed("a body reference".into())),
+            };
+            let makers = face.map(|face| self.makers(face)).unwrap_or_default();
             let body = locate::body_at(self.state(), at, &makers)?;
             let name = self.state().world().body(body).name().clone();
             if !out.iter().any(|r| r.name() == &name) {
