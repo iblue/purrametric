@@ -304,6 +304,20 @@ None. Decided at the sign-off:
 
 **Open since 2026-12-14** (after the sign-off): the Lip of the translated hair dryer shells, whose walls are a round of the junction and a loft beside it, fails in the skin where both grow beyond the end of the loft, since the skin grows the loft straight and the round on the natural loft: see [hollow.md](hollow.md), "a blend on a loft in the skin" under the extension of the loft.
 
+**Open since 2026-12-14, for a decision: the bands of two chains that overlap.** The groove of the right hair dryer shell (feature 44, "Parting groove", w = h = 1.1) runs on both Edges of a strip of the rim 2 mm wide (the junction of barrel and handle, 173 mm long): the earlier code base resolved one of its picks, at (39.35, −42.61, 0), to the Edge across the strip (located at (40.91, −43.86, 0)), and the propagation carried each side to a chain of its own. The two offsets pass each other by 0.2 mm without meeting: each lies inside the band of the other chain. The band refuses it (`TooWide(963, 882)`, from the check that every new Edge bounds the band of its chain); the earlier code base united the extruded bands of all chains and cut the union. Measured with the earlier kernel on the file cut off after the groove: the groove takes 912.4 mm³ (57,280.47 before, 56,368.03 after; this kernel agrees to 0.4 mm³ before it); without the pick across the strip 741.5 mm³, so that pick adds 171 mm³, the band of 1.1 × 1.1 along the strip less the overlap of 0.2 mm.
+
+A rule that would replace the row "the offsets of two chains meet: `TooWide`" (and the check behind it): *the band is the part of the rim within w of any chain, the union of the bands of the chains.* The band of one chain stays as it is defined (bounded by its chain, its offset and its end curves); a piece of the rim is in the band when the band of at least one chain holds it. Its rows:
+
+| Two bands | Today | By the rule |
+|---|---|---|
+| apart | built | the same |
+| the offsets cross | `TooWide` | each offset is cut at the crossing (a new Vertex); its pieces inside the band of the other chain bound nothing |
+| one offset inside the band of the other, or both (they pass each other, the case of the groove) | `TooWide` | the offsets inside the other band bound nothing: the strip between them is band |
+| the offsets coincide (the widths add up to the width of the rim between the chains) | `TooWide` | the coinciding offset bounds nothing: the two bands meet along it |
+| a band reaches a chain Edge of the other chain | `TooWide` | the same as inside: that chain Edge bounds the band on its side only |
+
+Cost of the rebuild: in `pm-operations::band`, the pairwise check of new curves becomes cuts of both curves where they meet (as an Edge between two rim Faces cuts them today); the flood of a chain's band stops at its own offset only, the pieces reached from several chains are one band, and new Edges with the band on both sides are not imprinted (or merged away after the imprint); the unit tests of the five rows and a part test of the strip. The move and the skin are unchanged: they get one band. About a day.
+
 ## As built
 
 Corrections of the signed-off design, made while building it; the text above is corrected:
