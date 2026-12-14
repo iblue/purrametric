@@ -297,6 +297,12 @@ Measured for the package trims that do not divide, on 2026-12-14 against the sam
 
 ## Not decided
 
+### The trim of a tool that does not divide the target
+
+13 files that the earlier kernel builds stop at an old Trim Surface whose tool sheet ends inside the faces of the target (`NotDividing`): the five `MeowLoftCircl` files and the eight files of the PlasticityDemo family after F39 (F43, F46). The earlier trim (`trim_sheet` in the earlier code base) split the target along its intersection with the tool, then kept or removed each face of the split target whole, by the side of the tool at one interior point of the face (its signed distance to the tool sheet); it refused only where no face lay on either side. A face that the intersection crosses without dividing it (a slit) stays one face and goes to one side as a whole. This kernel's Trim Surface keeps connected regions and refuses a cut that divides nothing.
+
+The choice: (a) give Trim Surface the face-by-face rule of the earlier trim, a change of the trim for every operand; (b) translate the old trim as two features, which the goal allows: a Split Line of the target by its intersection with the tool sheet (the type Intersection of the reference; this kernel's Split Line splits by the curves of a sketch only, so the type would be built, imprinting the tool into the target as Pipe Cut imprints its zone), then a Delete Face of the faces whose interior point lies on the removed side of the tool, decided by the old rule in the translation. (b) keeps Trim Surface as it is and builds the old body; its cost is a new type of Split Line in the kernel, file, session, protocol and UI. Recommended: (b).
+
 ### The length of a side through all
 
 Decided while building without the user (2026-12-14), to be confirmed: option (c). This kernel's Through All keeps its length (the diagonal of the box of every body and the profile); the translation ends an old side through all that has a draft, where the part has a solid, where the earlier application ended it, as a blind end: the far side of the box of the solids in the frame of the sketch along the side, plus 1 mm (`Builder::drafted_through`). `js-spring-knob` and `js-base-plate` are `ok` (8744.709 and 80385.9 mm³ against 8744.709 and 80386.4). The paused branch `topic-af257ac` with the other rule (a removal through all at the far side of its bodies, which broke `crossing-spline-holes`, whose cut a pattern copies) is not landed. The cost of (c): the translated side is a blind end, which does not follow the part where it grows later.
