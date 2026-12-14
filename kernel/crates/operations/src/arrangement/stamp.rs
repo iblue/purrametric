@@ -1,7 +1,8 @@
 //! Phase 5 of the arrangement, stamping: every participant is imprinted on its own. It gets its own vertices at the
-//! groups, its own edges for the cut curves and for the edges of other participants lying on its faces, and its faces
-//! are split along them. Stamping remembers for every new edge its counterpart in the other participant of its pair.
-//! Participants are stamped in the order of their indices.
+//! groups, its own edges for the cut curves and for the edges of other participants lying on its faces, and its
+//! faces are split along them. The participants are joined only after the operation has chosen what it keeps: an edge would
+//! otherwise have four lanes before the choice. Stamping remembers for every new edge its counterpart in the other
+//! participant of its pair. Participants are stamped in the order of their indices.
 //!
 //! Stamping has two halves, [`Stamping::plan`] and [`Stamping::imprint`], so that the operation can look at the edges
 //! planned for the faces before they are inserted: the boolean refuses a sheet tool whose cut edges end inside a face
@@ -70,7 +71,8 @@ pub(crate) enum Against {
 /// What phase 5 leaves for the selection of the operation and for joining.
 ///
 /// Invariant: `root` maps every face of the participants after imprinting to its face before; `group_vertex[p]` holds
-/// the vertex of the participant p at every used group it needs; every edge of `pairs` and `lonely` belongs to a
+/// the vertex of the participant p at every used group it needs: where it takes part, and where an edge stamped into
+/// it ends; every edge of `pairs` and `lonely` belongs to a
 /// participant. Established by [`Stamping::plan`] and [`Stamping::imprint`].
 #[derive(Clone, Debug)]
 pub(crate) struct Stamped {
@@ -266,7 +268,10 @@ impl Stamping {
                         continue;
                     }
                     let (start, end) = match ends {
-                        Some((s, e)) => (Some(stamped.group_vertex[of][&s]), Some(stamped.group_vertex[of][&e])),
+                        Some((s, e)) => (
+                            Some(vertex_at(world, table, &mut stamped.group_vertex, of, s)),
+                            Some(vertex_at(world, table, &mut stamped.group_vertex, of, e)),
+                        ),
                         None => (None, None),
                     };
                     let edge = world.add_edge(
@@ -361,8 +366,8 @@ impl Stamping {
                             let (t0, t1) = (e.t0(), e.t1());
                             let (start, end) = match ends {
                                 Some((a, b)) => (
-                                    Some(stamped.group_vertex[other][&a]),
-                                    Some(stamped.group_vertex[other][&b]),
+                                    Some(vertex_at(world, table, &mut stamped.group_vertex, other, a)),
+                                    Some(vertex_at(world, table, &mut stamped.group_vertex, other, b)),
                                 ),
                                 None => (None, None),
                             };
@@ -538,6 +543,23 @@ fn group_vertices(
         vertices.insert(g, vertex);
     }
     vertices
+}
+
+/// The vertex of the participant of the index `side` at the used group `g` for an edge stamped into a face of it that
+/// ends there: its vertex of [`group_vertices`], or a new one at the position of the group with its tolerance where it
+/// has none, because it takes part in the group only through that edge (two edges of another participant that lie on
+/// the face cross there, a point in the interior of the face).
+fn vertex_at(
+    world: &mut World,
+    table: &Table,
+    group_vertex: &mut [BTreeMap<usize, VertexId>],
+    side: usize,
+    g: usize,
+) -> VertexId {
+    *group_vertex[side].entry(g).or_insert_with(|| {
+        let group = &table.groups.groups[g];
+        world.add_vertex(group.position, Some(group.tol), None)
+    })
 }
 
 /// Splits the edges of the participants at every used group that carries them in its interior, at the parameter of
