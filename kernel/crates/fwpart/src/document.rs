@@ -632,6 +632,23 @@ pub(super) fn vec3(value: &Value) -> Option<Vec3> {
     }
 }
 
+/// The name of no continuity of its own in an old fill or Delete Face: files from before the continuity was chosen
+/// wrote it, and the old regeneration read it as the continuity the context gives (G0 for the feature, the feature's
+/// for an edge).
+const CONTINUITY_OF_THE_CONTEXT: &str = "auto";
+
+/// The continuity named `name` in an old fill or Delete Face, `None` for [`CONTINUITY_OF_THE_CONTEXT`]: that of the
+/// context, which the caller gives.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] for a name that is neither `G0` to `G3` nor that of the context.
+pub(super) fn fill_continuity(name: &str) -> Result<Option<Continuity>, TranslationError> {
+    match name {
+        CONTINUITY_OF_THE_CONTEXT => Ok(None),
+        other => continuity(other).map(Some),
+    }
+}
+
 /// The continuity named `name` (`G0` to `G3`).
 ///
 /// # Errors
@@ -664,7 +681,7 @@ pub(super) fn old_edge(value: &Fields<'_>) -> Result<OldEdge, TranslationError> 
     let resolved = value.get("edge").and_then(vec3);
     let pick = value.get("at").and_then(vec3);
     let at = resolved.or(pick).ok_or_else(syntax)?;
-    let continuity = value.text("continuity").map(continuity).transpose()?;
+    let continuity = value.text("continuity").map(fill_continuity).transpose()?.flatten();
     Ok(OldEdge {
         faces,
         at,
@@ -683,6 +700,19 @@ mod tests {
         let f = OldFeature::new(&feature).expect("a feature");
         let mut edges = f.edges("edges")?;
         Ok(edges.remove(0))
+    }
+
+    #[test]
+    fn the_continuity_auto_of_a_fill_is_that_of_the_context() {
+        assert_eq!(fill_continuity("auto"), Ok(None));
+        assert_eq!(fill_continuity("G2"), Ok(Some(Continuity::G2)));
+        assert!(matches!(
+            fill_continuity("smooth"),
+            Err(TranslationError::Unsupported(_))
+        ));
+        // On an edge reference auto leaves the edge to the continuity of its feature.
+        let value = serde_json::json!({"faces": ["F2.C1"], "at": [0, 0, 0], "continuity": "auto"});
+        assert_eq!(edge(value).expect("an edge reference").continuity, None);
     }
 
     #[test]

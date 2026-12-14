@@ -26,7 +26,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Closedness, EdgeId, FaceId, VertexId};
 use serde_json::Value;
 
-use super::document::{OldFeature, continuity};
+use super::document::{OldFeature, fill_continuity};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::TranslationError;
 
@@ -255,9 +255,14 @@ impl Builder {
         Ok((guides, f.number("guideStrength", MEOW_STRENGTH_DEFAULT)?))
     }
 
-    /// The continuity of the old feature `f` as a whole: `continuity`, G0 where it gives none.
+    /// The continuity of the old feature `f` as a whole: `continuity`, G0 where it gives none or the continuity of
+    /// the context ([`fill_continuity`]).
     fn feature_continuity(f: &OldFeature<'_>) -> Result<Continuity, TranslationError> {
-        f.text("continuity").map_or(Ok(Continuity::G0), continuity)
+        Ok(f.text("continuity")
+            .map(fill_continuity)
+            .transpose()?
+            .flatten()
+            .unwrap_or(Continuity::G0))
     }
 
     /// Judges the fairing of an old fill or of the fills of an old Delete Face (`fairing`, and `tension`, which the
@@ -281,7 +286,7 @@ impl Builder {
             let is_curve = matches!(entry.text("kind"), Some("sketchCurve" | "curve"));
             let continuity = match entry.text("continuity") {
                 _ if is_curve => Continuity::G0,
-                Some(c) => continuity(c)?,
+                Some(c) => fill_continuity(c)?.unwrap_or(default),
                 None => default,
             };
             if !is_curve && let Some(Located::Edge(e)) = self.state().locate(piece.name()) {

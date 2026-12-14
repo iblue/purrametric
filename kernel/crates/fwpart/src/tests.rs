@@ -609,6 +609,48 @@ fn a_fill_merged_with_the_sheet_of_its_edges_closes_it_to_a_solid() {
 }
 
 #[test]
+fn the_old_continuity_auto_is_that_of_the_context() {
+    // A fill whose continuity is auto, written by files from before the continuity was chosen: G0 for the feature, and
+    // for an edge that names auto the feature's own; the old regeneration read it so.
+    let rim = [[10, 0, 5], [20, 5, 5], [10, 10, 5], [0, 5, 5]];
+    for (feature, edge, expected) in [
+        ("auto", None, Continuity::G0),
+        ("G1", Some("auto"), Continuity::G1),
+        ("auto", Some("auto"), Continuity::G0),
+    ] {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "deleteFace", "faces": ["F2.C1"], "mode": "delete", "located": top_located()
+        }));
+        let edges: Vec<Value> = rim
+            .iter()
+            .map(|at| match edge {
+                Some(c) => json!({"faces": ["F2.S.e1"], "at": at, "continuity": c}),
+                None => json!({"faces": ["F2.S.e1"], "at": at}),
+            })
+            .collect();
+        features.push(json!({
+            "id": "F4", "type": "fill", "edges": edges, "merge": false, "continuity": feature, "fairing": "meowNURBS"
+        }));
+        let translation = translate(features).expect("translated");
+        let Feature::MeowNurbs(fill) = &translation.part.features()[3] else {
+            panic!("a fill");
+        };
+        assert!(
+            fill.boundary().iter().all(|b| b.continuity == expected),
+            "{feature} {edge:?}"
+        );
+    }
+    // Any other name the kernel does not know stays unsupported.
+    let mut features = block();
+    features.push(json!({"id": "F3", "type": "fill", "edges": [], "continuity": "smooth", "fairing": "meowNURBS"}));
+    assert!(matches!(
+        translate(features).err(),
+        Some(TranslationError::Unsupported(_))
+    ));
+}
+
+#[test]
 fn a_moved_face_takes_the_magnitude_of_the_old_distance_and_the_side_of_its_sign_and_flip() {
     // The top of the box 20 × 10 × 5 moved by 2: out of the material for a positive distance without flip and for a
     // negative one with flip (1400), into it otherwise (600).
