@@ -972,7 +972,7 @@ impl Table {
                     (lane_pcurve(fa, s.edge), on_b)
                 }
             };
-            let contact = contact_along(fa, fb, (&pcurve_a, &pcurve_b), (s.t0 + s.t1) / 2.0);
+            let contact = contact_along(fa, fb, edge.curve(), (&pcurve_a, &pcurve_b), (s.t0, s.t1));
             known.push(IntersectionBranch {
                 curve: edge.curve().clone(),
                 pcurve_a,
@@ -1016,7 +1016,7 @@ impl Table {
                     _ => BranchEnds::Closed,
                 };
                 let pcurves = (lane.pcurve().clone(), other.pcurve().clone());
-                let contact = contact_along(fa, fb, (&pcurves.0, &pcurves.1), (edge.t0() + edge.t1()) / 2.0);
+                let contact = contact_along(fa, fb, edge.curve(), (&pcurves.0, &pcurves.1), (edge.t0(), edge.t1()));
                 known.push(IntersectionBranch {
                     curve: edge.curve().clone(),
                     pcurve_a: pcurves.0,
@@ -1661,16 +1661,26 @@ fn touching_hints(
         .collect()
 }
 
-/// Whether the faces `fa` and `fb` touch or cross along a curve of the parameter `t` with the curves `pcurves` on
-/// them: tangential where their normals, of unit length, are parallel within the angular resolution there.
+/// Whether the faces `fa` and `fb` touch or cross along `curve` over `range`, with the curves `pcurves` on them:
+/// tangential where their normals are parallel within the angular resolution at every place the surfaces are asked
+/// at ([`GeometricAlgorithmsSurface::crossing_along`]), transversal where they cut across at one of them.
 ///
 /// # Cost
-/// Two evaluations of the curves, two normals.
-fn contact_along(fa: FaceRef<'_>, fb: FaceRef<'_>, pcurves: (&PCurve, &PCurve), t: f64) -> Contact {
-    let (na, nb) = (fa.normal(pcurves.0.eval(t)), fb.normal(pcurves.1.eval(t)));
-    match classify(na.cross(nb).length(), ANGULAR_RESOLUTION) {
-        Comparison::Less | Comparison::Within => Contact::Tangential,
-        Comparison::Greater => Contact::Transversal,
+/// That of [`GeometricAlgorithmsSurface::crossing_along`]: two evaluations of the curves and two normals where the
+/// faces cut across at the middle of the range.
+fn contact_along(
+    fa: FaceRef<'_>,
+    fb: FaceRef<'_>,
+    curve: &Curve,
+    pcurves: (&PCurve, &PCurve),
+    (t0, t1): (f64, f64),
+) -> Contact {
+    match fa
+        .surface()
+        .crossing_along(fb.surface(), curve, [pcurves.0, pcurves.1], t0, t1)
+    {
+        None => Contact::Tangential,
+        Some(_) => Contact::Transversal,
     }
 }
 

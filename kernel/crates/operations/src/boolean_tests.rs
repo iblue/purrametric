@@ -144,7 +144,7 @@ pub(crate) fn mirror() -> Transform {
 /// The same boolean of the mirror images of the operands, in a copy of the world, must give bodies of the same
 /// volumes: a reflection reverses the handedness of every frame and the facing of every face, which no result may
 /// depend on.
-fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
+pub(crate) fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
     let mut mirrored = world.clone();
     for &body in std::iter::once(&target).chain(tools) {
         mirrored

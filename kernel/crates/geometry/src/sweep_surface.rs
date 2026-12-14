@@ -58,7 +58,7 @@ use crate::piece_memo::PieceMemo;
 use crate::row_fit::FitRun;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
-use crate::surface_curve::SurfaceCurve;
+use crate::surface_curve::{SurfaceCurve, Winding};
 use crate::torus::Torus;
 use crate::wave::Wave;
 
@@ -754,6 +754,47 @@ impl SweepSurface {
             let at = v + k as f64 * period;
             (k == 0 || range.holds(at) == pm_numerics::Placement::Within).then_some(at)
         })
+    }
+
+    /// The range of v outside which every point of the surface over [u0, u1] in u lies farther than `distance` from
+    /// `point`, where the motion is a screw ([`SweepMotion::screw`]): the screw keeps the height along its axis of
+    /// every point but for its rise, so the point of the surface at (u, v) has the height of the profile at u plus
+    /// rise · (v − at), and one within `distance` of `point` lies where the heights of the profile over [u0, u1]
+    /// ([`CurveEval::extent_along`]), so lifted, come within `distance` of the height of `point`. None where the motion
+    /// is no screw.
+    ///
+    /// # Returns
+    /// (lo, hi), lo ≤ hi, unbounded where the heights of the profile over [u0, u1] are.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1, in the domain of the profile; `distance` is not negative and not NaN.
+    ///
+    /// # Cost
+    /// The extent of the profile along the axis: exact and O(1) for a line, a circle and an ellipse, its box otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, Frame, Line, SurfaceCurve, SweepSurface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line out from the axis swept along a helix about z rising 8 per turn, one turn over [0, 1]: the helicoid
+    /// // whose points at v have the height 8 · v. Those within 1 of a point at the height 20 lie at v in [2.375, 2.625].
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 3.0, 8.0, 1.0, false, 0.0)));
+    /// let out = Curve::Line(Line::new(Vec3::new(3.0, 0.0, 0.0), Vec3::X));
+    /// let helicoid = SweepSurface::new(out, helix, Vec3::Z, 0.0, Twist::Rate(0.0));
+    /// let (lo, hi) = helicoid.near_range(Vec3::new(1.0, 1.0, 20.0), 1.0, (-1.0, 4.0)).expect("a screw");
+    /// assert!((lo - 2.375).abs() < 1e-12 && (hi - 2.625).abs() < 1e-12);
+    /// ```
+    pub fn near_range(&self, point: Vec3, distance: f64, (u0, u1): (f64, f64)) -> Option<(f64, f64)> {
+        let winding = self.motion.screw()?;
+        let (low, high) = self.profile.extent_along(u0, u1, winding.axis);
+        let height = point.dot(winding.axis);
+        let ends =
+            [height - high - distance, height - low + distance].map(|lift| self.motion.at() + lift / winding.rise);
+        Some(Range::spanning(ends[0], ends[1]).ends())
     }
 
     /// The motion that carries the profile along the spine.
@@ -1489,6 +1530,48 @@ impl SweepMotion {
             Twist::Rate(r) => compare_exact(r, 0.0, "a rate as given: exactly 0 is no twist at all") == Ordering::Equal,
             Twist::Turns { turns, .. } => turns == 0,
         }
+    }
+
+    /// The screw of the motion where it is one: along a helix on a cylinder ([`SurfaceCurve::winding`]), the frame
+    /// taken from the direction ([`Binormal::Turning`]), the direction along the axis of the helix within the angular
+    /// resolution, and no twist. The tangent of the helix turns about the axis at the rate of the helix, and so does the
+    /// frame it takes from the axis: the motion turns every point about the axis by `rate` and moves it along the axis
+    /// by `rise` per unit of the parameter of the spine from `at` ([`SweepMotion::transform`]). None for every other
+    /// motion, the rotation-minimizing frame along a helix among them, which turns against the screw.
+    ///
+    /// # Returns
+    /// How the spine winds about the axis of the screw.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, Frame, SurfaceCurve, SweepMotion, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 3.0, 8.0, 2.0, false, 0.0)));
+    /// let screw = SweepMotion::new(helix.clone(), Vec3::Z, 0.0, Twist::Rate(0.0)).screw().expect("a screw");
+    /// assert_eq!((screw.axis, screw.rise), (Vec3::Z, 8.0));
+    /// assert_eq!(SweepMotion::new(helix, Vec3::Z, 0.0, Twist::Rate(0.5)).screw(), None, "twisted");
+    /// ```
+    pub fn screw(&self) -> Option<Winding> {
+        let Curve::Surface(helix) = &self.spine else {
+            return None;
+        };
+        let Surface::Cylinder(_) = helix.surface() else {
+            return None;
+        };
+        let winding = helix.winding()?;
+        let by_direction = match self.binormal {
+            Binormal::Turning => true,
+            Binormal::Fixed | Binormal::Minimizing => false,
+        };
+        let along_axis = self.direction.is_parallel_within(winding.axis, 1.0, ANGULAR_RESOLUTION);
+        (by_direction && along_axis && self.untwisted()).then_some(winding)
     }
 
     /// The length of a period of the closed spine.

@@ -3429,6 +3429,8 @@ mod blend_tests;
 #[cfg(test)]
 mod boolean_tests;
 #[cfg(test)]
+mod crossing_sweeps_tests;
+#[cfg(test)]
 mod curve_sweep_tests;
 #[cfg(test)]
 mod delete_tests;

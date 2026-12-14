@@ -1272,6 +1272,88 @@ fn along_a_helix_on_a_cylinder_the_motion_is_the_screw_about_its_axis() {
                 "left {left} at {v}: {carried:?} against {screwed:?}"
             );
         }
+        let Curve::Surface(helix) = m.spine() else {
+            panic!("a helix is a curve on a surface");
+        };
+        assert_eq!(m.screw(), helix.winding(), "left {left}");
+    }
+}
+
+#[test]
+fn only_the_frame_by_the_axis_of_a_helix_on_a_cylinder_without_twist_is_a_screw() {
+    let (radius, height, turns) = EXACT_HELIX;
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let at = 0.3;
+    let helix = Curve::Surface(Arc::new(SurfaceCurve::helix(&frame, radius, height, turns, false, 0.0)));
+    assert!(
+        SweepMotion::new(helix.clone(), Vec3::Z, at, Twist::Rate(0.0))
+            .screw()
+            .is_some()
+    );
+    assert!(
+        SweepMotion::new(helix.clone(), -Vec3::Z, at, Twist::Rate(0.0))
+            .screw()
+            .is_some(),
+        "either way along"
+    );
+    assert_eq!(
+        SweepMotion::new(helix.clone(), Vec3::Z, at, Twist::Rate(0.6)).screw(),
+        None,
+        "twisted"
+    );
+    assert_eq!(
+        SweepMotion::new(helix.clone(), Vec3::X, at, Twist::Rate(0.0)).screw(),
+        None,
+        "across the axis"
+    );
+    // Over a range of the helix whose tangents keep within a right angle of their middle.
+    let minimizing = SweepMotion::minimizing(helix, (at - 0.05, at + 0.05), at, Twist::Rate(0.0));
+    assert_eq!(minimizing.screw(), None, "rotation-minimizing");
+    let cone = Curve::Surface(Arc::new(SurfaceCurve::helix(
+        &frame, radius, height, turns, false, 0.25,
+    )));
+    assert_eq!(
+        SweepMotion::new(cone, Vec3::Z, at, Twist::Rate(0.0)).screw(),
+        None,
+        "on a cone"
+    );
+    assert_eq!(
+        SweepMotion::new(circle_spine(), Vec3::Z, 0.0, Twist::Rate(0.0)).screw(),
+        None,
+        "a circle"
+    );
+}
+
+#[test]
+fn every_point_of_a_screw_sweep_within_a_distance_lies_in_its_near_range() {
+    let (u0, u1) = PROFILE_RANGE;
+    let points = [
+        Vec3::new(1.0, 0.5, 0.7),
+        Vec3::new(-2.0, 0.3, 0.1),
+        Vec3::new(0.2, -1.6, 1.4),
+    ];
+    for (s, at) in helix_sweeps() {
+        let ranges = points.map(|p| s.near_range(p, 0.8, (u0, u1)));
+        if s.motion().screw().is_none() {
+            assert_eq!(ranges, [None; 3], "{s}");
+            continue;
+        }
+        for (p, range) in points.iter().zip(ranges) {
+            let (lo, hi) = range.expect("a screw sweep has a near range");
+            assert!(lo <= hi, "{s}");
+            for i in 0..=20 {
+                for j in 0..=80 {
+                    let u = u0 + (u1 - u0) * f64::from(i) / 20.0;
+                    let v = at - 2.0 + 4.0 * f64::from(j) / 80.0;
+                    if s.eval(u, v).dist(*p) <= 0.8 {
+                        assert!(
+                            lo - 1e-12 <= v && v <= hi + 1e-12,
+                            "{s}: ({u}, {v}) beside [{lo}, {hi}]"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 

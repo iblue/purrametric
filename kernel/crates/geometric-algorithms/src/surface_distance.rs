@@ -302,21 +302,27 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// The projection onto a sweep surface over `uv`, a special case of the general way tested against it: a start from the
 /// cross sections, polished by Newton ([`Surface::foot`]). A point of the surface lies in the plane across the spine at
 /// its v, so v is a foot of the point on the spine ((p − P(v)) · T(v) = 0); at every foot over the range in v
-/// ([`PreparedCurve::feet`], all of them: a spine that comes back near itself has several) the point is moved back by
-/// the motion to where the profile lies at `at` and projected onto the profile over the range in u. The nearest of
-/// these candidates starts Newton on the surface, bounded by `uv`; the nearer of start and foot wins. Without a start
-/// (a range the cross sections cannot be searched over) or a foot, the general projection, where `uv` is finite.
+/// ([`spine_feet`], all of them: a spine that comes back near itself has several) the point is moved back by the motion
+/// to where the profile lies at `at` and projected onto the profile over the range in u. The nearest of these
+/// candidates starts Newton on the surface, bounded by `uv`; the nearer of start and foot wins. Where Newton ends on the
+/// bounds of `uv` or does not converge, the general projection over the part of `uv` that can hold a point nearer than
+/// the start ([`SweepSurface::near_range`], along the screw of a helix; all of `uv` otherwise), and the nearer of its
+/// answer and the start; the start where that part is not finite. Without a start (a range the cross sections cannot
+/// be searched over), the general projection over `uv`, where it is finite.
 ///
 /// The start is exact for a point of the surface with the profile across the spine; for an oblique profile on a
 /// straight spine, or a point beside the surface, it lies near the foot, which Newton finds. Where spine and profile
-/// are lines and circles the search needs no finite range: the whole surface of an unbounded spine is searched.
+/// are lines and circles the search needs no finite range: the whole surface of an unbounded spine is searched; so is
+/// the whole surface along a helix on a cylinder, whose feet lie on the turns about the point.
 ///
 /// # Preconditions
 /// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
 ///
 /// # Cost
-/// The feet on the spine ([`PreparedCurve::feet`]), per foot a projection onto the profile and an evaluation; Newton on
-/// the surface from the best.
+/// The feet on the spine ([`spine_feet`]), per foot a projection onto the profile and an evaluation; Newton on the
+/// surface from the best. The general projection, where it is the answer, costs the span areas of the part of `uv` it
+/// searches: along the screw of a helix the turns that can hold a nearer point; otherwise all of `uv`, which along a
+/// twisted helix grow with the turns it holds.
 pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     let start = sweep_start(surface, s, p, uv);
     if let Some((start, d0)) = start {
@@ -334,23 +340,39 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
                 (foot, d)
             };
         }
-        if !uv.is_finite() {
+        // Newton ends on the bounds or not at all: the general projection over the part of `uv` that can hold a point
+        // nearer than the start, where it is finite.
+        let region = match s.near_range(p, d0, (uv.min.x, uv.max.x)) {
+            Some((v0, v1)) => uv.intersection(&Box2::new(Vec2::new(uv.min.x, v0), Vec2::new(uv.max.x, v1))),
+            None => uv,
+        };
+        if region.is_empty() || !region.is_finite() {
             return (start, d0);
         }
+        let (found, d) = project_general(surface, p, region);
+        return if compare_exact(
+            d,
+            d0,
+            "the distances of the general projection and the start, the nearer of which wins",
+        ) == Ordering::Greater
+        {
+            (start, d0)
+        } else {
+            (found, d)
+        };
     }
     project_general(surface, p, uv)
 }
 
 /// The start of [`project_sweep`]: the nearest of the candidates from the cross sections at the feet of `p` on the
 /// spine, on every run around a closed spine, ((u, v), distance); on equal distances the first foot. Empty where the
-/// range of the spine or of the profile cannot be searched (unbounded, the curve neither a line nor periodic).
+/// range of the spine or of the profile cannot be searched (unbounded, the curve neither a line nor periodic nor a
+/// helix on a cylinder).
 fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
-    let (v0, v1) = searched_range(s.spine(), uv.min.y, uv.max.y, s.at())?;
+    let (range, feet) = spine_feet(s, p, uv.min.y, uv.max.y)?;
     let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, s.profile().period_start())?;
     let profile = PreparedCurve::new(s.profile(), u0, u1);
     let mut best: Option<(Vec2, f64)> = None;
-    let range = Range::new(v0, v1);
-    let feet = PreparedCurve::new(s.spine(), v0, v1).feet(p);
     for v in feet
         .into_iter()
         .flat_map(|(foot, _)| s.parameters_at_spine_point(foot, range))
@@ -369,6 +391,65 @@ fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option
         }
     }
     best
+}
+
+/// The feet of `p` on the spine of `s` over [v0, v1] as the cross sections search them, with the range searched: the
+/// feet over the range of [`searched_range`] ([`PreparedCurve::feet`]). Where the spine bounds the parameters at which
+/// its distance from `p` can be stationary ([`pm_geometry::SurfaceCurve::feet_range`], a helix on a cylinder), only
+/// the part of [v0, v1] within that range is searched, beyond which the distance grows away from it, so that the
+/// whole surface along an unbounded helix is searched over the turns about the point; where that range lies beyond an
+/// end of [v0, v1], the distance grows from that end into [v0, v1], and the end is the only foot. Empty where the range
+/// cannot be searched.
+///
+/// # Cost
+/// That of [`PreparedCurve::feet`] over the range searched: along a helix O(turns of the range of the feet), however
+/// many turns [v0, v1] holds.
+fn spine_feet(s: &SweepSurface, p: Vec3, v0: f64, v1: f64) -> Option<(Range, Vec<(f64, f64)>)> {
+    let spine = s.spine();
+    let window = match spine {
+        Curve::Surface(on) => on.feet_range(p),
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => None,
+    };
+    let (t0, t1) = match window {
+        None => searched_range(spine, v0, v1, s.at())?,
+        Some((w0, w1)) => {
+            // At or beyond an end the distance grows from that end into the range; either side of a tie finds the
+            // end as the foot.
+            let end = if compare_exact(
+                w1,
+                v0,
+                "the range of the feet against an end; a tie finds that end alike",
+            ) != Ordering::Greater
+            {
+                Some(v0)
+            } else if compare_exact(
+                w0,
+                v1,
+                "the range of the feet against an end; a tie finds that end alike",
+            ) != Ordering::Less
+            {
+                Some(v1)
+            } else {
+                None
+            };
+            if let Some(end) = end {
+                return Some((Range::new(end, end), vec![(end, p.dist(spine.eval(end)))]));
+            }
+            (
+                larger_exact(
+                    v0,
+                    w0,
+                    "an end of the range and of the feet, the inner of which bounds the search",
+                ),
+                smaller_exact(
+                    v1,
+                    w1,
+                    "an end of the range and of the feet, the inner of which bounds the search",
+                ),
+            )
+        }
+    };
+    Some((Range::new(t0, t1), PreparedCurve::new(spine, t0, t1).feet(p)))
 }
 
 /// The range of a curve the cross sections search over [t0, t1]: the range itself where it is finite or the curve a
@@ -1497,7 +1578,8 @@ mod tests {
     }
 
     /// Sweeps of a circle of radius 0.5 off the spine, and of a line across it, along a line, a circle and an ellipse,
-    /// without and with twist, and twisted by whole turns along the circle.
+    /// without and with twist, and twisted by whole turns along the circle; last, along a helix about its axis (see
+    /// [`helix_sweeps`]).
     fn sweeps() -> Vec<(Surface, Box2)> {
         use pm_geometry::{Circle, Line, SweepSurface, Twist};
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
@@ -1540,7 +1622,33 @@ mod tests {
         out.push((Surface::Sweep(std::sync::Arc::new(band)), b(0.0, TAU, 0.0, 2.0 * TAU)));
         let turned = SweepSurface::new(round, whole, Vec3::Z, 0.0, Twist::Turns { turns: 1, runs: 1 });
         out.push((Surface::Sweep(std::sync::Arc::new(turned)), b(0.0, TAU, 0.0, TAU)));
+        out.extend(helix_sweeps());
         out
+    }
+
+    /// Sweeps along a helix of radius 2 about the line x = −2 along z, rising 6 per turn, two turns over its parameter
+    /// [0, 1], which starts at the origin, with the direction along its axis (a screw motion): of a circle of radius 0.5
+    /// off the helix and of a line beside it, both across it at its start, over four turns, of which the feet of a point
+    /// near the surface lie on fewer ([`pm_geometry::SurfaceCurve::feet_range`]).
+    fn helix_sweeps() -> Vec<(Surface, Box2)> {
+        use pm_geometry::{Circle, Line, SurfaceCurve, SweepSurface, Twist};
+        let axis = Frame::new(Vec3::new(-2.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let helix = Curve::Surface(std::sync::Arc::new(SurfaceCurve::helix(
+            &axis, 2.0, 12.0, 2.0, false, 0.0,
+        )));
+        let across = helix.derivative(0.0).normalized().expect("a helix has a tangent");
+        let round = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.3, 0.0, 0.0), across, Vec3::X).expect("not parallel"),
+            0.5,
+        ));
+        let beside = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::X.cross(across)));
+        [(round, (0.0, TAU)), (beside, (-1.0, 1.0))]
+            .into_iter()
+            .map(|(profile, (u0, u1))| {
+                let sweep = SweepSurface::new(profile, helix.clone(), Vec3::Z, 0.0, Twist::Rate(0.0));
+                (Surface::Sweep(std::sync::Arc::new(sweep)), b(u0, u1, 0.0, 2.0))
+            })
+            .collect()
     }
 
     #[test]
@@ -1582,6 +1690,53 @@ mod tests {
         let p = s.eval(1.3, 0.9);
         let (uv, d) = project_sweep(&s, sweep, p, unbounded);
         assert!(d < 1e-9 && s.eval(uv.x, uv.y).dist(p) < 1e-9, "{uv:?} {d}");
+    }
+
+    #[test]
+    fn a_sweep_along_a_helix_projects_over_its_whole_surface_from_the_turns_about_the_point() {
+        for (s, range) in helix_sweeps() {
+            let Surface::Sweep(sweep) = &s else {
+                unreachable!("a sweep")
+            };
+            let region = s.defined_region().expect("a sweep has a region of its definition");
+            let whole = b(range.min.x, range.max.x, f64::NEG_INFINITY, f64::INFINITY);
+            for v in [-13.7, 0.4, 40.3] {
+                let u = range.min.x + (range.max.x - range.min.x) * 0.3;
+                let on = s.eval(u, v);
+                for uv in [region, whole] {
+                    let (found, d) = project_sweep(&s, sweep, on, uv);
+                    assert!(
+                        d < 1e-8 && (found - Vec2::new(u, v)).length() < 1e-9,
+                        "{sweep} at {v}: {found:?} {d}"
+                    );
+                }
+                // Beside the surface: as over the turns about the point.
+                let p = on + s.normal(u, v) * 0.2;
+                let near = b(range.min.x, range.max.x, v - 1.0, v + 1.0);
+                let (_, expected) = project_sweep(&s, sweep, p, near);
+                for uv in [region, whole] {
+                    let (_, d) = project_sweep(&s, sweep, p, uv);
+                    assert!((d - expected).abs() < 1e-8, "{sweep} at {v}: {d} against {expected}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sweep_along_a_helix_whose_nearest_point_lies_on_an_end_of_a_long_range_is_projected_over_the_turns_about_it() {
+        // Beyond the end v = 1 of a range that reaches far back over the turns below, which hold no nearer point: Newton
+        // ends on that end, and the general projection searches only the turns that can hold a nearer point.
+        for (s, range) in helix_sweeps() {
+            let Surface::Sweep(sweep) = &s else {
+                unreachable!("a sweep")
+            };
+            let (u0, u1) = (range.min.x, range.max.x);
+            let p = s.eval(u0 + (u1 - u0) * 0.3, 1.05);
+            let (found, d) = project_sweep(&s, sweep, p, b(u0, u1, -1.0e5, 1.0));
+            let (_, general) = project_general(&s, p, b(u0, u1, -1.0, 1.0));
+            assert!((d - general).abs() < 1e-7, "{sweep}: {d} against {general}");
+            assert!((found.y - 1.0).abs() < 1e-9, "{sweep}: on the end, {found:?}");
+        }
     }
 
     #[test]

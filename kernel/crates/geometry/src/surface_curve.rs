@@ -352,6 +352,55 @@ impl SurfaceCurve {
         })
     }
 
+    /// The range of the parameter outside which the distance from `point` to the curve only grows away from the range,
+    /// where the curve is a helix on a cylinder ([`SurfaceCurve::winding`]): every foot of the point on the curve lies
+    /// in it. The height h of the curve along the axis rises by `rise` per unit of the parameter while the curve turns
+    /// by `rate` at the radius ρ of the cylinder, so the derivative of half the squared distance is rise · (h − z) less
+    /// a term bounded by ρ · |rate| · r, with z the height of the point along the axis and r its distance from the axis.
+    /// It vanishes only where |h − z| ≤ ρ · r · |rate / rise|; beyond, its sign is that of the parameter against the one
+    /// at the height of the point. The range is rounded outward to whole turns from the start of the curve in the
+    /// parameter plane, so that nearby points share it. Empty for every other curve, a helix on a cone included, whose
+    /// radius changes along the axis.
+    ///
+    /// # Returns
+    /// (lo, hi), lo < hi, both whole turns from the start of the curve in the parameter plane; none where the curve is
+    /// no helix on a cylinder.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, SurfaceCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A helix of radius 3 about z that rises 8 per turn, one turn over its parameter [0, 1]: a point beside it at the
+    /// // height 20 has its feet on the turns about the parameter 2.5, where the helix reaches that height.
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let helix = SurfaceCurve::helix(&axis, 3.0, 8.0, 1.0, false, 0.0);
+    /// assert_eq!(helix.feet_range(Vec3::new(3.5, 0.0, 20.0)), Some((1.0, 4.0)));
+    /// ```
+    pub fn feet_range(&self, point: Vec3) -> Option<(f64, f64)> {
+        let Surface::Cylinder(cylinder) = &self.surface else {
+            return None;
+        };
+        let PCurve::Line2(line) = &self.pcurve else {
+            return None;
+        };
+        let winding = self.winding()?;
+        let offset = point - winding.origin;
+        let height = offset.dot(winding.axis);
+        let distance = offset.perpendicular_to(winding.axis).length();
+        // The parameter at which the curve has the height of the point (v is the height on a cylinder), and how far the
+        // derivative may vanish to either side of it.
+        let level = (height - line.origin().y) / winding.rise;
+        let reach = cylinder.radius() * distance * (winding.rate / (winding.rise * winding.rise)).abs();
+        let turn = TAU / winding.rate.abs();
+        let first = ((level - reach) / turn).floor();
+        let last = ((level + reach) / turn).floor() + 1.0;
+        Some((first * turn, last * turn))
+    }
+
     /// The speed |C′| where it is the same at every parameter: along a straight line in the parameter plane of a plane
     /// (u and v lengths along its axes), |(Δu, Δv)|, or of a cylinder (u the angle at the radius ρ, v the length along
     /// the axis: a helix, a circle or a generator), √((ρ · Δu)² + Δv²). None for every other curve, whose speed varies
@@ -1405,6 +1454,72 @@ mod tests {
         let plane = Surface::Plane(Plane::new(helix_frame()));
         let oblique = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)));
         assert_eq!(SurfaceCurve::new(plane, oblique).winding(), None);
+    }
+
+    #[test]
+    fn the_feet_of_a_point_on_a_helix_lie_in_its_feet_range_beyond_which_the_distance_grows() {
+        let (radius, _, turns) = HELIX;
+        let f = helix_frame();
+        // Near the axis, beside the helix, on it, far from it and on the axis, at heights along it and beyond its ends.
+        let points = [
+            (0.5, 0.2, 3.0),
+            (1.3, -1.9, 4.0),
+            (radius, 0.0, 0.0),
+            (-6.0, 7.0, 12.0),
+            (0.0, 0.0, -7.0),
+            (2.5, 1.0, 31.0),
+        ]
+        .map(|(x, y, z)| f.origin() + f.x() * x + f.y() * y + f.z() * z);
+        let turn = 1.0 / turns;
+        for (left, taper, c) in helices() {
+            let Curve::Surface(helix) = &c else {
+                panic!("a helix is a curve on a surface");
+            };
+            for p in points {
+                let Some((lo, hi)) = helix.feet_range(p) else {
+                    assert!(taper != 0.0, "a helix on a cylinder has a range of feet, left {left}");
+                    continue;
+                };
+                assert!(taper == 0.0, "a helix on a cone has none, left {left}, taper {taper}");
+                for end in [lo, hi] {
+                    assert!((end / turn - (end / turn).round()).abs() < 1e-9, "whole turns: {end}");
+                }
+                assert!(lo < hi);
+                // The distance sampled densely over a range wider by three turns to either side: every local minimum
+                // lies in the range, and beyond it the distance grows away from it.
+                let (a, b) = (lo - 3.0 * turn, hi + 3.0 * turn);
+                let samples = 6000;
+                let at = |k: usize| a + (b - a) * k as f64 / samples as f64;
+                let d = |k: usize| c.eval(at(k)).dist(p);
+                for k in 1..samples {
+                    let (before, here, after) = (d(k - 1), d(k), d(k + 1));
+                    if here < before && here < after {
+                        assert!(
+                            lo <= at(k) && at(k) <= hi,
+                            "left {left}: a foot at {} beside [{lo}, {hi}]",
+                            at(k)
+                        );
+                    }
+                    if at(k) > hi {
+                        assert!(after >= here - 1e-12, "left {left}: falling at {} beyond {hi}", at(k));
+                    }
+                    if at(k) < lo {
+                        assert!(before >= here - 1e-12, "left {left}: falling at {} before {lo}", at(k));
+                    }
+                }
+            }
+        }
+        // A circle, a generator and a line on a plane wind about no axis.
+        let cylinder = Surface::Cylinder(Cylinder::new(f, radius));
+        for direction in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)] {
+            let line = PCurve::Line2(Line2::new(Vec2::ZERO, direction));
+            assert_eq!(SurfaceCurve::new(cylinder.clone(), line).feet_range(points[0]), None);
+        }
+        let oblique = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)));
+        assert_eq!(
+            SurfaceCurve::new(Surface::Plane(Plane::new(f)), oblique).feet_range(points[0]),
+            None
+        );
     }
 
     #[test]

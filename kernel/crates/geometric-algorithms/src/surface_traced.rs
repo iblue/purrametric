@@ -70,10 +70,15 @@
 //! Further rules:
 //! - A branch is cut at the parameter ranges of the region, not at its space, which only bounds the search: as the
 //!   closed forms do with their circles. The caller trims the branches with the loops of its faces anyway.
-//! - A transversal section of a rim that lies on the other surface contributes its middle as a start point, and tracing
-//!   follows it like any branch; it is no branch of its own with the parameter line as its curve. A tangential section
-//!   (the normals parallel within the angular resolution) is a **touch** along the rim: a branch with the parameter
-//!   line as its curve, `Tangential`, cut to the parameter ranges. No branch starts on a touch, and a singular point
+//! - A transversal section of a rim that lies on the other surface contributes a place where the surfaces cut across
+//!   as a start point, its middle where they do there, and tracing follows it like any branch; it is no branch of its
+//!   own with the parameter line as its curve. A tangential section (the normals parallel within the angular
+//!   resolution at every place of it asked, [`crate::GeometricAlgorithmsSurface::crossing_along`]) is a **touch** along
+//!   the rim: a branch with the parameter line as its curve, `Tangential`, cut to the parameter ranges. A section the
+//!   surfaces cross along may touch at isolated places, its middle among them (the profile of a sweep where it meets the
+//!   image of the sweep in a mirror through it), so one place where they cut across makes it transversal. Likewise a
+//!   known branch is a touch only where the surfaces touch at every sample of it ([`Search::touches_over`]). No branch
+//!   starts on a touch, and a singular point
 //!   whose zone of touch (w₂ around it) a touch or a tangential branch of `known` passes is no unknown touch:
 //!   the curve along which the surfaces touch is known. It is no point of its own either, unless branches end there (a
 //!   point `Junction`, where they change from crossing to touching). The rims of the region itself carry the common
@@ -5564,8 +5569,8 @@ impl<'s> Search<'s> {
     }
 
     /// True if the surfaces touch along the known branch `k`: it says so, or they touch along its curve
-    /// ([`Search::touches_over`]). The contact of a known branch says only how its normals lie at its middle against
-    /// the angular resolution, and the contact curve of a fitted blend on its support lies a fit off it there.
+    /// ([`Search::touches_over`]). The contact of a known branch says only how its normals lie against the angular
+    /// resolution where the caller asked, and the contact curve of a fitted blend on its support lies a fit off it.
     ///
     /// # Cost
     /// That of [`Search::touches_over`] where the branch is not tangential.
@@ -5574,17 +5579,21 @@ impl<'s> Search<'s> {
     }
 
     /// True if the surfaces touch along the curve `curve` over [t0, t1], which lies on both with the curves `pcurves`
-    /// in their parameter planes (a, b): at its ends and its middle a singular point may lie
-    /// ([`Search::may_be_singular`]). Not the normals against the angular resolution, which a fitted surface misses
-    /// along the curve where it touches another by construction (the contact curve of a fitted blend on its support).
+    /// in their parameter planes (a, b): at every sample of it ([`samples`], the start values of a search along it) a
+    /// singular point may lie ([`Search::may_be_singular`]). Not the normals against the angular resolution, which a
+    /// fitted surface misses along the curve where it touches another by construction (the contact curve of a fitted
+    /// blend on its support). One sample where the surfaces cut across makes the curve one they cross along, touching
+    /// at most at isolated places: the ends and the middle alone can all be such places, as the start and the middle
+    /// of a ring along which two mirror images of a surface meet where it crosses the mirror at a right angle.
     ///
     /// # Preconditions
     /// The curves in the parameter planes lie on both surfaces over [t0, t1], within the tolerance of `curve`.
     ///
     /// # Cost
-    /// Three evaluations of the curves in the parameter planes and of the second order of both surfaces.
+    /// Per sample, [`DISTANCE_SAMPLES`](crate::DISTANCE_SAMPLES) per span of the curve, an evaluation of the curves in
+    /// the parameter planes and of the second order of both surfaces, up to the first where they cut across.
     fn touches_over(&self, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> bool {
-        [t0, (t0 + t1) / 2.0, t1].into_iter().all(|t| {
+        samples(curve, t0, t1).into_iter().all(|t| {
             self.may_be_singular(&GuidePoint {
                 position: curve.eval(t),
                 uv_a: pcurves[0].eval(t),
@@ -6133,19 +6142,13 @@ impl<'s> Search<'s> {
         }
         let own_line = rim.line.pcurve();
         for s in &x.sections {
-            let t = (s.t0 + s.t1) / 2.0;
-            let (own_uv, other_uv) = (uv_at(t), s.pcurve.eval(t));
-            // The sine of the angle between the unit normals against the angular resolution: within it they are
-            // parallel; a length is not negative.
-            let sine = surface
-                .normal(own_uv.x, own_uv.y)
-                .cross(other.normal(other_uv.x, other_uv.y))
-                .length();
-            let parallel = classify(sine, ANGULAR_RESOLUTION) == Comparison::Within;
-            if parallel {
-                self.add_touch(side, curve, &own_line, s, touches);
-            } else {
-                push(t, curve.eval(t), other_uv);
+            // A section along which the surfaces touch is a touch along the rim; one along which they cut across
+            // contributes a place where they do as a start point, its middle where they cut across there.
+            let crossing =
+                crate::surface_surface::crossing_along((surface, other), curve, [&own_line, &s.pcurve], s.t0, s.t1);
+            match crossing {
+                None => self.add_touch(side, curve, &own_line, s, touches),
+                Some(t) => push(t, curve.eval(t), s.pcurve.eval(t)),
             }
         }
         Ok(())

@@ -315,10 +315,12 @@ impl SweptAlong {
 /// the tolerance of the spine. On the torus the twist is a line in its parameter plane where the frame turns at a
 /// constant rate about the tangent, along a circle that lies across the direction of the motion
 /// ([`pm_geometry::SweepMotion::lies_across`]); along a line the frame does not turn by itself whatever the direction.
-/// A line without twist sweeps a plane along a straight spine ([`line_along_line`]) and, along a circle that lies
-/// across the direction, what its turn about the axis of the circle gives where its side lines run along u, a cylinder
-/// or a cone ([`line_about_axis`]). Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read
-/// in the middle of the range of the curve, from the derivatives of the sweep surface.
+/// A line without twist sweeps a plane along a straight spine ([`line_along_line`]), along a circle that lies
+/// across the direction what its turn about the axis of the circle gives where its side lines run along u, a cylinder
+/// or a cone ([`line_about_axis`]), and along a helix on a cylinder, carried by the screw about its axis, the cylinder
+/// about that axis where it runs along the axis ([`line_along_screw`]). Every other curve sweeps a [`SweepSurface`].
+/// Whether the normal is reversed is read in the middle of the range of the curve, from the derivatives of the sweep
+/// surface.
 pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong {
     assert!(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
@@ -373,6 +375,7 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
         (Curve::Line(_), Curve::Circle(s)) if general.motion().untwisted() && general.motion().lies_across() => {
             line_about_axis(curve, (t0, t1), s, (at, to), tol)
         }
+        (Curve::Line(line), Curve::Surface(_)) => line_along_screw(line, (t0, t1), general.motion(), (at, to), tol),
         _ => None,
     };
     let middle = (t0 + t1) / 2.0;
@@ -479,6 +482,52 @@ fn line_about_axis(
         | Surface::Blend(_)
         | Surface::Straight(_) => None,
     }
+}
+
+/// A line carried by the screw of a helix on a cylinder ([`SweepMotion::screw`]: without twist, by the frame about the
+/// axis of the helix) sweeps the cylinder about that axis through it, where it runs along the axis: the screw turns
+/// every point about the axis by the rate of the helix and moves it along the axis by its rise, both per unit of the
+/// parameter of the spine, and that keeps the line on its cylinder. The frame of the cylinder has the axis of the helix
+/// as its z axis and x towards the line, so the point line(t) carried to v lies at u = rate · (v − at) and at the
+/// height of line(t) along the axis plus rise · (v − at); its side lines are helices, lines in the parameter plane,
+/// over as many turns as the helix makes. None where the motion is no screw, where the line does not run along the
+/// axis within `tol` over [t0, t1] (it sweeps a helicoid, no analytic surface) and where it lies on the axis within
+/// `tol` (it sweeps no surface).
+fn line_along_screw(
+    line: &Line,
+    (t0, t1): (f64, f64),
+    motion: &SweepMotion,
+    (at, to): (f64, f64),
+    tol: f64,
+) -> Option<SweptParts> {
+    let winding = motion.screw()?;
+    let axis = winding.axis;
+    if !line.direction().is_parallel_within(axis, t1 - t0, tol) {
+        return None;
+    }
+    let offset = (line.origin() - winding.origin).perpendicular_to(axis);
+    // Within the tolerance of the axis the line lies on it; a distance is not negative.
+    if classify(offset.length(), tol) != Comparison::Greater {
+        return None;
+    }
+    let x = offset.normalized()?;
+    let frame = Frame::from_axes(winding.origin, x, axis.cross(x), axis);
+    let height = (line.origin() - winding.origin).dot(axis);
+    let along = line.direction().dot(axis);
+    let (rate, rise) = (winding.rate, winding.rise);
+    let rim = |v: f64| {
+        PCurve::Line2(Line2::new(
+            Vec2::new(rate * (v - at), height + rise * (v - at)),
+            Vec2::new(0.0, along),
+        ))
+    };
+    Some((
+        Surface::Cylinder(Cylinder::new(frame, offset.length())),
+        rim(at),
+        rim(to),
+        SideOrigin(0.0, -rate * at, along, height - rise * at),
+        Vec2::new(rate, rise),
+    ))
 }
 
 /// True if the curve over [t0, t1] passes from one side of `axis` to the other: the offsets of its ends from the axis
@@ -1820,17 +1869,20 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// projection onto it over the two regions the inverse searches, which the calls of the run share instead of
 /// preparing it for every point (the boxes of all its span areas, a search over them).
 ///
-/// Invariant: `defined` holds the projection over the region the surface is defined on, `held` the region wider than
-/// that, to which a point is held where Newton from the place before does not converge, and the projection over it;
-/// each prepared on first use, and only for the types of surface whose projection is the general way
-/// ([`surface_distance::projects_generally`]), for which it gives what [`surface_distance::project`] gives.
+/// Invariant: `defined` holds the projection over the region the surface is defined on; `held_region` the region wider
+/// than that, to which a point is held where Newton from the place before does not converge, and `held` the projection
+/// over it; each found on first use, and the projections only for the types of surface whose projection is the
+/// general way ([`surface_distance::projects_generally`]), for which they give what [`surface_distance::project`]
+/// gives.
 ///
 /// # Cost
-/// A projection prepared once costs the boxes of the span areas of its region: O(areas) in time and memory.
+/// A projection prepared once costs the boxes of the span areas of its region: O(areas) in time and memory; a surface
+/// of another type prepares none.
 pub(crate) struct Inverse<'s> {
     surface: &'s Surface,
     defined: OnceCell<OntoSurface<'s>>,
-    held: OnceCell<(Box2, OntoSurface<'s>)>,
+    held_region: OnceCell<Box2>,
+    held: OnceCell<OntoSurface<'s>>,
 }
 
 impl<'s> Inverse<'s> {
@@ -1839,6 +1891,7 @@ impl<'s> Inverse<'s> {
         Inverse {
             surface,
             defined: OnceCell::new(),
+            held_region: OnceCell::new(),
             held: OnceCell::new(),
         }
     }
@@ -1868,20 +1921,22 @@ impl<'s> Inverse<'s> {
     /// near its end in the other direction would otherwise jump to the defined range, and the fit never close that
     /// jump.
     fn foot_in_held(&self, p: Vec3) -> Vec2 {
-        let (region, onto) = self.held.get_or_init(|| {
+        let region = *self.held_region.get_or_init(|| {
             let defined = region_to_invert(self.surface);
             let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
             let wider = Box2::new(
                 Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
                 Vec2::new(defined.max.x + reach_u, defined.max.y + reach_v),
             );
-            let held = self.surface.domain(wider).range;
-            (held, OntoSurface::new(self.surface, held))
+            self.surface.domain(wider).range
         });
         if surface_distance::projects_generally(self.surface) {
-            onto.project(p).0
+            self.held
+                .get_or_init(|| OntoSurface::new(self.surface, region))
+                .project(p)
+                .0
         } else {
-            surface_distance::project(self.surface, p, *region).0
+            surface_distance::project(self.surface, p, region).0
         }
     }
 
@@ -2969,6 +3024,67 @@ mod tests {
     }
 
     #[test]
+    fn a_line_along_the_axis_of_a_helix_sweeps_a_cylinder_and_every_other_line_a_sweep_surface() {
+        let check = |profile: &Curve, spine: &Curve, (at, to): (f64, f64), twist: Twist| {
+            let s = profile.sweep_along(0.0, 5.6, &SweepMotion::new(spine.clone(), Vec3::Z, at, twist), to, 1e-6);
+            check_swept(profile, spine, (at, to), twist, &s);
+            s.surface
+        };
+        // Helices of radius 3 about z from (3, 0, 0), rising 4 per turn over two turns, either way round, and one on a
+        // cone; the lines start half a unit beside the helix, out from the axis.
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let helix =
+            |left: bool, taper: f64| Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 3.0, 8.0, 2.0, left, taper)));
+        let at = 0.25;
+        for left in [false, true] {
+            let spine = helix(left, 0.0);
+            let foot = spine.eval(at);
+            let radial = Vec3::new(foot.x, foot.y, 0.0).normalized().expect("off the axis");
+            let beside = foot + radial * 0.5;
+            // Along the axis, up or down it, over more than a turn forwards and backwards: the cylinder of radius 3.5.
+            for direction in [Vec3::Z, -Vec3::Z] {
+                for span in [(at, 0.9), (at, 0.0)] {
+                    let along = check(
+                        &Curve::Line(Line::new(beside, direction)),
+                        &spine,
+                        span,
+                        Twist::Rate(0.0),
+                    );
+                    let Surface::Cylinder(cylinder) = &along else {
+                        panic!("a cylinder, got {along}")
+                    };
+                    assert!((cylinder.radius() - 3.5).abs() < 1e-12, "{along}");
+                }
+            }
+            let across = check(
+                &Curve::Line(Line::new(beside, radial)),
+                &spine,
+                (at, 0.9),
+                Twist::Rate(0.0),
+            );
+            assert!(matches!(across, Surface::Sweep(_)), "{across}");
+            let twisted = check(
+                &Curve::Line(Line::new(beside, Vec3::Z)),
+                &spine,
+                (at, 0.9),
+                Twist::Rate(0.3),
+            );
+            assert!(matches!(twisted, Surface::Sweep(_)), "{twisted}");
+        }
+        // On a cone the motion is no screw: a line along the axis does not keep its distance from it.
+        let tapered = helix(false, 0.1);
+        let foot = tapered.eval(at);
+        let radial = Vec3::new(foot.x, foot.y, 0.0).normalized().expect("off the axis");
+        let on_cone = check(
+            &Curve::Line(Line::new(foot + radial * 0.5, Vec3::Z)),
+            &tapered,
+            (at, 0.9),
+            Twist::Rate(0.0),
+        );
+        assert!(matches!(on_cone, Surface::Sweep(_)), "{on_cone}");
+    }
+
+    #[test]
     fn a_line_sweeps_a_plane() {
         let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
         let vector = Vec3::new(0.5, -1.0, 3.0);
@@ -3428,6 +3544,40 @@ mod tests {
         let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
         (Surface::Nurbs(Arc::new(nurbs)), cylinder, ellipse)
+    }
+
+    #[test]
+    fn the_inverse_prepares_the_general_projection_only_for_the_surfaces_projected_by_it() {
+        // A point held to the wider region of a sweep surface (a wire swept along a circle of radius 4 and twisted by a
+        // turn per run) is projected from the cross sections, as a new projection does, and nothing is prepared; on
+        // the quarter of a cylinder as a NURBS surface the general projection is prepared once and kept.
+        let spine = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            4.0,
+        ));
+        let wire = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(4.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("a frame"),
+            1.0,
+        ));
+        let sweep = Surface::Sweep(Arc::new(SweepSurface::new(
+            wire,
+            spine,
+            Vec3::Z,
+            0.0,
+            Twist::Turns { turns: 1, runs: 1 },
+        )));
+        let (nurbs, _, _) = quarter_cylinder();
+        let p = Vec3::new(1.0, 4.5, 0.7);
+        for (surface, prepared) in [(&sweep, false), (&nurbs, true)] {
+            let inverse = Inverse::new(surface);
+            let held = inverse.foot_in_held(p);
+            assert_eq!(inverse.held.get().is_some(), prepared, "{surface}");
+            let region = *inverse
+                .held_region
+                .get()
+                .expect("the region is found on the first call");
+            assert_eq!(held, surface_distance::project(surface, p, region).0, "{surface}");
+        }
     }
 
     #[test]

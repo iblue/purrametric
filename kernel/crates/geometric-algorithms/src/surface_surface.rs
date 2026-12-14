@@ -35,12 +35,12 @@ use pm_geometry::{
     representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact,
-    first_order_reach, floored_tolerance, is_sliver, larger_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    equal_exact, first_order_reach, floored_tolerance, is_sliver, larger_exact,
 };
 
 use crate::branch_through::{continued_through, with_nodes_at};
-use crate::curve_distance::{is_longer_than, project};
+use crate::curve_distance::{is_longer_than, project, samples};
 use crate::march::{Condition, GuidePoint, SurfacePair, TracedBranch, implicit_side};
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
@@ -767,11 +767,15 @@ fn assemble(
     }
 }
 
-/// The pieces of a branch not covered by a known branch. On a closed branch a known branch covers the range between
-/// the feet of its ends on the branch if its ends and its middle lie within the tolerance and that of the known branch.
-/// On an open branch it covers the range the two share: from the foot of each of its ends that lies on the branch, or
-/// else from the end of the branch that lies on it, if the middle of that range lies on it as well. A
-/// closed branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
+/// The pieces of a branch not covered by a known branch. A point lies on the other curve where its distance lies
+/// within the zone of the crossing of the surfaces at the place of the known branch it is measured from or to, where
+/// both branches cross, and within the tolerance where either is a touch ([`crossing_zone`]). On a closed branch a
+/// known branch covers the range between the feet of its ends on the branch if its ends and its middle lie on it, and
+/// where both cross, the place where the surfaces cut across it ([`crossing_along`]), at which its zone is that of
+/// the crossing; a closed known branch, which has no ends, then covers the whole of it. On an open branch it covers
+/// the range the two share: from the foot of each of its ends that lies on the branch, or else from the end of the
+/// branch that lies on it, if the middle of that range lies on it as well. A closed branch stays closed if nothing
+/// covers it; otherwise its uncovered arcs are open.
 ///
 /// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
 /// of the range: a known branch covers the arc from one end through the foot of its middle to the other, which may
@@ -785,26 +789,34 @@ pub(crate) fn uncovered(
 ) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
-        let limit = crossing_zone((a, b), k, tol + k.tolerance());
+        let zone = |t: f64| crossing_zone((a, b), k, raw.contact, t, tol + k.tolerance());
         let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
+        // Distances against the zone of the known branch at the place they are measured from: within it a point of
+        // the known branch lies on the branch.
+        let lies_on_raw = |t: f64| within_zone(on_raw(t).1, zone(t));
         let Some(p) = period else {
-            if let Some(range) = shared_range(raw, k, limit) {
+            if let Some(range) = shared_range(raw, k, zone) {
                 covered.push(range);
             }
             continue;
         };
-        let feet = [k.t0, (k.t0 + k.t1) / 2.0, k.t1].map(on_raw);
-        // Distances against the tolerance and that of the known branch, the sum of both: within it a point lies on the
-        // branch.
-        if feet
-            .iter()
-            .any(|&(_, distance)| classify(distance, limit) != Comparison::Within)
-        {
+        // Its ends and its middle, and the place where the surfaces cut across it, at which the zone is that of the
+        // crossing: at a place where they touch the zone has no bound, and the ends and the middle may all be such
+        // places (a ring on which two mirror images of a surface meet where it crosses the mirror at a right angle).
+        let places = [k.t0, (k.t0 + k.t1) / 2.0, k.t1];
+        let crossing = match (k.contact, raw.contact) {
+            (Contact::Transversal, Contact::Transversal) => {
+                crossing_along((a, b), &k.curve, [&k.pcurve_a, &k.pcurve_b], k.t0, k.t1)
+            }
+            (Contact::Tangential, _) | (_, Contact::Tangential) => None,
+        };
+        if !places.into_iter().chain(crossing).all(lies_on_raw) {
             continue;
         }
         if let BranchEnds::Closed = k.ends {
             return Vec::new();
         }
+        let feet = places.map(on_raw);
         // The feet of the start, the middle and the end of a known branch, an edge longer than the tolerance: they lie
         // far apart, and their order around the period is exact.
         let (s, m, e) = (feet[0].0, feet[1].0, feet[2].0);
@@ -889,42 +901,80 @@ pub(crate) fn uncovered(
     pieces
 }
 
-/// How far from the known branch `k` of the surfaces `a` and `b` a branch lies on it, with the tolerance `tol` of
-/// both: for a transversal crossing the zone of its angle α at the middle of `k`, tol / sin α
-/// ([`first_order_reach`]), within which the surfaces stay within the tolerance of each other; for a tangential one
-/// the tolerance. The known branch is an edge of one face lying on the other surface within the tolerance, and where
-/// the surfaces cross at a small angle their line runs anywhere in that zone (the slanted side of a prism crossing a
-/// wall at a small angle next to its apex edge). Within the zone the line of the surfaces and the edge are one curve.
+/// See [`crate::GeometricAlgorithmsSurface::crossing_along`]: the middle of [t0, t1], then the samples of the curve
+/// ([`samples`]), the first at which the normals of `a` and `b` are not parallel within the angular resolution.
+pub(crate) fn crossing_along(
+    (a, b): (&Surface, &Surface),
+    curve: &Curve,
+    [on_a, on_b]: [&PCurve; 2],
+    t0: f64,
+    t1: f64,
+) -> Option<f64> {
+    let crosses = |t: f64| {
+        let (ua, ub) = (on_a.eval(t), on_b.eval(t));
+        // The sine of the angle between the unit normals against the angular resolution: within it they are
+        // parallel; a length is not negative.
+        classify(
+            a.normal(ua.x, ua.y).cross(b.normal(ub.x, ub.y)).length(),
+            ANGULAR_RESOLUTION,
+        ) == Comparison::Greater
+    };
+    std::iter::once((t0 + t1) / 2.0)
+        .chain(samples(curve, t0, t1))
+        .find(|&t| crosses(t))
+}
+
+/// How far from the known branch `k` of the surfaces `a` and `b` a branch of the contact `contact` lies on it at the
+/// parameter `t` of `k`, with the tolerance `tol` of both: where both cross, the zone of the angle α of the surfaces at
+/// that place, tol / sin α ([`first_order_reach`]), within which the surfaces stay within the tolerance of each other;
+/// where either is a touch, the tolerance. The known branch is an edge of one face lying on the other surface within
+/// the tolerance, and where the surfaces cross at a small angle their traced line runs anywhere in that zone (the
+/// slanted side of a prism crossing a wall at a small angle next to its apex edge). Within the zone the line of the
+/// surfaces and the edge are one curve. The angle is that of the place asked about: it changes along `k`, and where
+/// the surfaces touch at a place of it, as two images of a surface in a mirror do where it meets the mirror at a right
+/// angle, the zone of that place is no zone of the others. A touch is no traced line of a crossing: it lies on `k`
+/// within the tolerance or not at all, also about a place where `k` touches, from which the touch along the crest of
+/// the gap leads off `k` (two lofts from one circle that touch on it at two places).
 ///
 /// # Cost
-/// Two evaluations of curves in (u, v) and two normals for a transversal `k`.
-fn crossing_zone((a, b): (&Surface, &Surface), k: &IntersectionBranch, tol: f64) -> f64 {
-    match k.contact {
-        Contact::Tangential => tol,
-        Contact::Transversal => {
-            let middle = (k.t0 + k.t1) / 2.0;
-            let (ua, ub) = (k.pcurve_a.eval(middle), k.pcurve_b.eval(middle));
+/// Two evaluations of curves in (u, v) and two normals where both branches cross.
+fn crossing_zone((a, b): (&Surface, &Surface), k: &IntersectionBranch, contact: Contact, t: f64, tol: f64) -> f64 {
+    match (k.contact, contact) {
+        (Contact::Tangential, _) | (_, Contact::Tangential) => tol,
+        (Contact::Transversal, Contact::Transversal) => {
+            let (ua, ub) = (k.pcurve_a.eval(t), k.pcurve_b.eval(t));
             let sine = a.normal(ua.x, ua.y).cross(b.normal(ub.x, ub.y)).length();
             first_order_reach(sine, tol)
         }
     }
 }
 
-/// The range of the open branch `raw` that the known branch `k` lies on within `limit`: between the feet of the ends
-/// of `k` that lie on `raw` and the ends of `raw` that lie on `k`, if there are two of them and the middle of the
-/// range lies on `k`. A closed `k` lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
+/// True if a point `distance` from a curve lies on it within the zone `zone` of the crossing at its place
+/// ([`crossing_zone`]), and anywhere where that zone is unbounded: where the surfaces touch, they do not part across the
+/// curve in their first order, and the places of the curve where they cross decide.
+fn within_zone(distance: f64, zone: f64) -> bool {
+    zone.is_infinite() || classify(distance, zone) == Comparison::Within
+}
+
+/// The range of the open branch `raw` that the known branch `k` lies on within its zone `zone` at the place of `k`
+/// nearest to the point (a function of the parameter of `k`): between the feet of the ends of `k` that lie on `raw` and
+/// the ends of `raw` that lie on `k`, if there are two of them and the middle of the range lies on `k`. A closed `k`
+/// lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
 ///
 /// # Cost
-/// Up to five projections.
-fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f64)> {
-    // A distance against the limit: within it a point lies on the other branch.
-    let within = |distance: f64| classify(distance, limit) == Comparison::Within;
-    let on_known = |p: Vec3| within(project(&k.curve, p, k.t0, k.t1).1);
+/// Up to five projections, a zone per projection.
+fn shared_range(raw: &Raw, k: &IntersectionBranch, zone: impl Fn(f64) -> f64) -> Option<(f64, f64)> {
+    // A distance against the zone at the place it is measured from: within it a point lies on the other branch.
+    let within = |distance: f64, t: f64| within_zone(distance, zone(t));
+    let on_known = |p: Vec3| {
+        let (t, distance) = project(&k.curve, p, k.t0, k.t1);
+        within(distance, t)
+    };
     let mut ends: Vec<f64> = Vec::with_capacity(4);
     if !matches!(k.ends, BranchEnds::Closed) {
         for t in [k.t0, k.t1] {
             let (foot, distance) = project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
-            if within(distance) {
+            if within(distance, t) {
                 ends.push(foot);
             }
         }
@@ -2661,5 +2711,149 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A round wire of radius 1 swept along the helix of radius 4 about z from (4, 0, 0), rising 6 per turn over two
+    /// turns, its circle in the plane y = 0 through the axis starting at its point farthest from the axis, and the image
+    /// of the sweep in that plane: both sweep surfaces, and the ring where both start as a closed branch of them with
+    /// the contact `contact`. The sides stand at a right angle on the plane where the tangent of the ring runs along
+    /// the axis, at its start and its middle: there the surfaces touch, everywhere else on the ring they cross.
+    fn wire_and_image(contact: Contact) -> (Surface, Surface, IntersectionBranch) {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let spine = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::helix(
+            &axis, 4.0, 12.0, 2.0, false, 0.0,
+        )));
+        let centre = Vec3::new(4.0, 0.0, 0.0);
+        let ring = Curve::Circle(pm_geometry::Circle::new(
+            Frame::new(centre, Vec3::Y, Vec3::X).expect("a frame"),
+            1.0,
+        ));
+        let sweep = Surface::Sweep(Arc::new(pm_geometry::SweepSurface::new(
+            ring.clone(),
+            spine,
+            Vec3::Z,
+            0.0,
+            pm_geometry::Twist::Rate(0.0),
+        )));
+        let image = sweep
+            .similar(&pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::Y))
+            .expect("a mirror image");
+        // The image runs along the ring as the sweep does, or against it where the mirror turned its profile.
+        let along = image.eval(1.0, 0.0).coincides(ring.eval(1.0), LINEAR_RESOLUTION);
+        let on_image = if along { Vec2::X } else { -Vec2::X };
+        let branch = IntersectionBranch {
+            curve: ring,
+            pcurve_a: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            pcurve_b: PCurve::Line2(Line2::new(Vec2::ZERO, on_image)),
+            t0: 0.0,
+            t1: TAU,
+            ends: BranchEnds::Closed,
+            contact,
+            deviation: 0.0,
+        };
+        (sweep, image, branch)
+    }
+
+    #[test]
+    fn surfaces_cross_along_a_curve_where_they_cut_across_at_one_of_its_samples_even_if_not_at_its_ends_or_middle() {
+        let (sweep, image, ring) = wire_and_image(Contact::Transversal);
+        let pcurves = [&ring.pcurve_a, &ring.pcurve_b];
+        let sine = |t: f64| {
+            let (ua, ub) = (ring.pcurve_a.eval(t), ring.pcurve_b.eval(t));
+            sweep.normal(ua.x, ua.y).cross(image.normal(ub.x, ub.y)).length()
+        };
+        // The start, the middle and the end of the ring are the places where the surfaces touch.
+        for touch in [0.0, TAU / 2.0, TAU] {
+            assert!(sine(touch) < 1e-9, "the surfaces touch at {touch}: {}", sine(touch));
+        }
+        let at = sweep
+            .crossing_along(&image, &ring.curve, pcurves, ring.t0, ring.t1)
+            .expect("the surfaces cross along the ring");
+        assert!(sine(at) > ANGULAR_RESOLUTION, "they cut across at {at}: {}", sine(at));
+    }
+
+    #[test]
+    fn a_closed_known_branch_covers_no_branch_beside_it_where_the_surfaces_touch_at_its_middle() {
+        // The ring crosses at most places, so the zone of the crossing is that of a few tolerances there, though at its
+        // middle, where the surfaces touch, it has no bound. A branch beside the ring is no piece of it.
+        let (sweep, image, ring) = wire_and_image(Contact::Transversal);
+        let apart = Raw::exact(
+            Curve::Line(Line::new(Vec3::new(-3.0, 0.0, 6.0), Vec3::X)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            (0.0, 6.0),
+            false,
+            Contact::Transversal,
+        );
+        assert_eq!(
+            uncovered((&sweep, &image), &apart, std::slice::from_ref(&ring), None, TOL),
+            vec![(0.0, 6.0, false)]
+        );
+        let loop_apart = Raw::exact(
+            Curve::Circle(pm_geometry::Circle::new(
+                Frame::new(Vec3::new(-4.0, 0.0, 3.0), Vec3::Y, Vec3::X).expect("a frame"),
+                1.0,
+            )),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            (0.0, TAU),
+            true,
+            Contact::Transversal,
+        );
+        assert_eq!(
+            uncovered(
+                (&sweep, &image),
+                &loop_apart,
+                std::slice::from_ref(&ring),
+                Some(TAU),
+                TOL
+            ),
+            vec![(0.0, TAU, true)]
+        );
+        // The ring found again is the ring.
+        let again = Raw::exact(
+            ring.curve.clone(),
+            ring.pcurve_a.clone(),
+            ring.pcurve_b.clone(),
+            (0.0, TAU),
+            true,
+            Contact::Transversal,
+        );
+        assert_eq!(
+            uncovered((&sweep, &image), &again, std::slice::from_ref(&ring), Some(TAU), TOL),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn a_touch_lies_on_a_known_crossing_within_the_tolerance_also_where_the_crossing_touches() {
+        // At the start of the ring the surfaces touch, and the zone of the crossing there has no bound: a touch that
+        // leads off the ring from there (as the touch along the crest of the gap does) is no piece of it, a touch along
+        // the ring is.
+        let (sweep, image, ring) = wire_and_image(Contact::Transversal);
+        let off = Raw::exact(
+            Curve::Line(Line::new(ring.curve.eval(0.0), Vec3::X)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            (0.0, 0.1),
+            false,
+            Contact::Tangential,
+        );
+        assert_eq!(
+            uncovered((&sweep, &image), &off, std::slice::from_ref(&ring), None, TOL),
+            vec![(0.0, 0.1, false)]
+        );
+        let along = Raw::exact(
+            ring.curve.clone(),
+            ring.pcurve_a.clone(),
+            ring.pcurve_b.clone(),
+            (0.0, 0.02),
+            false,
+            Contact::Tangential,
+        );
+        assert_eq!(
+            uncovered((&sweep, &image), &along, std::slice::from_ref(&ring), None, TOL),
+            vec![]
+        );
     }
 }

@@ -1512,6 +1512,53 @@ pub trait GeometricAlgorithmsSurface {
         verify: Verify,
     ) -> Lying;
 
+    /// Where this surface and `other` cut across along a curve that lies on both: the first place of the curve at
+    /// which their unit normals are not parallel within the angular resolution, the middle of the range first and then
+    /// the samples of the curve in their order ([`DISTANCE_SAMPLES`] per span); none where they are parallel at all of
+    /// them, and the surfaces touch along the curve. Surfaces that cross along a curve touch on it at isolated places
+    /// at most, which all the samples cannot be; the ends and the middle can all be such places, as the start and the
+    /// middle of a ring along which a surface and its mirror image meet where it crosses the mirror at a right angle.
+    ///
+    /// # Parameters
+    /// - `other`: the other surface.
+    /// - `curve`: the curve, in space.
+    /// - `pcurves`: the curve in the parameter plane of this surface and in that of `other`, with the parameter of
+    ///   `curve`.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
+    ///
+    /// # Returns
+    /// The parameter of the place where the surfaces cut across, or none where they touch along the whole range.
+    ///
+    /// # Preconditions
+    /// The curves in the parameter planes lie on both surfaces over [t0, t1]; t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// Per place asked, up to the first where the surfaces cut across, an evaluation of both curves in the parameter
+    /// planes and a normal of each surface: one where they cut across at the middle, at most
+    /// [`DISTANCE_SAMPLES`] per span of the curve and one more.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A cylinder of radius 1 about z touches the plane x = 1 along the line x = 1, y = 0, and crosses the plane
+    /// // through its axis, y = 0, along the line x = 1 of it.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 1.0));
+    /// let line = Curve::Line(Line::new(Vec3::X, Vec3::Z));
+    /// let on_cylinder = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+    /// let touching = Surface::Plane(Plane::new(Frame::new(Vec3::X, Vec3::X, Vec3::Y).expect("a frame")));
+    /// let on_touching = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+    /// assert_eq!(cylinder.crossing_along(&touching, &line, [&on_cylinder, &on_touching], 0.0, 2.0), None);
+    /// let crossing = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("a frame")));
+    /// let on_crossing = PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0)));
+    /// assert_eq!(cylinder.crossing_along(&crossing, &line, [&on_cylinder, &on_crossing], 0.0, 2.0), Some(1.0));
+    /// ```
+    fn crossing_along(&self, other: &Surface, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> Option<f64>;
+
     /// The curves of the pieces of a loop (or of a path) in the parameter plane, moved so that they form a chain:
     /// each piece from the second on is moved as a whole by the multiple of the period that connects its start (in
     /// the direction of travel) to the end of the previous one, and the whole chain so that the start of the first
@@ -2824,6 +2871,10 @@ impl GeometricAlgorithmsSurface for Surface {
         verify: Verify,
     ) -> Lying {
         surface_distance::lying_at(self, other, points, predicates, tol, verify)
+    }
+
+    fn crossing_along(&self, other: &Surface, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> Option<f64> {
+        surface_surface::crossing_along((self, other), curve, pcurves, t0, t1)
     }
 
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>, left: bool, tol: f64) -> Vec<PCurve> {
