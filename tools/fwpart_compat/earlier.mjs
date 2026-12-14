@@ -7,7 +7,9 @@
 // `measure` prints one line of JSON: `ok`, the `seconds` of the regeneration, the `errors` of its features
 // (`<id>:<code>`), the `volume`, `area` and centroid `com` of the solid (null where there is none) and per sheet its
 // `key`, the number of its `faces` and the area of its display mesh, `meshArea`, which lies below the area of the
-// sheet by what the chords of the mesh cut off.
+// sheet by what the chords of the mesh cut off. The solid of an assembly holds the bodies of every component at its
+// placement, and its integrals are the sums over all their faces: its volume is the sum of the volumes of the
+// components, however their bodies overlap.
 //
 // The module is spoken to as the page speaks to it: a request is written into memory the module allocates
 // (`fw_alloc`), `fw_request` answers the length of the reply at `fw_reply`: a header length (u32, little endian), the

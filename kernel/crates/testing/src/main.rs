@@ -24,7 +24,8 @@
 //! pm-testing translate-fwpart [--measure] <file.fwpart>         the file of a located part or assembly file of the
 //!                                                             earlier application on standard output, where its
 //!                                                             translation stopped on standard error, with
-//!                                                             `--measure` also what the bodies of the part measure
+//!                                                             `--measure` also what the bodies of the part or
+//!                                                             of the assembly measure
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
 //!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
 //! pm-testing robust --report <file.json>                        the text of the report of an earlier run
@@ -51,9 +52,10 @@
 //! of a program as the library does, to start a test with `new` from a program written by hand; a feature that fails
 //! ends the part, and the failure goes to standard error. `translate-fwpart` does the same for a file of the earlier
 //! application that the earlier code base located (see [`pm_api::translation::translated`]): the part as far as the
-//! translation went and the old feature it stopped at with the reason, or the assembly with a stop per part of it; with
-//! `--measure` a line `measure` with the number, volume, area and centroid of the solids of the part and the number and
-//! area of its sheets as JSON, to compare the part with what the earlier kernel builds of the file. `run` writes one
+//! translation went and the old feature it stopped at with the reason, or the assembly with a stop per part of it and
+//! of the assembly itself; with `--measure` a line `measure` with the number, volume, area and centroid of the solids
+//! of the part (of an assembly: of every occurrence that is not suppressed, at its placement) and the number and area
+//! of its sheets as JSON, to compare the document with what the earlier kernel builds of the file. `run` writes one
 //! line per test with its verdict, name and time, and below it every time and counter the test has a budget for, with
 //! the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development
 //! server of the UI.
@@ -822,53 +824,110 @@ fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
     (pm_api::file::write_part(&translation.part), failure)
 }
 
-/// What the bodies of `state` measure, as one JSON object: of the solids their number, their volume in mm³, the area of
-/// their faces in mm² and their common centroid; of the sheets their number and the area of their faces. The volume
-/// and the centroid are `null` where the state has no solid.
-///
-/// # Errors
-/// The body whose integrals do not converge, as a text for the developer.
-///
-/// # Cost
-/// That of [`AnalysisBodyRef::measure`] per body.
-fn measured(state: &pm_features::State) -> Result<serde_json::Value, String> {
-    let world = state.world();
-    let (mut solids, mut solid_area) = (Vec::new(), 0.0);
-    let (mut sheets, mut sheet_area) = (0_usize, 0.0);
-    for &id in state.bodies() {
-        let body = world.body(id);
-        let measure = body
-            .measure()
-            .map_err(|error| format!("{} does not measure: {error:?}", body.name().to_text()))?;
-        match measure.mass {
-            Some(mass) => {
-                solids.push(mass);
-                solid_area += measure.area;
-            }
-            None => {
-                sheets += 1;
-                sheet_area += measure.area;
+/// What bodies measure: the mass properties and the area of the solids, the number and the area of the sheets.
+#[derive(Clone, Debug, Default)]
+struct Measured {
+    /// The mass properties of each solid.
+    solids: Vec<MassProperties>,
+    /// The area of the faces of the solids, in mm².
+    solid_area: f64,
+    /// The number of sheets.
+    sheets: usize,
+    /// The area of the faces of the sheets, in mm².
+    sheet_area: f64,
+}
+
+impl Measured {
+    /// What the bodies of `state` measure.
+    ///
+    /// # Errors
+    /// The body whose integrals do not converge, as a text for the developer.
+    ///
+    /// # Cost
+    /// That of [`AnalysisBodyRef::measure`] per body.
+    fn of(state: &pm_features::State) -> Result<Measured, String> {
+        let world = state.world();
+        let mut measured = Measured::default();
+        for &id in state.bodies() {
+            let body = world.body(id);
+            let measure = body
+                .measure()
+                .map_err(|error| format!("{} does not measure: {error:?}", body.name().to_text()))?;
+            match measure.mass {
+                Some(mass) => {
+                    measured.solids.push(mass);
+                    measured.solid_area += measure.area;
+                }
+                None => {
+                    measured.sheets += 1;
+                    measured.sheet_area += measure.area;
+                }
             }
         }
+        Ok(measured)
     }
-    let combined = MassProperties::combined(&solids);
-    Ok(serde_json::json!({
-        "solids": {
-            "count": solids.len(),
-            "volume": combined.map(|mass| mass.volume),
-            "area": solid_area,
-            "centroid": combined.map(|mass| [mass.centroid.x, mass.centroid.y, mass.centroid.z]),
-        },
-        "sheets": {"count": sheets, "area": sheet_area},
-    }))
+
+    /// Adds what `other` measures, its solids carried by `motion`.
+    fn add(&mut self, other: &Measured, motion: &pm_numerics::Transform) {
+        self.solids
+            .extend(other.solids.iter().map(|mass| mass.transformed(motion)));
+        self.solid_area += other.solid_area;
+        self.sheets += other.sheets;
+        self.sheet_area += other.sheet_area;
+    }
+
+    /// As one JSON object: of the solids their number, their volume in mm³, the area of their faces in mm² and their
+    /// common centroid; of the sheets their number and the area of their faces. The volume and the centroid are `null`
+    /// where there is no solid.
+    fn json(&self) -> serde_json::Value {
+        let combined = MassProperties::combined(&self.solids);
+        serde_json::json!({
+            "solids": {
+                "count": self.solids.len(),
+                "volume": combined.map(|mass| mass.volume),
+                "area": self.solid_area,
+                "centroid": combined.map(|mass| [mass.centroid.x, mass.centroid.y, mass.centroid.z]),
+            },
+            "sheets": {"count": self.sheets, "area": self.sheet_area},
+        })
+    }
+}
+
+/// What the bodies of every occurrence of `document` that is not suppressed measure ([`Measured`]), each part
+/// definition measured once and its solids carried by the pose of each occurrence: the sum of the volumes of the
+/// components at their placements, and their common centroid.
+///
+/// # Preconditions
+/// The document is regenerated.
+///
+/// # Errors
+/// As [`Measured::of`].
+///
+/// # Cost
+/// That of [`Measured::of`] per part definition, a transform per solid per occurrence.
+fn measured_assembly(document: &pm_assembly::AssemblyDocument) -> Result<Measured, String> {
+    let mut definitions: BTreeMap<pm_assembly::DefinitionId, Measured> = BTreeMap::new();
+    let mut all = Measured::default();
+    for occurrence in document.occurrences().list.iter().filter(|o| !o.suppressed) {
+        let definition = occurrence.member.definition;
+        let Some(state) = document.state(definition) else {
+            continue;
+        };
+        let measured = match definitions.entry(definition) {
+            std::collections::btree_map::Entry::Occupied(found) => found.into_mut(),
+            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(Measured::of(state)?),
+        };
+        all.add(measured, occurrence.pose.motion());
+    }
+    Ok(all)
 }
 
 /// The file of the located part or assembly file of the earlier application named on the command line: the part as
 /// far as its translation went, or the assembly with every part as far as it went, and per translation that stopped
 /// the old feature it stopped at with the reason (of a part of an assembly after its label); the notes of the
 /// translation go to standard error, and with `--measure` before the file a line `measure` with what the bodies of the
-/// part measure ([`measured`]), or `measure failed` with the reason, also where the kernel stops with a bug while it
-/// measures; an assembly is not measured.
+/// part or of the occurrences of the assembly measure ([`Measured`], [`measured_assembly`]), or `measure failed` with
+/// the reason, also where the kernel stops with a bug while it measures.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read or is refused as a whole.
@@ -908,20 +967,25 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
             )
         })
         .collect();
+    // A bug of the kernel in measuring must not hide where the translation stopped.
+    let report_measure = |measuring: &dyn Fn() -> Result<Measured, String>| match std::panic::catch_unwind(
+        std::panic::AssertUnwindSafe(measuring),
+    ) {
+        Ok(Ok(measured)) => eprintln!("measure {}", measured.json()),
+        Ok(Err(reason)) => eprintln!("measure failed: {reason}"),
+        Err(_) => eprintln!("measure failed: the kernel stopped with a bug while it measured"),
+    };
     let file = match document {
         pm_api::translation::TranslatedDocument::Part(part) => {
             if measure {
-                // A bug of the kernel in measuring the part must not hide where the translation stopped.
-                let state = std::panic::AssertUnwindSafe(part.current());
-                match std::panic::catch_unwind(|| measured(*state)) {
-                    Ok(Ok(measured)) => eprintln!("measure {measured}"),
-                    Ok(Err(reason)) => eprintln!("measure failed: {reason}"),
-                    Err(_) => eprintln!("measure failed: the kernel stopped with a bug while it measured the part"),
-                }
+                report_measure(&|| Measured::of(part.current()));
             }
             pm_api::file::write_part(&part)
         }
         pm_api::translation::TranslatedDocument::Assembly(document) => {
+            if measure {
+                report_measure(&|| measured_assembly(&document));
+            }
             pm_api::file::assembly::write_assembly(&document)
         }
     };

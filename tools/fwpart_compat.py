@@ -13,8 +13,11 @@ because that kernel takes up to half an hour for a file:
 
 A file counts where the earlier kernel builds it: its regeneration there has no failed feature. Such a file is `ok`
 if its translation reaches its end with every feature built and the part has the volume the earlier kernel gave it
-within `VOLUME_TOLERANCE` (a part without a solid: the area of its sheets within `SHEET_AREA_TOLERANCE`). The goal is
-met when every file that counts is `ok`; the tool exits with 0 then and with 1 otherwise.
+within `VOLUME_TOLERANCE` (a part without a solid: the area of its sheets within `SHEET_AREA_TOLERANCE`). An assembly
+is measured by the same rule: its translation reaches its end, and that of every part in it, and the sum of the
+volumes of the solids of its components at their placements agrees with the volume of the earlier kernel, whose
+solid of an assembly holds the bodies of all components. The goal is met when every file that counts is `ok`; the
+tool exits with 0 then and with 1 otherwise.
 
     python3 tools/fwpart_compat.py --corpus ~/git/cad --folder downloads=/path/to/Downloads --earlier
     python3 tools/fwpart_compat.py                      # the sets of the last run, from the cache alone
@@ -252,10 +255,6 @@ def judge(cache, name, file, binary):
         if stops:
             row["stop"] = stops[0]
             row["stops"] = len(stops)
-        return row
-    if row["kind"] == "assembly":
-        row["verdict"] = "translated"
-        row["detail"] = "an assembly is not measured"
         return row
     if translated["measure"] is None:
         row.update(verdict="not measurable", detail=" | ".join(n for n in translated["notes"] if "measure" in n)[:300])
