@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture shell-lofted-handle-on-barrel of the earlier code base, translated feature by feature (pm-testing translate-fwpart): a handle lofted through three arcs onto a revolved barrel, trimmed and knitted shut with planar faces and a meowNURBS, a Fillet of 8 mm along its junction with the barrel, a Fillet of 4 mm along the rim of its bottom, and a Hollow of 2 mm inside. The rim of the bottom is three Edges along the sides of the loft, which meet each other tangent across smooth seams. The blend of the middle Edge on its own Faces has no cross section near its start, where the side of the loft folds just past the end of its arc; seeded at the joint with the first Edge, its ball stands on the side of the first Edge and its cross sections end halfway along the Edge, after its contact curve has left that side over the seam onto the side of the middle Edge: the change of support there carries the round on to the end of the Edge. The earlier result: 52963.105 (volume)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 34
+edges = 88
+vertices = 56
+genus = 0
+volume = 52963.13771682903
+area = 54569.14791700565
+centroid = [-0.7145888275145964, -21.942773805833944, 19.52146906812821]
