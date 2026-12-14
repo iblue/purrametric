@@ -471,8 +471,8 @@ fn conic_slope_quartic(weight: f64, (x, y): (Vec3, Vec3), q: Vec3) -> [f64; 5] {
 
 /// The pieces of v between neighbouring boundaries `vs`; for a range of one value (a line of constant v) the one piece
 /// of no width there, so that the line has its patches of no width in v, as a cross curve has them of no width in u.
-/// Without it the box of a line of constant v was empty, and every bound built on it (the box of the line as a curve on
-/// the surface) held none of its points.
+/// Without it the box of a line of constant v would be empty, and every bound built on it (the box of the line as a curve
+/// on the surface) would hold none of its points.
 fn quarters(vs: &[f64]) -> Vec<(f64, f64)> {
     match vs {
         [v] => vec![(*v, *v)],
