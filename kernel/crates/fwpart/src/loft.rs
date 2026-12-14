@@ -2,7 +2,7 @@
 //!
 //! | Old field | Loft |
 //! |---|---|
-//! | `profiles` | the sections in their order where the list is not empty: an entry `{"sketch"}` is the regions of that sketch (a solid) or its curves (a surface), an entry `{"edges"}` the edges of a surface loft, which form a section per chain; edges for a solid are unsupported, as the kernel lofts a solid through regions only |
+//! | `profiles` | the sections in their order where the list is not empty: an entry `{"sketch"}` is the regions of that sketch (a solid) or its curves (a surface), an entry `{"edges"}` the edges of a surface loft, which form a section per chain, an open chain closed along the rim of its sheet where another section is closed, as the old loft closed it; edges for a solid are unsupported, as the kernel lofts a solid through regions only |
 //! | `sketches` | the sections where `profiles` is absent or empty, one per sketch, as an entry `{"sketch"}`; beside a list of `profiles` nothing, as in the old loft |
 //! | `guides` | the guides, each a curve of a sketch, a curve feature or an edge ([`Builder::curve`]) |
 //! | `guides[].influence` | the influence of the guides of the Loft, one for all: `next`, the default, to the next guide ([`GuideInfluence::ToNextGuide`]); `sharp`, to the next sharp side edge ([`GuideInfluence::ToNextSharp`]); `global`, by the inverse square of the distance to every guide, is unsupported, and so are guides of different influences |
@@ -21,6 +21,7 @@
 use pm_features::{Feature, LoftFeature, LoftPoints, ProfileResult};
 use pm_naming::{Name, Reference, Token};
 use pm_operations::GuideInfluence;
+use pm_topology::{EdgeId, World};
 use serde_json::Value;
 
 use super::document::{Fields, OldEdge, OldFeature};
@@ -98,27 +99,85 @@ impl Builder {
             f.unused(&["sketches"]);
             listed.iter().map(section).collect::<Result<_, _>>()?
         };
-        let mut profile = Vec::new();
+        // Per section its references, and for a section of edges its edges and whether they chain into closed
+        // loops: the old loft closed an open chain of edges along the rim of its sheet where another section is
+        // closed.
+        let mut sections: Vec<(Vec<Reference>, Option<Vec<EdgeId>>)> = Vec::new();
+        let mut any_closed = !surface;
         for entry in entries {
             match entry {
                 Section::Sketch(id) => {
                     let sketch = self.old_sketch(Some(id))?.clone();
-                    profile.extend(if surface {
-                        self.curves(&sketch, None)?
+                    if surface {
+                        // A chain of curves of a planar sketch is closed where it bounds a region.
+                        any_closed |= self.regions(&sketch).is_ok_and(|regions| !regions.is_empty());
+                        sections.push((self.curves(&sketch, None)?, None));
                     } else {
-                        self.regions(&sketch)?
-                    });
+                        sections.push((self.regions(&sketch)?, None));
+                    }
                 }
                 Section::Edges(_) if !surface => return Err(unsupported("a solid loft through edges")),
                 Section::Edges(edges) => {
-                    for e in &edges {
-                        profile.push(self.edge(f, e)?);
+                    let ids: Vec<EdgeId> = edges.iter().map(|e| self.edge_id(f, e)).collect::<Result<_, _>>()?;
+                    any_closed |= closed_chains(self.state().world(), &ids);
+                    let refs = ids.iter().map(|&e| self.edge_reference(e)).collect::<Result<_, _>>()?;
+                    sections.push((refs, Some(ids)));
+                }
+            }
+        }
+        let mut profile = Vec::new();
+        for (refs, ids) in sections {
+            match ids {
+                Some(ids) if any_closed && !closed_chains(self.state().world(), &ids) => {
+                    let rim = rim_loop(self.state().world(), &ids)?;
+                    for e in rim {
+                        profile.push(self.edge_reference(e)?);
                     }
                 }
+                _ => profile.extend(refs),
             }
         }
         Ok(profile)
     }
+}
+
+/// Whether the edges `edges` join into chains that are all closed ([`World::edge_chains`]); a branch is no closed
+/// chain.
+fn closed_chains(world: &World, edges: &[EdgeId]) -> bool {
+    world
+        .edge_chains(edges)
+        .is_ok_and(|chains| !chains.is_empty() && chains.iter().all(|c| c.chain.is_closed()))
+}
+
+/// The closed rim of a sheet that holds the open chain of the edges `edges`: the edges of their body with one lane
+/// (its boundary), joined into chains, the closed one through the first of `edges`. The old loft closed an open
+/// chain of picked edges so along the rim where another section of it was closed.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] where the edges are no edges of a rim, or their rim does not close into one loop
+/// through them.
+///
+/// # Cost
+/// A pass over the edges of the body and the chaining of its rim, O(e log e).
+fn rim_loop(world: &World, edges: &[EdgeId]) -> Result<Vec<EdgeId>, TranslationError> {
+    let open_rim = || unsupported("an open section of edges whose rim does not close through it");
+    let first = *edges.first().ok_or_else(open_rim)?;
+    let body = world.edge(first).faces().next().ok_or_else(open_rim)?.body();
+    let rim: Vec<EdgeId> = body
+        .edges()
+        .filter(|e| e.lanes().count() == 1)
+        .map(|e| e.id())
+        .collect();
+    if !edges.iter().all(|e| rim.contains(e)) {
+        return Err(open_rim());
+    }
+    let chains = world.edge_chains(&rim).map_err(|_| open_rim())?;
+    let through = chains
+        .into_iter()
+        .find(|c| c.edges.contains(&first))
+        .filter(|c| c.chain.is_closed() && edges.iter().all(|e| c.edges.contains(e)))
+        .ok_or_else(open_rim)?;
+    Ok(through.edges)
 }
 
 /// An entry of the old `profiles`.

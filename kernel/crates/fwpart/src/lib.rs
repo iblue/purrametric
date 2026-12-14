@@ -101,9 +101,13 @@
 //!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
-//! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) and a copy a mirror or a
-//! pattern makes as a new solid join the solids they touch by a Boolean, as the old solid took them, but for a copy of
-//! a body and an image of the solid without `merge`, which stayed lumps of their own (module `patterns`). A feature
+//! translation of that feature left. An old feature that left several sheets (a Delete Face, one per body it deleted
+//! faces from) keyed them `<id>`, `<id>.2`, … in an order of the old kernel: each of those keys takes every sheet the
+//! translation left until a feature names it, whose block `located` gives the faces of its old sheet (`sheets`);
+//! before that feature, the key keeps the sheets nearest to those faces, which leave the other keys. A solid a sheet
+//! feature makes (a knit, a thickening) and a copy a mirror or a pattern makes as a new solid join the solids they
+//! touch by a Boolean, as the old solid took them, but for a copy of a body and an image of the solid without `merge`,
+//! which stayed lumps of their own (module `patterns`). A feature
 //! type, an option or a sketch entity the kernel lacks makes its feature unsupported: among them a mutual trim of
 //! several surfaces, a mirror of sheets of which only some lie on their own images or of one on its image that no
 //! trim at a sheet made or that a mutual trim made, the old axis feature, a plane
@@ -442,7 +446,9 @@ struct Builder {
     sketches: BTreeMap<String, OldSketch>,
     /// Per id of an old plane feature the name of the plane feature of the kernel.
     planes: BTreeMap<String, Name>,
-    /// Per key of an old sheet (the id of the feature that made it) the names of the sheets of the kernel it became.
+    /// Per key of an old sheet (the id of the feature that made it, `<id>.<k>` for the k-th of several) the names of
+    /// the sheets of the kernel it may be: those it became, or, for a key of a feature that left several old sheets,
+    /// every sheet the feature left until the features that name them tell them apart ([`Builder::tell_sheets`]).
     surfaces: BTreeMap<String, Vec<Name>>,
     /// Per id of an old feature the names of the features of the kernel it became.
     features: BTreeMap<String, Vec<Name>>,
@@ -454,13 +460,14 @@ impl Builder {
     /// Translates one old feature that stood as `stood` in the old part, and keeps the names of the features of the
     /// kernel it became.
     ///
-    /// A feature that did nothing in the old part (suppressed, or failed by the old regeneration and followed by a
-    /// feature that is not suppressed) does nothing here: its features of the kernel are suppressed, and where it is
-    /// not translated it is left out, with a note in `notes`. A feature the old regeneration failed is one the block
-    /// `located` gives an error, or one with an expression without a value, which the old regeneration evaluated
-    /// before it built the feature. Any other feature that is not translated leaves the part as it was before it. A
-    /// translation that builds its features but leaves a field of `f` with a value unread ([`OldFeature::unread`]) does
-    /// not translate `f`.
+    /// Before it, the keys of sheets it names are told apart by the faces the block `located` gives for them
+    /// ([`Builder::tell_sheets`]). A feature that did nothing in the old part (suppressed, or failed by the old
+    /// regeneration and followed by a feature that is not suppressed) does nothing here: its features of the kernel are
+    /// suppressed, and where it is not translated it is left out, with a note in `notes`. A feature the old
+    /// regeneration failed is one the block `located` gives an error, or one with an expression without a value, which
+    /// the old regeneration evaluated before it built the feature. Any other feature that is not translated leaves the
+    /// part as it was before it. A translation that builds its features but leaves a field of `f` with a value unread
+    /// ([`OldFeature::unread`]) does not translate `f`.
     ///
     /// # Errors
     /// Why the feature is not translated, unless it did nothing in the old part.
@@ -469,6 +476,7 @@ impl Builder {
             Standing::Suppressed => true,
             Standing::Ran { followed } => followed && self.failed_before(f),
         };
+        self.tell_sheets(f);
         let first = self.part.features().len();
         let kept = (
             self.sketches.clone(),
@@ -677,6 +685,59 @@ impl Builder {
             .filter(|names| !names.is_empty())
             .ok_or_else(|| TranslationError::Unresolved(format!("no surface {key}")))?;
         names.iter().map(|n| reference(self.state(), n.clone())).collect()
+    }
+
+    /// Gives the sheets `sheets` that the old feature `id` left the keys the old regeneration numbered them by: `id`,
+    /// then `id.2`, `id.3`, …, one per sheet it left (a Delete Face leaves one per body it deleted faces from). Which
+    /// sheet here got which key the translation cannot tell, so every one of those keys gets all of them, as many keys
+    /// as there are sheets; the features that name the keys tell them apart ([`Builder::tell_sheets`]). A key no later
+    /// feature names stays unused.
+    fn number_sheets(&mut self, id: &str, sheets: Vec<Name>) {
+        for k in 1..sheets.len() {
+            self.surfaces.insert(format!("{id}.{}", k + 1), sheets.clone());
+        }
+        self.surfaces.insert(id.to_string(), sheets);
+    }
+
+    /// Tells the sheets of the old keys `f` names apart by the faces of their old sheets, which the block `located`
+    /// gives (`sheets`): each such key keeps of its sheets those that are the nearest of them to a point of those
+    /// faces ([`locate::nearest_face`]), and the sheets a key keeps leave every other key, since an old sheet was one
+    /// body of the old part. A key the block gives without faces (the old part had no such sheet) keeps none; a key it
+    /// does not give stays as it is. A key with one sheet keeps it unless the old part had no such sheet.
+    ///
+    /// # Cost
+    /// Per point of a key with several sheets a distance to every face of them.
+    fn tell_sheets(&mut self, f: &OldFeature<'_>) {
+        for (key, points) in f.located_sheets() {
+            let Some(names) = self.surfaces.get(key) else {
+                continue;
+            };
+            let bodies: Vec<BodyId> = names.iter().filter_map(|n| self.body_named(n)).collect();
+            // One sheet is the nearest to every point: the distances are needed only among several.
+            let near: Vec<BodyId> = match (bodies.as_slice(), points.is_empty()) {
+                (_, true) => Vec::new(),
+                ([one], false) => vec![*one],
+                (_, false) => {
+                    let state = self.state();
+                    points
+                        .iter()
+                        .filter_map(|&at| locate::nearest_face(state, &bodies, at).ok())
+                        .map(|face| state.world().face(face).body().id())
+                        .collect()
+                }
+            };
+            let kept: Vec<Name> = names
+                .iter()
+                .filter(|n| self.body_named(n).is_some_and(|b| near.contains(&b)))
+                .cloned()
+                .collect();
+            for (other, names) in self.surfaces.iter_mut() {
+                if other != key {
+                    names.retain(|n| !kept.contains(n));
+                }
+            }
+            self.surfaces.insert(key.to_string(), kept);
+        }
     }
 }
 

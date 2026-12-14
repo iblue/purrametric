@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
-use pm_face_algorithms::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
+use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_features::Located;
 use pm_features::{
     BooleanFeature, BooleanSpec, CopyOf, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
@@ -54,12 +54,13 @@ pub(super) struct Trimmed {
 }
 
 impl Builder {
-    /// How the faces of this kernel at the points `located` (each with its old normal) face against the old ones.
+    /// How the faces of this kernel at the points `located` (each with its old normal) of old faces that the features
+    /// `makers` made ([`locate::face_at`]) face against the old ones.
     ///
     /// # Errors
     /// [`TranslationError::Unresolved`] if a point names no face, or the faces face both ways.
-    fn facing(&self, located: &[(Vec3, Vec3)]) -> Result<Facing, TranslationError> {
-        self.facing_by(located, locate::face_at)
+    fn facing(&self, located: &[(Vec3, Vec3)], makers: &[Name]) -> Result<Facing, TranslationError> {
+        self.facing_by(located, |state, at| locate::face_at(state, at, makers))
     }
 
     /// How the sheets `sheets` face against the old sheet whose points and normals `located` gives, compared at the
@@ -78,7 +79,7 @@ impl Builder {
                     .ok_or_else(|| TranslationError::Unresolved(format!("no sheet {}", r.name().to_text())))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.facing_by(located, |state, at| nearest_face(state, &bodies, at))
+        self.facing_by(located, |state, at| locate::nearest_face(state, &bodies, at))
     }
 
     /// How the faces `face_of` gives at the points `located` (each with its old normal) face against the old ones.
@@ -321,7 +322,7 @@ impl Builder {
         let state = self.state();
         let mut faces = Vec::new();
         for name in f.strings("faces") {
-            for face in locate::faces_at(state, &f.face_points(name)?)? {
+            for face in self.face_ids(f, name)? {
                 if !faces.contains(&face) {
                     faces.push(face);
                 }
@@ -336,7 +337,8 @@ impl Builder {
     }
 
     /// An old `deleteFace`: Delete Face with the mode `delete`, "Delete and Patch" with `patch`; with `fill` the holes
-    /// filled and knit back ([`Builder::delete_and_fill`]).
+    /// filled and knit back ([`Builder::delete_and_fill`]). The sheets it leaves get the keys the old one numbered
+    /// its sheets by ([`Builder::number_sheets`]).
     pub(super) fn delete_face(&mut self, f: &OldFeature<'_>) -> Step {
         let faces = self.deleted_faces(f)?;
         if faces.is_empty() {
@@ -386,7 +388,7 @@ impl Builder {
             })
             .collect();
         if !rest.is_empty() {
-            self.surfaces.insert(f.id().to_string(), rest);
+            self.number_sheets(f.id(), rest);
         }
         Ok(result)
     }
@@ -547,7 +549,11 @@ impl Builder {
         let mut sheets: Vec<Name> = rest.into_iter().filter(|n| self.body_named(n).is_some()).collect();
         sheets.extend(fills);
         if !solid {
-            return self.knit_closing(f.id(), sheets);
+            let step = self.knit_closing(f.id(), sheets);
+            if let Some(made) = self.surfaces.get(f.id()).cloned() {
+                self.number_sheets(f.id(), made);
+            }
+            return step;
         }
         Ok(self.knit_groups(&sheets, KnitResult::Solid)?.map(|_| ()))
     }
@@ -887,9 +893,11 @@ impl Builder {
     pub(super) fn offset_surface(&mut self, f: &OldFeature<'_>) -> Step {
         let mut faces = Vec::new();
         let mut located = Vec::new();
+        let mut makers = Vec::new();
         for name in f.strings("faces") {
             faces.extend(self.faces(f, name)?);
             located.extend(f.face_normals(name)?);
+            makers.extend(self.makers(name));
         }
         let distance = f.number("distance", 0.0)?;
         let behind = compare_exact(
@@ -897,7 +905,7 @@ impl Builder {
             0.0,
             "a distance as the old file gives it: its sign is the side",
         ) == Ordering::Less;
-        let flip = match self.facing(&located)? {
+        let flip = match self.facing(&located, &makers)? {
             Facing::Same => f.flag("flip") != behind,
             Facing::Opposite => f.flag("flip") == behind,
         };
@@ -974,37 +982,6 @@ fn kept_side(flip: bool, facing: Facing) -> TrimKeep {
         (false, Facing::Same) | (true, Facing::Opposite) => TrimKeep::Front,
         (true, Facing::Same) | (false, Facing::Opposite) => TrimKeep::Behind,
     }
-}
-
-/// The face of the bodies `bodies` of `state` nearest to `at`, whatever its distance.
-///
-/// # Errors
-/// [`TranslationError::Unresolved`] if the bodies have no face.
-///
-/// # Cost
-/// A distance per face of the bodies ([`FaceAlgorithmsFaceRef::distance_below`]).
-fn nearest_face(state: &pm_features::State, bodies: &[BodyId], at: Vec3) -> Result<FaceId, TranslationError> {
-    let world = state.world();
-    let mut best: Option<(f64, FaceId)> = None;
-    for &body in bodies {
-        for face in world.body(body).faces() {
-            let Some(d) = face.distance_below(at, f64::INFINITY) else {
-                continue;
-            };
-            let nearer = best.is_none_or(|(b, _)| {
-                compare_exact(
-                    d,
-                    b,
-                    "measured distances, the smaller of which is taken; a tie keeps the first",
-                ) == Ordering::Less
-            });
-            if nearer {
-                best = Some((d, face.id()));
-            }
-        }
-    }
-    best.map(|(_, face)| face)
-        .ok_or_else(|| TranslationError::Unresolved(format!("no face of a sheet near {at:?}")))
 }
 
 /// The middles of the edges between a face of `faces` and a face not among them, per connected region of `faces`

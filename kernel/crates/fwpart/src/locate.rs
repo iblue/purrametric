@@ -1,10 +1,11 @@
 //! The objects of this kernel that the references of an old part name by a point: the face, the edge or the body at
 //! the point. Nearest wins; two objects equally near (within the linear resolution, e.g. the rim of a sheet lying on
-//! the edge of a solid) are told apart by what else the reference says, and otherwise the reference is ambiguous.
+//! the edge of a solid, two sheets lying on each other) are told apart by what else the reference says, and otherwise
+//! the reference is ambiguous.
 //!
 //! | The old object | Its points | The object of this kernel |
 //! |---|---|---|
-//! | a face | a point strictly inside each of its pieces, the farthest from their edges | per point the nearest face that lies at it ([`face_at`]): within the [`reach`], or, where the point lies over the interior of the face, within the reach and [`PARTING`] times the depth of the foot in the face |
+//! | a face | a point strictly inside each of its pieces, the farthest from their edges | per point the nearest face that lies at it ([`face_at`]): within the [`reach`], or, where the point lies over the interior of the face, within the reach and [`PARTING`] times the depth of the foot in the face; of faces equally near, the one the features made that the old feature of its name became |
 //! | an edge | the middle of the edge, and the points of the faces it names | of the edges with as many faces as the reference names, within the reach of the middle or, where every named face is found at its points, between those faces, the nearest ([`edge_at`]) |
 //! | a body | a point of a face of it | the body of the face at the point ([`body_at`]) |
 //!
@@ -13,8 +14,11 @@
 //! the one farthest from the edges; the faces beside it pass the point only beyond their own edges. So a face is at the
 //! point when it passes it nearer than a share of the depth of the point in the face, which no face beside it does.
 
+use std::cmp::Ordering;
+
 use pm_face_algorithms::{FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
 use pm_features::State;
+use pm_naming::Name;
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
 };
@@ -115,15 +119,18 @@ fn at_face(face: FaceRef<'_>, at: Vec3, reach: f64) -> Option<f64> {
 }
 
 /// The face of `state` nearest to `at` that lies at the point: within the [`reach`], or over its interior within the
-/// reach and [`PARTING`] times the depth of the point in it.
+/// reach and [`PARTING`] times the depth of the point in it. Of faces equally near (bodies lying on each other), the
+/// one whose name belongs to one of the features `makers` ([`Name::owning_feature`]): the features of the kernel the
+/// old feature became that made the old face.
 ///
 /// # Errors
-/// [`TranslationError::Unresolved`] if no face lies at the point, or two lie equally near.
+/// [`TranslationError::Unresolved`] if no face lies at the point, or several lie equally near and not exactly one of
+/// them belongs to `makers`.
 ///
 /// # Cost
 /// A projection onto every face whose surface comes within the reach and the parting over the whole face, and for
 /// those beyond the reach a classification and a projection per edge.
-pub(super) fn face_at(state: &State, at: Vec3) -> Result<FaceId, TranslationError> {
+pub(super) fn face_at(state: &State, at: Vec3, makers: &[Name]) -> Result<FaceId, TranslationError> {
     let world = state.world();
     let reach = reach(state);
     let mut hits: Vec<(f64, FaceId)> = state
@@ -134,21 +141,69 @@ pub(super) fn face_at(state: &State, at: Vec3) -> Result<FaceId, TranslationErro
         .collect();
     nearest_first(&mut hits);
     if tied(&hits) {
-        return Err(TranslationError::Unresolved(format!("two faces at {at:?}")));
+        let nearest = hits[0].0;
+        let told: Vec<FaceId> = hits
+            .iter()
+            .filter(|h| within(h.0, nearest))
+            .map(|h| h.1)
+            .filter(|&face| {
+                world
+                    .face(face)
+                    .name()
+                    .owning_feature()
+                    .is_some_and(|owner| makers.contains(&owner))
+            })
+            .collect();
+        return match told.as_slice() {
+            [one] => Ok(*one),
+            _ => Err(TranslationError::Unresolved(format!("two faces at {at:?}"))),
+        };
     }
     hits.first()
         .map(|h| h.1)
         .ok_or_else(|| TranslationError::Unresolved(format!("no face at {at:?}, within {reach} or over its interior")))
 }
 
-/// The faces of `state` at the points `points` ([`face_at`]), each once, in the order of the points.
+/// The face of the bodies `bodies` of `state` nearest to `at`, whatever its distance.
+///
+/// # Errors
+/// [`TranslationError::Unresolved`] if the bodies have no face.
+///
+/// # Cost
+/// A distance per face of the bodies ([`FaceAlgorithmsFaceRef::distance_below`]).
+pub(super) fn nearest_face(state: &State, bodies: &[BodyId], at: Vec3) -> Result<FaceId, TranslationError> {
+    let world = state.world();
+    let mut best: Option<(f64, FaceId)> = None;
+    for &body in bodies {
+        for face in world.body(body).faces() {
+            let Some(d) = face.distance_below(at, f64::INFINITY) else {
+                continue;
+            };
+            let nearer = best.is_none_or(|(b, _)| {
+                compare_exact(
+                    d,
+                    b,
+                    "measured distances, the smaller of which is taken; a tie keeps the first",
+                ) == Ordering::Less
+            });
+            if nearer {
+                best = Some((d, face.id()));
+            }
+        }
+    }
+    best.map(|(_, face)| face)
+        .ok_or_else(|| TranslationError::Unresolved(format!("no face of a sheet near {at:?}")))
+}
+
+/// The faces of `state` at the points `points` of an old face that the features `makers` made ([`face_at`]), each
+/// once, in the order of the points.
 ///
 /// # Errors
 /// Those of [`face_at`].
-pub(super) fn faces_at(state: &State, points: &[Vec3]) -> Result<Vec<FaceId>, TranslationError> {
+pub(super) fn faces_at(state: &State, points: &[Vec3], makers: &[Name]) -> Result<Vec<FaceId>, TranslationError> {
     let mut faces = Vec::new();
     for &p in points {
-        let face = face_at(state, p)?;
+        let face = face_at(state, p, makers)?;
         if !faces.contains(&face) {
             faces.push(face);
         }
@@ -156,12 +211,12 @@ pub(super) fn faces_at(state: &State, points: &[Vec3]) -> Result<Vec<FaceId>, Tr
     Ok(faces)
 }
 
-/// The body of the face nearest to `at` ([`face_at`]).
+/// The body of the face at `at` of an old face that the features `makers` made ([`face_at`]).
 ///
 /// # Errors
 /// Those of [`face_at`].
-pub(super) fn body_at(state: &State, at: Vec3) -> Result<BodyId, TranslationError> {
-    let face = face_at(state, at)?;
+pub(super) fn body_at(state: &State, at: Vec3, makers: &[Name]) -> Result<BodyId, TranslationError> {
+    let face = face_at(state, at, makers)?;
     Ok(state.world().face(face).body().id())
 }
 

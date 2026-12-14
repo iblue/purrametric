@@ -437,7 +437,7 @@ impl Builder {
                 f.face_points(face)
                     .ok()
                     .filter(|points| !points.is_empty())
-                    .and_then(|points| locate::faces_at(state, &points).ok())
+                    .and_then(|points| locate::faces_at(state, &points, &self.makers(face)).ok())
             })
             .collect();
         locate::edge_at(state, edge.at, &named)
@@ -453,7 +453,17 @@ impl Builder {
 
     /// The faces of this kernel at the points of the old face `name` of `f`, each once ([`locate::faces_at`]).
     pub(super) fn face_ids(&self, f: &OldFeature<'_>, name: &str) -> Result<Vec<FaceId>, TranslationError> {
-        locate::faces_at(self.state(), &f.face_points(name)?)
+        locate::faces_at(self.state(), &f.face_points(name)?, &self.makers(name))
+    }
+
+    /// The features of the kernel that the old feature became which made the old face `name`: an old face name begins
+    /// with the id of the feature that made the face (`F29.P`), one of a copy ends with the copy, the id of the
+    /// feature that copied it and the number of the instance (`F4.S.e5@F13.1`), and a piece of a face carries the
+    /// number of the piece (`F4.S.e5~2`, `F4.S.e5@F13.1~2`). None for an old feature that is not translated.
+    pub(super) fn makers(&self, name: &str) -> Vec<Name> {
+        let made = name.rsplit_once('@').map_or(name, |(_, copy)| copy);
+        let id = made.split_once('.').map_or(made, |(id, _)| id);
+        self.features.get(id).cloned().unwrap_or_default()
     }
 
     /// The reference to the face `face` of the current state by its name.
@@ -1460,7 +1470,7 @@ impl Builder {
         let world = state.world();
         let mut chosen: Vec<FaceId> = Vec::new();
         for name in f.strings("faces") {
-            for face in locate::faces_at(state, &f.face_points(name)?)? {
+            for face in self.face_ids(f, name)? {
                 if !chosen.contains(&face) {
                     chosen.push(face);
                 }
@@ -1575,7 +1585,12 @@ impl Builder {
                 .get("at")
                 .and_then(vec3)
                 .ok_or_else(|| TranslationError::Malformed("a body reference".into()))?;
-            let body = locate::body_at(self.state(), at)?;
+            let makers = b
+                .get("face")
+                .and_then(Value::as_str)
+                .map(|face| self.makers(face))
+                .unwrap_or_default();
+            let body = locate::body_at(self.state(), at, &makers)?;
             let name = self.state().world().body(body).name().clone();
             if !out.iter().any(|r| r.name() == &name) {
                 out.push(reference(self.state(), name)?);

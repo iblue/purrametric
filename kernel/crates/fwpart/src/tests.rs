@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::*;
 
 mod fields;
+mod keys;
 
 /// A sink for old parts that cause no bug.
 pub(crate) struct NoBugs;
@@ -60,11 +61,17 @@ pub(crate) fn assert_volumes(translation: &Translated, expected: &[f64]) {
 
 /// The old sketch `id` on the standard plane `plane`: the rectangle from (0, 0) to (20, 10), its lines `e1` to `e4`.
 fn rectangle(id: &str, plane: Value, located: Value) -> Value {
+    rectangle_between(id, plane, [0.0, 0.0], [20.0, 10.0], located)
+}
+
+/// The old sketch `id` on the standard plane `plane`: the rectangle from `low` to `high`, its corners `p1` to `p4`
+/// counterclockwise from `low` and its lines `e1` to `e4` from `p1` on.
+pub(crate) fn rectangle_between(id: &str, plane: Value, low: [f64; 2], high: [f64; 2], located: Value) -> Value {
     json!({
         "id": id, "type": "sketch", "plane": plane,
         "points": [
-            {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 20, "y": 0},
-            {"id": "p3", "x": 20, "y": 10}, {"id": "p4", "x": 0, "y": 10}
+            {"id": "p1", "x": low[0], "y": low[1]}, {"id": "p2", "x": high[0], "y": low[1]},
+            {"id": "p3", "x": high[0], "y": high[1]}, {"id": "p4", "x": low[0], "y": high[1]}
         ],
         "entities": [
             {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
@@ -256,7 +263,7 @@ fn an_edge_is_the_nearest_with_as_many_faces_as_its_reference_names() {
         Err(TranslationError::Unresolved(_))
     ));
     // A face by a point inside it.
-    let face = locate::face_at(state, Vec3::new(10.0, 5.0, 5.0)).expect("the top");
+    let face = locate::face_at(state, Vec3::new(10.0, 5.0, 5.0), &[]).expect("the top");
     assert!(state.world().face(face).edges().all(|e| e.middle().z > 5.0 - 1e-9));
 }
 
@@ -1044,7 +1051,7 @@ fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
 }
 
 /// The areas of the sheets of the last state of a translation, sorted.
-fn sheet_areas(translation: &Translated) -> Vec<f64> {
+pub(crate) fn sheet_areas(translation: &Translated) -> Vec<f64> {
     let state = translation.part.current();
     let mut areas: Vec<f64> = state
         .bodies()

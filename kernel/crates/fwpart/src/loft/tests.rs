@@ -225,3 +225,65 @@ fn an_unknown_influence_or_tangency_is_malformed() {
         );
     }
 }
+
+/// The old part of two planar surfaces of the rectangles from (0, 0) to (20, 10), `F2` on the old front plane (z = 0)
+/// and `F5` 10 above it, and a surface loft `F6` between edges of their rims: `lower` and `upper` are the middles of
+/// the edges each section names.
+fn lofted_rims(lower: &[[f64; 3]], upper: &[[f64; 3]]) -> Vec<Value> {
+    let face = |id: &str, z: f64| json!([{"name": format!("{id}.P"), "at": [10, 5, z], "normal": [0, 0, 1]}]);
+    let edges = |sheet: &str, middles: &[[f64; 3]]| {
+        let edges: Vec<Value> = middles
+            .iter()
+            .map(|at| json!({"faces": [format!("{sheet}.P")], "at": at, "edge": at}))
+            .collect();
+        json!({ "edges": edges })
+    };
+    vec![
+        rectangle("F1", json!({"kind": "std", "id": "front"}), Value::Null),
+        json!({"id": "F2", "type": "surfacePlanar", "sketch": "F1"}),
+        json!({"id": "F3", "type": "plane", "mode": "offset", "base": {"kind": "std", "id": "front"}, "offset": 10}),
+        rectangle(
+            "F4",
+            json!({"kind": "feature", "id": "F3"}),
+            json!({"frame": {"origin": [0, 0, 10], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}}),
+        ),
+        json!({"id": "F5", "type": "surfacePlanar", "sketch": "F4"}),
+        json!({
+            "id": "F6", "type": "loft", "op": "add", "surface": true, "sketches": [], "guides": [],
+            "profiles": [edges("F2", lower), edges("F5", upper)],
+            "located": {"faces": {"F2.P": face("F2", 0.0), "F5.P": face("F5", 10.0)}}
+        }),
+    ]
+}
+
+/// The area of the sheets of a translation.
+fn sheet_area(translation: &Translated) -> f64 {
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let state = translation.part.current();
+    state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b).measure().expect("measurable"))
+        .filter(|m| m.mass.is_none())
+        .map(|m| m.area)
+        .sum()
+}
+
+#[test]
+fn an_open_section_of_edges_closes_along_the_rim_of_its_sheet_where_another_section_is_closed() {
+    let rim = [
+        [10.0, 0.0, 10.0],
+        [20.0, 5.0, 10.0],
+        [10.0, 10.0, 10.0],
+        [0.0, 5.0, 10.0],
+    ];
+    // One edge of the lower rectangle and the whole rim of the upper one: the lower section is its whole rim too, and
+    // the loft is the side of a box 20 × 10 × 10 (60 · 10) beside the two rectangles (200 each).
+    let closed = translate(lofted_rims(&[[10.0, 0.0, 0.0]], &rim)).expect("translated");
+    let area = sheet_area(&closed);
+    assert!((area - 1000.0).abs() < 1e-6, "{area}");
+    // Both sections one edge: an open strip between the two edges (20 · 10), as the old loft lofted open chains.
+    let open = translate(lofted_rims(&[[10.0, 0.0, 0.0]], &[[10.0, 0.0, 10.0]])).expect("translated");
+    let area = sheet_area(&open);
+    assert!((area - 600.0).abs() < 1e-6, "{area}");
+}

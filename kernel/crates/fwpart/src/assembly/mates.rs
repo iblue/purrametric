@@ -566,7 +566,9 @@ fn face(
         .pose;
     // The occurrence in the component's own coordinates, then placed as the component lay before the mate.
     let before = resolved.pose.then(&top.inverse()).then(&placed);
-    let found = locate::face_at(state, before.inverse().apply_point(at))?;
+    // The part of the component was translated apart: which of its features made the old face is not known here, so
+    // faces equally near stay apart (none of them is told by its maker).
+    let found = locate::face_at(state, before.inverse().apply_point(at), &[])?;
     let element = MateElement::of_located(state, Located::Face(found))
         .map_err(|e| unresolved(format!("{e:?}")))?
         .ok_or_else(|| unresolved("a face without an element".to_string()))?;

@@ -4,10 +4,10 @@
 use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_numerics::Vec3;
 use pm_topology::FaceId;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
-use crate::tests::{block, line_sketch, translate};
+use crate::tests::{block, line_sketch, rectangle_between, sheet_areas, translate};
 
 /// The face of the box `state` whose plane holds the point `on` and has the normal `normal`.
 fn face_of_box(state: &State, on: Vec3, normal: Vec3) -> FaceId {
@@ -34,23 +34,23 @@ fn a_face_is_at_a_point_over_its_interior_within_the_reach_and_a_share_of_the_de
     let reach = reach(state);
     assert!((reach - 1e-3 * pm_numerics::sqrt(20.0 * 20.0 + 10.0 * 10.0 + 5.0 * 5.0)).abs() < 1e-12);
     // On the face, and within the reach above it, as a face this kernel computes as the earlier one did.
-    assert_eq!(face_at(state, Vec3::new(10.0, 5.0, 5.0)), Ok(top));
-    assert_eq!(face_at(state, Vec3::new(3.0, 1.0, 5.0 + 0.9 * reach)), Ok(top));
+    assert_eq!(face_at(state, Vec3::new(10.0, 5.0, 5.0), &[]), Ok(top));
+    assert_eq!(face_at(state, Vec3::new(3.0, 1.0, 5.0 + 0.9 * reach), &[]), Ok(top));
     // Over the middle of the top the foot lies 5 deep: the face parts by up to a fifth of that beyond the reach, as one
     // this kernel computes by another method.
     let parted = reach + PARTING * 5.0;
-    assert_eq!(face_at(state, Vec3::new(10.0, 5.0, 5.0 + 0.99 * parted)), Ok(top));
+    assert_eq!(face_at(state, Vec3::new(10.0, 5.0, 5.0 + 0.99 * parted), &[]), Ok(top));
     assert!(matches!(
-        face_at(state, Vec3::new(10.0, 5.0, 5.0 + 1.01 * parted)),
+        face_at(state, Vec3::new(10.0, 5.0, 5.0 + 1.01 * parted), &[]),
         Err(TranslationError::Unresolved(_))
     ));
     // The share follows the depth: 1 deep, a point as high is too far.
     assert!(matches!(
-        face_at(state, Vec3::new(10.0, 1.0, 5.0 + 0.99 * parted)),
+        face_at(state, Vec3::new(10.0, 1.0, 5.0 + 0.99 * parted), &[]),
         Err(TranslationError::Unresolved(_))
     ));
     assert_eq!(
-        face_at(state, Vec3::new(10.0, 1.0, 5.0 + 0.99 * (reach + PARTING))),
+        face_at(state, Vec3::new(10.0, 1.0, 5.0 + 0.99 * (reach + PARTING)), &[]),
         Ok(top)
     );
 }
@@ -66,10 +66,10 @@ fn a_point_beside_a_face_finds_it_within_the_reach_alone() {
     let translation = translate(features).expect("translated");
     let state = translation.part.current();
     let r = reach(state);
-    let sheet = face_at(state, Vec3::new(10.0, 0.0, 5.0)).expect("the sheet");
-    assert_eq!(face_at(state, Vec3::new(20.0 + 0.9 * r, 0.0, 5.0)), Ok(sheet));
+    let sheet = face_at(state, Vec3::new(10.0, 0.0, 5.0), &[]).expect("the sheet");
+    assert_eq!(face_at(state, Vec3::new(20.0 + 0.9 * r, 0.0, 5.0), &[]), Ok(sheet));
     assert!(matches!(
-        face_at(state, Vec3::new(20.0 + 1.1 * r, 0.0, 5.0)),
+        face_at(state, Vec3::new(20.0 + 1.1 * r, 0.0, 5.0), &[]),
         Err(TranslationError::Unresolved(_))
     ));
     // On the box, a point over the side x = 20 just below the top: the top passes it beside its edge, much nearer than
@@ -78,9 +78,9 @@ fn a_point_beside_a_face_finds_it_within_the_reach_alone() {
     let state = translation.part.current();
     let r = reach(state);
     let side = face_of_box(state, Vec3::new(20.0, 5.0, 2.5), Vec3::X);
-    assert_eq!(face_at(state, Vec3::new(20.0 + 0.5 * r, 5.0, 4.9)), Ok(side));
+    assert_eq!(face_at(state, Vec3::new(20.0 + 0.5 * r, 5.0, 4.9), &[]), Ok(side));
     assert!(matches!(
-        face_at(state, Vec3::new(20.0 + 2.0 * r, 5.0, 4.9)),
+        face_at(state, Vec3::new(20.0 + 2.0 * r, 5.0, 4.9), &[]),
         Err(TranslationError::Unresolved(_))
     ));
 }
@@ -131,8 +131,9 @@ fn an_edge_is_the_nearest_within_the_reach_or_between_the_faces_its_names_are_at
 }
 
 #[test]
-fn two_sheets_lying_on_each_other_are_two_faces_at_a_point() {
-    // Two sheets of the same line, extruded alike: a point on them names neither.
+fn two_sheets_lying_on_each_other_are_told_apart_by_the_features_that_made_them() {
+    // Two sheets of the same line, extruded alike: a point on them names the face of the features named, and neither
+    // without them.
     let front = json!({"kind": "std", "id": "front"});
     let features = vec![
         line_sketch("F1", front.clone(), [0.0, 0.0], [20.0, 0.0]),
@@ -144,5 +145,43 @@ fn two_sheets_lying_on_each_other_are_two_faces_at_a_point() {
     let state = translation.part.current();
     assert_eq!(state.bodies().len(), 2);
     let at = Vec3::new(10.0, 0.0, 5.0);
-    assert!(matches!(face_at(state, at), Err(TranslationError::Unresolved(what)) if what.contains("two faces")));
+    assert!(matches!(face_at(state, at, &[]), Err(TranslationError::Unresolved(what)) if what.contains("two faces")));
+    let maker = |at_feature: usize| translation.part.features()[at_feature].name().clone();
+    for extrude in [maker(1), maker(3)] {
+        let face = face_at(state, at, std::slice::from_ref(&extrude)).expect("the face of that extrude");
+        assert_eq!(state.world().face(face).name().owning_feature(), Some(extrude));
+    }
+    // Both makers named tell nothing apart.
+    assert!(matches!(
+        face_at(state, at, &[maker(1), maker(3)]),
+        Err(TranslationError::Unresolved(_))
+    ));
+}
+
+#[test]
+fn an_edge_of_a_sheet_on_another_is_the_edge_of_the_sheet_its_face_name_was_made_by() {
+    // Two planar sheets of the same rectangle, the second F4 lying on the first F2: the rim of F4 at x = 20, extended
+    // by 5 as the earlier kernel extended it, its sheets measuring 200 mm² and 250 mm² there.
+    let front = json!({"kind": "std", "id": "front"});
+    let features = vec![
+        rectangle_between("F1", front.clone(), [0.0, 0.0], [20.0, 10.0], Value::Null),
+        json!({"id": "F2", "type": "surfacePlanar", "sketch": "F1"}),
+        rectangle_between("F3", front, [0.0, 0.0], [20.0, 10.0], Value::Null),
+        json!({"id": "F4", "type": "surfacePlanar", "sketch": "F3"}),
+        json!({
+            "id": "F5", "type": "extend", "distance": 5,
+            "edges": [{"faces": ["F4.P"], "at": [20, 5, 0], "edge": [20, 5, 0]}],
+            "located": {"faces": {"F4.P": [
+                {"name": "F4.P", "at": [6.366197723675814, 4.73250516799596, 0], "normal": [0, 0, 1]}
+            ]}}
+        }),
+    ];
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let areas = sheet_areas(&translation);
+    assert_eq!(areas.len(), 2, "{areas:?}");
+    assert!(
+        (areas[0] - 200.0).abs() < 1e-9 && (areas[1] - 250.0).abs() < 1e-9,
+        "{areas:?}"
+    );
 }

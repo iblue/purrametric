@@ -158,7 +158,7 @@ impl Builder {
         plane: Option<Frame>,
     ) -> Result<FaceId, TranslationError> {
         let Some(plane) = plane else {
-            let faces = locate::faces_at(self.state(), &f.face_points(id)?)?;
+            let faces = self.face_ids(f, id)?;
             return match faces.as_slice() {
                 [face] => Ok(*face),
                 _ => Err(TranslationError::Unresolved(format!(
@@ -173,7 +173,7 @@ impl Builder {
             .filter(|&(at, normal)| lies_in(&plane, at, normal))
             .map(|(at, _)| at)
             .collect();
-        let faces = locate::faces_at(self.state(), &in_plane)?;
+        let faces = locate::faces_at(self.state(), &in_plane, &self.makers(id))?;
         faces.first().copied().ok_or_else(|| {
             TranslationError::Unresolved(format!(
                 "no face {id} in the plane the old part took it as, for {}",

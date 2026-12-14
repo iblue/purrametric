@@ -438,6 +438,27 @@ impl<'a> OldFeature<'a> {
         self.located_normals("sheets", key)
     }
 
+    /// The keys of the old sheets the block `located` gives the faces of (`sheets`), each with the points of the faces
+    /// of its sheet in the state before the feature, in the order of the block: an empty list for a key the old part
+    /// had no sheet of. None where the block gives no sheets. Reads no field.
+    pub fn located_sheets(&self) -> Vec<(&'a str, Vec<Vec3>)> {
+        self.located()
+            .and_then(|l| l.get("sheets"))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(key, entries)| {
+                let points = entries
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.get("at").and_then(vec3))
+                    .collect();
+                (key.as_str(), points)
+            })
+            .collect()
+    }
+
     /// The points with normals of the entry `name` of the list `block` of the block `located`.
     fn located_normals(&self, block: &str, name: &str) -> Result<Vec<(Vec3, Vec3)>, TranslationError> {
         let missing = || TranslationError::Unresolved(format!("no normal of {name} in {}", self.id()));
