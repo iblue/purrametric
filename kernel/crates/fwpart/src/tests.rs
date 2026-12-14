@@ -1131,6 +1131,26 @@ fn an_old_reference_to_an_edge_in_a_sketch_is_the_convert_of_the_edge_and_its_po
 }
 
 #[test]
+fn the_points_of_an_old_3d_sketch_are_where_the_old_regeneration_solved_them() {
+    // A point attached to the model is stored where the user put it and moved onto the model by the old
+    // regeneration, which the block `located` gives: p2 lies at z 10 in the file and at z 10.004 there.
+    let mut sketch = sketch3d();
+    sketch["located"] = json!({"points": {"p2": [0, 0, 10.004]}});
+    let translation = translate(vec![sketch]).expect("translated");
+    let state = translation.part.current();
+    let sketch = &state.sketches().last().expect("a sketch").sketch;
+    let line = sketch
+        .entities()
+        .find_map(|(_, e)| match &e.geometry {
+            EntityGeometry::Line(line) => Some(line.clone()),
+            _ => None,
+        })
+        .expect("the line");
+    let end = sketch.point(line.end).position;
+    assert!(end.dist(Vec3::new(0.0, 0.0, 10.004)) < 1e-9, "{end:?}");
+}
+
+#[test]
 fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
     let translation = translate(vec![sketch3d()]).expect("translated");
     let state = translation.part.current();

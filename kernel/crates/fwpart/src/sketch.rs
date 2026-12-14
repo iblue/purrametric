@@ -394,11 +394,13 @@ impl Builder {
         })
     }
 
-    /// Translates the old 3D sketch `f` into a spatial sketch: its points where the old sketch has them (the old world
-    /// and the kernel's are one), and its entities on them (see the module).
+    /// Translates the old 3D sketch `f` into a spatial sketch: its points where the old regeneration solved them (the
+    /// block `located`, which has a point attached to the model where the model put it), else where the old sketch
+    /// has them (the old world and the kernel's are one), and its entities on them (see the module).
     pub(super) fn sketch3d(&mut self, f: &OldFeature<'_>) -> Step {
         let name = self.part.new_feature_name(Token::SpatialSketch);
         let world = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world are a frame");
+        let solved = f.located().and_then(|l| l.get("points"));
         let mut positions: BTreeMap<&str, Vec3> = BTreeMap::new();
         for p in f.get("points").and_then(Value::as_array).into_iter().flatten() {
             let Some(pid) = p.get("id").and_then(Value::as_str) else {
@@ -407,7 +409,11 @@ impl Builder {
             let coordinate = |key: &str| {
                 number(p.get(key), 0.0).map_err(|()| unsupported("an expression in a point of a 3D sketch"))
             };
-            positions.insert(pid, Vec3::new(coordinate("x")?, coordinate("y")?, coordinate("z")?));
+            let at = match solved.and_then(|s| s.get(pid)).and_then(vec3) {
+                Some(at) => at,
+                None => Vec3::new(coordinate("x")?, coordinate("y")?, coordinate("z")?),
+            };
+            positions.insert(pid, at);
         }
         let reading = Reading {
             old: positions,
