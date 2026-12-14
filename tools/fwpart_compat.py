@@ -265,8 +265,13 @@ def judge(cache, name, file, binary):
     verdict, difference = compared(earlier, translated["measure"])
     row.update(verdict="ok" if verdict == "same" else "differs", difference=difference)
     if verdict == "differs":
-        solids = translated["measure"]["solids"]
-        row["detail"] = f"volume {earlier.get('volume')} there, {solids['volume']} here"
+        solids, sheets = translated["measure"]["solids"], translated["measure"]["sheets"]
+        if earlier.get("volume") or solids["volume"]:
+            row["detail"] = f"volume {earlier.get('volume')} there, {solids['volume']} here"
+        else:
+            old_area = sum(sheet["meshArea"] or 0.0 for sheet in earlier.get("sheets", []))
+            row["detail"] = (f"sheet area {old_area} there ({len(earlier.get('sheets', []))} sheets),"
+                             f" {sheets['area']} here ({sheets['count']} sheets)")
     return row
 
 
