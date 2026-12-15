@@ -1,8 +1,9 @@
 //! Tests of the band of faces along a chain of their edges: each row of the table of new vertices on a planar rim
 //! (a mitre at a reflex and at a convex corner, an edge not chosen at a reflex and at a convex corner, a smooth chosen
 //! continuation, a square end, a closed chain and a ring edge), each relation of the band to the rest of the faces
-//! (apart, on whole edges, crossing, two chains meeting, an edge between two faces of one surface crossed, an edge to
-//! a face on another surface reached, a hole inside the band), the exact offset of a circle, and the failures; then the
+//! (apart, on whole edges, crossing, an edge between two faces of one surface crossed, an edge to a face on another
+//! surface reached, a hole inside the band), the union of the bands of two chains (passing each other, crossing, a
+//! ring offset through a mitre, coinciding), the exact offset of a circle, and the failures; then the
 //! band moved as a lip or a groove moves it against the extrusion of the band and a boolean, at each vertex of the
 //! table of the skin (a closed band, an end on the boundary of the rim, an end inside it at a vertex of four faces), a
 //! round between the rim and the wall built again on the moved band, a band across a cylinder, and a step that runs
@@ -13,13 +14,13 @@ use pm_face_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame, Line, Line2, PCurve, Surface, SurfaceEval};
 use std::f64::consts::PI;
 
-use pm_numerics::{Vec2, Vec3, cos, sin};
+use pm_numerics::{Vec2, Vec3, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, World};
 
 use crate::boolean_tests::{block, column, extruded};
 use crate::prelude::*;
-use crate::tests::{entity, rectangle, segment, sheet};
+use crate::tests::{circle, entity, rectangle, segment, sheet};
 use pm_naming::{Name, Token};
 
 use crate::{
@@ -274,18 +275,133 @@ fn a_hole_inside_the_band_stays_in_it_and_one_the_offset_crosses_is_too_wide() {
     );
 }
 
+/// The single face of the sheet `body`.
+fn only_face(world: &World, body: BodyId) -> FaceId {
+    world.body(body).faces().next().expect("one face").id()
+}
+
+/// The numbers of faces, edges and vertices of `body`.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+    let body = world.body(body);
+    (body.faces().count(), body.edges().count(), body.vertices().count())
+}
+
 #[test]
-fn the_bands_of_two_chains_that_meet_are_too_wide() {
-    // The strip of 10 × 3: the bands of width 2 along its two long edges overlap.
+fn the_bands_of_two_chains_that_pass_each_other_are_one_band_of_the_whole_strip() {
+    // The strip of 10 × 3: the bands of width 2 along its two long edges overlap between y = 1 and y = 2, and each
+    // offset lies inside the other band. Their union is the whole strip: one face, its four edges, and no new edge
+    // bounds it.
     let mut world = World::new();
     let body = sheet(&mut world, &[rectangle(10.0, 3.0)]);
-    let face = world.body(body).faces().next().expect("one face").id();
+    let face = only_face(&world, body);
     let bottom = edge_between(&world, body, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
     let top = edge_between(&world, body, Vec3::new(0.0, 3.0, 0.0), Vec3::new(10.0, 3.0, 0.0));
+    let band = world
+        .split_band(&[face], &[bottom, top], false, 2.0)
+        .expect("the union");
+    assert!((band_area(&world, &band) - 30.0).abs() < 1e-9);
+    assert_eq!(band.faces.len(), 1);
+    assert_eq!(band.sources, vec![]);
+    assert_eq!(band.chain, {
+        let mut chain = vec![bottom, top];
+        chain.sort_unstable();
+        chain
+    });
+    assert_eq!(counts(&world, body), (1, 4, 4));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn the_offsets_of_two_chains_that_cross_are_cut_and_bound_the_union_where_they_lie_outside_the_other_band() {
+    // The quadrilateral (0, 0), (10, 0), (10, 3), (0, 5), the bands of width 2 along its bottom and its top. The
+    // offset of the bottom, y = 2, and that of the top, y = 5 − x / 5 − 2·√1.04, cross at x = 5·c with
+    // c = 3 − 2·√1.04. Left of the crossing the triangle between them, of area 2.5·c², is in neither band; the
+    // rest of the face, 40 − 2.5·c², is the union, one face bounded by the two pieces of the offsets left of the
+    // crossing.
+    let mut world = World::new();
+    let body = sheet(
+        &mut world,
+        &[polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 3.0), (0.0, 5.0)])],
+    );
+    let face = only_face(&world, body);
+    let bottom = edge_between(&world, body, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+    let top = edge_between(&world, body, Vec3::new(10.0, 3.0, 0.0), Vec3::new(0.0, 5.0, 0.0));
+    let band = world
+        .split_band(&[face], &[bottom, top], false, 2.0)
+        .expect("the union");
+    let c = 3.0 - 2.0 * sqrt(1.04);
+    assert!((band_area(&world, &band) - (40.0 - 2.5 * c * c)).abs() < 1e-9);
+    assert_eq!(band.faces.len(), 1);
+    let sources: Vec<BandEdge> = band.sources.iter().map(|&(_, source)| source).collect();
+    assert!(
+        sources.len() == 2 && sources.contains(&BandEdge::Offset(bottom)) && sources.contains(&BandEdge::Offset(top)),
+        "{sources:?}"
+    );
+    assert!(has_vertex(&world, body, Vec3::new(5.0 * c, 2.0, 0.0)), "the crossing");
+    assert!(
+        !has_vertex(&world, body, Vec3::new(10.0, 2.0, 0.0)),
+        "the right side merged again"
+    );
+    // The four sides, the left one in three pieces, and the two pieces of the offsets.
+    assert_eq!(counts(&world, body), (2, 8, 7));
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn a_ring_offset_of_another_chain_through_a_mitre_is_cut_there_and_the_bands_are_united() {
+    // The square of 10 with a hole of radius r = 3·√2 − 2 around (5, 5). The band of width 2 along the bottom and
+    // the right side is the L of 100 − 8 · 8 = 36 with its mitre at (8, 2); the band along the hole is the annulus
+    // up to the radius 3·√2, which passes through the mitre and crosses the offsets at (2, 2) and (8, 8). The
+    // annulus holds the segments of the disc below y = 2 and right of x = 8, 2 · (18 · π / 4 − 9), in the L. The
+    // union: 36 + π · (18 − r²) − (9 · π − 18) = 54 + π · (12·√2 − 13), one face around the hole, and the face
+    // outside it.
+    let r = 3.0 * sqrt(2.0) - 2.0;
+    let mut world = World::new();
+    let hole = circle(Vec3::new(5.0, 5.0, 0.0), r, Direction::Against);
+    let body = sheet(&mut world, &[rectangle(10.0, 10.0), hole]);
+    let face = only_face(&world, body);
+    let bottom = edge_between(&world, body, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+    let right = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0));
+    let ring = world
+        .face(face)
+        .edges()
+        .find(|e| e.start().is_none())
+        .expect("the hole")
+        .id();
+    let band = world
+        .split_band(&[face], &[bottom, right, ring], false, 2.0)
+        .expect("the union");
+    let expected = 54.0 + PI * (12.0 * sqrt(2.0) - 13.0);
+    assert!(
+        (band_area(&world, &band) - expected).abs() < 1e-6,
+        "{} against {expected}",
+        band_area(&world, &band)
+    );
+    assert_eq!(band.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 2);
+    assert!(
+        !has_vertex(&world, body, Vec3::new(8.0, 2.0, 0.0)),
+        "the mitre lies inside the union"
+    );
+    for crossing in [Vec3::new(2.0, 2.0, 0.0), Vec3::new(8.0, 8.0, 0.0)] {
+        assert!(has_vertex(&world, body, crossing), "{crossing:?}");
+    }
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+}
+
+#[test]
+fn the_offsets_of_two_chains_that_coincide_are_too_wide() {
+    // The strip of 10 × 4: the offsets of the bands of width 2 along its two long edges coincide at y = 2.
+    let mut world = World::new();
+    let body = sheet(&mut world, &[rectangle(10.0, 4.0)]);
+    let face = only_face(&world, body);
+    let bottom = edge_between(&world, body, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+    let top = edge_between(&world, body, Vec3::new(0.0, 4.0, 0.0), Vec3::new(10.0, 4.0, 0.0));
     let failure = world
         .split_band(&[face], &[bottom, top], false, 2.0)
-        .expect_err("they meet");
+        .expect_err("they coincide");
     assert!(matches!(failure, BandError::TooWide(_, Some(_))), "{failure:?}");
+    assert_eq!(counts(&world, body), (1, 4, 4), "unchanged");
 }
 
 #[test]
@@ -383,15 +499,15 @@ fn an_edge_on_none_of_the_faces_or_on_two_is_refused() {
     );
 }
 
-/// The band moved along its normal by `distance` with every other face at rest, as the lip moves it
-/// ([`OperationsWorld::local_operation`]): the result, or the error.
+/// The band moved along its normal by `distance` on steps with every other face at rest, as the lip moves it
+/// ([`OperationsWorld::local_operation`], [`FaceImage::on_steps`]): the result, or the error.
 fn moved_band(world: &mut World, body: BodyId, band: &Band, distance: f64) -> Result<Vec<BodyId>, LocalOperationError> {
     let name = |cell: SkinCell<'_>| match cell {
         SkinCell::Body => Name::numbered(None, Token::Body, 1),
         SkinCell::Face(_, source) => source.clone(),
         SkinCell::Step(..) => Name::numbered(None, Token::Side, 1),
     };
-    world.local_operation(body, &band.faces, |_| FaceImage::offset(distance), name)
+    world.local_operation(body, &band.faces, |_| FaceImage::offset(distance).on_steps(), name)
 }
 
 /// The volume of a solid.

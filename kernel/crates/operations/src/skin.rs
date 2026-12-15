@@ -75,7 +75,7 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::merge;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side, special_surface};
 
 mod gap;
 #[cfg(test)]
@@ -2594,27 +2594,40 @@ fn edge_plan(
 /// intersection between its two ends, wherever the branch goes in between, which the places beside the edges or the
 /// points at its ends do not bound (the hidden arc of the rim of a column whose end a ball covers runs far beside the
 /// lens of the ball; the new edge between the side of a column and its end runs half around it). Where both offsets
-/// are analytic, so that each is its surface wherever that has points, their whole surfaces within the model space:
-/// the domain of each, a parameter without an end (a length along a plane or an axis, measured from the origin of its
-/// frame within the model space) within twice the extent of the model space; otherwise where they can meet as for any
-/// edge ([`search_region`]).
+/// are analytic, so that each is its surface wherever that has points, their whole surfaces within the model space
+/// ([`whole_domain`]); otherwise where they can meet as for any edge ([`search_region`]).
 fn drawn_region(a: &FacePlan, b: &FacePlan) -> Option<SearchRegion> {
     if !(a.surface.is_analytic() && b.surface.is_analytic()) {
         return search_region(a, b);
     }
-    let reach = Vec2::new(2.0 * MODEL_EXTENT, 2.0 * MODEL_EXTENT);
-    let within = |plan: &FacePlan| {
-        plan.surface
-            .domain(Box2::unbounded())
-            .range
-            .intersection(&Box2::new(-reach, reach))
-    };
     let extent = Vec3::new(MODEL_EXTENT, MODEL_EXTENT, MODEL_EXTENT);
     Some(SearchRegion {
-        uv_a: within(a),
-        uv_b: within(b),
+        uv_a: whole_domain(&a.surface),
+        uv_b: whole_domain(&b.surface),
         space: Box3::new(-extent, extent),
     })
+}
+
+/// The largest magnitude of a parameter without an end of an analytic surface (a length along a plane or an axis,
+/// measured from the origin of its frame within the model space) that a search on its whole surface covers: twice the
+/// extent of the model space, the distance across it.
+const PARAMETER_REACH: f64 = 2.0 * MODEL_EXTENT;
+
+/// The whole domain of the analytic surface `surface` within the model space: its domain, each parameter without an
+/// end within ±[`PARAMETER_REACH`].
+///
+/// # Preconditions
+/// `surface` is analytic.
+fn whole_domain(surface: &Surface) -> Box2 {
+    assert!(
+        surface.is_analytic(),
+        "only an analytic surface is its surface wherever it has points"
+    );
+    let reach = Vec2::new(PARAMETER_REACH, PARAMETER_REACH);
+    surface
+        .domain(Box2::unbounded())
+        .range
+        .intersection(&Box2::new(-reach, reach))
 }
 
 /// Where the offsets `a` and `b` can meet: their regions, in the space where both have points; none where that is empty.
@@ -3067,15 +3080,134 @@ fn met_with(
     pair.then(|| other.id())
 }
 
+/// The analytic surface of the step face at the step edge `edge` ([`special_surface`]), from its two images in `edges`
+/// (`index` the faces of the skin by their IDs) over the parameters of the edge, which the images keep; none where its
+/// side is the ruled loft.
+///
+/// # Preconditions
+/// `edge` is a step edge between two faces of the skin, and `edges` holds both its images.
+///
+/// # Cost
+/// That of [`special_surface`].
+fn step_side(
+    edge: EdgeRef<'_>,
+    index: &BTreeMap<FaceId, usize>,
+    edges: &BTreeMap<Image, &EdgePlan>,
+) -> Option<Surface> {
+    let lanes = lanes_in(edge, index);
+    let [a, b] = lanes[..] else {
+        panic!(
+            "a step edge lies between two faces of the skin, got {} lanes",
+            lanes.len()
+        );
+    };
+    let plan_of = |lane: LaneRef<'_>| -> &EdgePlan {
+        edges
+            .get(&Image::Step(edge.id(), lane.face().id()))
+            .expect("a step edge has an image on each of its faces")
+    };
+    let (on_a, on_b) = (plan_of(a), plan_of(b));
+    let range = (edge.t0(), edge.t1());
+    let images = [on_a, on_b].map(|plan| SideImage {
+        curve: &plan.curve,
+        range,
+        reversed: plan.reversed,
+    });
+    special_surface(
+        a,
+        range,
+        &images,
+        floored_tolerance(larger_tolerance(on_a.tol, on_b.tol)),
+    )
+}
+
+/// A corner of a step face at a vertex on a face beside it ([`step_corner`]): the curve, its range, whether it runs
+/// from the second point to the first, and its tolerance.
+struct StepCorner {
+    curve: Curve,
+    range: (f64, f64),
+    reversed: bool,
+    tol: f64,
+}
+
+/// The corner of a step face on its analytic surface `side` between the points `from` and `to`, on the offset `plan`
+/// of the face beside it: the piece between them of the branch of the intersection of the two surfaces that crosses the
+/// plane halfway between them perpendicular to the chord, through that crossing. It is sought within the box of the
+/// two points widened by the chord in space, on the whole surface of the side ([`whole_domain`]), and in the region of
+/// the offset of the face. None where the surfaces have no such branch or it misses a point by more than `tol` and
+/// its own tolerance.
+///
+/// # Preconditions
+/// `side` is analytic; `from` and `to` lie apart on both surfaces.
+///
+/// # Cost
+/// A projection of one point onto each surface, [`GeometricAlgorithmsSurface::branch_near`] (closed form or traced),
+/// two projections onto the branch.
+fn step_corner(side: &Surface, plan: &FacePlan, from: Vec3, to: Vec3, tol: f64) -> Option<StepCorner> {
+    let chord = to - from;
+    let along = chord.normalized()?;
+    let middle = from + chord * 0.5;
+    let on_side = whole_domain(side);
+    let region = SearchRegion {
+        uv_a: on_side,
+        uv_b: plan.region,
+        space: Box3::from_points([from, to]).expanded(chord.length()),
+    };
+    let guess = BranchGuess {
+        point: middle,
+        along,
+        uv_a: side.project(middle, on_side).0,
+        uv_b: plan.surface.project(middle, plan.region).0,
+    };
+    let found = side.branch_near(&plan.surface, &region, &guess, &[], tol).ok()??;
+    let branch = &found.branch;
+    let tol = floored_tolerance(larger_tolerance(tol, branch.tolerance()));
+    let on_branch = |point: Vec3| {
+        let (t, off) = branch.curve.project(point, branch.t0, branch.t1);
+        match classify(off, tol) {
+            Comparison::Less | Comparison::Within => Some(t),
+            Comparison::Greater => None,
+        }
+    };
+    let (t_from, t_to) = (on_branch(from)?, on_branch(to)?);
+    let reversed = compare_parameters(t_to, t_from) == Comparison::Less;
+    let range = if reversed { (t_to, t_from) } else { (t_from, t_to) };
+    // The piece through the crossing: on a branch that closes, the other piece is the rest of its period. A crossing
+    // at a point is no piece between them.
+    let through = match (
+        compare_parameters(range.0, found.at),
+        compare_parameters(found.at, range.1),
+    ) {
+        (Comparison::Less, Comparison::Less) => true,
+        (Comparison::Within, _) | (_, Comparison::Within) => return None,
+        (Comparison::Less | Comparison::Greater, Comparison::Less | Comparison::Greater) => false,
+    };
+    let range = match (through, branch.ends, branch.curve.period()) {
+        (true, _, _) => range,
+        (false, BranchEnds::Closed, Some(period)) => (range.1, range.0 + period),
+        (false, _, _) => return None,
+    };
+    let reversed = reversed != !through;
+    Some(StepCorner {
+        curve: branch.curve.clone(),
+        range,
+        reversed,
+        tol,
+    })
+}
+
 /// The new points of `vertex` where a step edge ends at it ([`VertexPlan`]), by the rule of steps: a vertex of the
 /// result is where the images of its faces meet. Every corner of a face ends at its point ([`corner_point`], `at`):
 /// at a step, where the image of the step on the face meets the other edge of the corner; elsewhere where the images
 /// of the faces of its two edges meet. An edge lies where both its faces are, so a new edge whose two corners end at
 /// different points ends at the one it reaches first along its new curve towards the vertex; where they end at one
 /// point, the edge ends there. A corner without a point and without a step leaves its edges to the corners of their
-/// other faces. Where the two edges of a corner of a face end at different points, the line between them is an edge of
-/// that face and of a step face; lines with the same ends are one edge, which every step face at the vertex closes and
-/// which has exactly two faces.
+/// other faces. Where the two edges of a corner of a face end at different points, the corner between them is an edge
+/// of that face and of a step face; corners with the same ends are one edge, which every step face at the vertex closes
+/// and which has exactly two faces. It lies on both: on the section of the analytic surface of the step face
+/// ([`step_side`]) with the offset of the face, between its two points ([`step_corner`]). The line between them is that
+/// section where the offset of the face holds it (a face along which the step rises), and the only corner of a step
+/// face on the ruled loft, which its line at the end of the edge closes, and of two step faces.
 ///
 /// | Corners of the faces of an edge | Its end |
 /// |---|---|
@@ -3087,11 +3219,12 @@ fn met_with(
 /// [`SkinError::VertexSplits`] where a corner with a step has no point, a new edge does not run through the point of
 /// a corner of its face, two points of an edge have one parameter on its new curve, or an end of a new edge has no
 /// point; [`SkinError::Steps`] with the step whose face does not close: its images end at one point, or its end at the
-/// vertex is no edge of exactly two faces, or such an edge does not lie on the offset of its face.
+/// vertex is no edge of exactly two faces, or such an edge has no curve on the offset of its face.
 ///
 /// # Cost
 /// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve on
-/// a face.
+/// a face; per corner of a step whose line the offset of the face does not hold, the analytic surface of the step and
+/// the branch of its section with that offset.
 fn step_vertex_plan(
     vertex: &Node<'_>,
     at: &VertexPoints<'_>,
@@ -3253,26 +3386,55 @@ fn step_vertex_plan(
             return Err(failed);
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
-        let (curve, length) = line_between(from, to).ok_or(failed)?;
+        let (line, length) = line_between(from, to).ok_or(failed)?;
         let tol = floored_tolerance(larger_tolerance(points[ends[0]].1, points[ends[1]].1));
-        let mut on_offsets = Vec::with_capacity(on_faces.len());
-        for (face, lane) in on_faces {
-            let plan = &faces[index[&face]].1;
-            let (pcurve, off) = on_side(&plan.surface, &curve, (0.0, length), false).ok_or(failed)?;
-            match classify(off, tol) {
-                Comparison::Less | Comparison::Within => {}
-                Comparison::Greater => return Err(failed),
+        // The curves of a corner on the offsets of its faces, where it lies on each within `tol`.
+        let on_offsets = |curve: &Curve, range: (f64, f64), tol: f64| -> Option<Vec<(FaceId, Hang, PCurve)>> {
+            on_faces
+                .iter()
+                .map(|&(face, lane)| {
+                    let (pcurve, off) = on_side(&faces[index[&face]].1.surface, curve, range, false)?;
+                    match classify(off, tol) {
+                        Comparison::Less | Comparison::Within => Some((face, Hang::After(lane), pcurve)),
+                        Comparison::Greater => None,
+                    }
+                })
+                .collect()
+        };
+        let corner = match on_offsets(&line, (0.0, length), tol) {
+            Some(on) => CornerPlan {
+                ends,
+                curve: line,
+                range: (0.0, length),
+                faces: on,
+                steps: on_steps,
+                tol,
+            },
+            None => {
+                let (&[step], &[(face, _)]) = (on_steps.as_slice(), on_faces.as_slice()) else {
+                    return Err(failed);
+                };
+                let edge = corners
+                    .iter()
+                    .flat_map(|corner| [corner.into, corner.out])
+                    .map(|lane| lane.edge())
+                    .find(|edge| edge.id() == step)
+                    .expect("a step closed at the vertex is an edge of a corner there");
+                let side = step_side(edge, index, edges).ok_or(failed)?;
+                let section = step_corner(&side, &faces[index[&face]].1, from, to, tol).ok_or(failed)?;
+                let tol = floored_tolerance(larger_tolerance(tol, section.tol));
+                let on = on_offsets(&section.curve, section.range, tol).ok_or(failed)?;
+                CornerPlan {
+                    ends: if section.reversed { [ends[1], ends[0]] } else { ends },
+                    curve: section.curve,
+                    range: section.range,
+                    faces: on,
+                    steps: on_steps,
+                    tol,
+                }
             }
-            on_offsets.push((face, Hang::After(lane), pcurve));
-        }
-        planned.push(CornerPlan {
-            ends,
-            curve,
-            range: (0.0, length),
-            faces: on_offsets,
-            steps: on_steps,
-            tol,
-        });
+        };
+        planned.push(corner);
     }
     Ok(VertexPlan {
         points,

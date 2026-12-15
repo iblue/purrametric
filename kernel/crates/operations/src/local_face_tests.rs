@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, Frame, SurfaceEval};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, SurfaceEval};
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -322,6 +322,111 @@ fn a_step_on_steps_stands_where_it_bounds_what_the_face_adds_or_takes_away() {
         assert!(near(volume, case.volume), "{}: {volume}", case.volume);
         assert_eq!(world.body(result[0]).faces().count(), case.faces, "{}", case.volume);
     }
+}
+
+/// The prism of 20 × 10 in x and z with a channel of radius 4 about the line x = 14, z = 0 along y, extruded from
+/// y = −5 · `n` to y = −5 · (`n` + 1): its top is the plane z = 0 from x = 0 to 10 and from 18 to 20.
+fn channelled(world: &mut World, n: u32) -> BodyId {
+    let depth = 5.0;
+    let y = -depth * f64::from(n);
+    let corners: Vec<Vec3> = [
+        (0.0, -10.0),
+        (20.0, -10.0),
+        (20.0, 0.0),
+        (18.0, 0.0),
+        (10.0, 0.0),
+        (0.0, 0.0),
+    ]
+    .iter()
+    .map(|&(x, z)| Vec3::new(x, y, z))
+    .collect();
+    let line = |k: usize| segment(corners[k], corners[k + 1], k as u32 + 1);
+    // The lower half of the circle, from (18, 0) down to (10, 0): the angles from 2π back to π.
+    let channel = ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(14.0, y, 0.0), -Vec3::Y, Vec3::X).expect("not parallel"),
+            CHANNEL_RADIUS,
+        )),
+        t0: PI,
+        t1: 2.0 * PI,
+        direction: Direction::Against,
+        name: entity(4),
+    };
+    let profile = ProfileLoop {
+        segments: vec![
+            line(0),
+            line(1),
+            line(2),
+            channel,
+            line(4),
+            segment(corners[5], corners[0], 6),
+        ],
+        corners,
+    };
+    let frame = Frame::new(Vec3::new(0.0, y, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    extruded_from(world, n + 1, frame, &[profile], depth)
+}
+
+/// The radius of the channel of [`channelled`].
+const CHANNEL_RADIUS: f64 = 4.0;
+
+#[test]
+fn a_step_that_ends_on_a_curved_face_closes_along_its_section_with_that_face() {
+    // Two channelled prisms side by side, y from 0 to −5 and from −5 to −10, their faces apart. The left top of the
+    // first sunk by 1.1 on steps: a step stands at y = −5 beside the top at rest, and the top meets the front, the
+    // left side and the channel, which stand along the move at the edges. The step ends on the channel along the arc
+    // of the circle of radius 4 in the plane y = −5, from (10, −5, 0) down to where the channel reaches z = −1.1, at
+    // x = 14 − √(16 − 1.21); on the left side along a line. Taken away: the box 10 × 5 × 1.1 and the sliver between
+    // x = 10 and the channel, 5 · (4 · 1.1 − (0.55 · √(16 − 1.21) + 8 · asin(1.1 / 4))).
+    let mut world = World::new();
+    let [a, b] = [0, 1].map(|n| channelled(&mut world, n));
+    let done = world
+        .boolean(a, &[b], BoolOp::Unite)
+        .expect("two prisms that share a face unite");
+    let [body] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    let before = world.body(body).mass_properties(1e-9).expect("converges").volume;
+    assert!(near(before, 10.0 * (200.0 - 8.0 * PI)), "{before}");
+    let sunk = facing_where(&world, body, Vec3::Z, |p| p.x < 10.0 && p.y > -5.0 && p.z.abs() < 1e-9);
+    let image = FaceImage::offset(-1.1).on_steps();
+    let result = moved_by(&mut world, body, |face| {
+        if face == sunk {
+            image.clone()
+        } else {
+            FaceImage::identity()
+        }
+    })
+    .expect("the step closes on the channel");
+    let root = sqrt(16.0 - 1.21);
+    let sliver = 4.0 * 1.1 - (0.55 * root + 8.0 * pm_numerics::asin(1.1 / 4.0));
+    let expected = before - 10.0 * 5.0 * 1.1 - 5.0 * sliver;
+    let volume = volume_of_one(&world, &result);
+    assert!(near(volume, expected), "{volume} against {expected}");
+    let solid = world.body(result[0]);
+    for corner in [
+        Vec3::new(10.0, -5.0, 0.0),
+        Vec3::new(14.0 - root, -5.0, -1.1),
+        Vec3::new(0.0, -5.0, -1.1),
+    ] {
+        assert!(
+            solid.vertices().any(|v| v.point().coincides(corner, 1e-9)),
+            "{corner:?}"
+        );
+    }
+    let arc = solid
+        .edges()
+        .find(|e| {
+            e.vertices()
+                .any(|v| v.point().coincides(Vec3::new(10.0, -5.0, 0.0), 1e-9))
+                && e.vertices().any(|v| v.point().z < -1.0)
+        })
+        .expect("the edge from the top of the channel down to the floor of the step");
+    let middle = arc.curve().eval((arc.t0() + arc.t1()) / 2.0);
+    assert!(
+        (middle.dist(Vec3::new(14.0, -5.0, 0.0)) - CHANNEL_RADIUS).abs() < 1e-9 && (middle.y + 5.0).abs() < 1e-9,
+        "on the circle of the channel in the plane of the step: {middle:?}"
+    );
 }
 
 /// The union of the blocks `boxes` (each from its first to its second corner) as the boolean leaves it, without merging:

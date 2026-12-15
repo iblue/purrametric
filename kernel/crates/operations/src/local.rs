@@ -33,8 +33,10 @@
 //! 4. **The offset of the solid** without them, the faces under their images.
 //! 5. **Built again** ([`crate::blend::blend_again`]), layer by layer from layer 0 up, each on the result of the one
 //!    before ([`built_again`]). A band is the blend of the edges between its two supports, so in the result it is the
-//!    blend of the edges between the faces that carry the names of its supports, which every face keeps under the
-//!    operation and every blend built again keeps, whatever the operation made of those edges: a band that is of the
+//!    blend of the edges between the faces that descend from its supports by their names ([`Descent`],
+//!    [`is_support`]), which every face keeps under the operation and every blend built again keeps, and a face the
+//!    regularization merged with a face beside it holds with the name of that face, whatever the operation made of
+//!    those edges: a band that is of the
 //!    blend of all its supports share ([`leads`]) is built on all of them in every solid of the result, and is gone
 //!    where there is none; a chain with a band beside an edge its supports share and that was left sharp, with one of
 //!    two different blends between the same faces or with a course is told apart by its one path ([`chain_path`]),
@@ -659,9 +661,12 @@ fn without_blends(
         };
         for chain in &unblended.chains {
             let spines = spines_of(&unblended, chain);
-            let pairs: Vec<[Name; 2]> = spines
+            // The faces by their names in the solid without the blends, and in the result as the operation names them.
+            let as_named = |f: FaceId| work.face(f).name().clone();
+            let in_result = |f: FaceId| name(SkinCell::Face(place.given_face(f), work.face(f).name()));
+            let pairs: Vec<[Descent; 2]> = spines
                 .iter()
-                .map(|s| s.supports.map(|f| work.face(f).name().clone()))
+                .map(|s| s.supports.map(|f| Descent::of(&work, body, f, as_named)))
                 .collect();
             // A band that is not of the blend of all its supports share is found by the path of its chain: its sharp
             // edges are that path by the names of its supports and, among several such paths, by the faces at its
@@ -674,26 +679,18 @@ fn without_blends(
             };
             let here = ends
                 .as_ref()
-                .map(|ends| ends.each_ref().map(|faces| names_of(&work, faces)));
+                .map(|ends| ends.each_ref().map(|faces| Descent::all(&work, body, faces, as_named)));
             if !spines.iter().all(|spine| bands.is_of_all_edges(spine))
                 && chain_path(&work, body, &pairs, chain.closed, here.as_ref()) != Some(sharp)
             {
                 return Err(in_the_way(chain.rounds[0]));
             }
             if let Some(ends) = ends {
-                let named = ends.map(|faces| {
-                    let mut names: Vec<Name> = faces
-                        .iter()
-                        .map(|&f| name(SkinCell::Face(place.given_face(f), work.face(f).name())))
-                        .collect();
-                    names.sort();
-                    names.dedup();
-                    names
-                });
+                let named = ends.map(|faces| Descent::all(&work, body, &faces, in_result));
                 bands.ends.insert(chain.rounds[0], named);
             }
-            for (spine, pair) in spines.iter().zip(&pairs) {
-                let named = [0, 1].map(|k| name(SkinCell::Face(place.given_face(spine.supports[k]), &pair[k])));
+            for spine in &spines {
+                let named = spine.supports.map(|f| Descent::of(&work, body, f, in_result));
                 bands.supports.insert(spine.round, named);
             }
         }
@@ -931,14 +928,16 @@ fn take_out(work: &mut World, place: &mut Place, layer: &[FaceId]) -> Result<Unb
 /// What a local operation knows of the bands of one layer it took out, per band by its face ([`Spine::round`]).
 #[derive(Clone, Debug, Default)]
 struct Bands {
-    /// The names of the two supports of the band in the result, as the operation names them, the left one first.
-    supports: BTreeMap<FaceId, [Name; 2]>,
+    /// The two supports of the band as their descendants are found in the result by the names the operation gives
+    /// ([`Descent`]), the left one first.
+    supports: BTreeMap<FaceId, [Descent; 2]>,
     /// The bands that are the blend of all their supports share ([`leads`]), each with the band that stands for it
     /// and for those like it on the same supports.
     lead: BTreeMap<FaceId, FaceId>,
-    /// Per chain that does not close, by its first band, the names in the result of the faces its two ends lay on
-    /// ([`chain_ends`]), the start first: what tells its path from another with the names of its supports.
-    ends: BTreeMap<FaceId, [Vec<Name>; 2]>,
+    /// Per chain that does not close, by its first band, the faces its two ends lay on ([`chain_ends`]) as their
+    /// descendants are found in the result ([`Descent`]), the start first: what tells its path from another with the
+    /// names of its supports.
+    ends: BTreeMap<FaceId, [Vec<Descent>; 2]>,
 }
 
 impl Bands {
@@ -977,8 +976,8 @@ impl Bands {
 /// of its chain.
 ///
 /// # Cost
-/// O(bands²) comparisons of supports and sections, and per band of a group the search of the edges of the body for
-/// the two supports, O(edges).
+/// O(bands²) comparisons of supports and sections, and per band of a group the descent of its two supports
+/// ([`Descent::of`], O(faces)) and the search of the edges of the body for them, O(edges).
 fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, FaceId> {
     // A face of the result is found by its name, so the supports of a band are what their names say.
     let named = |spine: &Spine| spine.supports.map(|f| world.face(f).name());
@@ -1002,7 +1001,10 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
         }
         let mut under: Vec<EdgeId> = group().flat_map(|other| other.edges.iter().copied()).collect();
         under.sort_unstable();
-        if under == edges_between(world, body, named(spine)) {
+        let pair = spine
+            .supports
+            .map(|f| Descent::of(world, body, f, |g| world.face(g).name().clone()));
+        if under == edges_between(world, body, [&pair[0], &pair[1]]) {
             let first = group()
                 .map(|other| other.round)
                 .min()
@@ -1015,8 +1017,9 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
 
 /// Builds the blends of one layer of T again, taken out of the solid given in `world` (`unblended`), on the results
 /// `offset` of the operation in `work`, as the layers below have left them. The edges of a band are those between the
-/// faces with the names of its supports (`bands`, as the operation names them) ([`placed`]): all of them in every
-/// result for a band that is the blend of all its supports share, and those on the one path of its chain otherwise. A
+/// faces that descend from its supports (`bands`, by the names the operation gives; [`is_support`]) ([`placed`]): all
+/// of them in every result for a band that is the blend of all its supports share, and those on the one path of its
+/// chain otherwise. A
 /// band whose supports share no edge is gone with its edge. Each blend is built on its edges with its cross section,
 /// its name and the names of its corner faces and end faces (`name` gives the name of a face of the result after the
 /// face taken out and its name). The layers built again are the rounds of one blend: a blend goes on from its edges
@@ -1045,22 +1048,22 @@ fn built_again(
     let mut rebuilt: BTreeMap<BodyId, Vec<Spine>> = BTreeMap::new();
     for chain in &unblended.chains {
         let spines = spines_of(unblended, chain);
-        let pairs: Vec<[Name; 2]> = spines.iter().map(|s| bands.supports[&s.round].clone()).collect();
+        let pairs: Vec<[Descent; 2]> = spines.iter().map(|s| bands.supports[&s.round].clone()).collect();
         let Some(found) = placed(work, offset, bands, chain, &spines, &pairs) else {
             return Err(in_the_way(chain.rounds[0]));
         };
         for (result, spine, [a, b], edges) in found {
-            let named = |n: &Name| {
+            let named = |side: usize| {
                 work.edge(edges[0])
                     .faces()
-                    .find(|f| f.name() == n)
-                    .expect("the edges between two names lie between faces of those names")
+                    .find(|f| is_support(f.name(), [a, b], side))
+                    .expect("the edges between two supports lie between faces that are those supports")
                     .id()
             };
             let blend_name = world.face(spine.round).name().clone();
             let mut spine = Spine {
                 round: spine.round,
-                supports: [named(a), named(b)],
+                supports: [named(0), named(1)],
                 section: spine.section.clone(),
                 name: Some(name(SkinCell::Face(spine.round, &blend_name))),
                 edges,
@@ -1101,11 +1104,11 @@ fn built_again(
 
 /// A band of a chain at its place in the results of an operation ([`placed`]): the result, the spine of the band, the
 /// names of its supports and its edges there.
-type Placed<'u> = (BodyId, &'u Spine, &'u [Name; 2], Vec<EdgeId>);
+type Placed<'u> = (BodyId, &'u Spine, &'u [Descent; 2], Vec<EdgeId>);
 
 /// The edges of the bands of `chain`, a chain of a layer taken out with the spines `spines` and the names of their
-/// supports `pairs`, in the results `offset` of an operation: the edges between the faces named as the supports of
-/// each band.
+/// supports `pairs`, in the results `offset` of an operation: the edges between the faces that are the supports of
+/// each band by their names ([`is_support`]).
 ///
 /// - Where the chain has one path in one result ([`chain_path`]: by the names of its supports and, among several
 ///   paths with them, by the faces its two ends lay on) that holds every edge its bands could take, each band lies on
@@ -1131,9 +1134,9 @@ fn placed<'u>(
     bands: &Bands,
     chain: &BandChain,
     spines: &[&'u Spine],
-    pairs: &'u [[Name; 2]],
+    pairs: &'u [[Descent; 2]],
 ) -> Option<Vec<Placed<'u>>> {
-    let between = |pair: &[Name; 2], result: BodyId| edges_between(work, result, [&pair[0], &pair[1]]);
+    let between = |pair: &[Descent; 2], result: BodyId| edges_between(work, result, [&pair[0], &pair[1]]);
     let ends = bands.ends.get(&chain.rounds[0]);
     let path = offset
         .iter()
@@ -1198,13 +1201,13 @@ fn spines_of<'u>(unblended: &'u Unblended, chain: &BandChain) -> Vec<&'u Spine> 
         .collect()
 }
 
-/// The path of a chain of blends through the body `body`: `pairs` holds per band of the chain, in its order, the
-/// names of its supports, the left one first. The lanes of a band are those of a face named like its left support on
-/// the edges between faces of the two names ([`edges_between`]), and a path is a run of them through every band
-/// ([`paths_of`]). Where several paths go through every band, the path of the chain is the one that starts on a face
-/// with one of the names `ends[0]` and ends on a face with one of the names `ends[1]`: the faces the two ends of the
-/// chain lay on ([`chain_ends`]). An end with no name says nothing; without `ends` (a chain that closes) the names
-/// of the supports alone tell the path.
+/// The path of a chain of blends through the body `body`: `pairs` holds per band of the chain, in its order, its
+/// supports as their descendants are found by name ([`Descent`]), the left one first. The lanes of a band are those of the face that is its left support
+/// ([`is_support`]) on the edges between its supports ([`edges_between`]), and a path is a run of them through every
+/// band ([`paths_of`]). Where several paths go through every band, the path of the chain is the one that starts on a
+/// face that descends from one of `ends[0]` and ends on a face that descends from one of `ends[1]`: the faces the two
+/// ends of the chain lay on ([`chain_ends`]). An end with no name says nothing; without `ends` (a chain that closes)
+/// the names of the supports alone tell the path.
 ///
 /// | Paths by the names of the supports | Among them between the faces at the ends | The path |
 /// |---|---|---|
@@ -1222,22 +1225,25 @@ fn spines_of<'u>(unblended: &'u Unblended, chain: &BandChain) -> Vec<&'u Spine> 
 fn chain_path(
     world: &World,
     body: BodyId,
-    pairs: &[[Name; 2]],
+    pairs: &[[Descent; 2]],
     closed: bool,
-    ends: Option<&[Vec<Name>; 2]>,
+    ends: Option<&[Vec<Descent>; 2]>,
 ) -> Option<Vec<Vec<EdgeId>>> {
     let lanes: Vec<Vec<LeftLane>> = pairs
         .iter()
         .map(|[a, b]| {
             let edges = edges_between(world, body, [a, b]);
-            left_lanes(world, &edges, |f| world.face(f).name() == a)
+            left_lanes(world, &edges, |f| is_support(world.face(f).name(), [a, b], 0))
         })
         .collect::<Option<_>>()?;
     let mut paths = paths_of(&lanes, closed);
     if let (true, Some(ends)) = (paths.len() > 1, ends) {
-        // Whether the faces `found` at an end of a path hold a face the end of the chain lay on.
-        let holds = |found: &[FaceId], names: &[Name]| {
-            names.is_empty() || found.iter().any(|&face| names.contains(world.face(face).name()))
+        // Whether a face among `found` at an end of a path descends from a face the end of the chain lay on.
+        let holds = |found: &[FaceId], at_end: &[Descent]| {
+            at_end.is_empty()
+                || found
+                    .iter()
+                    .any(|&face| at_end.iter().any(|end| end.held_by(world.face(face).name())))
         };
         paths.retain(|path| {
             chain_ends(world, pairs, path).is_some_and(|[start, end]| holds(&start, &ends[0]) && holds(&end, &ends[1]))
@@ -1248,28 +1254,32 @@ fn chain_path(
 }
 
 /// The faces at the two ends of the path `path` of a chain of blends, per band its edges in the order of the chain,
-/// with the names `pairs` of the supports of each band, the left one first: at the vertex where the lane of the left
-/// support on the first edge starts and at the vertex where that on the last edge ends, the faces that are named as
-/// neither support of the band there, ascending. They name the path among the edges between its supports as the faces
-/// at its ends name an edge among those between two faces. None where an end is no vertex (a ring), the path has no
-/// edge, or an edge has no lane in a face named as the left support.
+/// with the supports `pairs` of each band by name ([`Descent`]), the left one first: at the vertex where the lane of the left
+/// support on the first edge starts and at the vertex where that on the last edge ends, the faces that are neither
+/// support of the band there ([`is_support`]), ascending. They name the path among the edges between its supports as
+/// the faces at its ends name an edge among those between two faces. None where an end is no vertex (a ring), the
+/// path has no edge, or an edge has no lane in the face that is the left support.
 ///
 /// # Preconditions
 /// `path` and `pairs` have one entry per band.
 ///
 /// # Cost
 /// The lanes of two edges and the faces at two vertices.
-fn chain_ends(world: &World, pairs: &[[Name; 2]], path: &[Vec<EdgeId>]) -> Option<[Vec<FaceId>; 2]> {
+fn chain_ends(world: &World, pairs: &[[Descent; 2]], path: &[Vec<EdgeId>]) -> Option<[Vec<FaceId>; 2]> {
     assert!(
         path.len() == pairs.len(),
         "a path has the edges of every band of its chain"
     );
-    let left_lane =
-        |edge: EdgeId, pair: &[Name; 2]| world.edge(edge).lanes().find(|lane| lane.face().name() == &pair[0]);
-    let beside = |vertex: pm_topology::VertexRef<'_>, pair: &[Name; 2]| -> Vec<FaceId> {
+    let left_lane = |edge: EdgeId, [a, b]: &[Descent; 2]| {
+        world
+            .edge(edge)
+            .lanes()
+            .find(|lane| is_support(lane.face().name(), [a, b], 0))
+    };
+    let beside = |vertex: pm_topology::VertexRef<'_>, [a, b]: &[Descent; 2]| -> Vec<FaceId> {
         let mut faces: Vec<FaceId> = vertex
             .faces()
-            .filter(|face| face.name() != &pair[0] && face.name() != &pair[1])
+            .filter(|face| !is_support(face.name(), [a, b], 0) && !is_support(face.name(), [a, b], 1))
             .map(|face| face.id())
             .collect();
         faces.sort_unstable();
@@ -1282,12 +1292,63 @@ fn chain_ends(world: &World, pairs: &[[Name; 2]], path: &[Vec<EdgeId>]) -> Optio
     Some([beside(start, first), beside(end, last)])
 }
 
-/// The names of `faces` in `world`, ascending, each once.
-fn names_of(world: &World, faces: &[FaceId]) -> Vec<Name> {
-    let mut names: Vec<Name> = faces.iter().map(|&face| world.face(face).name().clone()).collect();
-    names.sort();
-    names.dedup();
-    names
+/// A face of the solid before a local operation as the faces that descend from it are found in a result by their
+/// names: those whose names hold its name ([`Name::holds`]: a face the regularization merged with a face beside it
+/// holds the names of both) and none of `apart`, the other names of faces of the solid before that held its name (a
+/// piece of the face merged with another face before the operation), since a face that holds one of those descends
+/// from that face. Without merges it is the face of its name.
+///
+/// Invariant: every name of `apart` is the name of a face of the solid before whose name there held the name of this
+/// face and was another; `apart` is ascending and holds each name once. Established by [`Descent::of`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Descent {
+    name: Name,
+    apart: Vec<Name>,
+}
+
+impl Descent {
+    /// The face `face` of the body `body` of `world` as its descendants are found, every face under the name `named`
+    /// gives it: in the solid itself its own name, in a result the name the operation gives it.
+    ///
+    /// # Cost
+    /// Per face of the body a lookup of the parts of one name among those of another; `named` per face found.
+    fn of(world: &World, body: BodyId, face: FaceId, named: impl Fn(FaceId) -> Name) -> Descent {
+        let own = world.face(face).name();
+        let mut apart: Vec<Name> = world
+            .body(body)
+            .faces()
+            .filter(|other| other.name() != own && other.name().holds(own))
+            .map(|other| named(other.id()))
+            .collect();
+        apart.sort();
+        apart.dedup();
+        Descent {
+            name: named(face),
+            apart,
+        }
+    }
+
+    /// The faces `faces` of the body `body` as their descendants are found ([`Descent::of`]), ascending, each once.
+    ///
+    /// # Cost
+    /// [`Descent::of`] per face.
+    fn all(world: &World, body: BodyId, faces: &[FaceId], named: impl Fn(FaceId) -> Name) -> Vec<Descent> {
+        let mut found: Vec<Descent> = faces
+            .iter()
+            .map(|&face| Descent::of(world, body, face, &named))
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// Whether a face named `name` descends from this face: its name holds this name and none of `apart`.
+    ///
+    /// # Cost
+    /// A lookup of the parts of one name among those of another per name of `apart` and one more.
+    fn held_by(&self, name: &Name) -> bool {
+        name.holds(&self.name) && !self.apart.iter().any(|other| name.holds(other))
+    }
 }
 
 /// The layers of the blends `taken` of `world` that a local operation takes out (T), the lowest first, each ascending.
@@ -1525,18 +1586,30 @@ fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(
     names
 }
 
-/// The edges of `body` between a face named `names[0]` and one named `names[1]`, ascending.
+/// Whether a face named `face` is the support `pair[side]` of a band whose supports are `pair`: it descends from that
+/// support ([`Descent::held_by`]) and not from the other, as a face merged from both supports would.
 ///
 /// # Cost
-/// O(edges of the body), a comparison of names per face of an edge, and a sort of the edges found.
-fn edges_between(world: &World, body: BodyId, names: [&Name; 2]) -> Vec<EdgeId> {
+/// That of [`Descent::held_by`], twice.
+fn is_support(face: &Name, pair: [&Descent; 2], side: usize) -> bool {
+    pair[side].held_by(face) && !pair[1 - side].held_by(face)
+}
+
+/// The edges of `body` between the faces that are the supports `names` ([`is_support`]), ascending.
+///
+/// # Cost
+/// O(edges of the body), [`is_support`] per face of an edge, and a sort of the edges found.
+fn edges_between(world: &World, body: BodyId, names: [&Descent; 2]) -> Vec<EdgeId> {
     let mut found: Vec<EdgeId> = world
         .body(body)
         .edges()
         .filter(|e| {
             let mut faces = e.faces().map(|f| f.name());
             match (faces.next(), faces.next(), faces.next()) {
-                (Some(p), Some(q), None) => (p == names[0] && q == names[1]) || (p == names[1] && q == names[0]),
+                (Some(p), Some(q), None) => {
+                    (is_support(p, names, 0) && is_support(q, names, 1))
+                        || (is_support(p, names, 1) && is_support(q, names, 0))
+                }
                 _ => false,
             }
         })
@@ -1566,6 +1639,58 @@ pub(crate) mod tests {
     };
     use crate::prelude::*;
     use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, SectionCourses};
+
+    #[test]
+    fn a_face_is_a_support_where_it_descends_from_that_support_and_not_from_the_other() {
+        let [a, b, step] = [1, 2, 3].map(|k| Name::numbered(None, Token::Face, k));
+        let alone = |name: &Name| Descent {
+            name: name.clone(),
+            apart: Vec::new(),
+        };
+        let (da, db) = (alone(&a), alone(&b));
+        let pair = [&da, &db];
+        // The general case: a face of the name of a support is that support.
+        assert!(is_support(&a, pair, 0) && !is_support(&a, pair, 1) && is_support(&b, pair, 1));
+        // Merged with a face beside it, it holds the name still and is the support.
+        let merged = Name::merged(vec![a.clone(), step.clone()]);
+        assert!(is_support(&merged, pair, 0) && !is_support(&merged, pair, 1));
+        // Merged from both supports it is neither, and so is a face of another name.
+        let both = Name::merged(vec![a.clone(), b.clone()]);
+        assert!(!is_support(&both, pair, 0) && !is_support(&both, pair, 1));
+        assert!(!is_support(&step, pair, 0) && !is_support(&step, pair, 1));
+    }
+
+    #[test]
+    fn a_face_descends_from_the_face_whose_name_it_holds_and_not_from_one_merged_from_a_piece_of_it_before() {
+        // Three sides of a block named a, b and c, a fourth merged from a piece of a and from d before the operation.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let [a, b, c, d, step] = [1, 2, 3, 4, 5].map(|k| Name::numbered(None, Token::Face, k));
+        let piece = Name::merged(vec![a.clone(), d.clone()]);
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        for (&face, name) in faces.iter().zip([&a, &b, &c, &piece]) {
+            world.face_mut(face).set_name(name.clone());
+        }
+        let as_named = |f: FaceId| world.face(f).name().clone();
+        let of_a = Descent::of(&world, body, faces[0], as_named);
+        assert_eq!(
+            of_a.apart,
+            vec![piece.clone()],
+            "the name of the face merged from a piece of a"
+        );
+        // The general case: a face of its name, merged with a face beside it or not.
+        assert!(of_a.held_by(&a) && of_a.held_by(&Name::merged(vec![a.clone(), step.clone()])));
+        // The face merged from a piece of it before, merged again or not, descends from that face.
+        assert!(!of_a.held_by(&piece) && !of_a.held_by(&Name::merged(vec![a.clone(), d.clone(), step.clone()])));
+        // That face is found by its own name, which no other name held: without merges, the face of its name.
+        let of_piece = Descent::of(&world, body, faces[3], as_named);
+        assert!(of_piece.apart.is_empty() && of_piece.held_by(&piece) && !of_piece.held_by(&a));
+        let of_b = Descent::of(&world, body, faces[1], as_named);
+        assert!(of_b.apart.is_empty() && of_b.held_by(&b) && !of_b.held_by(&c));
+        // The faces at an end, ascending, each once.
+        let ends = Descent::all(&world, body, &[faces[1], faces[0], faces[1]], as_named);
+        assert_eq!(ends, vec![of_a, of_b]);
+    }
 
     fn named(token: Token, n: u32) -> Name {
         Name::numbered(None, token, n)
@@ -3017,12 +3142,14 @@ pub(crate) mod tests {
             .spines
             .iter()
             .map(|spine| {
-                let names = spine.supports.map(|s| world.face(s).name().clone());
+                let names = spine
+                    .supports
+                    .map(|s| Descent::of(&world, body, s, |f| world.face(f).name().clone()));
                 let edges = edges_between(&work, sharp[0], [&names[0], &names[1]]);
-                let named = |n: &Name| {
+                let named = |n: &Descent| {
                     work.edge(edges[0])
                         .faces()
-                        .find(|f| f.name() == n)
+                        .find(|f| n.held_by(f.name()))
                         .expect("a support")
                         .id()
                 };
@@ -3589,9 +3716,12 @@ mod chain_tests {
         if closed {
             assert_eq!(ends[0].0, ends[ends.len() - 1].1, "the chain closes");
         }
-        let pairs: Vec<[Name; 2]> = spines
+        let pairs: Vec<[Descent; 2]> = spines
             .iter()
-            .map(|s| s.supports.map(|f| world.face(f).name().clone()))
+            .map(|s| {
+                s.supports
+                    .map(|f| Descent::of(world, body, f, |g| world.face(g).name().clone()))
+            })
             .collect();
         let sharp: Vec<Vec<EdgeId>> = spines.iter().map(|s| s.edges.clone()).collect();
         assert_eq!(chain_path(world, body, &pairs, closed, None), Some(sharp));

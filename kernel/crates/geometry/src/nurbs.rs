@@ -3037,6 +3037,17 @@ mod tests {
         assert_eq!(f.value_range(5.0, f64::INFINITY), Range::ALL);
         let ray = f.slope_range(6.0, f64::INFINITY);
         assert!((ray.lo() - f.derivatives_at(7.0, 1)[1]).abs() < 1e-12 && ray.hi() - ray.lo() < 1e-12);
+        // A range of one point at each end of a piece of the extension, the junction of its transition and its ray
+        // included: the value there.
+        let (lo, hi) = f.knots().range();
+        let [before, after] = f
+            .axis()
+            .transition
+            .map(|l| l.expect("a function is continued at both ends"));
+        for t in [lo - before, lo, hi, hi + after] {
+            let (value, at) = (f.value_range(t, t), f.derivatives_at(t, 0)[0]);
+            assert!(value.lo() - 1e-12 <= at && at <= value.hi() + 1e-12, "{t}: {value:?}");
+        }
         // A range of one point: the derivative there, within the rounding outward of the cut.
         let point = f.slope_range(1.7, 1.7);
         let slope = f.derivatives_at(1.7, 1)[1];

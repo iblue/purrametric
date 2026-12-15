@@ -221,7 +221,8 @@ impl Axis<'_> {
 
     /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
     /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
-    /// end, each where the end is continued. A sliver ([`is_sliver`]) is left out unless the range is that short itself:
+    /// end, each where the end is continued. A range of zero width meets every piece that holds its point, at the end
+    /// of a piece both pieces there. A sliver ([`is_sliver`]) is left out unless the range is that short itself:
     /// its points lie within the resolution of the end of the piece next to it. Where every piece of the range is a
     /// sliver (a range that takes in a knot by a rounding to either side), no piece next to them holds their points,
     /// and the slivers are visited after all. Beyond an end that is not continued
@@ -317,11 +318,18 @@ impl Axis<'_> {
                 "bounds of a range and a piece, the inner of which bounds the part; a tie changes nothing",
             )
         };
+        // A piece [x, y] meets a range of positive width where they overlap by a positive width, and a range of zero
+        // width where it holds its point: at the end of a piece, both pieces there, as for the knot intervals.
+        let meets = |x: f64, y: f64| match compare_exact(t0, t1, "the ends of a range as held, in order") {
+            Ordering::Less => before(x, t1) && before(t0, y),
+            Ordering::Equal => !before(t0, x) && !before(y, t1),
+            Ordering::Greater => unreachable!("a range is held in order"),
+        };
         if let Some(l) = self.transition[End::Min.index()] {
-            if before(t0, lo - l) {
+            if meets(f64::NEG_INFINITY, lo - l) {
                 visit(piece(Kind::Ray(End::Min), t0, inner_hi(t1, lo - l)));
             }
-            if before(t0, lo) && before(lo - l, t1) {
+            if meets(lo - l, lo) {
                 visit(piece(
                     Kind::Transition(End::Min),
                     inner_lo(t0, lo - l),
@@ -333,21 +341,22 @@ impl Axis<'_> {
             self.intervals(inner_lo(t0, lo), inner_hi(t1, hi), 0.0, 0.0, &mut visit);
         }
         if let Some(l) = self.transition[End::Max.index()] {
-            if before(hi, t1) && before(t0, hi + l) {
+            if meets(hi, hi + l) {
                 visit(piece(
                     Kind::Transition(End::Max),
                     inner_lo(t0, hi),
                     inner_hi(t1, hi + l),
                 ));
             }
-            if before(hi + l, t1) {
+            if meets(hi + l, f64::INFINITY) {
                 visit(piece(Kind::Ray(End::Max), inner_lo(t0, hi + l), t1));
             }
         }
     }
 
     /// Visits the knot intervals meeting [a, b] in the period `turn` periods (`shift` in the parameter) from the
-    /// range of the knots, each cut to [a, b].
+    /// range of the knots, each cut to [a, b]: those that overlap a range of positive width by a positive width, and
+    /// every one that holds the point of a range of zero width, at a knot both intervals there.
     pub(crate) fn intervals(&self, a: f64, b: f64, turn: f64, shift: f64, visit: &mut impl FnMut(Piece)) {
         for (span, x0, y0) in self.knots.intervals_from(a - shift) {
             let (x, y) = (x0 + shift, y0 + shift);
@@ -381,7 +390,8 @@ impl Axis<'_> {
                 turn,
                 shift,
             });
-            if ends_by_b != Ordering::Less {
+            // The interval after one that ends where the range ends meets a range of zero width there as well.
+            if ends_by_b == Ordering::Greater || (ends_by_b == Ordering::Equal && positive) {
                 break;
             }
         }
@@ -752,6 +762,50 @@ mod tests {
     }
 
     #[test]
+    fn a_range_of_zero_width_visits_every_piece_that_holds_its_point() {
+        let k = open();
+        let axis = continued(&k);
+        let point = |t: f64| kinds(&axis, t, t);
+        // The general case: a point inside a piece visits that piece.
+        assert_eq!(point(-3.0), vec![(Kind::Ray(End::Min), -3.0, -3.0, 0.0)]);
+        assert_eq!(point(4.5), vec![(Kind::Transition(End::Max), 4.5, 4.5, 0.0)]);
+        // At the end of a piece both pieces there: a ray and its transition, a transition and the first or last knot
+        // interval, two knot intervals.
+        assert_eq!(
+            point(-1.0),
+            vec![
+                (Kind::Ray(End::Min), -1.0, -1.0, 0.0),
+                (Kind::Transition(End::Min), -1.0, -1.0, 0.0),
+            ]
+        );
+        assert_eq!(
+            point(5.0),
+            vec![
+                (Kind::Transition(End::Max), 5.0, 5.0, 0.0),
+                (Kind::Ray(End::Max), 5.0, 5.0, 0.0),
+            ]
+        );
+        assert_eq!(
+            point(0.0),
+            vec![
+                (Kind::Transition(End::Min), 0.0, 0.0, 0.0),
+                (Kind::Interval(3), 0.0, 0.0, 0.0),
+            ]
+        );
+        assert_eq!(
+            point(4.0),
+            vec![
+                (Kind::Interval(6), 4.0, 4.0, 0.0),
+                (Kind::Transition(End::Max), 4.0, 4.0, 0.0),
+            ]
+        );
+        assert_eq!(
+            point(2.5),
+            vec![(Kind::Interval(4), 2.5, 2.5, 0.0), (Kind::Interval(5), 2.5, 2.5, 0.0)]
+        );
+    }
+
+    #[test]
     fn a_boundary_of_spans_a_rounding_beside_an_end_of_the_range_is_none() {
         let k = open();
         let axis = continued(&k);
@@ -779,8 +833,15 @@ mod tests {
                 (Kind::Interval(1), 6.0, 6.5, 1.0),
             ]
         );
-        // A range of one point on a boundary of knot intervals: the interval that ends there.
-        assert_eq!(kinds(&axis, -1.0, -1.0), vec![(Kind::Interval(3), -1.0, -1.0, -1.0)]);
+        // A range of one point on a boundary of knot intervals: both intervals there, here across the start of the
+        // period.
+        assert_eq!(
+            kinds(&axis, -1.0, -1.0),
+            vec![
+                (Kind::Interval(3), -1.0, -1.0, -1.0),
+                (Kind::Interval(4), -1.0, -1.0, -1.0)
+            ]
+        );
     }
 
     #[test]

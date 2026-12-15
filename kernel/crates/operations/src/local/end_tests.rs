@@ -57,7 +57,12 @@ fn prism(world: &mut World) -> BodyId {
 /// Rounds the edge between the faces of `body` named as the bottom and the wall of the prism are (`names`), wherever
 /// its vertices lie; the faces of the round.
 fn round_between(world: &mut World, body: BodyId, names: [&Name; 2]) -> Vec<FaceId> {
-    let [sharp] = edges_between(world, body, names)[..] else {
+    // No face of the prism is merged: each support is the face of its name.
+    let supports = names.map(|name| Descent {
+        name: name.clone(),
+        apart: Vec::new(),
+    });
+    let [sharp] = edges_between(world, body, [&supports[0], &supports[1]])[..] else {
         panic!("one edge between the bottom and the wall");
     };
     blended(world, body, &[sharp], BlendSection::circular(Law::Constant(ROUND)))

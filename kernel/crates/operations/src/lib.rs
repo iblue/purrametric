@@ -2188,7 +2188,10 @@ pub trait OperationsWorld {
     /// records it ([`pm_topology::BlendKind`]): taken out are the blends one of whose supports is chosen, the blends
     /// chosen themselves (which get no image), and every blend that shares an edge with one of those; the sharp edges
     /// under them come back, the faces of that solid are taken to their images, and each blend is built again on the
-    /// edges between the faces with the names of its supports, with its cross section and its name, the larger first.
+    /// edges between the faces that descend from its supports by their names: those that hold the name of the support
+    /// ([`pm_naming::Name::holds`]: a face merged with a face beside it holds the names of both) and no other name that
+    /// held it before (a face merged from a piece of the support earlier), with its cross section and its name, the
+    /// larger first.
     /// A blend that stands on another blend taken out is taken out before it and built again after it, in layers; the
     /// edges of a chain of blends in the result are its one path, band after band, from an end of the chain.
     /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and

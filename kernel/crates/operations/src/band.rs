@@ -35,11 +35,16 @@
 //! | it crosses an edge between two faces of its region | the edge is split there, the curve passes into the face beyond |
 //! | it crosses or touches the boundary, or lies on a part of an edge | [`BandError::TooWide`] with the chain edge and the edge it meets |
 //! | it reaches an edge between two faces on different surfaces | [`BandError::LeavesSurface`] with that edge |
-//! | two new curves meet away from a vertex they share | [`BandError::TooWide`] with both chain edges |
+//! | two new curves of different chains cross | both are cut there, at a new point; the bands are united (6.) |
+//! | an end inside the faces of a new curve lies on a new curve of another chain away from its ends | that curve is cut there |
+//! | two new curves of one chain meet away from a point both end at, or two new curves touch or overlap | [`BandError::TooWide`] with both chain edges |
 //!
 //! 6. **Imprinting.** The new vertices split the edges they lie on, the new edges are imprinted into their faces
-//!    ([`crate::OperationsWorld::imprint_face`]), and the band is every piece reached from the faces at the chain
-//!    across edges between two faces of a region that no new edge bounds.
+//!    ([`crate::OperationsWorld::imprint_face`]). The band of a chain is every piece reached from the faces at the
+//!    chain across edges between two faces of a region that bound no band of that chain, and **the band is the union
+//!    of the bands of the chains**: the part of the faces within the distance of any chain. A new edge with the band
+//!    on both sides lies inside the band of another chain and bounds nothing: the faces across it are merged again
+//!    ([`crate::OperationsWorld::merge_faces_along`]), and with them the edges its vertices split.
 //!
 //! The world is changed only after every check has passed.
 
@@ -67,7 +72,8 @@ pub enum BandError {
     /// The chosen edge bounds none of the faces, or two of them.
     EdgeNotOnFaces(EdgeId),
     /// The band of the chain edge (first) reaches the rest of the boundary of its faces otherwise than along whole
-    /// edges, at the edge given second, or the band of another chain, at the chain edge given second; or, without a
+    /// edges, at the edge given second, or touches or overlaps a curve of the band of another chain or meets one of
+    /// its own chain away from a vertex they share, at the chain edge given second; or, without a
     /// second edge, the distance reaches a centre of curvature of the chain edge on the side of the band or an end of
     /// the surface, what joins the chain at an end does not reach the distance, or the curve at the distance lies
     /// outside the faces.
@@ -327,10 +333,19 @@ enum PlannedPoint {
     At { point: Vec3, on: Option<(EdgeId, f64)> },
 }
 
+impl PlannedPoint {
+    /// Whether it is a new point inside the faces, on no edge.
+    fn inside(&self) -> bool {
+        matches!(self, PlannedPoint::At { on: None, .. })
+    }
+}
+
 /// A curve of the boundary of a band before its edges exist.
 struct PlannedCurve {
     /// The chain edge whose band it bounds, for its failures.
     chain: EdgeId,
+    /// The number of the chain whose band it bounds, in the order of the chains of the plan.
+    of: usize,
     source: BandEdge,
     region: usize,
     curve: Curve,
@@ -350,19 +365,6 @@ impl PlannedCurve {
     /// The box of the curve in the parameter plane.
     fn uv_box(&self) -> Box2 {
         self.pcurve.bounding_box(self.range.0, self.range.1)
-    }
-}
-
-impl Plan {
-    /// The number of the chain of the chain edge `edge`.
-    ///
-    /// # Preconditions
-    /// `edge` is an edge of a chain of the plan.
-    fn chain_of(&self, edge: EdgeId) -> usize {
-        self.chains
-            .iter()
-            .position(|chain| chain.contains(&edge))
-            .expect("a new curve bounds the band of a chain of the plan")
     }
 }
 
@@ -452,7 +454,7 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
     let mut curves: Vec<PlannedCurve> = Vec::new();
     let mut growths = Growths::default();
     let grows = |_: EdgeRef<'_>| false;
-    for chain in &chains {
+    for (of, chain) in chains.iter().enumerate() {
         let n = chain.lanes.len();
         let region = regions.of[&chain.lanes[0].face().id()];
         let runs: Vec<Run<'_>> = chain.lanes.iter().map(|&lane| Run::of(lane)).collect();
@@ -498,7 +500,7 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
                             None => (&before, *exit, 1),
                         };
                         let vertex = vertex.expect("a corner that moves has a vertex");
-                        match end_on(&regions, other, at, s, chain_edge, region)? {
+                        match end_on(&regions, other, at, s, (chain_edge, of), region)? {
                             EndOn::Vertex(v) => Some(keep(&mut points, v)),
                             EndOn::Edge(edge, s) => {
                                 points.push(PlannedPoint::At {
@@ -539,6 +541,7 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
                     let from = keep(&mut points, vertex.expect("a square end starts at a vertex"));
                     curves.push(PlannedCurve {
                         chain: chain_edge,
+                        of,
                         source: BandEdge::End(beside.lane.edge().id()),
                         region,
                         curve,
@@ -597,6 +600,7 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
             };
             curves.push(PlannedCurve {
                 chain: chain_edge,
+                of,
                 source: BandEdge::Offset(chain_edge),
                 region,
                 curve,
@@ -648,9 +652,10 @@ enum EndOn {
     Beyond(Box<PlannedCurve>, bool),
 }
 
-/// Where the end of the band of `chain_edge` in `region` lies on the curve of the edge of `other`, a boundary lane of
-/// the region that joins the chain with its end `at` (0 its start, 1 its end, in the direction of travel), where the
-/// table of new vertices put it at the parameter `s` of that curve ([`EndOn`]).
+/// Where the end of the band of the chain edge `chain` (the edge and the number of its chain) in `region` lies on the
+/// curve of the edge of `other`, a boundary lane of the region that joins the chain with its end `at` (0 its start, 1
+/// its end, in the direction of travel), where the table of new vertices put it at the parameter `s` of that curve
+/// ([`EndOn`]).
 ///
 /// # Errors
 /// [`BandError::TooWide`] with the edge where the end lies at the vertex of the chain or beyond the other end of the
@@ -664,9 +669,10 @@ fn end_on(
     other: &Run<'_>,
     at: usize,
     s: f64,
-    chain_edge: EdgeId,
+    chain: (EdgeId, usize),
     region: usize,
 ) -> Result<EndOn, BandError> {
+    let (chain_edge, of) = chain;
     let edge = other.lane.edge();
     let (here, far) = (other.at(at), other.at(1 - at));
     let rising = compare_exact(here, far, "the two ends of an edge as stored, apart") == Ordering::Less;
@@ -702,6 +708,7 @@ fn end_on(
             Ok(EndOn::Beyond(
                 Box::new(PlannedCurve {
                     chain: chain_edge,
+                    of,
                     source: BandEdge::End(edge.id()),
                     region,
                     curve: edge.curve().clone(),
@@ -761,7 +768,7 @@ fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
 
 /// The checks of the module on the planned curves `curves` with their points `points`: the curves on whole edges get
 /// those edges ([`PlannedCurve::on_edges`]) and the vertices at their ends, the crossings of edges between two faces
-/// of a region their cuts ([`PlannedCurve::cuts`]) with new points.
+/// of a region and of the curves of other chains their cuts ([`PlannedCurve::cuts`]) with new points.
 ///
 /// # Errors
 /// [`BandError::TooWide`], [`BandError::LeavesSurface`] by the table of the module; [`BandError::OffsetFailed`] where
@@ -888,7 +895,7 @@ fn checked(
                     .map(|(end, ends)| ends[end]);
                 match planned {
                     Some(p) if may_touch(world, &points[p], edge.id()) => continue,
-                    Some(p) if regions.internal(edge) && matches!(points[p], PlannedPoint::At { on: None, .. }) => {
+                    Some(p) if regions.internal(edge) && points[p].inside() => {
                         let PlannedPoint::At { point: at, .. } = points[p] else {
                             unreachable!("matched as a new point");
                         };
@@ -912,7 +919,9 @@ fn checked(
             .cuts
             .sort_by(|a, b| compare_exact(a.0, b.0, "parameters of crossings apart on one curve"));
     }
-    // Two curves meet only at a point both end at.
+    // Two curves meet at a point both end at; curves of different chains are cut where they cross, or where one ends
+    // on the other.
+    let mut cuts: Vec<(usize, f64, usize)> = Vec::new();
     for i in 0..curves.len() {
         for j in i + 1..curves.len() {
             let (a, b) = (&curves[i], &curves[j]);
@@ -929,17 +938,39 @@ fn checked(
                 .pcurve
                 .intersect_pcurve(&b.pcurve, a.range.0, a.range.1, b.range.0, b.range.1, tol_uv)
                 .map_err(|_| BandError::OffsetFailed(a.chain))?;
-            let shared = |t: f64, s: f64| {
-                let ends = a.ends.zip(b.ends);
-                match (end_at(a, t, tol_uv), end_at(b, s, tol_uv), ends) {
-                    (Some(ea), Some(eb), Some((pa, pb))) => pa[ea] == pb[eb],
-                    _ => false,
+            let meets = BandError::TooWide(a.chain, Some(b.chain));
+            if !meeting.overlaps.is_empty() {
+                return Err(meets);
+            }
+            let other_chain = a.of != b.of;
+            let point_at = |curve: &PlannedCurve, t: f64| end_at(curve, t, tol_uv).zip(curve.ends).map(|(e, p)| p[e]);
+            for point in &meeting.points {
+                match (point_at(a, point.t), point_at(b, point.s)) {
+                    (Some(pa), Some(pb)) if pa == pb => {}
+                    (Some(pa), None) if other_chain && points[pa].inside() => cuts.push((j, point.s, pa)),
+                    (None, Some(pb)) if other_chain && points[pb].inside() => cuts.push((i, point.t, pb)),
+                    (None, None) if other_chain && point.contact == Contact::Transversal => {
+                        points.push(PlannedPoint::At {
+                            point: a.curve.eval(point.t),
+                            on: None,
+                        });
+                        cuts.push((i, point.t, points.len() - 1));
+                        cuts.push((j, point.s, points.len() - 1));
+                    }
+                    (Some(_) | None, Some(_) | None) => return Err(meets),
                 }
-            };
-            if !meeting.overlaps.is_empty() || meeting.points.iter().any(|p| !shared(p.t, p.s)) {
-                return Err(BandError::TooWide(a.chain, Some(b.chain)));
             }
         }
+    }
+    for (curve, t, point) in cuts {
+        curves[curve].cuts.push((t, point));
+    }
+    // A point where a curve of another chain is met at the end of two of its own curves is found once per curve.
+    for curve in curves.iter_mut() {
+        curve
+            .cuts
+            .sort_by(|a, b| compare_exact(a.0, b.0, "parameters of crossings apart on one curve"));
+        curve.cuts.dedup_by_key(|cut| cut.1);
     }
     Ok(())
 }
@@ -1004,15 +1035,17 @@ fn pieces_of(world: &World, regions: &Regions<'_>, curve: &PlannedCurve) -> Resu
 }
 
 /// Applies the plan of a band: the new vertices, the splits of the edges they lie on, the new edges imprinted into
-/// their faces, and the faces of the band.
+/// their faces, and the faces of the band, the union of the bands of the chains; the faces across a new edge with the
+/// band on both sides merged again ([`crate::OperationsWorld::merge_faces_along`]).
 ///
 /// # Errors
-/// [`BandError::TooWide`] with two chain edges where the bands of two chains share a piece, or a new edge of one
-/// lies inside the band of another; the world is then left as it happens to be.
+/// [`BandError::TooWide`] with the chain edge of a new edge that does not bound the band of its chain (a band of
+/// another chain cut it off from its chain), and a chain edge of that other band if there is one; the world is then
+/// left as it happens to be.
 ///
 /// # Cost
-/// The splits of the edges; per face with new edges [`crate::OperationsWorld::imprint_face`]; a walk over the pieces
-/// of the faces of the regions for the band.
+/// The splits of the edges; per face with new edges [`crate::OperationsWorld::imprint_face`]; per chain a walk over
+/// the pieces of its band; the merges of the faces across the new edges inside the band.
 fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
     // The tolerance of every new vertex: of the curves that end at it and of the edge it lies on.
     let mut tols: Vec<f64> = vec![LINEAR_RESOLUTION; plan.points.len()];
@@ -1052,8 +1085,8 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
     }
     world.split_edges(&splits);
     let mut sources: Vec<(EdgeId, BandEdge)> = Vec::new();
-    // The new edges, each with the chain edge whose band it bounds.
-    let mut made: Vec<(EdgeId, EdgeId)> = Vec::new();
+    // The new edges, each with the chain edge and the number of the chain whose band it bounds.
+    let mut made: Vec<(EdgeId, EdgeId, usize)> = Vec::new();
     let mut on_face: BTreeMap<FaceId, Vec<ImprintEdge>> = BTreeMap::new();
     for (curve, pieces) in plan.curves.iter().zip(&plan.pieces) {
         sources.extend(curve.on_edges.iter().map(|&edge| (edge, curve.source)));
@@ -1071,7 +1104,7 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
                 None,
             );
             sources.push((edge, curve.source));
-            made.push((edge, curve.chain));
+            made.push((edge, curve.chain, curve.of));
             on_face.entry(piece.face).or_default().push(ImprintEdge {
                 edge,
                 pcurve: curve.pcurve.clone(),
@@ -1086,10 +1119,17 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
             region_of.insert(piece, region);
         }
     }
-    let bounding: BTreeSet<EdgeId> = sources.iter().map(|&(edge, _)| edge).collect();
+    // Per chain the edges that bound its band: its new edges and the edges its curves lie on.
+    let mut bounding: Vec<BTreeSet<EdgeId>> = vec![BTreeSet::new(); plan.chains.len()];
+    for &(edge, _, of) in &made {
+        bounding[of].insert(edge);
+    }
+    for curve in &plan.curves {
+        bounding[curve.of].extend(curve.on_edges.iter().copied());
+    }
     // Per chain its band: the pieces at its edges, and every piece reached from them across an edge between two
-    // pieces of one region that bounds no band. A piece in the bands of two chains lies within the distance of both.
-    let mut band_of: BTreeMap<FaceId, usize> = BTreeMap::new();
+    // pieces of one region that bounds no band of that chain. The bands of two chains may share pieces.
+    let mut bands: Vec<BTreeSet<FaceId>> = vec![BTreeSet::new(); plan.chains.len()];
     for (k, chain) in plan.chains.iter().enumerate() {
         let mut stack: Vec<FaceId> = chain
             .iter()
@@ -1097,18 +1137,12 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
             .filter(|face| region_of.contains_key(face))
             .collect();
         while let Some(face) = stack.pop() {
-            match band_of.get(&face) {
-                Some(&other) if other != k => {
-                    return Err(BandError::TooWide(chain[0], Some(plan.chains[other][0])));
-                }
-                Some(_) => continue,
-                None => {
-                    band_of.insert(face, k);
-                }
+            if !bands[k].insert(face) {
+                continue;
             }
             let region = region_of[&face];
             for lane in world.face(face).lanes() {
-                if bounding.contains(&lane.edge().id()) {
+                if bounding[k].contains(&lane.edge().id()) {
                     continue;
                 }
                 if let Some(beyond) = lane.partner().map(|p| p.face().id())
@@ -1119,24 +1153,38 @@ fn applied(world: &mut World, plan: Plan) -> Result<Band, BandError> {
             }
         }
     }
-    // Every new edge bounds the band of its chain: one that does not lies inside another band, which stopped the
-    // band of its chain short of it.
-    for &(edge, chain_edge) in &made {
-        let k = plan.chain_of(chain_edge);
+    // Every new edge bounds the band of its chain: one that does not was cut off from its chain by another band.
+    for &(edge, chain_edge, k) in &made {
         let faces: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
-        if !faces.iter().any(|face| band_of.get(face) == Some(&k)) {
+        if !faces.iter().any(|face| bands[k].contains(face)) {
             let other = faces
                 .iter()
-                .find_map(|face| band_of.get(face))
-                .map(|&o| plan.chains[o][0]);
+                .find_map(|face| bands.iter().position(|band| band.contains(face)))
+                .map(|o| plan.chains[o][0]);
             return Err(BandError::TooWide(chain_edge, other));
         }
     }
+    // The band is the union of the bands of the chains; a new edge with it on both sides bounds nothing.
+    let band: BTreeSet<FaceId> = bands.into_iter().flatten().collect();
+    let inside = |world: &World, edge: EdgeId| {
+        let faces: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
+        matches!(faces[..], [a, b] if band.contains(&a) && band.contains(&b))
+    };
+    let inner: Vec<EdgeId> = made
+        .iter()
+        .map(|&(edge, _, _)| edge)
+        .filter(|&edge| inside(world, edge))
+        .collect();
+    world.merge_faces_along(&inner);
+    sources.retain(|&(edge, _)| world.edges().try_get(edge).is_some() && !inside(world, edge));
     sources.sort_by_key(|&(edge, _)| edge);
     let mut chain: Vec<EdgeId> = plan.chains.into_iter().flatten().collect();
     chain.sort_unstable();
     Ok(Band {
-        faces: band_of.into_keys().collect(),
+        faces: band
+            .into_iter()
+            .filter(|&face| world.faces().try_get(face).is_some())
+            .collect(),
         chain,
         sources,
     })
@@ -1157,6 +1205,7 @@ mod tests {
         let chain = world.body(body).edges().next().expect("an edge").id();
         PlannedCurve {
             chain,
+            of: 0,
             source: BandEdge::Offset(chain),
             region: 0,
             curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),

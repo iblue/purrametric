@@ -309,6 +309,27 @@ impl Name {
         }
     }
 
+    /// Whether this name holds `other`: every part of `other` ([`Name::parts`]) is a part of this name. A name holds
+    /// itself, and the name of an object merged from objects holds the name of each of them and of every merge of
+    /// some of them: a face merged with a face beside it is still found by the name it had.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let [a, b, c] = [1, 2, 3].map(|k| Name::numbered(None, Token::Face, k));
+    /// let merged = Name::merged(vec![a.clone(), b.clone()]);
+    /// assert!(a.holds(&a) && merged.holds(&a) && merged.holds(&b) && merged.holds(&merged));
+    /// assert!(!a.holds(&merged) && !merged.holds(&c) && !a.holds(&b));
+    /// ```
+    ///
+    /// # Cost
+    /// O(p log q) comparisons for the p parts of `other` and the q parts of this name, which are sorted.
+    pub fn holds(&self, other: &Name) -> bool {
+        let own = self.parts();
+        other.parts().iter().all(|part| own.binary_search(part).is_ok())
+    }
+
     /// Every choice of one name from each of `places`, the names of a choice in the order of the places, the choices in
     /// the order of the names of the places with the last place varying fastest. Where a place lies on several
     /// objects at once (a stretch several entities share is a piece of each), whatever is named after one name per
@@ -1089,6 +1110,26 @@ mod tests {
         );
         assert_eq!(Name::one_of_each_as_sets(&[]), vec![Vec::<Name>::new()]);
         assert!(Name::one_of_each_as_sets(&[&[a], &[]]).is_empty());
+    }
+
+    #[test]
+    fn a_merged_name_holds_its_parts_and_every_merge_of_some_of_them() {
+        let [a, b, c, d] = [1, 2, 3, 4].map(|k| side(entity(1, Token::Line, k)));
+        let abc = Name::merged(vec![c.clone(), a.clone(), b.clone()]);
+        // The general case: a name of one part holds itself and no other.
+        assert!(a.holds(&a) && !a.holds(&b));
+        // A merge holds each part, every merge of some of them and itself, in any order of the parts given.
+        for held in [&a, &b, &c] {
+            assert!(abc.holds(held), "{held:?}");
+        }
+        assert!(abc.holds(&Name::merged(vec![b.clone(), a.clone()])));
+        assert!(abc.holds(&Name::merged(vec![a.clone(), b.clone(), c.clone()])));
+        // Not a name with a part it lacks, and a part does not hold the merge.
+        assert!(!abc.holds(&d) && !abc.holds(&Name::merged(vec![a.clone(), d.clone()])));
+        assert!(!a.holds(&abc));
+        // A merge of merges holds what each of them holds.
+        let abcd = Name::merged(vec![abc.clone(), d.clone()]);
+        assert!(abcd.holds(&abc) && abcd.holds(&d) && abcd.holds(&b));
     }
 
     #[test]
