@@ -93,6 +93,11 @@ fn located_chain(contours: &[SketchContour], at: Vec3, reach: f64) -> Result<(us
 /// face (`upToFace`, and `offsetFromFace` moved by its `offset` towards the sketch) is the end at the face of this
 /// kernel at the point the block `located` of `f` gives the old `face`.
 ///
+/// # Returns
+/// The end, the driver of its depth, and for an end at a curved face at no offset the old name of the face, which the
+/// earlier code base gave the cap there: it cut the prism with a copy of the face (of a plane it cut with a new
+/// sheet, at an offset with an offset copy, each of another name).
+///
 /// # Errors
 /// [`TranslationError::Unsupported`] for another end and an offset by an expression; [`TranslationError::Malformed`]
 /// for an end at a point or a face without it; those of resolving the point or the face, which must be one face.
@@ -101,28 +106,32 @@ fn end_condition(
     f: &OldFeature<'_>,
     spec: &Fields<'_>,
     depth: FeatureParameter,
-) -> Result<(EndCondition, Driver), TranslationError> {
+) -> Result<(EndCondition, Driver, Option<String>), TranslationError> {
     let end = spec.text("end").unwrap_or("blind");
     match end {
         "blind" => {
             spec.unused(&["point", "face", "offset"]);
             let length = spec.driven_number("depth", 0.0, NumberKind::Length, builder.part.variable_values())?;
-            Ok((EndCondition::Blind(length.real()), length.driver(depth)))
+            Ok((EndCondition::Blind(length.real()), length.driver(depth), None))
         }
         "through" | "throughBoth" => {
             spec.unused(&["depth", "point", "face", "offset"]);
-            Ok((EndCondition::ThroughAll, None))
+            Ok((EndCondition::ThroughAll, None, None))
         }
         "upToPoint" => {
             spec.unused(&["depth", "face", "offset"]);
             let point = spec
                 .get("point")
                 .ok_or_else(|| TranslationError::Malformed("the point of an end".into()))?;
-            Ok((EndCondition::up_to(EndObject::Vertex(builder.point(point)?)), None))
+            Ok((
+                EndCondition::up_to(EndObject::Vertex(builder.point(point)?)),
+                None,
+                None,
+            ))
         }
         "upToNext" => {
             spec.unused(&["depth", "point", "face", "offset"]);
-            Ok((EndCondition::up_to(EndObject::Next), None))
+            Ok((EndCondition::up_to(EndObject::Next), None, None))
         }
         "upToFace" | "offsetFromFace" => {
             spec.unused(&["depth", "point"]);
@@ -132,7 +141,7 @@ fn end_condition(
                 .and_then(Value::as_str)
                 .ok_or_else(|| TranslationError::Malformed("the face of an end".into()))?;
             let face = match builder.face_ids(f, id)?.as_slice() {
-                [face] => builder.face_reference(*face)?,
+                [face] => *face,
                 other => {
                     return Err(TranslationError::Unresolved(format!(
                         "the face {id} of an end is {} faces",
@@ -147,11 +156,25 @@ fn end_condition(
                     0.0
                 }
             };
-            let object = EndObject::Face(PlaneChoice::On(face));
-            Ok((EndCondition::UpTo { object, offset }, None))
+            let curved = !matches!(builder.state().world().face(face).surface(), Surface::Plane(_));
+            let at_face = compare_exact(
+                offset,
+                0.0,
+                "a number of the file: the old end took the face itself at 0",
+            );
+            let named = (curved && at_face == Ordering::Equal).then(|| id.to_string());
+            let object = EndObject::Face(PlaneChoice::On(builder.face_reference(face)?));
+            Ok((EndCondition::UpTo { object, offset }, None, named))
         }
         other => Err(unsupported(format!("the extrude end {other}"))),
     }
+}
+
+/// The id of the old feature that made the old face `name`: the name begins with it (`F29.P`), one of a copy ends with
+/// the copy, the id of the feature that copied it and the number of the instance (`F4.S.e5@F13.1`, made by `F13`).
+fn old_maker(name: &str) -> &str {
+    let made = name.rsplit_once('@').map_or(name, |(_, copy)| copy);
+    made.split_once('.').map_or(made, |(id, _)| id)
 }
 
 /// The driver of a number of a feature: the number and the expression of variables it follows, none for a number
@@ -462,14 +485,21 @@ impl Builder {
         locate::faces_at(self.state(), &f.face_points(name)?, &self.makers(name))
     }
 
-    /// The features of the kernel that the old feature became which made the old face `name`: an old face name begins
-    /// with the id of the feature that made the face (`F29.P`), one of a copy ends with the copy, the id of the
-    /// feature that copied it and the number of the instance (`F4.S.e5@F13.1`), and a piece of a face carries the
-    /// number of the piece (`F4.S.e5~2`, `F4.S.e5@F13.1~2`). None for an old feature that is not translated.
+    /// The features of the kernel that made faces the old face `name` names: those the old feature became that made
+    /// the face, and those of the old extrusions whose caps carry the names of its curved faces
+    /// ([`Builder::named_caps`]). An old face name begins with the id of the feature that made the face (`F29.P`), one
+    /// of a copy ends with the copy, the id of the feature that copied it and the number of the instance
+    /// (`F4.S.e5@F13.1`), and a piece of a face carries the number of the piece (`F4.S.e5~2`, `F4.S.e5@F13.1~2`). None
+    /// for an old feature that is not translated.
     pub(super) fn makers(&self, name: &str) -> Vec<Name> {
-        let made = name.rsplit_once('@').map_or(name, |(_, copy)| copy);
-        let id = made.split_once('.').map_or(made, |(id, _)| id);
-        self.features.get(id).cloned().unwrap_or_default()
+        let id = old_maker(name);
+        let capped = self.named_caps.get(id).into_iter().flatten();
+        std::iter::once(id)
+            .chain(capped.map(String::as_str))
+            .filter_map(|old| self.features.get(old))
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     /// The reference to the face `face` of the current state by its name.
@@ -998,8 +1028,10 @@ impl Builder {
             }
             _ => match f.object("dir2") {
                 Some(second) => {
-                    let (first, first_driver) = end_condition(self, f, f, FeatureParameter::First)?;
-                    let (second, second_driver) = end_condition(self, f, &second, FeatureParameter::Second)?;
+                    let (first, first_driver, first_named) = end_condition(self, f, f, FeatureParameter::First)?;
+                    let (second, second_driver, second_named) =
+                        end_condition(self, f, &second, FeatureParameter::Second)?;
+                    self.name_caps(f, [first_named, second_named]);
                     (
                         ExtrudeExtent::TwoSides { first, second },
                         vec![first_driver, second_driver],
@@ -1010,12 +1042,24 @@ impl Builder {
                     if let Some(other) = f.get("dir2").filter(|d| d.as_bool() != Some(false)) {
                         return Err(TranslationError::Malformed(format!("the second side {other}")));
                     }
-                    let (end, driver) = end_condition(self, f, f, FeatureParameter::Extent)?;
+                    let (end, driver, named) = end_condition(self, f, f, FeatureParameter::Extent)?;
+                    self.name_caps(f, [named]);
                     (ExtrudeExtent::OneSide(end), vec![driver])
                 }
             },
         };
         Ok((extent, drivers.into_iter().flatten().collect()))
+    }
+
+    /// Keeps that the caps of the old extrusion `f` carry the names of the old faces `named` (none where an end
+    /// is at no curved face), each under the id of the old feature that made the face ([`Builder::named_caps`]).
+    fn name_caps<const N: usize>(&mut self, f: &OldFeature<'_>, named: [Option<String>; N]) {
+        for face in named.into_iter().flatten() {
+            let extrusions = self.named_caps.entry(old_maker(&face).to_string()).or_default();
+            if !extrusions.iter().any(|e| e == f.id()) {
+                extrusions.push(f.id().to_string());
+            }
+        }
     }
 
     /// An old `revolve` or `surfaceRevolve` (`surface`) about a line of its sketch as a Revolve, a thin one as a

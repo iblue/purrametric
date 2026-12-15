@@ -334,6 +334,7 @@ pub(crate) fn translate_part_document(
         planes: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         features: BTreeMap::new(),
+        named_caps: BTreeMap::new(),
         trims: BTreeMap::new(),
     };
     // The features of the file before its rollback; all of them where it has none.
@@ -482,6 +483,9 @@ struct Builder {
     surfaces: BTreeMap<String, Vec<Name>>,
     /// Per id of an old feature the names of the features of the kernel it became.
     features: BTreeMap<String, Vec<Name>>,
+    /// Per id of an old feature the ids of the old extrusions that ended at a curved face of it at no offset, whose
+    /// caps the earlier code base named as that face (it cut the prism with a copy of the face).
+    named_caps: BTreeMap<String, Vec<String>>,
     /// Per key of an old sheet made by a trim at a sheet, that trim as the kernel built it.
     trims: BTreeMap<String, surfaces::Trimmed>,
 }

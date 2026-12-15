@@ -587,3 +587,71 @@ fn a_delete_face_whose_faces_a_later_one_names_again_takes_one_sheet_at_a_time()
         assert_eq!(super::creation_order(a, b), Ordering::Less, "{a} {b}");
     }
 }
+
+/// The old sketch `id` on the old front plane (the x-y plane) of a circle `e1` of radius 2 about the origin.
+fn disc_on_front(id: &str) -> Value {
+    json!({
+        "id": id, "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [{"id": "c", "x": 0, "y": 0}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 2}],
+        "constraints": [], "located": null
+    })
+}
+
+/// The old extrude `id` of the sketch `sketch` up to the old face `face`, located at (0, 0, 5) with the normal +z.
+fn up_to(id: &str, sketch: &str, face: &str) -> Value {
+    json!({
+        "id": id, "type": "extrude", "op": "add", "sketch": sketch, "end": "upToFace", "flip": false,
+        "face": {"kind": "face", "id": face},
+        "located": {"faces": {face: [{"name": face, "at": [0, 0, 5], "normal": [0, 0, 1]}]}}
+    })
+}
+
+/// The old delete face `id` of the old face `face`, located at (0, 0, 5) with the normal +z.
+fn delete_at_the_cap(id: &str, face: &str) -> Value {
+    json!({
+        "id": id, "type": "deleteFace", "faces": [face], "mode": "delete",
+        "located": {"faces": {face: [{"name": face, "at": [0, 0, 5], "normal": [0, 0, 1]}]}}
+    })
+}
+
+#[test]
+fn an_old_face_name_names_the_cap_an_extrusion_ended_with_at_it_where_the_face_is_curved() {
+    use std::f64::consts::PI;
+    // A disc of radius 2 extruded from z = 0 up to the face of the tube (x² + z² = 25) and that face deleted at the
+    // middle of the cap. The earlier code base cut the prism with a copy of the curved face, so the cap carries its
+    // name, and its Delete Face took the faces of the solid first: it deleted the cap and kept the tube (200 π), the
+    // solid opened to a sheet beside it.
+    let mut features = tube();
+    features.extend([
+        disc_on_front("F7"),
+        up_to("F8", "F7", "F6.S.e1"),
+        delete_at_the_cap("F9", "F6.S.e1"),
+    ]);
+    let curved = translate(features).expect("translated");
+    assert!(curved.result.is_ok(), "{:?}", curved.result);
+    let got = measures(&curved);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.iter().all(|&(kind, _)| kind == BodyKind::Sheet), "{got:?}");
+    assert!(got.iter().any(|&(_, area)| near(area, 200.0 * PI)), "{got:?}");
+    // At a plane (z = 5) the old cut took a new sheet, whose name the cap carries: the name names the planar sheet
+    // alone, and the Delete Face deletes it, leaving the prism (20 π).
+    let planar = translate(vec![
+        json!({"id": "F3", "type": "plane", "mode": "offset", "base": {"kind": "std", "id": "front"}, "offset": 5}),
+        crate::tests::rectangle_between(
+            "F4",
+            json!({"kind": "feature", "id": "F3"}),
+            [-10.0, -10.0],
+            [10.0, 10.0],
+            json!({"frame": {"origin": [0, 0, 5], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}}),
+        ),
+        json!({"id": "F5", "type": "surfacePlanar", "sketch": "F4"}),
+        disc_on_front("F6"),
+        up_to("F7", "F6", "F5.P"),
+        delete_at_the_cap("F8", "F5.P"),
+    ])
+    .expect("translated");
+    assert!(planar.result.is_ok(), "{:?}", planar.result);
+    let got = measures(&planar);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].0 == BodyKind::Solid && near(got[0].1, 20.0 * PI), "{got:?}");
+}
