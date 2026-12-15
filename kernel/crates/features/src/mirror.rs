@@ -132,8 +132,8 @@ impl MirrorFeature {
     ///    features regenerated again in the mirror image ([`crate::Seed`]: their sketches mirrored, each feature taken
     ///    into the mirror image, the objects they create named as images); with Geometry pattern the tools the seed
     ///    features built reflected and applied, and the other seed features regenerated again on them
-    ///    ([`crate::geometry_seed`]). An image in which a seed feature has no effect (its tools reach no body of its
-    ///    scope) is not made, and the mirror warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
+    ///    ([`crate::geometry_seed`]). An image in which a seed feature has no effect (its tools and the bodies of its
+    ///    scope do not meet) is not made, and the mirror warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
     ///    pattern, whose operations fail as a whole.
     /// 3. **Operation** of the images of bodies ([`crate::seed::Seeds::apply`]): as the tools of an extrude, each a
     ///    body of its own, or all united with, subtracted from or intersected with the bodies of the scope. Merge solids

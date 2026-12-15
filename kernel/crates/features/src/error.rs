@@ -1063,9 +1063,9 @@ pub enum FeatureWarning {
         /// The regions of the profile.
         regions: Vec<Name>,
     },
-    /// Pattern, mirror: a copy is not made, because a seed feature has no effect there: its tools reach no body of its
-    /// scope (e.g. a boss whose copy stands beside the part). The instance by its index (none for the image of a
-    /// mirror) and the seed feature.
+    /// Pattern, mirror: a copy is not made, because a seed feature has no effect there: its tools and the bodies of its
+    /// scope do not meet (e.g. a boss whose copy stands beside the part, a trim whose moved tool cuts no sheet). The
+    /// instance by its index (none for the image of a mirror) and the seed feature.
     CopyWithoutEffect {
         /// The index of the instance: along the first direction, along the second.
         index: Option<(u32, u32)>,

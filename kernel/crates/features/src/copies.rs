@@ -450,6 +450,26 @@ impl Creator {
         }
     }
 
+    /// The name of the feature as this creator acts: the feature itself, or for a copy the copy of the feature,
+    /// `owner · Copy(feature, instance)` per copy, the first innermost. A group of same-named objects that arises in a
+    /// copy arises in the copy, and its links name it so ([`pm_naming::Link`]): a copy that splits an object the seed
+    /// or another copy split as well gives other names than they did.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, Creator, PatternFeature};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let trim = Name::numbered(None, Token::TrimSurface, 1);
+    /// let pattern = Name::numbered(None, Token::LinearPattern, 1);
+    /// let copy = CopyOf { owner: pattern.clone(), instance: Some(PatternFeature::instance_name(&pattern, (2, 1))) };
+    /// assert_eq!(Creator::of(trim.clone()).acting(), trim);
+    /// assert_eq!(Creator::copying(trim.clone(), copy.clone()).acting(), copy.copied(&trim));
+    /// ```
+    pub fn acting(&self) -> Name {
+        self.copies.iter().fold(self.feature.clone(), |n, copy| copy.copied(&n))
+    }
+
     /// The feature that owns what this creator names: the feature itself, or for a copy the feature that makes the
     /// outermost copy (a pattern or a mirror).
     pub fn owner(&self) -> &Name {

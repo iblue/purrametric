@@ -459,9 +459,10 @@ impl Seeds<'_> {
     /// copied body is copied with it ([`crate::ThreadEntry`] of the copied creator, its placements moved); without, a
     /// copy has none.
     ///
-    /// A copy of seed features in which a seed feature has no effect (its tools reach no body of its scope:
-    /// [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`]) is not made:
-    /// the state stays as it was, and the feature of `ctx` warns ([`FeatureWarning::CopyWithoutEffect`]).
+    /// A copy of seed features in which a seed feature has no effect (its tools and the bodies of its scope do not
+    /// meet: [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`],
+    /// [`ParameterError::NothingTrimmed`]) is not made: the state stays as it was, and the feature of `ctx` warns
+    /// ([`FeatureWarning::CopyWithoutEffect`]).
     ///
     /// # Returns
     /// The copies of the bodies, in the order of the copies and per copy of the bodies; none for features and planes.
@@ -692,13 +693,16 @@ pub(crate) fn regenerated_copy(
     Ok(nested.into_parts().0)
 }
 
-/// Whether `error` says that a feature has no effect: its tools reach no body of its scope (an addition that touches
-/// nothing, a removal or an intersection that shares no volume).
+/// Whether `error` says that a feature has no effect: its tools and the bodies of its scope do not meet (an addition
+/// that touches nothing, a removal or an intersection that shares no volume, a trim whose tools cut no body it trims).
 fn without_effect(error: &FeatureError) -> bool {
     matches!(
         error,
         FeatureError::Parameter(
-            ParameterError::NoContact(_) | ParameterError::NothingRemoved | ParameterError::NoOverlap(_)
+            ParameterError::NoContact(_)
+                | ParameterError::NothingRemoved
+                | ParameterError::NoOverlap(_)
+                | ParameterError::NothingTrimmed(_)
         )
     )
 }

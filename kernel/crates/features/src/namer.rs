@@ -101,7 +101,8 @@ impl Namer {
 
     /// Distinguishes a group of same-named objects and returns their new names, in the order of `members`.
     /// `kept[i]`: `members[i]` is an original that keeps its name (a newcomer beside an original); it enters the keys
-    /// of the others but gets no link itself, its entry in the result is `base`.
+    /// of the others but gets no link itself, its entry in the result is `base`. The links name the feature as its
+    /// creator acts ([`crate::Creator::acting`]): in a copy of a seed feature, the copy.
     ///
     /// # Preconditions
     /// At least two members, all bodies, faces, edges or vertices of one kind living in the state of `ctx`, all named
@@ -151,7 +152,7 @@ impl Namer {
                 } else {
                     Name::linked(
                         base.clone(),
-                        Link::new(kind, ctx.feature().clone(), key, Some(group.clone())),
+                        Link::new(kind, ctx.creator().acting(), key, Some(group.clone())),
                     )
                 }
             })

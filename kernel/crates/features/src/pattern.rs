@@ -944,8 +944,8 @@ impl PatternFeature {
     ///    where the motion puts them ([`crate::Seed`]), each on the state the one before left, the objects they create
     ///    named as copies with the name of the instance; with Geometry pattern the tools the seed features built copied
     ///    and applied, all instances in one operation per feature, and the other seed features regenerated again on
-    ///    them ([`crate::geometry_seed`]). An instance in which a seed feature has no effect (its tools reach no body of
-    ///    its scope) is not made, and the pattern warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
+    ///    them ([`crate::geometry_seed`]). An instance in which a seed feature has no effect (its tools and the bodies of
+    ///    its scope do not meet) is not made, and the pattern warns ([`crate::FeatureWarning::CopyWithoutEffect`]); not with Geometry
     ///    pattern, whose operations fail as a whole.
     /// 6. **Operation** of the copies of bodies, all instances together ([`crate::seed::Seeds::apply`]): as the tools
     ///    of an extrude, each a body of its own, or all united with, subtracted from or intersected with the bodies of

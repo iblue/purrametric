@@ -10,12 +10,14 @@ use pm_operations::BooleanError;
 use pm_sketch::{CircleEntity, EntityGeometry, SketchEdit};
 use pm_topology::{BodyId, BodyKind};
 
+use crate::seed_tests::{along_x, pattern};
 use crate::surface_tests::polyline;
 use crate::tests::{Collect, created, rectangle};
 use crate::tool_tests::{reference, region, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, OperationError, ParameterError,
-    Part, PlaneChoice, ProfileResult, State, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
+    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureWarning, OperationError,
+    ParameterError, Part, PlaneChoice, ProfileResult, Seed, State, ToolOperation, TrimKeep, TrimSurfaceFeature,
+    TrimTool,
 };
 use pm_face_algorithms::prelude::*;
 use pm_oriented_geometry::prelude::*;
@@ -367,4 +369,78 @@ fn the_references_of_a_trim_are_those_of_its_tool_and_then_its_sheets() {
         TrimKeep::Front,
     );
     assert_eq!(by_plane.references(), vec![&target], "a base plane is no reference");
+}
+
+#[test]
+fn a_copy_of_a_trim_whose_moved_tool_cuts_no_sheet_is_not_made_and_the_pattern_warns() {
+    // The wall trimmed at a sheet across it in the plane x = −5, the part beyond x = −5 kept; the tool and the trim
+    // patterned along x, 12 apart: the copy at x = 7 trims the wall again, the one at x = 19 lies beside it.
+    let (mut part, wall) = wall_part();
+    let across = add_sheet(&mut part, (-5.0, -10.0), (-5.0, 10.0), 12.0);
+    let tool_feature = part.features().last().expect("the extrusion").name().clone();
+    let before = part.state_after(part.features().len() - 1).expect("computed");
+    let face = before
+        .world()
+        .body(named(before, &across)[0])
+        .faces()
+        .next()
+        .expect("a face");
+    let keep = if face.normal(face.inner_point()).x > 0.0 {
+        TrimKeep::Front
+    } else {
+        TrimKeep::Behind
+    };
+    let tool = bodies(&part, &[&across]);
+    let at = trim(&mut part, &[&wall], tool, keep).expect("the sheet cuts the wall");
+    let trimmed = part.features()[at].name().clone();
+    let at = pattern(
+        &mut part,
+        along_x(12.0, 3),
+        Seed::Features(vec![tool_feature, trimmed.clone()]),
+    )
+    .expect("the copies are made where they cut");
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(
+        state.warnings(),
+        &[FeatureWarning::CopyWithoutEffect {
+            index: Some((3, 1)),
+            feature: trimmed,
+        }]
+    );
+    let (area, lo, hi) = extent(state, named(state, &wall)[0]);
+    assert!(
+        near(area, 80.0) && near(lo, 7.0) && near(hi, 15.0),
+        "{area} from {lo} to {hi}"
+    );
+    assert_eq!(state.bodies().len(), 3, "the wall, the tool and its copy at x = 7");
+}
+
+#[test]
+fn the_copies_of_a_trim_that_cut_one_sheet_again_name_what_they_split_apart_from_the_seed() {
+    // Notches 4 wide cut 5 deep into the bottom of the wall by a block, the block and the trim patterned along x, 6
+    // apart: three notches in the one wall, each copy splitting the rim the seed and the copies before it left.
+    let (mut part, wall) = wall_part();
+    sketch_on(&mut part, BasePlane::Top, &rectangle(-2.0, -5.0, 4.0, 10.0));
+    let profile = vec![region(&part, 0)];
+    let name = part.new_feature_name(Token::Extrude);
+    let solid = ProfileResult::Solid(ToolOperation::NewBody);
+    let extrude = ExtrudeFeature::new(name.clone(), profile, ExtrudeExtent::Symmetric(10.0), false, solid);
+    let at = part.insert(Feature::Extrude(extrude));
+    part.regenerate(at).expect("the block regenerates");
+    let state = part.state_after(at).expect("computed");
+    let block = state
+        .world()
+        .body(*state.bodies().last().expect("the block"))
+        .name()
+        .clone();
+    let tool = bodies(&part, &[&block]);
+    let at = trim(&mut part, &[&wall], tool, TrimKeep::Front).expect("the block cuts a notch");
+    let trimmed = part.features()[at].name().clone();
+    let at = pattern(&mut part, along_x(6.0, 3), Seed::Features(vec![name, trimmed])).expect("three notches");
+    let state = part.state_after(at).expect("computed");
+    let (area, lo, hi) = extent(state, named(state, &wall)[0]);
+    assert!(
+        near(area, 300.0 - 3.0 * 20.0) && near(lo, -15.0) && near(hi, 15.0),
+        "{area} from {lo} to {hi}"
+    );
 }
