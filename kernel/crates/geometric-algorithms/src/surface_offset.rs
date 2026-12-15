@@ -28,8 +28,15 @@
 //! its points run together, and beyond it the offset is turned inside out. An offset is given only where every radius
 //! of curvature on the side it moves to leaves, less the distance, a radius that is regular at the linear resolution
 //! ([`Principal::radius_clears`]): the radius of a cylinder, a sphere or the tube of a torus offset inwards; an offset
-//! surface where that is proven over the whole region ([`pm_geometry::OffsetSurface::is_regular_over`]); and the
-//! principal radii of a fitted surface at every place the fit takes a point.
+//! surface where that is proven over every part of the region it is needed over
+//! ([`pm_geometry::OffsetSurface::is_regular_over`]); and the principal radii of a fitted surface at every place the
+//! fit takes a point.
+//!
+//! **Over parts.** A region the offset is needed over may be given as parts ([`offset_over`]): what a face needs of
+//! its offset is its own box and the places of its new edges and vertices, which may lie beyond it in a few places,
+//! and the box of all of them can hold places beyond the face that no part reaches, where the surface may have a
+//! centre of curvature closer than the distance. An offset surface is proven part by part; a closed form and a fit
+//! are a surface over the box of the parts, a fit being one rectangle of the parameter plane.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -125,10 +132,43 @@ fn offset_cone(cone: &Cone, distance: f64) -> SurfaceOffset {
 
 /// See [`crate::GeometricAlgorithmsSurface::offset`].
 pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
+    offset_over(surface, distance, &[region])
+}
+
+/// The box of the parts of a region.
+///
+/// # Preconditions
+/// `parts` is not empty.
+fn box_of(parts: &[Box2]) -> Box2 {
+    let (first, rest) = parts.split_first().expect("a region has at least one part");
+    rest.iter().fold(*first, |all, part| all.union(part))
+}
+
+/// The offset of `surface` by `distance` over the region made of `parts` (see the module): an offset surface proven
+/// regular over each part, a closed form or a fit over the box of the parts. One part is the offset over that box
+/// ([`crate::GeometricAlgorithmsSurface::offset`]).
+///
+/// # Preconditions
+/// `distance` is finite; `parts` is not empty, and each part is bounded and not empty.
+///
+/// # Errors
+/// As [`crate::GeometricAlgorithmsSurface::offset`]: [`SurfaceOffsetError::SurfaceEnds`] where the surface, or its
+/// offset, is not defined and regular over a part; [`SurfaceOffsetError::Focal`] where the distance reaches a centre
+/// of curvature in a part, or for a fit in the box; [`SurfaceOffsetError::NotConverged`] where a fit or a round does
+/// not reach its accuracy.
+///
+/// # Cost
+/// That of the offset over the box, but the proof of an offset surface per part: per span of the base within each.
+pub(crate) fn offset_over(
+    surface: &Surface,
+    distance: f64,
+    parts: &[Box2],
+) -> Result<SurfaceOffset, SurfaceOffsetError> {
     assert!(
         distance.is_finite(),
         "a surface is offset by a finite distance, got {distance}"
     );
+    let region = box_of(parts);
     let unmoved = |surface: Surface| SurfaceOffset {
         surface,
         shift: Vec2::ZERO,
@@ -164,7 +204,7 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
         }
         Surface::Cone(cone) => offset_cone(cone, distance),
         // The points of an offset surface lie both distances from its base along the same normal.
-        Surface::Offset(inner) => return offset(inner.base(), inner.distance() + distance, region),
+        Surface::Offset(inner) => return offset_over(inner.base(), inner.distance() + distance, parts),
         Surface::Blend(blend) => match offset_round(surface, blend, distance, region)? {
             Some(round) => round,
             None => {
@@ -181,7 +221,7 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Straight(_) => match offset_surface(surface, distance, region)? {
+        | Surface::Straight(_) => match offset_surface(surface, distance, parts)? {
             Some(exact) => unmoved(exact),
             None => {
                 let (fitted, deviation) = fitted_offset(surface, distance, region)?;
@@ -194,7 +234,9 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
         },
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
-    whole_over(&found.surface, region.translated(found.shift))?;
+    for part in parts {
+        whole_over(&found.surface, part.translated(found.shift))?;
+    }
     Ok(found)
 }
 
@@ -419,27 +461,35 @@ const ROOM_HALVINGS: usize = 3;
 pub(crate) fn offset_with_room(
     surface: &Surface,
     distance: f64,
-    held: Box2,
-    around: Box2,
+    held: &[Box2],
+    around: &[Box2],
 ) -> Result<(SurfaceOffset, Box2), SurfaceOffsetError> {
-    assert!(
-        around.contains(held.min) && around.contains(held.max),
-        "the room around a region contains it, got {around:?} around {held:?}"
+    assert_eq!(
+        held.len(),
+        around.len(),
+        "every part of a region has its room around it"
     );
-    if let Ok(found) = offset(surface, distance, around) {
-        return Ok((found, around));
+    for (part, room) in held.iter().zip(around) {
+        assert!(
+            room.contains(part.min) && room.contains(part.max),
+            "the room around a part contains it, got {room:?} around {part:?}"
+        );
     }
-    let found = offset(surface, distance, held)?;
+    if let Ok(found) = offset_over(surface, distance, around) {
+        return Ok((found, box_of(around)));
+    }
+    let found = offset_over(surface, distance, held)?;
+    let (held_box, around) = (box_of(held), around);
     // A closed form is a surface over all of its own domain, whatever region it was asked over; a proof or a fit
     // holds over the region it was made for.
     let has = match &found.surface {
         Surface::Plane(_) | Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Cone(_) => {
-            let defined = found.surface.domain(around.translated(found.shift)).range;
+            let defined = found.surface.domain(box_of(around).translated(found.shift)).range;
             let part = defined.translated(-found.shift);
-            if part.contains(held.min) && part.contains(held.max) {
+            if part.contains(held_box.min) && part.contains(held_box.max) {
                 part
             } else {
-                held
+                held_box
             }
         }
         Surface::Offset(_)
@@ -449,37 +499,42 @@ pub(crate) fn offset_with_room(
         | Surface::Blend(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => return Ok(with_part_of_room(surface, distance, (found, held), around)),
+        | Surface::GuidedLoft(_) => return Ok(with_part_of_room(surface, distance, found, held, around)),
     };
     Ok((found, has))
 }
 
-/// The offset of `surface` by `distance` over the largest part of the room between `held` and `around` that it is
-/// found over: of the regions that hold `held` and the share s of the room on every side, the one of the largest s
-/// in [0, 1) the halving of the room comes to in [`ROOM_HALVINGS`] steps, between the offset over `held` (`over`,
-/// with its region) and none over `around`.
+/// The offset of `surface` by `distance` over the largest part of the room between the parts `held` and their rooms
+/// `around` that it is found over: of the regions whose parts hold those of `held` and the same share s of the room
+/// of each on every side, the one of the largest s in [0, 1) the halving of the room comes to in [`ROOM_HALVINGS`]
+/// steps, between the offset over `held` (`found`) and none over `around`. Returns the offset and the box of the parts
+/// of that region.
 ///
 /// # Preconditions
-/// `around` contains `held`; `surface` has no offset over `around`, and `over` is its offset over `held`.
+/// `held` and `around` have the same length, each part of `around` contains that of `held`; `surface` has no offset
+/// over `around`, and `found` is its offset over `held`.
 ///
 /// # Cost
-/// [`ROOM_HALVINGS`] times that of [`offset`].
+/// [`ROOM_HALVINGS`] times that of [`offset_over`]; one allocation, the parts.
 fn with_part_of_room(
     surface: &Surface,
     distance: f64,
-    over: (SurfaceOffset, Box2),
-    around: Box2,
+    found: SurfaceOffset,
+    held: &[Box2],
+    around: &[Box2],
 ) -> (SurfaceOffset, Box2) {
-    let held = over.1;
-    let (mut has, mut with, mut without) = (over, 0.0, 1.0);
+    let (mut has, mut with, mut without) = ((found, box_of(held)), 0.0, 1.0);
+    let mut parts = held.to_vec();
     for _ in 0..ROOM_HALVINGS {
         let share = (with + without) / 2.0;
-        let part = Box2::new(
-            held.min + (around.min - held.min) * share,
-            held.max + (around.max - held.max) * share,
-        );
-        match offset(surface, distance, part) {
-            Ok(found) => (has, with) = ((found, part), share),
+        for ((part, inner), outer) in parts.iter_mut().zip(held).zip(around) {
+            *part = Box2::new(
+                inner.min + (outer.min - inner.min) * share,
+                inner.max + (outer.max - inner.max) * share,
+            );
+        }
+        match offset_over(surface, distance, &parts) {
+            Ok(found) => (has, with) = ((found, box_of(&parts)), share),
             Err(_) => without = share,
         }
     }
@@ -501,24 +556,26 @@ fn whole_over(surface: &Surface, region: Box2) -> Result<(), SurfaceOffsetError>
 /// ([`Surface::carries_offset`]); nothing where it does not, and its offset is a fit.
 ///
 /// # Preconditions
-/// `distance` is finite and not 0; `region` is bounded and not empty.
+/// `distance` is finite and not 0; every part is bounded and not empty.
 ///
 /// # Errors
-/// [`SurfaceOffsetError::SurfaceEnds`] where the surface is not defined and regular over the whole region;
-/// [`SurfaceOffsetError::Focal`] where the offset surface is not proven regular over it
+/// [`SurfaceOffsetError::SurfaceEnds`] where the surface is not defined and regular over the whole of a part;
+/// [`SurfaceOffsetError::Focal`] where the offset surface is not proven regular over a part
 /// ([`OffsetSurface::is_regular_over`]): the distance reaches a centre of curvature, or comes too near to one for
 /// the proof.
 ///
 /// # Cost
-/// That of the proof: per span of the surface in the region its second derivatives at a point and its enclosures once
+/// That of the proof: per span of the surface in each part its second derivatives at a point and its enclosures once
 /// where the distance is far below the radii of curvature.
-fn offset_surface(surface: &Surface, distance: f64, region: Box2) -> Result<Option<Surface>, SurfaceOffsetError> {
+fn offset_surface(surface: &Surface, distance: f64, parts: &[Box2]) -> Result<Option<Surface>, SurfaceOffsetError> {
     let Some(exact) = OffsetSurface::on(surface.clone(), distance) else {
         return Ok(None);
     };
-    whole_over(surface, region)?;
-    if !exact.is_regular_over(region) {
-        return Err(SurfaceOffsetError::Focal);
+    for &part in parts {
+        whole_over(surface, part)?;
+        if !exact.is_regular_over(part) {
+            return Err(SurfaceOffsetError::Focal);
+        }
     }
     Ok(Some(Surface::Offset(Arc::new(exact))))
 }
@@ -1045,7 +1102,7 @@ mod tests {
         let held = Box2::new(Vec2::new(0.2, 4.0), Vec2::new(1.4, 6.0));
         let around = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.6, 7.0));
         assert!(offset(&cone, -6.0, around).is_err());
-        let (found, has) = offset_with_room(&cone, -6.0, held, around).expect("above the apex");
+        let (found, has) = offset_with_room(&cone, -6.0, &[held], &[around]).expect("above the apex");
         check(&cone, &found, -6.0, held, 1e-12);
         assert!(has.contains(held.min) && has.contains(held.max));
         assert_eq!(
@@ -1057,13 +1114,13 @@ mod tests {
         let again = offset(&cone, -6.0, has).expect("the offset is whole over what it has");
         assert_eq!(again, found);
         // Away from its axis the offset is a surface over all the room.
-        let (found, has) = offset_with_room(&cone, 1.0, held, around).expect("away from the axis");
+        let (found, has) = offset_with_room(&cone, 1.0, &[held], &[around]).expect("away from the axis");
         check(&cone, &found, 1.0, around, 1e-12);
         assert_eq!(has, around);
         // No offset over the region itself: none with room.
         let below = Box2::new(Vec2::new(0.2, -0.4), Vec2::new(1.4, 6.0));
         assert!(matches!(
-            offset_with_room(&cone, -6.0, below, around),
+            offset_with_room(&cone, -6.0, &[below], &[around]),
             Err(SurfaceOffsetError::SurfaceEnds(_))
         ));
     }
@@ -1084,7 +1141,8 @@ mod tests {
         let held = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(3.0, 0.5));
         let around = Box2::new(Vec2::new(-0.5, -0.8), Vec2::new(3.5, 0.8));
         assert_eq!(offset(&bowl, inwards, around).err(), Some(SurfaceOffsetError::Focal));
-        let (found, has) = offset_with_room(&bowl, inwards, held, around).expect("far from the bottom of the bowl");
+        let (found, has) =
+            offset_with_room(&bowl, inwards, &[held], &[around]).expect("far from the bottom of the bowl");
         // Of the room down to x = −0.5 it has what the halving comes to: half of it reaches x = 0.75, below the
         // centres; a quarter does not, and three eighths, down to x = 1.0625, do not either.
         let with_share = |share: f64| {
@@ -1103,8 +1161,98 @@ mod tests {
         assert_eq!(offset(&bowl, inwards, has).as_ref(), Ok(&found));
         check(&bowl, &found, inwards, has, 2.0 * FIT_ACCURACY);
         // To the other side there is no centre of curvature, and the offset has all the room.
-        let (_, has) = offset_with_room(&bowl, -inwards, held, around).expect("away from the centres");
+        let (_, has) = offset_with_room(&bowl, -inwards, &[held], &[around]).expect("away from the centres");
         assert_eq!(has, around);
+    }
+
+    /// The graph z = x² / 2 over x and y in [−4, 4] as a NURBS surface, and the distance towards its centres of
+    /// curvature: its radius of curvature along x is (1 + x²) to the power of 1.5, below 2 for |x| below about 0.77
+    /// and above 11 from |x| = 2.
+    fn wide_bowl() -> (Surface, f64) {
+        let breaks = vec![-4.0, -2.0, 0.0, 2.0, 4.0];
+        let (bowl, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, 0.5 * x * x))
+        })
+        .expect("fits");
+        let bowl = Surface::Nurbs(Arc::new(bowl));
+        let inwards = if bowl.normal(0.0, 0.0).z > 0.0 { 2.0 } else { -2.0 };
+        (bowl, inwards)
+    }
+
+    #[test]
+    fn an_offset_over_parts_is_proven_over_each_part_not_over_their_box() {
+        // Towards its centres by 2 the bowl has an offset beside x = ±2.5 and none near its bottom, which the box of
+        // the two parts holds.
+        let (bowl, inwards) = wide_bowl();
+        let left = Box2::new(Vec2::new(-3.0, -0.5), Vec2::new(-2.0, 0.5));
+        let right = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(3.0, 0.5));
+        assert_eq!(
+            offset(&bowl, inwards, left.union(&right)).err(),
+            Some(SurfaceOffsetError::Focal)
+        );
+        let found = offset_over(&bowl, inwards, &[left, right]).expect("proven over each part");
+        check(&bowl, &found, inwards, left, 2.0 * FIT_ACCURACY);
+        check(&bowl, &found, inwards, right, 2.0 * FIT_ACCURACY);
+        // A part that reaches the bottom has none.
+        let bottom = Box2::new(Vec2::new(-0.5, -0.5), Vec2::new(0.5, 0.5));
+        assert_eq!(
+            offset_over(&bowl, inwards, &[left, bottom]).err(),
+            Some(SurfaceOffsetError::Focal)
+        );
+        // The general case of one part is the offset over its box, and two parts in one box the same surface.
+        assert_eq!(offset_over(&bowl, inwards, &[right]), offset(&bowl, inwards, right));
+        let halves = right.split(0, 2.5);
+        assert_eq!(
+            offset_over(&bowl, inwards, &[halves.0, halves.1]),
+            offset(&bowl, inwards, right)
+        );
+        // A fit is one rectangle: over the box of the parts, where the centres of curvature are.
+        let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
+        let (low, high) = (
+            Box2::new(Vec2::new(0.2, -0.4), Vec2::new(1.4, 0.0)),
+            Box2::new(Vec2::new(0.2, 4.0), Vec2::new(1.4, 6.0)),
+        );
+        assert!(offset_over(&cone, -6.0, &[high]).is_ok());
+        assert!(matches!(
+            offset_over(&cone, -6.0, &[low, high]),
+            Err(SurfaceOffsetError::SurfaceEnds(_))
+        ));
+    }
+
+    #[test]
+    fn room_around_parts_is_taken_by_one_share_for_all() {
+        // Each part has room towards the bottom of the bowl; the room is shared out the same for both, as far as the
+        // offset is proven over every part with it: down to |x| = 1.0625, as for one part.
+        let (bowl, inwards) = wide_bowl();
+        let held = [
+            Box2::new(Vec2::new(-3.0, -0.5), Vec2::new(-2.0, 0.5)),
+            Box2::new(Vec2::new(2.0, -0.5), Vec2::new(3.0, 0.5)),
+        ];
+        let around = [
+            Box2::new(Vec2::new(-3.5, -0.8), Vec2::new(0.5, 0.8)),
+            Box2::new(Vec2::new(-0.5, -0.8), Vec2::new(3.5, 0.8)),
+        ];
+        let (found, has) = offset_with_room(&bowl, inwards, &held, &around).expect("far from the bottom");
+        let with_share = |share: f64, k: usize| {
+            Box2::new(
+                held[k].min + (around[k].min - held[k].min) * share,
+                held[k].max + (around[k].max - held[k].max) * share,
+            )
+        };
+        assert_eq!(has, with_share(0.375, 0).union(&with_share(0.375, 1)));
+        assert_eq!(
+            offset_over(&bowl, inwards, &[with_share(0.375, 0), with_share(0.375, 1)]).as_ref(),
+            Ok(&found)
+        );
+        // Each part alone takes the same share: the general case of the parts one by one.
+        for k in 0..2 {
+            let (_, alone) =
+                offset_with_room(&bowl, inwards, &held[k..=k], &around[k..=k]).expect("far from the bottom");
+            assert_eq!(alone, with_share(0.375, k));
+        }
+        // Away from the centres all the room is a surface.
+        let (_, has) = offset_with_room(&bowl, -inwards, &held, &around).expect("away from the centres");
+        assert_eq!(has, around[0].union(&around[1]));
     }
 
     #[test]

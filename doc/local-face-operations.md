@@ -884,7 +884,7 @@ Every Body with a chosen Face is planned before the World changes, built new bes
 |---|---|---|---|
 | the images of a place agree | lengths, two computed points | `p_a.coincides(p_b, LINEAR_RESOLUTION)` | agree: one point within the resolution |
 | the normals at the images agree (step or sharp) | directions, with the lever of the Edge: the longest distance by which the maps move a place of it | `n_a.is_same_direction_within(n_b, lever, LINEAR_RESOLUTION)` | – (a yes or no of the helper) |
-| the base Surface is regular over the box | by the kind of the base: `offset_with_room` for an offset, the proof of the sweep for a drafted Surface ([draft.md](draft.md)) | theirs | not regular: `SurfaceEnds`, no Surface is proven there |
+| the base Surface is regular over what the Face needs: the box of the Face and each place and piece held beyond it, each on its own | by the kind of the base: `offset_with_room` for an offset, the proof of the sweep for a drafted Surface ([draft.md](draft.md)) | theirs | not regular: `SurfaceEnds`, no Surface is proven there |
 
 The tolerances of the points, branches and corners are those of the skin, unchanged.
 

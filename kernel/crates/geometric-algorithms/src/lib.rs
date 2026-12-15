@@ -1784,35 +1784,42 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn inverted_by(&self, distance: f64) -> bool;
 
-    /// The offset of the surface by `distance` over `held` ([`GeometricAlgorithmsSurface::offset`]), with room
-    /// around it: over as much of `around` as the offset is a surface over. For what is followed along the border of
-    /// `held` and needs the offset on either side of it, e.g. the intersection of two offsets along a new edge.
+    /// The offset of the surface by `distance` over the parts `held` ([`GeometricAlgorithmsSurface::offset`]), with
+    /// room around each: over as much of the parts `around` as the offset is a surface over. For what is followed
+    /// along the border of what is held and needs the offset on either side of it, e.g. the intersection of two
+    /// offsets along a new edge.
+    ///
+    /// A region given as parts is needed over its parts, not over all of their box, which may hold places beyond
+    /// them where the surface has a centre of curvature closer than the distance: an offset surface is proven over
+    /// each part; a closed form and a fit are a surface over the box of the parts, a fit being one rectangle.
     ///
     /// The offset over all of `around` is taken where there is one. Otherwise a closed form, which is a surface over
-    /// all of its own domain, is the offset over `held` and keeps the part of `around` it is defined over (a cone up
-    /// to its apex, a torus about a negative middle radius up to its pole). A proven or fitted offset holds over the
-    /// region it was made for: it is the offset over the largest region it is found over of those that hold `held`
-    /// and the same share of the room on every side, the share found by halving it three times, to an eighth of the
-    /// room.
+    /// all of its own domain, is the offset over `held` and keeps the part of the box of `around` it is defined over
+    /// (a cone up to its apex, a torus about a negative middle radius up to its pole). A proven or fitted offset holds
+    /// over the region it was made for: it is the offset over the largest region it is found over of those whose
+    /// parts hold those of `held` and the same share of the room of each on every side, the share found by halving it
+    /// three times, to an eighth of the room.
     ///
     /// # Parameters
     /// - `distance`: the signed distance along the normal of the surface, in mm.
-    /// - `held`: the region of the parameter plane of the surface the offset is needed over.
-    /// - `around`: that region with the room wanted around it.
+    /// - `held`: the parts of the parameter plane of the surface the offset is needed over.
+    /// - `around`: per part of `held`, that part with the room wanted around it.
     ///
     /// # Returns
-    /// The offset, and the region of the parameter plane of the surface it is given over: `around`, or a part of it
-    /// that contains `held`.
+    /// The offset, and the box of the parts of the parameter plane of the surface it is given over: that of `around`,
+    /// or a box between those of `held` and `around`.
     ///
     /// # Preconditions
-    /// Those of [`GeometricAlgorithmsSurface::offset`] for both regions; `around` contains `held`.
+    /// `held` is not empty; those of [`GeometricAlgorithmsSurface::offset`] for every part; `around` has as many
+    /// parts as `held`, each containing the part of `held` at its place.
     ///
     /// # Errors
-    /// Those of [`GeometricAlgorithmsSurface::offset`] over `held`.
+    /// Those of [`GeometricAlgorithmsSurface::offset`] over the parts of `held`.
     ///
     /// # Cost
-    /// That of [`GeometricAlgorithmsSurface::offset`] over `around`; where that fails, over `held` as well, and for a
-    /// proven or fitted offset over three regions between the two.
+    /// That of [`GeometricAlgorithmsSurface::offset`] over the box of `around`, the proof of an offset surface per
+    /// part; where that fails, over `held` as well, and for a proven or fitted offset over three regions between
+    /// the two.
     ///
     /// # Examples
     /// ```
@@ -1827,15 +1834,15 @@ pub trait GeometricAlgorithmsSurface {
     /// let held = Box2::new(Vec2::new(0.0, 4.0), Vec2::new(1.0, 6.0));
     /// let around = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 7.0));
     /// assert!(cone.offset(-6.0, around).is_err());
-    /// let (_, has) = cone.offset_with_room(-6.0, held, around).expect("above the apex");
+    /// let (_, has) = cone.offset_with_room(-6.0, &[held], &[around]).expect("above the apex");
     /// assert!(has.min.y > -1.0 && has.min.y < 4.0);
     /// assert_eq!(has.max.y, 7.0);
     /// ```
     fn offset_with_room(
         &self,
         distance: f64,
-        held: Box2,
-        around: Box2,
+        held: &[Box2],
+        around: &[Box2],
     ) -> Result<(SurfaceOffset, Box2), SurfaceOffsetError>;
 
     /// The drafted surface of the surface about the neutral plane P of `draft`, and the map μ of the parameters that
@@ -2913,8 +2920,8 @@ impl GeometricAlgorithmsSurface for Surface {
     fn offset_with_room(
         &self,
         distance: f64,
-        held: Box2,
-        around: Box2,
+        held: &[Box2],
+        around: &[Box2],
     ) -> Result<(SurfaceOffset, Box2), SurfaceOffsetError> {
         surface_offset::offset_with_room(self, distance, held, around)
     }
