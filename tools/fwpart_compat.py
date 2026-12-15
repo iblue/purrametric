@@ -30,6 +30,17 @@ tool exits with 0 then and with 1 otherwise.
 `--earlier` the earlier kernel is never started, and a file it has not located or measured yet is reported as such.
 `--build` builds the translator first; otherwise `kernel/target/debug/pm-testing` of this checkout is taken, or
 `--binary`. Every process the tool starts runs under the memory limit of the project.
+
+`--json` writes the verdicts together with what they were measured with: the commit of this checkout and whether its
+tree had changes, the translator and the hash of its file, and the module of the earlier kernel whose cache was read.
+`--baseline` compares the verdicts of this run file by file with those of such a file, for the files of this run that
+it holds: the files that are `ok` now and were not (gained), those that were `ok` and are not (lost), and those that
+are not `ok` either way but end otherwise (another verdict, or a stop at another feature or by another cause). With
+`--baseline` the exit code says whether a file is lost: 0 if none is, 1 if one is, so that a landing can refuse a
+change that loses a file the baseline builds.
+
+    python3 tools/fwpart_compat.py --jobs 8 --json now.json --baseline main.json
+    python3 tools/fwpart_compat.py --only tube --baseline main.json   # the files of one family, during the work
 """
 
 import argparse
@@ -275,6 +286,60 @@ def judge(cache, name, file, binary):
     return row
 
 
+def provenance(binary, cache):
+    """What a run measured with: the commit of this checkout and whether its tree had changes, the translator and
+    the hash of its file, and the module of the earlier kernel whose cache was read."""
+    def git(*arguments):
+        done = subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True)
+        return done.stdout.strip()
+    digest = hashlib.sha256()
+    with open(binary, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return {"commit": git("rev-parse", "HEAD"), "changed": bool(git("status", "--porcelain", "--untracked-files=no")),
+            "binary": str(Path(binary).resolve()), "binary_sha256": digest.hexdigest(),
+            "earlier_module": cache.of_module.name}
+
+
+def rows_of(document):
+    """The verdicts of a file written by `--json`: a list of rows, or an object with them under `rows`."""
+    return document if isinstance(document, list) else document["rows"]
+
+
+def ending(row):
+    """How a file that is not `ok` ends, for telling whether it ends otherwise than before: its verdict, and for a
+    stop the feature it stops at and its cause without what differs from run to run (`cause_group`)."""
+    if row["verdict"] != "stops" or "stop" not in row:
+        return row["verdict"], None, None
+    return row["verdict"], row["stop"]["id"], cause_group(row["detail"])
+
+
+def against(baseline, rows):
+    """The files of `rows` the baseline holds, split into those gained, those lost and those that end otherwise,
+    each a list of (baseline row, row)."""
+    before = {(r["set"], r["file"]): r for r in baseline}
+    gained, lost, moved = [], [], []
+    for row in rows:
+        old = before.get((row["set"], row["file"]))
+        if old is None or not (old["counts"] or row["counts"]):
+            continue
+        was, now = old["verdict"] == "ok", row["verdict"] == "ok"
+        if now and not was:
+            gained.append((old, row))
+        elif was and not now:
+            lost.append((old, row))
+        elif not was and ending(old) != ending(row):
+            moved.append((old, row))
+    return gained, lost, moved
+
+
+def described(row):
+    """One line on how a file ends."""
+    where = f" at {row['stop']['position']}/{row['stop']['total']} ({row['stop']['id']})" if "stop" in row else ""
+    difference = f" {row['difference']:.2%}" if row["difference"] is not None else ""
+    return f"{row['verdict']}{where}{difference} {row['detail'][:160]}"
+
+
 def summary(rows):
     """The lines of the summary of the verdicts of one set."""
     counting = [r for r in rows if r["counts"]]
@@ -314,7 +379,8 @@ def main():
     parser.add_argument("--list", action="store_true", help="list the files that count and are not ok")
     parser.add_argument("--all", action="store_true", help="with --list: also the files that do not count")
     parser.add_argument("--causes", action="store_true", help="rank what ends the translations of files that count")
-    parser.add_argument("--json", help="write every verdict to this file")
+    parser.add_argument("--json", help="write every verdict to this file, with what it was measured with")
+    parser.add_argument("--baseline", help="compare file by file with the verdicts of this file of `--json`")
     args = parser.parse_args()
 
     cache = Cache(args.cache)
@@ -364,11 +430,20 @@ def main():
         for r in rows:
             if r["verdict"] == "ok" or not (r["counts"] or args.all):
                 continue
-            where = f" at {r['stop']['position']}/{r['stop']['total']} ({r['stop']['id']})" if "stop" in r else ""
-            difference = f" {r['difference']:.2%}" if r["difference"] is not None else ""
-            print(f"  {r['set']}/{r['file']}: {r['verdict']}{where}{difference} {r['detail'][:200]}")
+            print(f"  {r['set']}/{r['file']}: {described(r)}")
     if args.json:
-        Path(args.json).write_text(json.dumps(rows, indent=1) + "\n")
+        document = dict(provenance(args.binary, cache), rows=rows)
+        Path(args.json).write_text(json.dumps(document, indent=1) + "\n")
+    if args.baseline:
+        baseline = json.loads(Path(args.baseline).read_text())
+        gained, lost, moved = against(rows_of(baseline), rows)
+        since = baseline.get("commit", "?")[:9] if isinstance(baseline, dict) else "?"
+        print(f"against the baseline of {since}: {len(gained)} gained, {len(lost)} lost,"
+              f" {len(moved)} end otherwise")
+        for title, pairs in (("lost", lost), ("gained", gained), ("ends otherwise", moved)):
+            for old, row in pairs:
+                print(f"  {title}: {row['set']}/{row['file']}: {described(old)}  ->  {described(row)}")
+        sys.exit(1 if lost else 0)
     sys.exit(0 if counting and len(met) == len(counting) and not undecided else 1)
 
 
