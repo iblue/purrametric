@@ -14,7 +14,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LaneId, World};
 
-use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kind, planned, solid_skin};
+use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kinds, planned, solid_skin};
 use crate::boolean_tests::{block, extruded, name_all};
 use crate::tests::slot;
 
@@ -51,7 +51,8 @@ fn kind(world: &World, body: BodyId, image: &dyn Fn(FaceId) -> FaceImage, edge: 
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let index = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
     let moving: Vec<Moving> = faces.iter().map(|&f| Moving::of(world.face(f), &image(f))).collect();
-    edge_kind(world.edge(edge), &index, &moving, &Gaps::default())
+    let ids: Vec<_> = world.body(body).edges().map(|e| e.id()).collect();
+    edge_kinds(world, &ids, &index, &moving, &Gaps::default()).0[&edge]
 }
 
 /// The surface of `face` turned rigidly by `by`: a surface with the parameters of the old one.
@@ -526,15 +527,48 @@ fn an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_only_w
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
     let [top, side, front, back] = [Vec3::Z, Vec3::X, -Vec3::Y, Vec3::Y].map(|n| facing(&world, body, n));
     let corner = between(&world, side, front);
+    name_all(&mut world);
+    let raised = only(top, FaceImage::offset(5.0).on_steps());
+    let (volume, corners) = volume_and_corners(&mut world, body, &raised);
     let up = only(top, FaceImage::offset(5.0));
     // A line runs on beyond its ends: its image.
     assert_eq!(kind(&world, body, &up, corner), EdgeKind::Image);
     // The same edge as data that end at its ends: the branch of the two planes.
     as_data(&mut world, corner);
     assert_eq!(kind(&world, body, &up, corner), EdgeKind::Sharp);
+    // On steps the top has its own point. Only the side and front constrain the upper end of the data.
+    assert_eq!(kind(&world, body, &raised, corner), EdgeKind::Image);
+    let (bounded, on_steps) = volume_and_corners(&mut world, body, &raised);
+    assert!((bounded - volume).abs() < 1e-6);
+    assert_eq!(on_steps, corners);
+    // Moving the bottom without steps still takes the lower end beyond the data.
+    let bottom = facing(&world, body, -Vec3::Z);
+    let both = |face| {
+        if face == bottom {
+            FaceImage::offset(1.0)
+        } else {
+            raised(face)
+        }
+    };
+    assert_eq!(kind(&world, body, &both, corner), EdgeKind::Sharp);
     // The back moved: no face at either vertex of the edge moves, its ends stay, and the data hold it.
     let away = only(back, FaceImage::offset(5.0));
     assert_eq!(kind(&world, body, &away, corner), EdgeKind::Image);
+}
+
+#[test]
+fn one_step_leaves_the_corners_of_a_closed_fan_connected_through_the_other_edges() {
+    // Growing the half cylinder leaves a step against the flat side. The top still joins both walls, so the
+    // image of the half cylinder constrains the end of the edge between the flat side and the top.
+    let mut world = World::new();
+    let (body, flat, end) = slot_with_tangent_end(&mut world);
+    let top = facing(&world, body, Vec3::Z);
+    let edge = between(&world, flat, top);
+    as_data(&mut world, edge);
+    let grow = only(end, FaceImage::offset(1.0));
+    assert_eq!(kind(&world, body, &grow, between(&world, flat, end)), EdgeKind::Step);
+    assert_eq!(kind(&world, body, &grow, between(&world, top, end)), EdgeKind::Sharp);
+    assert_eq!(kind(&world, body, &grow, edge), EdgeKind::Sharp);
 }
 
 #[test]

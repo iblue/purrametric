@@ -21,7 +21,7 @@ use pm_numerics::{
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
 use crate::bernstein::cone_of;
 use crate::cone::Cone;
-use crate::curve::Curve;
+use crate::curve::{Carrier, Curve};
 use crate::cylinder::Cylinder;
 use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, SurfaceSide};
@@ -498,19 +498,6 @@ impl SurfaceCurve {
         Some(bound.value())
     }
 
-    /// The period the curve closes with on the surface where it does not follow from the curve in the parameter plane
-    /// alone: the one its creator gave ([`SurfaceCurve::closing`]), or that of a parameter line of a periodic direction
-    /// of the surface ([`crate::Line2::closes_after`]). Empty otherwise.
-    ///
-    /// # Cost
-    /// O(1).
-    fn closes_by_definition(&self) -> Option<f64> {
-        self.closes.or_else(|| match &self.pcurve {
-            PCurve::Line2(line) => line.closes_after(self.surface.periods()),
-            _ => None,
-        })
-    }
-
     /// Bounds of |S_uu|, |S_uv| and |S_vv| of the surface over `region`: per span of the surface in it
     /// ([`SurfaceEval::spans`]) from the values at its middle and the bounds of the third derivatives over it
     /// ([`second_derivative_bounds`]), the largest over the spans. Within a span the second derivatives are Lipschitz
@@ -715,6 +702,100 @@ impl SurfaceCurve {
             .fold(Box3::empty(), |b, x| b.union(x))
     }
 
+    /// The domain on the surface, including a period known from the construction of the curve.
+    fn domain_over(&self, t0: f64, t1: f64) -> CurveDomain {
+        self.pcurve.domain_on(&self.surface, self.closes, t0, t1)
+    }
+}
+
+impl Carrier<'_> {
+    /// Where the curve in the parameter plane is defined and lies on the surface, as for a [`SurfaceCurve`].
+    ///
+    /// # Parameters
+    /// - `t0` and `t1` are the bounds of the requested interval, possibly infinite.
+    ///
+    /// # Returns
+    /// The interval held by both and the reason at each limiting end. The range is empty for a request outside it.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN. The curve lies in the surface domain over at most one interval of the request.
+    ///
+    /// # Cost
+    /// One bounding box and one surface domain query. Where a surface limit cuts the curve, a search over span
+    /// boundaries and a bisection per cut end to the parameter resolution.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Carrier, Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Range, Vec2, Vec3};
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let floor = Surface::Plane(Plane::new(frame));
+    /// let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    /// let carrier = Carrier { surface: &floor, pcurve: line };
+    /// assert_eq!(carrier.domain(0.0, 1.0).range, Some(Range::new(0.0, 1.0)));
+    /// ```
+    pub fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        self.pcurve.domain_on(self.surface, None, t0, t1)
+    }
+}
+
+impl PCurve {
+    /// The period the curve closes with on the surface where it does not follow from the curve in the parameter plane
+    /// alone: the one its creator gave ([`SurfaceCurve::closing`]), or that of a parameter line of a periodic direction
+    /// of the surface ([`crate::Line2::closes_after`]). Empty otherwise.
+    ///
+    /// # Cost
+    /// O(1).
+    fn closes_on(&self, surface: &Surface, closes: Option<f64>) -> Option<f64> {
+        closes.or_else(|| match self {
+            PCurve::Line2(line) => line.closes_after(surface.periods()),
+            _ => None,
+        })
+    }
+
+    /// The period on the surface, including a repeat whose shift winds by whole surface periods.
+    fn period_on(&self, surface: &Surface, closes: Option<f64>) -> Option<f64> {
+        if let Some(period) = self.closes_on(surface, closes).or(self.period()) {
+            return Some(period);
+        }
+        let repeat = self.repeat()?;
+        let winding = self.repeat_shift()?;
+        let (pu, pv) = surface.periods();
+        let whole = |w: f64, period: Option<f64>| {
+            let none =
+                compare_exact(w, 0.0, "a winding as stored: a closure only up to rounding is none") == Ordering::Equal;
+            none || period.is_some_and(|p| {
+                let count = periods_between(0.0, w, p);
+                compare_exact(count, 0.0, "a count of periods, a whole number") != Ordering::Equal
+                    && compare_exact(
+                        w,
+                        count * p,
+                        "a winding as stored: a closure only up to rounding is none",
+                    ) == Ordering::Equal
+            })
+        };
+        (whole(winding.x, pu) && whole(winding.y, pv)).then_some(repeat)
+    }
+
+    /// The range of a curve in the parameter plane that is unbounded, and no line, that shows all of it: a period of a
+    /// closed curve, the repeat of one that repeats, the range of the knots of a NURBS.
+    ///
+    /// # Preconditions
+    /// The curve in the parameter plane is no line.
+    fn core(&self) -> Range {
+        match (self.period(), self) {
+            (Some(period), _) => Range::new(0.0, period),
+            (None, PCurve::Nurbs2(n)) => {
+                let (a, b) = n.knots().range();
+                Range::new(a, b)
+            }
+            (None, _) => match self.repeat() {
+                Some(step) => Range::new(0.0, step),
+                None => unreachable!("an unbounded curve in a parameter plane repeats or is a line or a NURBS"),
+            },
+        }
+    }
+
     /// The part of [t0, t1] in which the curve is defined ([`CurveEval::domain`]): where the curve in the parameter
     /// plane is defined and lies in the domain of the surface. The curve is defined over one interval over which its
     /// surface is (the curve on a blend surface ends with the chunks of its fit, the curve on a sphere at its pole); an
@@ -735,14 +816,14 @@ impl SurfaceCurve {
     /// The box of the curve in the parameter plane and the domain of the surface over it; where the surface ends
     /// inside it, a bisection per end down to the parameter resolution, an evaluation of the curve in the parameter
     /// plane per step.
-    fn domain_over(&self, t0: f64, t1: f64) -> CurveDomain {
-        let d = self.pcurve.domain(t0, t1);
+    fn domain_on(&self, surface: &Surface, closes: Option<f64>, t0: f64, t1: f64) -> CurveDomain {
+        let d = self.domain(t0, t1);
         let Some(range) = d.range else {
             return d;
         };
         let (from, to) = range.ends();
         // A curve that closes on its surface lies in the same places every period: the surface is asked over one.
-        let (from, to) = match self.period() {
+        let (from, to) = match self.period_on(surface, closes) {
             Some(period) if !is_finite_range(from, to) => (0.0, period),
             _ => (from, to),
         };
@@ -757,13 +838,13 @@ impl SurfaceCurve {
         };
         let asked = is_finite_range(from, to);
         let (from, to) = if asked { (from, to) } else { (within(from), within(to)) };
-        let on = self.surface.domain(self.pcurve.bounding_box(from, to));
+        let on = surface.domain(self.bounding_box(from, to));
         if on.limits.iter().all(Option::is_none) {
             return d;
         }
         // The side of the domain of the surface that the curve in the parameter plane lies beyond at t, if any.
         let beyond = |t: f64| {
-            let p = self.pcurve.eval(t);
+            let p = self.eval(t);
             let r = on.range;
             SurfaceSide::ALL.into_iter().find(|&side| {
                 // Exact: the bisection below finds the end to the parameter resolution from the inside, so that the
@@ -788,7 +869,7 @@ impl SurfaceCurve {
         let middle = (from + to) / 2.0;
         // Of an unbounded request the place is where the curve is: on the part of a line over the domain, at the bounds
         // of the spans of any other curve.
-        let core = match &self.pcurve {
+        let core = match self {
             _ if asked => None,
             PCurve::Line2(line) => on.range.clip_line(line.origin(), line.direction()),
             _ => Some(self.core()),
@@ -796,10 +877,7 @@ impl SurfaceCurve {
         .and_then(|core| core.meet_exact(Range::new(from, to)));
         let anchor = std::iter::once(middle)
             .chain(core.map(Range::middle))
-            .chain(core.map_or_else(
-                || self.pcurve.spans(from, to),
-                |core| self.pcurve.spans(core.lo(), core.hi()),
-            ))
+            .chain(core.map_or_else(|| self.spans(from, to), |core| self.spans(core.lo(), core.hi())))
             .find(|&t| beyond(t).is_none());
         let Some(anchor) = anchor else {
             let side =
@@ -839,7 +917,9 @@ impl SurfaceCurve {
             end,
         }
     }
+}
 
+impl SurfaceCurve {
     /// The box of the curve over [t0, t1] ([`CurveEval::bounding_box`]): the union of the boxes of the spans, each
     /// that of the surface over a part of the curve in the parameter plane: the kept boxes of the whole parts (see
     /// [`SurfaceCurve`]), at the ends the kept box of the part cut by the box of the surface over the cut piece; over a
@@ -960,25 +1040,6 @@ impl SurfaceCurve {
         out
     }
 
-    /// The range of a curve in the parameter plane that is unbounded, and no line, that shows all of it: a period of a
-    /// closed curve, the repeat of one that repeats, the range of the knots of a NURBS.
-    ///
-    /// # Preconditions
-    /// The curve in the parameter plane is no line.
-    fn core(&self) -> Range {
-        match (self.pcurve.period(), &self.pcurve) {
-            (Some(period), _) => Range::new(0.0, period),
-            (None, PCurve::Nurbs2(n)) => {
-                let (a, b) = n.knots().range();
-                Range::new(a, b)
-            }
-            (None, _) => match self.pcurve.repeat() {
-                Some(step) => Range::new(0.0, step),
-                None => unreachable!("an unbounded curve in a parameter plane repeats or is a line or a NURBS"),
-            },
-        }
-    }
-
     /// The range of t in which the curve in the parameter plane lies in `bounds`, the part of the surface that is
     /// evaluated, within the range in which the curve in the parameter plane is: for a line its exact clip; for every
     /// other curve the widest range about a place of the curve in `bounds` over which its box lies in `bounds`, its
@@ -1003,7 +1064,7 @@ impl SurfaceCurve {
         let inside = |t0: f64, t1: f64| within(self.pcurve.bounding_box(t0, t1), bounds);
         let (mut lo, mut hi) = held.ends();
         if !lo.is_finite() || !hi.is_finite() {
-            let core = self.core();
+            let core = self.pcurve.core();
             if self.pcurve.period().is_some() && inside(core.lo(), core.hi()) {
                 // A closed curve that lies in `bounds` over one period lies there everywhere.
                 return Some(held);
@@ -1123,33 +1184,16 @@ impl CurveEval for SurfaceCurve {
     /// wound once along u on the blend surface. Exact: a winding that is a whole multiple of a period only up to
     /// rounding is no closure.
     fn period(&self) -> Option<f64> {
-        if let Some(period) = self.closes_by_definition().or(self.pcurve.period()) {
-            return Some(period);
-        }
-        let repeat = self.pcurve.repeat()?;
-        let winding = self.pcurve.repeat_shift()?;
-        let (pu, pv) = self.surface.periods();
-        let whole = |w: f64, period: Option<f64>| {
-            let none =
-                compare_exact(w, 0.0, "a winding as stored: a closure only up to rounding is none") == Ordering::Equal;
-            none || period.is_some_and(|p| {
-                let count = periods_between(0.0, w, p);
-                compare_exact(count, 0.0, "a count of periods, a whole number") != Ordering::Equal
-                    && compare_exact(
-                        w,
-                        count * p,
-                        "a winding as stored: a closure only up to rounding is none",
-                    ) == Ordering::Equal
-            })
-        };
-        (whole(winding.x, pu) && whole(winding.y, pv)).then_some(repeat)
+        self.pcurve.period_on(&self.surface, self.closes)
     }
 
     /// The period the curve closes with by its construction or as a parameter line of a periodic direction
     /// ([`CurveEval::period`]); otherwise that of the curve in the parameter plane: a wound one repeats on a periodic
     /// surface.
     fn repeat(&self) -> Option<f64> {
-        self.closes_by_definition().or(self.pcurve.repeat())
+        self.pcurve
+            .closes_on(&self.surface, self.closes)
+            .or(self.pcurve.repeat())
     }
 
     /// The cone of the box of the derivatives by the mean value theorem ([`SurfaceCurve::mean_value_derivative_box`]),
@@ -2471,6 +2515,24 @@ mod tests {
 
     /// How far beyond the held range of [`line_along_the_round`] it is evaluated: far beyond the parameter resolution.
     const BEYOND_THE_DATA: f64 = 1e-6;
+
+    #[test]
+    fn a_carrier_has_the_domain_of_the_curve_it_traces_on_the_surface() {
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let surface = round_with_data_over_ten();
+        let curve = SurfaceCurve::new(surface.clone(), line.clone());
+        let carrier = Carrier {
+            surface: &surface,
+            pcurve: line,
+        };
+        for (lo, hi) in [(1.0, 2.0), (f64::NEG_INFINITY, f64::INFINITY), (-2.0, -1.0)] {
+            assert_eq!(carrier.domain(lo, hi), curve.domain(lo, hi));
+        }
+        let held = carrier.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert!(same_parameter(held.range.unwrap().lo(), 0.0));
+        assert!(same_parameter(held.range.unwrap().hi(), 10.0));
+        assert!(carrier.domain(-2.0, -1.0).range.is_none());
+    }
 
     #[test]
     fn a_line_of_a_surface_is_held_where_the_surface_is() {

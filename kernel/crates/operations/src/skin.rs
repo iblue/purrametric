@@ -1202,7 +1202,7 @@ const FACES_OF_A_JOIN: usize = 2;
 enum EdgeKind {
     /// Its image: an edge of one face of the skin, or between two faces whose images of it agree (they are tangent
     /// along it and move by one distance, or neither moves), where the image surfaces touch along it or its stored
-    /// curves hold the new edge ([`edge_kind`]).
+    /// curves hold the new edge ([`edge_kinds`]).
     Image,
     /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
     /// two faces tangent along it by different distances.
@@ -1327,8 +1327,92 @@ impl PlaceImages {
     }
 }
 
-/// What the new curve of `edge` is ([`EdgeKind`]), from its lanes in the faces of the skin (`index` by their IDs) and
-/// the images of those faces (`moving`), at [`EDGE_PLACES`] + 1 places along it, ends included:
+/// The kind of each edge around the gaps and the set of steps. A step has two images, so the ends of the other
+/// edges can be checked only after all steps are known. The two sides of a step have separate ends in the skin.
+///
+/// # Preconditions
+/// `ids` are the edges kept around the gaps. `index` maps each face of the skin to its place in `moving`.
+///
+/// # Cost
+/// One classification along each edge and a check of each end of the edges left undecided. O(edges) storage.
+fn edge_kinds(
+    world: &World,
+    ids: &[EdgeId],
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    gaps: &Gaps,
+) -> (BTreeMap<EdgeId, EdgeKind>, BTreeSet<EdgeId>) {
+    let mut kinds = BTreeMap::new();
+    let mut steps = BTreeSet::new();
+    let mut pending = Vec::new();
+    for &id in ids {
+        let edge = world.edge(id);
+        // The faces across a vanished lens and those at the ring of a met pair meet along a new branch.
+        let kind = if gaps.drawn_into(id).is_some() || gaps.is_met_ring(edge) {
+            Some(EdgeKind::Sharp)
+        } else {
+            kind_along(edge, index, moving)
+        };
+        if let Some(kind) = kind {
+            kinds.insert(id, kind);
+            if kind == EdgeKind::Step {
+                steps.insert(id);
+            }
+        } else {
+            pending.push(id);
+        }
+    }
+    for id in pending {
+        let held = gaps.ends(world.edge(id)).into_iter().enumerate().all(|(end, vertex)| {
+            vertex.is_none_or(|v| {
+                let node = gaps.node(world, v.id());
+                keeps_end(&node, (Image::Of(id), end), index, moving, &steps, gaps)
+            })
+        });
+        kinds.insert(id, if held { EdgeKind::Image } else { EdgeKind::Sharp });
+    }
+    (kinds, steps)
+}
+
+/// Whether the corners connected to `end` share one image of the vertex. Corners are joined by common image ends.
+/// Each side of a step has its own image, and the two ends of a closed edge have distinct keys.
+///
+/// # Preconditions
+/// `end` belongs to the node, and `steps` holds every step at it.
+///
+/// # Cost
+/// For k corners, O(k log k) work for the groups and O(k) temporary storage, plus collecting the corners and
+/// evaluating their images.
+fn keeps_end(
+    node: &Node<'_>,
+    end: (Image, usize),
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    steps: &BTreeSet<EdgeId>,
+    gaps: &Gaps,
+) -> bool {
+    let corners = corners_at(node, index, gaps);
+    let mut groups = DisjointSets::new(corners.len());
+    let mut at = BTreeMap::new();
+    for (k, corner) in corners.iter().enumerate() {
+        for key in corner.ends(steps, gaps) {
+            if let Some(other) = at.insert(key, k) {
+                groups.union(k, other);
+            }
+        }
+    }
+    let group = groups.find(at[&end]);
+    let images = corner_images(&corners, index, moving);
+    let connected = images
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, (point, _))| (groups.find(k) == group).then_some(point));
+    one_image(node, connected).is_some()
+}
+
+/// The kind of `edge` where its places determine it, or none where [`edge_kinds`] must check its ends.
+/// The lanes in the faces of the skin (`index` by their IDs) give the images under `moving` at
+/// [`EDGE_PLACES`] + 1 places along the edge, including its ends.
 ///
 /// | Images of the places | Normals of the image surfaces at the images | Edge |
 /// |---|---|---|
@@ -1341,10 +1425,10 @@ impl PlaceImages {
 /// Where the image surfaces cross along the edge, the new edge is the branch of their intersection through the
 /// images of its places. The stored curves of the edge and of its lanes are that branch over the range of the edge,
 /// so its image is the special case where they hold the new edge: where they are analytic ([`EdgeRef::is_analytic`]),
-/// closed forms that go on beyond the ends as the same curves, or where each end of the edge (around `gaps`,
-/// [`Gaps::ends`]) keeps its place, its vertex having one image under all its faces ([`one_image`]). A vertex that
-/// moves along a NURBS edge or a curve on a surface may move past what is stored of the edge, where only the branch
-/// is known. Where the image surfaces touch, no branch can be followed, and the edge is its image as far as its stored
+/// closed forms that go on beyond the ends as the same curves, or where each end of the edge keeps its place in
+/// its connected group of corners ([`keeps_end`]). A vertex that moves along a NURBS edge or a curve on a
+/// surface may move past what is stored of the edge, where only the branch is known.
+/// Where the image surfaces touch, no branch can be followed, and the edge is its image as far as its stored
 /// curves go on: a vertex that moves along it past where they end has no point there.
 ///
 /// An edge of one face of the skin, or of one face on both sides, is its image. Special cases that give the same
@@ -1354,15 +1438,14 @@ impl PlaceImages {
 ///
 /// # Cost
 /// O(1) for the special cases; otherwise per place the displacement of both faces, and where the images differ, or
-/// agree and something moves the edge, the normals of both image surfaces. Where the image surfaces cross along an
-/// edge whose curves are not analytic, per end the images of its vertex under the faces at it.
-fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving], gaps: &Gaps) -> EdgeKind {
+/// agree and something moves the edge, the normals of both image surfaces.
+fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> Option<EdgeKind> {
     let lanes = lanes_in(edge, index);
     let [first, second] = lanes.as_slice() else {
-        return EdgeKind::Image;
+        return Some(EdgeKind::Image);
     };
     if first.face().id() == second.face().id() {
-        return EdgeKind::Image;
+        return Some(EdgeKind::Image);
     }
     let (a, b) = (&moving[index[&first.face().id()]], &moving[index[&second.face().id()]]);
     // A face moved on steps beside a face at rest: a step where it bounds the result at a place, else the images
@@ -1375,32 +1458,19 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
             .iter()
             .any(|place| place.step_stands(edge, [*first, *second], moved))
         {
-            return EdgeKind::Step;
+            return Some(EdgeKind::Step);
         }
     }
     // Images that agree at every place: the image where the image surfaces touch or the stored curves hold the edge.
-    let agreeing = |touch: bool| {
-        let holds = || {
-            edge.is_analytic()
-                || gaps.ends(edge).into_iter().flatten().all(|vertex| {
-                    let node = gaps.node(edge.world(), vertex.id());
-                    one_image(&node, &corner_images(&corners_at(&node, index, gaps), index, moving)).is_some()
-                })
-        };
-        if touch || holds() {
-            EdgeKind::Image
-        } else {
-            EdgeKind::Sharp
-        }
-    };
+    let agreeing = |touch: bool| (touch || edge.is_analytic()).then_some(EdgeKind::Image);
     if a.identity && b.identity {
         return agreeing(edge.is_smooth());
     }
     if edge.is_smooth() && a.on_own && b.on_own {
-        return match classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION) {
+        return Some(match classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => EdgeKind::Image,
             Comparison::Greater => EdgeKind::Step,
-        };
+        });
     }
     let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
     if places.iter().all(PlaceImages::agree) {
@@ -1410,7 +1480,7 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
         let (na, nb) = (a.normal_of(place.uv[0]), b.normal_of(place.uv[1]));
         na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
     });
-    if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp }
+    Some(if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp })
 }
 
 /// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
@@ -1912,10 +1982,7 @@ fn corner_point(
     let lanes = [corner.into, corner.out];
     let ends = [own_end(corner.into, true), own_end(corner.out, false)];
     // The new edges of the two lanes, with their ends at the vertex: where the points beside them are known.
-    let keys = [
-        lane_end(corner.into, true, &none, gaps),
-        lane_end(corner.out, false, &none, gaps),
-    ];
+    let keys = corner.ends(&none, gaps);
     let at_vertex = |k: usize| {
         let edge = lanes[k].edge();
         [edge.t0(), edge.t1()][ends[k]]
@@ -2757,6 +2824,16 @@ struct Corner<'w> {
     out: LaneRef<'w>,
 }
 
+impl Corner<'_> {
+    /// The image ends joined by the corner, in the order the lanes run through it.
+    fn ends(&self, steps: &BTreeSet<EdgeId>, gaps: &Gaps) -> [(Image, usize); 2] {
+        [
+            lane_end(self.into, true, steps, gaps),
+            lane_end(self.out, false, steps, gaps),
+        ]
+    }
+}
+
 /// The corners of the faces of the skin (`index` by their IDs) at `node`, in the order of its vertices, their faces
 /// and the loops of those. The lanes of the edges of `gaps` are left out of their loops: a corner across a gap runs
 /// from the lane before it to the lane after it.
@@ -2959,24 +3036,18 @@ fn corner_images(corners: &[Corner<'_>], index: &BTreeMap<FaceId, usize>, moving
         .collect()
 }
 
-/// The image of the vertex of `node` where it keeps one point: no gap draws several vertices together there, and its
-/// images under the faces of all its corners (`images`, [`corner_images`]) agree within the linear resolution; the
+/// The common image of a group of corners where no gap draws several vertices together and the images under the
+/// faces of the group ([`corner_images`]) agree within the linear resolution. The result is the
 /// image under the first. None otherwise.
 ///
 /// # Preconditions
-/// `images` is not empty: a vertex of the skin lies on an edge with a lane in it.
+/// `images` gives the images of a nonempty group.
 ///
 /// # Cost
 /// O(corners).
-fn one_image(node: &Node<'_>, images: &[(Vec3, f64)]) -> Option<Vec3> {
-    let (first, _) = *images
-        .first()
-        .expect("a vertex of the skin lies on an edge with a lane in it");
-    (!node.is_drawn()
-        && images
-            .iter()
-            .all(|(image, _)| image.coincides(first, LINEAR_RESOLUTION)))
-    .then_some(first)
+fn one_image(node: &Node<'_>, mut images: impl Iterator<Item = Vec3>) -> Option<Vec3> {
+    let first = images.next().expect("a group of corners has at least one image");
+    (!node.is_drawn() && images.all(|image| image.coincides(first, LINEAR_RESOLUTION))).then_some(first)
 }
 
 /// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
@@ -3004,7 +3075,7 @@ fn vertex_points<'w>(
     let corners = corners_at(node, index, gaps);
     let images = corner_images(&corners, index, moving);
     let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
-    if let Some(image) = one_image(node, &images) {
+    if let Some(image) = one_image(node, images.iter().map(|&(point, _)| point)) {
         return VertexPoints {
             image: Some(image),
             points: corners.iter().map(|_| None).collect(),
@@ -3355,10 +3426,7 @@ fn step_vertex_plan(
     // Per end of a new edge at the vertex, the points the corners of its faces end at, in the order of the corners.
     let mut reached: BTreeMap<(Image, usize), Vec<Reach>> = BTreeMap::new();
     for (corner, found) in corners.iter().zip(&at.points) {
-        let keys = [
-            lane_end(corner.into, true, steps, gaps),
-            lane_end(corner.out, false, steps, gaps),
-        ];
+        let keys = corner.ends(steps, gaps);
         let at_step = steps.contains(&corner.into.edge().id()) || steps.contains(&corner.out.edge().id());
         let Some(found) = found else {
             if at_step {
@@ -3403,10 +3471,7 @@ fn step_vertex_plan(
     // Every end of a new edge has its point: an edge none of whose corners has one would have to meet its neighbours
     // somewhere else.
     for corner in corners {
-        for key in [
-            lane_end(corner.into, true, steps, gaps),
-            lane_end(corner.out, false, steps, gaps),
-        ] {
+        for key in corner.ends(steps, gaps) {
             if !ends.contains_key(&key) {
                 return Err(splits);
             }
@@ -3445,10 +3510,7 @@ fn step_vertex_plan(
         lines[at].steps.extend(step);
     };
     for corner in corners {
-        let (a, b) = (
-            lane_end(corner.into, true, steps, gaps),
-            lane_end(corner.out, false, steps, gaps),
-        );
+        let [a, b] = corner.ends(steps, gaps);
         let (pa, pb) = (point_of(a), point_of(b));
         if pa != pb {
             add([pa, pb], Some((corner.face, corner.into.id())), None);
@@ -3572,12 +3634,6 @@ fn vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
 ) -> Result<VertexPlan, SkinError> {
-    let ends_of = |corner: &Corner<'_>| {
-        [
-            lane_end(corner.into, true, steps, gaps),
-            lane_end(corner.out, false, steps, gaps),
-        ]
-    };
     if at.corners.iter().any(|corner| {
         [corner.into, corner.out]
             .iter()
@@ -3590,7 +3646,7 @@ fn vertex_plan(
         // through the image: there the foot of the image, within the tolerances of both.
         let mut on = BTreeMap::new();
         for corner in &at.corners {
-            for key in ends_of(corner) {
+            for key in corner.ends(steps, gaps) {
                 if on.contains_key(&key) {
                     continue;
                 }
@@ -3644,17 +3700,11 @@ fn one_point(
     point: Vec3,
     tol: f64,
 ) -> Option<VertexPlan> {
-    let ends_of = |corner: &Corner<'_>| {
-        [
-            lane_end(corner.into, true, steps, gaps),
-            lane_end(corner.out, false, steps, gaps),
-        ]
-    };
     // The parameter of the point on every image, from the corner that found it there.
     let mut known: BTreeMap<(Image, usize), f64> = BTreeMap::new();
     for (corner, found) in at.corners.iter().zip(&at.points) {
         let Some(found) = found else { continue };
-        for (k, key) in ends_of(corner).into_iter().enumerate() {
+        for (k, key) in corner.ends(steps, gaps).into_iter().enumerate() {
             if let Some(t) = found.at[k] {
                 known.entry(key).or_insert(t);
             }
@@ -3663,7 +3713,7 @@ fn one_point(
     let mut tol = tol;
     let mut on = BTreeMap::new();
     for corner in &at.corners {
-        for key in ends_of(corner) {
+        for key in corner.ends(steps, gaps) {
             if on.contains_key(&key) {
                 continue;
             }
@@ -3856,7 +3906,7 @@ fn step_plan(
 
 /// The plan of the skin of `faces`, each under its image in `images` (same index, [`FaceImage`]), read from the world
 /// without changing it ([`crate::OperationsWorld::offset_faces`] and [`crate::OperationsWorld::offset_solid`] name the
-/// rule and the failures). Each edge is decided by the images of its places ([`edge_kind`]), each vertex by its images
+/// rule and the failures). Each edge is decided by the images of its places ([`edge_kinds`]), each vertex by its images
 /// ([`vertex_points`]). In the order of the dimension, each step from what the one before it found:
 ///
 /// 1. **Points.** Per sharp edge the points of its new curve beside its places ([`beside`]; for the edge a face of two
@@ -4194,24 +4244,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 None => return Err(Stop::Fails(gaps.why(band).expect("a band is a gap"))),
             }
         }
-        // The faces across a face of two edges that vanishes meet along the branch of the intersection of their
-        // images: a sharp edge.
-        // So do the faces of a ring of a met pair, which closes on the branch of their images.
-        let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
-            .iter()
-            .map(|&id| {
-                let edge = world.edge(id);
-                match gaps.drawn_into(id).is_some() || gaps.is_met_ring(edge) {
-                    true => (id, EdgeKind::Sharp),
-                    false => (id, edge_kind(edge, &index, &moving, gaps)),
-                }
-            })
-            .collect();
-        let steps: BTreeSet<EdgeId> = kinds
-            .iter()
-            .filter(|&(_, &kind)| kind == EdgeKind::Step)
-            .map(|(&id, _)| id)
-            .collect();
+        let (kinds, steps) = edge_kinds(world, &edge_ids, &index, &moving, gaps);
         // 1. The points: beside the places of the sharp edges, and where the corners at the vertices end.
         let (needed, places, drawn_places, vertex_points_of) =
             Trace::span(Span::SkinPoints, Module::Operations, || {

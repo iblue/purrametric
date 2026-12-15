@@ -1,0 +1,17 @@
+description = "Bug report 2026-12-15-213422. A 1 mm wide Lip rises 1 mm along the inner rim of a filleted Loft hollowed to 2 mm. The step separates the raised band from the stationary walls."
+
+# The hollow Body has 22 Faces, 60 Edges and 40 Vertices. Splitting the rim adds one Face, ten Edges
+# and ten Vertices. Its two closed boundaries each add ten steps with ten top and ten upright Edges.
+# The band measures 40.165465 mm² on the rim at x = 20 mm. Raising it by 1 mm adds that volume to
+# 3949.986646 mm³, centred at x = 20.5 mm. The sum of both perimeters equals twice the band area
+# divided by its width. The added side area is therefore 80.330930 mm². The Body is symmetric in z.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 43
+edges = 110
+vertices = 70
+genus = 1
+volume = 3990.152111
+area = 4312.212686
+centroid = [5.785333, 10.884184, 0.0]

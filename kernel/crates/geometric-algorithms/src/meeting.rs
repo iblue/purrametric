@@ -15,9 +15,9 @@ use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Roots,
-    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, second_order_step, smaller_exact,
-    solve_small,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Placement,
+    Range, Roots, SolveError, Vec2, Vec3, clamp_exact, classify, compare_exact, larger_exact, parameter_step,
+    second_order_step, smaller_exact, solve_small,
 };
 
 use crate::PROJECTION_TARGET;
@@ -423,13 +423,38 @@ impl LiftedCurve<'_> {
         Some((position, velocity))
     }
 
+    /// The start and bounds of a search along the carrier. Bisection locates a surface limit from within, so a
+    /// start at that limit may lie one parameter resolution beyond the computed bound.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] if the carrier does not hold the start.
+    fn search_range(&self, start: f64) -> Result<(f64, Range), SolveError> {
+        let range = self
+            .carrier
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .ok_or(SolveError::Unheld)?;
+        match range.holds(start) {
+            Placement::Before | Placement::Beyond => Err(SolveError::Unheld),
+            Placement::Within => Ok((
+                clamp_exact(
+                    start,
+                    range.lo(),
+                    range.hi(),
+                    "Newton requires the start inside its computed bounds even at a limit within parameter resolution",
+                ),
+                range,
+            )),
+        }
+    }
+
     /// The place nearest `start` where the lifted curve lies at the distance of `side` from its surface, on the side
     /// towards which Newton goes from `start`: the first place the walk of [`LiftedCurve::first_reaching`] finds from
     /// `start` towards the place Newton reaches.
     ///
     /// Newton on the parameter: the signed distance of the point from the surface changes along the curve by the part
     /// of its velocity along the normal at the foot. A step to a parameter whose point has no foot is shortened like
-    /// one that does not improve; the parameter stays where the curve in the parameter plane is defined. Where the
+    /// one that does not improve; the parameter stays in the domain of the carrier. Where the
     /// curve has far to go from `start` to the distance, Newton may step over a place on its way and end at a farther
     /// one (a circle reaches the offset of a sphere twice); the walk from `start` gives the nearer one.
     ///
@@ -442,20 +467,21 @@ impl LiftedCurve<'_> {
     /// The parameter, the point of the lifted curve there and its foot on the surface of `side`.
     ///
     /// # Preconditions
-    /// `start` lies where the curve in the parameter plane is defined; the lift and the distance are finite; `near`
+    /// `start`, the lift and the distance are finite. The carrier has one interval of definition. `near`
     /// lies where the surface of `side` is defined.
     ///
     /// # Errors
     /// [`SolveError::Singular`] where the curve runs along the surface at the distance: with no part of its velocity
     /// along the normal, or with so little that the place Newton reaches lies outside the model space
-    /// ([`Box3::model_space`]), where no point of a body lies; [`SolveError::Unheld`] where the point at `start` has
-    /// no foot; [`SolveError::NotConverged`] where Newton does not reach [`CORRECTOR_TARGET`], also because the place
-    /// would lie beyond an end of the curve; those of [`LiftedCurve::first_reaching`] for the walk.
+    /// ([`Box3::model_space`]), where no point of a body lies; [`SolveError::Unheld`] where the carrier does not hold
+    /// `start` or the point there has no foot. [`SolveError::NotConverged`] where Newton does not reach
+    /// [`CORRECTOR_TARGET`], including when the place lies beyond the carrier. The walk can return the errors of
+    /// [`LiftedCurve::first_reaching`].
     ///
     /// # Cost
-    /// Per step of Newton one point of the lifted curve and one foot; then the walk from `start` to the place Newton
-    /// reached ([`LiftedCurve::first_reaching`]), whose number of steps grows with the logarithm of the way over the
-    /// accuracy, also where the curve nears the distance at a grazing angle or touches it. No allocation.
+    /// One [`Carrier::domain`] query, then one point of the lifted curve and one foot per Newton step. The walk
+    /// from `start` to the place Newton reached ([`LiftedCurve::first_reaching`]) takes a number of steps logarithmic
+    /// in the distance over the accuracy, also at a grazing angle or a touch. The walk does not allocate.
     ///
     /// # Examples
     /// ```
@@ -481,12 +507,7 @@ impl LiftedCurve<'_> {
             self.lift,
             side.distance
         );
-        let defined = self
-            .carrier
-            .pcurve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .ok_or(SolveError::Unheld)?;
+        let (start, defined) = self.search_range(start)?;
         let region = side.region();
         let mut foot = side.near;
         let system = |t: &[f64; 1]| {
@@ -538,17 +559,17 @@ impl LiftedCurve<'_> {
     /// - `start`: the parameter Newton starts from.
     ///
     /// # Preconditions
-    /// `start` and the lift are finite; the curve in the parameter plane is defined at `start`.
+    /// `start` and the lift are finite. The carrier has one interval of definition.
     ///
     /// # Errors
-    /// [`SolveError::Unheld`] where the curve in the parameter plane has no domain; those of Newton
+    /// [`SolveError::Unheld`] where the carrier does not hold `start`. The errors of Newton
     /// ([`Newton::solve_held`]) where it does not reach [`CORRECTOR_TARGET`], also because the foot would lie beyond
     /// an end of the curve, the surface has no normal at a place of the search or the lifted curve stands still
     /// there.
     ///
     /// # Cost
-    /// Per step of Newton one point of the lifted curve; the step is the part of the miss along the curve over its
-    /// speed, exact for a point on the curve and a contraction near a foot off it. No allocation.
+    /// One [`Carrier::domain`] query, then one point of the lifted curve per Newton step. The step is the part of
+    /// the miss along the curve divided by its speed, exact on the curve and a contraction near a foot off it.
     ///
     /// # Examples
     /// ```
@@ -576,12 +597,7 @@ impl LiftedCurve<'_> {
             "the foot on a lifted curve is sought from a finite start at a finite lift, got {start} and {}",
             self.lift
         );
-        let defined = self
-            .carrier
-            .pcurve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .ok_or(SolveError::Unheld)?;
+        let (start, defined) = self.search_range(start)?;
         let system = |t: &[f64; 1]| {
             let along = self
                 .point(t[0])
@@ -1527,6 +1543,40 @@ mod tests {
         };
         let side = at(&ceiling, 0.0, Vec2::ZERO);
         assert_eq!(lifted.reaching(side, 0.0), Err(SolveError::Singular));
+    }
+
+    #[test]
+    fn both_searches_on_a_lifted_line_end_with_the_data_of_its_surface() {
+        // The middle line of the round runs along x over [0, 10]. Its extension as a line reaches both walls
+        // outside that interval, but neither search on the round can evaluate it there.
+        let round = Surface::Blend(Arc::new(pm_geometry::test_support::blend_fixtures::box_round()));
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &round,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            },
+            lift: 1.0,
+        };
+        let origin = lifted.point(0.0).expect("a regular round").0;
+        let start = 5.0;
+        for x in [0.0, start, 10.0, -1.0, 11.0] {
+            let point = origin + Vec3::X * x;
+            let wall = plane(point, Vec3::X);
+            let side = at(&wall, 0.0, Vec2::ZERO);
+            let reached = lifted.reaching(side, start);
+            let foot = lifted.foot_of(point, start);
+            if (0.0..=10.0).contains(&x) {
+                assert!(reached.unwrap().position.coincides(point, NEAR));
+                assert!(foot.unwrap().1.coincides(point, NEAR));
+                assert!(lifted.reaching(side, x).is_ok());
+                assert!(lifted.foot_of(point, x).is_ok());
+            } else {
+                assert_eq!(reached, Err(SolveError::NotConverged));
+                assert_eq!(foot, Err(SolveError::NotConverged));
+                assert_eq!(lifted.reaching(side, x), Err(SolveError::Unheld));
+                assert_eq!(lifted.foot_of(point, x), Err(SolveError::Unheld));
+            }
+        }
     }
 
     #[test]

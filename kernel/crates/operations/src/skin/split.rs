@@ -875,12 +875,6 @@ pub(super) fn split_vertex_plan(
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
     let none = BTreeSet::new();
-    let ends = |corner: &Corner<'_>| {
-        (
-            lane_end(corner.into, true, &none, gaps),
-            lane_end(corner.out, false, &none, gaps),
-        )
-    };
     let corners = match at.around.as_ref().ok_or(splits)? {
         Around::Fan(corners, false) => corners,
         closed => {
@@ -930,7 +924,7 @@ pub(super) fn split_vertex_plan(
     let mut met = Vec::with_capacity(corners.len());
     for corner in corners {
         let found = at.of_corner(corner.into.id()).ok_or(splits)?;
-        let (into, out) = ends(corner);
+        let [into, out] = corner.ends(&none, gaps);
         let (t, off_into) = at_point(edges[&into.0], into.1, found.position, found.at[0]).ok_or(splits)?;
         let (s, off_out) = at_point(edges[&out.0], out.1, found.position, found.at[1]).ok_or(splits)?;
         if !passes(edges[&into.0], off_into, vertex.tolerance()) || !passes(edges[&out.0], off_out, vertex.tolerance())
@@ -943,11 +937,11 @@ pub(super) fn split_vertex_plan(
     }
     let mut on = BTreeMap::new();
     let (first, last) = (0, corners.len() - 1);
-    on.insert(ends(&corners[first]).0, (met[first].0, met[first].1));
-    on.insert(ends(&corners[last]).1, (met[last].0, met[last].2));
+    on.insert(corners[first].ends(&none, gaps)[0], (met[first].0, met[first].1));
+    on.insert(corners[last].ends(&none, gaps)[1], (met[last].0, met[last].2));
     let mut free = Vec::new();
     for i in first..last {
-        let key = ends(&corners[i]).1;
+        let key = corners[i].ends(&none, gaps)[1];
         let edge = edges[&key.0];
         let (before, after) = ((met[i].0, met[i].2), (met[i + 1].0, met[i + 1].1));
         if before.0 == after.0 {
