@@ -41,6 +41,14 @@ change that loses a file the baseline builds.
 
     python3 tools/fwpart_compat.py --jobs 8 --json now.json --baseline main.json
     python3 tools/fwpart_compat.py --only tube --baseline main.json   # the files of one family, during the work
+
+`--diverge` finds where one part file (the one file `--set` and `--only` leave) parts from the earlier kernel: both
+kernels build the file up to each feature that is no sketch, as the rollback bar of the earlier application stops its
+regeneration there (`rollback`, the number of features built), and the volumes, or the areas of the sheets, are
+compared by the rule of the verdict. It prints a line per prefix up to the first that differs or that this kernel does
+not build: the earliest divergence. The measures of the earlier kernel are kept in the cache per prefix.
+
+    python3 tools/fwpart_compat.py --only fillet-large-round-through-boss --diverge
 """
 
 import argparse
@@ -51,6 +59,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -139,6 +148,9 @@ class Cache:
 
     def earlier(self, name, file):
         return self.of_module / "earlier" / name / (file + ".json")
+
+    def earlier_prefix(self, name, file, built):
+        return self.of_module / "prefixes" / name / file / f"{built}.json"
 
 
 def locate(cache, name, root, file):
@@ -286,6 +298,71 @@ def judge(cache, name, file, binary):
     return row
 
 
+def run_earlier(file):
+    """What the earlier kernel measures of `file`: its line of JSON, or its failure as `ok` false and the reason."""
+    command = ["node", EARLIER, MODULE, "measure", file]
+    done = subprocess.run(limited(MEMORY_LIMIT, EARLIER_TIMEOUT, command), capture_output=True, text=True)
+    try:
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        reason = "timeout" if done.returncode == TIMED_OUT else (done.stderr or done.stdout).strip()[:300]
+        return {"ok": False, "error": reason}
+
+
+def diverge(cache, name, file, binary):
+    """The prefixes of one part file built by both kernels, up to the first on which they part (see the module):
+    per prefix the number of features built, the last of them, the measure of each kernel and the verdict."""
+    document = json.loads(cache.located(name, file).read_text())
+    if document.get("kind", "part") != "part":
+        raise SystemExit(f"{name}/{file} is an assembly; --diverge compares parts")
+    features = document["features"]
+    end = document.get("rollback")
+    end = len(features) if end is None else min(int(end), len(features))
+    rows = []
+    with tempfile.TemporaryDirectory() as folder:
+        for built in range(1, end + 1):
+            last = features[built - 1]
+            if last.get("type") == "sketch":
+                continue
+            prefix = Path(folder) / f"{built}.fwpart"
+            prefix.write_text(json.dumps(dict(document, rollback=built)))
+            kept = cache.earlier_prefix(name, file, built)
+            if not kept.exists():
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps(run_earlier(prefix)) + "\n")
+            earlier = json.loads(kept.read_text())
+            translated = translate(binary, prefix)
+            row = {"built": built, "id": last.get("id"), "type": last.get("type"), "earlier": earlier,
+                   "here": translated["measure"]}
+            if not earlier.get("ok") or earlier.get("errors"):
+                row["verdict"] = "the earlier kernel fails: " + " ".join(earlier.get("errors") or [earlier.get("error")])
+            elif translated["outcome"] != "complete":
+                stops = translated["stops"]
+                row["verdict"] = "stops: " + (stops[0]["cause"] if stops else " | ".join(translated["notes"]))[:200]
+            elif translated["measure"] is None:
+                row["verdict"] = "not measurable here"
+            else:
+                verdict, difference = compared(earlier, translated["measure"])
+                row["verdict"] = f"{verdict} {difference:.2%}"
+            rows.append(row)
+            if not row["verdict"].startswith("same"):
+                break
+    return rows
+
+
+def described_prefix(row):
+    """One line of a prefix of `--diverge`: the feature it ends with and what each kernel measures."""
+    def measure(m, earlier):
+        if m is None:
+            return "-"
+        if earlier:
+            sheets = sum(s.get("meshArea") or 0.0 for s in m.get("sheets", []))
+            return f"volume {m.get('volume')} sheets {sheets:.6g}"
+        return f"volume {m['solids']['volume']} sheets {m['sheets']['area']:.6g}"
+    return (f"  {row['built']:3} {row['id']} {row['type']}: {row['verdict']}; there {measure(row['earlier'], True)};"
+            f" here {measure(row['here'], False)}")
+
+
 def provenance(binary, cache):
     """What a run measured with: the commit of this checkout and whether its tree had changes, the translator and
     the hash of its file, and the module of the earlier kernel whose cache was read."""
@@ -381,6 +458,7 @@ def main():
     parser.add_argument("--causes", action="store_true", help="rank what ends the translations of files that count")
     parser.add_argument("--json", help="write every verdict to this file, with what it was measured with")
     parser.add_argument("--baseline", help="compare file by file with the verdicts of this file of `--json`")
+    parser.add_argument("--diverge", action="store_true", help="the earliest feature at which one file parts")
     args = parser.parse_args()
 
     cache = Cache(args.cache)
@@ -404,6 +482,18 @@ def main():
 
     work = [(name, s["root"], file) for name, s in chosen.items() for file in files_of(s["kind"], s["root"])
             if all(text in file for text in args.only)]
+    if args.diverge:
+        if len(work) != 1:
+            parser.error(f"--diverge compares one file; --set and --only leave {len(work)}")
+        name, _, file = work[0]
+        rows = diverge(cache, name, file, args.binary)
+        print(f"{name}/{file}:")
+        for row in rows:
+            print(described_prefix(row))
+        parted = rows and not rows[-1]["verdict"].startswith("same")
+        print(f"earliest divergence: {rows[-1]['built']} ({rows[-1]['id']} {rows[-1]['type']})" if parted
+              else "no divergence: every prefix is the same part")
+        sys.exit(1 if parted else 0)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         if args.earlier:
             list(pool.map(lambda w: locate(cache, *w), work))
