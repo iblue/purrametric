@@ -92,8 +92,10 @@ pub const DEFAULT_CONTROL_FRACTION: f64 = 0.5;
 /// Default, Keep edge and Keep surface).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overflow {
-    /// The defaults of the blend, by the convexity of the overflowed edge: a cliff edge over one of the opposite
-    /// convexity in the middle of the chain, a notch otherwise; the default.
+    /// The defaults of the blend: in the middle of the chain a cliff edge over an overflowed edge of the opposite
+    /// convexity, and over the edge of a support narrower than the reach of the ball along the whole piece where such
+    /// a cliff edge can be built (the round of the edge of a block wider than the face beside it), a notch otherwise;
+    /// the default.
     #[default]
     ByConvexity,
     /// The ball rolls along every overflowed boundary edge, which stays (a cliff edge), whatever its convexity or

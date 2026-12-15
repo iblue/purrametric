@@ -343,8 +343,9 @@ fn a_round_of_a_cube_edge_as_wide_as_its_faces_keeps_the_quarter_cylinder() {
 
 #[test]
 fn a_round_of_a_cube_edge_wider_than_both_its_faces_does_not_fit() {
-    // Above the width of both faces both contact curves lie beyond the opposite edges over the whole edge, and the
-    // ball touches the cube nowhere: TooBig at the middle of the edge. Each side alone would be a notch.
+    // Above the width of both faces both contact curves lie beyond the opposite edges over the whole edge. Either ball
+    // would roll along a far edge, the two shapes differ, and nothing in the geometry tells them apart: neither edge is
+    // kept, both sides notch, and the ball touches the cube nowhere: TooBig at the middle of the edge.
     for r in [12.0, 20.0] {
         let mut world = World::new();
         let body = cube(&mut world);
@@ -793,6 +794,19 @@ fn block_with_a_hole_near_its_side(world: &mut World) -> (BodyId, EdgeId) {
     name_all(world);
     let edge = edge_between(world, body, Vec3::new(-40.0, -20.0, 0.0), Vec3::new(40.0, -20.0, 0.0));
     (body, edge)
+}
+
+/// What notches over every overflowed edge and rolls along none: the notch alone.
+pub(crate) fn notching_only() -> BlendOptions {
+    BlendOptions {
+        overflow: OverflowPolicy {
+            cliff: false,
+            notch: true,
+            keep: false,
+            keep_before_rounds: false,
+        },
+        ..BlendOptions::default()
+    }
 }
 
 /// What keeps every overflowed edge or fails.
@@ -2486,28 +2500,83 @@ fn a_radius_below_the_minimum_size_is_too_small() {
     );
 }
 
+/// The block of 10 by 10 by 30 at the origin with the edge of its top over its front, whose top is narrower than a
+/// round of r = 12: its contact curve on the top lies beyond the back edge of the top along the whole edge.
+fn block_narrower_than_its_round(world: &mut World) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 30.0));
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
+    (body, edge)
+}
+
+/// The area of the cross section of [`block_narrower_than_its_round`] above the arc of radius 12 about (y, z) =
+/// (12, `centre_z`) and below the top, for y from 0 to 10: 10·(30 − `centre_z`) less the integral of the root
+/// √(144 − (y − 12)²), with ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12 from −12 to −2.
+fn above_the_arc_of_r12(centre_z: f64) -> f64 {
+    let primitive = |u: f64| (u * sqrt(144.0 - u * u) + 144.0 * asin(u / 12.0)) / 2.0;
+    10.0 * (30.0 - centre_z) - (primitive(-2.0) - primitive(-12.0))
+}
+
 #[test]
-fn a_blend_wider_than_its_faces_overflows_into_a_notch() {
+fn a_round_wider_than_the_face_beside_it_rolls_along_the_far_edge_of_that_face() {
     // r = 12 on the top edge of the front of a block 10 deep and 30 high: the top is narrower than the radius, its
-    // contact curve lies beyond its far edge (same convexity), and the default resolution is the notch: the sheet runs
-    // on over the top, which vanishes, and the back face is cut back to it; on the front the ball touches 12 below
-    // the top. The cross section loses the part of the rectangle above the circle about (y, z) = (12, 18) of radius
-    // 12 and below the top: z > 18 + √(144 − (y − 12)²) for y from 0 to 10, the area 12·10 less the integral of that
-    // root, with ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12 from −12 to −2.
+    // contact curve lies beyond its far edge (same convexity) from the start and never on the top, and the default
+    // resolution is the cliff edge: the ball touches the front and the back edge of the top, its centre
+    // √(144 − 2²) below the top. The top vanishes, the back face keeps its edge, now to the blend.
     let mut world = World::new();
-    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 30.0));
-    name_all(&mut world);
-    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
-    let result = fillet(&mut world, body, &[(vec![edge], 12.0)]).expect("the notch");
+    let (body, edge) = block_narrower_than_its_round(&mut world);
+    let result = fillet(&mut world, body, &[(vec![edge], 12.0)]).expect("the cliff edge");
     assert_eq!(result.faces.len(), 1);
     assert_eq!(
         world.body(body).faces().count(),
         6,
         "the blend, the front, the back, the bottom and the two ends"
     );
-    let primitive = |u: f64| (u * sqrt(144.0 - u * u) + 144.0 * asin(u / 12.0)) / 2.0;
-    let lost = 12.0 * 10.0 - (primitive(-2.0) - primitive(-12.0));
+    let lost = above_the_arc_of_r12(30.0 - sqrt(140.0));
     assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
+}
+
+#[test]
+fn a_round_wider_than_the_face_beside_it_notches_where_no_cliff_edge_is_allowed() {
+    // The round of the block above with the notch alone: the sheet runs on over the top, which vanishes, and the
+    // back face is cut back to it; the ball touches the front 12 below the top, and the sheet removes more than the
+    // cliff edge.
+    let mut world = World::new();
+    let (body, edge) = block_narrower_than_its_round(&mut world);
+    let result = fillet_with(&mut world, body, &[(vec![edge], 12.0)], notching_only()).expect("the notch");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(world.body(body).faces().count(), 6);
+    let lost = above_the_arc_of_r12(18.0);
+    assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
+}
+
+#[test]
+fn a_round_whose_contact_curve_crosses_an_edge_of_its_own_convexity_notches_over_it() {
+    // A prism 10 high whose top is the trapezoid of width w(x) = 2 + x / 5 from x = 0 to 40: r = 5 on the edge of the
+    // top over the face y = 0. The contact curve on the top stands on it where w > 5 and crosses its slanted edge
+    // (convex, as the round) at x = 15: the default resolution is the notch, the round of the general case run on
+    // over the continuation of the top, the slanted face cut back to it. Per x the cross section loses the part of
+    // the corner above the arc about (y, z) = (5, 5) of radius 5 with y below w: ∫₀^min(w, 5) 5 − √(25 − (y − 5)²) dy.
+    let mut world = World::new();
+    let body = prism(&mut world, &[(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (0.0, 2.0)]);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(40.0, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![edge], 5.0)]).expect("the notch");
+    let primitive = |u: f64| (u * sqrt(25.0 - u * u) + 25.0 * asin(u / 5.0)) / 2.0;
+    let corner = |w: f64| {
+        let w = if w < 5.0 { w } else { 5.0 };
+        5.0 * w - (primitive(w - 5.0) - primitive(-5.0))
+    };
+    // Over the crossing at x = 15 the corner is a smooth function of x: Simpson's rule on each side of it.
+    let simpson = |a: f64, b: f64| {
+        let n = 2000;
+        let h = (b - a) / n as f64;
+        let f = |i: usize| corner(2.0 + (a + i as f64 * h) / 5.0);
+        let inner: f64 = (1..n).map(|i| if i % 2 == 1 { 4.0 * f(i) } else { 2.0 * f(i) }).sum();
+        (f(0) + inner + f(n)) * h / 3.0
+    };
+    let lost = simpson(0.0, 15.0) + simpson(15.0, 40.0);
+    let prism_volume = (2.0 + 10.0) / 2.0 * 40.0 * 10.0;
+    assert_valid_with_volume(&mut world, body, prism_volume - lost);
 }
 
 #[test]
@@ -6396,58 +6465,64 @@ fn a_full_round_along_a_slanted_end_ends_in_a_lune_on_the_older_full_round() {
     assert_valid_with_volume(&mut world, body, value);
 }
 
-/// A block whose bottom rim has a chamfer of 1, the rounds of 5 of its upper edge, whose ball touches the wall and the
-/// plane of the chamfer below its lower edge, so that the round reaches the bottom and takes the chamfer away, then the
-/// vertical edges. The ball of a vertical edge stands still at the height of the contact curves on the walls, 1 above
-/// the chamfer's edge by r · tan(π/8), on the axes of both rounds beside it, and the bottom cuts its sphere. Slices of
-/// constant height integrate the result: at the depth t below that height the outline is the core of (a − 2r) by (b −
-/// 2r) offset by ρ = √(r² − t²), the same on walls and corners.
+/// A block whose bottom rim has a chamfer of 1, the rounds of 5 of its upper edge passing its lower edge, the chamfer
+/// narrower than their reach: notching over that edge, the ball touches the wall and the plane of the chamfer below it,
+/// with the contact on the wall r · tan(π/8) above the chamfer's edge; by default it rolls along that edge, with the
+/// contact on the wall √(r² − (r − 1)²) above the bottom. Either way the round reaches the bottom and takes the chamfer
+/// away; then the vertical edges. The ball of a vertical edge stands still at the height of the contact curves on the
+/// walls, on the axes of both rounds beside it, and the bottom cuts its sphere. Slices of constant height integrate the
+/// result: at the depth t below that height the outline is the core of (a − 2r) by (b − 2r) offset by ρ = √(r² − t²),
+/// the same on walls and corners. The default leaves the rounds of the walls blend surfaces, which the mirror image
+/// moves, so that the corners read their cross sections in the world.
 #[test]
 fn a_ball_standing_on_two_rounds_is_cut_by_the_plane_they_end_on() {
     let (a, b, height, r, inset) = (30.0, 26.0, 50.0, 5.0, 1.0);
-    let rise = inset + r * tan(PI / 8.0);
-    let mut world = World::new();
-    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(a, b, height));
-    name_all(&mut world);
-    let bottom: Vec<EdgeId> = world
-        .body(body)
-        .edges()
-        .filter(|e| compare_with_tolerance(e.space_box().max.z, 0.0, LINEAR_RESOLUTION) == Comparison::Within)
-        .map(|e| e.id())
-        .collect();
-    chamfer(&mut world, body, bottom, inset, inset).expect("the chamfer");
-    name_all(&mut world);
-    let walls: Vec<EdgeId> = world
-        .body(body)
-        .edges()
-        .filter(|e| {
-            let b = e.space_box();
-            compare_with_tolerance(b.min.z, inset, LINEAR_RESOLUTION) == Comparison::Within
-                && compare_with_tolerance(b.max.z, inset, LINEAR_RESOLUTION) == Comparison::Within
-        })
-        .map(|e| e.id())
-        .collect();
-    assert_eq!(walls.len(), 4, "the upper edge of the chamfer on each wall");
-    fillet(&mut world, body, &[(walls, r)]).expect("the rounds over the chamfer");
-    name_all(&mut world);
-    let verticals: Vec<EdgeId> = [(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)]
-        .into_iter()
-        .map(|(x, y)| edge_through(&world, body, Vec3::new(x, y, height / 2.0)))
-        .collect();
-    fillet(&mut world, body, &[(verticals, r)]).expect("the vertical edges");
-    let spheres = world
-        .body(body)
-        .faces()
-        .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
-        .count();
-    assert_eq!(spheres, 4, "one per corner");
-    let (core_a, core_b) = (a - 2.0 * r, b - 2.0 * r);
-    let t = rise;
-    let rho_integral = t / 2.0 * sqrt(r * r - t * t) + r * r / 2.0 * asin(t / r);
-    let rho_squared_integral = r * r * t - t * t * t / 3.0;
-    let in_rise = core_a * core_b * rise + 2.0 * (core_a + core_b) * rho_integral + PI * rho_squared_integral;
-    let above = (core_a * core_b + 2.0 * (core_a + core_b) * r + PI * r * r) * (height - rise);
-    assert_valid_with_volume(&mut world, body, in_rise + above);
+    let notching = (notching_only(), inset + r * tan(PI / 8.0));
+    let rolling = (BlendOptions::default(), sqrt(r * r - (r - inset) * (r - inset)));
+    for (options, rise) in [notching, rolling] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(a, b, height));
+        name_all(&mut world);
+        let bottom: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| compare_with_tolerance(e.space_box().max.z, 0.0, LINEAR_RESOLUTION) == Comparison::Within)
+            .map(|e| e.id())
+            .collect();
+        chamfer(&mut world, body, bottom, inset, inset).expect("the chamfer");
+        name_all(&mut world);
+        let walls: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| {
+                let b = e.space_box();
+                compare_with_tolerance(b.min.z, inset, LINEAR_RESOLUTION) == Comparison::Within
+                    && compare_with_tolerance(b.max.z, inset, LINEAR_RESOLUTION) == Comparison::Within
+            })
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(walls.len(), 4, "the upper edge of the chamfer on each wall");
+        fillet_with(&mut world, body, &[(walls, r)], options).expect("the rounds over the chamfer");
+        name_all(&mut world);
+        let verticals: Vec<EdgeId> = [(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)]
+            .into_iter()
+            .map(|(x, y)| edge_through(&world, body, Vec3::new(x, y, height / 2.0)))
+            .collect();
+        fillet(&mut world, body, &[(verticals, r)]).expect("the vertical edges");
+        let spheres = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .count();
+        assert_eq!(spheres, 4, "one per corner");
+        let (core_a, core_b) = (a - 2.0 * r, b - 2.0 * r);
+        let t = rise;
+        let rho_integral = t / 2.0 * sqrt(r * r - t * t) + r * r / 2.0 * asin(t / r);
+        let rho_squared_integral = r * r * t - t * t * t / 3.0;
+        let in_rise = core_a * core_b * rise + 2.0 * (core_a + core_b) * rho_integral + PI * rho_squared_integral;
+        let above = (core_a * core_b + 2.0 * (core_a + core_b) * r + PI * r * r) * (height - rise);
+        assert_valid_with_volume(&mut world, body, in_rise + above);
+    }
 }
 
 /// An L-shaped prism whose foot is twice the radius wide: the rim of the long side runs the whole length, that of the

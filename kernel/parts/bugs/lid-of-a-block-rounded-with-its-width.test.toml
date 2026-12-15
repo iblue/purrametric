@@ -1,22 +1,19 @@
-description = "The lid of fillet/lid-of-a-block, 20 by 10, rounded with r = 10: the contact curve of each long edge on the lid lies along the other long edge, which is rounded itself, and that edge bounds no face. It aborted with a bug in the sewing; the round fails as unsupported instead. The shape exists, it is the limit of r = 9.9, whose hips and ridges of four rounds need the points where three blends meet."
+description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 10, the width of the lid: higher than the walls, so that the contact curves on the walls lie below the bottom along the whole edges and each ball rolls along the bottom edge of its wall; the four rounds take the whole lid and meet in a roof of four hips and a ridge, the limit of bugs/lid-of-a-block-as-a-hip-roof-r9-9. It aborted with a bug in the sewing, and failed as unsupported while the rounds ran on below the bottom (a notch): the contact curve of each long edge on the lid then lay along the other long edge, which bounds no face."
 
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Overflow"
-
-# Checked by the shape: both balls of the long edges touch the lid at the other long edge, and from r = 10.1 on no
-# ball touches the lid at all (TooBig).
+# Checked: each section at height z is the rectangle inset on all sides by d = c − √(r² − (z − 5 + r)²), with c = √(10r
+# − 25) where the ball through the bottom edge touches the plane of the lid, and empty where d ≥ 5, above the ridge:
+# ∫(20 − 2d)(10 − 2d)dz = 460.8380 and the centroid at the height 1.4739 by a quadrature of 400,000 steps.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 6
-edges = 12
-vertices = 8
+faces = 5
+edges = 9
+vertices = 6
 genus = 0
-volume = 999.9999999999992
-area = 700.0000000000006
-centroid = [10.0, 5.0, 2.5]
+volume = 460.8380382008467
+area = 482.06564351304496
+centroid = [10.0, 5.0, 1.4739429802400543]
 
 [budget.time_ms]
 "Fillet 1" = 30

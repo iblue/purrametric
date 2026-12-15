@@ -16,6 +16,9 @@ pub enum Counter {
     /// Operations: candidate pairs after presorting (boolean: vertices, edges and faces; blend: sheet pieces against
     /// vertices, edges, faces and each other).
     CandidatePairs,
+    /// Operations: second runs of a blend from its start, with the notch over the edges of supports narrower than the
+    /// reach of the ball whose cliff edges the first run kept and then failed.
+    BlendReruns,
     /// Face algorithms: intersections of two faces.
     FaceIntersections,
     /// Face algorithms: classifications of a point with respect to a face or a body (a solid, a sheet or a shell).
@@ -83,6 +86,7 @@ impl Counter {
     pub const ALL: [Counter; COUNTER_COUNT] = [
         Counter::StepInstances,
         Counter::CandidatePairs,
+        Counter::BlendReruns,
         Counter::FaceIntersections,
         Counter::Classifications,
         Counter::ClassifyRetries,
@@ -127,6 +131,7 @@ impl Counter {
         match self {
             Counter::StepInstances => "StepInstances",
             Counter::CandidatePairs => "CandidatePairs",
+            Counter::BlendReruns => "BlendReruns",
             Counter::FaceIntersections => "FaceIntersections",
             Counter::Classifications => "Classifications",
             Counter::ClassifyRetries => "ClassifyRetries",

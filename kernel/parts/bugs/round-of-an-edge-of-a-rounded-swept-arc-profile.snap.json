@@ -15,17 +15,17 @@
       "edges": 40,
       "vertices": 24,
       "genus": 0,
-      "volume": 5164048.096593331,
-      "area": 402960.57148789754,
+      "volume": 5164048.09659333,
+      "area": 402960.57148789766,
       "centroid": [
-        36.65273650936706,
-        -59.96529724101184,
-        87.97649533322404
+        36.652736509367074,
+        -59.965297241011825,
+        87.97649533322407
       ],
       "min": [
-        -68.77747486354995,
+        -68.77747486354997,
         -211.429701626194,
-        -82.56324560664483
+        -82.5632456066448
       ],
       "max": [
         112.58324059361023,
@@ -72,9 +72,9 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 1224,
+        "CurveEvaluations": 1590,
         "FaceIntersections": 7,
-        "Projections": 106,
+        "Projections": 142,
         "SubdivisionPairs": 84,
         "SurfaceEvaluations": 1144,
         "SurfaceIntersections": 7
@@ -84,33 +84,36 @@
       "feature": "Fillet 3",
       "counters": {
         "BandParts": 186,
-        "Classifications": 84,
-        "CurveEvaluations": 18115,
+        "Classifications": 96,
+        "CurveEvaluations": 21787,
         "CurveSurfaceIntersections": 72,
         "IsolationParts": 776,
-        "LeafCopies": 33,
+        "LeafCopies": 53,
         "MarchingSteps": 704,
-        "NewtonSolves": 2978,
-        "NewtonSteps": 2698,
-        "Projections": 3207,
-        "RootSteps": 1521,
-        "SurfaceEvaluations": 14314,
+        "NewtonSolves": 3229,
+        "NewtonSteps": 2882,
+        "Projections": 3819,
+        "RootSteps": 1745,
+        "SurfaceEvaluations": 14887,
         "SurfaceIntersections": 8
       }
     },
     {
       "feature": "Fillet 4",
       "counters": {
-        "BlendSections": 1759,
-        "Classifications": 86,
-        "CurveEvaluations": 14018,
-        "Fits": 38,
-        "MatrixRounds": 1157,
-        "NewtonSolves": 3985,
-        "NewtonSteps": 3145,
-        "Projections": 889,
-        "RootSteps": 141,
-        "SurfaceEvaluations": 18560
+        "BlendReruns": 1,
+        "BlendSections": 4971,
+        "Classifications": 184,
+        "CurveEvaluations": 95424,
+        "Fits": 105,
+        "MarchingSteps": 18,
+        "MatrixRounds": 4782,
+        "NewtonSolves": 20698,
+        "NewtonSteps": 26361,
+        "NotConverged": 22,
+        "Projections": 11629,
+        "RootSteps": 289,
+        "SurfaceEvaluations": 65985
       }
     }
   ]

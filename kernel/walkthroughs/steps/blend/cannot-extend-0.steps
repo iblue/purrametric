@@ -5,16 +5,69 @@ fold.surface | cylinder r=150
 fold.facing | normal Vec3 { x: 0.7071067811865475, y: -0.6648010510222321, z: -0.24091401486782732 }, away from the centre Vec3 { x: 0.7071067811865474, y: -0.664801051022232, z: -0.24091401486782732 }: reversed false
 blend.B1 | cylinder r=150: normal_reversed false, radius 150, width 150.0000
 blend.B4 | edge over [0.000, 135.712], piece over [-300.000, 435.712]
+fold.declined | SupportChangesShape
+procedural.first | start Section(31.84558360664976, [Vec2 { x: 31.845583606649754, y: 2.5770232599216936 }, Vec2 { x: -115.6747046293654, y: 154.0667978282553 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 6.151e-14, of the contact points 1.085e-13
+fold.declined | SupportChangesShape
+procedural.first | start Section(31.84558360664976, [Vec2 { x: 31.845583606649754, y: 2.5770232599216936 }, Vec2 { x: -115.6747046293654, y: 154.0667978282553 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 2.842e-14, of the contact points 8.789e-14
+fold.declined | SupportChangesShape
+procedural.first | start Section(31.84558360664976, [Vec2 { x: 31.845583606649754, y: 2.5770232599216936 }, Vec2 { x: -115.6747046293654, y: 154.0667978282553 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 8.396e-14, of the contact points 1.085e-13
+fold.declined | SupportChangesShape
+procedural.first | start Section(-300.00000000000006, [Vec2 { x: -300.00000000000006, y: 2.4557396889710827 }, Vec2 { x: -260.6246112298466, y: 454.5022412050614 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 4.883e-14, of the contact points 8.789e-14
+fold.declined | SupportChangesShape
+procedural.first | start Section(-300.00000000000006, [Vec2 { x: -300.00000000000006, y: 2.4557396889710827 }, Vec2 { x: -260.6246112298466, y: 454.5022412050614 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 4.883e-14, of the contact points 6.522e-14
+fold.declined | SupportChangesShape
+procedural.first | start Section(-300.00000000000006, [Vec2 { x: -300.00000000000006, y: 2.4557396889710827 }, Vec2 { x: -260.6246112298466, y: 454.5022412050614 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 4.883e-14, of the contact points 9.325e-14
+fold.declined | SupportChangesShape
+procedural.first | start Section(-300.00000000000006, [Vec2 { x: -300.00000000000006, y: 2.4557396889710827 }, Vec2 { x: -260.6246112298466, y: 454.5022412050614 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 2 spans, deviation 1.345e-13, of the contact points 1.782e-13
+fold.declined | SupportChangesShape
+procedural.first | start Section(58.20831786514434, [Vec2 { x: 58.20831786514428, y: 2.4557396889710827 }, Vec2 { x: 8.238738022558802, y: -1.5707963267948968 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 60 spans, deviation 6.927e-7, of the contact points 8.915e-7
+fold.declined | SupportChangesShape
+procedural.first | start Section(141.20333153941374, [Vec2 { x: 135.7120389644553, y: 2.6035400013137693 }, Vec2 { x: 60.55425925767956, y: 0.10021108683240945 }]), radius 150
+procedural.march | 1 cross sections through the spans of the edge, stopped Some((362.5845038035028, NoSection))
+fold.declined | SupportChangesShape
+procedural.first | start Section(141.20333153941374, [Vec2 { x: 135.7120389644553, y: 2.6035400013137693 }, Vec2 { x: 60.55425925767956, y: 0.10021108683240945 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 138 spans, deviation 8.866e-7, of the contact points 9.190e-7
+fold.declined | SupportChangesShape
+procedural.first | start Section(141.62541079969404, [Vec2 { x: 135.7120389644553, y: 2.6040751903561827 }, Vec2 { x: 56.4854990542232, y: 0.09300581276910251 }]), radius 150
+procedural.march | 1 cross sections through the spans of the edge, stopped Some((362.5845038035028, NoSection))
+fold.declined | SupportChangesShape
+procedural.first | start Section(141.62541079969404, [Vec2 { x: 135.7120389644553, y: 2.6040751903561827 }, Vec2 { x: 56.4854990542232, y: 0.09300581276910251 }]), radius 150
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 134 spans, deviation 7.935e-7, of the contact points 4.975e-7
+blend.A | chain of 1 edges, convex, cross section Some(150.0)
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.3407038671918348, z: -0.9401706626355284 }), both supports keep their shape: plane, plane; r = 150
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -150.0, y: 150.0 })
+fold.surface | cylinder r=150
+fold.facing | normal Vec3 { x: 0.7071067811865475, y: -0.6648010510222321, z: -0.24091401486782732 }, away from the centre Vec3 { x: 0.7071067811865474, y: -0.664801051022232, z: -0.24091401486782732 }: reversed false
+blend.B1 | cylinder r=150: normal_reversed false, radius 150, width 150.0000
+blend.B4 | edge over [0.000, 135.712], piece over [-300.000, 435.712]
 fold.declined | EdgeNotOnSupports
 procedural.first | start Section(63.69116721329952, [Vec2 { x: 63.691167213299536, y: -94.99999999999999 }, Vec2 { x: 7.844029795370792, y: -1.5707963267948968 }]), radius 150
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 48 spans, deviation 8.187e-7, of the contact points 7.648e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(131.0038497992052, [Vec2 { x: 131.00384979920517, y: -86.493900851586 }, Vec2 { x: 60.55425925767956, y: 0.24724050388163005 }]), radius 150
+procedural.first | start Section(131.00384979920372, [Vec2 { x: 131.0038497992037, y: -86.49390085158487 }, Vec2 { x: 60.55425925767956, y: 0.24724050388168903 }]), radius 150
 procedural.march | 2 cross sections through the spans of the edge, stopped None
-procedural.fit | 106 spans, deviation 9.223e-7, of the contact points 9.665e-7
+procedural.fit | 106 spans, deviation 9.217e-7, of the contact points 9.668e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(132.42787474741462, [Vec2 { x: 132.4278747474146, y: -86.29959756955607 }, Vec2 { x: 56.485499054223126, y: 0.23732218721803025 }]), radius 150
+procedural.first | start Section(132.42787474721897, [Vec2 { x: 132.42787474721894, y: -86.29959756823249 }, Vec2 { x: 56.4854990542232, y: 0.2373221872215802 }]), radius 150
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 4 spans, deviation 2.991e-8, of the contact points 2.332e-8
 ssi.closed-form | cylinder r=150 x plane: a closed form applies, 1 branches, 0 regions

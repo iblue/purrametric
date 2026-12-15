@@ -1,6 +1,8 @@
 description = "The roof of bugs/lid-of-a-block-as-a-hip-roof-r6 just short of r = 10, where the contact curves of the long edges reach the opposite edges."
 
-# Checked: as for r = 5, 248.6977.
+# Checked: each section at height z is the rectangle inset on all sides by d = c − √(r² − (z − 5 + r)²), with c = √(10r
+# − 25) where the ball through the bottom edge touches the plane of the lid, and empty where d ≥ 5, above the ridge:
+# ∫(20 − 2d)(10 − 2d)dz = 463.7458 and the centroid at the height 1.4813 by a quadrature of 400,000 steps.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
@@ -9,9 +11,9 @@ faces = 5
 edges = 9
 vertices = 6
 genus = 0
-volume = 248.69769786187229
-area = 320.3605431017677
-centroid = [9.999999999999998, 5.0, 1.2497234058759132]
+volume = 463.74579305217435
+area = 482.8316155162358
+centroid = [10.0, 5.0, 1.481302513013127]
 
 [budget.time_ms]
 "Fillet 1" = 30

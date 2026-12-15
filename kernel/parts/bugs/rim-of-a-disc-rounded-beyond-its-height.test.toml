@@ -1,7 +1,8 @@
-description = "The disc of bugs/rim-of-a-disc-rounded-with-its-height with r = 3, above its height: the contact curve on the wall lies beyond the other rim, the face beyond the rim cuts the piece in a closed cut around the blend, and the part between the cut and the top stays. A closed cut around a ring piece took a disc for what it bounds and failed with NotManifold."
+description = "The disc of bugs/rim-of-a-disc-rounded-with-its-height with r = 3, above its height: the contact curve on the wall lies below the bottom rim along the whole ring, and the ball rolls along that rim, which stays, now to the round. While the round ran on below the rim (a notch), the face beyond the rim cut the piece in a closed cut around the blend, and a closed cut around a ring piece took a disc for what it bounds and failed with NotManifold."
 
-# Checked: the disc turned about its axis, the wall ρ(z) = 1.25 + √(9 − (z + 1)²) over z from 0 to 2, ∫π·ρ² dz =
-# 71.5375 by a quadrature of 200,000 steps. The same for r = 2.1 and 4 gives 91.0094 and 49.9987, as the round builds.
+# Checked: the disc turned about its axis, the wall ρ(z) = 4.25 − √8 + √(9 − (z + 1)²) over z from 0 to 2, the ball
+# through the bottom rim and tangent to the top, ∫π·ρ² dz = 78.8645 and the centroid at the height 0.8136 by a
+# quadrature of 200,000 steps. The same for r = 2.1 and 4 gives 91.1225 and 70.0311, as the round builds.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
@@ -10,9 +11,9 @@ faces = 3
 edges = 2
 vertices = 0
 genus = 0
-volume = 71.53749808240755
-area = 123.8675427729429
-centroid = [-0.000000000000000028474238308109134, 0.00000000000000030075914212940275, 0.8051913916398954]
+volume = 78.86447986561495
+area = 133.77768771042687
+centroid = [0.0, 0.0, 0.813616013359411]
 
 [budget.time_ms]
 "Fillet 1" = 30

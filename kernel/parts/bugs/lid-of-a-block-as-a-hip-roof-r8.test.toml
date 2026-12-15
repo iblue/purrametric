@@ -1,6 +1,8 @@
-description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 8: wider than half the lid, so that the four rounds take the whole lid and all four walls and meet in a roof of four hips and a ridge, with the bottom face cut back to the four cuts."
+description = "The lid of fillet/lid-of-a-block, 20 by 10 by 5, rounded with r = 8: wider than half the lid and higher than the walls, so that the four rounds take the whole lid and all four walls and meet in a roof of four hips and a ridge. The contact curves on the walls lie below the bottom along the whole edges, and each ball rolls along the bottom edge of its wall, which stays, now to its round."
 
-# Checked: as for r = 5, 414.0471.
+# Checked: each section at height z is the rectangle inset on all sides by d = c − √(r² − (z − 5 + r)²), with c = √(10r
+# − 25) where the ball through the bottom edge touches the plane of the lid, and empty where d ≥ 5, above the ridge:
+# ∫(20 − 2d)(10 − 2d)dz = 530.9952 and the centroid at the height 1.6424 by a quadrature of 400,000 steps.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
@@ -9,9 +11,9 @@ faces = 5
 edges = 9
 vertices = 6
 genus = 0
-volume = 414.047137726982
-area = 423.307820336024
-centroid = [10.0, 5.0, 1.5505578292924593]
+volume = 530.995172466565
+area = 500.8071012520003
+centroid = [10.0, 5.0, 1.642382512650148]
 
 [budget.time_ms]
 "Fillet 1" = 30

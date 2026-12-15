@@ -3186,11 +3186,11 @@ mod tests {
 
     #[test]
     fn a_round_wider_than_its_wall_leaves_the_end_face_where_the_floor_cuts_its_band() {
-        // The top front edge of a lid 10 by 10 by 5 rounded with r = 6: the ball touches the front only below its
-        // bottom, at z = -1, and the bottom face cuts the band. At the end face x = 10 the cap point of the front lies
-        // on the continuation of its end edge below the lid, (10, 0, -1); the cap edge leaves the end face where its
-        // bottom edge pierces the band, at y = 6 - sqrt(35) on the circle (y - 6)^2 + (z + 1)^2 = 36, and runs on
-        // outside the body down to the cap point, a free rim.
+        // The top front edge of a lid 10 by 10 by 5 rounded with r = 6 with the notch alone, no cliff edge allowed:
+        // the ball touches the front only below its bottom, at z = -1, and the bottom face cuts the band. At the end
+        // face x = 10 the cap point of the front lies on the continuation of its end edge below the lid, (10, 0, -1);
+        // the cap edge leaves the end face where its bottom edge pierces the band, at y = 6 - sqrt(35) on the circle
+        // (y - 6)^2 + (z + 1)^2 = 36, and runs on outside the body down to the cap point, a free rim.
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 5.0));
         let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 5.0), Vec3::new(10.0, 0.0, 5.0));
@@ -3206,9 +3206,14 @@ mod tests {
             (|_| false, crate::blend::NARROW_KINK),
         )
         .expect("the edge can be rounded");
-        let Tracing::Traced(traced) =
-            trace(&world, &found, &[], &BlendOptions::default(), &Continuations::new()).expect("phase B succeeds")
-        else {
+        let Tracing::Traced(traced) = trace(
+            &world,
+            &found,
+            &[],
+            &crate::blend_tests::notching_only(),
+            &Continuations::new(),
+        )
+        .expect("phase B succeeds") else {
             panic!("one round overlaps nothing");
         };
         let piece = traced

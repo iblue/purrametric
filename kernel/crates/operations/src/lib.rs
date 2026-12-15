@@ -3130,6 +3130,11 @@ pub trait OperationsWorld {
     /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for an edge it left none
     /// of. The new faces of both rounds are returned, those of the first as far as the second kept them.
     ///
+    /// Where the ball rolls along the edge of a support narrower than its reach along the whole piece, which the table
+    /// of overflows keeps where the blend can be built with it, and the blend fails, it runs once more from the start
+    /// with the notch there ([`BlendOptions::notch_beyond`]), and the failure of that run stands. The same holds for
+    /// the older rounds a rebuild builds again.
+    ///
     /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
     /// before the operation also in the second round; the world before the operation is passed to read the names of
     /// the objects of the body. The edges and vertices of the rim stay unnamed; the feature names them
@@ -3160,6 +3165,7 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
     /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
+    /// Twice that for a blend that fails after keeping the edge of such a narrow support.
     ///
     /// # Examples
     /// ```

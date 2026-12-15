@@ -573,7 +573,9 @@ pub(super) fn contact_points_at(
 /// Besides, whether the trace met a smooth edge to an older round of the opposite convexity
 /// ([`rolls_onto_opposite_round`]), the one question that reads [`super::OverflowPolicy::keep_before_rounds`]: a
 /// trace that never met one runs the same with that option set or not, which tells the caller whether trying it is
-/// worth a run.
+/// worth a run. And whether the trace sent a ball along the edge of a support it never stood on, which the table of
+/// overflows keeps there only where the blend can be built with it ([`OverflowPlace::Beyond`]): a blend that fails
+/// after that runs again with the notch there ([`super::BlendOptions::notch_beyond`]).
 ///
 /// Invariant: each entry is the continuation of its edge in the World the trace reads, which does not change while
 /// the trace runs. Established by [`Continuations::of`].
@@ -583,15 +585,24 @@ pub(super) fn contact_points_at(
 pub(super) struct Continuations {
     of_edge: RefCell<BTreeMap<EdgeId, Option<Arc<dyn Continuation>>>>,
     met_opposite_round: Cell<bool>,
+    kept_beyond: Cell<bool>,
 }
 
 impl Continuations {
-    /// None asked for yet, and no older round met.
+    /// None asked for yet, no older round met and no edge of a support the ball never stood on kept.
     pub(super) fn new() -> Continuations {
         Continuations {
             of_edge: RefCell::new(BTreeMap::new()),
             met_opposite_round: Cell::new(false),
+            kept_beyond: Cell::new(false),
         }
+    }
+
+    /// Whether the trace sent a ball along the edge of a support it never stood on, where the table of overflows keeps
+    /// such an edge only where the blend can be built with it ([`OverflowPlace::Beyond`]): only then does the blend
+    /// with [`super::BlendOptions::notch_beyond`] run differently.
+    pub(super) fn kept_beyond(&self) -> bool {
+        self.kept_beyond.get()
     }
 
     /// Whether the trace met a smooth edge to an older round of the opposite convexity where edges are kept, the only
@@ -2863,18 +2874,18 @@ fn spine_of_round(surface: &Surface, radius: f64) -> Option<Curve> {
             let Curve::Line(line) = blend.edge() else {
                 return None;
             };
+            // The edge lies in the space of the definition and the circles in the world: its direction is placed as
+            // they are, and the placement, a rigid motion, keeps its parameter.
+            let direction = blend.placement().apply_direction(line.direction());
             let (u0, u1) = blend.range();
             let circle = blend.circle(u0);
             let off_the_line = blend.circle((u0 + u1) / 2.0).centre - circle.centre;
-            match classify(
-                off_the_line.perpendicular_to(line.direction()).length(),
-                LINEAR_RESOLUTION,
-            ) {
+            match classify(off_the_line.perpendicular_to(direction).length(), LINEAR_RESOLUTION) {
                 Comparison::Within => {}
                 Comparison::Less | Comparison::Greater => return None,
             }
             (
-                Curve::Line(Line::new(circle.centre - line.direction() * u0, line.direction())),
+                Curve::Line(Line::new(circle.centre - direction * u0, direction)),
                 circle.x.length(),
             )
         }
@@ -2883,10 +2894,14 @@ fn spine_of_round(surface: &Surface, radius: f64) -> Option<Curve> {
     (compare_with_tolerance(own_radius, radius, LINEAR_RESOLUTION) == Comparison::Within).then_some(spine)
 }
 
-/// The u of the cross section of a blend surface over a line nearest to `centre`, which is the parameter on the line.
+/// The u of the cross section of a blend surface over a line nearest to `centre`, a point of the world: the parameter
+/// of its foot on the line, taken in the space of the definition, where the line lies.
 fn blend_place_of_centre(blend: &BlendSurface, centre: Vec3) -> f64 {
     let (t0, t1) = blend.range();
-    blend.edge().project(centre, t0, t1).0
+    blend
+        .edge()
+        .project(blend.placement().inverse().apply_point(centre), t0, t1)
+        .0
 }
 
 /// The curve of the arc `curve` over [0, `angle`] on a round `surface` ([`cross_circle_about`]), which lies
@@ -5885,14 +5900,16 @@ enum StandsOn {
 /// edge for the edge between (a round wider than the side it stands on), or on a face beyond that edge where it is
 /// smooth and the ball goes over it ([`goes_over_smooth_edge`]): the face on which the contact point lies, reached
 /// along the line in the parameter plane of each face from the edge entered to the contact point, over every smooth
-/// edge the ball goes over, the faces left behind passed ([`TracedPiece::passed`]). The edge and the face are sought
-/// at a place where the other side stands on its support, the farthest station of the parts of the piece it holds
+/// edge the ball goes over, the faces left behind passed ([`TracedPiece::passed`]). The edge and the face are sought at
+/// a place where the other side stands on its support, the farthest station of the parts of the piece it holds
 /// ([`parts_on_support`]), so that the piece holds both its supports there and its split keeps that part
 /// ([`first_change`]); where the other side holds no part, at the farthest station of the whole piece. Of the two
-/// sides, the ball whose other side stands on its support at its place is taken first. No crossing tells where the ball
-/// leaves the support, because it never stood on it; the piece starts there, from the ball of the blend on the
-/// continuation of the support, and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds, no
-/// such ball exists, or the line meets an edge the ball does not go over before it reaches the contact point.
+/// sides, the ball whose other side stands on its support at its place is taken first; the edge of a support narrower
+/// than the reach, which the table keeps by its place alone ([`OverflowPlace::Beyond`]), is kept only where the other
+/// side stands. No crossing tells where the ball leaves the support, because it never stood on it; the piece starts
+/// there, from the ball of the blend on the continuation of the support, and leaves the edge where [`cliff_end`] says.
+/// Empty where nothing of this holds, no such ball exists, or the line meets an edge the ball does not go over before
+/// it reaches the contact point.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; [`BlendUnsupported::Overflow`] if the
@@ -5982,7 +5999,7 @@ fn cliff_from_start(
         let ends = chain.end_vertices(world);
         let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
         let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
-        let entry = overflowed(options, chain, edge, at_chain_end);
+        let entry = overflowed(options, chain, edge, OverflowPlace::of(at_chain_end, true));
         // A ball on two edges touches neither support: only where the table insists on the second edge, of the opposite
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
@@ -6008,6 +6025,8 @@ fn cliff_from_start(
         {
             continue;
         }
+        // The table keeps this edge only where the blend can be built with it, unless it keeps every edge.
+        let kept_where_built = beyond.is_none() && entry == Overflowed::Kept && !options.overflow.keep;
         let stands_on = match beyond {
             Some(face) => StandsOn::Face(face),
             None => StandsOn::Edge(Arc::new(
@@ -6163,9 +6182,17 @@ fn cliff_from_start(
             .as_ref()
             .is_none_or(|c| on_support(world, (part.supports[kept], c.on_support.eval(u))));
         if stands {
+            if kept_where_built {
+                along.kept_beyond.set(true);
+            }
             return Ok(Some(part));
         }
-        off_its_support.get_or_insert(part);
+        // The table keeps the edge of a support the ball never stood on where the other side stands on its support.
+        // Where both sides lie beyond their supports, either ball would roll along a far edge, the two shapes differ,
+        // and nothing in the geometry tells them apart: such an edge is not kept, and the side notches.
+        if !kept_where_built {
+            off_its_support.get_or_insert(part);
+        }
     }
     Ok(off_its_support)
 }
@@ -6368,6 +6395,32 @@ enum Overflowed {
     Refused,
 }
 
+/// Where a contact curve overflows an edge of its support, the second key of the table of overflows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverflowPlace {
+    /// At the end of the chain: the edge meets a vertex where the chain ends, or the crossing lies in the extension
+    /// beyond the end of the edge.
+    ChainEnd,
+    /// In the middle of the chain, where the contact curve crosses the edge: it stood on its support before.
+    Crossing,
+    /// In the middle of the chain, on a support narrower than the reach of the ball along the whole piece: the contact
+    /// curve lies beyond the edge from the start and never stood on the support. A kept edge here holds only where the
+    /// other side stands on its support ([`cliff_from_start`]).
+    Beyond,
+}
+
+impl OverflowPlace {
+    /// The place of an overflow in the middle of a chain unless `at_chain_end`: a crossing of the contact curve, or a
+    /// support it never stood on (`beyond`).
+    fn of(at_chain_end: bool, beyond: bool) -> OverflowPlace {
+        match (at_chain_end, beyond) {
+            (true, _) => OverflowPlace::ChainEnd,
+            (false, false) => OverflowPlace::Crossing,
+            (false, true) => OverflowPlace::Beyond,
+        }
+    }
+}
+
 /// Whether the entry of the table has the ball roll along the edge.
 fn rolls_along(entry: Overflowed) -> bool {
     matches!(entry, Overflowed::Cliff | Overflowed::Kept)
@@ -6379,18 +6432,23 @@ fn keeps_or_fails(options: &BlendOptions) -> bool {
     options.overflow.keep && !options.overflow.notch
 }
 
-/// The entry of the table of overflows: at the end of a chain a notch, a cliff edge only if `crossed` is named one; in
-/// the middle of a chain, over an edge of the opposite convexity a cliff edge if the options allow it, else a notch if
-/// they allow it, else a cliff edge if the edge is named one.
+/// The entry of the table of overflows for an overflow of `crossed` at `place`: at the end of a chain a notch, a cliff
+/// edge only if `crossed` is named one; in the middle of a chain, over an edge of the opposite convexity a cliff edge
+/// if the options allow it; over an edge of the same convexity a notch where the contact curve crosses it, and a cliff
+/// edge where it lies beyond it from the start ([`OverflowPlace::Beyond`]) and the blend can be built with it, if the
+/// options allow a cliff edge; else a notch if they allow it, else a cliff edge if the edge is named one.
 ///
-/// The option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge too, as far
-/// as one can be built. A smooth boundary of an earlier blend still constrains an explicitly kept contact; its G1
+/// A notch runs the blend on along the continuation of a support it stood on; where the contact curve never stood on
+/// its support there is nothing to continue, and the ball rolls along the edge that bounds it, whatever its convexity.
+/// Where a blend failed with such a kept edge, it runs again with the notch there ([`BlendOptions::notch_beyond`]).
+/// The option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge at a crossing too, as
+/// far as one can be built. A smooth boundary of an earlier blend still constrains an explicitly kept contact; its G1
 /// status must not select a different overflow policy. Where none can, the blend notches if the options allow a notch
 /// and fails otherwise ([`keeps_or_fails`]).
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
-fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
+fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, place: OverflowPlace) -> Overflowed {
     let convex = chain.convex;
     let named = options.cliff_edges.contains(&crossed.id());
     // Nothing rolls along an edge but the arc of a ball, whatever the options or the name of the edge ask.
@@ -6401,12 +6459,14 @@ fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_ch
             Overflowed::Refused
         };
     }
-    if at_chain_end {
+    if place == OverflowPlace::ChainEnd {
         return if named { Overflowed::Cliff } else { Overflowed::Notch };
     }
     if of_opposite_convexity(convex, crossed) && options.overflow.cliff {
         Overflowed::Cliff
-    } else if options.overflow.keep && options.overflow.cliff {
+    } else if (options.overflow.keep || (place == OverflowPlace::Beyond && !options.notch_beyond))
+        && options.overflow.cliff
+    {
         Overflowed::Kept
     } else if options.overflow.notch {
         Overflowed::Notch
@@ -6577,7 +6637,7 @@ fn is_cliff_edge(
     !(goes_over_smooth_edge(world, options, piece.convex, edge, piece.supports[side], along)
         || at_chain_end
         || rounded
-        || !rolls_along(overflowed(options, &chains[piece.chain], edge, false))
+        || !rolls_along(overflowed(options, &chains[piece.chain], edge, OverflowPlace::Crossing))
         || (bounds_a_hole_of_a_support(piece, edge) && !keeps_or_fails(options))
         || no_ball_keeps_the_rim(world, piece, edge))
 }
@@ -9687,8 +9747,12 @@ impl<'w> Builder<'w> {
             if !along && crossing.kind != Transition::Touching {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
-                if rolls_along(overflowed(self.options, chain, crossed, at_chain_end))
-                    && crosses_chain_square(self.world, piece, crossed, crossing.lanes[0].lane_t0, crossing.t0)
+                if rolls_along(overflowed(
+                    self.options,
+                    chain,
+                    crossed,
+                    OverflowPlace::of(at_chain_end, false),
+                )) && crosses_chain_square(self.world, piece, crossed, crossing.lanes[0].lane_t0, crossing.t0)
                 {
                     notched_at.push(crossing.t0);
                 }
@@ -12058,7 +12122,7 @@ impl<'w> Builder<'w> {
             let (t, _) = e.curve().project(crossed.curve().eval(at), e.t0(), e.t1());
             crosses_chain_square(self.world, piece, crossed, at, t)
         };
-        match overflowed(self.options, chain, crossed, at_chain_end) {
+        match overflowed(self.options, chain, crossed, OverflowPlace::of(at_chain_end, false)) {
             Overflowed::Notch => Ok(()),
             Overflowed::Kept | Overflowed::Cliff if keeps_or_fails(self.options) => {
                 Err(BlendError::Overflow(piece.edge, crossed.id()))
