@@ -36,7 +36,7 @@ use std::f64::consts::PI;
 
 use pm_numerics::{
     Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
-    compare_parameters, composed, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
+    compare_parameters, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::approximation::composed_bounds;
@@ -828,7 +828,7 @@ impl CurveChain {
     }
 
     /// The point of the chain at its parameter `s` and its derivatives up to `order`, those of the curve of the piece
-    /// there composed with its map by the rule of Faà di Bruno ([`composed`]). At a joint those of the piece that begins
+    /// there composed with its map by the rule of Faà di Bruno ([`pm_numerics::composed`]). At a joint those of the piece that begins
     /// there; the first derivative is the same from both sides where the pieces join tangentially.
     ///
     /// # Preconditions
@@ -841,13 +841,25 @@ impl CurveChain {
         self.piece_derivatives(i, s, order)
     }
 
+    /// The chain and its derivatives through order N − 1, using the same piece at a joint as
+    /// [`CurveChain::derivatives`]. Empty if the piece lacks the fourth derivative requested.
+    ///
+    /// # Preconditions
+    /// `s` lies in the domain and 1 ≤ N ≤ [`crate::derivatives::NEXT_DERIVATIVE_ORDER`] + 1.
+    pub(crate) fn jet<const N: usize>(&self, s: f64) -> Option<[Vec3; N]> {
+        let (i, s) = self.located(s);
+        let map = self.map_jet(i, s, N - 1);
+        self.pieces[i].curve.composed_jet(map, N - 1)
+    }
+
     /// The point of piece `i` at the parameter `s` of the chain and its derivatives up to `order`, its curve composed
     /// with its map, also beyond its range.
     fn piece_derivatives(&self, i: usize, s: f64, order: usize) -> CurveDerivatives {
         let inner = self.map_jet::<JET>(i, s, order);
-        let c = self.pieces[i].curve.derivatives(inner[0], order);
-        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
-        let along = composed(outer, inner);
+        let along = self.pieces[i]
+            .curve
+            .composed_jet(inner, order)
+            .expect("every curve has derivatives through the third order");
         let mut d = CurveDerivatives::new(order);
         for (k, &value) in along.iter().enumerate().take(order + 1) {
             d.set(k, value);

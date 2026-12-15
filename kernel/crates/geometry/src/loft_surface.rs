@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Box3, Comparison, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact,
-    compare_parameters, composed, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
+    compare_parameters, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::{box3, ranges3, segment};
@@ -1488,23 +1488,16 @@ impl CurvePiece {
 
     /// See [`LoftSection::derivatives`].
     fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
-        let f = self.map.derivatives(u);
-        let c = self.curve.derivatives(f[0], order);
-        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
-        let mut p = composed(outer, f);
-        for slot in p.iter_mut().skip(order + 1) {
-            *slot = Vec3::ZERO;
-        }
-        p
+        self.curve
+            .composed_jet(self.map.derivatives(u), order)
+            .expect("every curve has derivatives through the third order")
     }
 
     /// See [`LoftSection::fourth_derivative`].
     fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
         let [f0, f1, f2, f3] = self.map.derivatives(u);
-        let fourth = self.curve.fourth_derivative(f0)?;
-        let c = self.curve.derivatives(f0, MAX_DERIVATIVE_ORDER);
-        let outer = [c.at(0), c.at(1), c.at(2), c.at(3), fourth];
-        Some(composed(outer, [f0, f1, f2, f3, 0.0])[NEXT_DERIVATIVE_ORDER])
+        let jet = self.curve.composed_jet([f0, f1, f2, f3, 0.0], NEXT_DERIVATIVE_ORDER)?;
+        Some(jet[NEXT_DERIVATIVE_ORDER])
     }
 
     /// See [`LoftSection::bounding_box`].
@@ -1936,20 +1929,17 @@ impl LoftBlend {
     /// What `f` returns.
     ///
     /// # Preconditions
-    /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    /// 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1.
     ///
     /// # Cost
     /// One evaluation per weight; on the stack up to [`INLINE_WEIGHTS`] weights, one allocation beyond.
     pub(crate) fn with_derivatives_at<const N: usize, R>(&self, v: f64, f: impl FnOnce(&[[f64; N]]) -> R) -> R {
         assert!(
-            (1..=MAX_DERIVATIVE_ORDER + 1).contains(&N),
-            "derivatives of the weights up to the order {MAX_DERIVATIVE_ORDER}, asked for {}",
+            (1..=NEXT_DERIVATIVE_ORDER + 1).contains(&N),
+            "derivatives of the weights up to the order {NEXT_DERIVATIVE_ORDER}, asked for {}",
             N - 1
         );
-        let jet = |w: &Nurbs<f64>| {
-            let d = w.derivatives_at(v, N - 1);
-            std::array::from_fn(|k| d[k])
-        };
+        let jet = |w: &Nurbs<f64>| w.cubic_jet::<N>(v);
         let count = self.weights.len();
         if count <= INLINE_WEIGHTS {
             let mut inline = [[0.0; N]; INLINE_WEIGHTS];
@@ -2768,28 +2758,38 @@ impl LoftSurface {
         v: f64,
         weights: &[[f64; N]],
     ) -> SurfaceDerivatives {
-        let order = N - 1;
+        let rows = self
+            .jet_weighted(u, v, weights)
+            .expect("every section has derivatives through the third order");
+        SurfaceDerivatives::from_fn(N - 1, |i, j| rows[i][j])
+    }
+
+    /// The partial derivatives through order N − 1, row i holding the v jet of the i-th derivative in u.
+    /// Empty if a section lacks the requested fourth derivative.
+    ///
+    /// # Preconditions
+    /// One weight per section at v, 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. The sections are defined at u.
+    pub(crate) fn jet_weighted<const N: usize>(&self, u: f64, v: f64, weights: &[[f64; N]]) -> Option<[[Vec3; N]; N]> {
         let node = self.blend.node_at(v);
-        let mut sum = [[Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
+        let mut sum = [[Vec3::ZERO; N]; N];
         for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
-            let p = section.derivatives(u, order);
-            for i in 0..=order {
-                for m in 0..=order - i {
+            let p = section.derivatives(u, (N - 1).min(MAX_DERIVATIVE_ORDER));
+            for (i, row) in sum.iter_mut().enumerate() {
+                let value = if i == NEXT_DERIVATIVE_ORDER {
+                    section.fourth_derivative(u)?
+                } else {
+                    p[i]
+                };
+                for m in 0..N - i {
                     match (m, node) {
-                        (0, Some(k)) if k == j => sum[i][0] = p[i],
+                        (0, Some(k)) if k == j => row[0] = value,
                         (0, Some(_)) => {}
-                        _ => sum[i][m] = sum[i][m] + p[i] * l[m],
+                        _ => row[m] = row[m] + value * l[m],
                     }
                 }
             }
         }
-        let mut d = SurfaceDerivatives::new(order);
-        for (i, row) in sum.iter().enumerate().take(order + 1) {
-            for (m, &value) in row.iter().enumerate().take(order - i + 1) {
-                d.set(i, m, value);
-            }
-        }
-        d
+        Some(sum)
     }
 
     /// The box `b` cut in u at the ends beyond which a section is not evaluated ([`LoftSection::held_range`]), the
@@ -2844,24 +2844,10 @@ impl SurfaceEval for LoftSurface {
     /// weights being at most cubic piece by piece. Empty exactly where a section has no fourth derivative in closed
     /// form ([`LoftSurface::has_fourth_derivatives`]).
     fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
-        let node = self.blend.node_at(v);
-        self.blend
-            .with_derivatives_at::<{ MAX_DERIVATIVE_ORDER + 1 }, _>(v, |weights| {
-                let mut sum = [Vec3::ZERO; FOURTH_DERIVATIVES];
-                for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
-                    let fourth = section.fourth_derivative(u)?;
-                    match node {
-                        Some(k) if k == j => sum[NEXT_DERIVATIVE_ORDER] = fourth,
-                        Some(_) => {}
-                        None => sum[NEXT_DERIVATIVE_ORDER] = sum[NEXT_DERIVATIVE_ORDER] + fourth * l[0],
-                    }
-                    let p = section.derivatives(u, MAX_DERIVATIVE_ORDER);
-                    for i in 1..=MAX_DERIVATIVE_ORDER {
-                        sum[i] = sum[i] + p[i] * l[NEXT_DERIVATIVE_ORDER - i];
-                    }
-                }
-                Some(sum)
-            })
+        self.blend.with_derivatives_at::<FOURTH_DERIVATIVES, _>(v, |weights| {
+            let rows = self.jet_weighted(u, v, weights)?;
+            Some(std::array::from_fn(|i| rows[i][NEXT_DERIVATIVE_ORDER - i]))
+        })
     }
 
     /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the

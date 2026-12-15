@@ -647,6 +647,52 @@ fn derivatives_match_differences() {
 }
 
 #[test]
+fn the_fourth_partials_follow_the_motion_and_keep_the_sections_at_the_nodes() {
+    for s in surfaces() {
+        assert!(s.has_fourth_derivatives());
+        for (u, v) in [(0.3, 0.7), (0.8, 1.3), (0.5, 0.2), (0.1, 2.9)] {
+            check_fourth_derivatives(&s, u, v);
+        }
+        for (&v, section) in s.loft().blend().nodes().iter().zip(s.loft().sections()) {
+            let fourth = s.fourth_derivatives(0.37, v).expect("closed forms");
+            assert_eq!(Some(fourth[NEXT_DERIVATIVE_ORDER]), section.fourth_derivative(0.37));
+        }
+    }
+}
+
+#[test]
+fn the_offset_has_the_third_derivatives_of_the_points_moved_along_the_normal() {
+    // A quarter of the unit radius of the meridian, clear of the centres of curvature.
+    const DISTANCE: f64 = 0.25;
+    for s in [torus_half(), torus_ring()] {
+        let base = Surface::GuidedLoft(Arc::new(s));
+        let offset = crate::OffsetSurface::on(base.clone(), DISTANCE).expect("the guides have fourth derivatives");
+        for (u, v) in [(0.3, 0.7), (0.8, 1.3)] {
+            check_surface_derivatives(&offset, u, v);
+            assert!(same_vector(
+                offset.eval(u, v),
+                base.eval(u, v) + base.normal(u, v) * DISTANCE
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_guide_without_higher_derivatives_keeps_the_loft_on_the_fit_path() {
+    // A straight guide as a curve on a plane, which has no fifth partials.
+    let plane = Surface::Plane(crate::Plane::new(frame(Vec3::ZERO, Vec3::Y, Vec3::Z)));
+    let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, line)));
+    let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
+    let start = LoftAnchor::Guide(guide(on, vec![0.0, 2.0]));
+    let s = GuidedLoftSurface::new(loft, span(vec![start, kept_end(&[0.0, 2.0])], 2));
+    check_surface_derivatives(&s, 0.3, 0.7);
+    assert!(!s.has_fourth_derivatives());
+    assert_eq!(s.fourth_derivatives(0.3, 0.7), None);
+    assert!(!Surface::GuidedLoft(Arc::new(s)).carries_offset());
+}
+
+#[test]
 fn boxes_and_cones_hold_the_samples_and_shrink_with_the_region() {
     for s in surfaces() {
         let whole = s.defined_range();

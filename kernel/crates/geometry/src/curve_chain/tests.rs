@@ -74,19 +74,24 @@ fn samples(chain: &CurveChain, beyond: f64) -> Vec<f64> {
 
 /// Checks the derivatives of `chain` at `s` against central differences of the order below.
 fn check_derivatives(chain: &CurveChain, s: f64) {
+    let jet = chain
+        .jet::<{ crate::derivatives::NEXT_DERIVATIVE_ORDER + 1 }>(s)
+        .expect("closed forms");
+    assert!(jet[0].dist(chain.eval(s)) < ROUNDING, "the point at {s}");
     let d = chain.derivatives(s, MAX_DERIVATIVE_ORDER);
-    assert!(d.at(0).dist(chain.eval(s)) < ROUNDING, "the point at {s}");
-    for k in 1..=MAX_DERIVATIVE_ORDER {
+    for (k, &value) in jet.iter().enumerate().take(MAX_DERIVATIVE_ORDER + 1) {
+        assert_eq!(d.at(k), value);
+    }
+    for (k, &value) in jet.iter().enumerate().skip(1) {
         let (before, after) = (
             chain.derivatives(s - STEP, k - 1).at(k - 1),
             chain.derivatives(s + STEP, k - 1).at(k - 1),
         );
         let quotient = (after - before) * (0.5 / STEP);
-        let scale = 1.0 + d.at(k).length();
+        let scale = 1.0 + value.length();
         assert!(
-            (quotient - d.at(k)).length() < DIFFERENCE_TOLERANCE * scale,
-            "derivative {k} at {s}: {:?} against {quotient:?}",
-            d.at(k)
+            (quotient - value).length() < DIFFERENCE_TOLERANCE * scale,
+            "derivative {k} at {s}: {value:?} against {quotient:?}"
         );
     }
 }

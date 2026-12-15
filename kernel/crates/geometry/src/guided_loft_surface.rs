@@ -63,7 +63,7 @@ use crate::approximation::{HigherDerivativeBounds, bounds_over_halves, composed_
 use crate::bernstein::{cone_of_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
-use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, oriented_box_with};
 use crate::line2::Line2;
@@ -648,12 +648,14 @@ impl Deviation {
     /// ([`LoftBlend::with_derivatives_at`]).
     ///
     /// # Preconditions
-    /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    /// 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. For order four every guide piece has a fourth derivative.
     fn jet<const N: usize>(&self, weights: &[[f64; N]], v: f64) -> Jet3<f64, N> {
-        let run = self.run.derivatives_at(v, N - 1);
-        let inner: [f64; N] = std::array::from_fn(|k| run[k]);
-        let c = self.chain.derivatives(inner[0], N - 1);
-        let along = composed(std::array::from_fn(|k| c.at(k)), inner);
+        let inner = self.run.cubic_jet::<N>(v);
+        let guide = self
+            .chain
+            .jet(inner[0])
+            .expect("the guide supports the requested order");
+        let along = composed(guide, inner);
         let through = weighted(weights, &self.through);
         Jet3::of(std::array::from_fn(|k| along[k] - through[k]))
     }
@@ -2015,22 +2017,31 @@ impl GuidedLoftSurface {
     /// # Preconditions
     /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
     fn derivatives_to<const N: usize>(&self, u: f64, v: f64) -> SurfaceDerivatives {
-        let order = N - 1;
+        let rows = self.jet::<N>(u, v);
+        SurfaceDerivatives::from_fn(N - 1, |i, j| rows[i][j])
+    }
+
+    /// The v jets of the u derivatives through total order N − 1. Apply the motion of the guides to
+    /// each row of the loft, keeping the section itself for the pure u derivatives at a node.
+    ///
+    /// # Preconditions
+    /// The surface is defined at (u, v), 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. Order four requires
+    /// [`GuidedLoftSurface::has_fourth_derivatives`].
+    fn jet<const N: usize>(&self, u: f64, v: f64) -> [[Vec3; N]; N] {
         let blend = self.loft.blend();
         let node = blend.node_at(v).is_some();
-        let (s, motion) = blend.with_derivatives_at::<N, _>(v, |weights| {
+        let (mut rows, motion) = blend.with_derivatives_at::<N, _>(v, |weights| {
             (
-                self.loft.derivatives_weighted(u, v, weights),
+                self.loft
+                    .jet_weighted(u, v, weights)
+                    .expect("the sections support the requested order"),
                 self.motion(|values| Jet3::of(weighted(weights, values)), |d| d.jet(weights, v)),
             )
         });
         let (p, m) = (motion.anchor, &motion.map);
         let (f, slope) = self.fraction(u);
-        let mut d = SurfaceDerivatives::new(order);
-        for i in 0..=order {
-            let x = Jet3::of(std::array::from_fn(|k| {
-                if k + i <= order { s.at(i, k) } else { Vec3::ZERO }
-            }));
+        for (i, row) in rows.iter_mut().enumerate() {
+            let x = Jet3::of(*row);
             // The rest c = (1 − f) r_a + f r_b, linear in u: c_u = (f₁ − f₀)(r_b − r_a), nothing beyond.
             let rest = motion.rest.map(|(ra, rb)| match i {
                 0 => ra.times(Jet::constant(1.0 - f)).plus(rb.times(Jet::constant(f))),
@@ -2045,12 +2056,11 @@ impl GuidedLoftSurface {
             if let Some(rest) = rest {
                 surface = surface.plus(rest);
             }
-            for k in 0..=order - i {
-                let value = if node && k == 0 { s.at(i, 0) } else { surface.at(k) };
-                d.set(i, k, value);
+            for (k, slot) in row.iter_mut().enumerate().take(N - i).skip(usize::from(node)) {
+                *slot = surface.at(k);
             }
         }
-        d
+        rows
     }
 
     /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
@@ -2060,19 +2070,18 @@ impl GuidedLoftSurface {
     /// # Cost
     /// Per guide up to two inversions of its run.
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
-        self.deviations()
-            .iter()
-            .fold(self.loft.held_at_ends(b), |b, deviation| {
-                b.intersection(&ParameterAxis::V.held_band(deviation.held_v()))
-            })
+        self.deviations().fold(self.loft.held_at_ends(b), |b, deviation| {
+            b.intersection(&ParameterAxis::V.held_band(deviation.held_v()))
+        })
     }
 
     /// The deviations of the guides.
-    fn deviations(&self) -> Vec<&Deviation> {
-        match &self.moves {
-            Moves::Ring { deviation, .. } => vec![deviation.as_ref()],
-            Moves::Span { deviations, .. } => deviations.iter().flatten().collect(),
-        }
+    fn deviations(&self) -> impl Iterator<Item = &Deviation> {
+        let (ring, span) = match &self.moves {
+            Moves::Ring { deviation, .. } => (Some(deviation.as_ref()), &[][..]),
+            Moves::Span { deviations, .. } => (None, deviations.as_slice()),
+        };
+        ring.into_iter().chain(span.iter().flatten())
     }
 }
 
@@ -2117,6 +2126,26 @@ impl SurfaceEval for GuidedLoftSurface {
             _ => self.derivatives_to::<{ MAX_DERIVATIVE_ORDER + 1 }>(u, v),
         }
     }
+
+    /// The motion has fourth derivatives where the loft and every piece of its guides do. The weights and
+    /// guide runs are piecewise cubic. At a joint the chain selects the same piece as at lower orders.
+    fn has_fourth_derivatives(&self) -> bool {
+        self.loft.has_fourth_derivatives()
+            && self
+                .deviations()
+                .all(|d| d.chain.pieces().iter().all(|p| p.curve.has_higher_derivatives()))
+    }
+
+    /// The five fourth partials of the moved loft, from the same jets as the lower orders.
+    /// Empty where a section or a guide lacks the derivatives. One pass over the sections and guide pieces
+    /// for availability, then one evaluation of each section and guide.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        self.has_fourth_derivatives().then(|| {
+            let rows = self.jet::<FOURTH_DERIVATIVES>(u, v);
+            std::array::from_fn(|i| rows[i][NEXT_DERIVATIVE_ORDER - i])
+        })
+    }
+
     fn normal(&self, u: f64, v: f64) -> Vec3 {
         let d = self.derivatives(u, v, 1);
         d.at(1, 0)

@@ -96,6 +96,10 @@ From the second and the third it follows that both factors are positive everywhe
 
 A surface that rests on a curve has fourth derivatives only where the curve has a fourth derivative. A curve on a surface (`Curve::Surface`) has them where its surface has fourth derivatives and its curve in the parameter plane has a fourth derivative; on an offset surface therefore never. That is why for the tower "offset of a surface that rests on a curve on an offset surface" the fit remains: the general case of the table above. The tower only arises if an edge of a wall (an offset face) serves as profile, spine, section or guide of a new surface and this is offset again.
 
+For a guided Loft, compute the derivatives of the section weights and guide runs once per evaluation. Both are piecewise polynomials of degree at most three, so their fourth derivatives vanish within each span. The guide itself can have a nonzero fourth derivative. Compose its Curve with the parameter map of the chain piece, then compose the result with the run. The same motion that moves the Loft acts on each row of partial derivatives, with the pure u derivatives taken from the section at a node. At a chain joint all orders use the same piece.
+
+The exact offset requires higher derivatives on every section and every piece of each guide that defines the Surface. If a piece lacks them, the whole Surface uses the fit. This makes the choice independent of the evaluation point. Testing availability scans the sections and guide pieces without allocating. The evaluation uses at most five entries per jet and one additional row and column of partials compared with order three.
+
 ### Approximation
 
 **The approximation of a sum is the sum of the approximations of its summands, each to the degree its own bounds allow, and its deviation the sum of their deviations.** The intersection subdivides the offset surface by its Taylor patches (`Surface::approximate`). A Taylor polynomial of O itself of degree k − 1 needs bounds of the k-th derivatives of O, which hold those of the order k + 1 of the base: of degree 2 it takes the fourth bounds of the base, and it has none where they are ∞. O = S + d·n is a sum: the base S has bounds one order above those of n, and its Taylor polynomial goes one degree higher.
@@ -168,6 +172,8 @@ Counters of the hollow: 774,175 evaluations of surfaces, 1,936,339 of curves, 85
 ## Status
 
 Signed off on 2026-11-25. Built are stages 1 and 2 and, of stage 3, the loft and the NURBS surface without pole (11-26: hollow of library 00592132 8.6 → 1.4 s; 00270055 and 00038267, whose fit did not reach the accuracy, build correctly; of the 445 parts with `shell(`, 272 instead of 270 correct). The times are in [hollow.md](hollow.md#measurement-part-204146).
+
+Guided Lofts now supply fourth derivatives where the sections and guide pieces support them. The [Shell regression](../kernel/parts/bugs/shell-on-a-spline-guided-loft.test.toml) checks the topology and mass properties against the fitted result. Its budget permits the eight Curve fits of the Loft. Shell adds no fits.
 
 ## Decisions
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Quadrature, Range, Roots,
-    SolveError, Transform, UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter,
+    SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative, same_parameter,
     smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
@@ -1137,6 +1137,24 @@ impl Curve {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
             Curve::Surface(c) => c.has_higher_derivatives(),
         }
+    }
+
+    /// The jet of the curve composed with a parameter map, up to `order`, with zeros above it.
+    /// Empty if the requested fourth derivative is unavailable.
+    ///
+    /// # Preconditions
+    /// The map gives a parameter in the domain and its derivatives through `order`.
+    /// `order < N` and `N ≤ NEXT_DERIVATIVE_ORDER + 1`.
+    pub(crate) fn composed_jet<const N: usize>(&self, map: [f64; N], order: usize) -> Option<[Vec3; N]> {
+        let lower = order.min(MAX_DERIVATIVE_ORDER);
+        let d = self.derivatives(map[0], lower);
+        let mut outer = std::array::from_fn(|k| if k <= lower { d.at(k) } else { Vec3::ZERO });
+        if order == NEXT_DERIVATIVE_ORDER {
+            outer[order] = self.fourth_derivative(map[0])?;
+        }
+        let mut result = composed(outer, map);
+        result[order + 1..].fill(Vec3::ZERO);
+        Some(result)
     }
 
     /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] in closed form

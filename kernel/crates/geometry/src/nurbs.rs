@@ -1823,6 +1823,20 @@ impl<P: InnerProductSpace> Nurbs<P> {
 }
 
 impl Nurbs<f64> {
+    /// The function and its derivatives through order N − 1 on a polynomial span. The fourth derivative
+    /// vanishes on each piece, including the extension.
+    ///
+    /// # Preconditions
+    /// The spline is polynomial of degree at most three. `t` is finite and 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1.
+    pub(crate) fn cubic_jet<const N: usize>(&self, t: f64) -> [f64; N] {
+        assert!(
+            !self.is_rational() && self.knots.degree() <= MAX_DERIVATIVE_ORDER,
+            "a cubic jet needs a polynomial of degree at most three"
+        );
+        let d = self.derivatives_at(t, (N - 1).min(MAX_DERIVATIVE_ORDER));
+        std::array::from_fn(|k| d.get(k).copied().unwrap_or(0.0))
+    }
+
     /// The B-spline function f(t) = Σ N_i(t) · c_i of one variable, not rational, continued beyond its range of knots
     /// by the rule of the extension (see the module): e.g. a cardinal function of an interpolation, which rises and
     /// falls. A function need not be monotone, as a curve on the line of the reals would have to be to be regular; its

@@ -1,0 +1,19 @@
+description = "Bug report 2026-12-15-220110. A spline guides a Loft from a circle to a slot. Shell removes both end Faces and offsets the four walls inward by 2 mm."
+
+# The four outer walls and their offsets meet two annular end Faces. Four rims with four Edges each
+# and eight longitudinal Edges give 24 Edges and 16 Vertices. The two open ends give one through hole.
+# Independent bicubic fits of the four offsets give the reference mass properties.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 51656.386138
+area = 52475.484838
+centroid = [62.166812, -9.787352, 16.551535]
+
+# The Loft fits eight Curves. The four walls carry exact offsets, so Shell needs no Surface fits.
+[budget]
+fits = 8
