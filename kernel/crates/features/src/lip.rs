@@ -1,9 +1,11 @@
 //! The lip feature: a band of rim faces of solids along a chain of their edges raised by a height (a lip) or sunk by
 //! it (a groove). The band is split off the rim faces at the width from the chain
-//! ([`OperationsWorld::split_band`]), and then moved along its normal with every other face at rest
-//! ([`OperationsWorld::local_operation`]): the walls beside the band grow up to its top or are cut down to its floor,
-//! a step face stands on every edge between the band and a face it joins smoothly, and a blend beside the band is
-//! taken out and built again on it. Lip and groove differ only by the sign of the move.
+//! ([`OperationsWorld::split_band`]), and then moved along its normal on steps with every other face at rest
+//! ([`OperationsWorld::local_operation`], [`FaceImage::on_steps`]): the band extruded along its normal is added to the
+//! solid for a lip and taken away for a groove. A step face along the normal stands on an edge of the band where it
+//! bounds the result; elsewhere the face beside the band grows or is cut until it meets the top of the lip or the
+//! floor of the groove. A blend beside the band is taken out and built again on it. Lip and groove differ only by the
+//! sign of the move.
 
 use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
@@ -166,13 +168,14 @@ impl LipFeature {
     ///    but no edge of the chain has no band and stays as it is.
     /// 3. **The bands** ([`OperationsWorld::split_band`]): per solid its rim faces split at the width from its chains.
     ///    Every band is split before the first solid moves.
-    /// 4. **The move** on each solid ([`OperationsWorld::local_operation`]): the faces of the band offset by the
-    ///    height along the normal they face for a lip, against it for a groove, every other face at rest, and the
-    ///    blends beside what changes built again on the result. A face of the band is named `Offset(rim face)`; a step
-    ///    face on an edge of the chain `Inner(edge)`, on the offset of a chain edge `Side(chain edge)`, on an end of
-    ///    the band inside the rim `End(edge not chosen)`, on any other edge `Side(edge)`; every other face keeps its
-    ///    name, and every solid of the result has the name of the solid. Once every solid has its result, each
-    ///    replaces its solid.
+    /// 4. **The move** on each solid ([`OperationsWorld::local_operation`]): the faces of the band offset on steps
+    ///    ([`FaceImage::on_steps`]) by the height along the normal they face for a lip, against it for a groove,
+    ///    every other face at rest, and the blends beside what changes built again on the result. A face of the
+    ///    band is named `Offset(rim face)`; a step face on an edge of the chain `Inner(edge)`, on the offset of a
+    ///    chain edge `Side(chain edge)`, on an end of the band inside the rim `End(edge not chosen)`, on any other
+    ///    edge `Side(edge)`; a step in the plane of a face beside it is one face with it, named `Merged` of both;
+    ///    every other face keeps its name, and every solid of the result has the name of the solid. Once every solid
+    ///    has its result, each replaces its solid.
     /// 5. **Naming** at the end of the feature, as for every feature: the new edges and vertices.
     ///
     /// # Errors
@@ -206,10 +209,12 @@ impl LipFeature {
             .collect();
         let solids = solids_of(input, solids_of(input, Vec::new(), &rim)?, &edge_faces)?;
         let body_of_edge = |edge: EdgeId| input.edge(edge).faces().next().map(|face| face.body().id());
-        let distance = match self.kind {
-            LipKind::Lip => self.height,
-            LipKind::Groove => -self.height,
-        };
+        // The band extruded along its normal, added for a lip and taken away for a groove.
+        let image = match self.kind {
+            LipKind::Lip => FaceImage::offset(self.height),
+            LipKind::Groove => FaceImage::offset(-self.height),
+        }
+        .on_steps();
         let (width, propagate) = (self.width, self.propagate);
         let mut bands: Vec<(Name, BodyId, Band)> = Vec::with_capacity(solids.len());
         for (body_name, solid) in solids {
@@ -256,7 +261,7 @@ impl LipFeature {
             };
             let result = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
-                    world.local_operation(solid, &band.faces, |_| FaceImage::offset(distance), name)
+                    world.local_operation(solid, &band.faces, |_| image.clone(), name)
                 })
                 .map_err(|error| local_failure(ctx.state().world(), error, &band.faces))?;
             if result.is_empty() {

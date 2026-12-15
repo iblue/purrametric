@@ -112,6 +112,28 @@ Tests: `an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_o
 
 Cost: per Edge whose image Surfaces cross where its images agree and whose curves are not analytic, the images of its two Vertices under the Faces at them; where a Vertex moves, the cost of a sharp Edge (one branch followed through the region of its Faces) instead of a copy of its curves.
 
+#### An image on steps
+
+**Rule: an image on steps adds to the solid what its Face sweeps where the Face moves out of the material, and takes it away where the Face moves into it: B ∪ P or B − P, with P the solid between the Face and its image.** This is how a boss extruded from a Face or a pocket cut along it is placed, and how Lip/Groove raises or sinks its band ([lip.md](lip.md)). The Faces at rest keep their place and size wherever the side of P bounds the result; everywhere else the rule of Edges above decides, as without steps. Any image may stand on steps (`FaceImage::on_steps`); the image itself is unchanged.
+
+At an Edge between a Face moved on steps and a Face at rest (the identity), the side of P is the step Face of the Edge: the ruled Surface between the Edge, kept on the Face at rest, and its image on the moved Face, as for the steps of the table above. It bounds the result where it lies outside B for an addition and inside B for a removal. At a place of the Edge the ruling r from the place to its image tells which: the Face adds where r points out of it (r · n > 0 with n the normal of the moved Face) and takes away where r points into it; r lies in the material where it lies on the inner side of the tangent planes of both Faces at a convex Edge, of either at a concave one (the wedge of material at the Edge; at a smooth Edge the tangent planes agree).
+
+| r against the moved Face | r against the Face at rest | At the place |
+|---|---|---|
+| out of it (adds) | out of it | a step: r lies outside the material at any Edge |
+| into it (takes away) | into it | a step: r lies inside the material at any Edge |
+| out of it (adds) | into it, or along it | a step at a convex Edge (a wall falling away from a raised Face, leaning under it or along the move); at a concave Edge r lies in the material or on the wall, and the wall rising over the raised Face is cut at its image |
+| into it (takes away) | out of it, or along it | a step at a concave Edge; at a convex Edge r lies outside the material or on the wall, and the wall falling away beside the sunk Face is cut down to its image |
+| along it, within the linear resolution | any | no step: the place does not leave the Face |
+
+Along the Face at rest r lies on the boundary of the wedge: on the continuation of that Face beyond the Edge where the Edge is convex for an addition or concave for a removal, and there the step lies in the plane of the Face at rest and bounds the result beside it (a wall along the normal falling away from a raised Face: the step continues it up to the image, and the two are one Face of the solid, merged as after a Boolean, see [Regularization](#regularization)); on the Face itself otherwise, which meets the image as without steps.
+
+The Edge is a step where a step stands at one of its places, and it is decided as without steps where a step stands at none. At an Edge between a Face on steps and a Face that moves itself the steps decide nothing. Where every neighbour of a Face stands along the direction of its move, every step lies in the plane of its neighbour or the neighbour meets the image, and the image on steps is the image without steps (tested against it).
+
+At a Vertex, a corner of a Face whose two neighbours there are joined by a step ends at no point of its own where the images of the two lie apart along the step (as at every step): its two Edges end at the two ends of the step, and the line between them is its Edge with the step Face. A step on steps in the plane of the Face at rest beside it lies on that Face's Surface, so the two images are not apart along it: they meet along its far Edge, and the corner ends where the three images meet, as without steps (`corner_point`). Both are read from the way between the images of the Vertex under the two neighbours: apart unless it lies along the image Surface of one of them, the test `step_stands` reads a ruling along the Face at rest by.
+
+Drafted and signed off on 2026-12-15, on the user's instruction to sign off design decisions alone: the Lip of the hair dryer shells needs the walls beside its band at rest ([lip.md](lip.md#as-built)).
+
 ### Vertices from the images
 
 **Rule: a Vertex whose images under the maps of all its Faces agree is its image; otherwise it is the point the corners of its Faces end at, each a point at the given distances from the base Surfaces of its Faces.** The rows for steps, for Vertices that split and for Faces that vanish are those of the skin, unchanged ([hollow.md](hollow.md#vertices-that-split), [hollow.md](hollow.md#faces-that-vanish)).
@@ -925,6 +947,8 @@ Decided at the sign-off:
 2. **What the rule gives and the skin does not build** (table above): images that run into the solid, and a chain of Edges that collapse one after the other at one node without a Face vanishing (a Face tilted past two Vertices of a neighbour; the single collapse is built). Holes that close are built ([Rings that close](#rings-that-close)). There is no rule for them in the features; they fail cleanly with the object until the skin builds it, for all its users at once.
 3. **Sheets are a stage after the solids,** when a part needs it; until then `Parameter.NotSolid`. The plan of the skin takes any set of Faces; Draft and Move Face on Faces of sheets follow with `FaceImage` unchanged.
 4. **Move Face Translate and Rotate are a later stage of Move Face** ([move-face.md](move-face.md)). They are the rigid motion row of the table of images; the step between a moved Face and an unmoved Face tangent to it is then the ruled Surface between the two images, which is no longer along a normal.
+
+**An Edge on steps whose step stands at some of its places and not at others** (open since 2026-12-15, not reached): the rule of [an image on steps](#an-image-on-steps) decides it a step, and whether the skin then refuses the step where it would lie in the material or builds a wrong solid is not known; by the rule the Edge would have to be split between the places where the step stands and those where it does not. No part and no test has such an Edge: a wall beside a Face on steps whose lean changes sides of the move along the Edge, or whose Edge turns from convex to concave.
 
 ## Links
 

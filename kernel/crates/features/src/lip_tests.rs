@@ -120,8 +120,9 @@ fn tray_rim_and_inner() -> (Part, Name, Vec<Name>) {
 #[test]
 fn a_lip_or_a_groove_on_the_four_inner_edges_raises_or_sinks_the_band_by_its_height() {
     // Width 0.5, height 1: the band is the ring between 18 × 8 and 19 × 9, (171 − 144) · 1 = 27. Its face is named
-    // `Offset(rim)`, the step inside the rim on the offset of each chain edge `Side(edge)`; the inner walls grow up to
-    // the top of the lip or are cut down to the floor of the groove and keep their names.
+    // `Offset(rim)`, the step inside the rim on the offset of each chain edge `Side(edge)`. The inner walls stand along
+    // the normal: beside the lip a step in the plane of each continues it up to the top, one face with it named
+    // `Merged` of the wall and `Inner(edge)`; beside the groove they are cut down to its floor and keep their names.
     for (kind, sign, top) in [(LipKind::Lip, 1.0, RIM + 1.0), (LipKind::Groove, -1.0, RIM - 1.0)] {
         let (mut part, rim, inner) = tray_rim_and_inner();
         let before = volume(last(&part));
@@ -153,8 +154,19 @@ fn a_lip_or_a_groove_on_the_four_inner_edges_raises_or_sinks_the_band_by_its_hei
             let side = Name::created(feature.clone(), Token::Side, vec![edge.clone()]);
             assert!(names.contains(&side), "{kind:?}: the side at {edge:?}");
         }
+        for edge in &inner {
+            let step = Name::created(feature.clone(), Token::Inner, vec![edge.clone()]);
+            let merged = names
+                .iter()
+                .any(|name| name.parts().len() == 2 && name.parts().contains(&step));
+            assert_eq!(merged, kind == LipKind::Lip, "{kind:?}: the inner side at {edge:?}");
+        }
         for face in faces_before {
-            assert!(names.contains(&face), "{kind:?}: {face:?} keeps its name");
+            let kept = match kind {
+                LipKind::Lip => names.iter().any(|name| name.parts().contains(&face)),
+                LipKind::Groove => names.contains(&face),
+            };
+            assert!(kept, "{kind:?}: {face:?} keeps its name or is a part of a merged face");
         }
         assert!(
             body.edges().all(|e| e.name().is_some()),

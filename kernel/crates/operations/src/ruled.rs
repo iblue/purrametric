@@ -16,7 +16,7 @@
 //! | Edge | Side surface |
 //! |---|---|
 //! | its rulings lie in one plane: a line on a flat face, a circle or a ruling of a cylinder | the plane |
-//! | a circle whose normal turns with it about its axis | the cylinder or the cone about that axis |
+//! | a circle whose rulings turn with it about its axis | the cylinder or the cone about that axis |
 //! | every other edge, and where no special case holds | the ruled loft |
 
 use std::cmp::Ordering;
@@ -47,19 +47,8 @@ pub(crate) fn line_between(from: Vec3, to: Vec3) -> Option<(Curve, f64)> {
     Some((Curve::Line(Line::new(from, along)), to.dist(from)))
 }
 
-/// The normal of the face of `lane` at the parameter `t` of its edge, on the side the face faces.
-pub(crate) fn normal_along(lane: LaneRef<'_>, t: f64) -> Vec3 {
-    let uv = lane.pcurve().eval(t);
-    let face = lane.face();
-    let sign = match face.facing() {
-        Facing::Outward => 1.0,
-        Facing::Inward => -1.0,
-    };
-    face.surface().normal(uv.x, uv.y) * sign
-}
-
-/// An image of an edge that bounds its ruled side: the curve, the range of the image on it, whether the curve runs
-/// against the edge, and the signed distance along the normal of the face at which the image lies.
+/// An image of an edge that bounds its ruled side: the curve, the range of the image on it and whether the curve runs
+/// against the edge.
 #[derive(Clone, Copy)]
 pub(crate) struct SideImage<'c> {
     /// The curve of the image.
@@ -68,8 +57,6 @@ pub(crate) struct SideImage<'c> {
     pub(crate) range: (f64, f64),
     /// Whether the curve runs against the edge.
     pub(crate) reversed: bool,
-    /// The distance of the image along the normal of the face.
-    pub(crate) distance: f64,
 }
 
 impl SideImage<'_> {
@@ -202,6 +189,12 @@ impl SideKind {
 /// the edge; none where the edge has none of that kind. A candidate is only a proposal: whoever takes one measures it
 /// against the ruled loft ([`ruled_side`]).
 ///
+/// The ruling is the line between the points of the two images at the middle of their ranges: along the normal of the
+/// face where both images are the edge moved along it (a thickened sheet, a step between faces tangent along the edge),
+/// along the move of the face that moved where one image is the edge itself (a step on steps,
+/// [`crate::FaceImage::on_steps`]). The plane holds the edge and that ruling; the cylinder or the cone holds a circle
+/// and rulings that lean from its axis as that one does.
+///
 /// The parameters of the surface follow the edge, so that they denote the same place on the side when the edge
 /// changes: the cylinder and the cone take the frame of the circle, u its angle from the x axis of the circle and v the
 /// height over its plane; the plane lies at the middle of the edge with its axes along the ruling and along the edge.
@@ -212,11 +205,13 @@ fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), images: &[
     let edge = lane.edge();
     let curve = edge.curve();
     let middle = (t0 + t1) / 2.0;
-    let (at, normal) = (curve.eval(middle), normal_along(lane, middle));
+    let at = curve.eval(middle);
+    let ruling = images[1].at(MIDDLE_SHARE) - images[0].at(MIDDLE_SHARE);
     match kind {
         SideKind::Plane => {
-            let across = curve.derivatives(middle, 1).at(1).cross(normal).normalized()?;
-            Some(Surface::Plane(Plane::new(Frame::new(at, across, normal)?)))
+            let along = ruling.normalized()?;
+            let across = curve.derivatives(middle, 1).at(1).cross(along).normalized()?;
+            Some(Surface::Plane(Plane::new(Frame::new(at, across, along)?)))
         }
         SideKind::AboutAxis => {
             let Curve::Circle(circle) = curve else {
@@ -224,17 +219,13 @@ fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), images: &[
             };
             let frame = circle.frame();
             let outwards = (at - frame.origin()).normalized()?;
-            let (lean, rise) = (normal.dot(outwards), normal.dot(frame.z()));
-            let thickness = images[1].distance - images[0].distance;
-            match (
-                classify(lean * thickness, LINEAR_RESOLUTION),
-                classify(rise * thickness, LINEAR_RESOLUTION),
-            ) {
-                // The normal runs along the axis: the cylinder of the circle.
+            let (lean, rise) = (ruling.dot(outwards), ruling.dot(frame.z()));
+            match (classify(lean, LINEAR_RESOLUTION), classify(rise, LINEAR_RESOLUTION)) {
+                // The ruling runs along the axis: the cylinder of the circle.
                 (Comparison::Within, _) => Some(Surface::Cylinder(Cylinder::new(*frame, circle.radius()))),
-                // The normal runs away from the axis: the plane of the circle, which is the kind before.
+                // The ruling runs away from the axis: the plane of the circle, which is the kind before.
                 (_, Comparison::Within) => None,
-                // The normal leans: the cone whose rulings run along it, its axis turned so that it opens the way
+                // The ruling leans: the cone whose rulings run along it, its axis turned so that it opens the way
                 // they lean.
                 _ => {
                     let opens = compare_exact(
@@ -438,13 +429,11 @@ mod tests {
                 curve: &against,
                 range: (0.0, 10.0),
                 reversed: true,
-                distance: 0.0,
             },
             SideImage {
                 curve: &along,
                 range: (0.0, 10.0),
                 reversed: false,
-                distance: 2.0,
             },
         ];
         let loft = ruled_loft(&images);
@@ -480,13 +469,11 @@ mod tests {
                 curve: &arc,
                 range: (0.0, quarter),
                 reversed: false,
-                distance: 0.0,
             },
             SideImage {
                 curve: &chord,
                 range: (0.0, 2.0 * std::f64::consts::SQRT_2),
                 reversed: false,
-                distance: 1.0,
             },
         ];
         let loft = ruled_loft(&images);
@@ -520,14 +507,12 @@ mod tests {
             curve: &along,
             range: (-1.0, 12.0),
             reversed: false,
-            distance: 2.0,
         };
         let images = [
             SideImage {
                 curve: &against,
                 range: (0.0, 10.0),
                 reversed: true,
-                distance: 0.0,
             },
             longer,
         ];

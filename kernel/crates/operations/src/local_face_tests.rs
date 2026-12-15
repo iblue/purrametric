@@ -36,26 +36,31 @@ fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
 /// The faces `chosen` of the solid `body` moved by `distance` along their normals, the others at rest; each result
 /// checked. The step faces are named `Side`, every other face `Offset` of the face it comes from.
 fn moved(world: &mut World, body: BodyId, chosen: &[FaceId], distance: f64) -> Result<Vec<BodyId>, SolidOffsetError> {
+    moved_by(world, body, |face| {
+        if chosen.contains(&face) {
+            FaceImage::offset(distance)
+        } else {
+            FaceImage::identity()
+        }
+    })
+}
+
+/// The solid `body`, each face under its image `image`; each result checked, the faces named as by [`moved`].
+fn moved_by(
+    world: &mut World,
+    body: BodyId,
+    image: impl Fn(FaceId) -> FaceImage,
+) -> Result<Vec<BodyId>, SolidOffsetError> {
     name_all(world);
-    let result = world.offset_solid(
-        body,
-        |face| {
-            if chosen.contains(&face) {
-                FaceImage::offset(distance)
-            } else {
-                FaceImage::identity()
-            }
-        },
-        |cell| match cell {
-            SkinCell::Body => name(Token::Body, 9),
-            SkinCell::Face(_, source) => Name::created(name(Token::MoveFace, 9), Token::Offset, vec![source.clone()]),
-            SkinCell::Step(_, source) => Name::created(
-                name(Token::MoveFace, 9),
-                Token::Side,
-                source.into_iter().cloned().collect(),
-            ),
-        },
-    )?;
+    let result = world.offset_solid(body, image, |cell| match cell {
+        SkinCell::Body => name(Token::Body, 9),
+        SkinCell::Face(_, source) => Name::created(name(Token::MoveFace, 9), Token::Offset, vec![source.clone()]),
+        SkinCell::Step(_, source) => Name::created(
+            name(Token::MoveFace, 9),
+            Token::Side,
+            source.into_iter().cloned().collect(),
+        ),
+    })?;
     name_all(world);
     for &made in &result {
         assert_eq!(world.body(made).kind(), BodyKind::Solid);
@@ -145,6 +150,177 @@ fn the_top_of_a_block_moves_up_or_down_and_a_side_out() {
         let volume = volume_of_one(&world, &result);
         assert!(near(volume, expected), "{distance}: {volume}");
         assert_eq!(world.body(result[0]).faces().count(), 6);
+    }
+}
+
+#[test]
+fn a_top_raised_on_steps_stands_on_its_edges_along_its_normal_and_its_neighbours_keep_their_place() {
+    // The trapezoid from x = 0 to 20 at z = 0 to x = 5 to 15 at z = 10, extruded from y = 0 to y = −10: 1500. Its top
+    // raised by 4 on steps stands on steps along its normal: the box 10 × 10 × 4 on it, 1900; the slanted sides keep
+    // their place and size, a vertical step stands on each, and the steps on the ends lie in their planes and merge
+    // with them: 8 faces. The general case, the top raised without steps, grows the slanted sides up to it, the
+    // trapezoid of height 14 and top 6: 1820, 6 faces. With the end y = 0 moved out by 2 as well, the edge between
+    // the end and the top meets as without steps, and both the prism and the box grow to y = 2: 1800 + 480 = 2280,
+    // 8 faces.
+    let mut world = World::new();
+    let corners = [(0.0, 0.0), (20.0, 0.0), (15.0, 10.0), (5.0, 10.0)].map(|(x, z)| Vec3::new(x, 0.0, z));
+    let profile = ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    };
+    // The profile lies in the plane y = 0, counterclockwise in x and z, and is extruded along −y.
+    let frame = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+    let body = extruded_from(&mut world, 1, frame, &[profile], 10.0);
+    let (top, end) = (facing(&world, body, Vec3::Z), facing(&world, body, Vec3::Y));
+    let image_of = |images: &[(FaceId, FaceImage)], face: FaceId| {
+        images
+            .iter()
+            .find(|(chosen, _)| *chosen == face)
+            .map_or_else(FaceImage::identity, |(_, image)| image.clone())
+    };
+    let raised = FaceImage::offset(4.0).on_steps();
+    for (images, expected, faces) in [
+        (vec![(top, raised.clone())], 1900.0, 8),
+        (vec![(top, FaceImage::offset(4.0))], 1820.0, 6),
+        (vec![(top, raised.clone()), (end, FaceImage::offset(2.0))], 2280.0, 8),
+    ] {
+        let result = moved_by(&mut world, body, |face| image_of(&images, face)).expect("the trapezoid has the move");
+        let volume = volume_of_one(&world, &result);
+        assert!(near(volume, expected), "{expected}: {volume}");
+        assert_eq!(world.body(result[0]).faces().count(), faces, "{expected}");
+    }
+    // Sunk by 4 on steps, it takes the box 10 × 10 × 4 away: 1100. The slanted sides keep their place and size, two
+    // thin ridges between them and the vertical steps: 8 faces. Without steps the slanted sides are cut down to the
+    // floor, the trapezoid of height 6 and top 14: 1020, 6 faces.
+    for (image, expected, faces) in [
+        (FaceImage::offset(-4.0).on_steps(), 1100.0, 8),
+        (FaceImage::offset(-4.0), 1020.0, 6),
+    ] {
+        let result = moved_by(&mut world, body, |face| {
+            if face == top {
+                image.clone()
+            } else {
+                FaceImage::identity()
+            }
+        })
+        .expect("the trapezoid has the move");
+        let volume = volume_of_one(&world, &result);
+        assert!(near(volume, expected), "{expected}: {volume}");
+        assert_eq!(world.body(result[0]).faces().count(), faces, "{expected}");
+    }
+    // Where the neighbours stand along the normal of the top, the steps lie in their planes: on a block the top
+    // raised on steps is the top raised without them, 20 × 10 × 14, 6 faces.
+    let block = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let top = facing(&world, block, Vec3::Z);
+    for image in [raised, FaceImage::offset(4.0)] {
+        let result = moved_by(&mut world, block, |face| {
+            if face == top {
+                image.clone()
+            } else {
+                FaceImage::identity()
+            }
+        })
+        .expect("a block has the move");
+        assert!(near(volume_of_one(&world, &result), 2800.0));
+        assert_eq!(world.body(result[0]).faces().count(), 6);
+    }
+}
+
+/// The prism of the polygon `corners` (x, z) in the plane y = 0, counterclockwise in x and z, extruded to y = −10.
+fn prism_of(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
+    let corners: Vec<Vec3> = corners.iter().map(|&(x, z)| Vec3::new(x, 0.0, z)).collect();
+    let count = corners.len();
+    let profile = ProfileLoop {
+        segments: (0..count)
+            .map(|i| segment(corners[i], corners[(i + 1) % count], i as u32 + 1))
+            .collect(),
+        corners,
+    };
+    let frame = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+    extruded_from(world, 1, frame, &[profile], 10.0)
+}
+
+#[test]
+fn a_step_on_steps_stands_where_it_bounds_what_the_face_adds_or_takes_away() {
+    // Each prism 10 deep, a top of it (facing +z) moved by 4 on steps, every other face at rest; the top named by a
+    // point of its plane (x, z).
+    //
+    // An L whose wall above the lower top leans away from it, from (10, 10) to (5, 20): 2750. The lower top raised
+    // adds the box from x = 10 to 20, 10 to 14 high, and a vertical step stands at x = 10 apart from the wall: 3150,
+    // 9 faces.
+    //
+    // The same wall leaning over the lower top, from (10, 10) to (15, 20): 3250. The step at x = 10 would lie in the
+    // material under the wall: the wall is cut where the raised top meets it, at x = 12, and the top adds the region
+    // right of the wall, 10 · 4 − 4² / 4 = 36: 3610, 8 faces.
+    //
+    // The trapezoid widening upwards, from x = 5 to 15 at z = 0 to x = 0 to 20 at z = 10: 1500. Its top sunk takes
+    // the box from x = 0 to 20, 6 to 10 high, away, and the step at the edges would lie outside the material: the
+    // slanted sides are cut down to the floor, the trapezoid of height 6 and top 16: 780, 6 faces.
+    struct Case {
+        corners: &'static [(f64, f64)],
+        top: (f64, f64),
+        distance: f64,
+        volume: f64,
+        faces: usize,
+    }
+    let cases = [
+        Case {
+            corners: &[
+                (0.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 10.0),
+                (10.0, 10.0),
+                (5.0, 20.0),
+                (0.0, 20.0),
+            ],
+            top: (15.0, 10.0),
+            distance: 4.0,
+            volume: 3150.0,
+            faces: 9,
+        },
+        Case {
+            corners: &[
+                (0.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 10.0),
+                (10.0, 10.0),
+                (15.0, 20.0),
+                (0.0, 20.0),
+            ],
+            top: (15.0, 10.0),
+            distance: 4.0,
+            volume: 3610.0,
+            faces: 8,
+        },
+        Case {
+            corners: &[(5.0, 0.0), (15.0, 0.0), (20.0, 10.0), (0.0, 10.0)],
+            top: (10.0, 10.0),
+            distance: -4.0,
+            volume: 780.0,
+            faces: 6,
+        },
+    ];
+    for case in cases {
+        let mut world = World::new();
+        let body = prism_of(&mut world, case.corners);
+        let (x, z) = case.top;
+        let chosen = facing_where(&world, body, Vec3::Z, |p| {
+            (p.x - x).abs() < 5.0 && (p.z - z).abs() < 1e-9
+        });
+        let image = FaceImage::offset(case.distance).on_steps();
+        let result = moved_by(&mut world, body, |face| {
+            if face == chosen {
+                image.clone()
+            } else {
+                FaceImage::identity()
+            }
+        })
+        .expect("the prism has the move");
+        let volume = volume_of_one(&world, &result);
+        assert!(near(volume, case.volume), "{}: {volume}", case.volume);
+        assert_eq!(world.body(result[0]).faces().count(), case.faces, "{}", case.volume);
     }
 }
 

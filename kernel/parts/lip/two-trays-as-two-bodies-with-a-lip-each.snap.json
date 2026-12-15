@@ -36,16 +36,16 @@
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
         "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
         "Lip 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))))",
-        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))))"
+        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4)))))"
       ]
     },
     {
@@ -80,16 +80,16 @@
         "Extrude 1 · Side(Sketch 1 / Line 7)",
         "Extrude 1 · Side(Sketch 1 / Line 8)",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›)",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 5))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 6))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 7))",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 8))",
         "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›))",
         "Lip 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 5))))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 6))))",
         "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 7))))",
-        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 8))))"
+        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 8))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 5)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 5)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 6)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 6)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 7)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 7)))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 8)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 8)))))"
       ]
     }
   ],
@@ -111,7 +111,7 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 1440,
+        "CurveEvaluations": 1536,
         "FaceIntersections": 8,
         "LeafCopies": 13,
         "NewtonSolves": 192,
@@ -124,14 +124,15 @@
     {
       "feature": "Lip 1",
       "counters": {
-        "Classifications": 54,
-        "CurveEvaluations": 4036,
-        "FaceIntersections": 8,
+        "Classifications": 70,
+        "CurveEvaluations": 5268,
+        "CurveSurfaceIntersections": 64,
+        "FaceIntersections": 16,
         "LeafCopies": 98,
-        "NewtonSolves": 80,
-        "NewtonSteps": 32,
-        "Projections": 760,
-        "SurfaceEvaluations": 8116,
+        "NewtonSolves": 8,
+        "NewtonSteps": 8,
+        "Projections": 1024,
+        "SurfaceEvaluations": 7724,
         "SurfaceIntersections": 16
       }
     }

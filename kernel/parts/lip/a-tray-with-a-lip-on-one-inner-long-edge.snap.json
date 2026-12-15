@@ -36,7 +36,6 @@
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
-        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
@@ -44,7 +43,8 @@
         "Lip 1 · End(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))))",
         "Lip 1 · End(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))))",
         "Lip 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
-        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))))"
+        "Lip 1 · Side(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))))",
+        "Merged(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)), Lip 1 · Inner(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)))))"
       ]
     }
   ],
@@ -66,27 +66,27 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 780,
+        "CurveEvaluations": 768,
         "FaceIntersections": 4,
         "LeafCopies": 8,
         "NewtonSolves": 96,
         "NewtonSteps": 20,
         "Projections": 96,
-        "SurfaceEvaluations": 1274,
+        "SurfaceEvaluations": 1394,
         "SurfaceIntersections": 16
       }
     },
     {
       "feature": "Lip 1",
       "counters": {
-        "Classifications": 4,
-        "CurveEvaluations": 1543,
+        "Classifications": 15,
+        "CurveEvaluations": 1747,
+        "CurveSurfaceIntersections": 6,
         "LeafCopies": 54,
-        "NewtonSolves": 12,
-        "NewtonSteps": 4,
-        "Projections": 277,
-        "SurfaceEvaluations": 1542,
-        "SurfaceIntersections": 1
+        "NewtonSolves": 2,
+        "NewtonSteps": 2,
+        "Projections": 296,
+        "SurfaceEvaluations": 1517
       }
     }
   ]

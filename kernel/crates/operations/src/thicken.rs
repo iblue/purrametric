@@ -88,8 +88,6 @@ pub struct Thickened {
 struct Layer<'p> {
     /// The plan of the skin; none for the sheet itself, at the distance 0.
     plan: Option<&'p Plan>,
-    /// The signed distance of the skin along the normals of the faces.
-    distance: f64,
 }
 
 impl Layer<'_> {
@@ -203,7 +201,6 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
         curve: &images[k].0,
         range: images[k].1,
         reversed: images[k].2,
-        distance: layers[k].distance,
     });
     // Each from the image behind, the first, to the one in front.
     let closing: Vec<SideClosing<'_>> = lines
@@ -400,11 +397,9 @@ pub(crate) fn thicken(
     let layers = [
         Layer {
             plan: plans[0].as_ref(),
-            distance: front,
         },
         Layer {
             plan: plans[1].as_ref(),
-            distance: -behind,
         },
     ];
     let mut boundary: Vec<EdgeId> = Vec::new();

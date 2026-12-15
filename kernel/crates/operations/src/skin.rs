@@ -18,6 +18,7 @@
 //! | on the boundary of the faces (one face) | its image: the curve with the same curve in the parameter plane on the offset of the surface |
 //! | between two faces moved by one distance whose images of it agree: they are tangent along it, or the distance is 0 | its image, which is the same on both offsets |
 //! | smooth, between two faces moved by different distances (a step) | its image on the offset of each, and between them the step face on the ruled surface along their common normal ([`crate::ruled`]) |
+//! | between a face at rest and a face moved on steps ([`FaceImage::on_steps`]), where the side of what the face sweeps bounds the result | a step: the edge itself on the face at rest, its image on the other, and between them the step face on the ruled surface |
 //! | sharp | the branch of the intersection of the two offsets through the points of it beside the old edge: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
 //!
 //! | Vertex | Its new point |
@@ -49,6 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -73,7 +75,7 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::merge;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, normal_along, on_side, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side};
 
 mod gap;
 #[cfg(test)]
@@ -161,7 +163,8 @@ pub enum SkinFace {
 /// | any of them at a distance ([`FaceImage::at_distance`]) | as it was | as it was | d |
 ///
 /// The image of the face on S′ faces the side the face faces on S where μ keeps the sense of the plane, the other
-/// side where μ mirrors it: S′ ∘ μ has the orientation of S.
+/// side where μ mirrors it: S′ ∘ μ has the orientation of S. Any image may stand on steps ([`FaceImage::on_steps`]):
+/// it moves the face as it is, and decides what happens at the edges to the faces at rest.
 ///
 /// Invariant: the axes of μ lie along the axes of the parameter plane, established by [`FaceImage::onto`]; d is
 /// finite, established by [`FaceImage::offset`]. That S′ is regular over what the face needs of it is established by
@@ -181,6 +184,8 @@ pub struct FaceImage {
     /// Whether S′ is the surface of the face under a similarity, with its parameters ([`FaceImage::moved`]): then it
     /// is regular wherever the surface of the face is.
     similar: bool,
+    /// Whether the face stands on steps at its edges to the faces at rest ([`FaceImage::on_steps`]).
+    on_steps: bool,
 }
 
 impl FaceImage {
@@ -225,6 +230,7 @@ impl FaceImage {
             carry: Carry(None),
             distance,
             similar: false,
+            on_steps: false,
         }
     }
 
@@ -269,6 +275,7 @@ impl FaceImage {
             carry: Carry(Some(map)),
             distance: 0.0,
             similar: false,
+            on_steps: false,
         }
     }
 
@@ -303,6 +310,7 @@ impl FaceImage {
             carry: Carry(Some(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y))),
             distance: 0.0,
             similar: true,
+            on_steps: false,
         }
     }
 
@@ -334,6 +342,33 @@ impl FaceImage {
             "a face is offset by a finite distance, got {distance}"
         );
         FaceImage { distance, ..self }
+    }
+
+    /// This image on steps: the face adds to the solid what it sweeps, where it moves out of the material, or takes
+    /// it away, where it moves into it, as a boss extruded from the face or a pocket cut along it would. At an edge
+    /// to a face whose image is the identity, the face at rest keeps its edge where the side of what the face sweeps
+    /// bounds the result, and a step face stands between the edge and its image on this face, on the ruled surface
+    /// between them ([`crate::ruled`]): beside a wall falling away from a raised face, or rising beside a sunk one,
+    /// a step in the plane of the wall where the wall stands along the move; elsewhere the face at rest grows or is
+    /// cut until it meets the image, as without steps: where the step would lie in the material that stays or on the
+    /// face at rest itself. At an edge to a face that moves itself the image decides nothing: the two images meet as
+    /// without steps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_operations::FaceImage;
+    ///
+    /// let raised = FaceImage::offset(1.5).on_steps();
+    /// assert!(raised.is_on_steps() && !FaceImage::offset(1.5).is_on_steps());
+    /// assert_eq!(raised.distance(), 1.5);
+    /// ```
+    pub fn on_steps(self) -> FaceImage {
+        FaceImage { on_steps: true, ..self }
+    }
+
+    /// Whether the face stands on steps at its edges to the faces at rest ([`FaceImage::on_steps`]).
+    pub fn is_on_steps(&self) -> bool {
+        self.on_steps
     }
 
     /// S′; none where the image lies on the surface of the face itself.
@@ -402,11 +437,12 @@ impl FaceImage {
         base.inverted_by(self.distance * sign_of(facing))
     }
 
-    /// Whether this image and `other` are one image: the same base surface, the same map and the same distance. Two
-    /// faces of one surface under one image are one face of the image where they are made one.
+    /// Whether this image and `other` are one image: the same base surface, the same map, the same distance and both
+    /// on steps or neither. Two faces of one surface under one image are one face of the image where they are made one.
     pub(crate) fn is_same_as(&self, other: &FaceImage) -> bool {
         self.base == other.base
             && self.carry.0 == other.carry.0
+            && self.on_steps == other.on_steps
             && equal_exact(
                 &self.distance,
                 &other.distance,
@@ -1219,6 +1255,50 @@ impl PlaceImages {
         (places, longest)
     }
 
+    /// Whether a step stands at the place where the face of the lane `moved` (0 or 1 in `lanes`) moves on steps
+    /// ([`FaceImage::on_steps`]) and the face of the other lane is at rest: whether the side at the edge of what the
+    /// face sweeps bounds the result. The face adds what it sweeps where the ruling from the place to its image points
+    /// out of the face, and takes it away where the ruling points into it; the side bounds the result where the
+    /// ruling lies outside the material at the edge for the one and inside it for the other. The material at the
+    /// edge is the wedge between the faces: the side of the tangent plane of each face it bounds, both sides at a
+    /// convex edge and either at a concave one; at a smooth edge the tangent planes agree, and both readings agree.
+    /// A ruling along the face at rest lies on the boundary of the wedge: on the continuation of the face beyond the
+    /// edge where the edge is convex for an addition or concave for a removal, a step in the plane of that face which
+    /// bounds the result beside it; on the face itself otherwise, which meets the image as without steps.
+    ///
+    /// | Ruling against the moved face | Ruling against the face at rest | Step |
+    /// |---|---|---|
+    /// | out of it (adds) | out of it | stands: outside the material at any edge |
+    /// | into it (takes away) | into it | stands: inside the material at any edge |
+    /// | out of it (adds) | into it or along it | stands at a convex edge; at a concave one the ruling lies in the material or on the face at rest |
+    /// | into it (takes away) | out of it or along it | stands at a concave edge; at a convex one the ruling lies outside the material or on the face at rest |
+    /// | along it (within the linear resolution) | any | none: the place does not leave the face |
+    ///
+    /// # Cost
+    /// The normals of both faces at the place; where the convexity decides, the convexity of the edge there.
+    fn step_stands(&self, edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], moved: usize) -> bool {
+        let rest = 1 - moved;
+        let ruling = self.points[moved] - self.points[rest];
+        let out_of = |k: usize| match classify(ruling.dot(lanes[k].face().normal(self.uv[k])), LINEAR_RESOLUTION) {
+            Comparison::Greater => Some(true),
+            Comparison::Less => Some(false),
+            Comparison::Within => None,
+        };
+        let Some(adds) = out_of(moved) else {
+            return false;
+        };
+        // Out of both faces the ruling lies outside the material, into both inside it, at any edge; out of one and
+        // into the other, or along the face at rest, the convexity of the edge decides.
+        if out_of(rest) == Some(adds) {
+            return true;
+        }
+        let convex = match edge.convexity(self.t) {
+            Convexity::Convex(_) | Convexity::Smooth => true,
+            Convexity::Concave(_) => false,
+        };
+        convex == adds
+    }
+
     /// Whether the two images put the place at one point within the linear resolution.
     fn agree(&self) -> bool {
         self.points[0].coincides(self.points[1], LINEAR_RESOLUTION)
@@ -1252,6 +1332,7 @@ impl PlaceImages {
 ///
 /// | Images of the places | Normals of the image surfaces at the images | Edge |
 /// |---|---|---|
+/// | one face at rest (the identity), the other moved on steps ([`FaceImage::on_steps`]), the step standing at a place ([`PlaceImages::step_stands`]) | – | [`EdgeKind::Step`] |
 /// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
 /// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
@@ -1284,6 +1365,19 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
         return EdgeKind::Image;
     }
     let (a, b) = (&moving[index[&first.face().id()]], &moving[index[&second.face().id()]]);
+    // A face moved on steps beside a face at rest: a step where it bounds the result at a place, else the images
+    // meet as without steps.
+    let on_steps = |on: &Moving, beside: &Moving| on.image.on_steps && !on.identity && beside.identity;
+    let moved = [on_steps(a, b), on_steps(b, a)].iter().position(|&on| on);
+    if let Some(moved) = moved {
+        let (places, _) = PlaceImages::along(edge, [*first, *second], [a, b]);
+        if places
+            .iter()
+            .any(|place| place.step_stands(edge, [*first, *second], moved))
+        {
+            return EdgeKind::Step;
+        }
+    }
     // Images that agree at every place: the image where the image surfaces touch or the stored curves hold the edge.
     let agreeing = |touch: bool| {
         let holds = || {
@@ -1797,10 +1891,11 @@ struct CornerPoint {
 /// leaves.
 ///
 /// None where the corner has no such point: an image runs along the offset of the face it is to reach, the two faces
-/// beyond are joined by a step at the vertex (their images lie apart along it), no new edge of the corner has a point
-/// beside the vertex, the faces have no point at their distances from there, or it lies beyond an end of a surface;
-/// and for a corner across a gap whose two edges both keep an image on the face where an edge has
-/// no face beyond it in the skin, or the two images reach the faces beyond at places apart.
+/// beyond are joined by a step at the vertex along which their images lie apart (not where the step lies on the image
+/// surface of one of them, a step on steps in the plane of the face at rest beside it), no new edge of the corner has
+/// a point beside the vertex, the faces have no point at their distances from there, or it lies beyond an end of a
+/// surface; and for a corner across a gap whose two edges both keep an image on the face where an edge has no face
+/// beyond it in the skin, or the two images reach the faces beyond at places apart.
 ///
 /// # Cost
 /// One point problem; a second one where the three distances have no point from the first of the two edges.
@@ -1853,6 +1948,31 @@ fn corner_point(
     };
     // The foot on the base surface of the face of `lane` of the place `t` of its edge.
     let foot = |lane: LaneRef<'_>, t: f64| of(lane).carry.point(lane.pcurve().eval(t));
+    // Two faces beyond joined by a step at the vertex along which their images lie apart, which the face of the
+    // corner does not join in a point there. The images lie apart unless the way from the image of the vertex under
+    // the one to that under the other lies along the image surface of either: then the step lies on that surface (a
+    // step on steps in the plane of the face at rest beside it, [`FaceImage::on_steps`]), and the two meet along its
+    // far edge.
+    let apart_along_step = |faces: [FaceId; 2]| {
+        ends_between(node, faces, index, gaps).iter().any(|&(lane, end)| {
+            if kinds[&gaps.kept_of(lane.edge().id())] != EdgeKind::Step {
+                return false;
+            }
+            let t = [lane.edge().t0(), lane.edge().t1()][end];
+            let other = lane_beyond(lane, index, gaps);
+            let at_other = match [lane.edge().start(), lane.edge().end()][end] {
+                Some(at) if other.edge().id() != lane.edge().id() => at_vertex_of(other, at.id(), end),
+                _ => t,
+            };
+            let uv = [lane.pcurve().eval(t), other.pcurve().eval(at_other)];
+            let way = of(other).image_of(uv[1]) - of(lane).image_of(uv[0]);
+            let along = |on: LaneRef<'_>, uv: Vec2| match classify(way.dot(of(on).normal_of(uv)), LINEAR_RESOLUTION) {
+                Comparison::Within => true,
+                Comparison::Less | Comparison::Greater => false,
+            };
+            !along(lane, uv[0]) && !along(other, uv[1])
+        })
+    };
     match (beyond(0), beyond(1)) {
         (None, None) if across_gap => {
             // Each image runs on along its curve until it reaches the offset of the face beyond the other edge.
@@ -1930,6 +2050,10 @@ fn corner_point(
         }),
         (None, Some((other, at_other))) | (Some((other, at_other)), None) => {
             let kept = usize::from(beyond(0).is_some());
+            let joins = lanes_of_new_edge(lanes[kept].edge(), index, gaps).len() == FACES_OF_A_JOIN;
+            if joins && apart_along_step([lane_beyond(lanes[kept], index, gaps).face().id(), other.face().id()]) {
+                return None;
+            }
             let found = image_of(lanes[kept])
                 .reaching(of(other).side_at(other.pcurve().eval(at_other)), at_vertex(kept))
                 .ok()?;
@@ -1966,15 +2090,10 @@ fn corner_point(
                     feet: vec![(faces[0], found.feet[0]), (faces[1], found.feet[1])],
                 });
             }
-            // Two faces beyond joined by a step at the vertex have images apart along it, which the third does not
-            // join in a point there.
-            let beyond_joined = ends_between(node, [faces[1], faces[2]], index, gaps);
-            if beyond_joined
-                .iter()
-                .any(|(lane, _)| kinds[&gaps.kept_of(lane.edge().id())] == EdgeKind::Step)
-            {
+            if apart_along_step([faces[1], faces[2]]) {
                 return None;
             }
+            let beyond_joined = ends_between(node, [faces[1], faces[2]], index, gaps);
             // The ends at the vertex of the edges between two of the three faces: the lane of the edge in the first
             // of its two faces, its end there, and the numbers of its two faces and of the third.
             let joining = [(lanes[0], ends[0], [0, 1, 2]), (lanes[1], ends[1], [0, 2, 1])]
@@ -3400,13 +3519,9 @@ fn step_plan(
             "parameters of images of one edge, which share its parameter",
         ),
     );
-    // At the middle of what the step spans: the way from the image on a to that on b, and how far each image lies
-    // from the edge along the normal of a.
+    // At the middle of what the step spans: the way from the image on a to that on b.
     let middle = (along.0 + along.1) / 2.0;
-    let (from, normal) = (edge.curve().eval(middle), normal_along(a, middle));
-    let ends = [on_a.1.curve.eval(middle), on_b.1.curve.eval(middle)];
-    let towards = ends[1] - ends[0];
-    let [da, db] = ends.map(|end| (end - from).dot(normal));
+    let towards = on_b.1.curve.eval(middle) - on_a.1.curve.eval(middle);
     // The face lies left of its lanes: from the image on a towards that on b.
     let facing = |surface: &Surface, uv: Vec2| {
         let middle = (range_a.0 + range_a.1) / 2.0;
@@ -3430,13 +3545,11 @@ fn step_plan(
             curve: curve_a,
             range: range_a,
             reversed: on_a.1.reversed,
-            distance: da,
         },
         SideImage {
             curve: &on_b.1.curve,
             range: on_b.2,
             reversed: on_b.1.reversed,
-            distance: db,
         },
     ];
     let side = ruled_side(a, along, &images, &closing, tol, facing).map_err(|_: SideMiss| failed)?;
