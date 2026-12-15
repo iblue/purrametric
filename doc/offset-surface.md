@@ -121,7 +121,7 @@ Whether a line is a kink follows from the order the base reports for it. The lof
 | geodesic and path (`Surface::path`) | no step runs across the line: one ends at it, all its stages evaluated on its side; the next starts beyond it with the rate of the same direction in space. A path that starts on the line starts on the side into which it runs |
 | fit of a curve in parameter space (`Surface::fit_pcurve`) | a break where the curve crosses the line, and one each `FIT_ACCURACY` before and after it |
 | offset of a curve on the surface (`Offsets`) | tangent, velocity and curvature from the curve in space where it is known (`offsets_along`, the lane of an edge) |
-| area and mass (sides of the triangulation) | a gap between chord and curve is integrated in cells between the lines, the sum of the cells at once; the chord breaks where it crosses a line |
+| area and mass (sides of the triangulation) | a gap between chord and curve is integrated in cells between the lines, the sum of the cells at once; the strips break where the chord or the curve crosses a line. This holds for the joints of every order, not only the kinks: across the joint of the second order at a knot of the base the derivative of the density jumps ([quadrature.md](quadrature.md#principle)) |
 | crossing of two branches on a line (intersection) | the directions per pair of sides, and two nodes of the curve before and after it (see [hollow.md](hollow.md#edges-with-a-tangent-end)) |
 
 Occasion: bug report 2026-11-25-181832. Without the rule, the geodesics that move the walls for the extend ran on across the kink with the rate of the other side, and their ends were noisy by 10⁻⁴; the fit of the moved edge did not reach its accuracy (`NotConverged`), after that the measurement of the area.

@@ -14,7 +14,9 @@
 //!    of the lane, with sign: the map H(τ, s) = chord(τ) + s · (curve(τ) − chord(τ)) of the unit square, integrated
 //!    with its Jacobian H_s × H_τ, adaptive with the rule for rectangles. By Green's theorem that is the integral
 //!    over the region between chord and curve, positive where the curve bulges away from the face, also where the
-//!    curve crosses the chord.
+//!    curve crosses the chord. Each column is integrated in its cells between the joints of the surface it crosses,
+//!    and τ in strips between the spans of the curve and the places where an end of a column, on the chord or on the
+//!    curve, passes a joint: every piece of the rule lies where the surface and the curve are smooth.
 //!
 //! Sides that are not on lanes (seams, poles, the rectangle of a face without a bounding loop) are straight in the
 //! parameter plane and need no correction. The faces are integrated in parallel and summed in the order of their IDs.
@@ -31,11 +33,12 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometric_algorithms::GeometricAlgorithmsPCurve;
+use pm_geometry::{CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform, Vec2, Vec3,
-    clamp_exact, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, Comparison, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform,
+    Vec2, Vec3, clamp_exact, compare_exact, compare_parameters, larger_exact, parameter_resolution_at, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
@@ -57,6 +60,12 @@ const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 /// surface folds just beyond its contact curve); about such a fold the density and the curve of a side change fast,
 /// which a long side takes many cells to resolve. Three halvings reach 64 chords a circle.
 const MASS_BOUNDARY_REFINEMENTS: usize = 3;
+
+/// The highest order of the joints of a surface at which the region between a side of a face and its curve is cut:
+/// every order. Across a joint a derivative of the surface jumps, and with it the density of an integral or one of its
+/// derivatives; the rule for rectangles converges fast and estimates its error reliably only where the density is
+/// smooth.
+const EVERY_JOINT_ORDER: usize = usize::MAX;
 
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
 const MOMENTS: usize = 10;
@@ -664,40 +673,74 @@ fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result
     })
 }
 
-/// The kinks of `surface` that the area between a side of a region and its curve may cross: the lines across which the
-/// first derivatives of the surface jump ([`Surface::joints_in`] of the first order) inside the box of both, as the index of the parameter
-/// constant on each and its value. The side runs over the range `t` of `pcurve` along the chord `uv`, the curve shifted
-/// by `shift`.
-fn kinks_of(surface: &Surface, pcurve: &PCurve, t: (f64, f64), uv: (Vec2, Vec2), shift: Vec2) -> Vec<(usize, f64)> {
-    let (lo, hi) = (
-        smaller_exact(
-            t.0,
-            t.1,
-            "the ends of a side on one curve, ordered as given; a tie changes nothing",
-        ),
-        larger_exact(
-            t.0,
-            t.1,
-            "the ends of a side on one curve, ordered as given; a tie changes nothing",
-        ),
-    );
-    let curve = pcurve.bounding_box(lo, hi);
-    let region = Box2::from_points([uv.0, uv.1, curve.min + shift, curve.max + shift]);
+/// The joints of `surface` of every order strictly inside `region` (farther than the parameter resolution from its
+/// rim), as the index of the parameter constant on each and its value: the lines across which a derivative of the
+/// surface may jump, and with it the density of an integral or a derivative of it ([`EVERY_JOINT_ORDER`]). For the
+/// region between a side of a face and its curve: a knot of a fitted surface, a joint of an offset or of a loft.
+///
+/// # Cost
+/// That of [`Surface::joints_in`]; an allocation of the lines.
+fn joints_inside(surface: &Surface, region: Box2) -> Vec<(usize, f64)> {
     // A line along the rim of the region is crossed by nothing in it, e.g. that of a side along a seam.
-    let lines = surface.joints_in(region, 1);
-    lines
+    surface
+        .joints_in(region, EVERY_JOINT_ORDER)
         .iter()
         .filter(|line| line.is_inside(region))
         .map(|line| (line.across(), line.at))
         .collect()
 }
 
-/// The bounds of the cell `cell` of a column between chord and curve, which runs from `line` by `across`, between the
-/// `kinks` it crosses, as shares of it: ascending with the cells, an empty cell where the column does not cross a line.
-fn cell_of(kinks: &[(usize, f64)], line: Vec2, across: Vec2, cell: usize) -> (f64, f64) {
-    if kinks.is_empty() {
-        return (0.0, 1.0);
+/// The parameters of `pcurve` in (`lo`, `hi`), not within the parameter resolution of either end, at which the curve,
+/// shifted by `shift`, crosses or touches one of the lines `lines` ([`joints_inside`]), or begins or ends to run along
+/// one: where the end on the curve of a column between a side and its curve passes a line, beyond which the column
+/// has one cell more or fewer. Unsorted. `curve` is the box of the curve over the range.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] where the intersection of the curve with a line fails.
+///
+/// # Cost
+/// One intersection of the curve with a line per line ([`GeometricAlgorithmsPCurve::intersect_pcurve`]); none and no
+/// allocation without lines.
+fn curve_crossings(
+    pcurve: &PCurve,
+    (lo, hi): (f64, f64),
+    curve: Box2,
+    shift: Vec2,
+    lines: &[(usize, f64)],
+) -> Result<Vec<f64>, SolveError> {
+    let inside =
+        |t: f64| compare_parameters(t, lo) == Comparison::Greater && compare_parameters(t, hi) == Comparison::Less;
+    let mut out = Vec::new();
+    for &(k, value) in lines {
+        // The line in the coordinates of the curve, run by the coordinate along it, over the box of the curve widened
+        // by the tolerance: a curve straight across it has a box without width along it.
+        let at = value - shift.component(k);
+        let (origin, along) = if k == 0 {
+            (Vec2::new(at, 0.0), Vec2::new(0.0, 1.0))
+        } else {
+            (Vec2::new(0.0, at), Vec2::new(1.0, 0.0))
+        };
+        let tol = parameter_resolution_at(at);
+        let other = 1 - k;
+        let line = PCurve::Line2(Line2::new(origin, along));
+        let (from, to) = (curve.min.component(other) - tol, curve.max.component(other) + tol);
+        let meets = line
+            .intersect_pcurve(pcurve, from, to, lo, hi, tol)
+            .map_err(|_| SolveError::NotConverged)?;
+        out.extend(meets.points.iter().map(|p| p.s).filter(|&t| inside(t)));
+        out.extend(meets.overlaps.iter().flat_map(|o| [o.s0, o.s1]).filter(|&t| inside(t)));
     }
+    Ok(out)
+}
+
+/// The bounds of the cells of a column between chord and curve, which runs from `line` by `across`, between the
+/// lines `lines` it crosses ([`joints_inside`]), as shares of it, written to `bounds`: 0, the share of the column up to
+/// each line, ascending (a line the column does not cross at 0 or at 1, those of earlier lines first on a tie), and 1.
+/// Cell i lies between bounds i and i + 1; it is empty where the column does not cross a line.
+///
+/// # Cost
+/// O(L log L) for L lines; no allocation beyond the growth of `bounds`.
+fn column_bounds(lines: &[(usize, f64)], line: Vec2, across: Vec2, bounds: &mut Vec<f64>) {
     let share = |&(k, value): &(usize, f64)| {
         let way = across.component(k);
         if compare_exact(way, 0.0, "a way across a line: none where the column runs along it") == Ordering::Equal {
@@ -710,24 +753,12 @@ fn cell_of(kinks: &[(usize, f64)], line: Vec2, across: Vec2, cell: usize) -> (f6
             "the share of a column up to a line, held to the column",
         )
     };
-    // The share that `index` others precede, those of earlier lines before it on a tie.
-    let bound = |index: usize| {
-        let precede = |i: usize, own: f64| {
-            let before = |j: usize| match compare_exact(share(&kinks[j]), own, "shares of a column, put in order") {
-                Ordering::Less => true,
-                Ordering::Equal => j < i,
-                Ordering::Greater => false,
-            };
-            (0..kinks.len()).filter(|&j| before(j)).count()
-        };
-        (0..kinks.len())
-            .map(|i| (i, share(&kinks[i])))
-            .find(|&(i, own)| precede(i, own) == index)
-            .map_or(1.0, |(_, own)| own)
-    };
-    let from = if cell == 0 { 0.0 } else { bound(cell - 1) };
-    let to = if cell == kinks.len() { 1.0 } else { bound(cell) };
-    (from, to)
+    bounds.clear();
+    bounds.push(0.0);
+    bounds.extend(lines.iter().map(share));
+    // Stable: on a tie the earlier line stays first.
+    bounds[1..].sort_by(|a, b| compare_exact(*a, *b, "shares of a column, put in order"));
+    bounds.push(1.0);
 }
 
 /// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)
@@ -735,6 +766,14 @@ fn cell_of(kinks: &[(usize, f64)], line: Vec2, across: Vec2, cell: usize) -> (f6
 /// its sides on lanes, the absolute part of the target shared equally by them ([`QuadratureTarget::share`]). The
 /// integral of another quantity of the surface than the point and the area vector (the curvature, from the second
 /// derivatives) needs the same region and sides.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] where a triangle or a side does not reach its share of the target, or where the
+/// places at which the curve of a side crosses a joint of the surface are not found.
+///
+/// # Cost
+/// The quadrature of each triangle in its parts in the span areas; per side the joints of the surface over its box,
+/// an intersection of its curve with each, and the quadrature of its strips.
 pub(crate) fn face_density_integral<T: Integrand>(
     face: FaceRef<'_>,
     region: &PlaneRegion<'_>,
@@ -767,9 +806,24 @@ pub(crate) fn face_density_integral<T: Integrand>(
         // The rule for rectangles runs through its nodes column by column: the curve at τ is evaluated once per
         // column, not once per node (7 or 15 times fewer evaluations of a fitted curve), with the same values.
         let mut column: Option<(f64, Vec2, Vec2, Vec2)> = None;
-        // Across a kink the density jumps: a column between chord and curve is integrated in its cells between the
-        // kinks, whose bounds are where the column crosses them.
-        let kinks = kinks_of(surface, pcurve, side.t, side.uv, side.shift);
+        let (lo, hi) = (
+            smaller_exact(
+                side.t.0,
+                side.t.1,
+                "the ends of a side on one curve, ordered as given; a tie changes nothing",
+            ),
+            larger_exact(
+                side.t.0,
+                side.t.1,
+                "the ends of a side on one curve, ordered as given; a tie changes nothing",
+            ),
+        );
+        let curve = pcurve.bounding_box(lo, hi);
+        // Across a joint of the surface the density or a derivative of it may jump: a column between chord and curve
+        // is integrated in its cells between the joints, whose bounds are where the column crosses them.
+        let region = Box2::from_points([side.uv.0, side.uv.1, curve.min + side.shift, curve.max + side.shift]);
+        let lines = joints_inside(surface, region);
+        let mut bounds = Vec::with_capacity(lines.len() + 2);
         let mut between = |tau: f64, sigma: f64, cell: usize| {
             let (line, across, tangent) = match column {
                 Some((at_tau, line, across, tangent))
@@ -786,32 +840,32 @@ pub(crate) fn face_density_integral<T: Integrand>(
                     let line = start + chord * tau;
                     let (across, tangent) = (d.at(0) + side.shift - line, d.at(1) * dt);
                     column = Some((tau, line, across, tangent));
+                    column_bounds(&lines, line, across, &mut bounds);
                     (line, across, tangent)
                 }
             };
-            let (from, to) = cell_of(&kinks, line, across, cell);
+            let (from, to) = (bounds[cell], bounds[cell + 1]);
+            if compare_exact(
+                from,
+                to,
+                "the bounds of a cell: equal where the column does not cross its line",
+            ) == Ordering::Equal
+            {
+                return T::ZERO;
+            }
             let s = from + (to - from) * sigma;
             let along = chord + (tangent - chord) * s;
             at(line + across * s).times(across.cross(along) * (to - from))
         };
-        // The sides are sampled on the curve of the edge; the curve of the lane may have spans of its own inside a
-        // side (a fitted one), where a derivative jumps. The strips between them are smooth, and the rule converges
-        // on each.
-        let (lo, hi) = (
-            smaller_exact(
-                side.t.0,
-                side.t.1,
-                "the ends of a side on one curve, ordered as given; a tie changes nothing",
-            ),
-            larger_exact(
-                side.t.0,
-                side.t.1,
-                "the ends of a side on one curve, ordered as given; a tie changes nothing",
-            ),
-        );
+        // The strips of the side are those over which every column lies in the same cells and the curve is smooth:
+        // between the spans of the curve of the lane (a fitted one has spans of its own inside a side, where a
+        // derivative jumps), and where an end of a column passes a joint, on the curve or on the chord. The rule
+        // converges on each.
         let mut taus: Vec<f64> = pcurve.spans(lo, hi).into_iter().map(|t| (t - t0) / dt).collect();
-        // Where the chord crosses a kink, beyond which it runs on the other side of it.
-        taus.extend(kinks.iter().filter_map(|&(k, value)| {
+        let crossings = curve_crossings(pcurve, (lo, hi), curve, side.shift, &lines)?;
+        taus.extend(crossings.into_iter().map(|t| (t - t0) / dt));
+        // Where the chord crosses a joint, beyond which it runs on the other side of it.
+        taus.extend(lines.iter().filter_map(|&(k, value)| {
             let (way, gap) = (chord.component(k), value - start.component(k));
             // Between the ends: the way to the line has the direction of the chord and is shorter.
             let inside = compare_exact(
@@ -833,13 +887,16 @@ pub(crate) fn face_density_integral<T: Integrand>(
                 "bounds of the spans of one curve, sorted exactly: a tolerance would not be transitive",
             )
         });
+        taus.dedup_by(|a, b| {
+            compare_exact(*a, *b, "bounds of strips: an equal one bounds no strip of its own") == Ordering::Equal
+        });
         let strips = (taus.len() - 1).max(1);
         for w in taus.windows(2) {
             let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));
             // The cells of a column at one node together: a cell that the column passes on its way changes its
             // place in their order, not their sum.
             sum = sum.plus(Quadrature::integrate_2d(
-                |tau, sigma| (0..=kinks.len()).fold(T::ZERO, |all, cell| all.plus(between(tau, sigma, cell))),
+                |tau, sigma| (0..=lines.len()).fold(T::ZERO, |all, cell| all.plus(between(tau, sigma, cell))),
                 strip,
                 share.share(1.0 / strips as f64),
             )?);

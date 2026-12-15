@@ -14,7 +14,7 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, QuadratureTarget, Transform, Vec2, Vec3,
+    Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, QuadratureTarget, Transform, Vec2, Vec3,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -2980,6 +2980,87 @@ fn the_area_of_sheets_with_holes_and_seams() {
     let body = world.face(face).body().id();
     let area = world.body(body).area(1e-10).expect("converges");
     assert!((area - TAU * 2.0 * 3.0).abs() <= 1e-10, "area {area}");
+}
+
+/// The extrusion along z over v in [0, 5] of a cubic profile in the plane z = 0 that winds between y = ±0.3 at the
+/// steps x = 0, 1, …, 11, its inner knots at u = 1 to 8: C2, so that the curvature of the profile is continuous and
+/// its derivative jumps at each inner knot.
+fn gently_winding_sheet() -> NurbsSurface {
+    let count = 12;
+    let last = (count - 3) as f64;
+    let u_knots: Vec<f64> = [0.0; 3]
+        .into_iter()
+        .chain((0..count - 2).map(|i| i as f64))
+        .chain([last; 3])
+        .collect();
+    let u = Arc::new(KnotVector::new(3, u_knots, false).expect("clamped cubic knots"));
+    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 5.0, 5.0], false).expect("linear knots"));
+    let mut points = Vec::new();
+    for i in 0..count {
+        let y = if i % 2 == 0 { 0.3 } else { -0.3 };
+        for z in [0.0, 5.0] {
+            points.push(Vec3::new(i as f64, y, z));
+        }
+    }
+    NurbsSurface::new(u, v, points, Vec::new()).expect("a regular ruled sheet")
+}
+
+#[test]
+fn the_area_of_a_face_converges_where_the_regions_of_its_sides_cross_joints_of_its_surface() {
+    // The offset of the winding sheet by d has the density |C′| · |1 − d κ| of its profile C: continuous, its derivative
+    // jumping at the knots of u, joints of the second order of the offset. The face is the disc of radius r about
+    // (c, 2.5) in the parameter plane: the regions between its chords and its circle cross the knots. As the
+    // density depends on u alone, the area is ∫ ρ(u) · 2 √(r² − (u − c)²) du, with u = c + r sin θ the integral of
+    // 2 r² cos² θ · ρ(c + r sin θ) over the pieces of θ between the knots, on each of which it is smooth.
+    let (c, r, d) = (5.5, 2.0, 0.2);
+    let base = Surface::Nurbs(Arc::new(gently_winding_sheet()));
+    let offset = pm_geometry::OffsetSurface::on(base, d).expect("a NURBS carries an offset");
+    let middle = Vec2::new(c, 2.5);
+    let disc = Box2::new(middle - Vec2::new(r, r), middle + Vec2::new(r, r));
+    assert!(offset.is_regular_over(disc), "the offset is regular over the disc");
+    let surface = Surface::Offset(Arc::new(offset));
+    let mut world = World::new();
+    let shell = sheet(&mut world, 4);
+    let axes = pm_geometry::Frame2::new(middle, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(axes, r));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
+    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve,
+    }];
+    let face = world.add_face(
+        shell,
+        surface.clone(),
+        Facing::Outward,
+        name(13),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    name_all(&mut world);
+    let mut bounds = vec![-FRAC_PI_2];
+    bounds.extend([4.0, 5.0, 6.0, 7.0].map(|knot: f64| pm_numerics::asin((knot - c) / r)));
+    bounds.push(FRAC_PI_2);
+    let exact: f64 = bounds
+        .windows(2)
+        .map(|w| {
+            let density = |theta: f64| {
+                let (sin, cos) = (pm_numerics::sin(theta), pm_numerics::cos(theta));
+                2.0 * r * r * cos * cos * surface.area_density(c + r * sin, 0.0)
+            };
+            Quadrature::integrate(density, w[0], w[1], 1e-14).expect("smooth within a piece")
+        })
+        .sum();
+    // Within a target far below the measurements of a body of that size, and at each within its target: the error
+    // estimates hold where every piece is smooth.
+    for target in [1e-9, 1e-11, 1e-13] {
+        let area = world.face(face).body().area(target).expect("converges");
+        assert!(
+            (area - exact).abs() <= target,
+            "area {area} instead of {exact} at the target {target}"
+        );
+    }
 }
 
 #[test]
