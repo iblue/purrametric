@@ -882,13 +882,12 @@ impl<'w> PlaneRegion<'w> {
                 let polylines: Vec<LoopLine> = loops
                     .iter()
                     .zip(&windings)
-                    .map(|(l, w)| {
-                        let winding = *w != (0, 0);
-                        // A closed loop may pass a pole from its last lane back to its first.
-                        let after = |k: usize| match (k + 1 < l.len(), winding) {
-                            (true, _) => Some(l[k + 1]),
-                            (false, false) => Some(l[0]),
-                            (false, true) => None,
+                    .map(|(l, &w)| {
+                        let closing = closing_point(&lanes, l, turned(periods, w));
+                        // Every loop may pass a pole from its last lane back to where it closes.
+                        let next_start = |k: usize| match l.get(k + 1) {
+                            Some(&next) => start_of(&lanes[next]),
+                            None => closing,
                         };
                         LoopLine {
                             lanes: l
@@ -898,10 +897,9 @@ impl<'w> PlaneRegion<'w> {
                                     lane.ts.iter().map(|&t| lane.lane.pcurve().eval(t)).collect()
                                 })
                                 .collect(),
-                            winding,
-                            poles: (0..l.len())
-                                .map(|k| after(k).is_some_and(|next| passes_pole(&lanes[l[k]], &lanes[next])))
-                                .collect(),
+                            winding: w != (0, 0),
+                            poles: (0..l.len()).map(|k| passes_pole(&lanes[l[k]], next_start(k))).collect(),
+                            closing,
                         }
                     })
                     .collect();
@@ -977,7 +975,14 @@ impl<'w> PlaneRegion<'w> {
         let mut chains: Vec<Chain> = loops
             .iter()
             .zip(&windings)
-            .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
+            .map(|(l, &w)| {
+                chain(
+                    &lanes,
+                    l,
+                    strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 }),
+                    turned(periods, w),
+                )
+            })
             .collect();
         one_point_per_vertex(&mut chains, &lanes, surface);
         let layout = face.uv_layout();
@@ -1339,9 +1344,11 @@ struct LoopLine {
     /// Whether it winds.
     winding: bool,
     /// Per lane whether the loop passes a pole from its end to the start of the next lane ([`passes_pole`]), where
-    /// a side along the pole lies between their polylines; after the last lane of a closed loop the next is its first,
-    /// after that of a winding loop it is false.
+    /// a side along the pole lies between their polylines; after the last lane the next start is `closing`.
     poles: Vec<bool>,
+    /// Where the loop closes ([`closing_point`]): the start of its first lane, moved by its winding along the periods
+    /// of the surface (not at all for a closed loop).
+    closing: Vec2,
 }
 
 /// The seam of a strip, the line where the coordinate `d` is a (modulo the period `p`), and the number of places where
@@ -1393,11 +1400,21 @@ fn seam_line(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> Option
     })
 }
 
-/// The points of the polyline of every loop in one list per loop.
+/// The points of the polyline of every loop in one list per loop, and where the loop passes a pole after its last
+/// lane, the point where it closes ([`LoopLine::closing`]): the side along the pole is the last side of the polyline,
+/// which so ends where it began, a whole number of periods on for a winding loop.
 fn joined_polylines(polylines: &[LoopLine]) -> Vec<Vec<Vec2>> {
     polylines
         .iter()
-        .map(|l| l.lanes.iter().flatten().copied().collect())
+        .map(|l| {
+            let closes_at_pole = l.poles.last().copied().unwrap_or(false);
+            l.lanes
+                .iter()
+                .flatten()
+                .copied()
+                .chain(closes_at_pole.then_some(l.closing))
+                .collect()
+        })
         .collect()
 }
 
@@ -1544,6 +1561,7 @@ fn place_chains(
                         lanes: vec![c.points.iter().map(|q| q.uv).collect()],
                         winding: false,
                         poles: vec![false],
+                        closing: c.points[0].uv,
                     })
                     .collect();
                 // Without a seam to cut them the closed chains are placed beyond a line that crosses none of them.
@@ -1636,9 +1654,9 @@ fn put_cuts_on_seam(
     let first_point = |lanes: &[LanePoints<'_>], i: usize| lanes[i].lane.pcurve().eval(lanes[i].ts[0]);
     let first = snapped(first_point(lanes, indices[0]));
     // The loop closes where it began, a whole number of periods on (none for a closed loop), as in `crossings`: the
-    // end of its last lane is its first point there, whatever the rounding at that vertex.
-    let last_lane = &lanes[indices[n - 1]];
-    let closing = first + (snapped(last_lane.lane.pcurve().eval(last_lane.ts[last_lane.ts.len() - 1])) - first).round();
+    // end of its last lane is its first point there, whatever the rounding at that vertex, or a side along a pole
+    // leads there from that end.
+    let closing = first + (snapped(line.closing) - first).round();
     let mut start = first;
     for (k, &i) in indices.iter().enumerate() {
         // The sample j of the lane; its last is the start of the next lane unless a side along a pole lies between.
@@ -1689,8 +1707,11 @@ fn put_cuts_on_seam(
             }
         }
         if line.poles[k] {
-            let next = if k + 1 < n { indices[k + 1] } else { indices[0] };
-            let end = snapped(first_point(lanes, next));
+            let (next, end) = if k + 1 < n {
+                (indices[k + 1], snapped(first_point(lanes, indices[k + 1])))
+            } else {
+                (indices[0], closing)
+            };
             if let Some(target) = next_line(start, end) {
                 let inside = !(on_line(end)
                     && compare_exact(
@@ -1866,13 +1887,34 @@ fn cut_chain(c: &mut Chain, mut at: Vec<usize>, d: usize, a: f64, p: f64) {
     c.pieces = pieces;
 }
 
-/// True if a loop passes a pole from the end of the lane `from` to the start of `to`: they lie apart in the parameter
-/// plane, on a pole of the surface within the linear resolution.
-fn passes_pole(from: &LanePoints<'_>, to: &LanePoints<'_>) -> bool {
+/// True if a loop passes a pole from the end of the lane `from` to `next`, the start of the next lane or the point
+/// where the loop closes after its last lane ([`closing_point`]): they lie apart in the parameter plane, on a pole of
+/// the surface within the linear resolution.
+fn passes_pole(from: &LanePoints<'_>, next: Vec2) -> bool {
     let end = from.lane.pcurve().eval(*from.ts.last().expect("a polyline has points"));
-    let start = to.lane.pcurve().eval(to.ts[0]);
-    !(same_parameter(end.x, start.x) && same_parameter(end.y, start.y))
+    !(same_parameter(end.x, next.x) && same_parameter(end.y, next.y))
         && from.lane.face().surface().is_pole(end, LINEAR_RESOLUTION)
+}
+
+/// The first point of the lane `lane` in the parameter plane, where the chain begins it.
+fn start_of(lane: &LanePoints<'_>) -> Vec2 {
+    lane.lane.pcurve().eval(lane.ts[0])
+}
+
+/// The move from where a loop of the winding `turns` (per direction of the parameter plane, as
+/// [`OrientedLoopRef::uv_winding`] gives it) begins to where it closes: its turns times the periods of the surface,
+/// `periods`; none in a direction that is not periodic, in which a loop does not turn.
+fn turned(periods: (Option<f64>, Option<f64>), turns: (i32, i32)) -> Vec2 {
+    let along = |p: Option<f64>, k: i32| p.map_or(0.0, |p| f64::from(k) * p);
+    Vec2::new(along(periods.0, turns.0), along(periods.1, turns.1))
+}
+
+/// Where the loop of the lanes `indices` closes: the start of its first lane moved by `shift`, the move of its winding
+/// ([`turned`]). The end of its last lane lies there within the rounding at its vertex, unless a side along a pole
+/// leads from that end to this point ([`passes_pole`]): the loop then passes the pole there, a closed loop back to its
+/// start, a winding one on to its start a whole number of periods on.
+fn closing_point(lanes: &[LanePoints<'_>], indices: &[usize], shift: Vec2) -> Vec2 {
+    start_of(&lanes[indices[0]]) + shift
 }
 
 /// The chain of the loop: every lane contributes its points except the last, which is the first of the next lane;
@@ -1881,9 +1923,11 @@ fn passes_pole(from: &LanePoints<'_>, to: &LanePoints<'_>) -> bool {
 ///
 /// Where the loop passes a pole (the end of a lane and the start of the next lie apart in the parameter plane, on a
 /// pole of the surface within the linear resolution), the lane keeps its last point, and the side from it to the
-/// start of the next lane runs along the pole (see [`ChainPoint::pole_side`]). At the end of a closed loop that side
-/// leads back to the first point, which is then repeated at the end for the polygon to drop.
-fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
+/// start of the next lane runs along the pole (see [`ChainPoint::pole_side`]). After the last lane that side leads to
+/// where the loop closes, its first point moved by `shift` ([`closing_point`]), which is then the last point: for a
+/// closed loop the first point repeated for the polygon to drop, for a winding one the first point a whole number of
+/// periods on.
+fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32, shift: Vec2) -> Chain {
     let last_uv = |lp: &LanePoints<'_>| lp.lane.pcurve().eval(*lp.ts.last().expect("a polyline has points"));
 
     let mut points = Vec::new();
@@ -1898,7 +1942,7 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
                 pole_side: false,
             });
         }
-        let own = k + 1 < indices.len() && passes_pole(lp, &lanes[indices[k + 1]]);
+        let own = k + 1 < indices.len() && passes_pole(lp, start_of(&lanes[indices[k + 1]]));
         own_ends.push(own.then_some(points.len()));
         if own {
             points.push(ChainPoint {
@@ -1908,14 +1952,18 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
         }
     }
     let last = &lanes[indices[indices.len() - 1]];
-    let closing = winding == 0 && passes_pole(last, &lanes[indices[0]]);
+    let closes_at = closing_point(lanes, indices, shift);
+    let closing = passes_pole(last, closes_at);
     points.push(ChainPoint {
         uv: last_uv(last),
         pole_side: closing,
     });
     let final_index = points.len() - 1;
     if closing {
-        points.push(points[0]);
+        points.push(ChainPoint {
+            uv: closes_at,
+            pole_side: false,
+        });
     }
     let places = indices
         .iter()
@@ -3597,6 +3645,43 @@ mod tests {
     }
 
     #[test]
+    fn a_winding_loop_that_closes_along_a_pole_is_crossed_there_as_along_a_lane() {
+        // Up from the south pole at u = 1, along the equator to u = 2 and down to the pole again: the lanes cover a
+        // sixth of the turn, and the loop closes along the pole from u = 2 to 1 + 2π. The general case writes that side
+        // as points of a lane.
+        let half = std::f64::consts::FRAC_PI_2;
+        let lanes = vec![
+            vec![Vec2::new(1.0, -half), Vec2::new(1.0, 0.0)],
+            vec![Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0)],
+            vec![Vec2::new(2.0, 0.0), Vec2::new(2.0, -half)],
+        ];
+        let closing = Vec2::new(1.0 + TAU, -half);
+        let at_pole = LoopLine {
+            lanes: lanes.clone(),
+            winding: true,
+            poles: vec![false, false, true],
+            closing,
+        };
+        let mut written = lanes;
+        written[2].push(closing);
+        let lines = [at_pole, line(written, true)];
+        let joined = joined_polylines(&lines);
+        for a in [1.5, 4.0, 1.0, 2.0] {
+            assert_eq!(
+                crossings(&joined[0], 0, a, TAU, false),
+                crossings(&joined[1], 0, a, TAU, false),
+                "the line at {a}"
+            );
+        }
+        assert_eq!(crossings(&joined[0], 0, 4.0, TAU, false), Some(1));
+        assert_eq!(
+            seam_line(4.0, &lines[..1], 0, TAU),
+            Some((4.0, 1)),
+            "the side along the pole is crossed once"
+        );
+    }
+
+    #[test]
     fn a_band_between_two_loops_through_the_poles_has_its_seam_across_a_side_along_a_pole() {
         // The band of a sphere between a loop through the south pole, whose lanes cover u in [1, 4] and which runs
         // along the pole from 4 on to 1 + 2π, and one through the north pole, whose lanes cover [4, 1 + 2π]: no line
@@ -3609,6 +3694,7 @@ mod tests {
             ],
             winding: true,
             poles: vec![true, false],
+            closing: Vec2::new(1.0 + TAU, -0.4),
         };
         let upper = LoopLine {
             lanes: vec![
@@ -3617,6 +3703,7 @@ mod tests {
             ],
             winding: true,
             poles: vec![true, false],
+            closing: Vec2::new(1.0, 0.4),
         };
         let polylines = [lower, upper];
         let (a, _) = seam_line(5.0, &polylines, 0, TAU).expect("a seam");
@@ -3907,10 +3994,17 @@ mod tests {
         assert_eq!(params[0], vec![6], "the end of the chain is its start");
     }
 
-    /// The polyline of a loop of the polylines of `lanes`, winding or not, that runs along no pole.
+    /// The polyline of a loop of the polylines of `lanes`, winding or not, that runs along no pole: it closes at the
+    /// end of its last lane, for a closed loop its start.
     fn line(lanes: Vec<Vec<Vec2>>, winding: bool) -> LoopLine {
         let poles = vec![false; lanes.len()];
-        LoopLine { lanes, winding, poles }
+        let closing = *lanes[lanes.len() - 1].last().expect("a lane has points");
+        LoopLine {
+            lanes,
+            winding,
+            poles,
+            closing,
+        }
     }
 
     /// A chain winding once along the direction `d` at the coordinate `at` across it.

@@ -458,6 +458,104 @@ fn a_whole_sphere_and_a_cap() {
     );
 }
 
+/// A face of the unit sphere about the origin bounded by a notch below its equator between the meridians u = 1 and
+/// u = 2: two arcs of the meridians up from the south pole and the arc of the equator between them, with the
+/// vertices at the pole and at the two ends of the arc. The notch itself (`rest` false), whose loop runs back along the
+/// pole from u = 1 to u = 2 and is closed; or the rest of the sphere (`rest` true), whose loop runs on along the pole
+/// from u = 2 to 1 + 2π, so that its lanes and that side wind once around the sphere.
+fn notch_of_a_sphere(rest: bool) -> (World, FaceId) {
+    let mut world = World::new();
+    let shell = sheet(&mut world, 3);
+    let (u0, u1) = (1.0, 2.0);
+    let on_equator = |u: f64| Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), 0.0);
+    let pole = world.add_vertex(-Vec3::Z, None, None);
+    let [a, b] = [u0, u1].map(|u| world.add_vertex(on_equator(u), None, None));
+    // The meridian at u up from the pole: the circle about the origin from −z at t = 0 to the equator at t = π/2.
+    let meridian = |world: &mut World, u: f64, end: VertexId| {
+        let axis = Vec3::new(pm_numerics::sin(u), -pm_numerics::cos(u), 0.0);
+        let frame = Frame::new(Vec3::ZERO, axis, -Vec3::Z).expect("not parallel");
+        let edge = world.add_edge(
+            Curve::Circle(Circle::new(frame, 1.0)),
+            0.0,
+            FRAC_PI_2,
+            Some(pole),
+            Some(end),
+            None,
+            None,
+        );
+        (
+            edge,
+            PCurve::Line2(Line2::new(Vec2::new(u, -FRAC_PI_2), Vec2::new(0.0, 1.0))),
+        )
+    };
+    let (up, up_curve) = meridian(&mut world, u0, a);
+    let (down, down_curve) = meridian(&mut world, u1, b);
+    let equator = world.add_edge(
+        Curve::Circle(Circle::new(frame(0.0), 1.0)),
+        u0,
+        u1,
+        Some(a),
+        Some(b),
+        None,
+        None,
+    );
+    let equator_curve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    let lane = |edge: EdgeId, along: bool, pcurve: &PCurve| LaneSpec {
+        edge,
+        direction: if along { Direction::Along } else { Direction::Against },
+        pcurve: pcurve.clone(),
+    };
+    // With the face on the left in the parameter plane: around the notch from the pole up at u = 2 or up at u = 1.
+    let lanes = if rest {
+        vec![
+            lane(up, true, &up_curve),
+            lane(equator, true, &equator_curve),
+            lane(down, false, &down_curve),
+        ]
+    } else {
+        vec![
+            lane(down, true, &down_curve),
+            lane(equator, false, &equator_curve),
+            lane(up, false, &up_curve),
+        ]
+    };
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let face = world.add_face(shell, sphere, Facing::Outward, name(12), None, vec![LoopSpec { lanes }]);
+    name_all(&mut world);
+    (world, face)
+}
+
+#[test]
+fn a_loop_that_winds_and_closes_along_a_pole_bounds_the_rest_of_the_sphere() {
+    // The notch has the area (u1 − u0) · (sin 0 − sin(−π/2)) = 1, the rest 4π − 1; the lanes of the rest cover a
+    // sixth of the turn, and its side along the pole the other five.
+    for (rest, area) in [(false, 1.0), (true, 4.0 * PI - 1.0)] {
+        let (world, face) = notch_of_a_sphere(rest);
+        let winding = world.face(face).loops().next().expect("a loop").uv_winding();
+        assert_eq!(winding, (i32::from(rest), 0), "the rest winds once around the sphere");
+        let measured = world.face(face).area().expect("the area converges");
+        assert!((measured - area).abs() < 1e-9, "{measured} for {area}");
+        let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+        assert!(mesh.complete);
+        check_orientation(&mesh);
+        let meshed: f64 = mesh
+            .triangles
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                let [p, q, r] = t.map(|i| mesh.points[i as usize]);
+                (q - p).cross(r - p).length() / 2.0
+            })
+            .sum();
+        // The flat triangles lie inside the sphere, short of its area by at most the share of their sag.
+        assert!(
+            meshed < area && meshed > area * (1.0 - 4.0 * quality().chord()),
+            "{meshed} of {area}"
+        );
+    }
+}
+
 /// A torus about z with the major radius `major` and the minor radius `minor` as a sheet, without the patch
 /// u ∈ [π, 2π], v ∈ [π, 2π] (the lower half of the tube on the side of −y), which its one loop bounds: two arcs of the
 /// tube at u = π and u = 2π and two arcs of the equators. The face has no loop that bounds it from outside; it winds
