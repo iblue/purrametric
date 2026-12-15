@@ -1916,18 +1916,20 @@ pub trait OperationsWorld {
 
     /// What [`OperationsWorld::knit`] of `sheets` with `tolerance` would meet in its first steps, without changing the
     /// world: the groups of the sheets that hang together through the boundary edges they share, directly or through
-    /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the first
-    /// two faces of different sheets that meet in the interior of one of them (which it refuses as crossing). Two
+    /// others (the sheets it would join into one body, where it does not refuse them for lying apart), and the pairs
+    /// of faces of different sheets that meet in the interior of one of them (the first of which it refuses as
+    /// crossing). Two
     /// sheets share an edge where a boundary edge of one lies on a boundary edge of the other, by the table of the
     /// arrangement that knitting builds first, with the sheets loosened to the tolerance where one is given; nothing
     /// else is asked (whether more than two edges lie on one curve), so a group may still fail to knit.
     ///
-    /// | The sheets | Groups | Crossing |
+    /// | The sheets | Groups | Crossings |
     /// |---|---|---|
     /// | one | that sheet | none |
     /// | all hang together | one, all of them | none |
     /// | one shares no boundary edge with another | a group of that sheet alone | none |
-    /// | they only cross, touch or lie on each other in a face, or a boundary of one ends inside the other | apart: a group each | the first two faces that do |
+    /// | they only cross, touch or lie on each other in a face, or a boundary of one ends inside the other | apart: a group each | every two faces that do |
+    /// | they share a boundary edge and also cross, touch or lie on each other in a face | one group | every two faces that do |
     ///
     /// # Parameters
     /// - `sheets`: the sheets, in an order the groups keep.
@@ -1935,7 +1937,8 @@ pub trait OperationsWorld {
     ///   of the sheets.
     ///
     /// # Returns
-    /// The groups, each in the order of `sheets`, the groups by their first sheet in that order; and the crossing.
+    /// The groups, each in the order of `sheets`, the groups by their first sheet in that order; and the crossings,
+    /// each pair once.
     ///
     /// # Preconditions
     /// At least one body; every body is a sheet of this world, named once; a tolerance lies in (0,
@@ -1992,7 +1995,7 @@ pub trait OperationsWorld {
     ///
     /// let survey = world.knit_survey(&[far, floor, wall], None).expect("the table is built");
     /// assert_eq!(survey.groups, vec![vec![far], vec![floor, wall]]);
-    /// assert_eq!(survey.crossing, None);
+    /// assert!(survey.crossings.is_empty());
     /// ```
     fn knit_survey(&self, sheets: &[BodyId], tolerance: Option<f64>) -> Result<KnitSurvey, KnitError>;
 

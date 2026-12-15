@@ -10,7 +10,7 @@ use pm_geometry::{Curve, Frame, Line, Plane};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, FaceId, World};
 
 use crate::boolean_tests::name_all;
 use crate::prelude::*;
@@ -347,7 +347,8 @@ fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_toge
     let mut world = World::new();
     let sides = box_sides(&mut world);
     let survey = world.knit_survey(&sides, None).expect("the table is built");
-    assert_eq!((survey.groups, survey.crossing), (vec![sides.clone()], None));
+    assert_eq!(survey.groups, vec![sides.clone()]);
+    assert!(survey.crossings.is_empty());
     assert!(world.knit(&sides, true, None).is_ok());
     // A sheet far from two that share an edge, chosen first: a group of its own, first; the world unchanged.
     let mut world = World::new();
@@ -381,7 +382,11 @@ fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_toge
         let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &other, 2)];
         let survey = world.knit_survey(&sheets, None).expect("the table is built");
         assert_eq!(survey.groups, vec![vec![sheets[0]], vec![sheets[1]]]);
-        assert_eq!(survey.crossing.is_some(), crosses, "the knit refuses them as crossing");
+        assert_eq!(
+            !survey.crossings.is_empty(),
+            crosses,
+            "the knit refuses them as crossing"
+        );
     }
     // A single sheet is its own group.
     let mut world = World::new();
@@ -390,9 +395,28 @@ fn the_groups_of_sheets_are_those_that_share_edges_and_each_knits_where_all_toge
         world.knit_survey(&[one], None),
         Ok(KnitSurvey {
             groups: vec![vec![one]],
-            crossing: None
+            crossings: Vec::new()
         })
     );
+    // Sheets that hang together and also cross: the floor, the wall on its edge, and a slab hanging from the top of
+    // the wall down through the floor. One group, with the crossing of floor and slab, which the knit refuses.
+    let mut world = World::new();
+    let (a, b) = (polygon(&mut world, &floor, 1), polygon(&mut world, &wall, 2));
+    let slab = [
+        p(10.0, 0.0, 6.0),
+        p(5.0, 0.0, -3.0),
+        p(5.0, 10.0, -3.0),
+        p(10.0, 10.0, 6.0),
+    ];
+    let c = polygon(&mut world, &slab, 3);
+    let survey = world.knit_survey(&[a, b, c], None).expect("the table is built");
+    assert_eq!(survey.groups, vec![vec![a, b, c]]);
+    let face = |sheet: BodyId| world.body(sheet).faces().next().expect("a polygon has a face").id();
+    let unordered = |(x, y): (FaceId, FaceId)| (x.min(y), x.max(y));
+    let found: Vec<(FaceId, FaceId)> = survey.crossings.iter().map(|&pair| unordered(pair)).collect();
+    assert_eq!(found, vec![unordered((face(a), face(c)))]);
+    let (x, y) = survey.crossings[0];
+    assert_eq!(world.knit(&[a, b, c], false, None), Err(KnitError::Crosses(x, y)));
 }
 
 #[test]

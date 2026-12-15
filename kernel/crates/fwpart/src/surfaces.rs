@@ -211,10 +211,13 @@ impl Builder {
     /// Knits `sheets` as an old knit joined its sheets: where their boundary edges lie on each other, the rest kept
     /// as pieces of its one body, which are bodies of their own here. Each group of the sheets that hang together
     /// through boundary edges they share ([`OperationsWorld::knit_survey`], within `tolerance` where it is given)
-    /// becomes one Knit with `result` and `tolerance`, the groups and their sheets in the order of `sheets`; a group of
-    /// one sheet stays as it is where `result` is a sheet and is knit alone where it is a solid (a closed sheet becomes
-    /// the solid, an open one fails as the old knit failed). Sheets the kernel cannot group (a body that is no sheet, a
-    /// failure of the table of the arrangement) are one group, whose Knit fails with that error.
+    /// becomes one Knit with `result` and `tolerance`, the groups and their sheets in the order of `sheets`. Where
+    /// `result` is a sheet, a group of one sheet stays as it is, and so does a group two of whose sheets cross or lie
+    /// on each other in a face: the old knit joined them along their edges into a sheet that crossed itself, which no
+    /// body of this kernel is, so its sheets stay the pieces of the old sheet. Where `result` is a solid, a group of
+    /// one sheet is knit alone (a closed sheet becomes the solid, an open one fails as the old knit failed), and a
+    /// group whose sheets cross fails as crossing. Sheets the kernel cannot group (a body that is no sheet, a failure
+    /// of the table of the arrangement) are one group, whose Knit fails with that error.
     ///
     /// # Returns
     /// The names of the bodies the sheets became, or the failure of a Knit, which ends the part.
@@ -236,20 +239,39 @@ impl Builder {
             .collect::<Result<Vec<BodyId>, _>>()?;
         let world = self.state().world();
         let all_sheets = bodies.iter().all(|&b| world.body(b).kind() == BodyKind::Sheet);
-        let groups = if all_sheets {
-            world
-                .knit_survey(&bodies, tolerance)
-                .map_or_else(|_| vec![bodies.clone()], |survey| survey.groups)
-        } else {
-            vec![bodies.clone()]
+        // Per group its sheets and whether two of them cross.
+        let groups: Vec<(Vec<BodyId>, bool)> = match all_sheets.then(|| world.knit_survey(&bodies, tolerance)) {
+            Some(Ok(survey)) => {
+                let sheet_of = |face: FaceId| {
+                    bodies
+                        .iter()
+                        .copied()
+                        .find(|&b| world.body(b).faces().any(|f| f.id() == face))
+                };
+                let crossing: Vec<(Option<BodyId>, Option<BodyId>)> = survey
+                    .crossings
+                    .iter()
+                    .map(|&(a, b)| (sheet_of(a), sheet_of(b)))
+                    .collect();
+                survey
+                    .groups
+                    .into_iter()
+                    .map(|group| {
+                        let inside = |sheet: Option<BodyId>| sheet.is_some_and(|s| group.contains(&s));
+                        let crosses = crossing.iter().any(|&(a, b)| inside(a) && inside(b));
+                        (group, crosses)
+                    })
+                    .collect()
+            }
+            _ => vec![(bodies.clone(), false)],
         };
-        let groups: Vec<Vec<Name>> = groups
+        let groups: Vec<(Vec<Name>, bool)> = groups
             .iter()
-            .map(|group| group.iter().map(|&b| world.body(b).name().clone()).collect())
+            .map(|(group, crosses)| (group.iter().map(|&b| world.body(b).name().clone()).collect(), *crosses))
             .collect();
         let before = self.body_names();
-        for group in groups {
-            if group.len() == 1 && result == KnitResult::Sheet {
+        for (group, crosses) in groups {
+            if (group.len() == 1 || crosses) && result == KnitResult::Sheet {
                 continue;
             }
             let refs = group
@@ -440,11 +462,23 @@ impl Builder {
             return Err(TranslationError::Unresolved("a delete face without faces".into()));
         }
         let state = self.state();
-        let mut targets: Vec<Name> = Vec::new();
+        let mut touched: Vec<Name> = Vec::new();
         for &face in &faces {
             let body = state.world().face(face).body().name().clone();
-            if !targets.contains(&body) {
-                targets.push(body);
+            if !touched.contains(&body) {
+                touched.push(body);
+            }
+        }
+        // An old key is one old sheet, and the old Delete Face left the rest of every sheet it deleted from: its
+        // bodies here that keep all their faces belong to that rest as well.
+        let mut targets = touched.clone();
+        for names in self.surfaces.values() {
+            if names.iter().any(|n| touched.contains(n)) {
+                for name in names {
+                    if !targets.contains(name) {
+                        targets.push(name.clone());
+                    }
+                }
             }
         }
         let target_refs: Vec<Reference> = targets
@@ -667,7 +701,7 @@ impl Builder {
         bodies.iter().all(|&b| world.body(b).kind() == BodyKind::Sheet)
             && world
                 .knit_survey(&bodies, None)
-                .is_ok_and(|survey| survey.crossing.is_some())
+                .is_ok_and(|survey| !survey.crossings.is_empty())
     }
 
     /// An old `knit` of sheets by their keys as Knits of the sheets that hang together ([`Builder::knit_groups`]),
@@ -998,21 +1032,26 @@ impl Builder {
         Ok(self.join_solids(&names))
     }
 
-    /// An old `surfacePlanar` of a sketch as a Planar Surface of the regions of its profile, which the old one filled
-    /// as an extrude takes them (curves that cross divide them).
+    /// An old `surfacePlanar` of a sketch as a Planar Surface per region of its profile, the regions as an extrude
+    /// takes them (curves that cross divide them). The old one built a face per region, each with its own rim, where
+    /// one Planar Surface of several regions unites those that touch into one face; a later reference to an edge of
+    /// such a face (a section of a loft) names the rim of the region.
     pub(super) fn planar_surface(&mut self, f: &OldFeature<'_>) -> Step {
         let sketch = self
             .sketches
             .get(f.text("sketch").unwrap_or_default())
             .cloned()
             .ok_or_else(|| TranslationError::Unresolved("no sketch of a planar surface".into()))?;
-        let boundary = self.regions(&sketch)?;
-        let name = self.part.new_feature_name(Token::PlanarSurface);
         let before = self.body_names();
-        let result = self.add(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, boundary)));
+        for region in self.regions(&sketch)? {
+            let name = self.part.new_feature_name(Token::PlanarSurface);
+            if let Err(failure) = self.add(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, vec![region]))) {
+                return Ok(Err(failure));
+            }
+        }
         let made = self.left(&before, &[]);
         self.surfaces.insert(f.id().to_string(), made);
-        Ok(result)
+        Ok(Ok(()))
     }
 
     /// An old `surfaceOffset` of faces as an Offset Surface, along the old normals of the faces (against them with

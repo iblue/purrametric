@@ -7,7 +7,7 @@
 //! | Step | What |
 //! |---|---|
 //! | 1 Meeting | where the sheets meet: the table of the arrangement, one participant per sheet |
-//! | 2 Crossing | nothing may meet in the interior of a face ([`crossing`]) |
+//! | 2 Crossing | nothing may meet in the interior of a face ([`crossings`]) |
 //! | 3 Together | every sheet shares an edge with the others, directly or through others ([`together`]) |
 //! | 4 Splitting | edges split at the vertices of the others, and the pairs of counterparts (stamping) |
 //! | 5 Turning | no curve carries more than two edges ([`crowded`]); sheets turned so that the lanes of every pair run against each other ([`turned`]) |
@@ -34,7 +34,7 @@
 //! Without a tolerance of its own the world is unchanged where steps 1 to 3 fail; from step 4 on, and with a tolerance
 //! of its own from the start, it is changed, and a failure leaves it to whoever asked to give it up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
@@ -101,47 +101,45 @@ pub struct Knitted {
     pub joined: Vec<EdgeId>,
 }
 
-/// The first two faces of different sheets that meet in the interior of one of them, by the table of the arrangement:
-/// a cut curve through both, a boundary edge of one lying in the other, faces lying on each other, a point of one in
-/// the interior of the other, or faces that only touch.
+/// The pairs of faces of different sheets that meet in the interior of one of them, by the table of the arrangement,
+/// in its order: a cut curve through both, a boundary edge of one lying in the other, faces lying on each other, faces
+/// that only touch, a point of one in the interior of the other. A pair may come more than once.
 ///
 /// # Cost
-/// O(pieces + sections + events).
-fn crossing(world: &World, table: &Table) -> Option<(FaceId, FaceId)> {
-    if let Some(piece) = table.pieces.iter().find(|piece| piece.of[0] != piece.of[1]) {
-        return Some((piece.faces[0], piece.faces[1]));
-    }
-    for section in &table.sections {
-        if let SectionPartner::OnFace { face, .. } = &section.partner {
+/// O(1) per pair taken; all of them O(pieces + sections + coincident + touches + events).
+fn crossings<'a>(world: &'a World, table: &'a Table) -> impl Iterator<Item = (FaceId, FaceId)> + 'a {
+    let cut = table
+        .pieces
+        .iter()
+        .filter(|piece| piece.of[0] != piece.of[1])
+        .map(|piece| (piece.faces[0], piece.faces[1]));
+    let in_face = table.sections.iter().filter_map(move |section| match &section.partner {
+        SectionPartner::OnFace { face, .. } => {
             let own = world
                 .edge(section.edge)
                 .faces()
                 .next()
                 .expect("an edge of a sheet has a face");
-            return Some((own.id(), *face));
+            Some((own.id(), *face))
         }
-    }
-    if let Some(on_each_other) = table.coincident.first() {
-        return Some((on_each_other.faces[0], on_each_other.faces[1]));
-    }
-    if let Some(touch) = table.touches.first() {
-        return Some((touch.faces[0], touch.faces[1]));
-    }
-    for event in &table.events {
-        let face_of = |carrier: Carrier| match carrier {
-            Carrier::OnFace(face, _) | Carrier::Beyond(face, _) => Some(face),
-            Carrier::OnEdge(edge, _) => world.edge(edge).faces().next().map(|f| f.id()),
-            Carrier::OnVertex(vertex) => world.vertex(vertex).faces().next().map(|f| f.id()),
-            Carrier::OnCut(..) => None,
-        };
-        let inside = |carrier: Carrier| matches!(carrier, Carrier::OnFace(..));
-        if (inside(event.on[0]) || inside(event.on[1]))
-            && let (Some(a), Some(b)) = (face_of(event.on[0]), face_of(event.on[1]))
-        {
-            return Some((a, b));
+        _ => None,
+    });
+    let on_each_other = table.coincident.iter().map(|pair| (pair.faces[0], pair.faces[1]));
+    let touching = table.touches.iter().map(|touch| (touch.faces[0], touch.faces[1]));
+    let face_of = move |carrier: Carrier| match carrier {
+        Carrier::OnFace(face, _) | Carrier::Beyond(face, _) => Some(face),
+        Carrier::OnEdge(edge, _) => world.edge(edge).faces().next().map(|f| f.id()),
+        Carrier::OnVertex(vertex) => world.vertex(vertex).faces().next().map(|f| f.id()),
+        Carrier::OnCut(..) => None,
+    };
+    let inside = |carrier: Carrier| matches!(carrier, Carrier::OnFace(..));
+    let points = table.events.iter().filter_map(move |event| {
+        if !inside(event.on[0]) && !inside(event.on[1]) {
+            return None;
         }
-    }
-    None
+        Some((face_of(event.on[0])?, face_of(event.on[1])?))
+    });
+    cut.chain(in_face).chain(on_each_other).chain(touching).chain(points)
 }
 
 /// The sets of the sheets that hang together through the edges they share, directly or through others, by the
@@ -198,8 +196,9 @@ fn assert_sheets(world: &World, sheets: &[BodyId]) {
 pub struct KnitSurvey {
     /// The groups of the sheets that hang together through the boundary edges they share (step 3).
     pub groups: Vec<Vec<BodyId>>,
-    /// The first two faces of different sheets that meet in the interior of one of them (step 2), if any.
-    pub crossing: Option<(FaceId, FaceId)>,
+    /// The pairs of faces of different sheets that meet in the interior of one of them (step 2), each once, in the
+    /// order the knit finds them: the first is the one it refuses.
+    pub crossings: Vec<(FaceId, FaceId)>,
 }
 
 /// See [`crate::OperationsWorld::knit_survey`].
@@ -208,7 +207,7 @@ pub(crate) fn knit_survey(world: &World, sheets: &[BodyId], tolerance: Option<f6
     if sheets.len() == 1 {
         return Ok(KnitSurvey {
             groups: vec![sheets.to_vec()],
-            crossing: None,
+            crossings: Vec::new(),
         });
     }
     // With a tolerance, the sheets take part as knitting loosens them, in a copy of the world.
@@ -224,7 +223,12 @@ pub(crate) fn knit_survey(world: &World, sheets: &[BodyId], tolerance: Option<f6
     let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
     Ok(KnitSurvey {
         groups: together(&participants, &table, sheets.len()).groups_of(sheets),
-        crossing: crossing(world, &table),
+        crossings: {
+            let mut seen = BTreeSet::new();
+            crossings(world, &table)
+                .filter(|&(a, b)| seen.insert((a.min(b), a.max(b))))
+                .collect()
+        },
     })
 }
 
@@ -324,7 +328,7 @@ pub(crate) fn knit(
     if sheets.len() > 1 {
         let participants = participants(world, sheets);
         let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
-        if let Some((a, b)) = crossing(world, &table) {
+        if let Some((a, b)) = crossings(world, &table).next() {
             return Err(KnitError::Crosses(a, b));
         }
         // The first sheet that hangs together with the first one neither directly nor through others.

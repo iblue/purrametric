@@ -1,7 +1,8 @@
 //! Tests of the translation of old sheet features: the side a trim or a cut keeps by the old normal and its flags,
 //! the tool a trim deletes, the mutual trim as five features of the kernel, the cut of the solid at a sheet, the knits
-//! of the sheets that meet, the mirror of a sheet onto its own image, planar surfaces and the offset by 0. Where a test
-//! names what the earlier kernel built of its old part, the part is located as the earlier code base located it.
+//! of the sheets that meet and not of those that cross, the mirror of a sheet onto its own image, planar surfaces, the
+//! rest of an old sheet a Delete Face leaves and the offset by 0. Where a test names what the earlier kernel built of
+//! its old part, the part is located as the earlier code base located it.
 
 use std::cmp::Ordering;
 
@@ -309,6 +310,42 @@ fn a_merged_mirror_knits_a_sheet_to_its_image_where_they_meet_and_keeps_them_apa
 }
 
 #[test]
+fn a_merged_mirror_keeps_a_sheet_apart_from_an_image_that_lies_on_it() {
+    // A strip from x = −5 to 10 mirrored at x = 0: its image lies on it from −5 to 5, and their rims share that
+    // stretch. The earlier kernel knit them into one sheet of two faces lying on each other, 150; no body of this
+    // kernel crosses itself, so the strip and its image stay two sheets.
+    let translation = translate(mirrored_strip([-5.0, 0.0], [10.0, 0.0])).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(kinds(&translation), ["Sketch", "Extrude", "Mirror"]);
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 2);
+    assert_area(area, 150.0);
+}
+
+#[test]
+fn a_delete_face_leaves_the_rest_of_every_old_sheet_it_deletes_from() {
+    // The strip from x = 10 to 20 and its image apart: one old sheet F3 of two faces, two sheets here. Deleting the
+    // face of the strip leaves the image as the old sheet F4, which a knit of F4 alone takes as it is. The earlier
+    // kernel: one sheet F5 of one face, 50.
+    let mut features = mirrored_strip([10.0, 0.0], [20.0, 0.0]);
+    features.push(json!({
+        "id": "F4", "type": "deleteFace", "faces": ["F2.S.e1"], "mode": "delete",
+        "located": {"faces": {"F2.S.e1": [{"name": "F2.S.e1", "at": [15, 0, 2.5], "normal": [0, -1, 0]}]}}
+    }));
+    features.push(json!({"id": "F5", "type": "knit", "surfaces": ["F4"], "solid": false}));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 1);
+    assert_area(area, 50.0);
+    let all = bounds(&translation);
+    assert!(
+        (all.min.x + 20.0).abs() < 1e-9 && (all.max.x + 10.0).abs() < 1e-9,
+        "{all:?}"
+    );
+}
+
+#[test]
 fn an_old_knit_joins_the_sheets_that_meet_and_keeps_a_sheet_that_meets_none_beside_them() {
     // An L of two strips and a strip far from it, one old sheet; a strip on the open end of the L, another; knit. The
     // earlier kernel: one sheet F5 of four faces, 200.
@@ -421,9 +458,10 @@ fn a_mirror_of_a_sheet_on_its_image_that_no_trim_at_a_sheet_made_is_unsupported(
 }
 
 #[test]
-fn an_old_planar_surface_fills_the_regions_of_its_sketch() {
+fn an_old_planar_surface_fills_each_region_of_its_sketch_with_a_face_of_its_own() {
     // A circle of radius 10 and a line across it beyond its rim: the line divides the disc, its ends dangle. The
-    // earlier kernel fills the disc, its display mesh 313.52 of the 314.16 of the disc.
+    // earlier kernel fills the disc with a face per half, its display mesh 313.52 of the 314.16 of the disc. One
+    // Planar Surface of both halves would unite them into one face, whose rim is the whole circle.
     let features = vec![
         json!({
             "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
@@ -441,7 +479,9 @@ fn an_old_planar_surface_fills_the_regions_of_its_sketch() {
     ];
     let translation = translate(features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
-    let (_, area) = sheets(&translation);
+    assert_eq!(kinds(&translation), ["Sketch", "PlanarSurface", "PlanarSurface"]);
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 2);
     assert_area(area, std::f64::consts::PI * 100.0);
 }
 

@@ -12,7 +12,7 @@
 //! | `loft` | Loft: its sections, guides and their influence field by field (module `loft`); a centre line, conditions at the ends, one guide, guides tangent to faces and connectors without guides are unsupported |
 //! | `fillet`, `chamfer` | Fillet, Chamfer: the distances of a chamfer, also the one of an equal chamfer, as lengths along the faces from the edge, and the mitre of the old one where three of its chamfers close a corner |
 //! | `plane` | Plane: offset, at an angle about an axis, through three points or the plane of a circle, or normal to a curve, by its mode (module `planes`) |
-//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit; an `extend` of the shapes same, linear and soft by a distance, linear also up to a plane; a `knit` with its `tolerance` as that of its Knits (module `surfaces`) |
+//! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | a Planar Surface per region, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken; a `trimSurface` with `mutual` as a copy, two Trim Surfaces, a Delete Body and a Knit; an `extend` of the shapes same, linear and soft by a distance, linear also up to a plane; a `knit` with its `tolerance` as that of its Knits (module `surfaces`) |
 //! | `cutWithSurface` | Cut With Surface of every solid at the sheet, which stays; the old fallback for a sheet that does not divide the solid (the sheet thickened far into a tool) is not built |
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
@@ -46,10 +46,14 @@
 //! its one sheet; so did the merge of a mirror, a fill and a thickening, which knit their sheets as well. Every such
 //! knit becomes one Knit per group of the sheets that share boundary edges, directly or through others
 //! ([`pm_operations::OperationsWorld::knit_survey`]): a group of one sheet stays as it is, and a solid is asked of each
-//! group. A mirror of a sheet that lies on its own image (`located.onImage`, a sheet the old mirror trimmed again with
-//! the image of the tool it was trimmed with) is the Mirror of the features of that trim, its tool and the trim, as
-//! seeds, and a Delete Body of the image of the tool: the image of the trimmed sheet is trimmed by the image of the
-//! tool as the old mirror did. A planar surface fills the regions of its sketch, as the old one did.
+//! group. A group whose sheets cross each other or lie on each other in a face (a mirror whose image lies on part of
+//! its seed) stays apart where a sheet is asked for: the old knit joined them into a sheet that crossed itself, which
+//! no body of this kernel is. A mirror of a sheet that lies on its own image (`located.onImage`, a sheet the old
+//! mirror trimmed again with the image of the tool it was trimmed with) is the Mirror of the features of that trim,
+//! its tool and the trim, as seeds, and a Delete Body of the image of the tool: the image of the trimmed sheet is
+//! trimmed by the image of the tool as the old mirror did. A planar surface fills each region of its sketch with a
+//! face of its own, as the old one did: one Planar Surface per region, since one of several regions unites those that
+//! touch.
 //!
 //! References name objects by the names of the earlier code base (`F2.C1`, the end cap of feature F2), which another
 //! kernel does not reproduce, and an edge also by a point near it (`{"faces": [...], "at": [x, y, z]}`, which the old
@@ -104,7 +108,8 @@
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
 //! translation of that feature left. An old feature that left several sheets (a Delete Face, one per body it deleted
-//! faces from) keyed them `<id>`, `<id>.2`, … in an order of the old kernel: each of those keys takes every sheet the
+//! faces from, each the whole rest of that body: here every sheet of its key, also those that keep all their faces)
+//! keyed them `<id>`, `<id>.2`, … in an order of the old kernel: each of those keys takes every sheet the
 //! translation left until a feature names it, whose block `located` gives the faces of its old sheet (`sheets`);
 //! before that feature, the key keeps the sheets nearest to those faces, which leave the other keys. A solid a sheet
 //! feature makes (a knit, a thickening) and a copy a mirror or a pattern makes as a new solid join the solids they

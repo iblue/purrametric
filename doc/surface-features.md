@@ -589,8 +589,7 @@ Failure, always as an error of the feature, never as a half result:
 
 If one of the four fails, the World has the state from before the operation. Not checked is a boundary that crosses itself within one period without one of the four places seeing it: the check at the end of a feature does not intersect the curves of a boundary with each other.
 
-
-Only this way does extending one after the other give the same as extending in one go. And a free side here always grows until it has the distance d from the selected edge (5.590 in the example), even if an edge in the interior lies at the other end of the edge; there it grows in this case by d along itself.
+**Intended:** if only one of the two faces at an edge in the interior grows, the edge here runs on by d. Only this way does extending one after the other give the same as extending in one go. And a free side here always grows until it has the distance d from the selected edge, even if an edge in the interior lies at the other end of the edge; there it grows in this case by d along itself.
 
 **Costs:** per end of a selected edge a length on a curve or a few Newton steps with one geodesic each; per selected edge a family of geodesics and a fit, computed once. A geodesic is integrated with step size control (one step where it is straight in the parameter plane; a few dozen over a blend surface). Analytic cases (straight line or circle in a plane, generator or circle of a cylinder) have the new edge in closed form and are optimizations, tested against the general case.
 
@@ -638,7 +637,7 @@ The reports at which earlier versions failed are regression tests under `kernel/
 | Distance | the distance d, along the surface for Same surface, along each section for Linear and Soft |
 | Up to surface | for Linear and Soft: each section as far as its end reaches the target, a base plane, a construction plane or a planar face, taken as its whole plane |
 
-**Rule of Linear and Soft: the chosen edge stays where it is and becomes the edge between its face and a new face beside it, swept by the section of the shape along the edge.**
+**Rule of Linear and Soft: the chosen edge stays where it is and becomes the edge between its face and a new face beside it, swept by the section of the shape along the edge.** Nothing of the sheet moves: the face keeps its surface and its boundary, and the extension is a face of its own on a surface of its own.
 
 At every point P of the edge the face gives a frame: `out`, the unit vector in the tangent plane of the face perpendicular to the edge, pointing away from the face; `n`, the normal of the face; and κ, the normal curvature of the face along `out`, positive where the face bends towards n. The section at P lies in the plane of `out` and n, and has the length L along it:
 
@@ -740,6 +739,8 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 
 **Not built:** a single curve that crosses itself is not recognized: each curve is intersected only with the others.
 
+**Intended:** edges and curves of a sketch may close a chain together.
+
 ### Knit
 
 A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet along their common boundary edges; if the result is closed, it can become a solid.
@@ -801,11 +802,13 @@ The tolerance is at most the bound of a stored tolerance (10⁻³ mm): a gap wid
 
 Up to step 3 the World stays unchanged; from step 4 it is changed, and an error leaves it to the feature, which then discards its state. In addition there are the errors of the arrangement with the same codes as for the Boolean: `IntersectionFailed`, `ToleranceExceeded`, `BelowMinimumSize`, `SeamedRing`.
 
-**The groups of sheets that knit:** `OperationsWorld::knit_survey(sheets, tolerance)` answers, without changing the World, which sheets hang together through common boundary edges, directly or via others, and which two faces of different sheets first meet in the interior of one: steps 1 to 3 of the table without the refusals of `Crosses` and `Apart`, the groups in the order of their first sheets, each in the order given; with a tolerance, on a copy of the World loosened as the knit loosens it. Each group with more than one sheet passes step 3 by itself. The feature stays all or nothing; the query is for a caller that knits each group by itself, the translation of old files (the old knit kept a sheet that met none as a further shell of its one sheet). Its errors are those of the arrangement in step 1.
+**The groups of sheets that knit:** `OperationsWorld::knit_survey(sheets, tolerance)` answers, without changing the World, which sheets hang together through common boundary edges, directly or via others, and which pairs of faces of different sheets meet in the interior of one, each pair once, the first the one the knit refuses: steps 1 to 3 of the table without the refusals of `Crosses` and `Apart`, the groups in the order of their first sheets, each in the order given; with a tolerance, on a copy of the World loosened as the knit loosens it. Each group with more than one sheet passes step 3 by itself. The feature stays all or nothing; the query is for a caller that knits each group by itself, the translation of old files (the old knit kept a sheet that met none as a further shell of its one sheet). Its errors are those of the arrangement in step 1.
 
 A correction to the arrangement came along in building: in stamping, each participant got a vertex at each used group. With two participants that is the same as "everyone involved there"; with more, vertices without edges remained. Now a participant gets a vertex only where an event of the group lies on it.
 
 **Status:** built. The feature `KnitFeature` (token `Knit`) holds the references of the sheets in the order of selection and the result (`KnitResult::Sheet` or `Solid`); in the protocol `FeatureSpec::Knit { bodies, result, tolerance }`, in the file `knit` (with `tolerance` where it has one). A solid among the selected bodies is `Parameter.NotSheet`; the errors of the operation come as `Operation.Knit.*` with the sheet, the faces or the edges as objects. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face) and the choice of the result, which starts with "Surface body": a knit joins surfaces, and the solid is the choice for surfaces that close (it started with "Solid body" until 2026-11-29; bug report 2026-11-28-232058 took the failure of two open surfaces for a knit that cannot knit surfaces, and the text of `NotClosed` now names the other result). Part tests under `kernel/parts/knit/`: walls, bottom and lid as a solid (volume 2000), walls and bottom as a sheet, the same as a solid (fails with `NotClosed`), a bottom over half the base area (the long boundary edges are split: 15 edges, 10 vertices).
+
+**Intended:** whoever requests a solid and cannot get one receives an error with the open edges instead of a sheet.
 
 **Not planned in this step:** the merging of faces on the same surface (`merge_faces_along` exists; the faces keep their names here), several closed shells inside each other (cavity).
 

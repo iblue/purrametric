@@ -102,7 +102,8 @@ fn the_survey_of_a_knit_with_a_tolerance_groups_what_it_would_join_and_changes_n
     let apart = world.knit_survey(&sheets, None).expect("the table is built");
     assert_eq!(apart.groups, vec![vec![sheets[0]], vec![sheets[1]]]);
     let within = world.knit_survey(&sheets, Some(ACROSS)).expect("the table is built");
-    assert_eq!((within.groups, within.crossing), (vec![sheets.to_vec()], None));
+    assert_eq!(within.groups, vec![sheets.to_vec()]);
+    assert!(within.crossings.is_empty());
     assert_eq!(
         (world.bodies().live(), world.edges().live(), world.vertices().live()),
         before
