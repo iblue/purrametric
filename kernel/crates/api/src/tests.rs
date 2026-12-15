@@ -10,7 +10,7 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferCorner, ChamferMeasure,
     ChamferSet, CircularDirection, CircularSecond, ControlMove, ControlPlace, Coordinate, CurveFitView, CurveRebuild,
-    DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion,
+    DeleteFaceOption, Draft, EndCondition, ExtendEnd, ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing,
     FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind, FilletTransition,
     FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
     InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
@@ -7308,6 +7308,7 @@ fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_f
             .collect(),
         guides: Vec::new(),
         strength: 0.5,
+        fairing: Fairing::MeowNurbs,
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -7404,6 +7405,7 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
             .collect(),
         guides: Vec::new(),
         strength: 0.5,
+        fairing: Fairing::MeowNurbs,
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -7469,6 +7471,7 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
             .collect(),
         guides: vec![upright],
         strength,
+        fairing: Fairing::MeowNurbs,
     };
 
     // The rim and an edge between two walls branch at its top, and the operation says so; a strength above 1 fails
@@ -7522,8 +7525,76 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
         panic!("a file")
     };
     assert!(content.contains(r#""type":"meowNurbs""#) && content.contains(r#""continuity":"G3""#));
+    // (the default fairing is not written)
+    assert!(!content.contains("fairing"), "{content}");
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+}
+
+#[test]
+fn a_fill_by_the_thin_plate_keeps_its_fairing_through_the_file_and_takes_no_guides() {
+    // The open box of four walls, 10 high: its rim filled by the thin plate in tangency, a dome over the walls.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let edges = edges_of(&views[0]);
+    let rim: Vec<NameId> = edges
+        .iter()
+        .filter(|(edge, faces)| *faces == 1 && ui.text(*edge).contains("EndEdge("))
+        .map(|(edge, _)| *edge)
+        .collect();
+    assert_eq!(rim.len(), 4);
+    let fill = |guides: Vec<NameId>| FeatureSpec::MeowNurbs {
+        boundary: rim
+            .iter()
+            .map(|&piece| MeowPieceSpec {
+                piece,
+                continuity: ContinuityLevel::G1,
+            })
+            .collect(),
+        guides,
+        strength: 0.5,
+        fairing: Fairing::ThinPlate,
+    };
+    let (guided, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: fill(vec![rim[0]]),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &guided.features[2].status else {
+        panic!("{:?}", guided.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.GuidesWithThinPlate");
+    ui.send(RequestBody::EndPreview);
+    let spec = fill(Vec::new());
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(
+        built.features[2].status,
+        FeatureStatus::Ok,
+        "{:?}",
+        built.features[2].status
+    );
+    assert_eq!(built.features[2].spec, spec);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""fairing":"thinPlate""#), "{content}");
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
 }
 

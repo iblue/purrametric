@@ -532,6 +532,9 @@ impl Coded for ParameterError {
             ParameterError::StrengthOutOfRange { strength } => {
                 data.segment("StrengthOutOfRange").number(*strength);
             }
+            ParameterError::GuidesWithThinPlate => {
+                data.segment("GuidesWithThinPlate");
+            }
             ParameterError::DegreeOutOfRange { value } => {
                 data.segment("DegreeOutOfRange").index(*value);
             }

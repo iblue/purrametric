@@ -308,6 +308,8 @@ pub enum ParameterError {
         /// The strength, 0 (the guides do not draw the fill) to 1.
         strength: f64,
     },
+    /// meowNURBS: a fill faired by the thin plate has guides, which only the fairing meowNURBS draws a fill toward.
+    GuidesWithThinPlate,
     /// Construction point on a curve: the length of the curve does not converge to the resolution, so the place at a
     /// share of it is not known.
     LengthUnmeasured {

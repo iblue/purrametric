@@ -115,6 +115,7 @@ export * from './FaceLookView';
 export * from './FaceMesh';
 export * from './FaceMotion';
 export * from './FacesLookView';
+export * from './Fairing';
 export * from './FeatureCounters';
 export * from './FeatureEdit';
 export * from './FeatureLookView';

@@ -14,6 +14,7 @@ import type { ExtendShape } from "./ExtendShape";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FaceMotion } from "./FaceMotion";
+import type { Fairing } from "./Fairing";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
 import type { FilletSizeKind } from "./FilletSizeKind";
@@ -512,13 +513,18 @@ boundary: Array<NameId>, } | { "type": "meowNurbs",
  */
 boundary: Array<MeowPieceSpec>, 
 /**
- * The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none.
+ * The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none,
+ * and none with the thin plate.
  */
 guides: Array<NameId>, 
 /**
  * How strongly the guides draw the fill, 0 (not at all) to 1.
  */
-strength: number, } | { "type": "freeform", 
+strength: number, 
+/**
+ * What the fill is faired by.
+ */
+fairing: Fairing, } | { "type": "freeform", 
 /**
  * The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
  */

@@ -354,15 +354,18 @@ pub enum FeatureSpec {
     },
     /// A meowNURBS fill: a new surface body of one face on the fairest NURBS surface through a closed boundary of
     /// edges of bodies, curves of sketches and pieces of them, meeting the face beside each boundary edge of a surface
-    /// body with the continuity chosen for it, drawn toward the guides. Nothing is joined to the bodies whose edges are
-    /// named.
+    /// body with the continuity chosen for it, faired by meowNURBS (drawn toward the guides) or by the thin plate.
+    /// Nothing is joined to the bodies whose edges are named.
     MeowNurbs {
         /// The pieces of the boundary, in the order chosen; at least one.
         boundary: Vec<MeowPieceSpec>,
-        /// The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none.
+        /// The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none,
+        /// and none with the thin plate.
         guides: Vec<NameId>,
         /// How strongly the guides draw the fill, 0 (not at all) to 1.
         strength: f64,
+        /// What the fill is faired by.
+        fairing: Fairing,
     },
     /// Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved by entries,
     /// every held edge kept with its continuity to the face beside it. No object is created; without entries it is
@@ -2034,6 +2037,19 @@ pub struct ChamferSet {
     pub measure: ChamferMeasure,
 }
 
+/// What a fill is faired by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Fairing {
+    /// meowNURBS: the variation of curvature with a share of the plate, the continuity laid order by order; the
+    /// default of a new fill.
+    MeowNurbs,
+    /// The thin plate, the default fairing of the earlier application's fill: of one chain the fill of least bending,
+    /// of a ring the band of profiles from rim to rim. It takes no guides.
+    ThinPlate,
+}
+
 /// What a chamfer builds at a vertex where three of its chamfers of one convexity end and every sharp edge at it is cut.
 /// Where chamfers end together at any other vertex they cut each other pairwise, whatever the choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2422,6 +2438,25 @@ mod tests {
             };
             let json = serde_json::to_string(&spec).expect("a spec serializes");
             assert!(json.contains(&format!(r#""propagatesOver":"{wire}""#)), "{json}");
+            let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
+            assert_eq!(back, spec);
+        }
+    }
+
+    #[test]
+    fn a_fill_names_its_fairing_on_the_wire() {
+        for (fairing, wire) in [(Fairing::MeowNurbs, "meowNurbs"), (Fairing::ThinPlate, "thinPlate")] {
+            let spec = FeatureSpec::MeowNurbs {
+                boundary: vec![MeowPieceSpec {
+                    piece: NameId(2),
+                    continuity: ContinuityLevel::G1,
+                }],
+                guides: Vec::new(),
+                strength: 0.5,
+                fairing,
+            };
+            let json = serde_json::to_string(&spec).expect("a spec serializes");
+            assert!(json.contains(&format!(r#""fairing":"{wire}""#)), "{json}");
             let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
             assert_eq!(back, spec);
         }

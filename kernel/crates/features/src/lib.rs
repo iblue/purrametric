@@ -146,6 +146,7 @@ pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
+pub use pm_geometric_algorithms::Fairing;
 pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
 pub use project_curve::{CurveReport, FaceScope, ProjectCurveFeature, ProjectionSense};

@@ -12,9 +12,9 @@ use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_features::Located;
 use pm_features::{
     BooleanFeature, BooleanSpec, CopyOf, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption,
-    ExtendEnd, ExtendShape, ExtendSurfaceFeature, Feature, FeatureFailure, KnitFeature, KnitResult, MeowBoundary,
-    MeowNurbsFeature, MirrorFeature, Motion, OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice, Seed,
-    ThickenFeature, ThickenSide, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool,
+    ExtendEnd, ExtendShape, ExtendSurfaceFeature, Fairing, Feature, FeatureFailure, KnitFeature, KnitResult,
+    MeowBoundary, MeowNurbsFeature, MirrorFeature, Motion, OffsetSurfaceFeature, PlanarSurfaceFeature, PlaneChoice,
+    Seed, ThickenFeature, ThickenSide, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::Continuity;
@@ -320,8 +320,13 @@ impl Builder {
     }
 
     /// The guides of an old fill (`guides`: curves of sketches and edges) and their strength (`guideStrength`, by
-    /// default the strength of meowNURBS, which is the old default).
-    fn guides(&self, f: &OldFeature<'_>) -> Result<(Vec<Reference>, f64), TranslationError> {
+    /// default the strength of meowNURBS, which is the old default). The old fill drew only meowNURBS toward its
+    /// guides: of a fill by the thin plate they are judged and change nothing.
+    fn guides(&self, f: &OldFeature<'_>, fairing: Fairing) -> Result<(Vec<Reference>, f64), TranslationError> {
+        if fairing == Fairing::ThinPlate {
+            f.unused(&["guides", "guideStrength"]);
+            return Ok((Vec::new(), MEOW_STRENGTH_DEFAULT));
+        }
         let mut guides = Vec::new();
         for g in f.list("guides") {
             guides.push(self.curve(f, &g)?);
@@ -339,19 +344,28 @@ impl Builder {
             .unwrap_or(Continuity::G0))
     }
 
-    /// Judges the fairing of an old fill or of the fills of an old Delete Face (`fairing`, and `tension`, which the
-    /// old fill read for the minimum variation only): every fairing is translated as meowNURBS, the fill of this
-    /// kernel. Of the others (the thin plate, which the old fill took where the file names none, the minimum
-    /// curvature, the minimum variation) the kernel builds none; the surface of meowNURBS differs from theirs except
-    /// where every fairing gives the same, as on a planar hole.
-    fn fairing(f: &OldFeature<'_>) {
-        f.unused(&["fairing", "tension"]);
+    /// The fairing of an old fill or of the fills of an old Delete Face (`fairing`, and `tension`, which the old fill
+    /// read for the minimum variation only): the thin plate, which the old fill took where the file names none or
+    /// names `plate`, is the thin plate of the kernel, and meowNURBS meowNURBS. The minimum curvature and the minimum
+    /// variation, of which the kernel builds neither, are translated as meowNURBS, as before: they are the old thin
+    /// plate but for the energy of a height field (not decided).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a fairing the old fill did not know.
+    fn fairing(f: &OldFeature<'_>) -> Result<Fairing, TranslationError> {
+        f.unused(&["tension"]);
+        match f.text("fairing") {
+            None | Some("plate") => Ok(Fairing::ThinPlate),
+            Some("meowNURBS" | "curvature" | "variation") => Ok(Fairing::MeowNurbs),
+            Some(other) => Err(unsupported(format!("the fairing {other}"))),
+        }
     }
 
     /// An old `fill` as a meowNURBS through its edges (each with its continuity, else the feature's) and curves of
-    /// sketches (G0), drawn toward its guides; with `merge`, knit to the sheets its edges lie on.
+    /// sketches (G0), faired as the old one, drawn toward its guides by meowNURBS; with `merge`, knit to the sheets its
+    /// edges lie on.
     pub(super) fn fill(&mut self, f: &OldFeature<'_>) -> Step {
-        Builder::fairing(f);
+        let fairing = Builder::fairing(f)?;
         let default = Builder::feature_continuity(f)?;
         let mut boundary = Vec::new();
         let mut bordered: Vec<Name> = Vec::new();
@@ -376,12 +390,11 @@ impl Builder {
         if boundary.is_empty() {
             return Err(TranslationError::Unresolved("a fill without edges".into()));
         }
-        let (guides, strength) = self.guides(f)?;
+        let (guides, strength) = self.guides(f, fairing)?;
         let name = self.part.new_feature_name(Token::MeowNurbs);
         let before = self.body_names();
-        if let Err(failure) = self.add(Feature::MeowNurbs(MeowNurbsFeature::new(
-            name, boundary, guides, strength,
-        ))) {
+        let fill = MeowNurbsFeature::new(name, boundary, guides, strength).with_fairing(fairing);
+        if let Err(failure) = self.add(Feature::MeowNurbs(fill)) {
             return Ok(Err(failure));
         }
         let fill = self.left(&before, &[]);
@@ -599,10 +612,10 @@ impl Builder {
                 done[i] = true;
             }
         }
-        Builder::fairing(f);
+        let fairing = Builder::fairing(f)?;
         let default = Builder::feature_continuity(f)?;
         let spec = f.edges("edges")?;
-        let (guides, strength) = self.guides(f)?;
+        let (guides, strength) = self.guides(f, fairing)?;
         let continuity_of = |state: &pm_features::State, e: EdgeId| -> Continuity {
             let reach = locate::reach(state);
             spec.iter()
@@ -641,7 +654,7 @@ impl Builder {
                     .collect::<Result<Vec<_>, TranslationError>>()?;
                 let name = self.part.new_feature_name(Token::MeowNurbs);
                 let before = self.body_names();
-                let feature = MeowNurbsFeature::new(name, boundary, guides.clone(), strength);
+                let feature = MeowNurbsFeature::new(name, boundary, guides.clone(), strength).with_fairing(fairing);
                 if let Err(failure) = self.add(Feature::MeowNurbs(feature)) {
                     failed = Some(failure);
                     break;
@@ -671,7 +684,7 @@ impl Builder {
                     .collect::<Result<Vec<_>, TranslationError>>()?;
                 let name = self.part.new_feature_name(Token::MeowNurbs);
                 let before = self.body_names();
-                let feature = MeowNurbsFeature::new(name, boundary, guides.clone(), strength);
+                let feature = MeowNurbsFeature::new(name, boundary, guides.clone(), strength).with_fairing(fairing);
                 if let Err(failure) = self.add(Feature::MeowNurbs(feature)) {
                     return Ok(Err(failure));
                 }
@@ -1280,3 +1293,6 @@ fn holes(state: &pm_features::State, rest: &[Name], was_open: &[Vec3]) -> Vec<Ve
 mod shape_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fill_tests;

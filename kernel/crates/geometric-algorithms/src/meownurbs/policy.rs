@@ -110,6 +110,12 @@ pub struct Policy {
     /// A fill reaching farther off its edges' box than this share of its size
     /// is refused (continuity it cannot meet).
     pub far_off: f64,
+    /// The rectangle of a fill over a plane reaches this share of the domain's
+    /// extent past the domain on each side, and the tolerance besides, so that
+    /// the control points that shape the rim are not the clamped ends (a
+    /// rectangle or a band is the domain itself). The fill's surface spans
+    /// that rectangle. The earlier fill's value.
+    pub pad: f64,
     /// ... or missing its edges by more than this share of its size.
     pub far_dev: f64,
     /// ... or tangent to the faces beside it, where asked, only within this
@@ -175,7 +181,7 @@ pub struct Policy {
     pub dome_shape: f64,
     pub dome_regular: f64,
     /// A dome's rectangle reaches this share of the domain's extent past it
-    /// on each side (some spans).
+    /// on each side (some spans), room for its solve beyond the fill's surface.
     pub dome_pad: f64,
     /// A dome's rows weigh this much against the energy (their tolerances
     /// relative), their multipliers settled until they are within this share
@@ -361,6 +367,7 @@ impl Policy {
         kink_weight: 1e-3,
         kink_relax: 1.8,
         far_off: 1.0,
+        pad: 0.02,
         far_dev: 1e-3,
         g1_fail: 0.05,
         g1_tol: 1e-3,

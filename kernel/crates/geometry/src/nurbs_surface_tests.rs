@@ -1362,6 +1362,70 @@ fn the_two_halves_of_a_restriction_meet_in_the_same_line() {
     }
 }
 
+#[test]
+fn a_surface_made_over_a_region_is_its_data_restricted_there_both_ways() {
+    // Over a region inside the wave's range the surface is the wave's restriction along u and then along v.
+    let wave = wave();
+    let over = region(0.2, 0.8, 0.25, 0.5);
+    let part = NurbsSurface::new_over(
+        Arc::clone(wave.u_knots()),
+        Arc::clone(wave.v_knots()),
+        wave.points().to_vec(),
+        Vec::new(),
+        over,
+    )
+    .expect("regular");
+    assert!(part.u_knots().range() == (0.2, 0.8) && part.v_knots().range() == (0.25, 0.5));
+    let twice = wave
+        .restricted(ParameterAxis::U, 0.2, 0.8)
+        .and_then(|s| s.restricted(ParameterAxis::V, 0.25, 0.5))
+        .expect("regular");
+    assert!(largest_difference(&part, &twice, over) < 1e-12);
+    assert!(largest_difference(&part, &wave, over) < 1e-12);
+}
+
+#[test]
+fn a_surface_made_over_a_region_keeps_a_periodic_direction_whole() {
+    // The tube is periodic in u: over a region of all of u and a part of v it stays periodic, cut in v only.
+    let tube = tube();
+    let (u0, u1) = tube.u_knots().range();
+    let over = region(u0, u1, 0.3, 0.9);
+    let band = NurbsSurface::new_over(
+        Arc::clone(tube.u_knots()),
+        Arc::clone(tube.v_knots()),
+        tube.points().to_vec(),
+        Vec::new(),
+        over,
+    )
+    .expect("regular");
+    assert!(band.u_knots().is_periodic() && band.v_knots().range() == (0.3, 0.9));
+    assert!(largest_difference(&band, &tube, over) < 1e-12);
+}
+
+#[test]
+fn data_that_fold_beyond_a_region_make_a_regular_surface_over_it() {
+    // Quadratic in u, linear in v over [0, 1]²: the rows x = 0 and x = 1 run along +y, the last one along −y, so that
+    // y = v + u² (1 − 2v) and the normal (2 − 2u)(1 − 2u²) e_z vanishes along u = 1/√2. The whole is refused; the part
+    // up to u = 0.6 is regular and the same surface there.
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    ];
+    let whole = NurbsSurface::new(clamped(2, &[]), clamped(1, &[]), points.clone(), Vec::new());
+    assert!(matches!(whole, Err(NurbsError::Singular(_))), "{whole:?}");
+    let over = region(0.0, 0.6, 0.0, 1.0);
+    let part = NurbsSurface::new_over(clamped(2, &[]), clamped(1, &[]), points, Vec::new(), over).expect("regular");
+    let exact = |u: f64, v: f64| Vec3::new(2.0 * u - u * u, v + u * u * (1.0 - 2.0 * v), 0.0);
+    for (u, v) in [(0.25, 0.5), (0.6, 1.0), (0.0, 0.0), (0.4, 0.1)] {
+        assert!(part.eval(u, v).dist(exact(u, v)) < 1e-12, "at ({u}, {v})");
+    }
+    assert!(part.u_knots().range() == (0.0, 0.6));
+}
+
 /// A bicubic net of 7 × 7 control points over four equal knot intervals in each direction: a gentle wave, regular, with
 /// room for a moved control point to fold it.
 fn net_of_seven() -> (Arc<KnotVector>, Vec<Vec3>) {

@@ -15,8 +15,8 @@ use pm_features::{
     Draft as KernelDraft, DraftFeature, EditCurveFeature, EndCondition as KernelEnd, EndObject,
     ExtendEnd as KernelExtendEnd, ExtendShape as KernelExtendShape, ExtendSurfaceFeature,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, FaceMotion as KernelFaceMotion,
-    FaceScope, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl,
-    FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
+    FaceScope, Fairing as KernelFairing, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter,
+    FilletControl, FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry, FreeformFeature,
     FreeformFrame as KernelFreeformFrame, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
     HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
     HollowSide as KernelHollowSide, ImportFeature, KnitFeature, KnitResult as KernelKnitResult,
@@ -48,7 +48,7 @@ use pm_protocol::feature::{
     ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet, CircularDirection, CircularSecond,
     ControlMarkerView, ControlMove, ControlPlace as WireControlPlace, Coordinate, CurveFitView, CurvePreviewView,
     CurveRebuild, DeleteFaceOption, DeviationView, DirectionMarkerView, Draft, EditCurveView, EndCondition, ExtendEnd,
-    ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, FeatureParameter, FeatureSpec,
+    ExtendShape, ExtrudeExtent, ExtrudeStart, FaceMotion, Fairing, FeatureParameter, FeatureSpec,
     FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection, FilletPreviewView,
     FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, FreeformEdgeSpec, FreeformEdgeView,
     FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, GuideInfluence, HelixSize,
@@ -161,6 +161,22 @@ fn kernel_chamfer_corner(corner: ChamferCorner) -> KernelChamferCorner {
     match corner {
         ChamferCorner::Face => KernelChamferCorner::Face,
         ChamferCorner::Mitre => KernelChamferCorner::Mitre,
+    }
+}
+
+/// The wire form of what a fill is faired by.
+fn wire_fairing(fairing: KernelFairing) -> Fairing {
+    match fairing {
+        KernelFairing::MeowNurbs => Fairing::MeowNurbs,
+        KernelFairing::ThinPlate => Fairing::ThinPlate,
+    }
+}
+
+/// The kernel's fairing of a fill.
+fn kernel_fairing(fairing: Fairing) -> KernelFairing {
+    match fairing {
+        Fairing::MeowNurbs => KernelFairing::MeowNurbs,
+        Fairing::ThinPlate => KernelFairing::ThinPlate,
     }
 }
 
@@ -576,6 +592,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .collect(),
             guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
             strength: f.strength(),
+            fairing: wire_fairing(f.fairing()),
         },
         Feature::Freeform(f) => {
             let wire = |n: usize| u32::try_from(n).expect("a degree, a number of spans or an index fits 32 bits");
@@ -1838,6 +1855,7 @@ pub fn build_feature(
             boundary,
             guides,
             strength,
+            fairing,
         } => {
             if boundary.is_empty() {
                 return Err(Refusal::BadRequest(
@@ -1857,9 +1875,9 @@ pub fn build_feature(
                 .iter()
                 .map(|&id| reference(id, input, names))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(Feature::MeowNurbs(MeowNurbsFeature::new(
-                name, boundary, guides, *strength,
-            )))
+            Ok(Feature::MeowNurbs(
+                MeowNurbsFeature::new(name, boundary, guides, *strength).with_fairing(kernel_fairing(*fairing)),
+            ))
         }
         FeatureSpec::Freeform {
             faces,

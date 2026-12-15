@@ -290,6 +290,26 @@ pub trait OperationsWorld {
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError>;
 
+    /// A fill by the thin plate, the default fairing of the earlier application's fill: a sheet body of one face through
+    /// the closed boundary of `pieces` as [`OperationsWorld::meow_fill`] makes it, its surface of one chain the fill of
+    /// least bending, of two the band of profiles from rim to rim ([`pm_geometric_algorithms::thin_plate_fill`]); it
+    /// takes no guides. Returns the sheet.
+    ///
+    /// # Parameters
+    /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
+    /// - `name`: the name of the sheet, its face and each edge ([`MeowCell`]).
+    ///
+    /// # Preconditions
+    /// At least one piece; every edge is an edge of the world.
+    ///
+    /// # Errors
+    /// [`MeowError`]; the world is unchanged after an error.
+    fn thin_plate_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<BodyId, MeowError>;
+
     /// The bodies of the surface of a cage: one per component of `complex`, a solid where the component is closed and
     /// a sheet where it has a boundary; returns them in the order of the components.
     ///
@@ -3293,7 +3313,15 @@ impl OperationsWorld for World {
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError> {
-        meownurbs::meow_fill(self, pieces, guides, strength, name)
+        meownurbs::fill(self, pieces, meownurbs::Faired::MeowNurbs { guides, strength }, name)
+    }
+
+    fn thin_plate_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<BodyId, MeowError> {
+        meownurbs::fill(self, pieces, meownurbs::Faired::ThinPlate, name)
     }
 
     fn subd_bodies(&mut self, complex: &Complex, name: impl FnMut(SubdCell) -> Name) -> Vec<BodyId> {

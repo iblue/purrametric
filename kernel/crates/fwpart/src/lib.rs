@@ -22,7 +22,7 @@
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
 //! | `rib` | Rib: the curves of the open chains of its sketch, one Rib per side they grow to |
-//! | `fill` | meowNURBS, with a Knit after it for `merge` |
+//! | `fill` | meowNURBS of the old fairing, with a Knit after it for `merge` |
 //! | `helix` | Helix: the same curve on the circle the old one took, its start angle and its direction told in the frame the kernel gives the sketch (module `curves`) |
 //! | `projectCurve` | Project Curve, rebuilt per run between its corners as the old one was rebuilt as one NURBS |
 //! | `editCurve` | Edit Curve: its rebuild and its entries in the world as moves |
@@ -31,9 +31,11 @@
 //! | `pipeCut` | Pipe Cut: its edges, the faces of its names (the boundary of their union where a name is several faces), its radius (module `pipe_cut`) |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
-//! continuity or that of the feature; every fairing of the old fill is translated as meowNURBS (the thin plate, which
-//! the old fill took where the file names none, the minimum curvature and the minimum variation with its tension have
-//! no counterpart). With `merge`, the old fill was joined to the sheets its edges lie on, a solid where that closed
+//! continuity or that of the feature (`auto`, of parts from before a continuity was chosen, is that of the context: G0
+//! for the feature, the feature's for an edge), faired as the old one: the thin plate, which the old fill took where the file names none, by the fairing thin
+//! plate, meowNURBS by meowNURBS (drawn toward the guides, which the old fill read for meowNURBS only); the minimum
+//! curvature and the minimum variation with its tension, which the kernel does not build, as meowNURBS, as before.
+//! With `merge`, the old fill was joined to the sheets its edges lie on, a solid where that closed
 //! them: a Knit of those sheets and the fill after it, a solid where the knit sheet is closed. A Delete Face of the
 //! mode `fill` is a Delete Face, a meowNURBS per hole the deletion leaves (a closed chain of the new boundary edges;
 //! the two holes of one connected region of deleted faces are one band, a fill of both chains, where they border

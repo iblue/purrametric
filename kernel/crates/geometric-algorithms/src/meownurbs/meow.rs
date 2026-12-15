@@ -109,8 +109,6 @@ use super::spline_ls::{
 use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powi, root};
 use super::*;
 
-/// Rounds of the positions' multipliers.
-const POSITION_ROUNDS: usize = 10;
 /// Passes of the natural fill with its guides (their samples' nearest points
 /// found again after each).
 pub(super) const GUIDE_ROUNDS: usize = 3;
@@ -490,7 +488,7 @@ impl<'a> Meow<'a> {
                 tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect(),
             ],
         );
-        let goal = tol_of(self.f.size) * 0.05;
+        let goal = tol_of(self.f.size) * POSITION_GOAL;
         let rows = &self.rows;
         let y = {
             alm(

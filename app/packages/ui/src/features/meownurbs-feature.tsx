@@ -2,9 +2,10 @@
 // points where other curves cut them, filled with the fairest NURBS surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
 // G3), set in a list on the page, one row per piece, or for all pieces at once, or by a click on the tag with its
 // continuity at the middle of the piece in the 3D view; optional guide curves draw the fill toward them by a strength.
+// The fill is faired by meowNURBS or by the thin plate of the earlier application, which takes no guides.
 // Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
 // middle of a piece lies the kernel decides.
-import type { ContinuityLevel, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
+import type { ContinuityLevel, Fairing, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, inputView, viewMiddle, viewObjects } from '@purrametric/store';
 import { useId } from 'react';
 
@@ -32,6 +33,15 @@ export const DEFAULT_CONTINUITY: ContinuityLevel = 'G0';
 
 /** The strength of the guides of a new fill: the kernel's default, about half of the way to a guide. */
 export const DEFAULT_MEOW_STRENGTH = 0.5;
+
+/** The fairing of a new fill: meowNURBS, the kernel's default. */
+export const DEFAULT_FAIRING: Fairing = 'meowNurbs';
+
+/** The fairings the page offers, each by its name. */
+const FAIRING_OPTIONS: readonly { readonly value: Fairing; readonly label: MessageKey }[] = [
+  { value: 'meowNurbs', label: 'meowNurbs.fairing.meowNurbs' },
+  { value: 'thinPlate', label: 'meowNurbs.fairing.thinPlate' },
+];
 
 /** The code of the error of a strength outside 0 to 1. */
 const STRENGTH_FAILURE = 'Parameter.StrengthOutOfRange';
@@ -127,6 +137,16 @@ export function withPieceContinuity(spec: MeowSpec, piece: NameId, continuity: C
 }
 
 /**
+ * The parameters faired by `fairing`: by the thin plate without guides, which it does not take; the strength stays.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withFairing(spec: MeowSpec, fairing: Fairing): MeowSpec {
+  return { ...spec, fairing, guides: fairing === 'thinPlate' ? [] : spec.guides };
+}
+
+/**
  * The level after `continuity` in the order of the levels, after the highest the lowest again: what a click on the tag
  * of a piece makes of its continuity.
  *
@@ -173,7 +193,8 @@ export function continuityTags(
 
 /**
  * The parameters of a new fill: what the selection holds of edges and curves of sketches and pieces of either as its
- * boundary, in the order selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
+ * boundary, in the order selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`,
+ * `DEFAULT_FAIRING`.
  *
  * # Preconditions
  * None.
@@ -190,6 +211,7 @@ export function newMeowNurbs(state: AppState): MeowSpec {
       .map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
     guides: [],
     strength: DEFAULT_MEOW_STRENGTH,
+    fairing: DEFAULT_FAIRING,
   };
 }
 
@@ -250,6 +272,13 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
     <>
       <Section title="meowNurbs.section" icon="meowNurbs">
         <SelectionBox field={BOUNDARY} spec={spec} change={change} />
+        <ChoiceField<Fairing>
+          label="meowNurbs.fairing"
+          value={spec.fairing}
+          options={FAIRING_OPTIONS}
+          change={(fairing) => change(withFairing(spec, fairing))}
+        />
+        <div className="pm-note">{t('meowNurbs.fairingHint')}</div>
       </Section>
       <Section title="meowNurbs.continuity">
         <ChoiceField<ContinuityLevel | typeof MIXED>
@@ -275,18 +304,20 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
         <div className="pm-note">{t('meowNurbs.continuityHint')}</div>
         <div className="pm-note">{t('meowNurbs.tagsHint')}</div>
       </Section>
-      <Section title="meowNurbs.guides">
-        <SelectionBox field={GUIDES} spec={spec} change={change} />
-        <MeasureField
-          label="meowNurbs.strength"
-          number={{ type: 'strength' }}
-          unit="percent"
-          range="share"
-          value={spec.strength}
-          change={(strength) => change({ ...spec, strength })}
-          invalid={failure === STRENGTH_FAILURE}
-        />
-      </Section>
+      {spec.fairing === 'meowNurbs' && (
+        <Section title="meowNurbs.guides">
+          <SelectionBox field={GUIDES} spec={spec} change={change} />
+          <MeasureField
+            label="meowNurbs.strength"
+            number={{ type: 'strength' }}
+            unit="percent"
+            range="share"
+            value={spec.strength}
+            change={(strength) => change({ ...spec, strength })}
+            invalid={failure === STRENGTH_FAILURE}
+          />
+        </Section>
+      )}
     </>
   );
 }

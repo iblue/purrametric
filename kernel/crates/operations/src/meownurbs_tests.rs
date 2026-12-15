@@ -1,6 +1,7 @@
 //! Tests of the meowNURBS fill as an operation: a tangent cap on a tube that knits to it, a planar boundary that is a
 //! planar face, a boundary off every plane from curves, an open chain closed by a line, a closed curve without a
-//! period, the band between two circles one above the other, and the failures of the chains.
+//! period, the band between two circles one above the other, and the failures of the chains; by the thin plate the
+//! ruled band between two circles and the dome on a tube.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -357,4 +358,41 @@ fn the_ring_between_two_circles_one_above_the_other_is_a_band() {
         middle.max.x < 10.0 + 1e-3 && middle.min.z > -1e-3 && middle.max.z < 20.0 + 1e-3,
         "{middle:?}"
     );
+}
+
+#[test]
+fn the_ring_between_two_circles_by_the_thin_plate_is_ruled() {
+    // Held in position only, the profiles run straight from rim to rim: the cylinder between the circles, one face
+    // closed round them.
+    let mut world = World::new();
+    let band = world
+        .thin_plate_fill(&[circle(10.0, 0.0, 1), circle(10.0, 20.0, 2)], named)
+        .expect("a band");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let sheet = world.body(band);
+    assert_eq!((sheet.faces().count(), sheet.edges().count()), (1, 2));
+    let face = sheet.faces().next().expect("a face");
+    assert!(face.surface().periods().0.is_some(), "closed round the ring");
+    let cylinder = TAU * 10.0 * 20.0;
+    let area = face.area().expect("an area");
+    assert!((area - cylinder).abs() < 1e-5 * cylinder, "the band's area {area}");
+}
+
+#[test]
+fn the_tangent_cap_of_a_tube_by_the_thin_plate_is_its_dome_and_knits_to_it_tangent() {
+    // The dome of the plate over a disc of radius 10: its top 10 above the rim.
+    let mut world = World::new();
+    let body = tube(&mut world, 1, 10.0, -20.0, 20.0);
+    let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
+    let cap = world
+        .thin_plate_fill(&[whole(&world, rim, Continuity::G1)], named)
+        .expect("a cap");
+    let top = world.body(cap).faces().next().expect("a face").space_box().max.z;
+    assert!((top - 10.0).abs() < 1e-2, "the dome's top at {top}");
+    let knitted = world.knit(&[body, cap], false, None).expect("the cap shares the rim");
+    let joined = knitted.joined[0];
+    let measured = world.continuity(&[joined], Continuity::G1, &tolerances(), 64);
+    let measured = measured[0].as_ref().expect("measured");
+    let angle = measured.max[1].expect("the angle is measured");
+    assert!(angle < tolerances().angle, "the dome leaves the tube at {angle} rad");
 }

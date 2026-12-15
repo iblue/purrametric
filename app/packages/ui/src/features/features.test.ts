@@ -71,10 +71,12 @@ import {
   commonContinuity,
   continuityTags,
   DEFAULT_CONTINUITY,
+  DEFAULT_FAIRING,
   DEFAULT_MEOW_STRENGTH,
   newMeowNurbs,
   nextContinuity,
   withContinuity,
+  withFairing,
   withPieceContinuity,
 } from './meownurbs-feature';
 import { newPlanarSurface } from './planar-surface-feature';
@@ -2754,6 +2756,7 @@ describe('the meowNURBS feature', () => {
     ],
     guides: [8],
     strength: 0.5,
+    fairing: 'meowNurbs' as const,
   };
 
   it('starts from the selected curves of sketches, edges and the pieces of both, each in position only, without guides', () => {
@@ -2767,8 +2770,14 @@ describe('the meowNURBS feature', () => {
       ],
       guides: [],
       strength: DEFAULT_MEOW_STRENGTH,
+      fairing: DEFAULT_FAIRING,
     });
     expect(newMeowNurbs(stateWithFaces([1, 6])).boundary).toEqual([]);
+  });
+
+  it('drops the guides when faired by the thin plate, which takes none, and keeps them by meowNURBS', () => {
+    expect(withFairing(meow, 'thinPlate')).toEqual({ ...meow, fairing: 'thinPlate', guides: [] });
+    expect(withFairing({ ...meow, fairing: 'thinPlate' }, 'meowNurbs')).toEqual(meow);
   });
 
   it('is complete with a piece of a boundary, stands on the Surfaces tab alone and shows the result in full', () => {

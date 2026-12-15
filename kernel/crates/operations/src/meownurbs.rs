@@ -1,7 +1,9 @@
-//! The meowNURBS fill as an operation of the world ([`crate::OperationsWorld::meow_fill`]): a sheet body of one face
-//! on the fairest NURBS surface through a closed boundary of edges and curves, meeting the faces beside its edges
-//! with the continuity asked for per piece. The surface is solved by [`pm_geometric_algorithms::meow_fill`]; this
-//! module orders the boundary into chains, finds the faces beside, and builds the sheet.
+//! The fill as an operation of the world ([`crate::OperationsWorld::meow_fill`],
+//! [`crate::OperationsWorld::thin_plate_fill`]): a sheet body of one face on the fairest NURBS surface through a closed
+//! boundary of edges and curves, meeting the faces beside its edges with the continuity asked for per piece. The
+//! surface is solved by [`pm_geometric_algorithms::meow_fill`] or, faired by the thin plate,
+//! [`pm_geometric_algorithms::thin_plate_fill`]; this module orders the boundary into chains, finds the faces beside,
+//! and builds the sheet.
 //!
 //! | Step | What |
 //! |---|---|
@@ -11,7 +13,7 @@
 //! | 4 Closing | one open chain is closed by a line between its ends; one or two closed chains are filled |
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
-//! | 7 The fill | the surface by meowNURBS, then per piece its curve on the surface, and the sheet |
+//! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
 //!
 //! The world is changed only at step 6 or 7, and a fill that is no valid face is removed again.
 //!
@@ -175,15 +177,33 @@ struct Part {
 /// A chain: its parts in order, each with whether it runs along its curve.
 type Chain = Vec<(usize, bool)>;
 
-/// See [`crate::OperationsWorld::meow_fill`].
-pub(crate) fn meow_fill(
+/// How a fill is faired: by meowNURBS, drawn toward its guides by their strength, or by the thin plate, which takes
+/// no guides.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Faired<'a> {
+    /// meowNURBS ([`crate::OperationsWorld::meow_fill`]).
+    MeowNurbs {
+        /// The curves the fill is drawn toward.
+        guides: &'a [MeowGuide],
+        /// How strongly, 0 to 1.
+        strength: f64,
+    },
+    /// The thin plate ([`crate::OperationsWorld::thin_plate_fill`]).
+    ThinPlate,
+}
+
+/// See [`crate::OperationsWorld::meow_fill`] and [`crate::OperationsWorld::thin_plate_fill`].
+pub(crate) fn fill(
     world: &mut World,
     pieces: &[MeowPiece],
-    guides: &[MeowGuide],
-    strength: f64,
+    faired: Faired<'_>,
     mut name: impl FnMut(MeowCell<'_>) -> Name,
 ) -> Result<BodyId, MeowError> {
-    assert!(!pieces.is_empty(), "a meowNURBS fill is bounded by at least one piece");
+    assert!(!pieces.is_empty(), "a fill is bounded by at least one piece");
+    let (guides, strength): (&[MeowGuide], f64) = match faired {
+        Faired::MeowNurbs { guides, strength } => (guides, strength),
+        Faired::ThinPlate => (&[], 0.0),
+    };
     let mut parts: Vec<Part> = pieces.iter().map(|piece| part_of(world, piece)).collect();
     with_slivers(world, &mut parts);
     let chains = chains_of(&mut parts)?;
@@ -264,7 +284,11 @@ pub(crate) fn meow_fill(
                 .collect()
         })
         .collect();
-    let fill = pm_geometric_algorithms::meow_fill(&src, &loops, &guided).map_err(MeowError::Fill)?;
+    let fill = match faired {
+        Faired::MeowNurbs { .. } => pm_geometric_algorithms::meow_fill(&src, &loops, &guided),
+        Faired::ThinPlate => pm_geometric_algorithms::thin_plate_fill(&src, &loops),
+    }
+    .map_err(MeowError::Fill)?;
     built(world, &parts, &chains, fill, &mut name)
 }
 

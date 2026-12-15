@@ -1152,6 +1152,11 @@ export const en = {
   'meowNurbs.guidesHint':
     'Optional: pick curves of sketches, construction curves or edges inside the hole. The fill nestles to them but does not pass through them.',
   'meowNurbs.strength': 'Strength',
+  'meowNurbs.fairing': 'Fairing',
+  'meowNurbs.fairing.meowNurbs': 'meowNURBS',
+  'meowNurbs.fairing.thinPlate': 'Thin plate',
+  'meowNurbs.fairingHint':
+    'meowNURBS spreads the curvature evenly and meets the continuity order by order. The thin plate bends least, as the fill of the earlier application did, closes a ring with profiles from rim to rim and takes no guide curves.',
   'freeform.rebuildFace': 'Rebuild Face',
   'freeform.section': 'Freeform',
   'freeform.faces': 'Faces',
@@ -1788,6 +1793,8 @@ export const en = {
   'error.Parameter.HelixRadius':
     'The taper shrinks the helix to nothing: its radius at the end would be {n0} mm. Make the taper angle or the helix smaller, or taper it outward.',
   'error.Parameter.StrengthOutOfRange': 'The strength of the guides must lie between 0 and 1 (it is {n0}).',
+  'error.Parameter.GuidesWithThinPlate':
+    'A fill by the thin plate takes no guide curves. Remove the guide curves or choose the fairing meowNURBS.',
   'error.Parameter.DegreeOutOfRange': 'The degree of a net must lie between 1 and 11 (it is {n0}).',
   'error.Parameter.SpansOutOfRange': 'The number of spans of a net must lie between 1 and 50 (it is {n0}).',
   'error.Parameter.SpansBelowCubic':

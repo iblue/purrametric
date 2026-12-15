@@ -1,7 +1,9 @@
 //! The meowNURBS feature: a sheet of one face on the fairest NURBS surface through a closed boundary of edges of
-//! bodies, curves of sketches and pieces of either ([`OperationsWorld::meow_fill`]), meeting the face beside each
-//! boundary edge of a sheet with the continuity chosen for that piece, drawn toward optional guides by a strength. The
-//! fill is a new sheet; nothing is joined to the bodies whose edges were chosen.
+//! bodies, curves of sketches and pieces of either, meeting the face beside each boundary edge of a sheet with the
+//! continuity chosen for that piece. Its fairing decides the surface: meowNURBS ([`OperationsWorld::meow_fill`], the
+//! default), drawn toward optional guides by a strength, or the thin plate of the earlier application's fill
+//! ([`OperationsWorld::thin_plate_fill`]), which takes no guides. The fill is a new sheet; nothing is joined to the
+//! bodies whose edges were chosen.
 //!
 //! | Chosen | Adds |
 //! |---|---|
@@ -14,6 +16,7 @@
 use std::cmp::Ordering;
 
 use pm_expression::NumberKind;
+use pm_geometric_algorithms::Fairing;
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, compare_exact};
@@ -42,17 +45,18 @@ pub struct MeowBoundary {
 /// A meowNURBS fill through chosen edges and curves.
 ///
 /// Invariant: at least one piece of the boundary. Established by [`MeowNurbsFeature::new`]. That the strength lies in
-/// 0 to 1 is checked when it regenerates.
+/// 0 to 1, and that a fill by the thin plate has no guides, is checked when it regenerates.
 ///
 /// # Cost
-/// The header, the strength, a pointer and a level per piece and a pointer per guide: about 60 bytes plus 16 per
-/// piece and 8 per guide.
+/// The header, the strength, the fairing, a pointer and a level per piece and a pointer per guide: about 60 bytes plus
+/// 16 per piece and 8 per guide.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeowNurbsFeature {
     header: FeatureHeader,
     boundary: Vec<MeowBoundary>,
     guides: Vec<Reference>,
     strength: f64,
+    fairing: Fairing,
 }
 
 impl MeowNurbsFeature {
@@ -66,7 +70,8 @@ impl MeowNurbsFeature {
         EntityKind::Curve,
     ];
 
-    /// The feature named `name` (e.g. MeowNurbs 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    /// The feature named `name` (e.g. MeowNurbs 1, drawn with [`crate::Part::new_feature_name`]), not suppressed,
+    /// faired by meowNURBS ([`MeowNurbsFeature::with_fairing`] for the thin plate).
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
@@ -104,7 +109,33 @@ impl MeowNurbsFeature {
             boundary,
             guides,
             strength,
+            fairing: Fairing::MeowNurbs,
         }
+    }
+
+    /// The same feature faired by `fairing`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Continuity;
+    /// use pm_features::{Fairing, MeowBoundary, MeowNurbsFeature};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::MeowNurbs, 1);
+    /// let edge = Reference::restore(EntityKind::Edge, Name::numbered(None, Token::Line, 1));
+    /// let piece = MeowBoundary { piece: edge, continuity: Continuity::G1 };
+    /// let meow = MeowNurbsFeature::new(name, vec![piece], Vec::new(), 0.5);
+    /// assert_eq!(meow.fairing(), Fairing::MeowNurbs);
+    /// assert_eq!(meow.with_fairing(Fairing::ThinPlate).fairing(), Fairing::ThinPlate);
+    /// ```
+    pub fn with_fairing(mut self, fairing: Fairing) -> MeowNurbsFeature {
+        self.fairing = fairing;
+        self
+    }
+
+    /// What the fill is faired by.
+    pub fn fairing(&self) -> Fairing {
+        self.fairing
     }
 
     /// The name and whether the feature is suppressed.
@@ -163,19 +194,20 @@ impl MeowNurbsFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Checking** the strength: 0 to 1, a number.
+    /// 1. **Checking** the strength: 0 to 1, a number; a fill by the thin plate has no guides.
     /// 2. **The boundary:** every piece resolved with [`Need::Many`] to curves of sketches, edges and pieces of
     ///    either, double hits removed (the first keeps its continuity). An edge becomes [`MeowSource::Edge`] over its
     ///    range and a piece of one over the range of the piece, a curve of a sketch its whole entity in space and a
     ///    piece of one the curve over its range ([`MeowSource::Curve`] named after the entity or the piece, at the
     ///    linear resolution).
     /// 3. **The guides:** every reference resolved the same way, each hit its curve between its ends.
-    /// 4. **The fill** ([`OperationsWorld::meow_fill`]): a sheet `Body()` of one face `Face(sources of its boundary)`;
-    ///    every edge is `Copy(source)`.
+    /// 4. **The fill** ([`OperationsWorld::meow_fill`], by the thin plate [`OperationsWorld::thin_plate_fill`]): a
+    ///    sheet `Body()` of one face `Face(sources of its boundary)`; every edge is `Copy(source)`.
     /// 5. **Naming** at the end of the feature, as for every feature: the vertices.
     ///
     /// # Errors
-    /// [`ParameterError::StrengthOutOfRange`] for a strength outside 0 to 1; [`FeatureError::Reference`] for a
+    /// [`ParameterError::StrengthOutOfRange`] for a strength outside 0 to 1; [`ParameterError::GuidesWithThinPlate`]
+    /// for guides of a fill by the thin plate; [`FeatureError::Reference`] for a
     /// reference that does not resolve; [`FeatureError::Sketch`] for a point entity in the boundary
     /// ([`SketchError::WrongEntityKind`]) and for an entity without a valid curve; [`ParameterError::GuideNotCurve`]
     /// for a point entity as a guide; [`FeatureError::Operation`] with the error of the operation
@@ -190,6 +222,9 @@ impl MeowNurbsFeature {
             && compare_exact(strength, 1.0, "a strength as given, checked against its range") != Ordering::Greater;
         if !in_range {
             return Err(FeatureError::Parameter(ParameterError::StrengthOutOfRange { strength }));
+        }
+        if self.fairing == Fairing::ThinPlate && !self.guides.is_empty() {
+            return Err(FeatureError::Parameter(ParameterError::GuidesWithThinPlate));
         }
         let mut hits: Vec<(Located, Continuity)> = Vec::new();
         for (index, piece) in self.boundary.iter().enumerate() {
@@ -268,8 +303,10 @@ impl MeowNurbsFeature {
             MeowCell::Face(sources) => creator.created(Token::Face, sources.to_vec()),
             MeowCell::Edge(source) => creator.created(Token::Copy, vec![source.clone()]),
         };
-        ctx.operation(OperationKind::MeowFill, |world| {
-            world.meow_fill(&pieces, &guides, strength, name)
+        let fairing = self.fairing;
+        ctx.operation(OperationKind::MeowFill, |world| match fairing {
+            Fairing::MeowNurbs => world.meow_fill(&pieces, &guides, strength, name),
+            Fairing::ThinPlate => world.thin_plate_fill(&pieces, name),
         })
         .map(|_| ())
         .map_err(|error| {

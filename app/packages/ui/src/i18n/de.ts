@@ -1172,6 +1172,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.guidesHint':
     'Optional: Skizzenkurven, Konstruktionskurven oder Kanten im Loch wählen. Die Füllung schmiegt sich an sie an, geht aber nicht durch sie hindurch.',
   'meowNurbs.strength': 'Stärke',
+  'meowNurbs.fairing': 'Glättung',
+  'meowNurbs.fairing.meowNurbs': 'meowNURBS',
+  'meowNurbs.fairing.thinPlate': 'Dünne Platte',
+  'meowNurbs.fairingHint':
+    'meowNURBS verteilt die Krümmung gleichmäßig und hält die Stetigkeit Ordnung für Ordnung. Die dünne Platte biegt sich am wenigsten, wie die Füllung der früheren Anwendung, schließt einen Ring mit Profilen von Rand zu Rand und nimmt keine Leitkurven.',
   'freeform.rebuildFace': 'Fläche neu aufbauen',
   'freeform.section': 'Freiform',
   'freeform.faces': 'Flächen',
@@ -1853,6 +1858,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.HelixRadius':
     'Der Kegelwinkel lässt die Helix auf nichts schrumpfen: Ihr Radius am Ende wäre {n0} mm. Den Kegelwinkel verkleinern, die Helix kleiner machen oder sie nach außen kegelig machen.',
   'error.Parameter.StrengthOutOfRange': 'Die Stärke der Leitkurven muss zwischen 0 und 1 liegen (sie ist {n0}).',
+  'error.Parameter.GuidesWithThinPlate':
+    'Eine Füllung mit dünner Platte nimmt keine Leitkurven. Entferne die Leitkurven oder wähle die Glättung meowNURBS.',
   'error.Parameter.DegreeOutOfRange': 'Der Grad eines Netzes muss zwischen 1 und 11 liegen (er ist {n0}).',
   'error.Parameter.SpansOutOfRange':
     'Die Zahl der Abschnitte eines Netzes muss zwischen 1 und 50 liegen (sie ist {n0}).',

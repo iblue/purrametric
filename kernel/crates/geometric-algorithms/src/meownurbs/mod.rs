@@ -37,7 +37,9 @@ mod band;
 mod domain;
 mod dome;
 mod meow;
+mod plate;
 mod policy;
+mod profiles;
 mod spline_ls;
 mod support;
 
@@ -48,7 +50,7 @@ use pm_geometry::{
     ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
     SurfaceEval,
 };
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact};
 
 use band::Band;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
@@ -278,6 +280,43 @@ pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> 
     refine(&s, guides)
 }
 
+/// What a fill is faired by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Fairing {
+    /// meowNURBS: the variation of curvature with a share of the plate, the continuity laid order by order
+    /// ([`meow_fill`]); the default of a new fill.
+    #[default]
+    MeowNurbs,
+    /// The thin plate, the default fairing of the earlier application's fill: of one chain the fill of least bending
+    /// through it, of a ring the band of profiles from rim to rim ([`thin_plate_fill`]).
+    ThinPlate,
+}
+
+/// The fill by the thin plate bounded by one or two closed chains, each running with the fill on its left about the
+/// fill's outward side: of two chains (a ring) the band of profiles from rim to rim (see `profiles`), of one chain the
+/// fill of least bending (see `plate`). It takes no guides.
+///
+/// # Preconditions
+/// One or two chains of at least one piece each.
+///
+/// # Errors
+/// [`MeowFailure`] where no fill is built.
+///
+/// # Cost
+/// Of a ring the fit of its profiles round the ring; of one chain as [`meow_fill`], one factorization per round of
+/// its rows on each grid it refines through.
+pub fn thin_plate_fill(src: &MeowSource, loops: &[Vec<FillEdge>]) -> Result<MeowFill, MeowFailure> {
+    assert!(
+        matches!(loops.len(), 1 | 2) && loops.iter().all(|l| !l.is_empty()),
+        "a fill is bounded by one or two chains of at least one piece each"
+    );
+    let (chain, _, _) = chain_order(loops);
+    match loops {
+        [a, _] => profiles::profile_band(src, &chain, a.len()),
+        _ => plate::plate_fill(src, loops),
+    }
+}
+
 /// Spans along the domain's longer side at first. [`SPANS_MAX`] is the number of spans each way of the largest square
 /// grid: no grid takes more work to solve than that one ([`Grid::solve_work`]), and a first grid has at most twice
 /// as many along the longer side.
@@ -445,6 +484,15 @@ fn height_jet(s: &Surface, uv: Vec2, w: Vec3, a: Vec3, n: Vec3) -> (f64, f64) {
     (z2, (third + mixed).dot(n))
 }
 
+/// Rounds of the multipliers by which a fill meets the positions of its boundary at most, whatever its fairing: each
+/// round adds the positions' residuals to their targets, and a fill that does not settle in these is the best its grid
+/// gives (a finer one then follows).
+const POSITION_ROUNDS: usize = 10;
+
+/// The share of its tolerance ([`tol_of`]) to which the multipliers meet a fill's positions: far enough below it that
+/// the fill's deviation from its edges between the samples stays within the tolerance.
+const POSITION_GOAL: f64 = 0.05;
+
 /// The tolerance a fill of this size meets its edges within.
 fn tol_of(size: f64) -> f64 {
     (size * Policy::DEFAULT.fit_rel).max(LINEAR_RESOLUTION)
@@ -573,7 +621,7 @@ impl<'a> Setup<'a> {
             hi = v2(hi.x.max(q.x), hi.y.max(q.y));
         }
         let pad = match self.over {
-            Over::Plane => (hi - lo) * 0.02 + v2(self.tol, self.tol),
+            Over::Plane => (hi - lo) * Policy::DEFAULT.pad + v2(self.tol, self.tol),
             Over::Rectangle(_) | Over::Band(_) => v2(0.0, 0.0),
         };
         let dm = self.dm;
@@ -663,11 +711,7 @@ impl<'a> Setup<'a> {
     /// The grid for a span count along the longer side (and a share of them across the shorter side; at most twice
     /// the longest's spans in all).
     fn dims(&self, spans: usize) -> (usize, usize) {
-        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
-        let hs = (w.max(h) / spans as f64)
-            .min(w.min(h) * SPANS_START as f64 / (Policy::DEFAULT.spans_across * spans as f64))
-            .max(w.max(h) / (2.0 * SPANS_MAX as f64));
-        (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
+        grid_dims(self.hi.x - self.lo.x, self.hi.y - self.lo.y, spans)
     }
 
     /// The spans along the longer side for a domain: over a plane, curvature and up, about a dozen spans per edge at
@@ -804,6 +848,16 @@ impl<'a> Setup<'a> {
 /// Points per side of the net a fill is looked through for running back between its walls.
 const DIVE_SAMPLES: usize = 40;
 
+/// The spans along u and along v of a grid over a rectangle w × h for a span count along its longer side: the longer
+/// side's spans, and across the shorter side a share of them (`Policy::spans_across`), each span no shorter than the
+/// longer side over twice [`SPANS_MAX`]; at least two each way.
+fn grid_dims(w: f64, h: f64, spans: usize) -> (usize, usize) {
+    let hs = (w.max(h) / spans as f64)
+        .min(w.min(h) * SPANS_START as f64 / (Policy::DEFAULT.spans_across * spans as f64))
+        .max(w.max(h) / (2.0 * SPANS_MAX as f64));
+    (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
+}
+
 /// The diagonal of the box of points.
 fn diagonal(pts: &[Vec3]) -> f64 {
     let (mut lo, mut hi) = (
@@ -894,7 +948,7 @@ fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure>
     if out.dev > s.size * Policy::DEFAULT.far_dev || out.g1 > Policy::DEFAULT.g1_fail {
         return Err(MeowFailure::ContinuityNotMet);
     }
-    build(s, grid, out)
+    build(s.src, &s.chain, &s.dm, &s.poly, s.tol, grid, out)
 }
 
 /// A solved fill: control points, the boundary's deviation (G0), the worst G1 angle, and where it misses.
@@ -1187,9 +1241,20 @@ fn hint_at(grid: &Grid, feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t:
 }
 
 /// The fill's surface, refused where it runs far off its edges' box (continuity it cannot meet, e.g. tangent to
-/// walls standing round the gap).
-fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
-    let src = s.src;
+/// walls standing round the gap): the control points `out.x` of `grid` relative to the origin of `dm`, the fill
+/// trimmed by `poly` over the domain, solved to the tolerance `tol`. The surface spans the rectangle of a fill over a
+/// plane, the box of `poly` widened by `Policy::pad` of its extent and `tol`, within the grid's range
+/// ([`NurbsSurface::new_over`]): the grid of a rectangle, a band or a fill over a plane in full, of a dome all but the
+/// room it takes for its solve beyond, whose regularity is no part of the fill.
+fn build(
+    src: &MeowSource,
+    chain: &[FillEdge],
+    dm: &Domain,
+    poly: &Loops2,
+    tol: f64,
+    grid: &Grid,
+    out: &Solved,
+) -> Result<MeowFill, MeowFailure> {
     // (closed round u, the surface's control point i is the grid's function i + p, whose support starts at the knot
     // k_i of the period)
     let shift = if grid.period.is_some() { grid.p } else { 0 };
@@ -1197,11 +1262,10 @@ fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> 
     for iu in 0..grid.functions_u() {
         for iv in 0..grid.cv {
             let i = grid.idx(iu + shift, iv, 0);
-            ctrl.push(Vec3::new(out.x[i], out.x[i + 1], out.x[i + 2]) + s.dm.o);
+            ctrl.push(Vec3::new(out.x[i], out.x[i + 1], out.x[i + 2]) + dm.o);
         }
     }
-    let edge_pts: Vec<Vec3> = s
-        .chain
+    let edge_pts: Vec<Vec3> = chain
         .iter()
         .flat_map(|fe| {
             let ed = &src.edges[fe.edge];
@@ -1231,7 +1295,7 @@ fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> 
     let far = grid.within_intervals(0, FAR_PER_SPAN).into_iter().any(|u| {
         vs.iter().any(|&v| {
             let q = v2(u, v);
-            s.poly.contains(q) && !inside(grid.point(&out.x, &grid.at(q, 0), 0, 0) + s.dm.o)
+            poly.contains(q) && !inside(grid.point(&out.x, &grid.at(q, 0), 0, 0) + dm.o)
         })
     });
     if far {
@@ -1246,12 +1310,24 @@ fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> 
         ku.map_err(|_| MeowFailure::Surface)?,
         knots(&grid.kv, false).map_err(|_| MeowFailure::Surface)?,
     );
-    let surface = NurbsSurface::new(ku, kv, ctrl, Vec::new()).map_err(|_| MeowFailure::Surface)?;
+    let (mut box_lo, mut box_hi) = (v2(f64::MAX, f64::MAX), v2(f64::MIN, f64::MIN));
+    for q in poly.loops().iter().flatten() {
+        box_lo = v2(box_lo.x.min(q.x), box_lo.y.min(q.y));
+        box_hi = v2(box_hi.x.max(q.x), box_hi.y.max(q.y));
+    }
+    let margin = (box_hi - box_lo) * Policy::DEFAULT.pad + v2(tol, tol);
+    let (u0, u1) = (grid.ku[grid.p], grid.ku[grid.ku.len() - 1 - grid.p]);
+    let (v0, v1) = (grid.kv[grid.p], grid.kv[grid.kv.len() - 1 - grid.p]);
+    let region = Box2::new(
+        v2((box_lo.x - margin.x).max(u0), (box_lo.y - margin.y).max(v0)),
+        v2((box_hi.x + margin.x).min(u1), (box_hi.y + margin.y).min(v1)),
+    );
+    let surface = NurbsSurface::new_over(ku, kv, ctrl, Vec::new(), region).map_err(|_| MeowFailure::Surface)?;
     Ok(MeowFill {
         surface,
         deviation: out.dev,
-        tolerance: s.tol,
-        outward: s.poly.area() >= 0.0,
+        tolerance: tol,
+        outward: poly.area() >= 0.0,
     })
 }
 

@@ -36,7 +36,7 @@ use pm_features::{
     BugSink, BuildDirection, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     CircularSecond, ControlMove, ControlPlace, Coordinate, CutWithSurfaceFeature, DeleteBodyFeature, DeleteFaceFeature,
     DeleteFaceOption, Draft, DraftFeature, EditCurveFeature, EndCondition, EndObject, ExtendEnd, ExtendShape,
-    ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Feature,
+    ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceMotion, FaceScope, Fairing, Feature,
     FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, FreeformCondition, FreeformEntry,
     FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart,
     HollowFeature, HollowSide, ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind,
@@ -838,6 +838,8 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guides: Vec<ReferenceFile>,
         strength: f64,
+        #[serde(default, skip_serializing_if = "FairingFile::is_default")]
+        fairing: FairingFile,
     },
     /// Added without a new version of the format: an older kernel refuses a file with a Freeform as an unknown
     /// feature. `direction` absent takes the default direction; `edges` and `edits` absent are empty.
@@ -1276,6 +1278,39 @@ impl PropagatesOverFile {
             (false, _) => Propagation::None,
             (true, PropagatesOverFile::BodyAsGiven) => Propagation::BodyAsGiven,
             (true, PropagatesOverFile::BodyAsRounded) => Propagation::BodyAsRounded,
+        }
+    }
+}
+
+/// What a fill is faired by. The default, meowNURBS, is not written, so that files written before the choice existed
+/// read as they were, and files that keep the default stay as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FairingFile {
+    #[default]
+    MeowNurbs,
+    ThinPlate,
+}
+
+impl FairingFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        *self == FairingFile::MeowNurbs
+    }
+
+    /// The fairing of a feature for the file.
+    fn of(fairing: Fairing) -> FairingFile {
+        match fairing {
+            Fairing::MeowNurbs => FairingFile::MeowNurbs,
+            Fairing::ThinPlate => FairingFile::ThinPlate,
+        }
+    }
+
+    /// The fairing of the feature this file names.
+    fn fairing(self) -> Fairing {
+        match self {
+            FairingFile::MeowNurbs => Fairing::MeowNurbs,
+            FairingFile::ThinPlate => Fairing::ThinPlate,
         }
     }
 }
@@ -4241,6 +4276,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
             strength: f.strength(),
+            fairing: FairingFile::of(f.fairing()),
         },
         Feature::Freeform(f) => FeatureFile::Freeform {
             name: table.name(f.header().name()),
@@ -6499,6 +6535,7 @@ impl<'f> NameReader<'f> {
                 boundary,
                 guides,
                 strength,
+                fairing,
                 ..
             } => {
                 if boundary.is_empty() {
@@ -6519,7 +6556,9 @@ impl<'f> NameReader<'f> {
                     .iter()
                     .map(|r| self.reference(r))
                     .collect::<Result<Vec<_>, _>>()?;
-                Feature::MeowNurbs(MeowNurbsFeature::new(self.at(*name)?, boundary, guides, *strength))
+                Feature::MeowNurbs(
+                    MeowNurbsFeature::new(self.at(*name)?, boundary, guides, *strength).with_fairing(fairing.fairing()),
+                )
             }
             FeatureFile::Freeform {
                 name,

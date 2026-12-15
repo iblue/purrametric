@@ -1,6 +1,6 @@
 //! Tests of the meowNURBS feature over the part: its parameters and references, what it consumes, the checks before
-//! the operation (the strength, a point entity in the boundary or as a guide), and that a failure of the fill reaches
-//! the part as the error of the operation.
+//! the operation (the strength, a point entity in the boundary or as a guide, guides of a fill by the thin plate), that a
+//! failure of the fill reaches the part as the error of the operation, and the dome the thin plate puts on open walls.
 
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -13,8 +13,8 @@ use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part};
 use crate::tests::{created, rectangle};
 use crate::tool_tests::{reference, sketch_on};
 use crate::{
-    BasePlane, Feature, FeatureError, MeowBoundary, MeowNurbsFeature, OperationError, OperationKind, ParameterError,
-    Part,
+    BasePlane, Fairing, Feature, FeatureError, MeowBoundary, MeowNurbsFeature, OperationError, OperationKind,
+    ParameterError, Part,
 };
 
 /// Every reference of `references` with the continuity `continuity`.
@@ -258,4 +258,50 @@ fn the_pieces_of_sides_that_run_on_beyond_the_corners_bound_the_fill_between_the
     for (corner, (x, y)) in corners.iter().zip(square) {
         assert!(corner.coincides(Vec3::new(x, y, 0.0), 1e-9), "{corners:?}");
     }
+}
+
+/// Inserts a fill faired by `fairing` and regenerates it; its index or the error.
+fn faired(
+    part: &mut Part,
+    boundary: Vec<MeowBoundary>,
+    guides: Vec<Reference>,
+    fairing: Fairing,
+) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::MeowNurbs);
+    let fill = MeowNurbsFeature::new(name, boundary, guides, MEOW_STRENGTH_DEFAULT).with_fairing(fairing);
+    let at = part.insert(Feature::MeowNurbs(fill));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+#[test]
+fn the_rim_of_open_walls_gets_a_dome_by_the_thin_plate() {
+    // The walls stand round the gap below its rim: the thin plate closes it with a dome tangent to them, higher in its
+    // middle than the rim.
+    let mut part = box_walls();
+    let rim = rim(&part);
+    let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G1);
+    let at = faired(&mut part, boundary, Vec::new(), Fairing::ThinPlate).expect("a dome");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let cap = *state.bodies().last().expect("the cap");
+    assert_eq!(world.body(cap).edges().count(), 4);
+    let face = world.body(cap).faces().next().expect("a face");
+    let pm_geometry::Surface::Nurbs(surface) = face.surface() else {
+        panic!("a NURBS surface");
+    };
+    let top = surface.points().iter().fold(f64::MIN, |m, p| m.max(p.z));
+    assert!(top > 10.5, "the dome's highest control point at {top}");
+}
+
+#[test]
+fn a_fill_by_the_thin_plate_takes_no_guides() {
+    let mut part = box_walls();
+    let rim = rim(&part);
+    let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G0);
+    let guide = reference(&part, &rim[0]);
+    let error = faired(&mut part, boundary, vec![guide], Fairing::ThinPlate).expect_err("guides");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::GuidesWithThinPlate)),
+        "{error:?}"
+    );
 }

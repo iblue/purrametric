@@ -1,6 +1,6 @@
 # meowNURBS
 
-**Status: the earlier implementation is ported as it was (decided by the user on 2026-11-28: port first, clean up afterwards).** Ported: the solver over a plane and over the rectangle of four corners, one chain or two over a plane (a ring trimmed by both), guides, the planar case, the operation and the feature. The band of a ring the plane does not hold (section 8) is built in the solver of the port, not ported from the earlier band. Not ported: Delete Face › Delete and Fill. The principle and the open points below are not signed off; they are the target of the cleanup, which replaces the thresholds of the port by rules.
+**Status: the earlier implementation is ported as it was (decided by the user on 2026-11-28: port first, clean up afterwards).** Ported: the solver over a plane and over the rectangle of four corners, one chain or two over a plane (a ring trimmed by both), guides, the planar case, the operation and the feature. The band of a ring the plane does not hold (section 8) is built in the solver of the port, not ported from the earlier band. The thin plate, the other fairing of the earlier fill (section 9), is rebuilt on the solver of the port with that fill's rules and thresholds. Not ported: Delete Face › Delete and Fill. The principle and the open points below are not signed off; they are the target of the cleanup, which replaces the thresholds of the port by rules.
 
 This document specifies the feature meowNURBS: a filled surface that closes a closed boundary of edges and curves with the fairest NURBS surface through it, meeting the faces beside its edges with the continuity asked for per edge (G0 to G3). The algorithm comes from an earlier code base of the same author (the fairing "meowNURBS" of its Filled Surface). This document takes over its principle and replaces what it decided case by case. The other surface features are specified in [surface-features.md](surface-features.md); the result is checked by the continuity measurement of the tab Evaluate (`pm-analysis`, module `continuity`). How the code is documented is described in [writing-docs.md](writing-docs.md).
 
@@ -11,6 +11,8 @@ A command **meowNURBS** in the tab "Surfaces". Its input:
 - **Boundary:** edges of bodies, curves of sketches and construction curves (each a piece per piece of its chain, [curve-features.md](curve-features.md), principle 6) that connect at their end points into one closed chain. Two ends meet where they lie within the sum of their tolerances (at most what a vertex holds), by the same rule as the boundary of a planar surface: edges of different sheets meet where their ends meet, without a vertex in common.
 - **Continuity per piece of the boundary:** G0 (position), G1 (tangent), G2 (curvature), G3 (rate of curvature). G1 and up need the face beside the piece: a boundary edge of a sheet (one face) has it. An edge of a solid (two faces) or a sketch curve has none, and only G0 is offered there.
 - **Guides** (optional): curves of sketches and edges inside the hole, with one **strength** from 0 to 1. The fill is drawn toward them, not through them. A construction curve is a guide as well, among them an Edit Curve shaped by its control points ([edit-curve.md](edit-curve.md); [curve-features.md](curve-features.md), principle 6).
+
+- **Fairing:** meowNURBS (the default) or the thin plate of the earlier application's fill (section 9).
 
 Its result is a new sheet body with one face on a NURBS surface. The edges of the fill keep the curves of the boundary, so Knit joins the fill with the sheets beside it into one sheet or a solid.
 
@@ -122,6 +124,8 @@ The grid is refined while it misses the tolerances and has not reached its large
 
 Fills that today need more than one grid get other grids, so their surfaces change within the tolerance, and some that fail today may build.
 
+**The surface's part of the grid.** The grid's rectangle over a plane reaches past the domain by a share of its extent and the tolerance (`Policy::pad`, 0.02, the earlier fill's value), so that the control points that shape the rim are not the clamped ends; over a rectangle or a band it is the domain. A dome's rectangle reaches further (`Policy::dome_pad`, 0.15), room for a fill that runs on past its rim. Every fill's surface spans the rectangle of its kind of domain, the box of the domain's outline widened by `Policy::pad` and the tolerance, within its grid (`NurbsSurface::new_over`), and is checked for regularity there only: a dome's surface is cut back to it, and the dome may fold in the room beyond without being refused for it (the end cap of a sweep in the earlier corpus). The surface of every other fill is its grid, as before: a Surface Sketch may draw past the face on it (*decided on 2026-12-15 on the user's instruction to decide alone; the first rule, the outline's box widened by half its longest side, cut the surface a Surface Sketch of a part test drew on*).
+
 ### 8. A ring: over its plane or over its band
 
 **Status: built without the user's sign-off (the translation of the earlier files needs it), to be confirmed.**
@@ -142,6 +146,68 @@ Fills that today need more than one grid get other grids, so their surfaces chan
 | the ring is held beyond position and is narrower than p + 1 spans of the largest grid | the band |
 | the chains lie on each other | `NoDomain` |
 
+### 9. The fairing: meowNURBS or the thin plate
+
+**Status: built; signed off on the user's instruction to decide alone (2026-12-15).**
+
+**Rule: a fill is faired by meowNURBS (sections 1 to 8, the default of a new fill) or by the thin plate, the default fairing of the earlier application's fill, which builds the surface that application built: of one chain the fill of least bending through it, its derivatives across set as there (9.2); of a ring the band of profiles from rim to rim (9.1).** The thin plate takes no guides: a fill by the thin plate with guides fails (`Parameter.GuidesWithThinPlate`). Both fairings share the steps of the operation (the pieces, the slivers, the chains, the closing line of one open chain, the direction, the plane of a planar chain whose faces beside the plane keeps the continuity of) and the sheet they build, and both build one face.
+
+| Fill | meowNURBS | thin plate |
+|---|---|---|
+| one planar chain the plane keeps the continuity of | the plane | the plane |
+| one chain | sections 1 to 7 | the height field, the dome or the full plate (9.2) |
+| two chains (a ring) | over the plane or the band (section 8) | the band of profiles (9.1) |
+| guides | drawn toward them (section 6) | fails |
+
+The earlier application's other fairings, the minimum curvature and the minimum variation with its tension, differ from the thin plate in the energy of the height field only (rings, domes and the full plate are the thin plate's in that application); they are not built, and the translation keeps translating them as meowNURBS, as before (not decided, see the plan).
+
+#### 9.1 The band of profiles
+
+**Rule: per place round the ring the band is the profile from chain a's point there to chain b's, the Hermite curve that leaves each rim as the continuity asked for there says.** The vertices of the two chains correspond as over the band of section 8 (each chain by length, by the anchors, else by the turn of least twist); between two vertices a piece's parameter is linear in the place, as in the earlier band, so that the rims' points, and with them the profiles, are as smooth round the ring as the pieces are. (Linear between the entries of the band's table of lengths, the rows had a kink at every entry, and the fit round the ring did not converge on rims of uneven speed.) The profile is a Bézier curve across the band: of degree 1 where every piece is held in position only (the band is ruled), 3 where some piece is held in tangency, 5 where some piece is held in curvature; a piece held in G3 is met in G2, as the earlier band met it.
+
+| At a place of a rim | The profile there leaves the rim |
+|---|---|
+| the piece is held in position only, or has no face beside | along the chord to the other rim's point, at its length |
+| the piece is held in tangency | in the face's tangent plane, across the rim away from the face, turned along the rim toward the other rim's point by at most 45°; at the speed of the chord's share along that direction, at least a quarter of the chord |
+| the piece is held in curvature | as held in tangency, its second derivative the face's normal curvature along that direction (its tangential part zero) |
+
+| At a vertex of a rim | The profiles beside it |
+|---|---|
+| the same edge on both sides (a closed edge's own ends) | nothing changes |
+| a joint: the rim runs on (the kernel's rule of tangent chains) and the two pieces do not agree to the second order over the longer one's chord within the tolerance of the vertex (the kernel's rule of continuity) | stand square across the rim at the joint and turn along it from the middle of each piece on (a quintic smoothstep over its first half) |
+| a held piece meets a held one | both come to the mean of their derivatives at the vertex, over 0.3 of each piece |
+| a piece held in position only meets a held one | it takes the held one's derivative at the vertex, over half of its piece |
+| two pieces held in position only | nothing: both leave along their chords, which meet |
+
+So the derivatives across are continuous round each rim, and the band is one surface. The control points of the profiles at every place round the ring are fitted by one periodic cubic spline of the kernel's fit (`Nurbs::fit_closed`), to its accuracy at the rims and to a millionth of the band's width at the inner rows (tangent and curvature data of the faces beside); the band is the NURBS surface of those rows, closed round the ring over its length and of the profile's degree across its width. The kernel's surfaces are C2 within a face, so where a row turns at a vertex (a corner of a rim whose faces differ) the fit refines there instead of breaking, as the earlier band broke its rows into C0 pieces; a corner of a rim that the fit cannot follow within its spans fails as `Surface`. The constants are the earlier band's (45°, a quarter of the chord, 0.3 and half of a piece, a millionth of the width).
+
+| Ring | Result |
+|---|---|
+| both rims held in position only (two chains with sliver gaps, a frustum) | ruled |
+| rims tangent to their caps (a round's band between two planes) | cubic or quintic profiles bulging out of the caps' planes by the speed of a quarter of the chord |
+| a rim held in tangency, the other in position | cubic, leaving the held rim along its face, arriving along the chord |
+| the chains lie on each other | `NoDomain` |
+| the profiles cross or stand still | `ContinuityNotMet` (held beyond position), `Folds` (position only) |
+
+#### 9.2 The thin plate of one chain
+
+**Rule: the fill of one chain by the thin plate minimizes the plate's energy (the second derivatives) over its plane, its derivatives across the held edges set by the earlier application's case of the chain and the faces beside.** The chain is projected onto its plane as for meowNURBS (a chain of four corners whose plane keeps less than half of it onto the rectangle of its sides); the degree is 3, 5 where some piece is held in curvature. Near a corner whose faces differ the fill is held in position only, near any vertex at most in tangency (within a span).
+
+| The chain and the faces beside | The fill |
+|---|---|
+| over its plane, without a kink, every face beside a held piece leaning on the plane (its normal within 78.5° of the plane's, a cosine of 0.2) | a height field over the plane: S = O + u e1 + v e2 + h N, the heights of least plate energy; G1 the height's slope across from the face's tangent plane, G2 and G3 from its curvature, met in least squares by their tolerances, the weight of the rows growing tenfold while they gain |
+| without a kink, every held piece's wall standing round the gap (leaving the edge within 0.7 rad of the plane's normal, toward the fill's side) | a dome: all three coordinates free, the derivative across each held edge prescribed as twice the wall's direction, the energy of the order of the continuity plus one (the plate for G1), its rows met exactly; the parameters fold at the rim, a dome that folds them inside is refused |
+| otherwise (a kink, walls leaning away, a rectangle) | the full plate: all three coordinates free, its rows met exactly by their multipliers (the derivatives across along the faces' normals), each sample moved to its point's foot on the fill |
+
+Every solver's energy is integrated inside the chain's outline at 16 points per span of the first grid along each piece (two per side of the dome's sub-cells, at least 32 per piece), the outline of the earlier dome. A coarser polygon leaves the crescent between it and the rim, where the rim's rows sit, all but free of the energy: with 32 points per piece the cap of a sphere sank 0.6 % below the plate's paraboloid. The grid is refined as meowNURBS refines its own (section 7): from 16 spans, every knot interval where the fill misses its edges (a height field or a dome also tangency within 10⁻³ rad) is halved, with samples as fine as the intervals there, until it misses nowhere or the next grid would take more work than the largest square one of 72 spans. (The earlier fill's even refinement by 1.5 with a gain of a quarter missed the tolerance of some fills whose miss lay at one place.) The fill's surface is the grid's part over its outline (section 7). The best grid's fill is refused (`ContinuityNotMet`) where it lies farther than 10⁻³ of its size from its edges, misses tangency by more than 0.05 rad or runs far off its edges' box. The thresholds are the earlier application's, held by the policy of the port (section "What the earlier implementation decided case by case"), to be replaced by rules with those of meowNURBS.
+
+| Case | Result |
+|---|---|
+| the tangent cap of a tube (a circle, walls below it) | the dome: over a disc of radius R the plate's polynomial h = (R² − r²) / R, its top R above the rim |
+| the tangent cap of a sphere's cap (the faces lean on the plane) | the height field: the plate's paraboloid R² / (2 z₀) above the rim |
+| a rim held by a standing wall on one half and by a slope 60° off the plane's normal on the other | the full plate |
+| a planar hole of a planar face | the plane (the operation, before any solver) |
+
 ## Cases
 
 | Boundary | Continuity | Result |
@@ -161,6 +227,10 @@ Fills that today need more than one grid get other grids, so their surfaces chan
 | the fill folds over itself | | `Folds` |
 | two closed chains (a ring) the plane holds | G0 to G3 per edge | trimmed by both chains over the plane (section 8) |
 | two closed chains the plane does not hold (a tube's piece, one outline to another behind it) | G0 to G3 per edge | the band, periodic round the ring and not trimmed (section 8) |
+| by the thin plate: two closed chains | G0 to G3 per edge | the band of profiles (section 9.1) |
+| by the thin plate: one chain over walls standing round its gap | G1 and up | the dome (section 9.2) |
+| by the thin plate: one chain whose faces beside lean on its plane | G0 to G3 per edge | the height field (section 9.2) |
+| by the thin plate, with guides | | `Parameter.GuidesWithThinPlate` |
 
 ## Layers
 
@@ -168,11 +238,11 @@ Fills that today need more than one grid get other grids, so their surfaces chan
 |---|---|
 | `pm-numerics` | the banded Cholesky decomposition (`SymmetricEnvelope`, exists); Gauss-Legendre points per cell for the energy, if the quadrature does not yet offer a fixed rule |
 | `pm-geometry` | B-spline bases with derivatives (exists), `NurbsSurface` (exists), the third-order term of a surface along a curve on it |
-| `pm-geometric-algorithms` | the fill itself: boundary pieces as geometry (curve and range, the surface beside with its PCurve, the side, the continuity), guides as curves; out: the `NurbsSurface`, the PCurve of every piece, the measured deviations. No topology |
+| `pm-geometric-algorithms` | the fill itself: boundary pieces as geometry (curve and range, the surface beside with its PCurve, the side, the continuity), guides as curves; out: the `NurbsSurface`, the PCurve of every piece, the measured deviations; by meowNURBS (`meow_fill`) or by the thin plate (`thin_plate_fill`: the band of profiles, the height field, the dome, the full plate). No topology |
 | `pm-operations` | the chain from edges and curves (order, direction, closing), the sheet body with tolerant edges, the error per piece |
-| `pm-features` | the feature: references (boundary, continuity per piece, guides, strength), names (the face `Fill`, its edges after the boundary) |
+| `pm-features` | the feature: references (boundary, continuity per piece, guides, strength), its fairing, names (the face `Fill`, its edges after the boundary) |
 | `pm-protocol`, `pm-api` | the parameters and errors of the feature |
-| UI | a feature module: the field of the boundary, the continuity of each piece as a tag at it in the view (a click cycles G0, G1, G2, G3) and a setting for all pieces, the field of the guides with the strength, the preview; i18n English and German |
+| UI | a feature module: the field of the boundary, the fairing, the continuity of each piece as a tag at it in the view (a click cycles G0, G1, G2, G3) and a setting for all pieces, the field of the guides with the strength (by meowNURBS only), the preview; i18n English and German |
 
 The earlier implementation was one crate of operations with its own least squares; its tests are rebuilt here from the features of this kernel (the parts of the earlier code base have another file format):
 
@@ -203,6 +273,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 5. The operation and the feature, protocol, UI (tab "Surfaces", the tags of the continuity, preview), part tests.
 6. Guides.
 7. Rings (section 8, built), open point 6 (Delete Face › Delete and Fill), if signed off.
+8. The fairing thin plate (section 9), built.
 
 ## Open points
 
@@ -215,6 +286,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`. **Built (2026-11-29):** the score of a plane counts at every corner the wedge it shows (section 1, the wedge at a corner); the steps over the tilts are still those of the earlier implementation.
 8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.
 9. **Refinement (section 7), to be measured when built:** whether halving by the direction of the piece converges for edges oblique to the grid; whether neighbouring intervals of very different lengths harm the system (then an interval is also halved when a neighbour is less than half as long); and how long a fill that cannot meet its tolerance takes to reach the cost limit.
+10. **The thin plate's thresholds (section 9).** The thin plate keeps the earlier fill's case split and thresholds: the height field where the faces lean on the plane at more than a cosine of 0.2, the dome where the walls stand within 0.7 rad of its normal, the dome's derivative across twice the wall's direction, the soft rows of the height field, the band's speed of a quarter of the chord and its easings at vertices. They are what the translation of the old parts needs; their rule, together with those of meowNURBS, is the target of the cleanup. The earlier fill's minimum curvature and minimum variation (the height field of another energy) are not built.
 
 ## What the earlier implementation decided case by case
 
