@@ -1831,7 +1831,7 @@ impl GuidedLoftSurface {
     /// Enclosures over `region` of the coordinates of every ∂uⁱ ∂vʲ S with 1 ≤ i + j ≤ 4 of S = A + M X + c (see
     /// [`GuidedLoftSurface::bounds_of_piece`]): ∂uⁱ ∂vʲ S = Σₖ C(j, k) M⁽ʲ⁻ᵏ⁾ ∂uⁱ ∂vᵏ X + δᵢ₀ (A⁽ʲ⁾ + c⁽ʲ⁾) + δᵢ₁ ∂u
     /// c⁽ʲ⁾, every term a range per coordinate: the motion on jets of five ranges ([`GuidedLoftSurface::motion`] with
-    /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::relative_derivative_ranges`]). Empty
+    /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::smooth_derivative_ranges`]). Empty
     /// where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`]) or
     /// a section has no bounds of the fourth order over the range of u.
     ///
@@ -1853,7 +1853,7 @@ impl GuidedLoftSurface {
             },
         );
         // ∂uⁱ ∂vᵏ X of X = L − P over ranges.
-        let x = self.loft.relative_derivative_ranges(region, |m| self.anchor[m])?;
+        let x = self.loft.smooth_derivative_ranges(region, |m| self.anchor[m])?;
         let (f, slope) = self.fraction_ranges(region);
         let anchor = motion.anchor.plus(motion.moved);
         Some(DerivativeEnclosures::from_fn(|i, j| {

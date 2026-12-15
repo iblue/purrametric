@@ -9,6 +9,8 @@ use std::time::Instant;
 
 use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3, parameter_resolution_at};
 
+use crate::approximation::{HigherDerivativeBounds, TaylorTerm, finite_order, summed_taylor};
+use crate::derivatives::SurfaceDerivatives;
 use crate::test_support::{
     check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_derivative_enclosures,
     check_enclosures_shrink, check_higher_derivative_bounds, falling_by, same_value, shrinking,
@@ -999,4 +1001,164 @@ fn the_relative_bounds_of_a_loft_hold_its_derivatives_less_the_carried_points() 
             }
         }
     }
+}
+
+/// The derivatives up to the third order at (mu, mv) of f(u, v) = (u³, v³, u²v), whose fourth ones vanish.
+fn cubic_at(mu: f64, mv: f64) -> SurfaceDerivatives {
+    let mut d = SurfaceDerivatives::new(3);
+    let entries = [
+        ((0, 0), Vec3::new(mu * mu * mu, mv * mv * mv, mu * mu * mv)),
+        ((1, 0), Vec3::new(3.0 * mu * mu, 0.0, 2.0 * mu * mv)),
+        ((0, 1), Vec3::new(0.0, 3.0 * mv * mv, mu * mu)),
+        ((2, 0), Vec3::new(6.0 * mu, 0.0, 2.0 * mv)),
+        ((1, 1), Vec3::new(0.0, 0.0, 2.0 * mu)),
+        ((0, 2), Vec3::new(0.0, 6.0 * mv, 0.0)),
+        ((3, 0), Vec3::new(6.0, 0.0, 0.0)),
+        ((2, 1), Vec3::new(0.0, 0.0, 2.0)),
+        ((1, 2), Vec3::ZERO),
+        ((0, 3), Vec3::new(0.0, 6.0, 0.0)),
+    ];
+    for ((i, j), value) in entries {
+        d.set(i, j, value);
+    }
+    d
+}
+
+/// The derivatives up to the second order at (mu, mv) of g(u, v) = (v², uv, u²), whose third ones vanish.
+fn quadratic_at(mu: f64, mv: f64) -> SurfaceDerivatives {
+    let mut d = SurfaceDerivatives::new(2);
+    let entries = [
+        ((0, 0), Vec3::new(mv * mv, mu * mv, mu * mu)),
+        ((1, 0), Vec3::new(0.0, mv, 2.0 * mu)),
+        ((0, 1), Vec3::new(2.0 * mv, mu, 0.0)),
+        ((2, 0), Vec3::new(0.0, 0.0, 2.0)),
+        ((1, 1), Vec3::new(0.0, 1.0, 0.0)),
+        ((0, 2), Vec3::new(2.0, 0.0, 0.0)),
+    ];
+    for ((i, j), value) in entries {
+        d.set(i, j, value);
+    }
+    d
+}
+
+/// The factor of the quadratic in the sums of the tests of [`summed_taylor`].
+const SUMMAND_FACTOR: f64 = -0.7;
+
+/// How far the patch of an exact sum and its derivatives may lie from it in the tests of [`summed_taylor`]: the
+/// rounding of the Bernstein form of coefficients about 1 (some 10⁻¹³), and of its derivatives 6 / 0.7 times that,
+/// with room.
+const SUM_ROUNDING: f64 = 1e-12;
+
+#[test]
+fn a_taylor_patch_of_a_sum_takes_each_term_to_its_own_degree() {
+    // f cubic, g quadratic: each Taylor polynomial is its function, with bounds 0 of the fourth and of the third
+    // order; the patch of f − 0.7 g is f − 0.7 g, though a Taylor polynomial of the sum to one degree would stop at
+    // the second (the third derivatives of g are 0, not its bounds of the fourth order).
+    let r = region(0.2, 0.9, -0.4, 0.3);
+    let middle = r.center();
+    let (f, g) = (cubic_at(middle.x, middle.y), quadratic_at(middle.x, middle.y));
+    let (zero_fourth, zero_third) = ([UpperBound::ZERO; 5], [UpperBound::ZERO; 4]);
+    let terms = [
+        TaylorTerm::new(&f, &zero_fourth, 1.0),
+        TaylorTerm::new(&g, &zero_third, SUMMAND_FACTOR),
+    ];
+    let (patch, deviation, first) = summed_taylor(&terms, r);
+    assert!(deviation.iter().all(|d| d.value() < SUM_ROUNDING), "{deviation:?}");
+    assert_eq!(
+        first,
+        [
+            f.at(1, 0) + g.at(1, 0) * SUMMAND_FACTOR,
+            f.at(0, 1) + g.at(0, 1) * SUMMAND_FACTOR
+        ]
+    );
+    for (u, v) in [(0.2, -0.4), (0.9, 0.3), (0.37, 0.11), (0.81, -0.29)] {
+        let exact = Vec3::new(u * u * u, v * v * v, u * u * v) + Vec3::new(v * v, u * v, u * u) * SUMMAND_FACTOR;
+        let (point, _, _) = patch.derivatives_at(u, v);
+        assert!(
+            point.dist(exact) < SUM_ROUNDING,
+            "{point:?} against {exact:?} at ({u}, {v})"
+        );
+    }
+}
+
+#[test]
+fn the_remainders_of_the_terms_of_a_sum_add_by_the_magnitudes_of_their_factors() {
+    // Bounds 1 of the fourth order of f and 2 of the third of g: the deviation in position is the remainder of the
+    // fourth order of f plus 0.7 times that of the third of g, Σ Mᵢ aⁱ bᵏ⁻ⁱ / (i! (k − i)!), and one order lower
+    // along u and along v.
+    let r = region(0.2, 0.9, -0.4, 0.3);
+    let middle = r.center();
+    let (f, g) = (cubic_at(middle.x, middle.y), quadratic_at(middle.x, middle.y));
+    let (fourth, third) = ([UpperBound::new(1.0); 5], [UpperBound::new(2.0); 4]);
+    let terms = [
+        TaylorTerm::new(&f, &fourth, 1.0),
+        TaylorTerm::new(&g, &third, SUMMAND_FACTOR),
+    ];
+    let (_, deviation, _) = summed_taylor(&terms, r);
+    // With equal bounds M of the order k, Σ M aⁱ bᵏ⁻ⁱ / (i! (k − i)!) = M (a + b)ᵏ / k! by the binomial theorem; along
+    // u and along v the remainder is that of the order k − 1. The half widths are 0.35 in both directions.
+    let widths: f64 = 0.7;
+    let rest = |m: f64, k: i32| (1..=k).fold(m, |x, n| x * widths / f64::from(n));
+    let along = rest(1.0, 3) + SUMMAND_FACTOR.abs() * rest(2.0, 2);
+    let expected = [rest(1.0, 4) + SUMMAND_FACTOR.abs() * rest(2.0, 3), along, along];
+    for (bound, expected) in deviation.iter().zip(expected) {
+        assert!(
+            bound.value() >= expected && bound.value() < expected * (1.0 + 1e-12) + SUM_ROUNDING,
+            "{bound:?} against {expected}"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "a Taylor term has finite bounds of an order from 2 to 4")]
+fn a_taylor_term_of_the_first_order_is_refused() {
+    let d = quadratic_at(0.0, 0.0);
+    let _ = TaylorTerm::new(&d, &[UpperBound::ZERO; 2], 1.0);
+}
+
+#[test]
+#[should_panic(expected = "a Taylor term has finite bounds of an order from 2 to 4")]
+fn a_taylor_term_with_an_infinite_bound_is_refused() {
+    let d = quadratic_at(0.0, 0.0);
+    let _ = TaylorTerm::new(
+        &d,
+        &[
+            UpperBound::ZERO,
+            UpperBound::INFINITY,
+            UpperBound::ZERO,
+            UpperBound::ZERO,
+        ],
+        1.0,
+    );
+}
+
+#[test]
+#[should_panic(expected = "a Taylor term has its derivatives up to the order 3")]
+fn a_taylor_term_without_its_derivatives_is_refused() {
+    let d = quadratic_at(0.0, 0.0);
+    let _ = TaylorTerm::new(&d, &[UpperBound::ZERO; 5], 1.0);
+}
+
+#[test]
+fn the_remainder_is_taken_from_the_highest_order_whose_bounds_are_all_finite() {
+    let (one, none) = (UpperBound::new(1.0), UpperBound::INFINITY);
+    let both = HigherDerivativeBounds {
+        third: [one; 4],
+        fourth: [one; 5],
+    };
+    assert_eq!(both.remainder_order().map(<[UpperBound]>::len), Some(5));
+    let third = HigherDerivativeBounds {
+        third: [one; 4],
+        fourth: [one, one, none, one, one],
+    };
+    assert_eq!(third.remainder_order().map(<[UpperBound]>::len), Some(4));
+    let neither = HigherDerivativeBounds {
+        third: [one, none, one, one],
+        fourth: [none; 5],
+    };
+    assert_eq!(neither.remainder_order(), None);
+    // The general rule over any two orders, as the unit normal of an offset surface takes it.
+    assert_eq!(finite_order(&[one; 4], &[one; 3]).map(<[UpperBound]>::len), Some(4));
+    assert_eq!(finite_order(&[none; 4], &[one; 3]).map(<[UpperBound]>::len), Some(3));
+    assert_eq!(finite_order(&[none; 4], &[none; 3]), None);
 }

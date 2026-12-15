@@ -277,14 +277,51 @@ fn across_a_joint_of_the_base_the_first_bounds_are_those_of_both_sides_and_there
 }
 
 #[test]
-fn the_offset_is_approximated_by_taylor_patches_of_the_second_degree_within_a_piece() {
+fn the_offset_is_approximated_by_its_base_and_its_normal_within_a_piece() {
     for distance in [0.15, -0.15] {
-        let o = Surface::Offset(Arc::new(offset(twisted_wall(), distance)));
+        let general = offset(twisted_wall(), distance);
+        let o = Surface::Offset(Arc::new(general.clone()));
         let wide = check_approximation(&o, within_a_piece());
-        let narrow = check_approximation(&o, Box2::new(Vec2::new(-0.1, 0.26), Vec2::new(0.1, 0.335)));
-        // A quarter of the width in each direction: the remainder of the third order falls by 4³.
+        let narrow_region = Box2::new(Vec2::new(-0.1, 0.26), Vec2::new(0.1, 0.335));
+        let narrow = check_approximation(&o, narrow_region);
+        // A quarter of the width in each direction: the remainders of the third and the fourth order fall by 4³ or
+        // more.
         assert!(narrow.deviation.position.value() < wide.deviation.position.value() / 32.0);
+        // The Taylor patch of O itself, of the second degree, takes the remainder of the third order of the base as
+        // well; the sum takes the base to the third degree and only the normal to the second.
+        let own = crate::approximation::taylor_patch(&general, narrow_region).expect("a patch within a piece");
+        assert!(
+            narrow.deviation.position.value() <= own.deviation.position.value(),
+            "{:?} against {:?}",
+            narrow.deviation,
+            own.deviation
+        );
     }
+}
+
+/// The planar cubic of [`spine`], C2, whose third derivative jumps at its knot 0.5, extruded along z:
+/// a surface whose third derivatives jump along the line u = 0.5 and whose second ones do not.
+fn extruded_spine() -> Surface {
+    Surface::Extrusion(Arc::new(ExtrusionSurface::new(spine(), Vec3::Z)))
+}
+
+#[test]
+fn across_a_joint_of_the_third_order_of_the_base_the_offset_is_approximated_by_its_base_and_its_normal() {
+    // Across the knot of the profile the base has no bounds of the fourth order: the offset has none of the third,
+    // and no Taylor patch of its own. The sum of the base to the second degree and the normal to the first holds it.
+    let general = offset(extruded_spine(), 0.15);
+    let across = Box2::new(Vec2::new(0.45, -0.5), Vec2::new(0.55, 0.5));
+    assert!(crate::approximation::taylor_patch(&general, across).is_none());
+    let o = Surface::Offset(Arc::new(general));
+    let wide = check_approximation(&o, across);
+    let narrow = check_approximation(&o, Box2::new(Vec2::new(0.4875, -0.125), Vec2::new(0.5125, 0.125)));
+    // A quarter of the width in each direction: the remainder of the second order of the normal falls by 4².
+    assert!(
+        narrow.deviation.position.value() < wide.deviation.position.value() / 8.0,
+        "{:?} against {:?}",
+        narrow.deviation,
+        wide.deviation
+    );
 }
 
 #[test]

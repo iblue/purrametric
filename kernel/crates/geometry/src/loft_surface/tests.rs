@@ -1385,3 +1385,137 @@ fn a_scaled_section_map_is_the_map_times_the_factor() {
         assert_eq!(map.scaled(1.0), map, "the factor 1 keeps the map");
     }
 }
+
+/// The arc of [`arc`] at the height `z`: the sections of a loft of translates.
+fn arc_at(z: f64) -> LoftSection {
+    LoftSection::new(
+        Curve::Circle(Circle::new(level(z, Vec3::X), 1.4)),
+        SectionMap::Affine {
+            t_start: -3.0 * FRAC_PI_4,
+            t_end: -FRAC_PI_4,
+        },
+    )
+}
+
+/// A loft of three translates of one arc, with an inner node at 1.1: ∂u∂vᵐ S = Σ Lⱼ⁽ᵐ⁾ C′ = 0 for m ≥ 1.
+fn translates() -> LoftSurface {
+    LoftSurface::new(
+        vec![arc_at(0.0), arc_at(1.0), arc_at(2.5)],
+        LoftBlend::new(&[0.0, 1.1, 2.4]),
+    )
+}
+
+/// The share of the bound of ∂u∂v S of [`translates`] over a halved range of u that is left of the bound over the
+/// whole: the ranges of C′ over the range of u keep only their width, which halves; a half with room for the rounding
+/// and the hulls of the arcs.
+const HALVED_SHARE: f64 = 0.55;
+
+#[test]
+fn what_the_sections_share_cancels_in_the_bounds_within_and_across_the_nodes() {
+    // The bound by magnitudes of ∂u∂v S is Σ |Lⱼ′| · |C′|, which does not fall with the region; by ranges summed about
+    // the first section only the width of the ranges of C′ is left, which falls with the range of u.
+    let s = translates();
+    let across = |width: f64| Box2::new(Vec2::new(0.4, 0.5), Vec2::new(0.4 + width, 1.8));
+    let bound = |r: Box2, i: usize, m: usize| s.relative_derivative_bounds(r, |_| Vec3::ZERO).expect("bounds")[i][m];
+    let speed = bound(across(0.04), 1, 0).value();
+    for width in [0.04, 0.02] {
+        for (i, m) in [(1, 1), (1, 2), (2, 1)] {
+            let (whole, half) = (
+                bound(across(width), i, m).value(),
+                bound(across(width / 2.0), i, m).value(),
+            );
+            assert!(
+                half < HALVED_SHARE * whole,
+                "({i}, {m}) over {width}: {half} against {whole}"
+            );
+        }
+    }
+    assert!(bound(across(0.02), 1, 1).value() < speed / 10.0);
+    // The fourth order across the node: ∂v⁴ has no bound, ∂v³ jumps there.
+    assert!(!bound(across(0.04), 0, 4).is_finite());
+    let within = Box2::new(Vec2::new(0.4, 0.2), Vec2::new(0.44, 0.9));
+    assert!(bound(within, 0, 4).is_finite());
+    assert!(bound(within, 1, 3).value() < bound(across(0.04), 1, 3).value());
+    for s in lofts().into_iter().chain([translates()]) {
+        check_higher_derivative_bounds(&s, Box2::new(Vec2::new(0.2, 0.1), Vec2::new(0.6, 0.9 * top(&s))));
+    }
+}
+
+/// The half width of the range of u about the joint of the spline section of [`four`] in the tests of its ranges.
+const ABOUT_THE_JOINT: f64 = 0.05;
+
+/// How far a sampled derivative may lie outside its range in the tests of the ranges of a loft: rounding.
+const RANGE_SLACK: f64 = 1e-9;
+
+#[test]
+fn across_a_joint_of_a_section_the_ranges_hold_up_to_the_third_order_and_there_are_no_enclosures() {
+    // The cubic of the spline section is C2 and jumps in its third derivative at its knot 0.5: over a range of u
+    // across it the fourth order is unbounded, the orders up to the third hold the derivatives, and the loft has no
+    // enclosures there, which are empty where a third derivative jumps.
+    let s = four();
+    let joint = spline().map().expect("a curve").inverse(0.5);
+    let (v0, v1) = (2.8, 3.9);
+    let across = Box2::new(
+        Vec2::new(joint - ABOUT_THE_JOINT, v0),
+        Vec2::new(joint + ABOUT_THE_JOINT, v1),
+    );
+    let x = s.relative_derivative_ranges(across, |_| Vec3::ZERO).expect("ranges");
+    assert_eq!(x[4][0], [Range::ALL; 3]);
+    assert!(s.smooth_derivative_ranges(across, |_| Vec3::ZERO).is_none());
+    assert!(s.derivative_enclosures(across).is_none());
+    check_ranges_up_to_third(&s, across, &x);
+    let beside = Box2::new(
+        Vec2::new(joint + ABOUT_THE_JOINT, v0),
+        Vec2::new(joint + 3.0 * ABOUT_THE_JOINT, v1),
+    );
+    assert!(s.smooth_derivative_ranges(beside, |_| Vec3::ZERO).is_some());
+    check_derivative_enclosures(&s, beside, 4);
+}
+
+/// The derivatives (i, k) of the orders 0 to 3.
+const DERIVATIVES_UP_TO_THIRD: [(usize, usize); 10] = [
+    (0, 0),
+    (1, 0),
+    (0, 1),
+    (2, 0),
+    (1, 1),
+    (0, 2),
+    (3, 0),
+    (2, 1),
+    (1, 2),
+    (0, 3),
+];
+
+/// The ranges `x` of the derivatives of `s` over `region` up to the third order ([`LoftSurface::relative_derivative_ranges`]
+/// about the origin) hold the derivatives at a grid of 5 × 5 samples, its ends included.
+fn check_ranges_up_to_third(s: &LoftSurface, region: Box2, x: &[[[Range; 3]; 5]; 5]) {
+    for a in 0..=4 {
+        for b in 0..=4 {
+            let u = region.min.x + (region.max.x - region.min.x) * f64::from(a) / 4.0;
+            let v = region.min.y + (region.max.y - region.min.y) * f64::from(b) / 4.0;
+            let d = s.derivatives(u, v, 3);
+            for (i, k) in DERIVATIVES_UP_TO_THIRD {
+                for (c, r) in x[i][k].iter().enumerate() {
+                    let value = d.at(i, k).component(c);
+                    assert!(
+                        r.distance_to(value) <= RANGE_SLACK,
+                        "({i}, {k}) at ({u}, {v}): {value} in {r:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn across_a_node_the_ranges_hold_up_to_the_third_order_and_the_smooth_ones_are_none() {
+    let s = three();
+    let across = Box2::new(Vec2::new(0.3, 0.8), Vec2::new(0.5, 1.4));
+    let x = s.relative_derivative_ranges(across, |_| Vec3::ZERO).expect("ranges");
+    assert!(x[0][4].iter().all(|r| !r.hi().is_finite()));
+    assert!(s.smooth_derivative_ranges(across, |_| Vec3::ZERO).is_none());
+    check_ranges_up_to_third(&s, across, &x);
+    let within = Box2::new(Vec2::new(0.3, 0.2), Vec2::new(0.5, 0.9));
+    assert!(s.smooth_derivative_ranges(within, |_| Vec3::ZERO).is_some());
+    assert_eq!(s.blend().spans(0.8, 1.4), vec![0.8, 1.1, 1.4]);
+}

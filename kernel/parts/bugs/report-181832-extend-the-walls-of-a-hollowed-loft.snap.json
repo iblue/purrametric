@@ -13,20 +13,20 @@
       "vertices": 16,
       "genus": 0,
       "volume": 0.0,
-      "area": 64769.35924132896,
+      "area": 64769.35924132897,
       "centroid": [
-        -1.2196927912100364e-9,
+        -1.2196963439237152e-9,
         -1.3180702751469653e-8,
         52.3601999556688
       ],
       "min": [
         -53.902428027213574,
-        -50.823278640068125,
+        -50.82327864006812,
         -9.331479482812346
       ],
       "max": [
-        53.90242802477419,
-        50.82327861370672,
+        53.90242802477418,
+        50.82327861370671,
         114.05187939414994
       ],
       "faceNames": [
@@ -72,19 +72,19 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 34,
-        "CurveEvaluations": 151856,
+        "CurveEvaluations": 107852,
         "FaceIntersections": 8,
-        "IsolationParts": 22850,
-        "LeafCopies": 4,
-        "MarchingSteps": 429,
-        "NewtonSolves": 5467,
-        "NewtonSteps": 8262,
+        "IsolationParts": 7158,
+        "LeafCopies": 7,
+        "MarchingSteps": 427,
+        "NewtonSolves": 5392,
+        "NewtonSteps": 8182,
         "NotConverged": 2,
-        "Projections": 437,
+        "Projections": 489,
         "QuadratureIntervals": 128,
-        "RootSteps": 660,
+        "RootSteps": 668,
         "SubdivisionPairs": 8,
-        "SurfaceEvaluations": 190568,
+        "SurfaceEvaluations": 159032,
         "SurfaceIntersections": 20
       }
     },
@@ -99,15 +99,15 @@
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 234786,
+        "CurveEvaluations": 234818,
         "Fits": 4,
-        "LeafCopies": 6,
+        "LeafCopies": 17,
         "MatrixRounds": 258,
         "NewtonSolves": 64,
         "NewtonSteps": 74,
         "Projections": 252,
         "QuadratureIntervals": 14030,
-        "SurfaceEvaluations": 298614
+        "SurfaceEvaluations": 298646
       }
     }
   ]

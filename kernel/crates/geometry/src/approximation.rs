@@ -78,6 +78,14 @@ pub struct HigherDerivativeBounds {
     pub fourth: [UpperBound; 5],
 }
 
+impl HigherDerivativeBounds {
+    /// The bounds a Taylor polynomial of the surface takes its remainder from ([`finite_order`]): the fourth ones where
+    /// all are finite (degree 3), else the third ones where all are (degree 2); empty where neither.
+    pub fn remainder_order(&self) -> Option<&[UpperBound]> {
+        finite_order(&self.fourth, &self.third)
+    }
+}
+
 /// Certified bounds of the deviation of an approximation F from its surface S over a region, at equal parameters.
 ///
 /// Invariant: every entry bounds its deviation after the rounding of its computation ([`UpperBound`]); the angle lies
@@ -477,8 +485,8 @@ pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Appr
 }
 
 /// The Taylor patch of `s` over `region` with its certified bounds (see the module): of degree 3 where the bounds of
-/// the fourth derivatives are finite over the region, of degree 2 where only those of the third are; empty where the
-/// type has no bounds or neither order is finite.
+/// the fourth derivatives are finite over the region, of degree 2 where only those of the third are
+/// ([`HigherDerivativeBounds::remainder_order`]); empty where the type has no bounds or neither order is finite.
 ///
 /// # Preconditions
 /// `region` lies in the domain of `s`, is bounded and has a width in both directions.
@@ -488,36 +496,13 @@ pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Appr
 /// one call of [`SurfaceEval::higher_derivative_bounds`], and O(1) arithmetic on the 16 coefficients; no allocation.
 pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approximation> {
     let bounds = s.higher_derivative_bounds(region)?;
-    let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
-    let order: &[UpperBound] = if finite(&bounds.fourth) {
-        &bounds.fourth
-    } else if finite(&bounds.third) {
-        &bounds.third
-    } else {
-        return None;
-    };
-    let n = order.len() - 1;
+    let order = bounds.remainder_order()?;
     let middle = region.center();
-    let d = s.derivatives(middle.x, middle.y, n - 1);
-    // The derivatives at the middle up to the total order n − 1, the rest 0.
-    let mut c = [[Vec3::ZERO; 4]; 4];
-    for (i, row) in c.iter_mut().enumerate().take(n) {
-        for (j, slot) in row.iter_mut().enumerate().take(n - i) {
-            *slot = d.at(i, j);
-        }
-    }
-    let (patch, [stray, stray_u, stray_v]) = bernstein_of(&c, region, middle);
+    let d = s.derivatives(middle.x, middle.y, order.len() - 2);
+    let (patch, deviation, [fu, fv]) = summed_taylor(&[TaylorTerm::new(&d, order, 1.0)], region);
     let (a, b) = half_widths(region, middle);
-    let position = remainder(order, a, b) + stray;
-    let u_derivative = remainder(&order[1..], a, b) + stray_u;
-    let v_derivative = remainder(&order[..n], a, b) + stray_v;
-    let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
-    // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
-    let patch_cone = patch.normal_coefficients([false; 4]).cone();
     let second_derivatives = second_derivative_bounds(&d, bounds.third, a, b);
-    let normal_cone = if !patch_cone.is_all() {
-        NormalCone::new(patch_cone.axis(), widened_angle(patch_cone.half_angle(), normal_angle))
-    } else {
+    Some(certified(patch, deviation, [fu, fv], second_derivatives, || {
         // Where the patch makes no statement the region may touch a pole, whose cone follows from the second order (the
         // derivatives at the middle reach it for either degree).
         s.singularities(region)
@@ -525,8 +510,117 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
             .filter(|line| line.kind == SingularityKind::Pole)
             .find_map(|line| pole_cone(&d, bounds.third, second_derivatives, region, line))
             .unwrap_or_else(NormalCone::all)
+    }))
+}
+
+/// A summand of a function that a Taylor patch approximates ([`summed_taylor`]): `factor` times a function f, given by
+/// its derivatives at the middle of the region up to the total order k − 1 and bounds of its derivatives of the order k
+/// over the region.
+///
+/// Invariant: `bounds` has k + 1 entries, 2 ≤ k ≤ 4, `bounds[i]` bounds |∂uⁱ ∂vᵏ⁻ⁱ f| over the region and is finite;
+/// `at` holds the derivatives up to the order k − 1 at the middle of the region. Established by [`TaylorTerm::new`]
+/// (the order and the finiteness) and its caller (that the bounds and the derivatives are those of f there).
+///
+/// # Cost
+/// Two references and a number, on the stack.
+pub(crate) struct TaylorTerm<'a> {
+    at: &'a SurfaceDerivatives,
+    bounds: &'a [UpperBound],
+    factor: f64,
+}
+
+impl<'a> TaylorTerm<'a> {
+    /// The term `factor` · f with the derivatives `at` of f at the middle of the region and the bounds `bounds` of its
+    /// derivatives of the order k = bounds.len() − 1 over the region.
+    ///
+    /// # Preconditions
+    /// 2 ≤ k ≤ 4, every bound finite, `at` up to the order k − 1 at least, `factor` finite (asserted).
+    pub(crate) fn new(at: &'a SurfaceDerivatives, bounds: &'a [UpperBound], factor: f64) -> TaylorTerm<'a> {
+        let k = bounds.len().wrapping_sub(1);
+        assert!(
+            (2..=TAYLOR_DEGREE + 1).contains(&k) && bounds.iter().all(|b| b.is_finite()) && factor.is_finite(),
+            "a Taylor term has finite bounds of an order from 2 to 4 and a finite factor, got {bounds:?} and {factor}"
+        );
+        assert!(
+            at.order() + 1 >= k,
+            "a Taylor term has its derivatives up to the order {}, got them up to {}",
+            k - 1,
+            at.order()
+        );
+        TaylorTerm { at, bounds, factor }
+    }
+}
+
+/// The patch Σₜ cₜ · Tₜ over `region` with the factors cₜ of the terms and Tₜ the Taylor polynomial of the function of
+/// the term t about the middle of the region, of the degree kₜ − 1 its bounds allow, and the bounds of its deviation
+/// from Σₜ cₜ · fₜ: in position Σₜ |cₜ| · Rₜ with Rₜ the remainder of the term (see the module), along u and along v
+/// likewise one order lower, each plus what the Bernstein form strays ([`bernstein_of`]). The coefficient of a
+/// derivative is the sum of those of the terms that reach its order. So a sum whose summands have bounds of different
+/// orders, such as an offset surface S + d · n whose normal has bounds one order below those of S, gets each summand
+/// to its own degree, where a Taylor polynomial of the sum would stop at the lowest.
+///
+/// # Returns
+/// The patch, the bounds of its deviation in position, along u and along v, and the first derivatives of the sum at
+/// the middle as summed.
+///
+/// # Cost
+/// O(1) arithmetic per term and the some 400 operations of [`bernstein_of`]; no allocation.
+pub(crate) fn summed_taylor(terms: &[TaylorTerm], region: Box2) -> (Patch, [UpperBound; 3], [Vec3; 2]) {
+    let middle = region.center();
+    let (a, b) = half_widths(region, middle);
+    let mut c = [[Vec3::ZERO; 4]; 4];
+    let mut deviation = [UpperBound::ZERO; 3];
+    for term in terms {
+        let k = term.bounds.len() - 1;
+        for (i, row) in c.iter_mut().enumerate().take(k) {
+            for (j, slot) in row.iter_mut().enumerate().take(k - i) {
+                *slot = *slot + term.at.at(i, j) * term.factor;
+            }
+        }
+        let size = UpperBound::new(term.factor.abs());
+        let remainders = [
+            remainder(term.bounds, a, b),
+            remainder(&term.bounds[1..], a, b),
+            remainder(&term.bounds[..k], a, b),
+        ];
+        deviation = std::array::from_fn(|n| deviation[n] + size * remainders[n]);
+    }
+    let (patch, stray) = bernstein_of(&c, region, middle);
+    (
+        patch,
+        std::array::from_fn(|n| deviation[n] + stray[n]),
+        [c[1][0], c[0][1]],
+    )
+}
+
+/// The approximation of a surface by `patch`, which deviates from it by at most `deviation` in position, along u and
+/// along v: the bound of the angle between their normals and a lower bound of the length of the normal of the surface
+/// ([`normal_bounds`], about the derivatives `first` of the surface at the middle of the region), the cone of the
+/// normals of the patch widened by that angle, or `cone()` where the coefficients of its normal make no statement, and
+/// the bounds `second_derivatives` of the second derivatives of the surface over the region.
+///
+/// # Preconditions
+/// `patch` is not rational; `cone()` holds every normal of the surface over the region of the patch.
+///
+/// # Cost
+/// The hulls of the derivatives of the patch and the cone of the coefficients of its normal, O(degree⁴); no
+/// allocation.
+pub(crate) fn certified(
+    patch: Patch,
+    [position, u_derivative, v_derivative]: [UpperBound; 3],
+    [fu, fv]: [Vec3; 2],
+    second_derivatives: [f64; 3],
+    cone: impl FnOnce() -> NormalCone,
+) -> Approximation {
+    let (normal_angle, least_normal) = normal_bounds(&patch, fu, fv, u_derivative, v_derivative);
+    // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
+    let patch_cone = patch.normal_coefficients([false; 4]).cone();
+    let normal_cone = if patch_cone.is_all() {
+        cone()
+    } else {
+        NormalCone::new(patch_cone.axis(), widened_angle(patch_cone.half_angle(), normal_angle))
     };
-    Some(Approximation {
+    Approximation {
         patch,
         deviation: DeviationBounds {
             position,
@@ -537,7 +631,20 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
         second_derivatives,
         least_normal,
         normal_cone,
-    })
+    }
+}
+
+/// The bounds of the higher of two orders whose bounds are all finite, `higher` before `lower`: those a Taylor
+/// polynomial takes its remainder from, for the degree one below. Empty where neither is.
+pub(crate) fn finite_order<'a>(higher: &'a [UpperBound], lower: &'a [UpperBound]) -> Option<&'a [UpperBound]> {
+    let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
+    if finite(higher) {
+        Some(higher)
+    } else if finite(lower) {
+        Some(lower)
+    } else {
+        None
+    }
 }
 
 /// Bounds of |(g ∘ f)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) from bounds gₖ of |g⁽ᵏ⁾| over the image (`outer`) and fₖ of

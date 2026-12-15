@@ -4,13 +4,18 @@ description = "Bug report 2026-11-18-181624: a loft rounded along its top circle
 # takes 21.31 (479347.837 before it), 0.0737 per unit length, which a convex round of r = 1 takes as (tan(θ/2) − θ/2)·r²
 # at θ = 1.15, within the openings of the three edges at their middles (1.05 to 1.17); towards the vertices the
 # openings grow to 1.64.
+# Since 2026-12-15 the seam that ends at (-18.63, -0.01, 90) is traced into its junction on the top circle. Edge 40,
+# along which the ball rolled for 0.055, was the cubic of 0.054 that bridged its last stretch before; without it the
+# round around Loft 5 · Side meets no such edge and is one face instead of three twins. The round of the whole circle
+# across the three seams is still checked; the change of support across a sharp edge is covered by the rounds that
+# roll along an edge (e.g. crossed-revolved-arc-segments-intersected-edges-of-a-broad-slot-boss-r16).
 
 [[bodies]]
 name = "Loft 4 · Body()"
 shells = 1
-faces = 16
-edges = 33
-vertices = 19
+faces = 14
+edges = 28
+vertices = 16
 genus = 0
 volume = 479326.524851032
 area = 42870.93497508006

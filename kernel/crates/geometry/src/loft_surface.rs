@@ -2008,10 +2008,81 @@ impl LoftBlend {
         fourth.is_finite()
     }
 
+    /// The boundaries of the pieces of the weights in [v0, v1], ascending, with v0 and v1 ([`Nurbs::spans`]): within
+    /// one piece every weight is one polynomial. The weights share their knots, so the first tells.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// That of [`Nurbs::spans`], one allocation.
+    pub(crate) fn spans(&self, v0: f64, v1: f64) -> Vec<f64> {
+        self.weights[0].spans(v0, v1)
+    }
+
+    /// The ranges of the values and of the derivatives up to the fourth of every weight over [v0, v1]
+    /// ([`Nurbs::derivative_ranges`]), the fourth unbounded where a node lies inside; empty where a weight is rational.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// The hulls of the hodographs of each weight over the range; one allocation.
+    fn weight_ranges(&self, v0: f64, v1: f64) -> Option<Vec<[Range; 5]>> {
+        self.weights.iter().map(|w| w.derivative_ranges::<5>(v0, v1)).collect()
+    }
+
     /// The knots shared by the weights.
     fn knots(&self) -> &Arc<KnotVector> {
         self.weights[0].knots()
     }
+}
+
+/// What the bounds and the ranges of the derivatives of a loft over a range of u take of one section
+/// ([`LoftSurface::section_terms`]).
+///
+/// Invariant: `bounds[k − 1]` bounds |Cⱼ⁽ᵏ⁾| over the range, `rows[0]` holds Cⱼ − aⱼ and `rows[k]` the coordinates of
+/// Cⱼ⁽ᵏ⁾ there, unbounded where the bound of the order is ∞. Established by [`LoftSurface::section_terms`].
+///
+/// # Cost
+/// 4 bounds and 15 ranges, 272 bytes.
+struct SectionTerms {
+    bounds: [UpperBound; 4],
+    rows: [[Range; 3]; 5],
+}
+
+/// The ranges of ∂uⁱ ∂vᵏ X, X = Σⱼ Lⱼ (Cⱼ − aⱼ), from the terms of the sections and the ranges `weights` of the
+/// derivatives of the weights over a range of v ([`LoftSurface::relative_derivative_ranges`]): per order of the sections
+/// the sum about a reference point r, the middle of the ranges of section 0, or 0 where they are unbounded (any point
+/// serves): r + Σⱼ Lⱼ · (Cⱼ − aⱼ − r) for i = k = 0 and Σⱼ Lⱼ⁽ᵏ⁾ · (Cⱼ⁽ⁱ⁾ − δᵢ₀ aⱼ − r) otherwise, as Σ Lⱼ = 1 and
+/// Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1. Every operation on ranges rounded outward; a factor unbounded makes its term unbounded, but
+/// for a factor that is exactly 0. Entries with i + k > 4 are unbounded.
+///
+/// # Preconditions
+/// One entry of `weights` per section, in their order.
+///
+/// # Cost
+/// O(25 · sections) operations on ranges; no allocation.
+fn summed_ranges(sections: &[SectionTerms], weights: &[[Range; 5]]) -> [[[Range; 3]; 5]; 5] {
+    let bounded = |r: Range| r.lo().is_finite() && r.hi().is_finite();
+    std::array::from_fn(|i| {
+        let reference: [f64; 3] = std::array::from_fn(|c| {
+            let r = sections[0].rows[i][c];
+            if bounded(r) { r.middle() } else { 0.0 }
+        });
+        std::array::from_fn(|k| {
+            if i + k > NEXT_DERIVATIVE_ORDER {
+                return [Range::ALL; 3];
+            }
+            let mut sum: [Range; 3] = std::array::from_fn(|c| Range::point(if k == 0 { reference[c] } else { 0.0 }));
+            for (section, w) in sections.iter().zip(weights) {
+                for (c, slot) in sum.iter_mut().enumerate() {
+                    *slot = slot.plus(w[k].times(section.rows[i][c].minus(Range::point(reference[c]))));
+                }
+            }
+            sum
+        })
+    })
 }
 
 /// The surface through a stack of curve pieces, one per section (see the module); u runs along the pieces over [0, 1],
@@ -2298,14 +2369,25 @@ impl LoftSurface {
 
     /// Bounds of |∂uⁱ ∂vᵐ (L − A)| over `region` for i + m ≤ 4 (entry `[i][m]`, 0 above), with L the surface and A(v) =
     /// Σⱼ Lⱼ(v) · aⱼ the points aⱼ = `about(j)` carried by the weights: ∂uⁱ ∂vᵐ (L − A) = Σⱼ Lⱼ⁽ᵐ⁾(v) · (Pⱼ⁽ⁱ⁾(u) − δᵢ₀
-    /// aⱼ), bounded by Σⱼ |Lⱼ⁽ᵐ⁾| · |Pⱼ⁽ⁱ⁾ − δᵢ₀ aⱼ| with the bounds of the weights from their hodographs
-    /// ([`Nurbs::hodograph_bounds`]) and of the pieces ([`LoftSection::derivative_bounds_to_fourth`]). For i = 0 about
-    /// the middle r of the box of Pⱼ − aⱼ of section 0: the weights sum to 1 and their derivatives to 0, so L − A = r +
-    /// Σⱼ Lⱼ · (Pⱼ − aⱼ − r) and its derivatives in v are Σⱼ Lⱼ⁽ᵐ⁾ · (Pⱼ − aⱼ − r), and only the spread of the pieces
-    /// about r enters. The fourth derivatives of the weights are ∞ where a node lies within the range of v, of a piece
-    /// where its curve or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Every
-    /// bound rounded up ([`UpperBound`]), the boxes of Pⱼ − aⱼ on ranges rounded outward. Empty where a curve has no
-    /// bounds.
+    /// aⱼ). Each entry is the smaller of two bounds, each of which holds:
+    ///
+    /// - **By magnitudes:** Σⱼ |Lⱼ⁽ᵐ⁾| · |Pⱼ⁽ⁱ⁾ − δᵢ₀ aⱼ| with the bounds of the weights from their hodographs
+    ///   ([`Nurbs::hodograph_bounds`]) and of the pieces ([`LoftSection::derivative_bounds_to_fourth`]). For i = 0
+    ///   about the middle r of the box of Pⱼ − aⱼ of section 0: the weights sum to 1 and their derivatives to 0, so
+    ///   L − A = r + Σⱼ Lⱼ · (Pⱼ − aⱼ − r) and its derivatives in v are Σⱼ Lⱼ⁽ᵐ⁾ · (Pⱼ − aⱼ − r), and only the spread
+    ///   of the pieces about r enters. A direction that turns over the region costs nothing here, but what the
+    ///   sections share adds up by its length in every section.
+    /// - **By ranges:** the length of the box of the ranges ([`LoftSurface::relative_derivative_ranges`]), which are
+    ///   summed about section 0 for every order, so that what the sections share cancels; a direction that turns
+    ///   costs up to a factor √3 here. Over each piece of the weights in v on its own ([`LoftBlend::spans`]), within
+    ///   which the derivatives of all weights are those of one polynomial and their ranges move together; over pieces
+    ///   taken together they would not. The largest over the pieces bounds the orders up to the third over the region,
+    ///   whose derivatives are bounded on either side of a node (the third ones jump there, and their bound is the
+    ///   Lipschitz constant of the second ones); the fourth order only where the region lies within one piece.
+    ///
+    /// The fourth derivatives of the weights are ∞ where a node lies within the range of v, of a piece where its curve
+    /// or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Every bound rounded up
+    /// ([`UpperBound`]), the boxes of Pⱼ − aⱼ on ranges rounded outward. Empty where a curve has no bounds.
     ///
     /// The bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
     /// moves L − P with P the point of its anchor ([`crate::GuidedLoftSurface`]).
@@ -2321,15 +2403,16 @@ impl LoftSurface {
     /// `region` lies in the domain, is bounded and not empty; `about` gives a point for every section.
     ///
     /// # Cost
-    /// Per section the bounds of its piece and of its weight and its box, no allocation.
+    /// Per section the bounds of its piece, its derivatives at the middle of the range of u and its box, once; per
+    /// piece of the weights in v their ranges and O(25 · sections) operations on ranges. Two allocations and one per
+    /// piece.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
     /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
-    /// // Two segments of length 2, 1 apart in z: L_u has the length 2, L_v the length 1, nothing beyond; the bounds sum
-    /// // over both sections by the magnitudes of their weights.
+    /// // Two segments of length 2, 1 apart in z: L_u has the length 2, L_v the length 1, nothing beyond.
     /// let map = SectionMap::Affine { t_start: 0.0, t_end: 2.0 };
     /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
     /// let loft = LoftSurface::new(vec![piece(0.0), piece(1.0)], LoftBlend::new(&[0.0, 1.0]));
@@ -2337,6 +2420,8 @@ impl LoftSurface {
     /// let b = loft.relative_derivative_bounds(region, |_| Vec3::ZERO).expect("bounds").map(|r| r.map(|x| x.value()));
     /// assert!(b[1][0] >= 2.0 && b[0][1] >= 1.0);
     /// assert_eq!((b[2][0], b[0][2], b[3][0]), (0.0, 0.0, 0.0));
+    /// // What both sections share cancels: L_uv vanishes, though each section has the speed 2.
+    /// assert!(b[1][1] < 1e-12);
     /// ```
     pub fn relative_derivative_bounds(
         &self,
@@ -2344,24 +2429,17 @@ impl LoftSurface {
         about: impl Fn(usize) -> Vec3,
     ) -> Option<[[UpperBound; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        // The box of Pⱼ − aⱼ on ranges rounded outward, so that it holds the exact differences.
-        let relative = |j: usize| -> [Range; 3] {
-            let (b, a) = (self.sections[j].bounding_box(u0, u1), about(j));
-            std::array::from_fn(|k| {
-                Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))
-            })
-        };
+        let sections = self.section_terms(u0, u1, about)?;
         // Any point serves as the reference; the middle of the box of section 0 keeps the spread small.
-        let middle = |r: Range| (r.lo() + r.hi()) / 2.0;
-        let first = relative(0);
-        let reference = Vec3::new(middle(first[0]), middle(first[1]), middle(first[2]));
+        let first = sections[0].rows[0];
+        let reference = Vec3::new(first[0].middle(), first[1].middle(), first[2].middle());
         let mut bounds = [[UpperBound::ZERO; 5]; 5];
-        for (j, (section, weight)) in self.sections.iter().zip(self.blend.weights()).enumerate() {
-            let [p1, p2, p3, p4] = section.derivative_bounds_to_fourth(u0, u1)?;
-            let spread = relative(j);
+        for (section, weight) in sections.iter().zip(self.blend.weights()) {
+            let spread = section.rows[0];
             let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
                 spread[k].minus(Range::point(reference.component(k)))
             }));
+            let [p1, p2, p3, p4] = section.bounds;
             let piece = [reach, p1, p2, p3, p4];
             let w: [UpperBound; 5] = weight.hodograph_bounds(v0, v1, magnitude_of);
             for (i, row) in bounds.iter_mut().enumerate() {
@@ -2371,85 +2449,124 @@ impl LoftSurface {
             }
         }
         bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
+        let ends = self.blend.spans(v0, v1);
+        let pieces: Vec<(f64, f64)> = match ends.as_slice() {
+            [_] | [] => vec![(v0, v1)],
+            _ => ends.windows(2).map(|w| (w[0], w[1])).collect(),
+        };
+        let mut ranged = [[UpperBound::ZERO; 5]; 5];
+        for &(lo, hi) in &pieces {
+            let Some(weights) = self.blend.weight_ranges(lo, hi) else {
+                return Some(bounds);
+            };
+            let x = summed_ranges(&sections, &weights);
+            for (i, row) in ranged.iter_mut().enumerate() {
+                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                    *slot = slot.larger(UpperBound::length_over(x[i][m]));
+                }
+            }
+        }
+        for (i, row) in bounds.iter_mut().enumerate() {
+            for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                if i + m < NEXT_DERIVATIVE_ORDER || pieces.len() == 1 {
+                    *slot = slot.smaller(ranged[i][m]);
+                }
+            }
+        }
         Some(bounds)
     }
 
     /// Ranges of the coordinates of ∂uⁱ ∂vᵏ X over `region` for i + k ≤ 4 (entry `[i][k]`), X = Σⱼ Lⱼ(v) (Cⱼ(u) − aⱼ)
     /// the loft about the points `about(j)` (Cⱼ the section j, aⱼ its point, 0 for the loft itself): from the ranges of
     /// the derivatives of the weights over the range of v ([`Nurbs::derivative_ranges`]) and of the sections over the
-    /// range of u, a section by its box, its derivative ranges ([`LoftSection::derivative_ranges`]), the orders 2 and 3
-    /// in the centred form ([`Range::centred_coordinates`]: the values at the middle of the range of u within the bound
-    /// of the next order times the reach from it, met with the range symmetric about 0 from their own bound), the
-    /// fourth symmetric; summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1), so that a wide range
-    /// of a weight multiplies only the spread of the sections. As in the Taylor patches, the error of the evaluations
-    /// at the middle is not added. Empty where a section has no finite bound of the fourth order over the range of u, a
-    /// node of the weights lies inside the range of v, where the third derivatives of the weights jump
-    /// ([`LoftBlend::smooth_over`]), or a weight is rational.
+    /// range of u ([`LoftSurface::section_terms`]), summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥
+    /// 1), so that a wide range of a weight multiplies only the spread of the sections. As in the Taylor patches, the
+    /// error of the evaluations at the middle is not added. Unbounded ([`Range::ALL`]) where a factor is: an order of a
+    /// section whose bound over the range of u is ∞ (where its derivative of that order or one below may jump), the
+    /// fourth derivatives of the weights where a node lies inside the range of v. Empty where a section has no bounds
+    /// or a weight is rational.
     ///
-    /// The enclosures of the derivatives of a loft and of a guided loft
-    /// ([`SurfaceEval::derivative_enclosures`]).
+    /// The bounds of the derivatives of a loft by ranges ([`LoftSurface::relative_derivative_bounds`]), and its
+    /// enclosures and those of a guided loft where no third derivative jumps
+    /// ([`LoftSurface::smooth_derivative_ranges`]).
     ///
     /// # Preconditions
     /// `region` is bounded and lies in the domain.
     ///
     /// # Cost
     /// Per section its bounds and its derivatives at the middle of the range of u, per weight its ranges, and O(25 ·
-    /// sections) operations on ranges; two allocations. About 6 to 7 µs for a loft of three sections, twice its cheap
-    /// bounds ([`LoftSurface::relative_derivative_bounds`]).
+    /// sections) operations on ranges; two allocations. About 6 to 7 µs for a loft of three sections.
     pub(crate) fn relative_derivative_ranges(
         &self,
         region: Box2,
         about: impl Fn(usize) -> Vec3,
     ) -> Option<[[[Range; 3]; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        if !self.blend.smooth_over(v0, v1) {
-            return None;
-        }
+        let sections = self.section_terms(u0, u1, about)?;
+        Some(summed_ranges(&sections, &self.blend.weight_ranges(v0, v1)?))
+    }
+
+    /// The ranges of [`LoftSurface::relative_derivative_ranges`] where none of the fourth order is unbounded, so that
+    /// no third derivative of the loft jumps within `region` (a node of the weights, a joint of a section in its third
+    /// derivative), across which the fourth have no bound; empty otherwise, and where those are. For the enclosures of
+    /// the derivatives of a loft and of a guided loft ([`SurfaceEval::derivative_enclosures`]), which are empty there.
+    ///
+    /// # Preconditions
+    /// Those of [`LoftSurface::relative_derivative_ranges`].
+    ///
+    /// # Cost
+    /// That of [`LoftSurface::relative_derivative_ranges`].
+    pub(crate) fn smooth_derivative_ranges(
+        &self,
+        region: Box2,
+        about: impl Fn(usize) -> Vec3,
+    ) -> Option<[[[Range; 3]; 5]; 5]> {
+        let x = self.relative_derivative_ranges(region, about)?;
+        let bounded = |r: &Range| r.lo().is_finite() && r.hi().is_finite();
+        (0..=NEXT_DERIVATIVE_ORDER)
+            .all(|i| x[i][NEXT_DERIVATIVE_ORDER - i].iter().all(bounded))
+            .then_some(x)
+    }
+
+    /// What the bounds and the ranges of the derivatives over the range [u0, u1] take of each section j
+    /// ([`SectionTerms`]), with the point aⱼ = `about(j)`: the bounds of its piece, and the ranges of Cⱼ − aⱼ by its
+    /// box, of its first derivative ([`LoftSection::derivative_ranges`]), of the orders 2 and 3 in the centred form
+    /// ([`Range::centred_coordinates`]: the values at the middle of the range of u within the bound of the next order
+    /// times the reach from it, met with the range symmetric about 0 from their own bound) and of the fourth symmetric
+    /// about 0; unbounded where the bound of the order is ∞. Empty where a section has no bounds.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1, both finite.
+    ///
+    /// # Cost
+    /// Per section its bounds, its derivatives up to the third order at the middle and its box; one allocation.
+    fn section_terms(&self, u0: f64, u1: f64, about: impl Fn(usize) -> Vec3) -> Option<Vec<SectionTerms>> {
         let um = Range::new(u0, u1).middle();
         let hu = Range::new(u0, u1).reach_from(um);
         let mut sections = Vec::with_capacity(self.sections.len());
         for (j, section) in self.sections.iter().enumerate() {
-            let [_, b2, b3, b4] = section.derivative_bounds_to_fourth(u0, u1)?;
-            if ![b2, b3, b4].iter().all(|b| b.is_finite()) {
-                return None;
-            }
-            let at = section.derivatives(um, 3);
-            let centred =
-                |value: Vec3, own: UpperBound, next: UpperBound| Range::centred_coordinates(Some(value), own, next, hu);
+            let bounds = section.derivative_bounds_to_fourth(u0, u1)?;
+            let [_, b2, b3, b4] = bounds;
+            let at = section.derivatives(um, MAX_DERIVATIVE_ORDER);
+            let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| {
+                Range::centred_coordinates(value, own, next, hu)
+            };
             let (b, a) = (section.bounding_box(u0, u1), about(j));
             let value: [Range; 3] = std::array::from_fn(|k| {
                 Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))
             });
-            sections.push([
-                value,
-                section.derivative_ranges(u0, u1),
-                centred(at[2], b2, b3),
-                centred(at[3], b3, b4),
-                [Range::new(-b4.value(), b4.value()); 3],
-            ]);
+            sections.push(SectionTerms {
+                bounds,
+                rows: [
+                    value,
+                    section.derivative_ranges(u0, u1),
+                    centred(Some(at[2]), b2, b3),
+                    centred(Some(at[3]), b3, b4),
+                    centred(None, b4, UpperBound::INFINITY),
+                ],
+            });
         }
-        let weights: Vec<[Range; 5]> = self
-            .blend
-            .weights()
-            .iter()
-            .map(|w| w.derivative_ranges::<5>(v0, v1))
-            .collect::<Option<_>>()?;
-        Some(std::array::from_fn(|i| {
-            let reference: [f64; 3] = std::array::from_fn(|c| sections[0][i][c].middle());
-            std::array::from_fn(|k| {
-                let mut sum: [Range; 3] =
-                    std::array::from_fn(|c| Range::point(if k == 0 { reference[c] } else { 0.0 }));
-                if i + k > 4 {
-                    return [Range::ALL; 3];
-                }
-                for (section, w) in sections.iter().zip(&weights) {
-                    for (c, slot) in sum.iter_mut().enumerate() {
-                        *slot = slot.plus(w[k].times(section[i][c].minus(Range::point(reference[c]))));
-                    }
-                }
-                sum
-            })
-        }))
+        Some(sections)
     }
 
     /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
@@ -3025,8 +3142,9 @@ impl SurfaceEval for LoftSurface {
 
     /// The entries of the third and the fourth order of [`LoftSurface::relative_derivative_bounds`] about the origin:
     /// for i = 0 about the middle of the box of section 0, so that the bound does not grow with the distance from the
-    /// origin. The weights are cubic or linear on every span and their fourth derivative vanishes there; it is ∞ where
-    /// a node lies within the range of v. Empty where a curve has no bounds.
+    /// origin, and by ranges where what the sections share cancels. The weights are cubic or linear on every span and
+    /// their fourth derivative vanishes there; it is ∞ where a node lies within the range of v. Empty where a curve has
+    /// no bounds.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let b = self.relative_derivative_bounds(region, |_| Vec3::ZERO)?;
         Some(HigherDerivativeBounds {
@@ -3035,14 +3153,14 @@ impl SurfaceEval for LoftSurface {
         })
     }
 
-    /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::relative_derivative_ranges`] about the
+    /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::smooth_derivative_ranges`] about the
     /// origin), the sum over the sections as ranges, so that sections whose terms cancel are not added by their
-    /// lengths.
+    /// lengths. Empty where a third derivative may jump within the region.
     ///
     /// # Cost
     /// That of [`LoftSurface::relative_derivative_ranges`].
     fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
-        let x = self.relative_derivative_ranges(region, |_| Vec3::ZERO)?;
+        let x = self.smooth_derivative_ranges(region, |_| Vec3::ZERO)?;
         Some(DerivativeEnclosures::from_fn(|i, j| x[i][j]))
     }
 

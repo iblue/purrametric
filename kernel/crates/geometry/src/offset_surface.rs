@@ -35,7 +35,10 @@ use pm_numerics::{
     is_sliver,
 };
 
-use crate::approximation::{HigherDerivativeBounds, half_widths, second_derivative_bounds};
+use crate::approximation::{
+    Approximation, HigherDerivativeBounds, TaylorTerm, certified, finite_order, half_widths, second_derivative_bounds,
+    summed_taylor,
+};
 use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
@@ -108,12 +111,54 @@ impl PartialEq for OffsetSurface {
     }
 }
 
-/// Upper bounds of the first and third partials on one rectangle, established by
+/// Upper bounds of the lengths of the partial derivatives of the first, second and third order of the offset and of
+/// those of the second and third order of the unit normal n of the base on one rectangle, established by
 /// [`OffsetSurface::bounds_over_quarters`]. Each component is the largest of that component on the accepted quarters.
+/// Entry i of an order k bounds ∂uⁱ ∂vᵏ⁻ⁱ.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RegionalBounds {
     first: [UpperBound; 2],
+    second: [UpperBound; 3],
     third: [UpperBound; MAX_DERIVATIVE_ORDER + 1],
+    normal_second: [UpperBound; 3],
+    normal_third: [UpperBound; MAX_DERIVATIVE_ORDER + 1],
+}
+
+impl RegionalBounds {
+    /// The bounds of one piece ([`OffsetSurface::length_bounds`]).
+    fn of(piece: &PieceBounds) -> RegionalBounds {
+        let (offset, normal) = (&piece.offset, &piece.normal);
+        RegionalBounds {
+            first: [offset[1][0], offset[0][1]],
+            second: std::array::from_fn(|i| offset[i][2 - i]),
+            third: std::array::from_fn(|i| offset[i][MAX_DERIVATIVE_ORDER - i]),
+            normal_second: std::array::from_fn(|i| normal[i][2 - i]),
+            normal_third: std::array::from_fn(|i| normal[i][MAX_DERIVATIVE_ORDER - i]),
+        }
+    }
+
+    /// No derivative: every bound 0, the start of [`RegionalBounds::larger`] over pieces.
+    const ZERO: RegionalBounds = RegionalBounds {
+        first: [UpperBound::ZERO; 2],
+        second: [UpperBound::ZERO; 3],
+        third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
+        normal_second: [UpperBound::ZERO; 3],
+        normal_third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
+    };
+
+    /// Component by component the larger of the two: the bounds over the union of the pieces of both.
+    fn larger(self, other: RegionalBounds) -> RegionalBounds {
+        fn each<const N: usize>(a: [UpperBound; N], b: [UpperBound; N]) -> [UpperBound; N] {
+            std::array::from_fn(|k| a[k].larger(b[k]))
+        }
+        RegionalBounds {
+            first: each(self.first, other.first),
+            second: each(self.second, other.second),
+            third: each(self.third, other.third),
+            normal_second: each(self.normal_second, other.normal_second),
+            normal_third: each(self.normal_third, other.normal_third),
+        }
+    }
 }
 
 /// Bounds of the lengths of the derivatives of a surface up to the third order: entry (i, j) of ∂uⁱ ∂vʲ, i + j ≤ 3, the
@@ -124,6 +169,8 @@ type LengthBounds = [[UpperBound; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDE
 struct PieceBounds {
     /// Of the derivatives of the offset.
     offset: LengthBounds,
+    /// Of the derivatives of the unit normal of the base.
+    normal: LengthBounds,
     /// |S_u × S_v| of the base from below; at most 0 where it is not proven positive, and then the bounds of `offset`
     /// are ∞.
     least: LowerBound,
@@ -212,6 +259,46 @@ fn length_and_unit_normal<const N: usize>(
     let normal = su.cross(sv);
     let length = normal.dot(normal).root();
     (length, normal.times(length.reciprocal()))
+}
+
+/// The unit normal of a surface with its partial derivatives up to the order N − 1 ([`unit_normal`]), from those of the
+/// surface at a point: `base` up to the order N or the third, whichever is lower, and `fourth`, its fourth ones, read
+/// where N = 4.
+///
+/// # Preconditions
+/// 2 ≤ N ≤ 4; `base` holds the derivatives up to the order min(N, 3) at a point where S_u × S_v does not vanish.
+///
+/// # Cost
+/// That of [`unit_normal`].
+fn normal_jets<const N: usize>(base: &SurfaceDerivatives, fourth: [Vec3; FOURTH_DERIVATIVES]) -> Jet3<Jet<f64, N>, N> {
+    unit_normal(tangents::<N>(|i, j| {
+        let partial = if i + j == NEXT_DERIVATIVE_ORDER {
+            fourth[i]
+        } else {
+            base.at(i, j)
+        };
+        partial.into()
+    }))
+}
+
+/// The unit normal of a surface and its partial derivatives up to the order N − 1 at a point ([`normal_jets`]), from
+/// the derivatives `base` of the surface there up to the order N.
+///
+/// # Preconditions
+/// 2 ≤ N ≤ 3; those of [`normal_jets`].
+///
+/// # Cost
+/// That of [`unit_normal`].
+fn normal_derivatives<const N: usize>(base: &SurfaceDerivatives) -> SurfaceDerivatives {
+    let jets = normal_jets::<N>(base, [Vec3::ZERO; FOURTH_DERIVATIVES]);
+    let mut d = SurfaceDerivatives::new(N - 1);
+    for k in 0..N {
+        for i in 0..=k {
+            let [x, y, z] = partial_of(&jets, i, k - i);
+            d.set(i, k - i, Vec3::new(x, y, z));
+        }
+    }
+    d
 }
 
 /// The coordinates of ∂uⁱ ∂vʲ of a vector held as jets in u of jets in v.
@@ -440,21 +527,13 @@ impl OffsetSurface {
         let (us, in_u) = halves(region.min.x, region.max.x);
         let (vs, in_v) = halves(region.min.y, region.max.y);
         if bounds.is_tight() || quarterings == 0 || in_u * in_v == 1 {
-            return Some(RegionalBounds {
-                first: [bounds.offset[1][0], bounds.offset[0][1]],
-                third: std::array::from_fn(|i| bounds.offset[i][MAX_DERIVATIVE_ORDER - i]),
-            });
+            return Some(RegionalBounds::of(&bounds));
         }
-        let mut largest = RegionalBounds {
-            first: [UpperBound::ZERO; 2],
-            third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
-        };
+        let mut largest = RegionalBounds::ZERO;
         for &(u0, u1) in &us[..in_u] {
             for &(v0, v1) in &vs[..in_v] {
                 let piece = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
-                let over = self.bounds_over_quarters(piece, quarterings - 1)?;
-                largest.first = std::array::from_fn(|k| largest.first[k].larger(over.first[k]));
-                largest.third = std::array::from_fn(|k| largest.third[k].larger(over.third[k]));
+                largest = largest.larger(self.bounds_over_quarters(piece, quarterings - 1)?);
             }
         }
         Some(largest)
@@ -606,6 +685,7 @@ impl OffsetSurface {
         }
         Some(PieceBounds {
             offset,
+            normal: n,
             least,
             most,
             taken: [g[1][0] * reach_u, g[0][1] * reach_v],
@@ -643,14 +723,7 @@ impl OffsetSurface {
         fourth: [Vec3; FOURTH_DERIVATIVES],
     ) -> SurfaceDerivatives {
         let order = N - 1;
-        let normal = unit_normal(tangents::<N>(|i, j| {
-            let partial = if i + j == NEXT_DERIVATIVE_ORDER {
-                fourth[i]
-            } else {
-                base.at(i, j)
-            };
-            partial.into()
-        }));
+        let normal = normal_jets::<N>(base, fourth);
         let mut d = SurfaceDerivatives::new(order);
         for k in 0..=order {
             for i in 0..=k {
@@ -659,6 +732,50 @@ impl OffsetSurface {
             }
         }
         d
+    }
+
+    /// The Taylor patch of S + d · n over `region` ([`Surface::approximate`]): the Taylor polynomial of the base plus d
+    /// times that of its unit normal n, each of the degree one below the order of its own bounds over the region
+    /// ([`summed_taylor`]): the base to the third degree where its fourth bounds are finite and to the second where
+    /// only its third are ([`HigherDerivativeBounds::remainder_order`]), n to the second degree where the bounds of its
+    /// third derivatives are finite and to the first where only those of its second are
+    /// ([`OffsetSurface::length_bounds`]). It deviates by the remainder of the base and |d| times that of n. Where the
+    /// third derivatives of the base jump within the region, it has no fourth bounds and n no third ones, and the
+    /// patch is of the degree 2 in the base and 1 in n; a Taylor polynomial of O itself would need bounds of the third
+    /// derivatives of O, which hold those of the fourth order of the base, and has none there. The bounds of the second
+    /// derivatives are those of the region; the cone of the normals where the patch makes no statement that of the
+    /// base. Empty where the base or n has no finite bounds of either order.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and has a width in both directions.
+    ///
+    /// # Cost
+    /// The higher derivative bounds of the base, the bounds of the region ([`OffsetSurface::regional_bounds`], a
+    /// lookup where asked before), one evaluation of the base up to the third order at the middle, the unit normal on
+    /// jets of the order 3 at most, and the some 400 operations of the Bernstein form; no allocation.
+    pub(crate) fn approximation(&self, region: Box2) -> Option<Approximation> {
+        let base_bounds = self.base.higher_derivative_bounds(region)?;
+        let base_order = base_bounds.remainder_order()?;
+        let regional = self.regional_bounds(region)?;
+        let normal_order = finite_order(&regional.normal_third, &regional.normal_second)?;
+        // The base up to the order of its own polynomial and that of n, which takes one order more of it.
+        let (own, of_normal) = (base_order.len() - 2, normal_order.len() - 2);
+        let middle = region.center();
+        let at = self.base.derivatives(middle.x, middle.y, own.max(of_normal + 1));
+        let normal = match of_normal {
+            1 => normal_derivatives::<2>(&at),
+            _ => normal_derivatives::<3>(&at),
+        };
+        let terms = [
+            TaylorTerm::new(&at, base_order, 1.0),
+            TaylorTerm::new(&normal, normal_order, self.distance),
+        ];
+        let (patch, deviation, first) = summed_taylor(&terms, region);
+        // |O_uu|, |O_uv|, |O_vv|, the order of the approximation.
+        let [vv, uv, uu] = regional.second.map(UpperBound::value);
+        Some(certified(patch, deviation, first, [uu, uv, vv], || {
+            self.base.normal_cone(region)
+        }))
     }
 
     /// The parameter line `line` of this surface as a curve on it, closing with `period` where the surface repeats

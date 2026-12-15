@@ -746,7 +746,7 @@ impl Surface {
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
             Surface::Loft(s) => taylor_patch(s.as_ref(), region),
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
-            Surface::Offset(s) => taylor_patch(s.as_ref(), region),
+            Surface::Offset(s) => s.approximation(region),
             Surface::Straight(s) => taylor_patch(s.as_ref(), region),
         }
     }
