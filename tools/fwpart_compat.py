@@ -16,8 +16,11 @@ if its translation reaches its end with every feature built and the part has the
 within `VOLUME_TOLERANCE` (a part without a solid: the area of its sheets within `SHEET_AREA_TOLERANCE`). An assembly
 is measured by the same rule: its translation reaches its end, and that of every part in it, and the sum of the
 volumes of the solids of its components at their placements agrees with the volume of the earlier kernel, whose
-solid of an assembly holds the bodies of all components. The goal is met when every file that counts is `ok`; the
-tool exits with 0 then and with 1 otherwise.
+solid of an assembly holds the bodies of all components. A file whose measure by the earlier kernel an independent
+kernel disproves (`fwpart_compat/disproved.json` beside this tool: the feature at which the earlier kernel errs, what
+the independent measurement measures of the whole part, and the evidence) is `disproved` where this kernel measures what
+the independent one does within the same tolerance, counted apart from `ok`. The goal is met when every file that
+counts is `ok` or `disproved`; the tool exits with 0 then and with 1 otherwise.
 
     python3 tools/fwpart_compat.py --corpus ~/git/cad --folder downloads=/path/to/Downloads --earlier
     python3 tools/fwpart_compat.py                      # the sets of the last run, from the cache alone
@@ -46,7 +49,11 @@ change that loses a file the baseline builds.
 kernels build the file up to each feature that is no sketch, as the rollback bar of the earlier application stops its
 regeneration there (`rollback`, the number of features built), and the volumes, or the areas of the sheets, are
 compared by the rule of the verdict. It prints a line per prefix up to the first that differs or that this kernel does
-not build: the earliest divergence. The measures of the earlier kernel are kept in the cache per prefix.
+not build: the earliest divergence. Each line also gives the share of its feature, what it changes of the measure in
+each kernel, which names a feature that differs on a part much larger than its share. A prefix may differ where the
+part does not (a tool through all, whose length is arbitrary in both kernels, deleted by the trim after it): `--every`
+goes on through every prefix this kernel builds.
+The measures of the earlier kernel are kept in the cache per prefix.
 
     python3 tools/fwpart_compat.py --only fillet-large-round-through-boss --diverge
 """
@@ -66,6 +73,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "app" / "public" / "earlier" / "kernel.wasm"
 EARLIER = Path(__file__).resolve().parent / "fwpart_compat" / "earlier.mjs"
+DISPROVED = Path(__file__).resolve().parent / "fwpart_compat" / "disproved.json"
 DEFAULT_CACHE = Path.home() / ".cache" / "purrametric" / "fwpart-compat"
 DEFAULT_BINARY = ROOT / "kernel" / "target" / "debug" / "pm-testing"
 
@@ -76,6 +84,7 @@ VOLUME_TOLERANCE = 0.01
 # The same for the area of the sheets of a part without a solid. The earlier kernel gives the area of its display
 # mesh, which lies below the area of the sheet by what the chords cut off, so the bound is twice that of the volume.
 SHEET_AREA_TOLERANCE = 0.02
+MET = ("ok", "disproved")
 # Below this relative difference two parts are the same part to the digits the integrals carry.
 EXACT = 1e-6
 # How many levels of folders below a folder set are searched.
@@ -253,6 +262,14 @@ def compared(earlier, measure):
     return ("same" if difference <= SHEET_AREA_TOLERANCE else "differs"), difference
 
 
+def disproved():
+    """The parts whose measure by the earlier kernel an independent measurement disproves (`DISPROVED`), by set and file:
+    per part the feature at which the earlier kernel errs, the volume (or the area of the sheets) the independent
+    kernel measures of the whole part, and the evidence."""
+    entries = json.loads(DISPROVED.read_text()) if DISPROVED.exists() else []
+    return {(e["set"], e["file"]): e for e in entries}
+
+
 def judge(cache, name, file, binary):
     """The verdict on one file: whether it counts, and how its translation stands against the earlier part."""
     row = {"set": name, "file": file, "counts": None, "verdict": None, "detail": "", "difference": None}
@@ -287,6 +304,18 @@ def judge(cache, name, file, binary):
         return row
     verdict, difference = compared(earlier, translated["measure"])
     row.update(verdict="ok" if verdict == "same" else "differs", difference=difference)
+    refuted = disproved().get((name, file))
+    if verdict == "differs" and refuted is not None:
+        solids, sheets = translated["measure"]["solids"], translated["measure"]["sheets"]
+        kind = "volume" if "volume" in refuted else "area"
+        here = solids["volume"] if kind == "volume" else sheets["area"]
+        tolerance = VOLUME_TOLERANCE if kind == "volume" else SHEET_AREA_TOLERANCE
+        apart = relative(refuted[kind], here or 0.0)
+        if apart <= tolerance:
+            row.update(verdict="disproved", difference=apart,
+                       detail=f"the earlier kernel errs at {refuted['feature']}: an independent measurement measures"
+                              f" {kind} {refuted[kind]}, here {here}; {refuted['evidence']}")
+            return row
     if verdict == "differs":
         solids, sheets = translated["measure"]["solids"], translated["measure"]["sheets"]
         if earlier.get("volume") or solids["volume"]:
@@ -309,9 +338,10 @@ def run_earlier(file):
         return {"ok": False, "error": reason}
 
 
-def diverge(cache, name, file, binary):
-    """The prefixes of one part file built by both kernels, up to the first on which they part (see the module):
-    per prefix the number of features built, the last of them, the measure of each kernel and the verdict."""
+def diverge(cache, name, file, binary, every):
+    """The prefixes of one part file built by both kernels, up to the first on which they part, or with `every` up to
+    the first this kernel does not build (see the module): per prefix the number of features built, the last of them,
+    the measure of each kernel and the verdict."""
     document = json.loads(cache.located(name, file).read_text())
     if document.get("kind", "part") != "part":
         raise SystemExit(f"{name}/{file} is an assembly; --diverge compares parts")
@@ -345,13 +375,27 @@ def diverge(cache, name, file, binary):
                 verdict, difference = compared(earlier, translated["measure"])
                 row["verdict"] = f"{verdict} {difference:.2%}"
             rows.append(row)
-            if not row["verdict"].startswith("same"):
+            if not row["verdict"].startswith("same") and not (every and row["verdict"].startswith("differs")):
                 break
     return rows
 
 
-def described_prefix(row):
-    """One line of a prefix of `--diverge`: the feature it ends with and what each kernel measures."""
+def prefix_value(m, earlier):
+    """What the verdict of a prefix compares of the measure `m` of one kernel (of the earlier one with `earlier`): the
+    volume of the solids, or the area of the sheets of a prefix without a solid; none where it was not measured."""
+    if m is None:
+        return None
+    if earlier:
+        volume = m.get("volume")
+        return volume if volume is not None else sum(s.get("meshArea") or 0.0 for s in m.get("sheets", []))
+    volume = m["solids"]["volume"]
+    return volume if volume is not None else m["sheets"]["area"]
+
+
+def described_prefix(row, before):
+    """One line of a prefix of `--diverge`: the feature it ends with, what each kernel measures and, after the prefix
+    `before`, the share of the feature, the change of the measure it makes in each kernel, which tells a feature that
+    differs on a part much larger than what it changes."""
     def measure(m, earlier):
         if m is None:
             return "-"
@@ -359,8 +403,14 @@ def described_prefix(row):
             sheets = sum(s.get("meshArea") or 0.0 for s in m.get("sheets", []))
             return f"volume {m.get('volume')} sheets {sheets:.6g}"
         return f"volume {m['solids']['volume']} sheets {m['sheets']['area']:.6g}"
-    return (f"  {row['built']:3} {row['id']} {row['type']}: {row['verdict']}; there {measure(row['earlier'], True)};"
+    line = (f"  {row['built']:3} {row['id']} {row['type']}: {row['verdict']}; there {measure(row['earlier'], True)};"
             f" here {measure(row['here'], False)}")
+    values = [prefix_value(r[k], k == "earlier") if r else 0.0 for r in (before, row) for k in ("earlier", "here")]
+    if None not in values:
+        there, here = values[2] - values[0], values[3] - values[1]
+        apart = f" ({(here - there) / abs(there):+.2%})" if there != 0.0 else ""
+        line += f"; share there {there:.6g} here {here:.6g}{apart}"
+    return line
 
 
 def provenance(binary, cache):
@@ -400,7 +450,7 @@ def against(baseline, rows):
         old = before.get((row["set"], row["file"]))
         if old is None or not (old["counts"] or row["counts"]):
             continue
-        was, now = old["verdict"] == "ok", row["verdict"] == "ok"
+        was, now = old["verdict"] in MET, row["verdict"] in MET
         if now and not was:
             gained.append((old, row))
         elif was and not now:
@@ -459,6 +509,7 @@ def main():
     parser.add_argument("--json", help="write every verdict to this file, with what it was measured with")
     parser.add_argument("--baseline", help="compare file by file with the verdicts of this file of `--json`")
     parser.add_argument("--diverge", action="store_true", help="the earliest feature at which one file parts")
+    parser.add_argument("--every", action="store_true", help="with --diverge: every prefix, past those that differ")
     args = parser.parse_args()
 
     cache = Cache(args.cache)
@@ -486,12 +537,13 @@ def main():
         if len(work) != 1:
             parser.error(f"--diverge compares one file; --set and --only leave {len(work)}")
         name, _, file = work[0]
-        rows = diverge(cache, name, file, args.binary)
+        rows = diverge(cache, name, file, args.binary, args.every)
         print(f"{name}/{file}:")
-        for row in rows:
-            print(described_prefix(row))
-        parted = rows and not rows[-1]["verdict"].startswith("same")
-        print(f"earliest divergence: {rows[-1]['built']} ({rows[-1]['id']} {rows[-1]['type']})" if parted
+        for before, row in zip([None, *rows], rows):
+            print(described_prefix(row, before))
+        parting = [row for row in rows if not row["verdict"].startswith("same")]
+        parted = bool(parting)
+        print(f"earliest divergence: {parting[0]['built']} ({parting[0]['id']} {parting[0]['type']})" if parted
               else "no divergence: every prefix is the same part")
         sys.exit(1 if parted else 0)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -507,8 +559,11 @@ def main():
         print(f"{name}: " + "\n".join(summary(of_set)))
     counting = [r for r in rows if r["counts"]]
     met = [r for r in counting if r["verdict"] == "ok"]
+    refuted = [r for r in counting if r["verdict"] == "disproved"]
     undecided = [r for r in rows if r["counts"] is None]
     print(f"goal: {len(met)} of {len(counting)} files the earlier kernel builds are ok"
+          + (f", {len(refuted)} more agree with an independent measurement that disproves the earlier one" if refuted
+             else "")
           + (f"; {len(undecided)} files are not measured by the earlier kernel yet" if undecided else ""))
 
     if args.causes:
@@ -534,7 +589,7 @@ def main():
             for old, row in pairs:
                 print(f"  {title}: {row['set']}/{row['file']}: {described(old)}  ->  {described(row)}")
         sys.exit(1 if lost else 0)
-    sys.exit(0 if counting and len(met) == len(counting) and not undecided else 1)
+    sys.exit(0 if counting and len(met) + len(refuted) == len(counting) and not undecided else 1)
 
 
 if __name__ == "__main__":
