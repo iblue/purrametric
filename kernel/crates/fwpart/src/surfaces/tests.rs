@@ -382,12 +382,10 @@ fn an_old_knit_joins_the_sheets_that_meet_and_keeps_a_sheet_that_meets_none_besi
     assert_area(area, 200.0);
 }
 
-#[test]
-fn a_mirror_of_a_sheet_on_its_own_image_trims_it_again_with_the_image_of_the_tool() {
-    // A strip from x = -10 to 10, trimmed at the plane x = 5 by an extruded sheet that is deleted, the part beyond it
-    // cut off; mirrored at x = 0, where its image lies on it. The earlier kernel trims it again at x = -5: one sheet of
-    // 100.
-    let features = vec![
+/// The old strip from x = −10 to 10 on the front plane, 10 high, trimmed at the plane x = 5 by an extruded sheet that is
+/// deleted, the part beyond it cut off, as the earlier code base located it: F5 is a sheet of 150 from x = −10 to 5.
+fn trimmed_strip() -> Vec<Value> {
+    vec![
         line_on_front("F1", [-10.0, 0.0], [10.0, 0.0]),
         extruded("F2", "F1", 10.0),
         json!({
@@ -411,16 +409,23 @@ fn a_mirror_of_a_sheet_on_its_own_image_trims_it_again_with_the_image_of_the_too
                 "F4": [{"name": "F4.S.e1", "at": [5, -0.53498966400808, 7.267604552648372], "normal": [1, 0, 0]}]
             }}
         }),
-        json!({
-            "id": "F6", "type": "mirror", "seeds": ["F5"], "plane": {"kind": "std", "id": "right"},
-            "located": {
-                "sheets": {
-                    "F5": [{"name": "F2.S.e1", "at": [-5.2253517072431395, 0, 4.73250516799596], "normal": [0, -1, 0]}]
-                },
-                "onImage": ["F5"]
-            }
-        }),
-    ];
+    ]
+}
+
+#[test]
+fn a_mirror_of_a_sheet_on_its_own_image_trims_it_again_with_the_image_of_the_tool() {
+    // The trimmed strip mirrored at x = 0, where its image lies on it. The earlier kernel trims it again at x = −5: one
+    // sheet of 100.
+    let mut features = trimmed_strip();
+    features.push(json!({
+        "id": "F6", "type": "mirror", "seeds": ["F5"], "plane": {"kind": "std", "id": "right"},
+        "located": {
+            "sheets": {
+                "F5": [{"name": "F2.S.e1", "at": [-5.2253517072431395, 0, 4.73250516799596], "normal": [0, -1, 0]}]
+            },
+            "onImage": ["F5"]
+        }
+    }));
     let translation = translate(features).expect("translated");
     assert!(translation.result.is_ok(), "{:?}", translation.result);
     assert_eq!(
@@ -444,6 +449,67 @@ fn a_mirror_of_a_sheet_on_its_own_image_trims_it_again_with_the_image_of_the_too
         (all.min.x + 5.0).abs() < 1e-6 && (all.max.x - 5.0).abs() < 1e-6,
         "{all:?}"
     );
+}
+
+/// The trimmed strip patterned along x, `count` instances `spacing` apart.
+fn patterned_trim(spacing: f64, count: u32) -> Translated {
+    let mut features = trimmed_strip();
+    features.push(json!({
+        "id": "F6", "type": "lpattern", "seeds": ["F5"], "dir": {"kind": "axis", "axis": "x"}, "spacing": spacing,
+        "count": count
+    }));
+    translate(features).expect("translated")
+}
+
+#[test]
+fn a_pattern_of_a_sheet_a_trim_made_trims_it_again_with_the_moved_tool_where_it_cuts() {
+    // The tool of the trim moved to x = −3 and to x = −11: the first cuts the strip again, the second lies beside it.
+    // The earlier kernel: one sheet of 70 from x = −10 to −3.
+    let translation = patterned_trim(-8.0, 3);
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        kinds(&translation),
+        [
+            "Sketch",
+            "Extrude",
+            "Sketch",
+            "Extrude",
+            "TrimSurface",
+            "DeleteBody",
+            "LinearPattern",
+            "DeleteBody"
+        ]
+    );
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 1, "the copy of the tool is deleted");
+    assert_area(area, 70.0);
+    let all = bounds(&translation);
+    assert!(
+        (all.min.x + 10.0).abs() < 1e-6 && (all.max.x + 3.0).abs() < 1e-6,
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_pattern_of_a_trimmed_sheet_whose_moved_tools_cut_it_nowhere_copies_it() {
+    // The tool of the trim moved to x = 15, beside the strip: the earlier kernel copies the strip, two sheets of 150.
+    let translation = patterned_trim(10.0, 2);
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        kinds(&translation),
+        [
+            "Sketch",
+            "Extrude",
+            "Sketch",
+            "Extrude",
+            "TrimSurface",
+            "DeleteBody",
+            "LinearPattern"
+        ]
+    );
+    let (count, area) = sheets(&translation);
+    assert_eq!(count, 2);
+    assert_area(area, 300.0);
 }
 
 #[test]

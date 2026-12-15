@@ -53,7 +53,10 @@
 //! no body of this kernel is. A mirror of a sheet that lies on its own image (`located.onImage`, a sheet the old
 //! mirror trimmed again with the image of the tool it was trimmed with) is the Mirror of the features of that trim,
 //! its tool and the trim, as seeds, and a Delete Body of the image of the tool: the image of the trimmed sheet is
-//! trimmed by the image of the tool as the old mirror did. A planar surface fills each region of its sketch with a
+//! trimmed by the image of the tool as the old mirror did. A pattern of a sheet that a trim at a sheet made is likewise
+//! the Pattern of the features of that trim, the trim done again with the tool moved by each instance, an instance
+//! whose tool cuts nothing not made, and a Delete Body of the copies of the tool; where no instance cuts, the old
+//! pattern copied the sheet, and so does the Pattern. A planar surface fills each region of its sketch with a
 //! face of its own, as the old one did: one Planar Surface per region, since one of several regions unites those that
 //! touch.
 //!

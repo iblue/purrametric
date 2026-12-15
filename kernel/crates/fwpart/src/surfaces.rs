@@ -915,14 +915,14 @@ impl Builder {
     /// An old `mirror` in `plane` of the sheets `keys`, of which those `on_image` lie on their own images. The old
     /// mirror made no image of such a sheet: it trimmed the sheet again with the mirrored tool of the trim that made
     /// it, and the sheet is the mirror's own. So it is a Mirror of the features of those trims and of the features
-    /// that built their tools: the tool regenerated as its mirror image, the trim done again with it on the same
-    /// sheet (a feature that is not a seed stays where it is). The images of the tools, which the old mirror never
-    /// made bodies, are deleted after it. The sheets are the old sheet of the mirror.
+    /// that built their tools ([`Builder::trim_again`]): the tool regenerated as its mirror image, the trim done again
+    /// with it on the same sheet (a feature that is not a seed stays where it is). The images of the tools, which the
+    /// old mirror never made bodies, are deleted after it ([`Builder::delete_tool_copies`]). The sheets are the old
+    /// sheet of the mirror.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] where only some of the sheets lie on their images, and where a sheet on its
-    /// image was not made by a trim at a sheet (a trim at a plane, whose image the Mirror of the kernel does not
-    /// regenerate) or was made by a mutual trim.
+    /// [`TranslationError::Unsupported`] where only some of the sheets lie on their images, and those of
+    /// [`Builder::trim_again`].
     pub(super) fn mirror_on_image(
         &mut self,
         f: &OldFeature<'_>,
@@ -940,16 +940,13 @@ impl Builder {
         let mut seeds: Vec<Name> = Vec::new();
         let mut tools: Vec<Name> = Vec::new();
         for key in keys {
-            let trimmed = self
-                .trims
-                .get(key)
-                .ok_or_else(|| unsupported("a mirror of a sheet on its own image that no trim at a sheet made"))?;
-            for feature in trimmed.tool.iter().chain(std::iter::once(&trimmed.trim)) {
-                if !seeds.contains(feature) {
-                    seeds.push(feature.clone());
+            let (features, bodies) = self.trim_again(key)?;
+            for feature in features {
+                if !seeds.contains(&feature) {
+                    seeds.push(feature);
                 }
             }
-            tools.extend(trimmed.bodies.iter().cloned());
+            tools.extend(bodies);
         }
         let sheets: Vec<Name> = keys.iter().flat_map(|k| self.surfaces[k].clone()).collect();
         let name = self.part.new_feature_name(Token::Mirror);
@@ -958,21 +955,8 @@ impl Builder {
         if let Err(failure) = self.add(Feature::Mirror(mirror)) {
             return Ok(Err(failure));
         }
-        let image = CopyOf {
-            owner: name,
-            instance: None,
-        };
-        let images: Vec<Name> = tools
-            .iter()
-            .map(|t| image.copied(t))
-            .filter(|n| self.body_named(n).is_some())
-            .collect();
-        let images = self.references_to(&images)?;
-        if !images.is_empty() {
-            let delete = self.part.new_feature_name(Token::DeleteBody);
-            if let Err(failure) = self.add(Feature::DeleteBody(DeleteBodyFeature::new(delete, images))) {
-                return Ok(Err(failure));
-            }
+        if let Err(failure) = self.delete_tool_copies(&name, &tools)? {
+            return Ok(Err(failure));
         }
         for key in keys {
             self.surfaces.remove(key);
@@ -980,6 +964,73 @@ impl Builder {
         let made = self.left(&before, &sheets);
         self.surfaces.insert(f.id().to_string(), made);
         Ok(Ok(()))
+    }
+
+    /// What does again the trim at a sheet that made the sheet `key`, where a mirror or a pattern copies it: the
+    /// features of the trim as seeds, those that built its tool and the trim itself; and the bodies of the tool, which
+    /// every copy of those features copies.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a sheet that no trim at a sheet made (a trim at a plane, whose plane a
+    /// copy does not regenerate, or a mutual trim), and for a trim whose tool sheet no feature of the part built.
+    pub(super) fn trim_again(&self, key: &str) -> Result<(Vec<Name>, Vec<Name>), TranslationError> {
+        let trimmed = self
+            .trims
+            .get(key)
+            .ok_or_else(|| unsupported("a copy of a trimmed sheet that no trim at a sheet made"))?;
+        if trimmed.tool.is_empty() {
+            return Err(unsupported("a copy of a trimmed sheet whose tool no feature built"));
+        }
+        let mut features = trimmed.tool.clone();
+        features.push(trimmed.trim.clone());
+        Ok((features, trimmed.bodies.clone()))
+    }
+
+    /// Whether a trim at a sheet made the sheet `key` ([`Builder::trim_again`]).
+    pub(super) fn trimmed_at_sheet(&self, key: &str) -> bool {
+        self.trims.contains_key(key)
+    }
+
+    /// Records the sheet `to` as made by the trim that made the sheet `from`: the trim a later copy of `to` does again,
+    /// as the old pattern of a trimmed sheet left the sheet of the pattern with the trim of its seed.
+    ///
+    /// # Preconditions
+    /// A trim at a sheet made `from` ([`Builder::trimmed_at_sheet`]).
+    pub(super) fn trimmed_like(&mut self, to: &str, from: &str) {
+        let trimmed = self.trims[from].clone();
+        self.trims.insert(to.to_string(), trimmed);
+    }
+
+    /// Deletes the copies the mirror or pattern `owner` made of the tool bodies `tools`, as the copies of the
+    /// features of a trim leave them ([`Builder::trim_again`]): the old copies of a trimmed sheet never made bodies
+    /// of the tools they trimmed it with.
+    ///
+    /// # Returns
+    /// Whether there were copies: a copy of the features of a trim that is made copies the tool of the trim, and one
+    /// in which the trim cut nothing is not made (the feature warns).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unresolved`] for a copy that cannot be referred to; the failure of the Delete Body.
+    pub(super) fn delete_tool_copies(
+        &mut self,
+        owner: &Name,
+        tools: &[Name],
+    ) -> Result<Result<bool, FeatureFailure>, TranslationError> {
+        let copies: Vec<Name> = self
+            .body_names()
+            .into_iter()
+            .filter(|n| {
+                CopyOf::of_name(n).is_some_and(|(copy, original)| copy.owner == *owner && tools.contains(&original))
+            })
+            .collect();
+        if copies.is_empty() {
+            return Ok(Ok(false));
+        }
+        let copies = self.references_to(&copies)?;
+        let delete = self.part.new_feature_name(Token::DeleteBody);
+        Ok(self
+            .add(Feature::DeleteBody(DeleteBodyFeature::new(delete, copies)))
+            .map(|()| true))
     }
 
     /// An old `cutWithSurface`: the solids cut at the sheet `surface`, as a Cut With Surface that keeps the part

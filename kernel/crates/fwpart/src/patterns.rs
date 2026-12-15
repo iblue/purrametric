@@ -6,7 +6,7 @@
 //! | The old feature copies | How the old copies stood | Here |
 //! |---|---|---|
 //! | features (`seeds`) | their tools applied to the solid with the operation of each, an added copy that touches nothing a lump of its own; their blends made again | [`Seed::Geometry`] of the features of the kernel they became; an added copy that touches no body of its scope fails the feature |
-//! | sheets (`seeds` that are keys of sheets) | a sheet of the feature's own; the images of a mirror with `merge` knit to the seeds where they meet, a solid where that closes them; a seed of a mirror that lies on its own image trimmed again with the image of the tool of its trim | [`Seed::Bodies`] of the sheets as new bodies, the sheet of the feature; Knits of the sheets that meet after a mirror with `merge` ([`Builder::knit_closing`]); seeds on their images as [`Builder::mirror_on_image`] |
+//! | sheets (`seeds` that are keys of sheets) | a sheet of the feature's own; the images of a mirror with `merge` knit to the seeds where they meet, a solid where that closes them; a seed of a mirror that lies on its own image trimmed again with the image of the tool of its trim; a seed of a pattern that a trim at a sheet made trimmed again with the tool of its trim moved by each instance, an instance whose tool cuts it nowhere cutting nothing, and copied as any other sheet where no moved tool cuts it | [`Seed::Bodies`] of the sheets as new bodies, the sheet of the feature; Knits of the sheets that meet after a mirror with `merge` ([`Builder::knit_closing`]); seeds on their images as [`Builder::mirror_on_image`]; the seed of a pattern made by a trim at a sheet as [`Builder::pattern_of_trim`] |
 //! | bodies (`bodies`) | each copy a lump of its own, also where it touches another; the copies of sheets the sheet of the feature | [`Seed::Bodies`] as new bodies, the copies of sheets the sheet of the feature |
 //! | the solid (a mirror with `body`, which reads neither `seeds` nor `bodies`) | the image of every lump; with `merge` united with the solid where their boxes overlap, else a lump of its own, also where it touches | [`Seed::Bodies`] of every solid as new bodies |
 //!
@@ -233,10 +233,12 @@ impl Builder {
     }
 
     /// Inserts the pattern of `layout` of what the old pattern `f` copies, without the instances it skips, its counts
-    /// following the expressions of `drivers`, and leaves its copies as the old ones stood ([`Builder::copies`]).
+    /// following the expressions of `drivers`, and leaves its copies as the old ones stood ([`Builder::copies`]); of a
+    /// sheet a trim at a sheet made, the trim done again ([`Builder::pattern_of_trim`]).
     ///
     /// # Errors
-    /// Those of [`Builder::copied`] and of [`Builder::copies`].
+    /// Those of [`Builder::copied`], of [`Builder::copies`] and of [`Builder::pattern_of_trim`];
+    /// [`TranslationError::Unsupported`] for several sheets of which a trim at a sheet made one.
     fn pattern(
         &mut self,
         f: &OldFeature<'_>,
@@ -246,9 +248,74 @@ impl Builder {
     ) -> Step {
         let copied = self.copied(f)?;
         let name = self.part.new_feature_name(token);
-        let mut pattern = Feature::Pattern(PatternFeature::new(name, layout, copied.seed(), skipped(f), false));
-        pattern.set_drivers(drivers);
-        self.copies(f, pattern, copied)
+        let make = |seed: Seed| {
+            let mut pattern = Feature::Pattern(PatternFeature::new(
+                name.clone(),
+                layout.clone(),
+                seed,
+                skipped(f),
+                false,
+            ));
+            pattern.set_drivers(drivers.clone());
+            pattern
+        };
+        if let Copied::Sheets(keys, _) = &copied
+            && keys.iter().any(|k| self.trimmed_at_sheet(k))
+        {
+            let [key] = keys.as_slice() else {
+                return Err(unsupported(
+                    "a pattern of several sheets of which a trim at a sheet made one",
+                ));
+            };
+            let key = key.clone();
+            return self.pattern_of_trim(f, &make, &key, copied);
+        }
+        self.copies(f, make(copied.seed()), copied)
+    }
+
+    /// The old pattern `f` of the one sheet `key` that a trim at a sheet made, as the pattern `make` of a seed: the old
+    /// pattern trimmed the sheet again with the tool of that trim moved by each instance, an instance whose moved tool
+    /// cuts the sheet nowhere cutting nothing, and copied the sheet as any other only where no moved tool cut it. So it
+    /// is the pattern of the features of the trim, those that built its tool and the trim ([`Builder::trim_again`]):
+    /// the tool regenerated where each instance moves it, the trim done again with it on the same sheet, an instance
+    /// in which it cuts nothing not made. The copies of the tool, which the old pattern never made bodies, are deleted
+    /// after it ([`Builder::delete_tool_copies`]); where it made none, no instance cut, and the pattern copies the sheet
+    /// instead ([`Builder::copies`]). The trimmed sheet is the sheet of the old pattern, made by the trim of its seed
+    /// for a later copy of it, as the old pattern left it.
+    ///
+    /// # Errors
+    /// Those of [`Builder::trim_again`], of [`Builder::delete_tool_copies`] and of [`Builder::copies`]; the failure of
+    /// the pattern.
+    fn pattern_of_trim(
+        &mut self,
+        f: &OldFeature<'_>,
+        make: &dyn Fn(Seed) -> Feature,
+        key: &str,
+        copied: Copied,
+    ) -> Step {
+        let (features, tools) = self.trim_again(key)?;
+        let sheets: Vec<Name> = self.surfaces[key].clone();
+        let before = self.body_names();
+        let pattern = make(Seed::Features(features));
+        let name = pattern.name().clone();
+        let at = self.part.insert(pattern);
+        if let Err(failure) = self.part.regenerate(at) {
+            return Ok(Err(failure));
+        }
+        match self.delete_tool_copies(&name, &tools)? {
+            Err(failure) => Ok(Err(failure)),
+            Ok(true) => {
+                self.surfaces.remove(key);
+                let made = self.left(&before, &sheets);
+                self.surfaces.insert(f.id().to_string(), made);
+                self.trimmed_like(f.id(), key);
+                Ok(Ok(()))
+            }
+            Ok(false) => {
+                self.part.replace(at, make(copied.seed()));
+                self.copies_at(f, at, &before, copied)
+            }
+        }
     }
 
     /// What the old mirror or pattern `f` copies besides the solid: the features, the sheets or the bodies it names.
@@ -304,19 +371,32 @@ impl Builder {
     }
 
     /// Inserts and regenerates `feature`, the mirror or pattern of the old feature `f` that copies `copied`, and
-    /// leaves its copies as the old ones stood (module doc): the new solids of copies of features and of images of
-    /// the solid with `merge` joined to the solids they touch; the new sheets the sheet of the old feature, the images
-    /// of sheets by a mirror with `merge` knit to their seeds instead, a solid where that closes them.
+    /// leaves its copies as the old ones stood ([`Builder::copies_at`]).
     ///
     /// # Errors
-    /// The failure of `feature`, of a union after it or of the Knit.
+    /// Those of [`Builder::copies_at`].
     fn copies(&mut self, f: &OldFeature<'_>, feature: Feature, copied: Copied) -> Step {
-        let mirror = matches!(feature, Feature::Mirror(_));
         let before = self.body_names();
-        if let Err(failure) = self.add(feature) {
+        let at = self.part.insert(feature);
+        self.copies_at(f, at, &before, copied)
+    }
+
+    /// Regenerates the mirror or pattern at `at` of the old feature `f` that copies `copied`, the bodies before it
+    /// `before`, and leaves its copies as the old ones stood (module doc): the new solids of copies of features and of
+    /// images of the solid with `merge` joined to the solids they touch; the new sheets the sheet of the old feature,
+    /// the images of sheets by a mirror with `merge` knit to their seeds instead, a solid where that closes them.
+    ///
+    /// # Preconditions
+    /// The feature at `at` is the last of the part, a Mirror or a Pattern.
+    ///
+    /// # Errors
+    /// The failure of the feature, of a union after it or of the Knit.
+    fn copies_at(&mut self, f: &OldFeature<'_>, at: usize, before: &[Name], copied: Copied) -> Step {
+        let mirror = matches!(self.part.features()[at], Feature::Mirror(_));
+        if let Err(failure) = self.part.regenerate(at) {
             return Ok(Err(failure));
         }
-        let made = self.left(&before, &[]);
+        let made = self.left(before, &[]);
         match copied {
             Copied::Features(_) | Copied::Solid(_, true) => Ok(self.join_solids(&made)),
             Copied::Solid(_, false) => Ok(Ok(())),
