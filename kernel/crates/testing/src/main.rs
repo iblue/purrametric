@@ -973,7 +973,10 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     ) {
         Ok(Ok(measured)) => eprintln!("measure {}", measured.json()),
         Ok(Err(reason)) => eprintln!("measure failed: {reason}"),
-        Err(_) => eprintln!("measure failed: the kernel stopped with a bug while it measured"),
+        Err(abort) => eprintln!(
+            "measure failed: the kernel stopped with a bug while it measured: {}",
+            described_abort(abort.as_ref())
+        ),
     };
     let file = match document {
         pm_api::translation::TranslatedDocument::Part(part) => {
@@ -990,6 +993,23 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
         }
     };
     Ok((file, (!stops.is_empty()).then(|| stops.join("\n"))))
+}
+
+/// What an abort of the kernel says, for a line of a report: of a raised bug its kind, its module, the objects it
+/// names and the first line of its detail; of an abort of the language its message.
+fn described_abort(abort: &(dyn std::any::Any + Send)) -> String {
+    match abort.downcast_ref::<pm_errors::BugPayload>() {
+        Some(bug) => format!(
+            "{:?} in {:?} at {:?}: {}",
+            bug.kind,
+            bug.module,
+            bug.objects,
+            bug.detail.lines().next().unwrap_or_default()
+        ),
+        None => pm_errors::Bug::message(abort)
+            .unwrap_or("an abort without a message")
+            .to_string(),
+    }
 }
 
 /// Writes the part file of a SubD part test on standard output: `pm-testing subd <case>` with a case of [`SUBD_CASES`],
