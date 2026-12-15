@@ -67,7 +67,7 @@ use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATI
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, oriented_box_with};
 use crate::line2::Line2;
-use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges};
+use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges, SectionTerms, WeightTerms};
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
@@ -663,7 +663,7 @@ impl Deviation {
     /// Enclosures of the deviation and of its derivatives up to the order N − 1 over [v0, v1]: the box of the guide
     /// over the range of its run, its derivative box times the range of the slope of the run; the higher ones in the
     /// form `form` ([`HigherOrders`]) from their bounds ([`Deviation::higher_bounds`]); less the weighted points
-    /// ([`weighted_ranges`]) with the ranges `weights` of the weights over [v0, v1] ([`weight_ranges`]). Empty where
+    /// ([`weighted_ranges`]) with the weight ranges over [v0, v1] ([`LoftBlend::weight_ranges`]). Empty where
     /// N > 2 and the guide has no bounds of its higher derivatives over the range.
     ///
     /// # Cost
@@ -858,24 +858,8 @@ fn weighted<const N: usize>(weights: &[[f64; N]], values: &[Vec3]) -> [Vec3; N] 
     sum
 }
 
-/// Per weight of `blend` the ranges of its value and of its derivatives up to the order N − 1 over [v0, v1]
-/// ([`Nurbs::derivative_ranges`]).
-///
-/// # Preconditions
-/// v0 ≤ v1, both finite; 1 ≤ N ≤ 5.
-fn weight_ranges<const N: usize>(blend: &LoftBlend, v0: f64, v1: f64) -> Vec<[Range; N]> {
-    blend
-        .weights()
-        .iter()
-        .map(|w| {
-            w.derivative_ranges(v0, v1)
-                .expect("the weights of a loft are not rational")
-        })
-        .collect()
-}
-
-/// The jet of ranges of the coordinates of Σⱼ Lⱼ(v) · wⱼ over the range of v of `weights` (per weight its ranges,
-/// [`weight_ranges`]), summed about w₀: Σⱼ Lⱼ = 1 and Σⱼ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1, so the value is w₀ + Σⱼ Lⱼ · (wⱼ − w₀)
+/// The jet of ranges of the coordinates of Σⱼ Lⱼ(v) · wⱼ over the range of v
+/// ([`LoftBlend::weight_ranges`]), summed about w₀: Σⱼ Lⱼ = 1 and Σⱼ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1, giving w₀ + Σⱼ Lⱼ · (wⱼ − w₀)
 /// and the derivatives Σⱼ Lⱼ⁽ᵏ⁾ · (wⱼ − w₀), and a wide range of a weight multiplies only the spread of the values
 /// about w₀.
 fn weighted_ranges<const N: usize>(weights: &[[Range; N]], values: &[Vec3]) -> Jet3<Range, N> {
@@ -1154,14 +1138,17 @@ pub struct GuidedLoftSurface {
 /// nodes over a guided loft asked for the bounds of each, the interval arithmetic of the motion on jets of the fourth
 /// order three quarters of the cost of each approximation, for a few dozen distinct ranges of v.
 ///
-/// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::row_guides`] and
-/// [`GuidedLoftSurface::motion_bounds`].
+/// Invariant: each entry depends only on the surface definition and the v interval. The surface fills the
+/// entries on demand, including the weight terms in [`GuidedLoftSurface::bounds_of_piece`].
 ///
 /// # Cost
 /// Per range of v asked two words, about 700 bytes per order of the motion and as much for the enclosures, and 32 bytes
-/// per section; a lookup per question.
+/// per section for the enclosure. The derivative bounds take another 40 bytes per section and 80 per section
+/// per polynomial piece. One lookup per quantity.
 #[derive(Clone, Debug, Default)]
 struct Rows {
+    /// Weight bounds and ranges for the higher derivatives, keyed by the ends of the v interval.
+    weights: KeyedCache<(i64, i64), Arc<WeightTerms>>,
     /// Per range of v (the [`total_order_key`]s of its ends) whether the fourth derivatives of the weights and of the
     /// guides may be finite over it; empty where a guide has no bounds there.
     guides: KeyedCache<(i64, i64), Option<bool>>,
@@ -1193,17 +1180,21 @@ impl PartialEq for Rows {
     }
 }
 
-/// What the enclosures of a guided loft over a region take from its range of u alone, kept per range of u asked for:
-/// per section the ranges of its piece and of its derivative ([`LoftSurface::section_ranges`]), the counterpart of
+/// The section ranges for enclosures ([`LoftSurface::section_ranges`]) and the terms for higher derivative bounds
+/// ([`LoftSurface::section_terms`]) of a guided loft, kept per range of u asked for, the counterpart of
 /// [`Rows`] across. The nodes of a subdivision of the parameter plane share their range of u with every node above and
 /// below them in v, and the boxes of the pieces of the sections were a third of an enclosure.
 ///
-/// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::enclosed`].
+/// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::enclosed`] and
+/// [`GuidedLoftSurface::bounds_of_piece`].
 ///
 /// # Cost
-/// Per range of u asked two words and 96 bytes per section; a lookup per enclosure.
+/// Per range of u asked two words and per section 96 bytes for the enclosure and 272 bytes for the derivative
+/// bounds. One lookup per quantity.
 #[derive(Clone, Debug, Default)]
 struct Columns {
+    /// Section bounds and ranges relative to the anchors, keyed by the ends of the u interval.
+    terms: KeyedCache<(i64, i64), Option<Arc<Vec<SectionTerms>>>>,
     /// Per range of u (the [`total_order_key`]s of its ends) the ranges of the sections over it.
     sections: KeyedCache<(i64, i64), Arc<Vec<SectionRanges>>>,
 }
@@ -1679,7 +1670,7 @@ impl GuidedLoftSurface {
     /// # Cost
     /// The ranges of the weights, the enclosures of the deviations and the map on jets of ranges.
     fn enclosure_row(&self, v0: f64, v1: f64) -> EnclosureRow {
-        let weights = weight_ranges::<ENCLOSURE_JET>(self.loft.blend(), v0, v1);
+        let weights = self.loft.blend().weight_ranges::<ENCLOSURE_JET>(v0, v1);
         let motion = self.motion(
             |values| weighted_ranges(&weights, values),
             |d| {
@@ -1694,7 +1685,7 @@ impl GuidedLoftSurface {
     /// about the middle r of the first relative box: r + Σⱼ Lⱼ · (bⱼ − r) and Σⱼ Lⱼ′ · (bⱼ − r) with bⱼ the box of
     /// piece j over the range of u less its anchor, the point of the first guide there, as the loft sums its boxes
     /// ([`LoftSurface::bounding_box`]). From the ranges of the sections over the range of u (`sections`,
-    /// [`LoftSurface::section_ranges`]) and those of the weights over the range of v (`weights`, [`weight_ranges`]).
+    /// [`LoftSurface::section_ranges`]) and the weight ranges in v ([`LoftBlend::weight_ranges`]).
     fn relative_ranges(&self, sections: &[SectionRanges], weights: &[[Range; ENCLOSURE_JET]]) -> [[Range; 3]; 2] {
         let relative = |j: usize| {
             let b = sections[j].value;
@@ -1803,7 +1794,20 @@ impl GuidedLoftSurface {
     /// by [`GuidedLoftSurface::motion_bounds`]. Empty where a guide or a section has no bounds over the region.
     fn bounds_of_piece(&self, region: Box2) -> Option<(HigherDerivativeBounds, bool)> {
         let (v0, v1) = (region.min.y, region.max.y);
-        let x = self.loft.relative_derivative_bounds(region, |j| self.anchor[j])?;
+        let (u0, u1) = (region.min.x, region.max.x);
+        let sections = self
+            .columns
+            .terms
+            .get_or_build((total_order_key(u0), total_order_key(u1)), || {
+                self.loft.section_terms(u0, u1, |j| self.anchor[j]).map(Arc::new)
+            })?;
+        let weights = self
+            .rows
+            .weights
+            .get_or_build((total_order_key(v0), total_order_key(v1)), || {
+                Arc::new(self.loft.blend().weight_terms(v0, v1))
+            });
+        let x = weights.relative_bounds(&sections);
         let smooth = self.row_guides(v0, v1)? && (0..=4).all(|i| x[i][4 - i].is_finite());
         let m = if smooth {
             self.motion_bounds::<5>(region)
@@ -1846,7 +1850,7 @@ impl GuidedLoftSurface {
         if !self.row_guides(v0, v1)? {
             return None;
         }
-        let weights = weight_ranges::<5>(self.loft.blend(), v0, v1);
+        let weights = self.loft.blend().weight_ranges::<5>(v0, v1);
         let motion = self.motion(
             |values| weighted_ranges(&weights, values),
             |d| {
@@ -1891,7 +1895,7 @@ impl GuidedLoftSurface {
 
     /// Bounds over `region` of the motion and its derivatives in v up to the order N − 1 (∞ above), by interval
     /// arithmetic on jets of that order ([`GuidedLoftSurface::motion`]) with the ranges of the weights
-    /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by its
+    /// ([`LoftBlend::weight_ranges`]) and the deviation enclosures ([`Deviation::enclosure`]): of the matrix M by its
     /// operator norm over the ranges of its columns ([`UpperBound::matrix_norm_over`]; for a rotation times a scale the
     /// scale, where the Frobenius norm was √3 times it), of the anchor after the move A = P + δ̄, of the rest c = r_a +
     /// f (r_b − r_a) over the fractions f of the region and of ∂u c = (f₁ − f₀)(r_b − r_a); 0 for the rests where there
@@ -1947,7 +1951,7 @@ impl GuidedLoftSurface {
     /// The ranges of the weights, the enclosures of the deviations and the map on jets of ranges: some thousand
     /// interval products for N = 5.
     fn motion_row<const N: usize>(&self, v0: f64, v1: f64) -> MotionRow {
-        let weights = weight_ranges::<N>(self.loft.blend(), v0, v1);
+        let weights = self.loft.blend().weight_ranges::<N>(v0, v1);
         let motion = self.motion(
             |values| weighted_ranges(&weights, values),
             |d| {
@@ -2314,9 +2318,9 @@ impl SurfaceEval for GuidedLoftSurface {
     /// the surface jump, and where a guide or a section has no bounds.
     ///
     /// # Cost
-    /// Per piece the bounds of the loft, of the weights and of each guide, and the motion on jets of five ranges per
-    /// coordinate, O(25) operations per product: measured 10 to 30 µs with one or two guides, 80 µs with four; at most
-    /// 2⁷ − 1 pieces where the map turns far.
+    /// Per distinct range of u the section terms, per distinct range of v the weight terms, guide bounds and
+    /// motion on jets. Per piece O(25 · sections) range operations per span of the weights to combine the axes.
+    /// At most 2⁷ − 1 pieces where the map turns far.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         bounds_over_halves(region, ENCLOSURE_HALVINGS, &|piece| self.bounds_of_piece(piece))
     }

@@ -7,8 +7,8 @@
 //!    surface of the piece must be regular over the whole face and leave the first and the last section to one side,
 //!    the same side for every piece.
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
-//!    (smooth where every section is smooth there, no guide runs and the map of its stretch misses no anchor, along the
-//!    guide where one does), the caps from the faces of the first and the last section, a side face per piece, all
+//!    (along the guide where one runs, smooth where the side faces join tangentially), the caps from the faces
+//!    of the first and the last section, a side face per piece, all
 //!    through the rules of the product ([`add_cap`], [`add_side`]). A loft of the side alone ([`loft_surface`]) has
 //!    the same cells without the caps, and is a sheet per chain of loops; through open contours it has one side edge
 //!    more than pieces, the last one at the u = 1 of its last piece, and its side faces face as those of a loop that
@@ -116,9 +116,8 @@ fn nodes(sections: &[Section], ends: LoftEnds) -> Vec<f64> {
     nodes
 }
 
-/// Per side edge of `chain` whether every section is smooth at its vertex ([`is_smooth`]): the side faces beside it
-/// join tangentially, so the maps of the sections share a speed there and the side edge is smooth. A split point inside
-/// a curve is smooth by the same test, at an angle of 0.
+/// Per side edge of `chain` whether every section is smooth at its vertex ([`is_smooth`]).
+/// A split point inside a curve is smooth by the same test, at an angle of 0.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -127,7 +126,7 @@ fn nodes(sections: &[Section], ends: LoftEnds) -> Vec<f64> {
 ///
 /// # Cost
 /// O(rails × sections), the lengths of two edges per vertex.
-fn smooth_rails(world: &World, sections: &[Section], chain: &MatchedLoop) -> Vec<bool> {
+fn smooth_sections(world: &World, sections: &[Section], chain: &MatchedLoop) -> Vec<bool> {
     chain
         .rails
         .iter()
@@ -180,25 +179,25 @@ fn smooth_speed(world: &World, chain: &MatchedLoop, rail: usize, k: usize) -> f6
         })
 }
 
-/// The map of section `k` of piece `i` of `chain`: affine in the parameter of its curve, except at an end at a smooth
-/// side edge (`smooth`), where its slope is the shared speed ([`smooth_speed`]) over the speed of its curve there, a
+/// The map of section `k` of piece `i` of `chain`: affine in the parameter of its curve, except at an end
+/// with shared speed, where its slope is the shared speed ([`smooth_speed`]) over the speed of its curve there, a
 /// monotone cubic; the other end of such a piece keeps the slope of the secant.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
 /// - `chain`: the matched chain.
-/// - `smooth`: per side edge of the chain whether it is smooth ([`smooth_rails`]).
+/// - `shared`: per side edge whether the two pieces share a speed there.
 /// - `i`: the piece.
 /// - `k`: the section.
 ///
 /// # Cost
 /// O(1), the lengths of up to four edges.
-fn map_of(world: &World, chain: &MatchedLoop, smooth: &[bool], i: usize, k: usize) -> SectionMap {
+fn map_of(world: &World, chain: &MatchedLoop, shared: &[bool], i: usize, k: usize) -> SectionMap {
     let p = &chain.pieces[i][k];
     let (t_start, t_end) = p.range;
     let secant = t_end - t_start;
     let slope_at = |rail: usize, at_start: bool| {
-        (!chain.rails.is_empty() && smooth[rail]).then(|| {
+        (!chain.rails.is_empty() && shared[rail]).then(|| {
             let (_, speed) = length_and_speed(world, p, at_start);
             smooth_speed(world, chain, rail, k) / speed * sign_of(secant)
         })
@@ -759,16 +758,14 @@ fn lofted(
         let height = nodes[nodes.len() - 1];
         // The node of sheet k among all sections.
         let node = |k: usize| nodes[k + ends.before()];
-        let mut smooth: Vec<Vec<bool>> = matching
+        let mut shared: Vec<Vec<bool>> = matching
             .loops
             .iter()
-            .map(|chain| smooth_rails(world, sections, chain))
+            .map(|chain| smooth_sections(world, sections, chain))
             .collect();
-        // A side edge along a guide joins faces whose maps of the sections nothing proves to join smoothly there, and
-        // so does one between anchors that the map of its stretch misses, where the rest added along the stretch
-        // turns: not smooth, and the maps of the sections stay affine there. A straight guide between two pieces that
-        // both stay the loft without guides moves nothing and keeps the side edge as the loft has it.
-        let sharp: Vec<bool> = smooth[0].iter().map(|&s| !s).collect();
+        // The section maps share a speed at smooth vertices except where a guide or the correction between
+        // anchors can change the transverse derivative. The finished faces determine tangency along each rail.
+        let sharp: Vec<bool> = shared[0].iter().map(|&s| !s).collect();
         let outer = outer_guidance(world, matching, guides, &sharp, influence);
         // Per place where a piece of the outer chain begins or the open chain ends: whether its side edge runs along
         // a guide that a piece beside it follows, and whether the map of the stretch of its piece misses an anchor.
@@ -785,8 +782,8 @@ fn lofted(
                     .is_some_and(|g| matches!(g.ends[0], GuidedEnd::Moved) && !g.guidance.carries_every_anchor())
             })
             .collect();
-        for ((smooth, &guided), &missed) in smooth[0].iter_mut().zip(&guided).zip(&missed) {
-            *smooth = *smooth && !guided && !missed;
+        for ((share, &guided), &missed) in shared[0].iter_mut().zip(&guided).zip(&missed) {
+            *share = *share && !guided && !missed;
         }
         let (mut up, mut end_up) = (None, None);
         let mut sides = Vec::new();
@@ -802,7 +799,7 @@ fn lofted(
                     .into_iter()
                     .chain((0..n).map(|k| {
                         let curve = world.edge(edges[k]).curve().clone();
-                        LoftSection::new(curve, map_of(world, chain, &smooth[c], i, k))
+                        LoftSection::new(curve, map_of(world, chain, &shared[c], i, k))
                     }))
                     .chain(ends.end.map(|p| LoftSection::of_point(p.point)))
                     .collect();
@@ -900,26 +897,8 @@ fn lofted(
             }
         }
         let up = up.expect("a loft has a piece");
-        let rails = RailKinds {
-            smooth: &smooth,
-            guided: &guided,
-        };
-        build(world, matching, rails, &sides, (up, end_up), target, &mut name)
+        build(world, matching, &guided, &sides, (up, end_up), target, &mut name)
     }
-}
-
-/// What the side edges are: per chain, per side edge, whether it is smooth, and for the outer chain whether it runs
-/// along a guide.
-///
-/// Invariant: `smooth` has an entry per side edge of every chain, `guided` one per piece of the outer chain and one
-/// more for the end of an open chain, as its connections ([`MatchedLoop::connections`]). Established by [`lofted`].
-#[derive(Clone, Copy)]
-struct RailKinds<'a> {
-    /// Per chain, per side edge, whether it is smooth.
-    smooth: &'a [Vec<bool>],
-    /// Per piece of the outer chain, whether the side edge at its start runs along a guide; for an open chain also
-    /// whether the side edge at its end does.
-    guided: &'a [bool],
 }
 
 /// The vertices and edges of the copies of the first and the last section, by the object of the section and its end,
@@ -955,7 +934,7 @@ impl Copies {
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
-/// - `rails`: which side edges are smooth and which run along a guide.
+/// - `guided`: per connection of the outer chain whether the side edge follows a guide.
 /// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
 /// - `up`: the side faces leave the first sheet to the side of its normal.
 /// - `end_up`: the side faces leave the last sheet to the side of its normal; empty where a point follows the last
@@ -968,7 +947,7 @@ impl Copies {
 fn build(
     world: &mut World,
     matching: &Matching,
-    rails: RailKinds<'_>,
+    guided: &[bool],
     sides: &[Side],
     (up, end_up): (bool, Option<bool>),
     target: Target,
@@ -1030,7 +1009,7 @@ fn build(
         }
     }
     let parts = Parts::of(matching, sides);
-    let rails = add_rails(world, matching, rails, &parts, &copies, name);
+    let rails = add_rails(world, matching, guided, &parts, &copies, name);
     let joints = add_joints(world, matching, &parts, &rails, name);
     let cells = Cells {
         shell,
@@ -1062,6 +1041,10 @@ fn build(
     }
     for (side, side_name) in sides.iter().zip(side_names) {
         cells.add_side_face(world, side, side_name);
+    }
+    for rail in cells.rails.iter().flatten().flatten() {
+        let smooth = world.edge(rail.edge).joins_smoothly_along(crate::CONVEXITY_SAMPLES);
+        world.edge_mut(rail.edge).set_smooth(smooth);
     }
     if world.body(result).crosses_itself() {
         world.remove_body(result);
@@ -1173,15 +1156,15 @@ type RailEdges = Vec<Vec<RailEdge>>;
 /// its vertex in the first section to that in the last, cut where a part of a piece beside it ends ([`Parts`]); each
 /// edge the rail of the part of the piece over its range, run along its parameter (the ends swapped where its parameter
 /// falls from the first section to the last), with the tolerance of the vertex in the first section or the distance of
-/// its ends from its vertices, the larger (a guide meets the sections within their tolerance), smooth where every
-/// section is smooth there and no guide runs. A cut has a vertex on the rail of the part below it, with the distance
+/// its ends from its vertices, the larger (a guide meets the sections within their tolerance).
+/// A cut has a vertex on the rail of the part below it, with the distance
 /// of the rail of the part above as its tolerance where they differ. Returns per chain, per side edge, its edges with
 /// their ranges of v. The side edge at the end of an open chain is the rail at u = 1 of its last piece.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
-/// - `kinds`: which side edges are smooth and which run along a guide.
+/// - `guided`: per connection of the outer chain whether the side edge follows a guide.
 /// - `parts`: the parts of the pieces and the cuts of the side edges.
 /// - `copies`: the copies of the first and the last section.
 /// - `name`: the callback of the feature.
@@ -1191,7 +1174,7 @@ type RailEdges = Vec<Vec<RailEdge>>;
 fn add_rails(
     world: &mut World,
     matching: &Matching,
-    kinds: RailKinds<'_>,
+    guided: &[bool],
     parts: &Parts<'_>,
     copies: &Copies,
     name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
@@ -1241,7 +1224,7 @@ fn add_rails(
                         (tb, ta, b, a)
                     };
                 let vertex = world.vertex(vertices[0]);
-                let tol = if c == 0 && kinds.guided[r] {
+                let tol = if c == 0 && guided[r] {
                     // A guide meets the sections within their tolerance: its ends lie that far from the vertices.
                     let miss = |t: f64, v: VertexId| curve.eval(t).dist(world.vertex(v).point());
                     Some(larger_tolerance(
@@ -1253,9 +1236,6 @@ fn add_rails(
                 };
                 let cell_name = name(world, LoftCell::Rail(vertices, index(k), &part.guide_pieces));
                 let edge = world.add_edge(curve.clone(), t0, t1, Some(start), Some(end), tol, cell_name);
-                if kinds.smooth[c][r] {
-                    world.edge_mut(edge).set_smooth(true);
-                }
                 pieces.push(RailEdge {
                     range: (range[0], range[1]),
                     edge,

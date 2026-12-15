@@ -136,12 +136,16 @@ For a realistic World: a body with 20 faces on procedural surfaces, each 100 mm 
 
 | | fit (before) | offset surface |
 |---|---|---|
-| creation | 10⁵ evaluations of the base per surface (second derivatives) and the normal equations of the fit, seconds | the proof of regularity: bounds over a few cells, under 1 ms |
-| memory | 10³ to 10⁵ control points per surface (24 bytes per point) | 24 bytes: an `Arc` to base and distance |
+| creation | 10⁵ evaluations of the base per surface (second derivatives) and the normal equations of the fit, seconds | a regularity proof per span, with finer subdivision as a principal radius approaches the offset distance |
+| memory | 10³ to 10⁵ control points per surface (24 bytes per point) | the base Surface, distance and shared caches for regional bounds, enclosures and approximations |
 | evaluation | one NURBS evaluation | one evaluation of the base one order higher and O(1) arithmetic |
 | enclosures per region | one pass over all Bézier pieces in the region (with hundreds of spans per direction, milliseconds) | the bounds of the base and about 800 operations (microseconds) |
 | intersection curves | a node at every knot line of both fits: over 1000 points per edge | as many pieces as the curve itself needs |
 | deviation | up to `FIT_ACCURACY` per surface, goes into the tolerance of the edges | 0 |
+
+For a [guided Loft](loft-guides.md), the cost of proving regularity depends on both the shape and the inset. As the distance approaches a local radius of curvature, a factor 1 − d·κᵢ approaches zero. The term d·n also magnifies the variation of the normal. Both effects reduce the size of the regions over which the derivative bounds prove that the wall stays regular.
+
+The Loft keeps the factors of its derivative bounds separately for each parameter axis. Regions with the same u interval reuse the section derivatives relative to the anchors. Regions with the same v interval reuse the magnitudes of the weights and their signed ranges on each polynomial piece. Combining them uses the same outward rounding as evaluating the whole region directly. Per section, the stored terms cost 272 bytes per distinct u interval and 40 bytes plus 80 per polynomial piece per distinct v interval, excluding allocation and map overhead. They live with the Surface.
 
 ## Stages
 

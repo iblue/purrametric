@@ -1,0 +1,11 @@
+description = "Bug report 2026-12-15-225222. Shell opens both ends of a spline-guided Loft with an 8 mm wall. Move Face shifts the slot end by 5 mm and rotates it by 5 degrees."
+
+# The annular end trims the four outer walls and their four offsets. Both rims keep their four
+# Edges and the hole through the Body stays open.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1

@@ -26,7 +26,9 @@ The cases follow:
 | one guide on a closed loop without sharp side edges | the ring is scaled and turned about its centre where the guide makes a surface of revolution (`LoftGuidance::Ring`), else moved along unscaled | moved along unscaled |
 | an open contour | its ends are kept where no guide runs; the stretches between them are cut at sharp side edges | its ends are kept where no guide runs; the move reaches past sharp side edges to them |
 | only straight guides between two sections | the loft without guides | the same |
-| a side edge between two anchors | not smooth: the rest added along the stretch turns there | the same |
+| a side Edge between two anchors | the added correction can turn there | the same |
+
+The section maps share speed where the sections join smoothly and the guide correction cannot turn. This determines the parametrization. The continuity of each finished side Edge follows from its two Faces. Once both Lanes exist, the kernel checks their oriented normals along the Edge with the same tolerance as for other joins. Two opposite guides on circles illustrate the distinction. An affine stretch gives two halves of one ellipse, tangent at both guides. Blending the guide displacements by length can leave a crease at each guide, even though the same sections and guides meet there.
 
 Without guides the influence has no effect. A loft with the affine map and two anchors on a straight stretch moves as the blend does: the affine map carries every point of a segment to the same fraction of the way between the targets of its ends (tested against each other in `pm-geometry`).
 

@@ -947,6 +947,7 @@ fn two_meridians_stretch_two_circles_along_them_and_keep_them_across() {
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
     let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &guides);
     assert_eq!(faces, 4, "two caps and a side face on each side of the guides");
+    assert_eq!(assert_smooth_edges_are_tangent(&world, solid), 2, "both meridians");
     assert_volume(volume, stretched_belt_volume());
     let guided = world
         .body(solid)
@@ -1109,8 +1110,13 @@ fn to_the_next_guide_two_meridians_move_two_circles_by_the_blend_of_their_moves(
     let mut world = World::new();
     let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
-    let (_, volume, faces) = lofted_under(&mut world, &[a, b], None, &[], &guides, GuideInfluence::ToNextGuide);
+    let (solid, volume, faces) = lofted_under(&mut world, &[a, b], None, &[], &guides, GuideInfluence::ToNextGuide);
     assert_eq!(faces, 4, "two caps and a side face on each side of the guides");
+    assert_eq!(
+        assert_smooth_edges_are_tangent(&world, solid),
+        0,
+        "the blend turns at both meridians"
+    );
     assert_volume(volume, blended_belt_volume());
     assert!(blended_belt_volume() < stretched_belt_volume());
 }

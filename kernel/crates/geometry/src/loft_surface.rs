@@ -2010,21 +2010,109 @@ impl LoftBlend {
         self.weights[0].spans(v0, v1)
     }
 
-    /// The ranges of the values and of the derivatives up to the fourth of every weight over [v0, v1]
-    /// ([`Nurbs::derivative_ranges`]), the fourth unbounded where a node lies inside; empty where a weight is rational.
+    /// Per weight the ranges of its derivatives through order N − 1 over [v0, v1]. The fourth derivative is
+    /// unbounded where a node lies inside.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite and 1 ≤ N ≤ 5.
+    ///
+    /// # Cost
+    /// The hulls of the hodographs of each weight over the range and one allocation.
+    pub(crate) fn weight_ranges<const N: usize>(&self, v0: f64, v1: f64) -> Vec<[Range; N]> {
+        self.weights
+            .iter()
+            .map(|w| {
+                w.derivative_ranges(v0, v1)
+                    .expect("the weights of a loft are polynomial on each span")
+            })
+            .collect()
+    }
+
+    /// The v terms of [`LoftSurface::relative_derivative_bounds`] over [v0, v1].
     ///
     /// # Preconditions
     /// v0 ≤ v1, both finite.
     ///
     /// # Cost
-    /// The hulls of the hodographs of each weight over the range; one allocation.
-    fn weight_ranges(&self, v0: f64, v1: f64) -> Option<Vec<[Range; 5]>> {
-        self.weights.iter().map(|w| w.derivative_ranges::<5>(v0, v1)).collect()
+    /// Per weight its hodograph bounds over the range and its derivative ranges per span. One allocation for
+    /// the bounds, one for the ends of the spans, one for the list of spans and one per span.
+    pub(crate) fn weight_terms(&self, v0: f64, v1: f64) -> WeightTerms {
+        let bounds = self
+            .weights
+            .iter()
+            .map(|w| w.hodograph_bounds(v0, v1, magnitude_of))
+            .collect();
+        let ends = self.spans(v0, v1);
+        let pieces = match ends.as_slice() {
+            [_] | [] => vec![self.weight_ranges(v0, v1)],
+            _ => ends.windows(2).map(|w| self.weight_ranges(w[0], w[1])).collect(),
+        };
+        WeightTerms { bounds, pieces }
     }
 
     /// The knots shared by the weights.
     fn knots(&self) -> &Arc<KnotVector> {
         self.weights[0].knots()
+    }
+}
+
+/// The factors in v of the derivatives of a loft about its anchors, through order four.
+///
+/// Invariant: one absolute bound per weight and order over the whole interval and one signed range per
+/// weight and order over each polynomial piece, all in section order. Established by [`LoftBlend::weight_terms`].
+///
+/// # Cost
+/// Per section 40 bytes and 80 bytes per piece.
+#[derive(Debug)]
+pub(crate) struct WeightTerms {
+    bounds: Vec<[UpperBound; 5]>,
+    pieces: Vec<Vec<[Range; 5]>>,
+}
+
+impl WeightTerms {
+    /// Combine the two axes as in [`LoftSurface::relative_derivative_bounds`].
+    ///
+    /// # Preconditions
+    /// One entry of `sections` per weight in the same order, all from the same loft.
+    ///
+    /// # Cost
+    /// O(25 · sections) operations on ranges per piece, without allocation.
+    pub(crate) fn relative_bounds(&self, sections: &[SectionTerms]) -> [[UpperBound; 5]; 5] {
+        // Any point serves as the reference; the middle of the box of section 0 keeps the spread small.
+        let first = sections[0].rows[0];
+        let reference = Vec3::new(first[0].middle(), first[1].middle(), first[2].middle());
+        let mut bounds = [[UpperBound::ZERO; 5]; 5];
+        for (section, weight) in sections.iter().zip(&self.bounds) {
+            let spread = section.rows[0];
+            let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
+                spread[k].minus(Range::point(reference.component(k)))
+            }));
+            let [p1, p2, p3, p4] = section.bounds;
+            let piece = [reach, p1, p2, p3, p4];
+            for (i, row) in bounds.iter_mut().enumerate() {
+                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                    *slot = *slot + weight[m] * piece[i];
+                }
+            }
+        }
+        bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
+        let mut ranged = [[UpperBound::ZERO; 5]; 5];
+        for weights in &self.pieces {
+            let x = summed_ranges(sections, weights);
+            for (i, row) in ranged.iter_mut().enumerate() {
+                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                    *slot = slot.larger(UpperBound::length_over(x[i][m]));
+                }
+            }
+        }
+        for (i, row) in bounds.iter_mut().enumerate() {
+            for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                if i + m < NEXT_DERIVATIVE_ORDER || self.pieces.len() == 1 {
+                    *slot = slot.smaller(ranged[i][m]);
+                }
+            }
+        }
+        bounds
     }
 }
 
@@ -2036,7 +2124,8 @@ impl LoftBlend {
 ///
 /// # Cost
 /// 4 bounds and 15 ranges, 272 bytes.
-struct SectionTerms {
+#[derive(Debug)]
+pub(crate) struct SectionTerms {
     bounds: [UpperBound; 4],
     rows: [[Range; 3]; 5],
 }
@@ -2394,8 +2483,8 @@ impl LoftSurface {
     ///
     /// # Cost
     /// Per section the bounds of its piece, its derivatives at the middle of the range of u and its box, once; per
-    /// piece of the weights in v their ranges and O(25 · sections) operations on ranges. Two allocations and one per
-    /// piece.
+    /// piece of the weights in v their ranges and O(25 · sections) operations on ranges. O(sections · pieces)
+    /// storage for the terms of both axes.
     ///
     /// # Examples
     /// ```
@@ -2420,50 +2509,7 @@ impl LoftSurface {
     ) -> Option<[[UpperBound; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let sections = self.section_terms(u0, u1, about)?;
-        // Any point serves as the reference; the middle of the box of section 0 keeps the spread small.
-        let first = sections[0].rows[0];
-        let reference = Vec3::new(first[0].middle(), first[1].middle(), first[2].middle());
-        let mut bounds = [[UpperBound::ZERO; 5]; 5];
-        for (section, weight) in sections.iter().zip(self.blend.weights()) {
-            let spread = section.rows[0];
-            let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
-                spread[k].minus(Range::point(reference.component(k)))
-            }));
-            let [p1, p2, p3, p4] = section.bounds;
-            let piece = [reach, p1, p2, p3, p4];
-            let w: [UpperBound; 5] = weight.hodograph_bounds(v0, v1, magnitude_of);
-            for (i, row) in bounds.iter_mut().enumerate() {
-                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
-                    *slot = *slot + w[m] * piece[i];
-                }
-            }
-        }
-        bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
-        let ends = self.blend.spans(v0, v1);
-        let pieces: Vec<(f64, f64)> = match ends.as_slice() {
-            [_] | [] => vec![(v0, v1)],
-            _ => ends.windows(2).map(|w| (w[0], w[1])).collect(),
-        };
-        let mut ranged = [[UpperBound::ZERO; 5]; 5];
-        for &(lo, hi) in &pieces {
-            let Some(weights) = self.blend.weight_ranges(lo, hi) else {
-                return Some(bounds);
-            };
-            let x = summed_ranges(&sections, &weights);
-            for (i, row) in ranged.iter_mut().enumerate() {
-                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
-                    *slot = slot.larger(UpperBound::length_over(x[i][m]));
-                }
-            }
-        }
-        for (i, row) in bounds.iter_mut().enumerate() {
-            for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
-                if i + m < NEXT_DERIVATIVE_ORDER || pieces.len() == 1 {
-                    *slot = slot.smaller(ranged[i][m]);
-                }
-            }
-        }
-        Some(bounds)
+        Some(self.blend.weight_terms(v0, v1).relative_bounds(&sections))
     }
 
     /// Ranges of the coordinates of ∂uⁱ ∂vᵏ X over `region` for i + k ≤ 4 (entry `[i][k]`), X = Σⱼ Lⱼ(v) (Cⱼ(u) − aⱼ)
@@ -2474,7 +2520,7 @@ impl LoftSurface {
     /// error of the evaluations at the middle is not added. Unbounded ([`Range::ALL`]) where a factor is: an order of a
     /// section whose bound over the range of u is ∞ (where its derivative of that order or one below may jump), the
     /// fourth derivatives of the weights where a node lies inside the range of v. Empty where a section has no bounds
-    /// or a weight is rational.
+    /// over the region.
     ///
     /// The bounds of the derivatives of a loft by ranges ([`LoftSurface::relative_derivative_bounds`]), and its
     /// enclosures and those of a guided loft where no third derivative jumps
@@ -2493,7 +2539,7 @@ impl LoftSurface {
     ) -> Option<[[[Range; 3]; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let sections = self.section_terms(u0, u1, about)?;
-        Some(summed_ranges(&sections, &self.blend.weight_ranges(v0, v1)?))
+        Some(summed_ranges(&sections, &self.blend.weight_ranges(v0, v1)))
     }
 
     /// The ranges of [`LoftSurface::relative_derivative_ranges`] where none of the fourth order is unbounded, so that
@@ -2530,7 +2576,7 @@ impl LoftSurface {
     ///
     /// # Cost
     /// Per section its bounds, its derivatives up to the third order at the middle and its box; one allocation.
-    fn section_terms(&self, u0: f64, u1: f64, about: impl Fn(usize) -> Vec3) -> Option<Vec<SectionTerms>> {
+    pub(crate) fn section_terms(&self, u0: f64, u1: f64, about: impl Fn(usize) -> Vec3) -> Option<Vec<SectionTerms>> {
         let um = Range::new(u0, u1).middle();
         let hu = Range::new(u0, u1).reach_from(um);
         let mut sections = Vec::with_capacity(self.sections.len());

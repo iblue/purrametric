@@ -1277,6 +1277,25 @@ fn the_rows_and_columns_kept_per_range_give_the_bounds_of_a_surface_that_kept_no
                         same_higher_derivative_bounds(a, b),
                         "{s} over {region:?}: {a:?} against {b:?}"
                     );
+                    // Each axis has its own key. Combining the stored terms must reproduce every entry of
+                    // the bounds computed directly from the loft, including across interpolation nodes.
+                    let sections = kept
+                        .columns
+                        .terms
+                        .get((total_order_key(region.min.x), total_order_key(region.max.x)))
+                        .expect("column visited")
+                        .expect("bounded sections");
+                    let weights = kept
+                        .rows
+                        .weights
+                        .get((total_order_key(region.min.y), total_order_key(region.max.y)))
+                        .expect("row visited");
+                    let direct = s
+                        .loft()
+                        .relative_derivative_bounds(region, |j| s.anchor[j])
+                        .expect("bounded loft");
+                    let values = |row: [UpperBound; 5]| row.map(|b| b.value());
+                    assert_eq!(weights.relative_bounds(&sections).map(values), direct.map(values));
                     let fresh = GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
                     let (a, b) = (
                         kept.first_order_enclosures(region),
