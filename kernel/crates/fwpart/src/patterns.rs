@@ -33,16 +33,16 @@
 //!
 //! `num`, `seq` and `visible` belong to the old application; its regeneration did not read them.
 
-use pm_expression::{Expression, NumberKind};
+use pm_expression::{Expression, NumberKind, VariableValues};
 use pm_features::{
-    AngularSpacing, CircularDirection, Feature, FeatureParameter, LinearDirection, MirrorFeature, OfTwo,
+    AngularSpacing, AxisChoice, CircularDirection, Feature, FeatureParameter, LinearDirection, MirrorFeature, OfTwo,
     PatternFeature, PatternLayout, SEED, Seed, ToolOperation,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_topology::BodyKind;
 use serde_json::Value;
 
-use super::document::OldFeature;
+use super::document::{Fields, OldFeature};
 use super::solids::{FULL_TURN_DEGREES, side};
 use super::{Builder, Step, unsupported};
 use crate::TranslationError;
@@ -82,7 +82,7 @@ fn merges(f: &OldFeature<'_>) -> bool {
 /// against the indices of its instances, counted from 1 along each direction. A key that matched no instance is left
 /// out: the seed's, which the old pattern never placed, and one not written as the old pattern wrote indices (a sign,
 /// a leading zero, a space).
-fn skipped(f: &OldFeature<'_>) -> Vec<(u32, u32)> {
+pub(super) fn skipped(f: &OldFeature<'_>) -> Vec<(u32, u32)> {
     f.strings("skip")
         .into_iter()
         .filter_map(|key| {
@@ -93,6 +93,83 @@ fn skipped(f: &OldFeature<'_>) -> Vec<(u32, u32)> {
             (written && counted && index != SEED).then_some(index)
         })
         .collect()
+}
+
+/// The expressions driving the counts of an old pattern, in direction order.
+type Drivers = Vec<(FeatureParameter, Expression)>;
+
+impl OldFeature<'_> {
+    /// Reads the layout and count expressions shared by part and component patterns. The enclosing document
+    /// resolves the axes in its own reference space.
+    ///
+    /// # Preconditions
+    /// The feature is a circular or linear pattern.
+    ///
+    /// # Errors
+    /// Those of `axis`, [`OldFeature::driven_number`] and [`OldFeature::number`].
+    pub(super) fn pattern_layout(
+        &self,
+        values: &VariableValues,
+        axis: impl Fn(Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError>,
+    ) -> Result<(PatternLayout, Drivers), TranslationError> {
+        let count = self.driven_number("count", 1.0, NumberKind::Count, values)?;
+        let mut drivers: Drivers = count
+            .driver(FeatureParameter::Count(OfTwo::First))
+            .into_iter()
+            .collect();
+        let layout = match self.kind() {
+            "cpattern" => {
+                let axis = axis(self.object("axis").as_ref())?;
+                let (angle, against) = side(self.number("angle", FULL_TURN_DEGREES)?.to_radians());
+                let spacing = if self.get("equal").and_then(Value::as_bool) == Some(false) {
+                    AngularSpacing::Instance(angle)
+                } else {
+                    AngularSpacing::Equal(angle)
+                };
+                PatternLayout::Circular {
+                    axis,
+                    flip: self.flag("reverse") != against,
+                    first: CircularDirection {
+                        spacing,
+                        count: count.count(),
+                        increment: 0.0,
+                    },
+                    second: None,
+                }
+            }
+            "lpattern" => {
+                let direction = |[dir, spacing, reverse]: [&str; 3], count| -> Result<_, TranslationError> {
+                    let direction = axis(self.object(dir).as_ref())?;
+                    let (spacing, against) = side(self.number(spacing, 0.0)?);
+                    Ok(LinearDirection {
+                        direction,
+                        flip: self.flag(reverse) != against,
+                        spacing,
+                        count,
+                        up_to: None,
+                        increment: 0.0,
+                        vary_sketch: false,
+                    })
+                };
+                let first = direction(["dir", "spacing", "reverse"], count.count())?;
+                let second = if self.get("dir2").is_some() {
+                    let count = self.driven_number("count2", 1.0, NumberKind::Count, values)?;
+                    drivers.extend(count.driver(FeatureParameter::Count(OfTwo::Second)));
+                    Some(direction(["dir2", "spacing2", "reverse2"], count.count())?)
+                } else {
+                    self.unused(&["count2", "spacing2", "reverse2"]);
+                    None
+                };
+                PatternLayout::Linear {
+                    first,
+                    second,
+                    seed_only: false,
+                }
+            }
+            _ => unreachable!("only a pattern has a layout"),
+        };
+        Ok((layout, drivers))
+    }
 }
 
 impl Builder {
@@ -142,112 +219,15 @@ impl Builder {
         self.copies(f, mirror, copied)
     }
 
-    /// An old circular pattern `cpattern` about an axis as a Circular Pattern of what it copies (module doc).
+    /// Inserts the old pattern with its drivers and skipped instances. Repeats a trim when it made the seed sheet.
     ///
     /// # Errors
-    /// Those of [`Builder::axis`], of the count and the angle ([`OldFeature::driven_number`],
-    /// [`OldFeature::number`]) and of [`Builder::copied`].
-    pub(super) fn circular_pattern(&mut self, f: &OldFeature<'_>) -> Step {
-        let axis = self.axis(f.object("axis").as_ref())?;
-        let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
-        let (angle, against) = side(f.number("angle", FULL_TURN_DEGREES)?.to_radians());
-        let spacing = if f.get("equal").and_then(Value::as_bool) == Some(false) {
-            AngularSpacing::Instance(angle)
-        } else {
-            AngularSpacing::Equal(angle)
-        };
-        let layout = PatternLayout::Circular {
-            axis,
-            flip: f.flag("reverse") != against,
-            first: CircularDirection {
-                spacing,
-                count: count.count(),
-                increment: 0.0,
-            },
-            second: None,
-        };
-        let drivers = count
-            .driver(FeatureParameter::Count(OfTwo::First))
-            .into_iter()
-            .collect();
-        self.pattern(f, layout, Token::CircularPattern, drivers)
-    }
-
-    /// An old linear pattern `lpattern` along a direction, and along a second one where it has `dir2`, as a Linear
-    /// Pattern of what it copies (module doc).
-    ///
-    /// # Errors
-    /// Those of [`Builder::linear_direction`], of the counts ([`OldFeature::driven_number`]) and of
-    /// [`Builder::copied`].
-    pub(super) fn linear_pattern(&mut self, f: &OldFeature<'_>) -> Step {
-        let values = self.part.variable_values();
-        let count = f.driven_number("count", 1.0, NumberKind::Count, values)?;
-        let first = self.linear_direction(f, ["dir", "spacing", "reverse"], count.count())?;
-        let mut drivers: Vec<(FeatureParameter, Expression)> = count
-            .driver(FeatureParameter::Count(OfTwo::First))
-            .into_iter()
-            .collect();
-        let second = match f.get("dir2") {
-            None => {
-                // The count, spacing and side of a second direction the old pattern read only with that direction.
-                f.unused(&["count2", "spacing2", "reverse2"]);
-                None
-            }
-            Some(_) => {
-                let count = f.driven_number("count2", 1.0, NumberKind::Count, values)?;
-                drivers.extend(count.driver(FeatureParameter::Count(OfTwo::Second)));
-                Some(self.linear_direction(f, ["dir2", "spacing2", "reverse2"], count.count())?)
-            }
-        };
-        let layout = PatternLayout::Linear {
-            first,
-            second,
-            seed_only: false,
-        };
-        self.pattern(f, layout, Token::LinearPattern, drivers)
-    }
-
-    /// The direction of the old linear pattern `f` that its fields `[direction, spacing, reverse]` give, with `count`
-    /// instances along it: the axis of the direction, flipped where `reverse` is set or the spacing is negative,
-    /// spaced by the size of the spacing.
-    ///
-    /// # Errors
-    /// Those of [`Builder::axis`]; [`TranslationError::Unsupported`] for an expression as the spacing.
-    fn linear_direction(
-        &self,
-        f: &OldFeature<'_>,
-        [direction, spacing, reverse]: [&str; 3],
-        count: u32,
-    ) -> Result<LinearDirection, TranslationError> {
-        let direction = self.axis(f.object(direction).as_ref())?;
-        let (spacing, against) = side(f.number(spacing, 0.0)?);
-        Ok(LinearDirection {
-            direction,
-            flip: f.flag(reverse) != against,
-            spacing,
-            count,
-            up_to: None,
-            increment: 0.0,
-            vary_sketch: false,
-        })
-    }
-
-    /// Inserts the pattern of `layout` of what the old pattern `f` copies, without the instances it skips, its counts
-    /// following the expressions of `drivers`, and leaves its copies as the old ones stood ([`Builder::copies`]); of a
-    /// sheet a trim at a sheet made, the trim done again ([`Builder::pattern_of_trim`]).
-    ///
-    /// # Errors
-    /// Those of [`Builder::copied`], of [`Builder::copies`] and of [`Builder::pattern_of_trim`];
-    /// [`TranslationError::Unsupported`] for several sheets of which a trim at a sheet made one.
-    fn pattern(
-        &mut self,
-        f: &OldFeature<'_>,
-        layout: PatternLayout,
-        token: Token,
-        drivers: Vec<(FeatureParameter, Expression)>,
-    ) -> Step {
+    /// Those of [`OldFeature::pattern_layout`], [`Builder::copied`], [`Builder::copies`] and
+    /// [`Builder::pattern_of_trim`]. [`TranslationError::Unsupported`] for several sheets including a trimmed one.
+    pub(super) fn pattern(&mut self, f: &OldFeature<'_>) -> Step {
+        let (layout, drivers) = f.pattern_layout(self.part.variable_values(), |value| self.axis(value))?;
         let copied = self.copied(f)?;
-        let name = self.part.new_feature_name(token);
+        let name = self.part.new_feature_name(layout.kind());
         let make = |seed: Seed| {
             let mut pattern = Feature::Pattern(PatternFeature::new(
                 name.clone(),

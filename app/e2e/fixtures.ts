@@ -173,28 +173,22 @@ export async function chooseFile(page: Page, files: Parameters<FileChooser['setF
 }
 
 /**
- * Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. Resolves
- * once the kernel has answered the opening and the page has taken its answer, which returns the page to the model: what
- * the test reads or does next is on the opened part, also where it equals the part before (the same part saved and
- * opened again).
+ * Opens a part or assembly through the library's file chooser. After the kernel accepts the file the store
+ * installs a new document object, even when reopening the same file with the same name.
  *
  * # Preconditions
- * The page runs a build that exposes the app; the file is a part file, which the page sends to the kernel to open.
+ * The page exposes the app and the file opens successfully. For a rejected file use `chooseFile`.
  */
 export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
-  const before = await page.evaluate(() => window.purrametric?.store.getState().requestLog.at(-1)?.id ?? 0);
-  await chooseFile(page, files);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        (after) =>
-          (window.purrametric?.store.getState().requestLog ?? []).some(
-            (entry) => entry.type === 'openPart' && entry.id > after && entry.doneAt !== null,
-          ),
-        before,
-      ),
-    )
-    .toBe(true);
+  const before = await page.evaluateHandle(() => window.purrametric?.store.getState().document);
+  try {
+    await chooseFile(page, files);
+    await expect
+      .poll(() => before.evaluate((previous) => window.purrametric?.store.getState().document !== previous))
+      .toBe(true);
+  } finally {
+    await before.dispose();
+  }
 }
 
 /**

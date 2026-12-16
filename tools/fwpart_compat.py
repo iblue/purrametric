@@ -22,7 +22,7 @@ the independent measurement measures of the whole part, and the evidence) is `di
 the independent one does within the same tolerance, counted apart from `ok`. The goal is met when every file that
 counts is `ok` or `disproved`; the tool exits with 0 then and with 1 otherwise.
 
-    python3 tools/fwpart_compat.py --corpus ~/git/cad --folder downloads=/path/to/Downloads --earlier
+    python3 tools/fwpart_compat.py --corpus /path/to/cad --folder downloads=/path/to/Downloads --earlier
     python3 tools/fwpart_compat.py                      # the sets of the last run, from the cache alone
     python3 tools/fwpart_compat.py --causes             # and what ends the translations, by cause
     python3 tools/fwpart_compat.py --list --only spring # the files that are not ok, of those named like this
@@ -49,10 +49,11 @@ change that loses a file the baseline builds.
 kernels build the file up to each feature that is no sketch, as the rollback bar of the earlier application stops its
 regeneration there (`rollback`, the number of features built), and the volumes, or the areas of the sheets, are
 compared by the rule of the verdict. It prints a line per prefix up to the first that differs or that this kernel does
-not build: the earliest divergence. Each line also gives the share of its feature, what it changes of the measure in
-each kernel, which names a feature that differs on a part much larger than its share. A prefix may differ where the
-part does not (a tool through all, whose length is arbitrary in both kernels, deleted by the trim after it): `--every`
-goes on through every prefix this kernel builds.
+not build: the earliest divergence. A stop beyond the rollback belongs only to prefixes that include that feature.
+Each line also gives the changes in solid volume and sheet area separately, so a feature can be compared even
+when its contribution to the whole part is small. A prefix may differ where the part does not (a tool through all,
+whose length is arbitrary in both kernels, deleted by the trim after it): `--every` goes on through every prefix
+this kernel builds.
 The measures of the earlier kernel are kept in the cache per prefix.
 
     python3 tools/fwpart_compat.py --only fillet-large-round-through-boss --diverge
@@ -251,13 +252,18 @@ def cause_group(cause):
     return cause[:140]
 
 
+def _sheet_area(earlier):
+    """Total area of the earlier kernel's sheet meshes, zero where the part has no sheets."""
+    return sum(sheet["meshArea"] or 0.0 for sheet in earlier.get("sheets", []))
+
+
 def compared(earlier, measure):
     """How the part of this kernel measures against that of the earlier kernel: the verdict and the difference."""
     old_volume, new_volume = earlier.get("volume") or 0.0, measure["solids"]["volume"] or 0.0
     if old_volume or new_volume:
         difference = relative(old_volume, new_volume)
         return ("same" if difference <= VOLUME_TOLERANCE else "differs"), difference
-    old_area = sum(sheet["meshArea"] or 0.0 for sheet in earlier.get("sheets", []))
+    old_area = _sheet_area(earlier)
     difference = relative(old_area, measure["sheets"]["area"])
     return ("same" if difference <= SHEET_AREA_TOLERANCE else "differs"), difference
 
@@ -321,7 +327,7 @@ def judge(cache, name, file, binary):
         if earlier.get("volume") or solids["volume"]:
             row["detail"] = f"volume {earlier.get('volume')} there, {solids['volume']} here"
         else:
-            old_area = sum(sheet["meshArea"] or 0.0 for sheet in earlier.get("sheets", []))
+            old_area = _sheet_area(earlier)
             row["detail"] = (f"sheet area {old_area} there ({len(earlier.get('sheets', []))} sheets),"
                              f" {sheets['area']} here ({sheets['count']} sheets)")
     return row
@@ -362,12 +368,17 @@ def diverge(cache, name, file, binary, every):
                 kept.write_text(json.dumps(run_earlier(prefix)) + "\n")
             earlier = json.loads(kept.read_text())
             translated = translate(binary, prefix)
+            # A part has one translation. It also visits the features behind the rollback, while the
+            # measurement is of the part at the rollback. Stop positions and prefix lengths are one-based.
+            stops = translated["stops"]
+            reached = translated["outcome"] == "complete" or (
+                translated["outcome"] == "stops" and stops[0]["position"] > built
+            )
             row = {"built": built, "id": last.get("id"), "type": last.get("type"), "earlier": earlier,
-                   "here": translated["measure"]}
+                   "here": translated["measure"] if reached else None}
             if not earlier.get("ok") or earlier.get("errors"):
                 row["verdict"] = "the earlier kernel fails: " + " ".join(earlier.get("errors") or [earlier.get("error")])
-            elif translated["outcome"] != "complete":
-                stops = translated["stops"]
+            elif not reached:
                 row["verdict"] = "stops: " + (stops[0]["cause"] if stops else " | ".join(translated["notes"]))[:200]
             elif translated["measure"] is None:
                 row["verdict"] = "not measurable here"
@@ -380,36 +391,40 @@ def diverge(cache, name, file, binary, every):
     return rows
 
 
-def prefix_value(m, earlier):
-    """What the verdict of a prefix compares of the measure `m` of one kernel (of the earlier one with `earlier`): the
-    volume of the solids, or the area of the sheets of a prefix without a solid; none where it was not measured."""
-    if m is None:
+def _prefix_measures(row):
+    """Solid volume and sheet area in both kernels, from an empty part at the start of the tree.
+
+    A prefix without a measurement has no changes to compare with the next prefix.
+    """
+    if row is None:
+        return (0.0, 0.0), (0.0, 0.0)
+    earlier, here = row["earlier"], row["here"]
+    if here is None or not earlier.get("ok") or earlier.get("errors"):
         return None
-    if earlier:
-        volume = m.get("volume")
-        return volume if volume is not None else sum(s.get("meshArea") or 0.0 for s in m.get("sheets", []))
-    volume = m["solids"]["volume"]
-    return volume if volume is not None else m["sheets"]["area"]
+    return ((earlier.get("volume") or 0.0, here["solids"]["volume"] or 0.0),
+            (_sheet_area(earlier), here["sheets"]["area"]))
 
 
 def described_prefix(row, before):
-    """One line of a prefix of `--diverge`: the feature it ends with, what each kernel measures and, after the prefix
-    `before`, the share of the feature, the change of the measure it makes in each kernel, which tells a feature that
-    differs on a part much larger than what it changes."""
+    """One line of the rollback comparison, with the change in each quantity from the preceding prefix.
+
+    A failed feature has no share. Either kernel can gain or lose its last solid or sheet at a feature.
+    """
     def measure(m, earlier):
         if m is None:
             return "-"
         if earlier:
-            sheets = sum(s.get("meshArea") or 0.0 for s in m.get("sheets", []))
-            return f"volume {m.get('volume')} sheets {sheets:.6g}"
+            return f"volume {m.get('volume')} sheets {_sheet_area(m):.6g}"
         return f"volume {m['solids']['volume']} sheets {m['sheets']['area']:.6g}"
     line = (f"  {row['built']:3} {row['id']} {row['type']}: {row['verdict']}; there {measure(row['earlier'], True)};"
             f" here {measure(row['here'], False)}")
-    values = [prefix_value(r[k], k == "earlier") if r else 0.0 for r in (before, row) for k in ("earlier", "here")]
-    if None not in values:
-        there, here = values[2] - values[0], values[3] - values[1]
-        apart = f" ({(here - there) / abs(there):+.2%})" if there != 0.0 else ""
-        line += f"; share there {there:.6g} here {here:.6g}{apart}"
+    previous, current = _prefix_measures(before), _prefix_measures(row)
+    if previous is not None and current is not None:
+        for unit, (old, new), (was_old, was_new) in zip(("mm³", "mm²"), current, previous):
+            there, here = old - was_old, new - was_new
+            if there or here:
+                apart = f" ({(here - there) / abs(there):+.2%})" if there else ""
+                line += f"; share ({unit}) there {there:.6g} here {here:.6g}{apart}"
     return line
 
 

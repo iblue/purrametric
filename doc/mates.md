@@ -1,6 +1,6 @@
 # Mates: placing components by relations
 
-Status: signed off, built; the translation of old mates is built for the kinds of the corpus and waits for the placements of the components before each mate in the located block.
+Status: signed off and built. The importer supports the kinds of mates used in the corpus.
 
 This document specifies the mates of an assembly: what each kind of mate requires of the two components it relates, how a reference becomes the element a mate works with, the one rule by which all mates of an assembly are solved together, degrees of freedom, redundant and conflicting mates, dragging, limits, the coupled (mechanical) mates, tolerances, errors, costs, the UI and the translation of the earlier application's mates. The assembly itself (components, occurrences, references through occurrences, the file) is in [assemblies.md](assemblies.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -437,12 +437,14 @@ Built last: an icon of its own for every kind, drawn from the sketch relation of
 
 The cache of elements per definition revision (The solve, step 2) is an optimization the measured costs do not call for (Costs) and is not built.
 
-Built with the translation of old files (Translation of old files; the module `mates` of the assembly translation in `pm-fwpart`): the decoding of old face names to occurrence paths, the face of the definition at the located point carried into its coordinates, the base planes for the old standard planes, the kinds coincident (by the old pairing), concentric, parallel, perpendicular, tangent, distance, angle (with limits between planes), lock, width, gear and screw, the alignment from the old sign between planes, and the check that each mate holds at the old placements. Tested on small old assemblies written with the located block the translation reads.
+Built with the translation of old files (Translation of old files; the module `mates` of the assembly translation in `pm-fwpart`): the decoding of old face names to occurrence paths, the face of the definition at the located point carried into its coordinates, the base planes for the old standard planes, the kinds coincident (by the old pairing), concentric, parallel, perpendicular, tangent, distance, angle (with limits between planes), lock, width, gear and screw, the alignment from the old sign between planes, and the check that each mate holds at the old placements. The locator records the pre-mate pose of each referenced member by its full key, including pattern instances ([assemblies.md](assemblies.md#translation-of-old-files)). The flange coupling and stepper motor retain all 8 and 22 mates respectively after translation, a native save and reopen, and edits to their pattern counts.
 
 Not built yet:
 
 - The kinds symmetric, slot, path, cam, profile centre, hinge, rack and pinion, linear coupler and universal joint of old files, the limits of an old distance and of an old angle between other elements than planes, and edges, vertices, world axes and sketch objects as references of old mates; no file of the corpus or of the download folder has one. The module documentation names what each needs.
-- The mates of the corpus do not translate yet: the located block of a mate gives the points of its references where the components lay before the mate, but not those placements (`placed`, [assemblies.md](assemblies.md), item 2 of what the translator needs), which the locator of the earlier code base does not write; until it does, every mate that the old regeneration did not fail ends the translation of its assembly with `Translation.Unresolved`.
+- A width mate whose groove or tab spans two components. In `js-joystick` F92 the two groove Faces are on F55 and F59. [Resolution](../kernel/crates/assembly/src/solve.rs) requires the two Faces to belong to one member so the solver can form a mid-plane in its local frame. Assigning that plane to either grip loses the other grip's motion. The importer reports `Mate.SidesMixed`.
+
+A possible extension for review would form the width mid-plane from both posed Faces at every evaluation. Its derivatives would depend on both members. For Faces on one member the result must agree with today's local mid-plane under every rigid motion. This would require changes to the operand representation, constraint evaluation and Jacobian, and tests for degeneracy, edits and degrees of freedom. A width could then read up to four members. Per constraint the extra work is constant, but it can connect formerly independent solver blocks. The current restriction remains in force.
 
 ## Not part of this design
 

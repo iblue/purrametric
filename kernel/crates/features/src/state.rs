@@ -13,7 +13,7 @@ use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, compare_exact
 use pm_sketch::{
     CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
 };
-use pm_topology::{BodyId, World};
+use pm_topology::{BodyId, BodyKind, World};
 use pm_trace::Module;
 
 use crate::curves::CurveEntry;
@@ -614,6 +614,23 @@ impl State {
     /// The bodies, in the order the user sees them.
     pub fn bodies(&self) -> &[BodyId] {
         &self.bodies
+    }
+
+    /// Iterates over the Bodies of `kind` in the order of [`State::bodies`].
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None. With no matching Body the iterator is empty.
+    ///
+    /// # Cost
+    /// One pass over the Bodies, without allocation.
+    pub fn bodies_of(&self, kind: BodyKind) -> impl Iterator<Item = BodyId> + '_ {
+        self.bodies
+            .iter()
+            .copied()
+            .filter(move |&id| self.world.body(id).kind() == kind)
     }
 
     /// Replaces the order of the bodies, after naming.

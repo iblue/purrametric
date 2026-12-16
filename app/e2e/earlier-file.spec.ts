@@ -1,13 +1,22 @@
-// A part file of the earlier application, as a user opens it, against the real kernel: a located file opens as its
+// Opening part and assembly files of the earlier application against the real kernel. A located file opens as its
 // translation, named after the file; a translation that stops opens the part as far as it went and tells where it
 // ended and why; a file as the earlier application saved it is located first, by the kernel of that application,
 // which the page loads for it; a file that kernel does not take does not open, and the part before it stays.
 import type { Page } from '@playwright/test';
 
-import { appUrl, chooseFile, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, chooseFile, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** The faces of the box the old part builds. */
 const BOX_FACES = 6;
+
+/** The box height in mm. The mate puts the second box on the plane of the top of the first. */
+const HEIGHT = 5;
+
+/** The distance in mm between successive boxes along x, leaving a gap half the width of the box. */
+const PITCH = 30;
+
+/** The seed and two copies. */
+const COUNT = 3;
 
 /** The old features of a box of 20 × 10 × 5: a rectangle on the old front plane, extruded. */
 function oldBox(): unknown[] {
@@ -30,7 +39,7 @@ function oldBox(): unknown[] {
       ],
       constraints: [],
     },
-    { id: 'F2', type: 'extrude', op: 'add', end: 'blind', depth: 5, sketch: 'F1' },
+    { id: 'F2', type: 'extrude', op: 'add', end: 'blind', depth: HEIGHT, sketch: 'F1' },
   ];
 }
 
@@ -45,12 +54,17 @@ const FILLET = {
   edges: [{ faces: ['F2.C1', 'F2.S.e1'], at: [10, 0, 5] }],
 };
 
+/** The unlocated document, also used for parts embedded in an old assembly. */
+function oldDocument(features: readonly unknown[]) {
+  return { format: 'formwerk-part', version: 1, features };
+}
+
 /**
  * The file `name` of the earlier application with `features`: located by the earlier kernel (its marker and its
  * kind), or as the earlier application saved it.
  */
 function oldFile(name: string, features: readonly unknown[], isLocated: boolean) {
-  const saved = { format: 'formwerk-part', version: 1, features };
+  const saved = oldDocument(features);
   const document = isLocated ? { ...saved, kind: 'part', located: { version: 1 } } : saved;
   return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(document)) };
 }
@@ -121,4 +135,68 @@ test('a file as the earlier application saved it is located by the kernel of tha
   await expect(page.getByText(/The kernel of the earlier application does not take this file/)).toBeVisible();
   await expect(title).toHaveText('saved');
   expect((await snapshot(page)).faces).toBe(BOX_FACES);
+});
+
+/** A fixed plate and a block mated to it, then patterned along x. */
+function oldRow(): unknown[] {
+  const part = oldDocument(oldBox());
+  return [
+    { id: 'F1', type: 'insertPart', part, name: 'Plate', fixed: true },
+    { id: 'F2', type: 'insertPart', part, name: 'Block', dx: PITCH, dz: HEIGHT * 2 },
+    { id: 'F3', type: 'mate', kind: 'coincident', a: 'F2.C0@F2.1', b: 'F2.C1@F1.1' },
+    {
+      id: 'F4',
+      type: 'lpattern',
+      seeds: [],
+      bodies: [{ face: 'F2.C1@F2.1' }],
+      dir: { kind: 'axis', axis: 'x' },
+      count: COUNT,
+      spacing: PITCH,
+    },
+  ];
+}
+
+test('the earlier locator carries a mate and a component pattern through import and reopening', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await start(page, appUrl(kernel));
+  const placed = async () => {
+    const view = await page.evaluate(() => window.purrametric?.store.getState().assembly?.view);
+    expect(view?.problems).toEqual([]);
+    expect(view?.mates.map((mate) => mate.status)).toEqual(['holds']);
+    expect(view?.patterns).toHaveLength(1);
+    expect(view?.occurrences.map((item) => item.origin.type)).toEqual([
+      'component',
+      'component',
+      'patternInstance',
+      'patternInstance',
+    ]);
+    for (const [index, item] of (view?.occurrences ?? []).entries()) {
+      expect(item.pose.origin[0]).toBeCloseTo(PITCH * index);
+      expect(item.pose.origin[1]).toBeCloseTo(0);
+      expect(item.pose.origin[2]).toBeCloseTo(index === 0 ? 0 : HEIGHT);
+    }
+    await expect(page.getByText(/The translation of/)).toHaveCount(0);
+  };
+  await openFile(page, oldFile('row.fwpart', oldRow(), false));
+  await placed();
+  const file = testInfo.outputPath('row.purr');
+  await downloadPart(page, file);
+  await openFile(page, file);
+  await placed();
+});
+
+test('a later mate that moved a copy keeps both copies fixed at their final poses', async ({ page, kernel }) => {
+  await start(page, appUrl(kernel));
+  const below = { id: 'F5', type: 'mate', kind: 'coincident', a: 'F2.C1@F2.1@F4.1', b: 'F2.C0@F1.1' };
+  await openFile(page, oldFile('moved.fwpart', [...oldRow(), below], false));
+  const view = await page.evaluate(() => window.purrametric?.store.getState().assembly?.view);
+  expect(view?.problems).toEqual([]);
+  expect(view?.mates.map((mate) => mate.status)).toEqual(['holds', 'holds']);
+  expect(view?.patterns).toEqual([]);
+  const copies = view?.occurrences.slice(2);
+  expect(copies?.map((copy) => copy.fixed)).toEqual([true, true]);
+  expect(copies?.[0]?.pose.origin[2]).toBeCloseTo(-HEIGHT);
+  expect(copies?.[1]?.pose.origin[2]).toBeCloseTo(HEIGHT);
 });

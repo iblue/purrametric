@@ -594,26 +594,34 @@ impl Builder {
     /// [`TranslationError::Malformed`] for no reference; [`TranslationError::Unresolved`] for a line of a sketch that
     /// is not there; [`TranslationError::Unsupported`] for another kind.
     pub(super) fn axis(&self, value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
-        let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
-        match value.text("kind") {
-            Some("axis") => match value.text("axis") {
-                Some("x") => Ok(AxisChoice::Base(BaseAxis::X)),
-                Some("y") => Ok(AxisChoice::Base(BaseAxis::Y)),
-                Some("z") => Ok(AxisChoice::Base(BaseAxis::Z)),
-                axis => Err(unsupported(format!("the world axis {axis:?}"))),
-            },
-            Some("sketchLine") => {
-                let sketch = self.old_sketch(value.text("sketch"))?;
-                let entity = value.text("entity").unwrap_or_default();
-                let name = sketch
-                    .entities
-                    .get(entity)
-                    .cloned()
-                    .ok_or_else(|| TranslationError::Unresolved(format!("no sketch line {entity}")))?;
-                Ok(AxisChoice::On(reference(self.state(), name)?))
-            }
-            kind => Err(unsupported(format!("an axis of the kind {kind:?}"))),
-        }
+        let Some(line) = value.filter(|v| v.text("kind") == Some("sketchLine")) else {
+            return world_axis(value);
+        };
+        let sketch = self.old_sketch(line.text("sketch"))?;
+        let entity = line.text("entity").unwrap_or_default();
+        let name = sketch
+            .entities
+            .get(entity)
+            .cloned()
+            .ok_or_else(|| TranslationError::Unresolved(format!("no sketch line {entity}")))?;
+        Ok(AxisChoice::On(reference(self.state(), name)?))
+    }
+}
+
+/// Resolves an axis of the old world in the coordinates of a part or assembly.
+///
+/// # Errors
+/// [`TranslationError::Malformed`] for no reference, [`TranslationError::Unsupported`] for any other axis.
+pub(super) fn world_axis(value: Option<&Fields<'_>>) -> Result<AxisChoice, TranslationError> {
+    let value = value.ok_or_else(|| TranslationError::Malformed("an axis".into()))?;
+    match value.text("kind") {
+        Some("axis") => match value.text("axis") {
+            Some("x") => Ok(AxisChoice::Base(BaseAxis::X)),
+            Some("y") => Ok(AxisChoice::Base(BaseAxis::Y)),
+            Some("z") => Ok(AxisChoice::Base(BaseAxis::Z)),
+            axis => Err(unsupported(format!("the world axis {axis:?}"))),
+        },
+        kind => Err(unsupported(format!("an axis of the kind {kind:?}"))),
     }
 }
 

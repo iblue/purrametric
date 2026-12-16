@@ -7,16 +7,10 @@ use pm_assembly::{Alignment, ElementKind, Mate, MateKind, MateReference, MateSta
 use pm_numerics::Vec3;
 use serde_json::{Value, json};
 
-use super::super::tests::{X, Y, located, old_box, old_insert, old_part, own_stop, translate};
-use super::super::{AssemblyTranslation, Inserted, Inserts};
-use super::{Form, occurrence, paired};
+use super::super::tests::{X, Y, frame, located, old_box, old_insert, old_part, own_stop, translate};
+use super::super::{AssemblyTranslation, Inserted, Inserts, occurrence};
+use super::{Form, paired};
 use crate::TranslationError;
-
-/// The located frame at `origin` with the axes `x` and `y`.
-fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Value {
-    let z = Vec3::from(x).cross(Vec3::from(y));
-    json!({"origin": origin, "x": x, "y": y, "z": [z.x, z.y, z.z]})
-}
 
 /// The located frame of a placement moved by `origin` only.
 fn shifted(origin: [f64; 3]) -> Value {
@@ -521,48 +515,37 @@ fn the_old_pairing_takes_a_circle_in_the_form_of_the_other_side() {
 #[test]
 fn the_marks_of_a_face_name_decode_to_the_path_of_its_component() {
     let name = |n: u32| pm_naming::Name::numbered(None, pm_naming::Token::Component, n);
+    let component = |n: u32, inner: Option<Inserts>| Inserted::Component {
+        component: name(n),
+        inner,
+    };
     let mut inner = Inserts::new();
-    inner.insert(
-        "F1".to_string(),
-        Inserted {
-            component: name(7),
-            inner: None,
-        },
-    );
+    inner.insert("F1".to_string(), component(7, None));
     let mut inserts = Inserts::new();
-    inserts.insert(
-        "F2".to_string(),
-        Inserted {
-            component: name(1),
-            inner: Some(inner),
-        },
-    );
-    inserts.insert(
-        "F3".to_string(),
-        Inserted {
-            component: name(2),
-            inner: None,
-        },
-    );
+    inserts.insert("F2".to_string(), component(1, Some(inner)));
+    inserts.insert("F3".to_string(), component(2, None));
+    // The pattern F12 of the insert F3: its copy 2 stands as the member 9.
+    let copies = [("F3.1@F12.2".to_string(), name(9))].into_iter().collect();
+    inserts.insert("F12".to_string(), Inserted::Copies(copies));
     let (path, unit) = occurrence(&inserts, "F2.C1@F1.1@F2.1").expect("decoded");
     assert_eq!((path.names(), unit), (&[name(1), name(7)][..], "F2.1"));
     // A mark inside a part belongs to the name of the face in that part.
     let (path, unit) = occurrence(&inserts, "F4.S.h1@F5.4@F3.1").expect("decoded");
     assert_eq!((path.names(), unit), (&[name(2)][..], "F3.1"));
-    assert!(matches!(
-        occurrence(&inserts, "F2.C1@F3.2"),
-        Err(TranslationError::Unsupported(_))
-    ));
-    assert!(matches!(
-        occurrence(&inserts, "F2.C1@F9.1"),
-        Err(TranslationError::Unresolved(_))
-    ));
-    assert!(matches!(
-        occurrence(&inserts, "F2.C1"),
-        Err(TranslationError::Malformed(_))
-    ));
-    assert!(matches!(
-        occurrence(&inserts, "F2.C1@F2.1"),
-        Err(TranslationError::Malformed(_))
-    ));
+    // A copy: the member that stands for it, keyed by its marks from its insert on.
+    let (path, unit) = occurrence(&inserts, "F2.C0@F3.1@F12.2").expect("decoded");
+    assert_eq!((path.names(), unit), (&[name(9)][..], "F3.1@F12.2"));
+    for (face, unresolved) in [
+        ("F2.C0@F3.1@F12.3", true),
+        ("F2.C1@F9.1", true),
+        ("F2.C1@F3.2", false),
+        ("F2.C1", false),
+        ("F2.C1@F2.1", false),
+        ("F2.C1@F12.2", false),
+    ] {
+        match (unresolved, occurrence(&inserts, face)) {
+            (true, Err(TranslationError::Unresolved(_))) | (false, Err(TranslationError::Malformed(_))) => {}
+            other => panic!("{face}: {other:?}"),
+        }
+    }
 }

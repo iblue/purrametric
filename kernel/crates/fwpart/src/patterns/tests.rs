@@ -104,6 +104,21 @@ fn a_linear_pattern_of_a_feature_copies_its_tools_along_both_directions() {
 }
 
 #[test]
+fn a_part_pattern_keeps_its_sketch_line_as_the_direction() {
+    let along = |dir: Value| {
+        let mut features = hole(3.0, 3.0);
+        features.push(json!({"id":"F5", "type":"lpattern", "seeds":["F4"], "dir":dir, "spacing":5, "count":3}));
+        on_block(features)
+    };
+    let line = along(json!({"kind":"sketchLine", "sketch":"F1", "entity":"e1"}));
+    assert_volumes(&line, &volumes(&along(axis("x"))));
+    let PatternLayout::Linear { first, .. } = layout(&line, 4) else {
+        panic!("a linear pattern")
+    };
+    assert!(matches!(first.direction, pm_features::AxisChoice::On(_)));
+}
+
+#[test]
 fn a_negative_spacing_runs_the_other_way() {
     let pattern = |spacing: f64, reverse: bool| {
         let mut features = block();

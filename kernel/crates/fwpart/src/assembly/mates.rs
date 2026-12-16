@@ -26,13 +26,14 @@
 //! being taken. No file of the corpus or of the download folder has a kind that is not translated yet.
 //!
 //! A reference is a face of a component by its old name (`F2.S.e12@F2.1`, the face `F2.S.e12` of the part of the
-//! insert F2; one mark per level of nesting), or a standard plane (`{"kind": "std", "id"}`), the base plane of the
-//! assembly in its plane. The marks decode to the occurrence path; the face of this kernel is the one at the located
-//! point of the old face (of a name with several pieces the first, which the old mate took), carried into the
-//! coordinates of the definition at the end of the path by the placement the component had before the mate (the
-//! block `located` of the mate gives it, `placed`, per component by the outermost mark of its faces' names). A lock
-//! takes the occurrence of each face as a whole, which needs no located point. An edge,
-//! a vertex, a world axis, a plane feature and an object of a sketch are not translated yet as references of a mate.
+//! insert F2; one mark per level of nesting, `@<pattern>.<k>` for a copy), or a standard plane (`{"kind": "std",
+//! "id"}`), the base plane of the assembly in its plane. The marks decode to the occurrence path (`occurrence` of the
+//! parent module); the face of this kernel is the one at the located point of the old face (of a name with several
+//! pieces the first, which the old mate took), carried into the coordinates of the definition at the end of the path
+//! by the placement the component had before the mate (the block `located` of the mate gives it, `placed`, per
+//! component by its key, the marks of its faces' names from the outermost insert on). A lock takes the occurrence of
+//! each face as a whole, which needs no located point. An edge, a vertex, a world axis, a plane feature and an object
+//! of a sketch are not translated yet as references of a mate.
 //!
 //! The alignment is the old `sign` (`applied.sign`) where both elements are planes (planar faces, whose outward
 //! normals both kernels share, or base planes, whose normal this kernel may give the other way than the old standard
@@ -53,13 +54,10 @@ use pm_assembly::{
 };
 use pm_features::{Located, Need, State};
 use pm_naming::Name;
-use pm_numerics::{
-    CONSTRAINT_RESOLUTION, Comparison, Transform, Vec3, classify, compare_exact, larger_exact, largest_exact,
-    smaller_exact,
-};
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, classify, compare_exact, larger_exact, smaller_exact};
 use serde_json::Value;
 
-use super::{Inserts, placement};
+use super::{Inserts, displacement, occurrence, placement};
 use crate::document::{Fields, OldFeature, vec3};
 use crate::sketch::{standard_frame, standard_plane};
 use crate::{TranslationError, locate, reference};
@@ -514,7 +512,7 @@ fn base_plane(object: &Fields<'_>) -> Result<Side, TranslationError> {
 /// # Errors
 /// [`TranslationError::Unresolved`] where its component is not translated and, for the face, where the block
 /// `located` of the mate does not give its point or its component's placement, or no face of this kernel lies at the
-/// point; [`TranslationError::Unsupported`] for a face of a copy of a component.
+/// point. Invalid component marks give the errors of [`occurrence`].
 fn face(
     document: &AssemblyDocument,
     inserts: &Inserts,
@@ -560,11 +558,16 @@ fn face(
         .resolve(&whole, Need::One)
         .map_err(|e| unresolved(format!("{e:?}")))?;
     let state: &State = resolved.state.ok_or_else(|| unresolved("no part".to_string()))?;
+    // The member of the assembly the path starts at: a component or an instance of a component pattern.
+    let first = OccurrenceReference {
+        path: OccurrencePath::top(path.first().clone()),
+        reference: None,
+    };
     let top = document
-        .component(path.first())
+        .resolve(&first, Need::One)
         .map_err(|e| unresolved(format!("{e:?}")))?
         .pose;
-    // The occurrence in the component's own coordinates, then placed as the component lay before the mate.
+    // The occurrence in the member's own coordinates, then placed as the member lay before the mate.
     let before = resolved.pose.then(&top.inverse()).then(&placed);
     // The part of the component was translated apart: which of its features made the old face is not known here, so
     // faces equally near stay apart (none of them is told by its maker).
@@ -582,44 +585,6 @@ fn face(
         // The outward normal of a planar face is the old one; this kernel may give a line or an axis the other way.
         direction: matches!(kind, ElementKind::Plane).then_some(1.0),
     })
-}
-
-/// The occurrence path of the old face `name` of a component (`<face>@<insert>.1`, a mark per level of nesting,
-/// the outermost last) among `inserts`, and the outermost mark, by which the block `located` of a mate keys the
-/// placement of the component.
-///
-/// # Errors
-/// [`TranslationError::Unresolved`] for a mark that names no translated insert; [`TranslationError::Unsupported`]
-/// for a copy of an insert; [`TranslationError::Malformed`] for a name without marks or one that ends in an
-/// assembly.
-fn occurrence<'n>(inserts: &Inserts, name: &'n str) -> Result<(OccurrencePath, &'n str), TranslationError> {
-    let marks: Vec<&str> = name.split('@').skip(1).collect();
-    let unit = *marks
-        .last()
-        .ok_or_else(|| TranslationError::Malformed(format!("the face {name} of no component")))?;
-    let mut level = inserts;
-    let mut path: Vec<Name> = Vec::new();
-    for mark in marks.iter().rev() {
-        let (id, copy) = mark
-            .rsplit_once('.')
-            .ok_or_else(|| TranslationError::Malformed(format!("the mark {mark} of {name}")))?;
-        let inserted = level
-            .get(id)
-            .ok_or_else(|| TranslationError::Unresolved(format!("{name}: {id} is no insert translated")))?;
-        if copy != "1" {
-            return Err(TranslationError::Unsupported(format!(
-                "{name}: the copy {copy} of {id}"
-            )));
-        }
-        path.push(inserted.component.clone());
-        match &inserted.inner {
-            Some(inner) => level = inner,
-            None => return Ok((OccurrencePath::new(path), unit)),
-        }
-    }
-    Err(TranslationError::Malformed(format!(
-        "{name} names an assembly, no face of a part"
-    )))
 }
 
 /// Adds the mates `settings` of the old mate `id` to the root of `document`, suppressed with `suppressed`; a mate
@@ -689,26 +654,6 @@ fn added(
     }
     *document = trial;
     Ok(())
-}
-
-/// How far a component of the definition `id` moves from the pose `from` to the pose `to`: the longest path of a
-/// corner of the box of the definition, which bounds that of every point of it; of the origin of the definition for
-/// a definition without bodies.
-fn displacement(document: &AssemblyDocument, id: DefinitionId, from: &Pose, to: &Pose) -> f64 {
-    let bounds = document.occurrence_box(id, &Transform::IDENTITY);
-    let corners: Vec<Vec3> = if bounds.is_empty() {
-        vec![Vec3::ZERO]
-    } else {
-        bounds.corners().to_vec()
-    };
-    let paths = corners
-        .iter()
-        .map(|&c| (to.apply_point(c) - from.apply_point(c)).length());
-    largest_exact(
-        paths,
-        0.0,
-        "the paths of the corners, of which the longest bounds the motion",
-    )
 }
 
 #[cfg(test)]

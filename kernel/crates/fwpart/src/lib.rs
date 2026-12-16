@@ -591,8 +591,7 @@ impl Builder {
             "loft" => self.loft(f),
             "moveBody" => self.move_body(f),
             "mirror" => self.mirror(f),
-            "cpattern" => self.circular_pattern(f),
-            "lpattern" => self.linear_pattern(f),
+            "cpattern" | "lpattern" => self.pattern(f),
             "deleteBody" => self.delete_body(f),
             "deleteFace" => self.delete_face(f),
             "fill" => self.fill(f),
@@ -625,26 +624,15 @@ impl Builder {
         self.part.regenerate(at)
     }
 
-    /// The names of the bodies of the current state of `kind`.
-    fn bodies_of(&self, kind: BodyKind) -> Vec<Name> {
-        let state = self.state();
-        state
-            .bodies()
-            .iter()
-            .map(|&b| state.world().body(b))
-            .filter(|b| b.kind() == kind)
-            .map(|b| b.name().clone())
-            .collect()
-    }
-
     /// The references to the solids of the current state: the old solid, which every operation on the solid acts on.
     ///
     /// # Errors
     /// [`TranslationError::Unresolved`] if a solid cannot be referred to.
     fn solids(&self) -> Result<Vec<Reference>, TranslationError> {
-        self.bodies_of(BodyKind::Solid)
-            .into_iter()
-            .map(|n| reference(self.state(), n))
+        let state = self.state();
+        state
+            .bodies_of(BodyKind::Solid)
+            .map(|b| reference(state, state.world().body(b).name().clone()))
             .collect()
     }
 

@@ -66,6 +66,12 @@ pub(super) fn old_box(depth: f64) -> Value {
     old_part(&[[0.0, 0.0, 20.0, 10.0]], &[], depth)
 }
 
+/// The located frame at `origin` with the axes `x` and `y`.
+pub(super) fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Value {
+    let z = Vec3::from(x).cross(Vec3::from(y));
+    json!({"origin": origin, "x": x, "y": y, "z": [z.x, z.y, z.z]})
+}
+
 /// The old insert `id` of `part` named `name`, placed after the old regeneration at `origin` with the axes `x` and
 /// `y`; `dx` is where the old mates started, which the translation does not take.
 pub(super) fn old_insert(id: &str, name: &str, part: Value, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Value {
@@ -152,7 +158,12 @@ fn an_insert_the_old_regeneration_failed_is_suppressed_at_its_placement_or_at_th
             old_insert("F3", "Box", old_box(5.0), [7.0, 0.0, 0.0], X, Y),
             suppressed,
         ],
-        Value::Null,
+        json!({
+            "exploded": {"frozen": true, "offsets": {"S:F2": [0, 0, 25], "S:F3": [0, 0, 25]}},
+            "located": {"version": LOCATED_VERSION, "lumps": {
+                "S:F3": {"name": "F2.C1@F3.1", "at": [17, 5, 5], "normal": [0, 0, 1]}
+            }}
+        }),
     )
     .expect("translated");
     assert!(translated.stops.is_empty(), "{:?}", translated.stops);
@@ -169,6 +180,15 @@ fn an_insert_the_old_regeneration_failed_is_suppressed_at_its_placement_or_at_th
     assert_eq!(part.features().len(), 2, "the part the failed insert held");
     let occurrences = document.occurrences();
     assert!(occurrences.list[0].suppressed && !occurrences.list[2].suppressed);
+    let view = &document.root_assembly().explodes()[0];
+    assert_eq!(view.steps.len(), 2);
+    for (step, component) in view.steps.iter().zip(&components[1..=2]) {
+        assert_eq!(step.moved[0].path.first(), &component.name);
+        assert!(step.moved[0].body.is_none());
+    }
+    let shown = document.shown(&view.name).expect("shown");
+    assert_eq!(shown.missing.len(), 1);
+    assert_eq!(shown.missing[0].1.path.first(), &components[1].name);
 }
 
 #[test]
@@ -212,12 +232,26 @@ fn an_old_exploded_view_is_a_view_of_translations_or_of_one_spread() {
             old_insert("F2", "Plate", old_box(1.0), [0.0, 0.0, 10.0], X, Y),
         ]
     };
+    // The lumps of the old solid by their keys, each with a face of it, as the earlier code base locates them.
+    let lumps = json!({
+        "S:F1": {"name": "F2.C1@F1.1", "at": [10, 5, 5], "normal": [0, 0, 1]},
+        "S:F2": {"name": "F2.C1@F2.1", "at": [10, 5, 11], "normal": [0, 0, 1]}
+    });
     let frozen = translate(
         inserts(),
-        json!({"exploded": {"frozen": true, "offsets": {"S:F2": [0, 0, 25], "S:F1": [0, 0, 0]}}}),
+        json!({
+            "exploded": {"frozen": true, "offsets": {"S:F2": [0, 0, 25], "S:F1": [0, 0, 0]}},
+            "located": {"version": LOCATED_VERSION, "lumps": lumps}
+        }),
     )
     .expect("translated");
     let view = &frozen.document.root_assembly().explodes()[0];
+    let whole = translate(
+        inserts(),
+        json!({"exploded": {"frozen": true, "offsets": {"S:F2": [0, 0, 25], "S:F1": [0, 0, 0]}}}),
+    )
+    .expect("whole inserts also resolve without a lump table");
+    assert_eq!(view.steps, whole.document.root_assembly().explodes()[0].steps);
     assert_eq!(view.steps.len(), 1, "a zero offset moves nothing");
     let ExplodeMotion::Translate { direction, distance } = view.steps[0].motion else {
         panic!("a translation");
@@ -229,6 +263,26 @@ fn an_old_exploded_view_is_a_view_of_translations_or_of_one_spread() {
     let view = &spread.document.root_assembly().explodes()[0];
     assert!(matches!(view.steps[0].motion, ExplodeMotion::Spread { factor } if (factor - 1.5).abs() < 1e-12));
     assert_eq!(view.steps[0].moved.len(), 2);
+}
+
+#[test]
+fn an_exploded_key_moves_only_the_solid_of_its_located_face() {
+    let part = old_part(&[[0.0, 0.0, 10.0, 10.0], [20.0, 0.0, 10.0, 10.0]], &[], 5.0);
+    let insert = old_insert("F1", "Pair", part, [10.0, 0.0, 0.0], X, Y);
+    let face = json!({"name": "F2.C1@F1.1", "at": [35, 5, 5], "normal": [0, 0, 1]});
+    let view = json!({
+        "exploded": {"frozen": true, "offsets": {"S:F1[2]": [0, 0, 25]}},
+        "located": {"version": LOCATED_VERSION, "lumps": {"S:F1[2]": face}}
+    });
+    let translated = translate(vec![insert], view).expect("translated");
+    let document = translated.document;
+    let assembly = document.root_assembly();
+    let moved = &assembly.explodes()[0].steps[0].moved[0];
+    let component = &assembly.components()[0];
+    assert_eq!(moved.path.first(), &component.name);
+    let state = document.state(component.definition).expect("a regenerated part");
+    let second = state.world().body(state.bodies()[1]);
+    assert_eq!(moved.body.as_ref(), Some(second.name()));
 }
 
 #[test]
@@ -249,7 +303,7 @@ fn a_feature_that_is_not_translated_ends_the_assembly_before_it_and_its_exploded
     .expect("translated as far as it goes");
     let (position, id, error) = own_stop(&translated);
     assert_eq!((position, id), (2, "F3"));
-    assert!(matches!(error, TranslationError::Unsupported(_)), "{error:?}");
+    assert!(matches!(error, TranslationError::Unresolved(_)), "{error:?}");
     assert_eq!(translated.stops[0].stop.left, 1);
     assert_eq!(translated.stops[0].stop.label.as_deref(), Some("Ring"));
     let document = &translated.document;
@@ -301,13 +355,24 @@ fn an_insert_without_its_placement_or_with_an_unread_field_ends_the_assembly() {
 }
 
 #[test]
-fn what_is_wrong_before_any_feature_or_an_exploded_lump_refuses_the_assembly() {
+fn what_is_wrong_before_any_feature_or_an_exploded_offset_not_placed_refuses_the_assembly() {
     let one = || vec![old_insert("F1", "Box", old_box(5.0), [0.0; 3], X, Y)];
+    // A key the file does not locate.
     let lump = translate(
         one(),
         json!({"exploded": {"frozen": true, "offsets": {"S:F1[2]": [0, 0, 5]}}}),
     );
     assert!(matches!(lump, Err(TranslationError::Unsupported(_))));
+    // An offset with a turn.
+    let face = json!({"name": "F2.C1@F1.1", "at": [10, 5, 5], "normal": [0, 0, 1]});
+    let turned = translate(
+        one(),
+        json!({
+            "exploded": {"frozen": true, "offsets": {"S:F1": {"t": [0, 0, 5], "q": [0, 0, 1, 0]}}},
+            "located": {"version": LOCATED_VERSION, "lumps": {"S:F1": face}}
+        }),
+    );
+    assert!(matches!(turned, Err(TranslationError::Unsupported(text)) if text.contains("turn")));
     let rolled_back = translate(one(), json!({"rollback": 0}));
     assert!(matches!(rolled_back, Err(TranslationError::Unsupported(_))));
     let unknown = translate(one(), json!({"variables": [{"name": "w", "expr": "5"}]}));

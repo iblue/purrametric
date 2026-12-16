@@ -176,6 +176,8 @@ fn bodies_are_deleted_by_name_solids_and_sheets_and_the_others_stay_as_they_are(
     let second = vec![body(&part, last, &names[1])];
     let at = delete_bodies(&mut part, second).expect("the second box goes");
     let state = part.state_after(at).expect("computed");
+    assert!(state.bodies_of(BodyKind::Solid).eq(state.bodies().iter().copied()));
+    assert!(state.bodies_of(BodyKind::Sheet).next().is_none());
     let remaining: Vec<Name> = state
         .bodies()
         .iter()
@@ -191,6 +193,8 @@ fn bodies_are_deleted_by_name_solids_and_sheets_and_the_others_stay_as_they_are(
     let opened = delete_faces(&mut part, vec![top]).expect("a top goes");
     let state = part.state_after(opened).expect("computed");
     assert_eq!(bodies_of(state), vec![(BodyKind::Sheet, 5), (BodyKind::Solid, 6)]);
+    assert!(state.bodies_of(BodyKind::Sheet).eq([state.bodies()[0]]));
+    assert!(state.bodies_of(BodyKind::Solid).eq([state.bodies()[1]]));
     let both: Vec<Reference> = [&names[0], &names[2]].map(|name| body(&part, opened, name)).to_vec();
     let at = delete_bodies(&mut part, both).expect("both go");
     assert!(part.state_after(at).expect("computed").bodies().is_empty());
