@@ -123,6 +123,17 @@ pub const PARAMETER_RESOLUTION: f64 = 1e-12;
 /// need more fails instead of softening the model.
 pub const MAX_LOCAL_TOL: f64 = MAX_LOCAL_TOL_FACTOR * LINEAR_RESOLUTION;
 
+/// Upper bound of the local tolerance of an edge or a vertex of a body read from a file, in mm: the minimum size of a
+/// feature at the largest local tolerance, [`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`] = 10⁻² mm.
+///
+/// A file of another system joins its faces as that system computed them: a curve fitted to the accuracy of its
+/// exporter, two surfaces that touch along an edge with a gap between them. What a file joins closer than the smallest
+/// feature the model can hold at its largest tolerance is joined, and the edge or the vertex there carries the distance
+/// as its tolerance; farther apart, the file would describe a detail of its own. The operations keep what they create
+/// within [`MAX_LOCAL_TOL`]; only a world that holds such a body admits more
+/// (`pm_topology::World::tolerance_bound`). Depends on [`MAX_LOCAL_TOL`] and [`MIN_FEATURE_FACTOR`].
+pub const MAX_IMPORT_TOL: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+
 /// Factor of [`MAX_LOCAL_TOL`] over [`LINEAR_RESOLUTION`].
 const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 

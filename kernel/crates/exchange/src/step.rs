@@ -1909,6 +1909,65 @@ mod tests {
         assert!((area - std::f64::consts::PI * (3.0 * 5.0 + 9.0)).abs() < 1e-7, "{area}");
     }
 
+    /// A cylinder of radius 2 about z from 0 to 3 as most systems write it: the mantle with one bound that runs around
+    /// the bottom rim, up a seam line between the vertices of the two rims, back around the top rim and down the seam.
+    fn seamed_cylinder() -> String {
+        file(
+            &(context(true)
+                + "#1=CARTESIAN_POINT('',(0.,0.,0.));\n\
+                   #2=CARTESIAN_POINT('',(0.,0.,3.));\n\
+                   #3=DIRECTION('',(0.,0.,1.));\n\
+                   #4=DIRECTION('',(1.,0.,0.));\n\
+                   #5=AXIS2_PLACEMENT_3D('',#1,#3,#4);\n\
+                   #6=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+                   #7=CYLINDRICAL_SURFACE('',#5,2.);\n\
+                   #8=PLANE('',#5);\n\
+                   #9=PLANE('',#6);\n\
+                   #10=CIRCLE('',#5,2.);\n\
+                   #11=CIRCLE('',#6,2.);\n\
+                   #12=CARTESIAN_POINT('',(2.,0.,0.));\n\
+                   #13=CARTESIAN_POINT('',(2.,0.,3.));\n\
+                   #14=VERTEX_POINT('',#12);\n\
+                   #15=VERTEX_POINT('',#13);\n\
+                   #16=VECTOR('',#3,1.);\n\
+                   #17=LINE('',#12,#16);\n\
+                   #20=EDGE_CURVE('',#14,#14,#10,.T.);\n\
+                   #21=EDGE_CURVE('',#15,#15,#11,.T.);\n\
+                   #22=EDGE_CURVE('',#14,#15,#17,.T.);\n\
+                   #30=ORIENTED_EDGE('',*,*,#20,.T.);\n\
+                   #31=ORIENTED_EDGE('',*,*,#22,.T.);\n\
+                   #32=ORIENTED_EDGE('',*,*,#21,.F.);\n\
+                   #33=ORIENTED_EDGE('',*,*,#22,.F.);\n\
+                   #34=EDGE_LOOP('',(#30,#31,#32,#33));\n\
+                   #35=FACE_OUTER_BOUND('',#34,.T.);\n\
+                   #36=ADVANCED_FACE('',(#35),#7,.T.);\n\
+                   #40=ORIENTED_EDGE('',*,*,#20,.F.);\n\
+                   #41=EDGE_LOOP('',(#40));\n\
+                   #42=FACE_OUTER_BOUND('',#41,.T.);\n\
+                   #43=ADVANCED_FACE('',(#42),#8,.F.);\n\
+                   #50=ORIENTED_EDGE('',*,*,#21,.T.);\n\
+                   #51=EDGE_LOOP('',(#50));\n\
+                   #52=FACE_OUTER_BOUND('',#51,.T.);\n\
+                   #53=ADVANCED_FACE('',(#52),#9,.T.);\n\
+                   #60=CLOSED_SHELL('',(#36,#43,#53));\n\
+                   #61=MANIFOLD_SOLID_BREP('',#60);\n"),
+        )
+    }
+
+    #[test]
+    fn the_seam_a_file_writes_along_a_cylinder_is_no_edge_of_the_solid() {
+        // The two rims are the edges of the solid; the seam line and nothing of it stays.
+        read_valid(&seamed_cylinder(), 2, std::f64::consts::PI * 4.0 * 3.0);
+        let (world, bodies) = read(&seamed_cylinder()).expect("reads");
+        let body = world.body(bodies[0]);
+        assert_eq!((body.faces().count(), body.vertices().count()), (3, 2));
+        let mantle = body
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+            .expect("the mantle");
+        assert_eq!(mantle.loops().count(), 2);
+    }
+
     #[test]
     fn a_vertex_loop_on_a_plane_changes_nothing_of_the_solid() {
         // A box whose top also states a point, as a tip touching a plane is exported.

@@ -11,7 +11,8 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, largest_tolerance, parameter_resolution_at, same_parameter,
+    Box3, LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, Vec2, Vec3, largest_tolerance, parameter_resolution_at,
+    same_parameter,
 };
 use pm_trace::TopologyKind;
 
@@ -1333,6 +1334,47 @@ fn a_copy_from_another_world_takes_over_the_body_and_nothing_else() {
     assert_ne!(source.body(first).name(), world.body(copy.body).name());
     // The source is left as it was.
     assert_eq!(source.faces().live(), 12);
+}
+
+#[test]
+fn a_copy_from_another_world_brings_the_tolerances_the_world_then_admits() {
+    // A body with an edge and a vertex at the tolerance of a file, in a world that admits it.
+    let mut source = World::new();
+    let body = cube(&mut source, 1);
+    source.raise_tolerance_bound(MAX_IMPORT_TOL);
+    let edge = source.body(body).edges().next().expect("an edge").id();
+    let vertex = source.edge(edge).start().expect("a vertex").id();
+    source.edge_mut(edge).set_tol(MAX_IMPORT_TOL);
+    source.vertex_mut(vertex).set_tol(MAX_IMPORT_TOL / 2.0);
+    let mut world = World::new();
+    assert_eq!(world.tolerance_bound(), MAX_LOCAL_TOL);
+    let copy = world.copy_body_from(&source, body);
+    assert_eq!(
+        world.tolerance_bound(),
+        MAX_IMPORT_TOL,
+        "the largest tolerance of the copy"
+    );
+    let copied = copy
+        .edges
+        .iter()
+        .find(|(old, _)| *old == edge)
+        .expect("every edge has its copy")
+        .1;
+    assert_eq!(world.edge(copied).tolerance(), MAX_IMPORT_TOL);
+    assert_eq!(
+        world.edge(copied).start().expect("a vertex").tolerance(),
+        MAX_IMPORT_TOL / 2.0
+    );
+    // A copy within the largest local tolerance leaves the bound as it was: the general case.
+    let mut exact = World::new();
+    let plain = cube(&mut exact, 1);
+    let mut other = World::new();
+    other.copy_body_from(&exact, plain);
+    assert_eq!(other.tolerance_bound(), MAX_LOCAL_TOL);
+    // Within one world nothing rises.
+    let before = source.tolerance_bound();
+    source.copy_body(body);
+    assert_eq!(source.tolerance_bound(), before);
 }
 
 #[test]
@@ -4626,6 +4668,125 @@ fn the_faces_of_a_body_by_name_hold_every_face_of_a_name() {
     let named = world.body(body).faces_by_name();
     assert_eq!(named.named(&name(10)), &[faces[0], faces[1]]);
     assert_eq!(named.named(&name(11)), &[]);
+}
+
+#[test]
+fn the_bound_of_the_tolerances_of_a_world_is_only_raised() {
+    let mut world = World::new();
+    world.raise_tolerance_bound(MAX_LOCAL_TOL / 2.0);
+    assert_eq!(
+        world.tolerance_bound(),
+        MAX_LOCAL_TOL,
+        "below the bound of the model nothing changes"
+    );
+    world.raise_tolerance_bound(MAX_IMPORT_TOL);
+    assert_eq!(world.tolerance_bound(), MAX_IMPORT_TOL);
+    world.raise_tolerance_bound(MAX_LOCAL_TOL);
+    assert_eq!(world.tolerance_bound(), MAX_IMPORT_TOL, "the bound never falls");
+    // What the world admits, a vertex holds; a clone has the bound of its world.
+    let v = world.add_vertex(Vec3::ZERO, Some(MAX_IMPORT_TOL), None);
+    assert_eq!(world.vertex(v).tolerance(), MAX_IMPORT_TOL);
+    assert_eq!(world.clone().tolerance_bound(), MAX_IMPORT_TOL);
+    assert_eq!(
+        World::with_tolerance_bound(MAX_IMPORT_TOL).tolerance_bound(),
+        MAX_IMPORT_TOL
+    );
+}
+
+#[test]
+fn contracting_an_edge_joins_its_vertices_and_shortens_the_loops_of_its_lanes() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let edge = world.body(body).edges().next().expect("an edge").id();
+    let (start, end) = {
+        let e = world.edge(edge);
+        (e.start().expect("a vertex").id(), e.end().expect("a vertex").id())
+    };
+    let faces: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
+    let others = |world: &World, v: VertexId| -> Vec<EdgeId> {
+        let mut edges: Vec<EdgeId> = world.vertex(v).edges().map(|e| e.id()).filter(|&e| e != edge).collect();
+        edges.sort_unstable();
+        edges
+    };
+    let mut expected = others(&world, start);
+    expected.extend(others(&world, end));
+    expected.sort_unstable();
+    let tol = 2.0 * LINEAR_RESOLUTION;
+    world.contract_edge(edge, tol);
+    assert!(world.edges().try_get(edge).is_none(), "the edge goes");
+    assert!(world.vertices().try_get(end).is_none(), "its end goes");
+    assert_eq!(world.vertex(start).tolerance(), tol);
+    assert_eq!(
+        others(&world, start),
+        expected,
+        "the edges of both vertices end at the one that stays"
+    );
+    // The two faces of the edge are triangles now, closed over the joined vertex.
+    assert_eq!(faces.len(), 2);
+    for f in faces {
+        assert_eq!(world.face(f).lanes().count(), 3);
+    }
+    // A vertex and an edge went, no loop and no face: Euler–Poincaré stays balanced, and the body valid.
+    assert_eq!(
+        (
+            world.vertices().live(),
+            world.edges().live(),
+            world.loops().live(),
+            world.faces().live()
+        ),
+        (7, 11, 6, 6)
+    );
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let shell = world.body(body).outer_shell().expect("one shell");
+    assert_eq!(shell.closedness(), Closedness::Closed);
+    assert_eq!(shell.genus_by(no_loop_to_decide), Ok(0));
+}
+
+#[test]
+fn contracting_an_edge_without_two_vertices_or_alone_in_a_loop_is_a_bug() {
+    let contracted = |build: fn(&mut World) -> EdgeId| {
+        let mut world = World::new();
+        let edge = build(&mut world);
+        Bug::guard(move || world.contract_edge(edge, LINEAR_RESOLUTION))
+            .expect_err("the precondition")
+            .kind
+    };
+    // A ring has no vertices.
+    let ring = |world: &mut World| {
+        let body = cylinder(world);
+        world.body(body).edges().next().expect("a ring").id()
+    };
+    assert_eq!(contracted(ring), BugKind::LocalInvariant);
+    // A closed edge has one.
+    let closed = |world: &mut World| {
+        let v = world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None);
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        world.add_edge(circle, 0.0, TAU, Some(v), Some(v), None, None)
+    };
+    assert_eq!(contracted(closed), BugKind::LocalInvariant);
+    // A loop of the edge alone, along it and back, would go with it.
+    let alone = |world: &mut World| {
+        let body = world.add_body(BodyKind::Sheet, name(1));
+        let shell = world.add_shell(body);
+        let (a, b) = (
+            world.add_vertex(Vec3::ZERO, None, None),
+            world.add_vertex(Vec3::new(1.0, 0.0, 0.0), None, None),
+        );
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let edge = world.add_edge(line, 0.0, 1.0, Some(a), Some(b), None, None);
+        let lane = |direction| LaneSpec {
+            edge,
+            direction,
+            pcurve: pcurve(),
+        };
+        let lanes = vec![lane(Direction::Along), lane(Direction::Against)];
+        world.add_face(shell, plane(), Facing::Outward, name(2), None, vec![LoopSpec { lanes }]);
+        edge
+    };
+    assert_eq!(contracted(alone), BugKind::LocalInvariant);
 }
 
 /// The corners of a flat sheet whose second side is a sliver 3.4 · 10⁻⁴ long, as a fill leaves where it closes a gap.

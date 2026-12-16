@@ -37,7 +37,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, larger_tolerance};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact, larger_tolerance};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
@@ -665,15 +665,15 @@ fn built(
             pcurves[part] = Some(laid);
         }
     }
-    // (the tolerant edges and vertices the fill needs, within the bound of the world)
+    // (the tolerant edges and vertices the fill needs, within the largest local tolerance: what an operation creates
+    // stays within it, whatever the world admits for the bodies of a file)
     let widest = pcurves
         .iter()
         .flatten()
         .fold(gap, |m, (_, deviation)| m.max(GAP_MARGIN * deviation));
-    let bound = world.tolerance_bound();
     if compare_exact(
         widest,
-        bound,
+        MAX_LOCAL_TOL,
         "a tolerance the fill needs against the bound of the model: the bound is the contract",
     ) == Ordering::Greater
     {

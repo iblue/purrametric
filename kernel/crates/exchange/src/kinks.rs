@@ -20,14 +20,15 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_geometric_algorithms::PreparedCurve;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     Curve, CurveEval, HomogeneousNet, KnotVector, Line, NurbsCurve, NurbsSurface, ParameterAxis, SplineCut, Surface,
     SurfaceEval, inner_kinks, over_range,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
-    part_bound, smaller_exact, total_order_key,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, part_bounds, smaller_exact, total_order_key,
 };
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySpec};
 use pm_topology::{Direction, Facing};
@@ -285,6 +286,8 @@ struct Strip {
 /// A patch of a surface with kinks, between kinks or ends in both directions.
 #[derive(Clone, Debug)]
 struct Cell {
+    /// Encloses the patch over `range`, for the search for the nearest strip.
+    bounds: Box3,
     /// The patch with the parameters of the surface of the file.
     surface: Surface,
     /// Its range in the parameter plane.
@@ -306,6 +309,10 @@ struct Kink {
 /// A piece of a kink, on the rim of one patch.
 #[derive(Clone, Debug)]
 struct KinkPiece {
+    /// Encloses the Curve over `range`, for the searches for crossings and for the nearest piece.
+    bounds: Box3,
+    /// The same Curve prepared once for all the projections onto it.
+    projection: PreparedCurve,
     /// The parameter line, with the parameter of the surface along.
     curve: Curve,
     /// The curve of an edge along it: a line where it is straight, as the kernel holds a straight edge; rising with
@@ -505,7 +512,8 @@ impl SplineNet<'_> {
                 };
                 let surface = patch(number, degrees, (u_knots, v_knots), &rows, rational)?;
                 lower_rim.push(kink_piece(number, &surface, first, first_range.0, second_range)?);
-                cells.push(Cell { surface, range });
+                let bounds = surface.bounding_box(range);
+                cells.push(Cell { surface, range, bounds });
             }
             let range = Box2::from_points(cells.iter().flat_map(|c| [c.range.min, c.range.max]));
             let further = if cells.len() > 1 {
@@ -580,6 +588,8 @@ fn kink_piece(
         _ => curve.clone(),
     };
     Ok(KinkPiece {
+        bounds: curve.bounding_box(range.0, range.1),
+        projection: PreparedCurve::new(&curve, range.0, range.1),
         curve,
         edge,
         range,
@@ -692,11 +702,14 @@ impl KinkedSurface {
     /// The point of kink `k` nearest to `p`: the index of its piece, the parameter along and the distance.
     ///
     /// # Cost
-    /// A projection per piece.
+    /// A box distance per piece. Only pieces whose boxes can improve or tie the best distance need a projection.
     fn nearest(&self, k: usize, p: Vec3) -> (usize, f64, f64) {
         let mut best = (0, 0.0, f64::INFINITY);
         for (i, piece) in self.kinks[k].pieces.iter().enumerate() {
-            let (s, distance) = piece.curve.project(p, piece.range.0, piece.range.1);
+            if beyond_best(piece.bounds.distance_to(p), best.2) {
+                continue;
+            }
+            let (s, distance) = piece.projection.project(p);
             if compare_exact(
                 distance,
                 best.2,
@@ -730,11 +743,14 @@ impl KinkedSurface {
     /// The index of the strip nearest to `p`.
     ///
     /// # Cost
-    /// A projection per patch.
+    /// A box distance per patch and a projection for each that can improve or tie the best distance.
     fn strip_of(&self, p: Vec3) -> usize {
         let mut best = (0, f64::INFINITY);
         for (j, strip) in self.strips.iter().enumerate() {
             for cell in &strip.cells {
+                if beyond_best(cell.bounds.distance_to(p), best.1) {
+                    continue;
+                }
                 let (_, distance) = cell.surface.project(p, cell.range);
                 if compare_exact(
                     distance,
@@ -766,10 +782,12 @@ impl KinkedSurface {
         let ((t0, t1), _) = spec.edge_range(e).map_err(StepError::Import)?;
         let t = (t0 + t1) / 2.0;
         let middle = edge.curve.eval(t);
-        let (start, end) = (spec.vertices[edge.start], spec.vertices[edge.end]);
+        // Test the Curve at the same resolution as a crossing. The tolerance for identifying a cut with a
+        // Vertex also admits distinct points of the Curve on either side of the kink.
+        let (start, end) = (edge.curve.eval(t0), edge.curve.eval(t1));
         let near = |k: usize, q: Vec3| {
             let (side, distance, _) = self.side(k, q);
-            matches!(classify(side, MAX_LOCAL_TOL), Comparison::Within) && self.at_kink(k, distance)
+            matches!(classify(side, LINEAR_RESOLUTION), Comparison::Within) && self.at_kink(k, distance)
         };
         let along = (0..self.kinks.len())
             .find(|&k| edge.start != edge.end && near(k, start) && near(k, end) && near(k, middle));
@@ -801,38 +819,48 @@ impl KinkedSurface {
 
     /// The parameters on edge `(t0, t1)` of `curve` where it crosses a kink, rising, each with the kink.
     ///
+    /// Only samples on opposite sides bracket a crossing. Samples within resolution of the kink leave the last
+    /// resolved side unchanged, including where the Curve reaches the kink at an end or touches it and turns back.
+    ///
     /// # Cost
-    /// [`SAMPLES_PER_STRIP`] projections onto every kink per strip, and the halvings per crossing.
+    /// One box test per piece, then at most [`SAMPLES_PER_STRIP`] projections per strip onto each kink within
+    /// reach, plus the ends and the halvings per crossing.
     fn crossings(&self, curve: &Curve, (t0, t1): (f64, f64)) -> Vec<(f64, usize)> {
         let parts = SAMPLES_PER_STRIP * self.strips.len();
-        let at = |k: usize, t: f64| {
-            let (side, distance, _) = self.side(k, curve.eval(t));
-            (classify(side, LINEAR_RESOLUTION), distance)
-        };
+        let bounds = curve.bounding_box(t0, t1);
         let mut found = Vec::new();
-        for k in 0..self.kinks.len() {
-            let mut before = at(k, t0).0;
-            let mut a = t0;
-            for i in 1..=parts {
-                let b = part_bound(t0, t1, parts, i);
-                let now = at(k, b).0;
-                let crossed = matches!(
-                    (before, now),
-                    (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
-                );
-                if crossed {
-                    let t = refine(&|t| at(k, t).0, a, b, before);
-                    if self.at_kink(k, at(k, t).1) {
+        for (k, kink) in self.kinks.iter().enumerate() {
+            if !kink
+                .pieces
+                .iter()
+                .any(|piece| self.at_kink(k, bounds.distance_to_box(&piece.bounds)))
+            {
+                continue;
+            }
+            let side = |t| classify(self.side(k, curve.eval(t)).0, LINEAR_RESOLUTION);
+            // The last sample that lay on a side of the kink, with that side: never within the resolution of it.
+            let mut resolved: Option<(f64, Comparison)> = None;
+            for b in part_bounds(t0, t1, parts) {
+                let now = side(b);
+                let crossed = match (resolved.map(|(_, before)| before), now) {
+                    (_, Comparison::Within) => continue,
+                    (None, _)
+                    | (Some(Comparison::Less), Comparison::Less)
+                    | (Some(Comparison::Greater), Comparison::Greater) => false,
+                    (Some(Comparison::Less), Comparison::Greater) | (Some(Comparison::Greater), Comparison::Less) => {
+                        true
+                    }
+                    (Some(Comparison::Within), _) => unreachable!("only a sample on a side of the kink is kept"),
+                };
+                if let Some((a, before)) = resolved
+                    && crossed
+                {
+                    let t = refine(&side, a, b, before);
+                    if self.at_kink(k, self.nearest(k, curve.eval(t)).2) {
                         found.push((t, k));
                     }
-                } else if matches!(now, Comparison::Within)
-                    && !matches!(before, Comparison::Within)
-                    && self.at_kink(k, at(k, b).1)
-                {
-                    found.push((b, k));
                 }
-                before = now;
-                a = b;
+                resolved = Some((b, now));
             }
         }
         found.sort_by_key(|&(t, _)| total_order_key(t));
@@ -890,9 +918,19 @@ impl KinkedSurface {
     }
 }
 
+/// Whether a candidate whose box lies `box_distance` from a point can be skipped in the search for the nearest one,
+/// because it lies farther than the `best` distance found so far by more than the linear resolution. A box within
+/// resolution of the best distance may hold a tie, which the searches settle by the order of the candidates.
+fn beyond_best(box_distance: f64, best: f64) -> bool {
+    match compare_with_tolerance(box_distance, best, LINEAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
 /// The parameter in (a, b) where `side`, which is `first` at a and the opposite at b, comes within its tolerance of
 /// zero, by halving.
-fn refine(side: &dyn Fn(f64) -> Comparison, mut a: f64, mut b: f64, first: Comparison) -> f64 {
+fn refine(side: &impl Fn(f64) -> Comparison, mut a: f64, mut b: f64, first: Comparison) -> f64 {
     let same = |c: Comparison| {
         matches!(
             (c, first),
@@ -1051,13 +1089,9 @@ fn strip_faces(
     for &lane in face.loops.iter().flatten() {
         lanes[surface.strip_of_lane(spec, lane, face.facing, face.number)?].push(lane);
     }
-    let start_of = |spec: &BoundarySpec, (e, direction): (usize, Direction)| match direction {
-        Direction::Along => spec.edges[e].start,
-        Direction::Against => spec.edges[e].end,
-    };
-    let end_of = |spec: &BoundarySpec, (e, direction): (usize, Direction)| match direction {
-        Direction::Along => spec.edges[e].end,
-        Direction::Against => spec.edges[e].start,
+    let ends = |spec: &BoundarySpec, (e, direction): (usize, Direction)| {
+        let edge = &spec.edges[e];
+        direction.ordered(edge.start, edge.end)
     };
     // Along each kink the edges between two vertices, the same for the strips on both sides.
     let mut along: BTreeMap<(usize, usize, usize), Vec<usize>> = BTreeMap::new();
@@ -1071,8 +1105,13 @@ fn strip_faces(
         let starts: BTreeMap<usize, usize> = of_strip
             .iter()
             .enumerate()
-            .map(|(i, &lane)| (start_of(spec, lane), i))
+            .map(|(i, &lane)| (ends(spec, lane).0, i))
             .collect();
+        // A cut connects chains. A Vertex inside a chain already has its incoming Lane, even at a kink.
+        let mut open = starts.clone();
+        for &lane in of_strip {
+            open.remove(&ends(spec, lane).1);
+        }
         let mut used = vec![false; of_strip.len()];
         let mut loops = Vec::new();
         for first in 0..of_strip.len() {
@@ -1084,12 +1123,12 @@ fn strip_faces(
             loop {
                 used[at] = true;
                 lp.push(of_strip[at]);
-                let end = end_of(spec, of_strip[at]);
+                let end = ends(spec, of_strip[at]).1;
                 let next = match starts.get(&end) {
                     Some(&next) => next,
                     None => {
                         let (next, kink_lanes) =
-                            along_the_kink(spec, (surface, on_kink), j, end, &starts, face.facing, &mut along)
+                            along_the_kink(spec, (surface, on_kink), j, end, &open, face.facing, &mut along)
                                 .ok_or(StepError::Malformed(face.number, "a bound that closes over a kink"))?;
                         lp.extend(kink_lanes);
                         next
@@ -1131,7 +1170,7 @@ fn strip_faces(
     Ok((faces, further))
 }
 
-/// From vertex `end` on a kink at the rim of strip `j`, the next vertex along the kink where a lane of the strip
+/// From vertex `end` on a kink at the rim of strip `j`, the next vertex along the kink where a chain of the strip
 /// starts, in the direction that keeps the face on the left of its loop: the index of that lane among `starts`, and the
 /// lanes along the kink that lead there, edges created once for both strips beside it.
 fn along_the_kink(
@@ -1199,11 +1238,12 @@ mod tests {
 
     use pm_analysis::prelude::*;
     use pm_naming::{Name, Token};
-    use pm_numerics::{cos, sin, tan};
+    use pm_numerics::{cos, part_bound, sin, tan};
     use pm_operations::ImportCell;
     use pm_topology::{BodyId, World};
 
     use super::*;
+    use crate::part21::Parameter::Real;
     use crate::read_step;
 
     /// An exchange structure written entity by entity, numbering them.
@@ -1229,11 +1269,16 @@ mod tests {
         }
 
         fn point(&mut self, p: Vec3) -> String {
-            self.add(&format!("CARTESIAN_POINT('',({:?},{:?},{:?}))", p.x, p.y, p.z))
+            self.add(&format!(
+                "CARTESIAN_POINT('',({},{},{}))",
+                Real(p.x),
+                Real(p.y),
+                Real(p.z)
+            ))
         }
 
         fn direction(&mut self, p: Vec3) -> String {
-            self.add(&format!("DIRECTION('',({:?},{:?},{:?}))", p.x, p.y, p.z))
+            self.add(&format!("DIRECTION('',({},{},{}))", Real(p.x), Real(p.y), Real(p.z)))
         }
 
         fn frame(&mut self, at: Vec3, z: Vec3, x: Vec3) -> String {
@@ -1561,6 +1606,62 @@ mod tests {
     #[test]
     fn a_kink_across_u_divides_the_surface_as_one_across_v() {
         prism(true);
+    }
+
+    /// A planar sheet with a jump in the second derivative of x at x = 0. The polygon runs counterclockwise
+    /// about +z. Reversing the Curves leaves the Lanes unchanged.
+    fn trimmed_sheet(polygon: &[(f64, f64)], reverse: bool) -> (World, BodyId) {
+        let mut w = Writer::new();
+        let row = |y| [-3.0, -2.0, -1.0, 1.0, 3.0, 4.0].map(|x| Vec3::new(x, y, 0.0));
+        let surface = w.ruled([&row(0.0), &row(1.0)], false, "4,2,4", "0.,1.,2.");
+        let vertices: Vec<_> = polygon
+            .iter()
+            .map(|&(x, y)| {
+                let p = Vec3::new(x, y, 0.0);
+                (w.vertex(p), p)
+            })
+            .collect();
+        let at = |i: usize| (vertices[i].0.as_str(), vertices[i].1);
+        let edges: Vec<_> = (0..polygon.len())
+            .map(|i| {
+                let (a, b) = (at(i), at((i + 1) % polygon.len()));
+                if reverse { w.line_edge(b, a) } else { w.line_edge(a, b) }
+            })
+            .collect();
+        let lanes: Vec<_> = edges.iter().map(|e| (e.as_str(), !reverse)).collect();
+        let bound = w.bound(&lanes);
+        let face = w.face(&[bound], &surface, false);
+        let (world, bodies) = w.read_sheet(&[face]).expect("the sheet reads");
+        assert_eq!(world.deep_check(None), vec![]);
+        (world, bodies[0])
+    }
+
+    #[test]
+    fn leaving_a_kink_at_a_shallow_angle_keeps_the_lane_in_its_strip() {
+        // The returning Lane of the narrow tip departs into x > 0. It has samples within resolution of the kink
+        // and its other end can be within a Vertex tolerance, but it never crosses to the other side.
+        for gap in [MAX_LOCAL_TOL * 2.0, LINEAR_RESOLUTION * SAMPLES_PER_STRIP as f64] {
+            for reverse in [false, true] {
+                let polygon = [(0.0, 1.0), (0.0, 0.0), (gap, 0.5), (1.0, 1.0)];
+                let (world, body) = trimmed_sheet(&polygon, reverse);
+                let body = world.body(body);
+                assert_eq!(body.faces().count(), 1);
+                assert_eq!(body.edges().count(), polygon.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_joins_only_open_ends_even_when_a_corner_lies_near_it() {
+        // The strip at x < 0 has a notch. Its tip already has both Lanes and cannot end the cut from bottom to top.
+        for gap in [MAX_LOCAL_TOL * 2.0, MAX_LOCAL_TOL / 2.0] {
+            let polygon = [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0), (-gap, 0.5)];
+            let (world, body) = trimmed_sheet(&polygon, false);
+            let body = world.body(body);
+            assert_eq!(body.faces().count(), 2);
+            // Each crossing divides an Edge and the two strips share one new Edge.
+            assert_eq!(body.edges().count(), polygon.len() + 2 + 1);
+        }
     }
 
     #[test]

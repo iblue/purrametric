@@ -1990,14 +1990,16 @@ export const en = {
   'error.Import.Step.NoBody': 'The file contains no solid and no sheet.',
   'error.Import.Step.Nurbs': 'The B-spline of the instance #{n0} breaks the rules for its knots or weights.',
   'error.Import.Step.Import.VertexOffCurve':
-    'A vertex of the file lies {n1} mm from the curve of its edge, more than the kernel allows (the largest tolerance).',
+    'A vertex of the file lies {n1} mm from the curve of its edge, more than the tolerance the import allows a file.',
   'error.Import.Step.Import.EmptyEdge': 'An edge of the file has no length on its curve.',
   'error.Import.Step.Import.UnsupportedCurve':
     'An edge of the file lies on a kind of curve the import does not support.',
   'error.Import.Step.Import.UnsupportedSurface':
     'A face of the file lies on a kind of surface the import does not support.',
   'error.Import.Step.Import.Seam':
-    'A face of the file runs through the same edge twice (a seam), which the import does not support.',
+    'A face of the file runs through the same edge twice in a way the import cannot build: a seam of a surface that closes without a period or of a whole torus, or twice in the same direction.',
+  'error.Import.Step.Import.NonManifold':
+    'More than two faces of the file meet at one edge, which is not the boundary of a solid or of a surface body.',
   'error.Import.Step.Import.Fit': 'The boundary of a face of the file could not be laid onto its surface.',
   'error.Import.Step.Import.Unbounded':
     'A face of the file has no boundary on a surface that does not close by itself.',
@@ -2006,9 +2008,9 @@ export const en = {
   'error.Import.Step.Import.OutOfTolerance.Face':
     'A face of the file lies {n1} mm off its surface, more than the kernel allows (the largest tolerance).',
   'error.Import.Step.Import.OutOfTolerance.Edge':
-    'An edge of the file lies {n1} mm off its faces, more than the kernel allows (the largest tolerance).',
+    'An edge of the file lies {n1} mm off its faces, more than the tolerance the import allows a file.',
   'error.Import.Step.Import.OutOfTolerance.Vertex':
-    'A vertex of the file lies {n1} mm off its edges, more than the kernel allows (the largest tolerance).',
+    'A vertex of the file lies {n1} mm off its edges, more than the tolerance the import allows a file.',
   'error.Import.Invalid': 'A body of the file is not valid: its faces do not form the boundary of a body.',
   'error.Translation.NotLocated':
     'This file was saved by the earlier application and is not located: the earlier kernel has to resolve what its ' +

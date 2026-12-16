@@ -22,7 +22,9 @@ The kernel holds every NURBS as C2 (invariant of `KnotVector`). A spline of a fi
 3. **Surfaces.** A surface with kinks becomes a grid of patches. A face on it is split successively per direction with kinks, each time by the same rule: the edges of its bounds get vertices where they cross a kink line; each lane belongs to the strip in which it lies, and if it lies on a kink line, to the strip to its left, on which the face lies; the lanes of a strip are closed into loops via edges along the kink lines. First the face is split into strips between the kink lines of the first direction, then each strip between those of the second. A kink line of the first direction crosses those of the second; an edge along it is an edge on a curve with kinks and is split at these corners according to rule 2. After that the corners lie as vertices on the boundaries of the strips, and the second split finds them like any other vertex on a kink line.
 4. **Order.** A kink line runs along the other direction. If that is a ring without a kink, the kink line would be a loop without a vertex; that is rejected. If it has kinks as well, the ring is split first: its kink lines run along the open direction, and the kink lines of the second split are confined to a strip of the ring and have ends. If both directions are rings, that is rejected.
 5. **Position on a kink.** A vertex within the largest local tolerance (`MAX_LOCAL_TOL`) of a kink line lies on it, and an intersection within this tolerance of the foot point of a vertex on its curve is that vertex: the import gives a vertex of the file that lies that far beside its edges and faces a tolerance of its own, and two vertices lying closer together would bound an edge shorter than an edge may be.
-6. **Reach of a kink.** An edge lying beside its surface (files are often farther off there than any tolerance) crosses a kink if it comes closer to it than the middle of the strips next to it, i.e. within half the width of the narrower one. So even for a ring of two strips the opposite side does not count as at the kink.
+6. **Reach of a kink.** A crossing counts only within half the width of the narrower strip beside the kink. Even for a ring of two strips this excludes the opposite side.
+
+A crossing requires samples on opposite sides at linear resolution. A sample within resolution gives no side. An Edge that only approaches a kink at its endpoint therefore adds no cut. Test whether a Lane follows a kink on the Curve itself at this same resolution. The larger Vertex tolerance of rule 5 identifies adjoining ends. A cut between chains can end only at a chain start that has no incoming Lane in that strip.
 
 ### Cases
 
@@ -46,6 +48,12 @@ The kernel holds every NURBS as C2 (invariant of `KnotVector`). A spline of a fi
 | ring of two strips | vertices opposite do not count as at the kink | 6 |
 | knot value repeated in the list, multiplicities together above degree + 1 | `Malformed` (before: panic in `remove_knot`) | – |
 
+## Cost of finding crossings
+
+The distance between the boxes of an Edge and a kink piece bounds their separation from below. Skip a kink only when all its pieces are out of reach. In a search for a nearest piece or patch, skip only boxes farther away than the best projection by more than linear resolution. Ties still visit the candidates in their original order.
+
+On the native 64-bit build the temporary storage adds a 48-byte box per patch and per kink piece and a 240-byte `PreparedCurve` per kink piece. Its span data are allocated on first use and shared across successive projections. For S strips and P kink pieces the worst case per Edge is unchanged at O(S · P) projections for sampling, plus refinement of crossings. The extra map of open starts needs O(L) space and O(L log L) work for L Lanes in a strip.
+
 ## Measurement
 
 Samples, comparison with the results on main (`kernel/library/results`, `kernel/library/original/results`):
@@ -63,7 +71,11 @@ Of the 60 references of the prepared programs with a kink, 51 read; of those 44 
 - Curves lying farther than `MAX_LOCAL_TOL` beside their faces (00029066, 00037756) and degree-2 curves with a piece of 1% of the range before a kink (00804302, 00827381, 00583654: `EdgeTooShort`, `OutOfTolerance`); the new vertex at the kink lies on the curve of the file, not on the intersection of the kink line with the other face.
 - A patch whose regularity cannot be proven (00295205, `Singular`), a fit that does not converge (00499333), the area sensitivity (00297350), a timeout (00061147).
 
+The changes to the detection of crossings and to the assembly of the strips were measured together with the rules of [the boundary of an imported file](step-boundaries.md), by the library run over 10,000 parts of the prepared programs before and after: no part left Correct or Built, and nine of the 58 references that failed to read now read (see there).
+
 ## Open points
+
+What the import makes of the Edges and Vertices of a file, and of those this division adds, is in [the boundary of an imported file](step-boundaries.md): their tolerances up to 10⁻² mm, and the joining of what lies below the minimum size. The proposal to hold a spline that is only C1 whole instead of dividing its Faces is [C1 splines](c1-splines.md).
 
 - The vertex at which an edge between two faces crosses a kink line lies on the curve of the file. If that deviates by more than `MAX_LOCAL_TOL` from the surface with kinks, the import replaces the curve with the intersection of the surfaces, but does not find it through the new vertex. The vertex belongs on the intersection of the kink line with the surface of the other face (3 parts of the sample).
 - A kink line that closes (the other direction a ring without a kink) would need a closed edge with a vertex lying on no bound; rejected.

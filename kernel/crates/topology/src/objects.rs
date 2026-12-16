@@ -434,7 +434,7 @@ impl Lane {
 ///
 /// Invariants: at most two lanes, the first slot filled before the second; `start` and `end` both set or both empty
 /// (a ring edge); every vertex lists the edge; t0 < t1; `tol` is empty or above the linear resolution and at most
-/// `MAX_LOCAL_TOL`. Established by `World::add_edge` and kept by every method.
+/// the bound of its world (`World::tolerance_bound`). Established by `World::add_edge` and kept by every method.
 ///
 /// # Cost
 /// About 192 bytes: the curve 128, two lanes 8, two vertices 8, t0 and t1 16, the tolerance 16, the name 8 and

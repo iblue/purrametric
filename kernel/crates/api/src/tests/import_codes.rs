@@ -41,6 +41,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
         import(ImportError::UnsupportedCurve(3)),
         import(ImportError::UnsupportedSurface(4)),
         import(ImportError::Seam(4)),
+        import(ImportError::NonManifold(3)),
         import(ImportError::Fit {
             face: 4,
             error: IntersectionError::NotConverged(Vec3::ZERO),
@@ -63,7 +64,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
             deviation: 0.5,
         }),
     ];
-    let expected: [(&str, &[f64]); 19] = [
+    let expected: [(&str, &[f64]); 20] = [
         ("Import.Invalid", &[1.0, 0.0]),
         ("Import.Step.Syntax", &[12.0]),
         ("Import.Step.Missing", &[7.0]),
@@ -77,6 +78,7 @@ fn every_failure_of_an_import_has_its_code_and_its_numbers() {
         ("Import.Step.Import.UnsupportedCurve", &[3.0]),
         ("Import.Step.Import.UnsupportedSurface", &[4.0]),
         ("Import.Step.Import.Seam", &[4.0]),
+        ("Import.Step.Import.NonManifold", &[3.0]),
         ("Import.Step.Import.Fit", &[4.0]),
         ("Import.Step.Import.Unbounded", &[4.0]),
         ("Import.Step.Import.OutOfTolerance.Body", &[0.0, 0.5]),

@@ -63,9 +63,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Range, Transform, Vec2,
-    Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
-    part_bound, same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MODEL_EXTENT, Range,
+    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
+    larger_tolerance, part_bound, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -4449,14 +4449,13 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     corner.tol = floored_tolerance(larger_tolerance(corner.tol, deviation));
                 }
             }
-            // A plan holds only tolerances the world can store: an edge or a point of a vertex that would need more
-            // than its bound is not where the plan put it.
-            let bound = world.tolerance_bound();
+            // A plan holds only tolerances within the largest local tolerance, whatever the world admits for the
+            // bodies of a file: an edge or a point of a vertex that would need more is not where the plan put it.
             let stored = |tol: f64| {
                 compare_exact(
                     tol,
-                    bound,
-                    "a tolerance against the bound of the world, which it holds exactly: a tolerance at it is kept",
+                    MAX_LOCAL_TOL,
+                    "a tolerance against the bound of the model, which holds it exactly: a tolerance at it is kept",
                 ) != Ordering::Greater
             };
             if let Some((image, _)) = edge_plans.iter().find(|(_, plan)| !stored(plan.tol)) {

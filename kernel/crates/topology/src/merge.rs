@@ -25,7 +25,7 @@ impl World {
     /// reach vertices through their edges.
     ///
     /// # Preconditions
-    /// `keep` ≠ `remove`, both alive; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// `keep` ≠ `remove`, both alive; `tol` at most the bound of the world ([`World::tolerance_bound`]). Otherwise
     /// [`pm_errors::BugKind::LocalInvariant`].
     ///
     /// # Cost
@@ -55,6 +55,94 @@ impl World {
         self.vertices.get_mut(keep).tol = tol;
     }
 
+    /// Contracts an edge to its start vertex: its lanes leave their loops, which close over the vertex that is left,
+    /// the end vertex is replaced by the start in all its edges ([`World::merge_vertices`]), and the edge goes. For an
+    /// edge that is no edge at the tolerance of its ends: shorter than the smallest edge that tolerance allows, so that
+    /// its two vertices are one point. `tol` is the new tolerance of the vertex that stays, enclosing both points, which
+    /// the caller computes; it keeps its name and its point, which the caller may move.
+    ///
+    /// Euler–Poincaré stays balanced: a vertex and an edge go, no loop and no face.
+    ///
+    /// # Preconditions
+    /// The edge has two different vertices; every loop one of its lanes lies in holds a lane of another edge (a loop
+    /// of the edge alone would go with it, and its face would bound another region); `tol` at most the bound of the
+    /// world ([`World::tolerance_bound`]). Otherwise [`pm_errors::BugKind::LocalInvariant`]. That the curves of the
+    /// edges at both vertices end within `tol` of the vertex that stays is the caller's geometric decision, which the
+    /// geometric check verifies.
+    ///
+    /// # Parameters
+    /// - `edge`: the edge that goes.
+    /// - `tol`: the tolerance of its start vertex afterwards, which encloses the points of both vertices.
+    ///
+    /// # Cost
+    /// O(length of the loops of its lanes + edges of its end vertex · edges of its start vertex).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // A sheet of one triangle in the plane z = 0, whose third side is 0.00002 long.
+    /// let corners = [Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2e-5, 0.0)];
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Body, 1));
+    /// let shell = world.add_shell(body);
+    /// let vertices = corners.map(|p| world.add_vertex(p, None, None));
+    /// let lanes: Vec<LaneSpec> = (0..3)
+    ///     .map(|i| {
+    ///         let (a, b) = (corners[i], corners[(i + 1) % 3]);
+    ///         let (length, along) = ((b - a).length(), (b - a).normalized().expect("distinct corners"));
+    ///         let (from, to) = (Some(vertices[i]), Some(vertices[(i + 1) % 3]));
+    ///         let edge = world.add_edge(Curve::Line(Line::new(a, along)), 0.0, length, from, to, None, None);
+    ///         let pcurve = PCurve::Line2(Line2::new(Vec2::new(a.x, a.y), Vec2::new(along.x, along.y)));
+    ///         LaneSpec { edge, direction: Direction::Along, pcurve }
+    ///     })
+    ///     .collect();
+    /// let short = lanes[1].edge;
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let name = Name::numbered(None, Token::Side, 1);
+    /// let face = world.add_face(shell, plane, Facing::Outward, name, None, vec![LoopSpec { lanes }]);
+    /// // The short side goes: its two vertices are one, and the loop of the face has two lanes.
+    /// world.contract_edge(short, 3e-5);
+    /// assert_eq!(world.face(face).lanes().count(), 2);
+    /// assert_eq!((world.edges().live(), world.vertices().live()), (2, 2));
+    /// assert_eq!(world.vertex(vertices[1]).tolerance(), 3e-5);
+    /// ```
+    pub fn contract_edge(&mut self, edge: EdgeId, tol: f64) {
+        let e = self.edges.get(edge);
+        let fail = |detail: &str| -> ! { local_invariant(&e.name, detail.to_string()) };
+        let (Some(start), Some(end)) = (e.start, e.end) else {
+            fail("a contracted edge has vertices");
+        };
+        if start == end {
+            fail("a contracted edge has two different vertices");
+        }
+        let lanes = e.lanes;
+        for lane in lanes.into_iter().flatten() {
+            let r#loop = self.lanes.get(lane).r#loop;
+            let others = self
+                .loops
+                .get(r#loop)
+                .lanes
+                .iter()
+                .any(|l| self.lanes.get(l).edge != edge);
+            if !others {
+                fail("a loop of a contracted edge holds a lane of another edge");
+            }
+        }
+        for lane in lanes.into_iter().flatten() {
+            let r#loop = self.lanes.get(lane).r#loop;
+            let at = self.position(r#loop, lane);
+            self.loops.get_mut(r#loop).lanes.remove(at);
+            self.unlink_lane(lane);
+            self.lanes.remove(lane);
+        }
+        self.merge_vertices(start, end, tol);
+        self.remove_edge(edge);
+    }
+
     /// Merges two edges that describe the same curve. The lanes of `remove` become lanes of `keep`, at the same place
     /// in their loops; `remove` is removed. `opposite`: the edges run against each other, and the direction of the
     /// moved lanes is switched. A parameter and not derived from the vertices, because ring edges and closed edges
@@ -67,7 +155,8 @@ impl World {
     /// # Preconditions
     /// Both edges have the same vertices (swapped with `opposite`), merged before with [`World::merge_vertices`], or
     /// both are ring edges; together they have at most two lanes; `pcurves` is empty or has one curve per lane of
-    /// `remove`; `tol` at most `MAX_LOCAL_TOL`. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    /// `remove`; `tol` at most the bound of the world ([`World::tolerance_bound`]). Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
     ///
     /// # Cost
     /// O(1) besides removing `remove` from the edges of its vertices.
@@ -323,9 +412,9 @@ impl World {
     /// `vertex` has exactly two edges, `keep` and another, each with `vertex` at one of its ends only (no closed
     /// edge); `t` lies beyond the range of `keep` at `vertex`, also beyond the parameter resolution; both edges have
     /// as many lanes, and every lane of the other edge follows or precedes a lane of `keep` in its loop; `pcurves` is
-    /// empty or has one curve per lane of `keep`; `tol` at most `MAX_LOCAL_TOL`. Otherwise
-    /// [`pm_errors::BugKind::LocalInvariant`]. That both edges lie on the curve of `keep` is the caller's geometric
-    /// decision, which the geometric check verifies.
+    /// empty or has one curve per lane of `keep`; `tol` at most the bound of the world ([`World::tolerance_bound`]).
+    /// Otherwise [`pm_errors::BugKind::LocalInvariant`]. That both edges lie on the curve of `keep` is the caller's
+    /// geometric decision, which the geometric check verifies.
     ///
     /// # Cost
     /// O(length of the loops of the lanes + edges of the far vertex).

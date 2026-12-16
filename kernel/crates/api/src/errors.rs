@@ -223,6 +223,9 @@ impl Coded for ImportError {
             ImportError::Seam(face) => {
                 data.segment("Seam").index(*face);
             }
+            ImportError::NonManifold(edge) => {
+                data.segment("NonManifold").index(*edge);
+            }
             ImportError::Fit { face, .. } => {
                 data.segment("Fit").index(*face);
             }

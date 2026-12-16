@@ -30,9 +30,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, QuadratureTarget, Vec3, classify, compare_exact,
-};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, QuadratureTarget, Vec3, classify, compare_exact};
 use pm_protocol::testing::{BodySnapshot, TestFailure};
 use pm_topology::{BodyId, BodyRef, World};
 use serde::{Deserialize, Serialize};
@@ -55,7 +53,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The time after which a feature counts as hanging (`Timeout`).
+/// The time after which a feature counts as hanging (`Timeout`). A feature of a real part takes
+/// fractions of a second up to a few seconds; a hundred times that is no slow case any more but a loop that does not end.
 pub const FEATURE_TIMEOUT_SECONDS: u64 = 120;
 
 /// Bytes read at once while computing the checksum of an archive: large enough that the calls do not count, small
@@ -605,21 +604,16 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
     }
 }
 
-/// The bound of the local tolerances of a reference: the minimum size of features at the largest local tolerance,
-/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an
-/// intersection and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is
-/// no defect of the data as long as its geometry is right.
-const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
-
-/// The world of the STEP file with its solids and sheets, and the bodies measured. The file is read with its tolerances up to
-/// [`REFERENCE_TOLERANCE_BOUND`]. A solid whose mean thickness 2·V / A lies within the linear resolution of 0 is a
-/// sliver, the remains of a broken export, and the reference fails.
+/// The world of the STEP file with its solids and sheets, and the bodies measured. The file is read as every file is,
+/// with its tolerances up to the tolerance of a file ([`pm_numerics::MAX_IMPORT_TOL`]), which the audit also lets the
+/// shapes differ. A solid whose mean thickness 2·V / A lies within the linear resolution of 0 is a sliver, the remains
+/// of a broken export, and the reference fails.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read, a body fails the full check or cannot be measured, or a solid
 /// is a sliver.
 fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>), String> {
-    let mut world = World::with_tolerance_bound(REFERENCE_TOLERANCE_BOUND);
+    let mut world = World::new();
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));

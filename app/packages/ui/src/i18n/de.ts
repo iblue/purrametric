@@ -2076,14 +2076,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Import.Step.NoBody': 'Die Datei enthält keinen Volumenkörper und keinen Flächenkörper.',
   'error.Import.Step.Nurbs': 'Der B-Spline der Instanz #{n0} verletzt die Regeln für seine Knoten oder Gewichte.',
   'error.Import.Step.Import.VertexOffCurve':
-    'Ein Eckpunkt der Datei liegt {n1} mm von der Kurve seiner Kante entfernt, mehr als der Kern zulässt (die größte Toleranz).',
+    'Ein Eckpunkt der Datei liegt {n1} mm von der Kurve seiner Kante entfernt, mehr als die Toleranz, die der Import einer Datei zugesteht.',
   'error.Import.Step.Import.EmptyEdge': 'Eine Kante der Datei hat auf ihrer Kurve keine Länge.',
   'error.Import.Step.Import.UnsupportedCurve':
     'Eine Kante der Datei liegt auf einer Art Kurve, die der Import nicht unterstützt.',
   'error.Import.Step.Import.UnsupportedSurface':
     'Eine Fläche der Datei liegt auf einer Art Fläche, die der Import nicht unterstützt.',
   'error.Import.Step.Import.Seam':
-    'Eine Fläche der Datei läuft zweimal durch dieselbe Kante (eine Naht), was der Import nicht unterstützt.',
+    'Eine Fläche der Datei läuft auf eine Weise zweimal durch dieselbe Kante, die der Import nicht aufbauen kann: eine Naht einer Fläche, die sich ohne Periode schließt, oder eines ganzen Torus, oder zweimal in derselben Richtung.',
+  'error.Import.Step.Import.NonManifold':
+    'An einer Kante der Datei treffen sich mehr als zwei Flächen; das ist nicht der Rand eines Volumenkörpers oder Flächenkörpers.',
   'error.Import.Step.Import.Fit': 'Der Rand einer Fläche der Datei ließ sich nicht auf ihre Fläche legen.',
   'error.Import.Step.Import.Unbounded':
     'Eine Fläche der Datei hat keinen Rand auf einer Fläche, die sich nicht von selbst schließt.',
@@ -2092,9 +2094,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Import.Step.Import.OutOfTolerance.Face':
     'Eine Fläche der Datei liegt {n1} mm neben ihrer Fläche, mehr als der Kern zulässt (die größte Toleranz).',
   'error.Import.Step.Import.OutOfTolerance.Edge':
-    'Eine Kante der Datei liegt {n1} mm neben ihren Flächen, mehr als der Kern zulässt (die größte Toleranz).',
+    'Eine Kante der Datei liegt {n1} mm neben ihren Flächen, mehr als die Toleranz, die der Import einer Datei zugesteht.',
   'error.Import.Step.Import.OutOfTolerance.Vertex':
-    'Ein Eckpunkt der Datei liegt {n1} mm neben seinen Kanten, mehr als der Kern zulässt (die größte Toleranz).',
+    'Ein Eckpunkt der Datei liegt {n1} mm neben seinen Kanten, mehr als die Toleranz, die der Import einer Datei zugesteht.',
   'error.Import.Invalid': 'Ein Körper der Datei ist ungültig: seine Flächen bilden nicht den Rand eines Körpers.',
   'error.Translation.NotLocated':
     'Diese Datei wurde von der früheren Anwendung gespeichert und ist nicht verortet: Der frühere Kernel muss ' +

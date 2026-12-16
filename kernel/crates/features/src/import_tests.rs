@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_exchange::{ExchangeBody, StepError, StepHeader, write_step};
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, Transform, Vec3};
 
 use crate::Seed;
 use crate::seed_tests::{mirror, pattern};
@@ -193,6 +193,64 @@ fn a_body_that_fails_the_check_fails_the_import() {
     assert!(matches!(
         import_failure(&turned),
         ImportFailure::Invalid { body: 0, .. }
+    ));
+}
+
+/// The text of a file with the point of its first vertex moved by `by` along x: the vertex then lies that far beside
+/// the curves of its edges across x.
+fn with_a_vertex_moved(text: &str, by: f64) -> String {
+    let vertex = text.find("VERTEX_POINT").expect("the file has a vertex");
+    let reference = vertex + text[vertex..].find('#').expect("a vertex refers to its point");
+    let end = reference + text[reference..].find(')').expect("the instance ends");
+    let instance = format!("{}=CARTESIAN_POINT", &text[reference..end]);
+    let point = text.find(&instance).expect("the point of the vertex");
+    let first = point + text[point..].find(",(").expect("a point has coordinates") + ",(".len();
+    let comma = first + text[first..].find(',').expect("three coordinates");
+    let x: f64 = text[first..comma].parse().expect("a coordinate is a number");
+    format!("{}{:?}{}", &text[..first], x + by, &text[comma..])
+}
+
+#[test]
+fn a_file_joined_within_the_tolerance_of_a_file_is_a_valid_body_that_carries_it() {
+    // A vertex half the tolerance of a file beside two of its edges, five times the largest local tolerance: the
+    // body passes the check of the feature with that tolerance at the vertex, and the world of the part admits it.
+    let text = file_of(&[(0.0, 0.0, 4.0, 2.0)]);
+    let by = 0.5 * MAX_IMPORT_TOL;
+    let (mut part, at) = import(&with_a_vertex_moved(&text, by));
+    let at = at.expect("the box imports");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let largest = world.body(state.bodies()[0]).largest_tolerance();
+    assert!(largest > MAX_LOCAL_TOL && largest <= MAX_IMPORT_TOL, "{largest}");
+    assert!((largest - by).abs() < 1e-9, "{largest}");
+    assert_eq!(world.tolerance_bound(), largest);
+    let (volume, _) = solids(state)[0];
+    assert!((volume - 40.0).abs() < 4.0 * 2.0 * 5.0 * by, "{volume}");
+    // Its copies carry it as well.
+    let layout = PatternLayout::Linear {
+        first: LinearDirection {
+            direction: AxisChoice::Base(BaseAxis::X),
+            flip: false,
+            spacing: 10.0,
+            count: 2,
+            up_to: None,
+            increment: 0.0,
+            vary_sketch: false,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let seed = Seed::Features(vec![part.features()[at].name().clone()]);
+    let copies = pattern(&mut part, layout, seed).expect("the import is copied");
+    let state = part.state_after(copies).expect("computed");
+    assert_eq!(state.bodies().len(), 2);
+    for &body in state.bodies() {
+        assert!((state.world().body(body).largest_tolerance() - by).abs() < 1e-9);
+    }
+    // Twice the tolerance of a file is no meeting of the edges of a file: the reader refuses it.
+    assert!(matches!(
+        import_failure(&with_a_vertex_moved(&text, 2.0 * MAX_IMPORT_TOL)),
+        ImportFailure::Step(StepError::Import(_))
     ));
 }
 

@@ -19,7 +19,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, larger_tolerance, part_bounds, same_parameter,
+    compare_with_tolerance, larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -69,12 +69,17 @@ pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
     });
 }
 
-/// The places at which two edges with the same ends are compared: the quarters of their range, as many as tell two
-/// curves between one pair of vertices apart that are lines, circles or conics, which meet in at most four points.
-const EMPTY_FACE_PROBES: usize = 3;
-
-/// See [`crate::OperationsWorld::close_empty_faces`].
-pub(crate) fn close_empty_faces(world: &mut World, edges: &[EdgeId]) -> Vec<EdgeId> {
+/// See [`crate::OperationsWorld::close_empty_faces`]. `grow_to` is the tolerance up to which the edge that stays and
+/// its vertices may grow where the face beyond needs it, as an import allows for what a file joins; none for an
+/// operation, whose edges keep the tolerances they have.
+///
+/// # Preconditions
+/// The faces across `edges` belong to a valid body; `edges` may contain edges that no longer exist. `grow_to` is
+/// finite and not negative.
+///
+/// # Cost
+/// As [`crate::OperationsWorld::close_empty_faces`].
+pub(crate) fn close_empty_faces(world: &mut World, edges: &[EdgeId], grow_to: Option<f64>) -> Vec<EdgeId> {
     let faces: BTreeSet<FaceId> = edges
         .iter()
         .filter(|&&e| world.edges().try_get(e).is_some())
@@ -85,39 +90,132 @@ pub(crate) fn close_empty_faces(world: &mut World, edges: &[EdgeId]) -> Vec<Edge
         if world.faces().try_get(f).is_none() {
             continue;
         }
-        let Some((a, b, opposite)) = two_edges_on_each_other(world, f) else {
+        let Some(closing) = Closing::of(world, f, grow_to) else {
             continue;
         };
-        let moved = world
-            .edge(b)
-            .lanes()
-            .find(|l| l.face().id() != f)
-            .map(|l| l.face().id());
-        let Some(moved) = moved else {
-            continue;
-        };
-        let (range, tol) = {
-            let e = world.edge(a);
-            let tol = larger_tolerance(e.tolerance(), world.edge(b).tolerance());
-            ((e.t0(), e.t1()), tol)
-        };
-        let beyond = world.face(moved);
-        let Some(pcurve) = section(world.edge(a), range, beyond.surface(), beyond.uv_box(), tol) else {
-            continue;
-        };
-        world.remove_face(f);
-        world.merge_edges(a, b, opposite, vec![pcurve], tol);
-        let middle = (range.0 + range.1) / 2.0;
-        let smooth = world.edge(a).convexity(middle) == Convexity::Smooth;
-        world.edge_mut(a).set_smooth(smooth);
-        align_loops(world, moved);
-        kept.push(a);
+        kept.push(closing.apply(world));
     }
     kept
 }
 
-/// The two edges of the only loop of `f`, with whether they run against each other, if they have the same ends, each
-/// has a lane in another face, and they lie on each other within their tolerances.
+/// How a face that bounds nothing is closed: what [`Closing::of`] decides and [`Closing::apply`] does.
+///
+/// Invariant: `keep` and `remove` are the two edges of the only loop of `face`, each with its other lane in another
+/// face; `across` is the face of the other lane of `remove`, and `pcurve` the curve of `keep` in its parameter plane
+/// over the range of `keep`, within `tol` of the curve; `ends` are the vertices of `keep` with the tolerance the ends
+/// of that curve need. Established by [`Closing::of`], for the world it read.
+struct Closing {
+    /// The face that goes.
+    face: FaceId,
+    /// The edge that stays, the one with the smaller ID.
+    keep: EdgeId,
+    /// The edge that goes into it.
+    remove: EdgeId,
+    /// Whether the two edges run against each other.
+    opposite: bool,
+    /// The face beyond `remove`, in which `keep` takes its lane.
+    across: FaceId,
+    /// The curve of `keep` in the parameter plane of `across`.
+    pcurve: PCurve,
+    /// The tolerance of `keep` afterwards.
+    tol: f64,
+    /// The start and the end vertex of `keep`, each with the tolerance it has afterwards.
+    ends: [(VertexId, f64); 2],
+}
+
+impl Closing {
+    /// How `f` is closed if it bounds nothing: its only loop has two edges with the same ends, each with a lane in
+    /// another face, that lie on each other ([`two_edges_on_each_other`]). The edge with the smaller ID stays and takes
+    /// the lane of the other in the face beyond, with its own curve laid onto that surface: the section in closed form
+    /// where there is one ([`section`]), otherwise fitted ([`GeometricAlgorithmsCurve::pcurve_on`]). Its tolerance is
+    /// what it then deviates there (the deviation of the section, or the one measured for the fit as the full check
+    /// measures it), at least the larger of the two it joins.
+    ///
+    /// None where the face bounds something, and where the edge that stays or one of its vertices would need more than
+    /// the limit: the larger of the tolerances of the two edges, or `grow_to` where that is given and larger.
+    ///
+    /// # Cost
+    /// Two measurements of the largest distance of one edge from the other; for a face that closes a closed form of
+    /// curve × surface or a fit, and the deviation of the curve from the surface.
+    fn of(world: &World, f: FaceId, grow_to: Option<f64>) -> Option<Closing> {
+        let (keep, remove, opposite) = two_edges_on_each_other(world, f)?;
+        let across = world.edge(remove).lanes().find(|l| l.face().id() != f)?.face();
+        let e = world.edge(keep);
+        let (t0, t1) = (e.t0(), e.t1());
+        let held = larger_tolerance(e.tolerance(), world.edge(remove).tolerance());
+        let limit = grow_to.map_or(held, |grown| larger_tolerance(held, grown));
+        let surface = across.surface();
+        let (pcurve, deviation) = measured_section(e, (t0, t1), surface, across.uv_box(), limit).or_else(|| {
+            let (fitted, _) = e.curve().pcurve_on(surface, t0, t1, false).ok()?;
+            let deviation = e.curve().deviation_on_surface(surface, &fitted, t0, t1);
+            Some((fitted, deviation))
+        })?;
+        let tol = larger_tolerance(held, deviation);
+        let (start, end) = (e.start()?, e.end()?);
+        let needs = |v: VertexRef<'_>, t: f64| {
+            let uv = pcurve.eval(t);
+            (
+                v.id(),
+                larger_tolerance(v.tolerance(), surface.eval(uv.x, uv.y).dist(v.point())),
+            )
+        };
+        let ends = [needs(start, t0), needs(end, t1)];
+        let within = |needed: f64, has: f64| {
+            compare_exact(
+                needed,
+                larger_tolerance(limit, has),
+                "a tolerance against the limit it may grow to: the limit is the contract, a tolerance at it is kept",
+            ) != Ordering::Greater
+        };
+        (within(tol, held) && within(ends[0].1, start.tolerance()) && within(ends[1].1, end.tolerance())).then(|| {
+            Closing {
+                face: f,
+                keep,
+                remove,
+                opposite,
+                across: across.id(),
+                pcurve,
+                tol,
+                ends,
+            }
+        })
+    }
+
+    /// Closes the face in `world`: the face goes, the two edges become the one that stays, between the faces beyond
+    /// them, with the tolerances [`Closing::of`] found, which the world admits ([`World::raise_tolerance_bound`], only
+    /// more than it did where a tolerance grows). The edge is smooth or not as its faces now meet at its middle, and
+    /// the loops of the face that got its lane are aligned again. Returns the edge that stays.
+    ///
+    /// # Preconditions
+    /// `world` is the world the closing was decided for, unchanged since.
+    ///
+    /// # Cost
+    /// O(lanes of the face and of the loops of the face beyond).
+    fn apply(self, world: &mut World) -> EdgeId {
+        world.raise_tolerance_bound(self.tol);
+        world.remove_face(self.face);
+        world.merge_edges(self.keep, self.remove, self.opposite, vec![self.pcurve], self.tol);
+        for (vertex, tol) in self.ends {
+            world.raise_tolerance_bound(tol);
+            world.vertex_mut(vertex).raise_tol(tol);
+        }
+        let e = world.edge(self.keep);
+        let smooth = e.convexity((e.t0() + e.t1()) / 2.0) == Convexity::Smooth;
+        world.edge_mut(self.keep).set_smooth(smooth);
+        align_loops(world, self.across);
+        self.keep
+    }
+}
+
+/// The two edges of the only loop of `f`, the one with the smaller ID first, with whether they run against each other,
+/// if they have the same two ends, each has a lane in another face, and they lie on each other: every point of each
+/// lies within the sum of their largest tolerances of the other, as far as each edge may lie from its exact place, its
+/// ends included ([`EdgeRef::largest_tolerance`]). Measured both ways
+/// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]): an edge that bulges away from the other between their ends
+/// bounds an area with it.
+///
+/// # Cost
+/// Two measurements of the largest distance of a curve from a piece of another.
 fn two_edges_on_each_other(world: &World, f: FaceId) -> Option<(EdgeId, EdgeId, bool)> {
     let face = world.face(f);
     let mut loops = face.loops();
@@ -146,17 +244,15 @@ fn two_edges_on_each_other(world: &World, f: FaceId) -> Option<(EdgeId, EdgeId, 
     } else {
         return None;
     };
-    let tol = a.tolerance() + b.tolerance();
-    // The ends are shared: only the places between them tell anything.
-    let on_each_other = part_bounds(b.t0(), b.t1(), EMPTY_FACE_PROBES + 1)
-        .skip(1)
-        .take(EMPTY_FACE_PROBES)
-        .all(|t| {
-            let x = b.curve().eval(t);
-            let (s, _) = a.curve().project(x, a.t0(), a.t1());
-            classify(x.dist(a.curve().eval(s)), tol) != Comparison::Greater
-        });
-    on_each_other.then(|| (a.id().min(b.id()), a.id().max(b.id()), opposite))
+    let reach = a.largest_tolerance() + b.largest_tolerance();
+    let on = |x: EdgeRef<'_>, y: EdgeRef<'_>| {
+        matches!(
+            x.curve()
+                .max_distance_to_piece(y.curve(), x.t0(), x.t1(), y.t0(), y.t1(), reach),
+            DistanceCheck::Within(_)
+        )
+    };
+    (on(a, b) && on(b, a)).then(|| (a.id().min(b.id()), a.id().max(b.id()), opposite))
 }
 
 /// See [`crate::OperationsWorld::merges_faces`].
@@ -268,11 +364,25 @@ pub(crate) fn section(
     uv: Box2,
     tol: f64,
 ) -> Option<PCurve> {
+    measured_section(edge, (t0, t1), surface, uv, tol).map(|(pcurve, _)| pcurve)
+}
+
+/// [`section`] with the largest distance of the curve from the surface over the range, at most `tol`.
+///
+/// # Preconditions
+/// As for [`section`].
+fn measured_section(
+    edge: EdgeRef<'_>,
+    (t0, t1): (f64, f64),
+    surface: &Surface,
+    uv: Box2,
+    tol: f64,
+) -> Option<(PCurve, f64)> {
     let x = edge
         .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
         .ok()?;
     match x.sections.as_slice() {
-        [s] if covers(s, (t0, t1), tol) => Some(s.pcurve.clone()),
+        [s] if covers(s, (t0, t1), tol) => Some((s.pcurve.clone(), s.deviation)),
         _ => None,
     }
 }

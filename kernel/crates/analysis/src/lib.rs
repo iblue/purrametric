@@ -236,6 +236,38 @@ pub trait AnalysisEdgeRef {
     /// Per lane a few evaluations per span of the edge.
     fn deviation(self) -> f64;
 
+    /// The length of the edge if it lies below its minimum size, [`pm_numerics::MIN_FEATURE_FACTOR`] times the largest
+    /// tolerance of the edge and its vertices ([`EdgeRef::largest_tolerance`]), as the full check judges it
+    /// ([`DeepCheckError::EdgeTooShort`]); none for an edge that meets it.
+    ///
+    /// # Returns
+    /// The length of the edge where it is shorter than its minimum size; none where it is at least that long.
+    ///
+    /// # Cost
+    /// Two or three evaluations of the curve where a chord proves the edge long enough; otherwise its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3};
+    /// use pm_topology::World;
+    ///
+    /// // Two edges on one line from the origin: half as long as the smallest edge at the linear resolution, and twice.
+    /// let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    /// let mut world = World::new();
+    /// let mut edge_of = |length: f64| {
+    ///     let start = world.add_vertex(Vec3::ZERO, None, None);
+    ///     let end = world.add_vertex(Vec3::new(length, 0.0, 0.0), None, None);
+    ///     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    ///     world.add_edge(line, 0.0, length, Some(start), Some(end), None, None)
+    /// };
+    /// let (short, long) = (edge_of(minimum / 2.0), edge_of(2.0 * minimum));
+    /// assert_eq!(world.edge(short).below_minimum_size(), Some(minimum / 2.0));
+    /// assert_eq!(world.edge(long).below_minimum_size(), None);
+    /// ```
+    fn below_minimum_size(self) -> Option<f64>;
+
     /// Whether the edge joins two faces whose normals come within [`CONTINUITY_NEAR_SMOOTH_ANGLE`] of each other at
     /// one of [`CONTINUITY_NEAR_SMOOTH_PROBES`] probes along it, or that are stored as joining smoothly: the edges a
     /// judgement of continuity over a whole body takes. False for an edge with one face and for a slit.
@@ -912,6 +944,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn deviation(self) -> f64 {
         check::edge_deviation(self)
+    }
+
+    fn below_minimum_size(self) -> Option<f64> {
+        check::below_minimum_size(self)
     }
 
     fn missed_continuity(self, required: Continuity, segments: usize) -> Result<Option<(Continuity, f64)>, SolveError> {

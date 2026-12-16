@@ -845,14 +845,15 @@ fn fold_in(surface: &Surface, cell: Box2, corners: [Vec2; 4]) -> Option<Vec3> {
     apart.then(|| surface.eval(mid.x, mid.y))
 }
 
-/// The length of an edge below the minimum size `minimum`, none for an edge that meets it. A chord of the curve
-/// longer than the minimum size by more than the linear resolution, to which lengths are measured, proves the edge
-/// long enough without measuring its length ([`GeometricAlgorithmsCurve::is_longer_than`]); every other edge is
-/// measured.
+/// The length of an edge below its minimum size, [`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and
+/// its vertices; none for an edge that meets it. A chord of the curve longer than the minimum size by more than the
+/// linear resolution, to which lengths are measured, proves the edge long enough without measuring its length
+/// ([`GeometricAlgorithmsCurve::is_longer_than`]); every other edge is measured.
 ///
 /// # Cost
 /// Two or three evaluations of the curve where a chord decides; otherwise the length ([`OrientedEdgeRef::length`]).
-fn too_short(edge: EdgeRef<'_>, minimum: f64) -> Option<f64> {
+pub(crate) fn below_minimum_size(edge: EdgeRef<'_>) -> Option<f64> {
+    let minimum = MIN_FEATURE_FACTOR * edge.largest_tolerance();
     if edge
         .curve()
         .is_longer_than(edge.t0(), edge.t1(), minimum + LINEAR_RESOLUTION)
@@ -910,7 +911,7 @@ fn same_edge_check(world: &World, previous: &World, e: EdgeId) -> bool {
 /// The minimum size, the deviation of the lanes and the range against the period of the curve of an edge.
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
-    if let Some(length) = too_short(edge, MIN_FEATURE_FACTOR * edge.largest_tolerance()) {
+    if let Some(length) = below_minimum_size(edge) {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
     let deviation = edge_deviation(edge);

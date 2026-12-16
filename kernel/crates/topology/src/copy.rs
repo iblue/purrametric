@@ -6,6 +6,7 @@ use pm_arena::{Arena, Id};
 
 use pm_geometry::PCurve;
 use pm_naming::Name;
+use pm_numerics::largest_tolerance;
 
 use crate::ids::{BodyId, EdgeId, FaceId, ShellId, VertexId};
 use crate::objects::{BlendSide, BodyKind, Direction, Edge, Face, Vertex};
@@ -75,6 +76,9 @@ impl World {
     /// direction, blend, smoothness and tolerances. E.g. a body built in a copy of the world, which the world takes
     /// over without anything else of the copy.
     ///
+    /// This world admits the tolerances the copy carries ([`World::raise_tolerance_bound`] to the largest of them): a
+    /// body read from a file may carry more than [`pm_numerics::MAX_LOCAL_TOL`], which its own world admitted.
+    ///
     /// # Returns
     /// The copy, with the copy of every face of `body`.
     ///
@@ -131,11 +135,16 @@ impl World {
         }
     }
 
-    /// Adds the copy `copied` read by [`World::copied`] to this world, in the order of [`World::copy_body`].
+    /// Adds the copy `copied` read by [`World::copied`] to this world, in the order of [`World::copy_body`]; the world
+    /// admits the tolerances of the copy ([`World::raise_tolerance_bound`]).
     ///
     /// # Cost
     /// That of [`World::copy_body`] without the reading.
     fn add_copied(&mut self, copied: CopiedBody) -> BodyCopy {
+        // What the copy carries, this world admits: within one world nothing rises.
+        let vertices = copied.vertices.iter().filter_map(|(_, vertex)| vertex.tol);
+        let edges = copied.edges.iter().filter_map(|(_, edge)| edge.tol);
+        self.raise_tolerance_bound(largest_tolerance(vertices.chain(edges)));
         let copy = self.add_body(copied.kind, copied.name);
         let mut shell_map = BTreeMap::new();
         for shell in copied.shells {

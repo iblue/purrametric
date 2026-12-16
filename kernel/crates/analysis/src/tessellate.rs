@@ -1,14 +1,14 @@
 //! The tessellation of one face, in the parameter plane of its surface:
 //!
 //! 1. The edges of the lanes are sampled into polylines (deviation of the chords at most `chord`, tangents of
-//!    neighbouring points at most `angle` apart); vertices are always points, and samples next to a vertex that lie on
-//!    another edge there are left out (where two edges touch at a vertex). Where the polygons of two loops of a face
-//!    cross because the loops lie closer than the chord, the face samples its boundary at half the chord, and so on
-//!    until they do not; a strip gets a sample of every loop at every place where its seam crosses it (step 2). The
-//!    face alone decides that ([`PlaneRegion::new`], the region of the mass properties); for a mesh the samples of
-//!    every edge are decided once for all faces at it, with the finest chord they ask for and all their samples on
-//!    seams ([`Boundaries`](crate::boundary::Boundaries)), and every face is built from those
-//!    ([`PlaneRegion::shared`]), so that the meshes meet at the edge.
+//!    neighbouring points at most `angle` apart); vertices are always points, and samples next to a vertex that lie in
+//!    its ball or on another edge there are left out (the vertex is their point; two edges touch at a vertex). Where
+//!    the polygons of two loops of a face cross because the loops lie closer than the chord, the face samples its
+//!    boundary at half the chord, and so on until they do not; a strip gets a sample of every loop at every place
+//!    where its seam crosses it (step 2). The face alone decides that ([`PlaneRegion::new`], the region of the mass
+//!    properties); for a mesh the samples of every edge are decided once for all faces at it, with the finest chord
+//!    they ask for and all their samples on seams ([`Boundaries`](crate::boundary::Boundaries)), and every face is
+//!    built from those ([`PlaneRegion::shared`]), so that the meshes meet at the edge.
 //! 2. The chain of each loop in the parameter plane, run so that the face lies left, gives a polygon. A loop that winds
 //!    around a periodic surface (the circles of a cylinder mantle) is open in the plane; the meshes cut the strip open
 //!    along a line u = a, the seam ([`seam_line`]): every loop it crosses (a winding loop an odd number of times, a
@@ -497,16 +497,24 @@ fn with_lane_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, ts: &[f64]) -> V
     out
 }
 
-/// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex with which it
-/// bounds a face, within the sum of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two
-/// edges of a face touch at a vertex, the face between them has no width there, and a sample a hair from the vertex
-/// (e.g. where the sampling breaks a circle at a quadrant point) can lie across the other edge, so that the polygon of
-/// the face would cross itself. Decided per edge against all edges at its vertices that bound a face with it, not per
-/// face against the neighbouring lane, so that every face of the edge keeps the same samples and the meshes meet at
-/// it. `ts` ascends along the curve.
+/// Leaves out the inner samples of the edge next to a vertex that are no points of their own there:
+///
+/// - **At the vertex:** a sample at a place of the edge that is its vertex ([`EdgeRef::vertex_at`]: within the
+///   tolerances of the edge and the vertex together) is the vertex, which the polygon has as one point. The curves of
+///   the lanes at a vertex end anywhere in its ball, so a sample inside it (e.g. at a knot a hair from the end of an
+///   edge read from a file) can lie across the next lane, and the polygon of the face would cross itself.
+/// - **On another edge:** a sample that lies on another edge at that vertex with which the edge bounds a face, within
+///   the sum of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two edges of a face
+///   touch at a vertex, the face between them has no width there, and a sample a hair from the vertex (e.g. where the
+///   sampling breaks a circle at a quadrant point) can lie across the other edge.
+///
+/// Decided per edge against its vertices and all edges there that bound a face with it, not per face against the
+/// neighbouring lane, so that every face of the edge keeps the same samples and the meshes meet at it. `ts` ascends
+/// along the curve.
 ///
 /// # Cost
-/// Per vertex and other edge of a common face a projection per sample up to the first one off it, usually one.
+/// Per vertex an evaluation of the curve per sample up to the first one off it, and per other edge of a common face a
+/// projection per sample up to the first one off it, usually one each.
 fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
     let n = ts.len();
     if n <= 2 {
@@ -515,6 +523,12 @@ fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
     let run = |vertex: Option<VertexRef<'_>>, inner: &[f64], backwards: bool| -> usize {
         let Some(vertex) = vertex else {
             return 0;
+        };
+        let at_vertex = |t: &&f64| edge.vertex_at(**t) == Some(vertex.id());
+        let own = if backwards {
+            inner.iter().rev().take_while(at_vertex).count()
+        } else {
+            inner.iter().take_while(at_vertex).count()
         };
         vertex
             .edges()
@@ -529,7 +543,7 @@ fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
                 }
             })
             .max()
-            .unwrap_or(0)
+            .map_or(own, |touching| own.max(touching))
     };
     let after = run(edge.start(), &ts[1..n - 1], false);
     let before = run(edge.end(), &ts[1 + after..n - 1], true);

@@ -3043,15 +3043,24 @@ pub trait OperationsWorld {
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
     /// Removes every face across `edges` that bounds nothing: one loop of two edges with the same ends that lie on each
-    /// other within their tolerances. The two edges become one, between the faces beyond them, and that edge is
-    /// returned, for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of
-    /// the same radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and
-    /// the rim of the round, and the walls of peg and round, one cylinder, would stay apart across it. Asked after a
-    /// blend, whose rounds alone leave such faces.
+    /// other within their tolerances, as far as each may lie from its exact place, its ends included
+    /// ([`pm_topology::EdgeRef::largest_tolerance`]). The two edges become one, between the faces beyond them, and that
+    /// edge is returned, for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The edge with the
+    /// smaller ID stays and takes the lane of the other, with its curve laid onto the surface of that face: the section
+    /// in closed form where there is one, otherwise fitted. A face stays where that curve would lie farther from the
+    /// surface than the larger of the tolerances of the two edges: an operation does not grow the tolerance of an
+    /// edge.
+    ///
+    /// The corner of a box on a peg of the same radius, rounded with that radius, leaves of its bottom only such a
+    /// face between the rim of the peg and the rim of the round, and the walls of peg and round, one cylinder, would
+    /// stay apart across it. Asked after a blend, whose rounds alone leave such faces.
+    ///
+    /// # Preconditions
+    /// The faces across `edges` belong to a valid body; `edges` may contain edges that no longer exist.
     ///
     /// # Cost
-    /// O(edges · log) for the faces, and for a face of two lanes `EMPTY_FACE_PROBES` projections and one closed form of
-    /// curve × surface.
+    /// O(edges · log) for the faces; for a face of two lanes two measurements of the largest distance of one edge from
+    /// the other, and for one that closes a closed form of curve × surface or a fit.
     fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId>;
 
     /// True if [`OperationsWorld::merge_faces_along`] makes the faces `a` and `b` one along an edge between them: they
@@ -3076,14 +3085,27 @@ pub trait OperationsWorld {
     ///    otherwise fitted on the analytic or NURBS surface, and per loop aligned so that they form a chain in the
     ///    parameter plane. An edge between two faces whose curve lies beside them by more than the largest local
     ///    tolerance (or misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its
-    ///    vertices instead, with its curves on both, where that lies near the curve: an exporter's approximation of it.
-    /// 3. **Orientation.** The facing and the loops are taken as given; a shell of a solid whose faces then point the
+    ///    vertices instead, with its curves on both, where that lies near the curve: an exporter's approximation of
+    ///    it, also where the curve ends before its vertex.
+    /// 3. **Seams.** A face may run through an edge twice, in opposite directions. Where its two lanes then lie in one
+    ///    loop at one place of the face, the edge is a slit, as another system writes the seam of a periodic face: it
+    ///    bounds nothing and is removed ([`pm_topology::World::remove_slit`]), which leaves the boundaries it joined
+    ///    (the two rims of a cylinder) or none (a whole sphere).
+    /// 4. **Orientation.** The facing and the loops are taken as given; a shell of a solid whose faces then point the
     ///    wrong way (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as
     ///    a whole. A sheet has no inside to tell its orientation: it stays as given.
-    /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
+    /// 5. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
     ///    (from the ends of the curves at it) is measured and becomes its tolerance where it exceeds the linear
-    ///    resolution: the file decides how exact its geometry is, the import only measures it.
-    /// 5. **Blends.** A description names no blend. Every edge along which its two faces join tangentially is stored
+    ///    resolution: the file decides how exact its geometry is, the import only measures it, up to the tolerance of
+    ///    a file ([`pm_numerics::MAX_IMPORT_TOL`]). A tolerance above the bound of this world raises that bound
+    ///    ([`pm_topology::World::raise_tolerance_bound`]): the world admits what its bodies carry, and the operations
+    ///    keep what they create within [`pm_numerics::MAX_LOCAL_TOL`] as before.
+    /// 6. **Minimum size.** An edge shorter than the minimum size of its tolerance (as the full check judges it) is no
+    ///    edge at the accuracy of its file: its two vertices become one, in the middle between them
+    ///    ([`pm_topology::World::contract_edge`]). A face whose two sides are one edge within their tolerances bounds
+    ///    no area: it goes, and its two edges become one. Repeated until nothing is left to join; what cannot be
+    ///    joined within the tolerance of a file stays for the full check.
+    /// 7. **Blends.** A description names no blend. Every edge along which its two faces join tangentially is stored
     ///    as smooth, as a blend stores it, and every face that the kernel's own blend rebuilds between two of its
     ///    neighbours records that blend: its cross section ([`pm_topology::BlendKind::Section`]) and the side of the
     ///    support across each of its contact lanes ([`pm_topology::BlendSide`]), without the faces of an edge it was
@@ -3102,7 +3124,9 @@ pub trait OperationsWorld {
     /// # Cost
     /// Per edge a projection of its two vertices, per lane on a plane O(1) and otherwise a fit, per shell the test of
     /// its orientation, per edge and vertex the measurement of its deviation; per edge replaced by an intersection
-    /// the intersection of the two surfaces near it. For the blends, per edge a few normals of its two faces, and per
+    /// the intersection of the two surfaces near it; per seam a walk of its loop; per pass of the minimum size the
+    /// lengths of the edges a chord does not prove long enough. For the blends, per edge a few normals of its two
+    /// faces, and per
     /// face the pairs of the runs of its lanes, each a projection and a root along an edge; per pair that measures as
     /// the cross section of a blend the branch of its two support surfaces through one point, one blend surface and
     /// the comparison of that surface with the face.
@@ -3616,7 +3640,7 @@ impl OperationsWorld for World {
     }
 
     fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId> {
-        merge::close_empty_faces(self, edges)
+        merge::close_empty_faces(self, edges, None)
     }
 
     fn merges_faces(&self, a: FaceId, b: FaceId) -> bool {

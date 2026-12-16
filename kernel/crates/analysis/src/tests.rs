@@ -1842,6 +1842,42 @@ fn the_edges_about_the_minimum_size_are_measured_as_the_rule_says() {
 }
 
 #[test]
+fn an_edge_below_its_minimum_size_says_its_length_as_the_full_check_finds_it() {
+    // Squares about the minimum size of an edge at the floor of the tolerances: an edge answers what the check finds.
+    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    for side in [0.99 * minimum, minimum + LINEAR_RESOLUTION / 2.0, 2.0 * minimum] {
+        let mut world = World::new();
+        square(&mut world, side, Facing::Outward);
+        name_all(&mut world);
+        let found: Vec<(EdgeId, f64)> = world
+            .deep_check(None)
+            .iter()
+            .filter_map(|e| match e {
+                DeepCheckError::EdgeTooShort { edge, length } => Some((*edge, *length)),
+                _ => None,
+            })
+            .collect();
+        let asked: Vec<(EdgeId, f64)> = world
+            .edges()
+            .iter()
+            .filter_map(|(e, _)| world.edge(e).below_minimum_size().map(|length| (e, length)))
+            .collect();
+        assert_eq!(asked, found, "side {side}");
+    }
+    // The tolerance of a vertex counts: a side of 0.005 is long enough until one of its vertices carries the largest
+    // local tolerance, whose minimum size is 0.01.
+    let mut world = World::new();
+    square(&mut world, 0.005, Facing::Outward);
+    name_all(&mut world);
+    let (_, e, v, ..) = square_objects(&world);
+    assert_eq!(world.edge(e[1]).below_minimum_size(), None);
+    world.vertex_mut(v[2]).set_tol(MAX_LOCAL_TOL);
+    assert_eq!(world.edge(e[1]).below_minimum_size(), Some(0.005));
+    assert_eq!(world.edge(e[2]).below_minimum_size(), Some(0.005));
+    assert_eq!(world.edge(e[0]).below_minimum_size(), None);
+}
+
+#[test]
 fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
     let mut world = World::new();
     square(&mut world, 1.0, Facing::Outward);
@@ -2481,6 +2517,55 @@ fn an_edge_loses_the_samples_that_lie_on_an_edge_it_bounds_a_face_with() {
         crate::tessellate::SpanSamples::Every,
     );
     assert_eq!(left, vec![0.0, FRAC_PI_2]);
+}
+
+/// A straight edge from the origin to (1, 0, 0) on a cubic with the parameter of its length and one inner knot at
+/// `knot`, between new vertices of the tolerance `tol` at its ends.
+fn straight_spline_edge(world: &mut World, knot: f64, tol: f64) -> pm_topology::EdgeId {
+    let knots = vec![0.0, 0.0, 0.0, 0.0, knot, 1.0, 1.0, 1.0, 1.0];
+    // Control points at the Greville abscissae: the curve at t is (t, 0, 0).
+    let points = pm_geometry::greville_abscissae(3, &knots, false)
+        .into_iter()
+        .map(|x| Vec3::new(x, 0.0, 0.0))
+        .collect();
+    let knots = pm_geometry::KnotVector::new(3, knots, false).expect("a simple inner knot");
+    let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
+    let start = world.add_vertex(Vec3::ZERO, Some(tol), None);
+    let end = world.add_vertex(Vec3::new(1.0, 0.0, 0.0), Some(tol), None);
+    world.add_edge(
+        Curve::Nurbs(std::sync::Arc::new(curve)),
+        0.0,
+        1.0,
+        Some(start),
+        Some(end),
+        None,
+        None,
+    )
+}
+
+#[test]
+fn an_edge_loses_the_samples_that_lie_at_its_vertex() {
+    // A sample at the boundary of a span a tenth of the linear resolution before the end of the edge lies at its end
+    // vertex: the vertex is that point of the polygon. The general case, the same knot in the middle, keeps it.
+    let samples = |knot: f64, tol: f64| {
+        let mut world = World::new();
+        let edge = straight_spline_edge(&mut world, knot, tol);
+        crate::tessellate::edge_samples(
+            world.edge(edge),
+            quality().chord(),
+            quality().angle(),
+            crate::tessellate::SpanSamples::Every,
+        )
+    };
+    assert_eq!(samples(0.5, LINEAR_RESOLUTION), vec![0.0, 0.5, 1.0]);
+    let near = 1.0 - LINEAR_RESOLUTION / 10.0;
+    assert_eq!(samples(near, LINEAR_RESOLUTION), vec![0.0, 1.0]);
+    assert_eq!(samples(1.0 - near, LINEAR_RESOLUTION), vec![0.0, 1.0]);
+    // What lies at a vertex follows its tolerance: a sample 0.0005 before the end is a point of its own at the linear
+    // resolution, and lies at a vertex of the largest local tolerance.
+    let inside = 1.0 - MAX_LOCAL_TOL / 2.0;
+    assert_eq!(samples(inside, LINEAR_RESOLUTION), vec![0.0, inside, 1.0]);
+    assert_eq!(samples(inside, MAX_LOCAL_TOL), vec![0.0, 1.0]);
 }
 
 #[test]

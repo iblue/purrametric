@@ -42,7 +42,7 @@ pub struct World {
     pub(crate) lanes: Arena<LaneId, Lane>,
     pub(crate) edges: Arena<EdgeId, Edge>,
     pub(crate) vertices: Arena<VertexId, Vertex>,
-    /// The upper bound of the local tolerances; empty: [`MAX_LOCAL_TOL`]. See [`World::with_tolerance_bound`].
+    /// The upper bound of the local tolerances; empty: [`MAX_LOCAL_TOL`]. See [`World::tolerance_bound`].
     pub(crate) tolerance_bound: Option<f64>,
     /// What the running operation keeps for its own time ([`World::begin_scope`]); none outside one. Not part of the
     /// model: no object reads it, and every clone of the world shares it.
@@ -92,10 +92,11 @@ impl World {
         World::default()
     }
 
-    /// An empty world for the solids of a file that are only measured, not modelled on, whose local tolerances may
-    /// reach `bound` instead of [`MAX_LOCAL_TOL`]. The bound is a property of the world, set when it is made: a file
-    /// can hold edges that lie farther off their faces than any edge within [`MAX_LOCAL_TOL`] describes. The operations
-    /// keep their results to the bound of the model, and a world of theirs never has this one.
+    /// An empty world whose local tolerances may reach `bound` instead of [`MAX_LOCAL_TOL`] from the start, e.g. for
+    /// the solids of a file that are only measured: a file can hold edges that lie farther off their faces than any
+    /// edge within [`MAX_LOCAL_TOL`] describes. A world that takes a body of a file gets the bound that body needs by
+    /// itself ([`World::raise_tolerance_bound`]). The bound says what the world stores; the operations keep what they
+    /// create within [`MAX_LOCAL_TOL`] in every world.
     ///
     /// # Preconditions
     /// `bound` is at least [`MAX_LOCAL_TOL`].
@@ -111,6 +112,44 @@ impl World {
         World {
             tolerance_bound: Some(bound),
             ..World::default()
+        }
+    }
+
+    /// Lets the local tolerances of this world reach `bound` from now on, if they did not: a body read from a file
+    /// may carry more than [`MAX_LOCAL_TOL`] ([`pm_numerics::MAX_IMPORT_TOL`]), and the world that holds it admits
+    /// what it carries. The bound never falls: the objects made under it stay valid.
+    ///
+    /// # Parameters
+    /// - `bound`: the tolerance the world admits from now on; below the bound it has, nothing changes.
+    ///
+    /// # Preconditions
+    /// `bound` is not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{MAX_IMPORT_TOL, MAX_LOCAL_TOL, Vec3};
+    /// use pm_topology::World;
+    ///
+    /// let mut world = World::new();
+    /// assert_eq!(world.tolerance_bound(), MAX_LOCAL_TOL);
+    /// world.raise_tolerance_bound(MAX_IMPORT_TOL);
+    /// // A vertex may now carry what a file states for it; the bound does not fall again.
+    /// let vertex = world.add_vertex(Vec3::ZERO, Some(MAX_IMPORT_TOL), None);
+    /// assert_eq!(world.vertex(vertex).tolerance(), MAX_IMPORT_TOL);
+    /// world.raise_tolerance_bound(MAX_LOCAL_TOL);
+    /// assert_eq!(world.tolerance_bound(), MAX_IMPORT_TOL);
+    /// ```
+    pub fn raise_tolerance_bound(&mut self, bound: f64) {
+        if compare_exact(
+            bound,
+            self.tolerance_bound(),
+            "a bound as given against the bound the world has: the larger one stays",
+        ) == Ordering::Greater
+        {
+            self.tolerance_bound = Some(bound);
         }
     }
 
@@ -144,8 +183,9 @@ impl World {
         self.scope.as_deref()
     }
 
-    /// The upper bound of the local tolerances of this world: [`MAX_LOCAL_TOL`] unless it was made with another
-    /// ([`World::with_tolerance_bound`]).
+    /// The upper bound of the local tolerances of this world, which every edge and vertex of it keeps:
+    /// [`MAX_LOCAL_TOL`] unless it was made with another ([`World::with_tolerance_bound`]) or took a body that carries
+    /// more ([`World::raise_tolerance_bound`]).
     pub fn tolerance_bound(&self) -> f64 {
         self.tolerance_bound.unwrap_or(MAX_LOCAL_TOL)
     }
@@ -486,7 +526,7 @@ impl World {
     /// empty or small `tol` means the linear resolution.
     ///
     /// # Preconditions
-    /// `tol` is at most `MAX_LOCAL_TOL`.
+    /// `tol` is at most the bound of the world ([`World::tolerance_bound`]).
     pub fn add_vertex(&mut self, point: Vec3, tol: Option<f64>, name: Option<Name>) -> VertexId {
         let tol = local_tol(tol, name.as_ref(), self.tolerance_bound());
         self.vertices.insert(Vertex {
@@ -502,8 +542,8 @@ impl World {
     /// a tangential join sets it.
     ///
     /// # Preconditions
-    /// t0 < t1; `start` and `end` both set and alive, or both empty; `tol` at most `MAX_LOCAL_TOL`. Otherwise
-    /// [`BugKind::LocalInvariant`].
+    /// t0 < t1; `start` and `end` both set and alive, or both empty; `tol` at most the bound of the world
+    /// ([`World::tolerance_bound`]). Otherwise [`BugKind::LocalInvariant`].
     #[allow(
         clippy::too_many_arguments,
         reason = "the attributes of an edge, as the topology names them"

@@ -1613,8 +1613,8 @@ impl<'w> EdgeMut<'w> {
     /// Sets the local tolerance; at or below the linear resolution it is stored empty.
     ///
     /// # Preconditions
-    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
-    /// [`pm_errors::BugKind::LocalInvariant`].
+    /// `tol` is at most the bound of the world ([`World::tolerance_bound`]); operations check beforehand against the
+    /// largest local tolerance and fail. Otherwise [`pm_errors::BugKind::LocalInvariant`].
     pub fn set_tol(&mut self, tol: f64) {
         let bound = self.world.tolerance_bound();
         let e = self.world.edges.get_mut(self.id);
@@ -1674,8 +1674,8 @@ impl<'w> VertexMut<'w> {
     /// Sets the local tolerance; at or below the linear resolution it is stored empty.
     ///
     /// # Preconditions
-    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
-    /// [`pm_errors::BugKind::LocalInvariant`].
+    /// `tol` is at most the bound of the world ([`World::tolerance_bound`]); operations check beforehand against the
+    /// largest local tolerance and fail. Otherwise [`pm_errors::BugKind::LocalInvariant`].
     pub fn set_tol(&mut self, tol: f64) {
         let bound = self.world.tolerance_bound();
         let v = self.world.vertices.get_mut(self.id);
