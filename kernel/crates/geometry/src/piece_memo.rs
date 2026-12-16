@@ -13,6 +13,7 @@ use pm_numerics::Box2;
 
 use crate::approximation::Approximation;
 use crate::eval::FirstOrderEnclosures;
+use crate::offset_surface::{FormBounds, Variation};
 
 /// The most enclosures a surface keeps: 4,096, about 0.9 MB. A search of one surface visits a few hundred pieces
 /// (the nodes of its tree, [`PIECE_MEMO_PATCHES`] of them with a patch); a surface that is searched over more distinct
@@ -28,19 +29,44 @@ pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
 ///
 /// Invariant: an entry is what the surface computes for its piece, so a lookup gives the value a computation would;
 /// the memo is no part of the definition of the surface (equal surfaces are equal with different memos). Established
-/// by [`PieceMemo::enclosures`] and [`PieceMemo::approximation`], which keep only what their `build` gives, and by
+/// by [`Self::piece`], which keeps only what its `build` gives, and by
 /// the owner, which makes its memo with its definition and keeps none beyond it.
 ///
 /// # Cost
-/// A pair of locks and maps, empty; per piece asked for 220 bytes for the enclosures and 4.6 KB for the approximation,
-/// the first [`PIECE_MEMO_ENCLOSURES`] and [`PIECE_MEMO_PATCHES`] pieces only. A lookup is a read lock and O(log n).
+/// Three locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
+/// bounds and 4.6 KB for a patch. Each enclosure map keeps up to [`PIECE_MEMO_ENCLOSURES`] pieces, the patches
+/// up to [`PIECE_MEMO_PATCHES`]. A lookup is a read lock and O(log n).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PieceMemo {
     enclosures: KeyedCache<[i64; 4], FirstOrderEnclosures>,
+    chords: KeyedCache<[i64; 4], Option<(FormBounds, Variation)>>,
     patches: KeyedCache<[i64; 4], Option<Approximation>>,
 }
 
 impl PieceMemo {
+    /// Keep a bounded number of exact rectangles. `build` depends only on the owning Surface and the rectangle.
+    fn piece<T: Clone>(entries: &KeyedCache<[i64; 4], T>, limit: usize, region: Box2, build: impl FnOnce() -> T) -> T {
+        let key = region.total_order_key();
+        if let Some(kept) = entries.get(key) {
+            return kept;
+        }
+        let built = build();
+        if entries.len() < limit {
+            return entries.get_or_build(key, || built);
+        }
+        built
+    }
+
+    /// The metric and curvature bounds for chords in `region`. Neither the offset radius nor the pair budget
+    /// enters the bounds, so every member of the family uses the same entry.
+    pub(crate) fn chords(
+        &self,
+        region: Box2,
+        build: impl FnOnce() -> Option<(FormBounds, Variation)>,
+    ) -> Option<(FormBounds, Variation)> {
+        Self::piece(&self.chords, PIECE_MEMO_ENCLOSURES, region, build)
+    }
+
     /// The enclosures of the piece `region`, from the memo or as `build` gives them, which are then kept while the
     /// memo has room.
     ///
@@ -54,15 +80,7 @@ impl PieceMemo {
         region: Box2,
         build: impl FnOnce() -> FirstOrderEnclosures,
     ) -> FirstOrderEnclosures {
-        let key = region.total_order_key();
-        if let Some(kept) = self.enclosures.get(key) {
-            return kept;
-        }
-        let built = build();
-        if self.enclosures.len() < PIECE_MEMO_ENCLOSURES {
-            self.enclosures.get_or_build(key, || built);
-        }
-        built
+        Self::piece(&self.enclosures, PIECE_MEMO_ENCLOSURES, region, build)
     }
 
     /// The approximation over the piece `region` (empty where the surface has none), from the memo or as `build` gives
@@ -78,15 +96,7 @@ impl PieceMemo {
         region: Box2,
         build: impl FnOnce() -> Option<Approximation>,
     ) -> Option<Approximation> {
-        let key = region.total_order_key();
-        if let Some(kept) = self.patches.get(key) {
-            return kept;
-        }
-        let built = build();
-        if self.patches.len() < PIECE_MEMO_PATCHES {
-            self.patches.get_or_build(key, || built);
-        }
-        built
+        Self::piece(&self.patches, PIECE_MEMO_PATCHES, region, build)
     }
 }
 
@@ -142,6 +152,21 @@ mod tests {
     /// The patch of an approximation as its points and bounds, to compare two of them.
     fn shape(a: Option<Approximation>) -> Option<(Vec<Vec3>, f64, f64)> {
         a.map(|a| (a.patch.hull().collect(), a.deviation.position.value(), a.least_normal))
+    }
+
+    #[test]
+    fn chord_bounds_are_shared_across_radii_and_keyed_by_the_exact_region() {
+        let wave = wave();
+        let memo = wave.piece_memo().unwrap();
+        let r = region(0.0, 0.25, 0.0, 0.25);
+        let mut next = r;
+        next.max.x = next.max.x.next_up();
+        for d in [0.01, 1.0] {
+            wave.has_normal_reach(r, d, 1);
+            assert_eq!(memo.chords.len(), 1);
+        }
+        wave.has_normal_reach(next, 0.01, 1);
+        assert_eq!(memo.chords.len(), 2);
     }
 
     #[test]

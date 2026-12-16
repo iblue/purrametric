@@ -29,11 +29,13 @@
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Containment3, Convexity, EnclosedFace};
+use pm_face_algorithms::{Containment, Containment3, Convexity, EnclosedFace, pair_tolerance};
 use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch};
 use pm_geometry::SurfaceEval;
+use pm_numerics::{BoxTree, largest_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendSide, BodyId, FaceId, FaceRef, LoopSpec, World};
+use pm_trace::{Module, map_slots_until};
 
 /// The shared faces of `outer` and `inner` (see the module): per face of `outer` that of `inner` on it, one at most per
 /// face of either.
@@ -88,8 +90,9 @@ pub(crate) fn subtract_nested(world: &mut World, outer: BodyId, inner: BodyId) -
 /// of the proofs fails, or an intersection they take.
 ///
 /// # Cost
-/// Per face of `inner` that is not shared and face of `outer` whose boxes meet an intersection of both, up to the first
-/// that meet; a few points classified in a face per shared face.
+/// One index of n outer Faces, O(n log n) time and O(n) space. One ordered parallel slot per inner wall with
+/// a query of the index and one separation or intersection per candidate, up to the first failure.
+/// Each slot keeps the trees of one wall and one outer Face at a time. A few classifications per shared Face.
 fn nested(world: &World, outer: BodyId, inner: BodyId) -> Option<Shared> {
     if [outer, inner].iter().any(|&b| world.body(b).shells().count() != 1) {
         return None;
@@ -111,16 +114,45 @@ fn nested(world: &World, outer: BodyId, inner: BodyId) -> Option<Shared> {
             return None;
         }
     }
-    let walls = world.body(inner).faces().filter(|f| !of_inner.contains(&f.id()));
-    let mut faces: Vec<EnclosedFace<'_>> = world.body(outer).faces().map(EnclosedFace::new).collect();
-    for wall in walls {
-        let mut wall = EnclosedFace::new(wall);
-        if !faces.iter_mut().all(|face| {
-            let on_it = shared.get(&face.face().id()).map(|&f| world.face(f));
-            apart_but_along_edges(face, on_it, &mut wall)
-        }) {
-            return None;
-        }
+    let walls: Vec<_> = world
+        .body(inner)
+        .faces()
+        .filter(|f| !of_inner.contains(&f.id()))
+        .collect();
+    let faces: Vec<_> = world
+        .body(outer)
+        .faces()
+        .map(|f| (f, shared.get(&f.id()).map(|&id| world.face(id))))
+        .collect();
+    let largest = largest_tolerance(faces.iter().map(|(f, _)| f.largest_edge_tolerance()));
+    // A wall that borders the shared Face must be checked along their Edges even before containment of
+    // the shared Face in the outer one is established. Index the whole pair.
+    let index = BoxTree::new(
+        faces
+            .iter()
+            .map(|&(face, on_it)| {
+                let space = face.space_box();
+                on_it.map_or(space, |f| space.union(&f.space_box()))
+            })
+            .collect(),
+    );
+    let proven = map_slots_until(
+        Module::Operations,
+        &walls,
+        |&wall| {
+            let region = wall
+                .space_box()
+                .expanded(pair_tolerance(largest, wall.largest_edge_tolerance()));
+            let mut wall = EnclosedFace::new(wall);
+            index.query(&region).into_iter().all(|i| {
+                let (face, on_it) = faces[i];
+                apart_but_along_edges(&mut EnclosedFace::new(face), on_it, &mut wall)
+            })
+        },
+        |&apart| !apart,
+    );
+    if !proven.into_iter().all(|apart| apart) {
+        return None;
     }
     for (&around, &on_it) in &shared {
         let (around, on_it) = (world.face(around), world.face(on_it));

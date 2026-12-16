@@ -902,6 +902,32 @@ impl Range {
     }
 }
 
+/// The dot product of two vectors given by their coordinate ranges, rounded outward.
+///
+/// # Parameters
+/// - `a`: the ranges of the first vector in x, y and z.
+/// - `b`: the ranges of the second vector in x, y and z.
+///
+/// # Returns
+/// An interval containing a·b for every pair of vectors in the two boxes.
+///
+/// # Preconditions
+/// The ranges satisfy the invariants of [`Range`].
+///
+/// # Cost
+/// Three interval products and two interval sums.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Range, Vec3, dot_of_ranges};
+///
+/// let bounds = [Range::new(-1.0, 1.0), Range::new(2.0, 3.0), Range::point(0.0)];
+/// assert_eq!(dot_of_ranges(bounds, Range::coordinates_of(Vec3::Y)), bounds[1]);
+/// ```
+pub fn dot_of_ranges(a: [Range; 3], b: [Range; 3]) -> Range {
+    a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]))
+}
+
 /// The coordinate ranges of the cross product a × b of two vectors whose coordinates range over `a` and `b`, by
 /// interval arithmetic per coordinate: a_y · b_z − a_z · b_y and its kin ([`Range::times`], [`Range::minus`]). E.g. the
 /// normals S_u × S_v of a surface over a region from the boxes of its first derivatives there.
@@ -1133,6 +1159,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dot_products_enclose_both_signs_and_point_vectors() {
+        let a = [Range::new(-2.0, 3.0), Range::new(1.0, 2.0), Range::point(-1.0)];
+        let b = [Range::new(-1.0, 1.0), Range::new(-2.0, -1.0), Range::point(2.0)];
+        let bound = dot_of_ranges(a, b);
+        assert!(bound.lo() <= -9.0 && bound.hi() >= 0.0);
+        for (x, y) in [
+            ([3.0, 2.0, -1.0], [-1.0, -2.0, 2.0]),
+            ([3.0, 1.0, -1.0], [1.0, -1.0, 2.0]),
+        ] {
+            let product = dot_of_ranges(x.map(Range::point), y.map(Range::point));
+            assert!(bound.lo() <= product.lo() && product.hi() <= bound.hi());
+        }
+        let zero = [Range::point(0.0); 3];
+        assert_eq!(dot_of_ranges(a, zero), Range::point(0.0));
     }
 
     #[test]

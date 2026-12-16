@@ -25,6 +25,9 @@
 //! spine of a sweep) O keeps its points and its normal, and the speed of its parameter lines jumps: O is smooth as a
 //! set of points and of the order 1 as a map.
 
+mod reach;
+mod regularity;
+
 use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
@@ -50,6 +53,7 @@ use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
+pub(crate) use regularity::{FormBounds, Variation};
 
 /// The most quarterings of a region over which the bounds of the derivatives of an offset surface are loose
 /// ([`SurfaceEval::derivative_bounds`], [`SurfaceEval::higher_derivative_bounds`], [`OFFSET_LENGTH_SPREAD`]): over a
@@ -73,11 +77,8 @@ const OFFSET_BOUND_PASSES: usize = 2;
 const OFFSET_LENGTH_SPREAD: f64 = 2.0;
 
 /// The most halvings of a span of the base over which [`OffsetSurface::is_regular_over`] tries to prove the offset
-/// regular before it gives up: what is taken off (O_u × O_v) · n towards the border of a piece halves with the piece
-/// along the direction it is taken in. 12 halvings, six per direction where both take alike, prove a margin 1 − d·κ
-/// down to about a 64th of the turn of the normal over a span, and down to a 4096th where one direction takes it all (a
-/// surface bent like a cylinder); a tighter margin fails as focal. At most 2¹² pieces of a span, each its bounds once,
-/// where no piece is proven before the last. Depends on nothing else.
+/// regular. Twelve halvings limit the work to 2¹² leaves per span. With equal contributions of both axes the
+/// reach falls by a factor of 64 along each, with only one varying axis by a factor of 4096 along it.
 const OFFSET_REGULARITY_HALVINGS: usize = 12;
 
 /// The surface a distance from a base surface along its normal (see the module).
@@ -176,8 +177,6 @@ struct PieceBounds {
     least: LowerBound,
     /// |S_u × S_v| of the base from above.
     most: UpperBound,
-    /// How far |S_u × S_v| changes from the middle of the piece along u and along v up to its border, at most.
-    taken: [UpperBound; 2],
 }
 
 impl PieceBounds {
@@ -397,16 +396,11 @@ impl OffsetSurface {
     /// Whether the surface is proven regular over `region`, with the normal of its base: (1 − d·κ₁)(1 − d·κ₂) > 0 at
     /// every point of it, and both factors positive ([`crate::Principal::clears`]).
     ///
-    /// The region is taken span by span of the base ([`SurfaceEval::spans`]), within which the curvatures of the base
-    /// are continuous. Over a piece of a span the proof is: at its middle both factors are positive, clear of the
-    /// centres of curvature by more than the linear resolution; and over the whole piece |S_u × S_v| and
-    /// (O_u × O_v) · n are positive, each from its value at the middle less what its slopes take off it up to the
-    /// border, from the lengths of the derivatives ([`OffsetSurface::length_bounds`]). Then the product of the
-    /// factors, the second over the first, is positive over the piece, so neither factor changes its sign in it. The
-    /// slopes of the second hold no slope of n, which lies across n: along u it is
-    /// (O_uu × O_v + O_u × O_uv) · n ≤ |O_uu| · |O_v| + |O_u| · |O_uv|, along v the same with u and v exchanged. A
-    /// piece that is not proven is halved along the direction that takes more off the first of the two that is not,
-    /// down to [`OFFSET_REGULARITY_HALVINGS`] halvings of a span.
+    /// On each smooth span require the remaining radii at the centre to clear the minimum feature size.
+    /// Over the entire piece prove the base regular and its first fundamental form G minus the distance times
+    /// its second form B positive definite. In a tangent basis orthonormal in G the eigenvalues are 1 − d·κᵢ.
+    /// Where the bound is inconclusive, halve along the direction contributing more to the relative change
+    /// of the tangent map, up to [`OFFSET_REGULARITY_HALVINGS`] times per span.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane the surface is used over.
@@ -420,8 +414,22 @@ impl OffsetSurface {
     /// `region` is bounded, not empty and lies in the domain.
     ///
     /// # Cost
-    /// Per span of the base in `region` that of [`OffsetSurface::length_bounds`] once where the first piece is proven;
-    /// at most 2¹² pieces per span otherwise. One allocation, the spans.
+    /// One evaluation of the base through order three and one set of higher derivative bounds per visited
+    /// piece. At most 2¹² leaves per span. Only the span partition allocates outside the base.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{Circle, Curve, ExtrusionSurface, Frame, OffsetSurface, Surface};
+    /// # use pm_numerics::{Box2, Vec2, Vec3};
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+    /// # let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// # let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle, Vec3::Z)));
+    /// // The first inward focal distance of a circular cylinder is its radius, here 2.
+    /// let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// assert!(OffsetSurface::on(base.clone(), -1.0).unwrap().is_regular_over(region));
+    /// assert!(!OffsetSurface::on(base, -2.0).unwrap().is_regular_over(region));
+    /// ```
     pub fn is_regular_over(&self, region: Box2) -> bool {
         self.spans_in(region)
             .into_iter()
@@ -447,59 +455,28 @@ impl OffsetSurface {
     /// [`OffsetSurface::is_regular_over`] over a piece of one span of the base, halved up to `halvings` times.
     fn is_regular_over_piece(&self, piece: Box2, halvings: usize) -> bool {
         let middle = piece.center();
-        // The base at the middle once, to the order the bounds need: the lower orders serve the normal, the curvatures
-        // and the first derivatives of the offset.
         let at = self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
-        let (Some(normal), Some(forms)) = (at.normal(), at.fundamental_forms()) else {
+        let Some(forms) = at.fundamental_forms() else {
             return false;
         };
         if !forms.principal().clears(self.distance) {
             return false;
         }
-        let Some(bounds) = self.length_bounds_at(piece, &at) else {
+        let Some(higher) = self.base.higher_derivative_bounds(piece) else {
             return false;
         };
-        let positive = |least: LowerBound| least.exceeds(UpperBound::ZERO);
-        let (reach_u, reach_v) = half_widths(piece, middle);
-        let of = &bounds.offset;
-        let (along_u, along_v) = (of[1][0], of[0][1]);
-        // (O_u × O_v) · n, at the middle as computed, and what its slopes take off it.
-        let offset = self.derivatives_from::<2>(&at, [Vec3::ZERO; FOURTH_DERIVATIVES]);
-        let value = offset.at(1, 0).cross(offset.at(0, 1)).dot(normal);
-        let taken = [
-            (of[2][0] * along_v + along_u * of[1][1]) * reach_u,
-            (of[1][1] * along_v + along_u * of[0][2]) * reach_v,
-        ];
-        let turned = LowerBound::new(value).minus(taken[0] + taken[1]);
-        if positive(bounds.least) && positive(turned) {
+        let (hu, hv) = half_widths(piece, middle);
+        let (bounds, open) = FormBounds::over(&at, higher, hu, hv);
+        if bounds.is_some_and(|b| b.clears(self.distance)) {
             return true;
         }
         if halvings == 0 {
             return false;
         }
-        let open = if positive(bounds.least) { taken } else { bounds.taken };
-        let more_along_v = compare_exact(
-            open[1].value(),
-            open[0].value(),
-            "what the two directions take off a quantity, the larger of which is halved; a tie halves along u",
-        ) == Ordering::Greater;
-        let (us, in_u) = halves(piece.min.x, piece.max.x);
-        let (vs, in_v) = halves(piece.min.y, piece.max.y);
-        // A direction without a width is not halved; the other one is, where it has one.
-        let along_v = match (in_u, in_v) {
-            (1, 1) => return false,
-            (1, _) => true,
-            (_, 1) => false,
-            _ => more_along_v,
-        };
-        let parts = if along_v { &vs[..in_v] } else { &us[..in_u] };
-        parts.iter().all(|&(lo, hi)| {
-            let half = if along_v {
-                Box2::new(Vec2::new(piece.min.x, lo), Vec2::new(piece.max.x, hi))
-            } else {
-                Box2::new(Vec2::new(lo, piece.min.y), Vec2::new(hi, piece.max.y))
-            };
-            self.is_regular_over_piece(half, halvings - 1)
+        open.halves(piece).is_some_and(|parts| {
+            parts
+                .into_iter()
+                .all(|half| self.is_regular_over_piece(half, halvings - 1))
         })
     }
 
@@ -568,21 +545,8 @@ impl OffsetSurface {
     /// operations; no allocation.
     fn length_bounds(&self, piece: Box2) -> Option<PieceBounds> {
         let middle = piece.center();
-        self.length_bounds_at(piece, &self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER))
-    }
-
-    /// [`OffsetSurface::length_bounds`] with the derivatives of the base at the middle of `piece` given: `at`, up to
-    /// the third order.
-    ///
-    /// # Preconditions
-    /// Those of [`OffsetSurface::length_bounds`]; `at` holds the derivatives of the base up to the third order at the
-    /// middle of `piece`.
-    ///
-    /// # Cost
-    /// That of [`OffsetSurface::length_bounds`] without the evaluation of the base.
-    fn length_bounds_at(&self, piece: Box2, at: &SurfaceDerivatives) -> Option<PieceBounds> {
+        let at = &self.base.derivatives(middle.x, middle.y, MAX_DERIVATIVE_ORDER);
         let higher = self.base.higher_derivative_bounds(piece)?;
-        let middle = piece.center();
         let (reach_u, reach_v) = half_widths(piece, middle);
         let [uu, uv, vv] = second_derivative_bounds(at, higher.third, reach_u, reach_v).map(UpperBound::new);
         let first = |i: usize, j: usize, along_u: UpperBound, along_v: UpperBound| {
@@ -688,7 +652,6 @@ impl OffsetSurface {
             normal: n,
             least,
             most,
-            taken: [g[1][0] * reach_u, g[0][1] * reach_v],
         })
     }
 
@@ -842,17 +805,9 @@ impl SurfaceEval for OffsetSurface {
     /// grows by |d| to every side.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let base = self.base.bounding_box(region);
-        let moved = self
-            .base
+        self.base
             .normal_cone(region)
-            .coordinate_ranges()
-            .map(|n| n.scaled(self.distance));
-        let ranges: [Range; 3] =
-            std::array::from_fn(|k| Range::new(base.min.component(k), base.max.component(k)).plus(moved[k]));
-        Box3::new(
-            Vec3::new(ranges[0].lo(), ranges[1].lo(), ranges[2].lo()),
-            Vec3::new(ranges[0].hi(), ranges[1].hi(), ranges[2].hi()),
-        )
+            .offset_box(base, Range::point(self.distance))
     }
 
     /// That of the base.
@@ -865,10 +820,11 @@ impl SurfaceEval for OffsetSurface {
     /// from its base, where its box does not part from that of the base.
     fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
         let (lo, hi) = self.base.extent_along(region, d);
-        let bound = self.base.normal_cone(region).dot_bound();
-        let along = Range::new(-bound(-d), bound(d)).scaled(self.distance);
-        let moved = Range::new(lo, hi).plus(along);
-        (moved.lo(), moved.hi())
+        let moved = self
+            .base
+            .normal_cone(region)
+            .offset_extents(Range::point(self.distance));
+        moved(d, Range::new(lo, hi)).ends()
     }
 
     /// Those of the first derivatives ([`OffsetSurface::length_bounds`]): span by span of the base in the region, since

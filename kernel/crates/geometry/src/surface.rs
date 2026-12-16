@@ -700,7 +700,7 @@ impl Surface {
     ///
     /// # Cost
     /// O(1).
-    fn piece_memo(&self) -> Option<&PieceMemo> {
+    pub(crate) fn piece_memo(&self) -> Option<&PieceMemo> {
         match self {
             Surface::Nurbs(s) => Some(&s.memo),
             Surface::Sweep(s) => Some(&s.memo),

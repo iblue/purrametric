@@ -189,7 +189,10 @@ impl Approximation {
 /// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1, rounded up: the remainder of Lagrange of a
 /// Taylor polynomial of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of
 /// |∂uⁱ ∂vᵏ⁻ⁱ| of the function. A half width 0 leaves out the terms it enters, also with a bound of ∞.
-fn remainder(bounds: &[UpperBound], a: UpperBound, b: UpperBound) -> UpperBound {
+///
+/// # Preconditions
+/// The bounds cover every partial of one order k from 1 through 4 in increasing order of the number of u derivatives.
+pub(crate) fn remainder(bounds: &[UpperBound], a: UpperBound, b: UpperBound) -> UpperBound {
     let k = bounds.len() - 1;
     (0..=k)
         .map(|i| (bounds[i] * (a.power(i) * b.power(k - i))).over(LowerBound::new(FACTORIALS[i] * FACTORIALS[k - i])))

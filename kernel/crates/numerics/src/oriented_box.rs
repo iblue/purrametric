@@ -222,6 +222,35 @@ impl OrientedBox {
             .fold(Range::point(0.0), Range::plus)
     }
 
+    /// Whether this box and an enclosure projected directly onto one of its axes part by more than `tol`.
+    /// The same margin as in [`Self::parts_from`] covers rounding of the projections.
+    ///
+    /// # Parameters
+    /// - `axis`: the index of the separating direction in [`Self::axes`].
+    /// - `other`: the coordinate range of the other set along that direction.
+    /// - `tol`: the distance up to which the two sets count as meeting, in model units.
+    ///
+    /// # Returns
+    /// True for a gap larger than the tolerance and rounding margin. False leaves contact possible.
+    ///
+    /// # Preconditions
+    /// `axis` < 3, `tol` is finite and nonnegative. `other` is finite or the whole line.
+    ///
+    /// # Cost
+    /// Constant time, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{OrientedBox, Range, Vec3};
+    ///
+    /// let cube = OrientedBox::new([Vec3::X, Vec3::Y, Vec3::Z], [Range::new(0.0, 1.0); 3]);
+    /// assert!(cube.parts_along(2, Range::new(2.0, 3.0), 0.5));
+    /// assert!(!cube.parts_along(2, Range::new(2.0, 3.0), 1.0));
+    /// ```
+    pub fn parts_along(&self, axis: usize, other: Range, tol: f64) -> bool {
+        self.ranges[axis].minus(other).distance_to(0.0) > tol + ROUNDING_MARGIN
+    }
+
     /// True if the boxes part by more than `tol` along a separating axis: one of the axes of either box, or the cross
     /// product of an axis of each (the separating axis theorem). Then no point of the one lies within `tol` of the
     /// other. Where the extents along every axis meet or part by at most `tol`, the boxes may hold points within
@@ -556,6 +585,24 @@ mod tests {
         assert!(whole.parts_from(&beside, 1e-3), "apart along x");
         let across = unit_box(Vec3::new(0.5, 50.0, 0.5), turned(0.0), 0.5);
         assert!(!whole.parts_from(&across, 1e-3), "the whole line along y holds it");
+    }
+
+    #[test]
+    fn direct_projection_has_the_same_gap_as_aligned_boxes() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let unit = [Range::new(0.0, 1.0); 3];
+        let cube = OrientedBox::new(axes, unit);
+        for axis in 0..3 {
+            for start in [-2.0, -0.5, 0.0, 1.0, 2.0] {
+                let mut other = unit;
+                other[axis] = Range::new(start, start + 1.0);
+                let b = OrientedBox::new(axes, other);
+                for tol in [0.0, 0.5, 1.0] {
+                    assert_eq!(cube.parts_along(axis, other[axis], tol), cube.parts_from(&b, tol));
+                }
+            }
+            assert!(!cube.parts_along(axis, Range::new(f64::NEG_INFINITY, f64::INFINITY), 0.0));
+        }
     }
 
     #[test]

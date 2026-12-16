@@ -71,6 +71,49 @@ fn within_a_piece() -> Box2 {
     Box2::new(Vec2::new(-0.4, 0.12), Vec2::new(0.4, 0.42))
 }
 
+/// The normal at (10, 0) on (u cos v, u sin v, v) points almost along z. After a full turn the base
+/// enters the ball of radius 4 tangent there, although the offset is regular on each turn.
+#[test]
+fn normal_reach_checks_distant_chords_even_on_a_regular_offset() {
+    use std::f64::consts::TAU;
+
+    let radial = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    let base = Surface::Sweep(Arc::new(SweepSurface::new(
+        radial,
+        axis,
+        Vec3::X,
+        0.0,
+        Twist::Rate(1.0),
+    )));
+    let region = |v| Box2::new(Vec2::new(10.0, 0.0), Vec2::new(11.0, v));
+    let radius = 4.0;
+    let wall = offset(base.clone(), radius);
+    let far = base.eval(10.0, TAU);
+    assert!((far - wall.eval(10.0, 0.0)).length() < radius);
+    assert!(wall.is_regular_over(region(TAU)));
+    assert!(base.has_normal_reach(region(FRAC_PI_2), radius, 4096));
+    assert!(!base.has_normal_reach(region(TAU), radius, 4096));
+    assert!(base.has_normal_reach(region(FRAC_PI_2), radius, 4096));
+}
+
+#[test]
+fn normal_reach_depends_on_the_radius_and_the_entire_rectangle() {
+    let cylinder = extruded_circle(2.0);
+    let region = Box2::new(Vec2::ZERO, Vec2::new(FRAC_PI_2, 1.0));
+    // The true reach is 2. At 3 the inward offset lies closer to the other end than to its own foot.
+    assert!(!cylinder.has_normal_reach(region, 1.0, 0));
+    assert!(!cylinder.has_normal_reach(region, 1.0, 1));
+    assert!(cylinder.has_normal_reach(region, 1.0, 4096));
+    assert!(!cylinder.has_normal_reach(region, 3.0, 4096));
+    for d in [-1.0, -0.5, 0.5, 1.0] {
+        let wall = offset(cylinder.clone(), d);
+        let point = wall.eval(0.0, 0.0);
+        assert!(((point - cylinder.eval(0.0, 0.0)).length() - d.abs()).abs() < 1e-14);
+        assert!((point - cylinder.eval(FRAC_PI_2, 0.0)).length() > d.abs());
+    }
+}
+
 #[test]
 fn the_offset_of_an_extruded_circle_is_the_extruded_circle_of_the_radius_moved() {
     for (distance, radius) in [(0.5, 2.5), (-0.5, 1.5)] {
@@ -273,6 +316,7 @@ fn across_a_joint_of_the_base_the_first_bounds_are_those_of_both_sides_and_there
     );
     assert_eq!(bounds, Vec2::new(lower.x.max(upper.x), lower.y.max(upper.y)));
     assert!(o.higher_derivative_bounds(across).is_none());
+    assert!(!o.base().has_normal_reach(across, o.distance(), 4096));
     assert!(Surface::Offset(Arc::new(o)).approximate(across).is_none());
 }
 

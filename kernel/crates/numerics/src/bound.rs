@@ -23,7 +23,7 @@
 use std::ops::{Add, Mul};
 
 use crate::exact::two_sum;
-use crate::range::Range;
+use crate::range::{Range, dot_of_ranges};
 use crate::vector::Vec3;
 
 /// a + b rounded toward −∞: at most the exact sum. The rounding of the sum, from the two-sum, says whether and which
@@ -447,12 +447,11 @@ impl UpperBound {
     /// assert!(b >= 2.0 && b < 2.0 + 1e-12);
     /// ```
     pub fn matrix_norm_over(columns: [[Range; 3]; 3]) -> UpperBound {
-        let dot = |a: [Range; 3], b: [Range; 3]| a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]));
         // The upper triangle with the diagonal, mirrored: G_ij = G_ji.
         let mut gram = [[Range::point(0.0); 3]; 3];
         for i in 0..3 {
             for j in i..3 {
-                let entry = dot(columns[i], columns[j]);
+                let entry = dot_of_ranges(columns[i], columns[j]);
                 gram[i][j] = entry;
                 gram[j][i] = entry;
             }

@@ -6,9 +6,9 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{Surface, SurfaceEval};
-use pm_numerics::{Box2, MIN_FEATURE_FACTOR, compare_exact};
+use pm_numerics::{Box2, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, compare_exact};
 
-use crate::patch_tree::{NodeBounds, Tree};
+use crate::patch_tree::{ImageBoxes, NodeBounds, Tree};
 
 /// The most pairs of nodes [`EnclosedSurface::is_apart_from`] lays out before it leaves the question open: 4,096. Two
 /// surfaces apart by g are parted by nodes of about that size times the radius of curvature, rooted, a few hundred
@@ -24,6 +24,8 @@ const APART_MAX_PAIRS: usize = 4096;
 pub struct EnclosedSurface<'s> {
     /// The tree over the part of the range in the domain of the surface, empty where that has no width.
     tree: Option<Tree<'s>>,
+    /// For an offset, the tree belongs to the base. Its boxes and normal cones enclose the requested member.
+    distance: Option<f64>,
 }
 
 impl<'s> EnclosedSurface<'s> {
@@ -63,42 +65,84 @@ impl<'s> EnclosedSurface<'s> {
     pub fn new(surface: &'s Surface, range: Box2) -> EnclosedSurface<'s> {
         let held = surface.domain(range).range;
         let whole = held.is_finite() && !held.is_empty();
+        let (base, distance) = match surface {
+            Surface::Offset(offset) => (offset.base(), Some(offset.distance())),
+            _ => (surface, None),
+        };
         EnclosedSurface {
-            tree: whole.then(|| Tree::of(surface, held)),
+            tree: whole.then(|| Tree::of(base, held)),
+            distance,
         }
     }
 
     /// Whether the surfaces are proven to lie apart by more than `tol` over their ranges: pairs of nodes of both trees,
-    /// from their roots, the last laid out first; a pair whose boxes part by more than `tol` falls away
-    /// ([`NodeBounds::parts_from`]), of any other the node with the larger box is split, or given its own patch first
-    /// where the one it inherited is coarser than the node. No question but that of the boxes is asked.
+    /// from their roots, the last laid out first. Discard a pair if the gap along any separating axis exceeds
+    /// `tol`. Where the projection of the control hulls leaves contact open, refresh inherited patches before
+    /// splitting the larger box. On a common base the normal reach of the joint
+    /// rectangle gives another lower bound on the gap between the two members of the family.
     ///
     /// # Parameters
     /// - `other`: the other surface.
     /// - `tol`: the distance up to which surfaces count as meeting.
     ///
     /// # Returns
-    /// True where every pair has fallen away: no point of the one lies within `tol` of the other. False where a pair is
-    /// left at the minimum size or the pairs are too many: the surfaces meet, or nearly do, or the boxes do not tell.
+    /// True where the lower bound is greater than `tol` for all pairs. False leaves contact possible,
+    /// including when a subdivision reaches its limit without a proof.
     ///
     /// # Preconditions
     /// `tol` > 0 and finite.
     ///
     /// # Cost
-    /// Per node visited for the first time its enclosures; per pair a test of two boxes and of two oriented ones; at
-    /// most [`APART_MAX_PAIRS`] pairs.
+    /// Per new node its enclosures. Per pair a box test, up to four oriented box tests and one direct projection
+    /// per patch. At most [`APART_MAX_PAIRS`] pairs. An offset uses the base tree and projects the normal cone onto the
+    /// axes of its boxes per pair. For a common base at most one [`Surface::has_normal_reach`] with the same
+    /// pair limit if the boxes leave the question open.
     pub fn is_apart_from(&mut self, other: &mut EnclosedSurface<'_>, tol: f64) -> bool {
         let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
             return true;
         };
+        if Self::boxes_apart(a, self.distance, b, other.distance, tol) {
+            return true;
+        }
+
+        let x = UpperBound::new(self.distance.unwrap_or_default().abs());
+        let y = UpperBound::new(other.distance.unwrap_or_default().abs());
+        let gap = LowerBound::new(x.larger(y).value()).minus(x.smaller(y));
+        if !gap.exceeds(UpperBound::new(tol)) || a.surface() != b.surface() {
+            return false;
+        }
+
+        // At radius R the point on the longer normal is strictly farther than R from every other base point.
+        // Moving it on to D and moving the other point by E costs at most D − R + E, leaving more than tol
+        // when 2R ≥ D + E + tol. If R rounds past D the full gap holds. Equal parameters have at least the gap.
+        let radius = (x + y + UpperBound::new(tol)).scaled(0.5);
+        radius.is_finite()
+            && a.surface().has_normal_reach(
+                a.piece(Tree::ROOT).union(&b.piece(Tree::ROOT)),
+                radius.value(),
+                APART_MAX_PAIRS,
+            )
+    }
+
+    /// The spatial lower bound for two independently subdivided patches, including unrelated Surfaces.
+    fn boxes_apart(a: &mut Tree<'_>, da: Option<f64>, b: &mut Tree<'_>, db: Option<f64>, tol: f64) -> bool {
         let min_size = MIN_FEATURE_FACTOR * tol;
         let mut pairs = vec![[Tree::ROOT, Tree::ROOT]];
         let mut laid_out = 1;
         while let Some([i, j]) = pairs.pop() {
-            let bounds: [NodeBounds; 2] = [*a.bounds(i), *b.bounds(j)];
-            let [of_a, of_b] = &bounds;
-            let wide = |n: &NodeBounds| n.space.expanded(tol);
-            if !wide(of_a).intersects(&wide(of_b)) || of_a.parts_from(of_b, tol) {
+            let [of_a, of_b] = [a.bounds(i), b.bounds(j)];
+            let boxes = |node: &NodeBounds, distance: Option<f64>| -> ImageBoxes {
+                let base = node.boxes();
+                distance.map_or(base, |d| base.offset(node.cone, Range::point(d)))
+            };
+            let first = boxes(of_a, da);
+            let second = boxes(of_b, db);
+            if !first.space.expanded(tol).intersects(&second.space.expanded(tol)) || first.parts_from(&second, tol) {
+                continue;
+            }
+            if b.approximation(j).is_some_and(|p| first.parts_from_patch(p, db, tol))
+                || a.approximation(i).is_some_and(|p| second.parts_from_patch(p, da, tol))
+            {
                 continue;
             }
             let splits_b = compare_exact(
@@ -106,7 +150,7 @@ impl<'s> EnclosedSurface<'s> {
                 of_b.size(),
                 "the sizes of the nodes of a pair, the larger of which is split; on a tie that of a",
             ) == Ordering::Less;
-            let larger = &bounds[usize::from(splits_b)];
+            let larger = if splits_b { of_b } else { of_a };
             if compare_exact(
                 larger.size(),
                 min_size,
@@ -115,9 +159,9 @@ impl<'s> EnclosedSurface<'s> {
             {
                 return false;
             }
-            let own_first = larger.is_coarse() || larger.deviation_exceeds_node();
-            let refreshed = own_first && if splits_b { b.refresh(j) } else { a.refresh(i) };
-            if refreshed {
+            // Both restrictions still carry the deviations of their parents. Bound the same pieces with
+            // their own patches before subdividing either piece.
+            if a.refresh(i) | b.refresh(j) {
                 pairs.push([i, j]);
                 continue;
             }
@@ -176,6 +220,51 @@ mod tests {
         // Up to a tolerance below the distance, not up to one above it.
         assert!(apart(&base, &offset, 0.01));
         assert!(!apart(&base, &offset, 0.6));
+    }
+
+    #[test]
+    fn thin_walls_use_the_reach_of_both_ranges_and_respect_the_combined_tolerance() {
+        let base = twisted();
+        let delta = 0.001;
+        let member = |d| Surface::Offset(Arc::new(OffsetSurface::on(base.clone(), d).unwrap()));
+        let inner = Box2::new(Vec2::new(-2.0, 0.0), Vec2::new(3.0, 16.0));
+        for sign in [-1.0, 1.0] {
+            let wall = member(sign * delta);
+            let mut a = EnclosedSurface::new(&base, region());
+            let mut b = EnclosedSurface::new(&wall, inner);
+            assert!(!EnclosedSurface::boxes_apart(
+                a.tree.as_mut().unwrap(),
+                a.distance,
+                b.tree.as_mut().unwrap(),
+                b.distance,
+                LINEAR_RESOLUTION,
+            ));
+            assert!(a.is_apart_from(&mut b, LINEAR_RESOLUTION));
+            assert!(b.is_apart_from(&mut a, LINEAR_RESOLUTION));
+            assert!(!a.is_apart_from(&mut b, delta));
+            let next = member(sign * (2.0 * delta));
+            assert!(apart(&wall, &next, LINEAR_RESOLUTION));
+            assert!(!apart(&wall, &next, delta));
+        }
+    }
+
+    #[test]
+    fn signed_offsets_separate_only_where_their_images_do() {
+        let base = twisted();
+        let moved = |d| Surface::Offset(Arc::new(OffsetSurface::on(base.clone(), d).unwrap()));
+        let (a, b) = (moved(-0.5), moved(0.5));
+        assert!(apart(&a, &b, LINEAR_RESOLUTION));
+        assert!(!apart(&a, &b, 1.1));
+        assert!(!apart(&a, &a, LINEAR_RESOLUTION));
+        let frame = Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).unwrap();
+        let plane = Surface::Plane(Plane::new(frame));
+        let square = Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0));
+        for wall in [&a, &b] {
+            assert!(
+                !EnclosedSurface::new(wall, region())
+                    .is_apart_from(&mut EnclosedSurface::new(&plane, square), LINEAR_RESOLUTION)
+            );
+        }
     }
 
     #[test]

@@ -1810,6 +1810,38 @@ impl Patch {
         }
     }
 
+    /// The range of d·p over the control points p. Their convex hull contains the patch, so this bounds
+    /// the projection of the patch up to the rounding of the dot products.
+    ///
+    /// # Parameters
+    /// - `d`: the direction of projection, of any length.
+    ///
+    /// # Returns
+    /// The smallest interval containing the computed dot products, including for rational control points.
+    ///
+    /// # Preconditions
+    /// `d` is finite. A separating axis test must include a margin for the rounding of the projections.
+    ///
+    /// # Cost
+    /// One dot product per coefficient, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{KnotVector, NurbsSurface, Surface};
+    /// # use pm_numerics::{Box2, Range, Vec2, Vec3};
+    /// # let k = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).unwrap());
+    /// # let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+    /// # let surface = Surface::Nurbs(Arc::new(NurbsSurface::new(k.clone(), k, points, vec![]).unwrap()));
+    /// # let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// // The diagonal projection of the unit square is the interval from 0 to 2.
+    /// let patch = surface.approximate(square).unwrap().patch;
+    /// assert_eq!(patch.extent_along(Vec3::X + Vec3::Y), Range::new(0.0, 2.0));
+    /// ```
+    pub fn extent_along(&self, d: Vec3) -> Range {
+        Range::hull(self.hull().map(|x| x.dot(d))).expect("a patch has coefficients")
+    }
+
     /// The oriented box of the patch after Li et al. (2026): its axes the frame of the four corners
     /// ([`OrientedBox::quad_axes`], the corners of a patch are its corner coefficients), the axes of space where the
     /// corners give none (a patch collapsed along u), and along each axis the range of the projected coefficients, in
@@ -1822,7 +1854,7 @@ impl Patch {
         let (p, q) = (self.degree_u, self.degree_v);
         let corners = [self.point(0, 0), self.point(p, 0), self.point(0, q), self.point(p, q)];
         let axes = OrientedBox::quad_axes(corners).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
-        let ranges = axes.map(|d| Range::hull(self.hull().map(|x| x.dot(d))).expect("a patch has coefficients"));
+        let ranges = axes.map(|d| self.extent_along(d));
         OrientedBox::new(axes, ranges)
     }
 
@@ -2738,6 +2770,21 @@ mod tests {
             }
         }
         p
+    }
+
+    #[test]
+    fn the_projected_control_hull_contains_the_patch() {
+        for rational in [false, true] {
+            let patch = sample_patch(rational);
+            for axis in [Vec3::X, Vec3::new(2.0, -1.0, 0.5), Vec3::ZERO] {
+                let range = patch.extent_along(axis);
+                for u in [0.0, 0.5, 1.0] {
+                    for v in [0.0, 1.0, 2.0] {
+                        assert!(range.distance_to(axis.dot(eval_patch(&patch, u, v))) < 1e-14);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -10,8 +10,8 @@ use crate::wave::Wave;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3,
-    atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, cos_sin_derivative_of, larger_exact,
-    largest_exact, sin_cos,
+    atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, cos_sin_derivative_of, dot_of_ranges,
+    larger_exact, largest_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -163,10 +163,9 @@ impl Frame {
     /// ```
     pub fn stretch_bound(&self) -> UpperBound {
         let axes = [self.x, self.y, self.z].map(Range::coordinates_of);
-        let dot = |a: &[Range; 3], b: &[Range; 3]| a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]));
         let row = |i: usize| -> UpperBound {
             axes.iter()
-                .map(|other| UpperBound::new(dot(&axes[i], other).largest_magnitude()))
+                .map(|other| UpperBound::new(dot_of_ranges(axes[i], *other).largest_magnitude()))
                 .sum()
         };
         (0..3).map(row).fold(UpperBound::ZERO, UpperBound::larger).root()

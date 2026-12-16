@@ -12,9 +12,11 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LowerBound, Range, UpperBound, Vec3, asin, compare_exact, compare_with_tolerance,
-    cos, larger_exact, largest_exact, sin, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Box3, Comparison, LowerBound, Range, UpperBound, Vec3, asin, compare_exact,
+    compare_with_tolerance, cos, larger_exact, largest_exact, sin, sin_cos, smaller_exact,
 };
+
+use crate::analytic_box::{box3, plus3, ranges3, times3};
 
 /// The roundings of the parts of a vector along and across the axis of a cone in [`NormalCone::dot_bound`], in units
 /// u = 2⁻⁵³ of the sums of the magnitudes of their terms: the scalar product of three products and two sums errs by at
@@ -239,6 +241,70 @@ impl NormalCone {
         }
     }
 
+    /// The box of points from `base` moved along any direction of the cone by any signed distance in `distances`.
+    ///
+    /// # Parameters
+    /// - `base`: a box enclosing the points to move.
+    /// - `distances`: the interval of signed displacements in model units.
+    ///
+    /// # Returns
+    /// A box enclosing the entire displaced set.
+    ///
+    /// # Preconditions
+    /// `base` is nonempty and `distances` is finite.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// One set of [`Self::coordinate_ranges`] and three interval products and sums. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::{Box3, Range, Vec3};
+    ///
+    /// let normal = NormalCone::new(Vec3::Z, 0.0);
+    /// let moved = normal.offset_box(Box3::from_point(Vec3::X), Range::new(-1.0, 2.0));
+    /// assert!(moved.contains(Vec3::X - Vec3::Z));
+    /// assert!(moved.contains(Vec3::X + Vec3::Z * 2.0));
+    /// ```
+    pub fn offset_box(&self, base: Box3, distances: Range) -> Box3 {
+        box3(plus3(ranges3(&base), times3(distances, self.coordinate_ranges())))
+    }
+
+    /// Enclose the projection of a family of offsets onto successive axes. Given an axis a and the range of
+    /// a·S on a base patch, return an enclosure of a·(S + d n) for normals n in this cone and d in `distances`.
+    ///
+    /// # Parameters
+    /// - `distances`: signed displacements along the normals, in model units.
+    ///
+    /// # Returns
+    /// A function of the projection axis and the base interval along it, giving the interval after displacement.
+    ///
+    /// # Preconditions
+    /// The distances and axes are finite. The axes need not be unit vectors.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// One [`Self::dot_bound`] shared by all axes, two evaluations and an interval product and sum per axis.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let project = NormalCone::new(Vec3::Z, 0.0).offset_extents(Range::new(-1.0, 2.0));
+    /// let heights = project(Vec3::Z, Range::point(5.0));
+    /// assert!(heights.lo() <= 4.0 && heights.hi() >= 7.0);
+    /// ```
+    pub fn offset_extents(&self, distances: Range) -> impl Fn(Vec3, Range) -> Range + use<> {
+        let bound = self.dot_bound();
+        move |axis, base| base.plus(Range::new(-bound(-axis), bound(axis)).times(distances))
+    }
+
     /// The ranges of the coordinates x, y, z of the unit directions of the cone: the angle of a direction to axis k
     /// lies within the half angle of the angle γ_k of the axis of the cone to it, and the cosine falls over [0, π].
     /// E.g. the directions of a tangent as a box, to be multiplied by the range of a speed by interval arithmetic.
@@ -415,6 +481,36 @@ mod tests {
         let axis = unit(0.6, 0.0, 0.8);
         let r = NormalCone::new(axis, 0.0).coordinate_ranges();
         assert!((r[0].lo() - 0.6).abs() < 1e-15 && (r[0].hi() - 0.6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn signed_offsets_enclose_the_whole_distance_interval_along_space_and_oblique_axes() {
+        let start = Vec3::new(2.0, -1.0, 0.5);
+        let base = Box3::new(start, start + Vec3::X);
+        let axis = Vec3::new(2.0, -1.0, -3.0);
+        let along = Range::spanning(axis.dot(base.min), axis.dot(base.max));
+        for cone in [NormalCone::new(Vec3::Z, FRAC_PI_4), NormalCone::all()] {
+            for distances in [Range::point(-1.0), Range::point(0.0), Range::new(-2.0, 3.0)] {
+                let space = cone.offset_box(base, distances);
+                let extent = cone.offset_extents(distances)(axis, along);
+                for n in [Vec3::Z, unit(1.0, 0.0, 1.0), -Vec3::X, -Vec3::Z] {
+                    if !cone.contains(n) {
+                        continue;
+                    }
+                    for d in [distances.lo(), distances.middle(), distances.hi()] {
+                        for p in [base.min, base.max] {
+                            let q = p + n * d;
+                            assert!(space.expanded(1e-14).contains(q));
+                            assert!(extent.distance_to(axis.dot(q)) < 1e-14);
+                        }
+                    }
+                }
+            }
+        }
+        let cone = NormalCone::new(Vec3::Z, 0.0);
+        let backwards = Range::new(-3.0, -1.0);
+        assert!(cone.offset_box(base, backwards).max.z < 0.0);
+        assert!(cone.offset_extents(backwards)(axis, along).lo() > along.hi());
     }
 
     #[test]

@@ -425,7 +425,7 @@ impl Search<'_> {
             let g = gradients.axis();
             let (lo, hi) = match patch {
                 Some(a) => {
-                    let along = Range::hull(a.patch.hull().map(|p| g.dot(p))).expect("a patch has coefficients");
+                    let along = a.patch.extent_along(g);
                     (along.lo() - deviation, along.hi() + deviation)
                 }
                 None => self.pair.surface(implicit.other()).extent_along(piece, g),

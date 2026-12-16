@@ -106,6 +106,68 @@ pub(crate) struct NodeBounds {
     pub(crate) patched: bool,
 }
 
+/// Enclosures for testing separation. [`NodeBounds::boxes`] and [`Self::offset`] ensure that `space` and
+/// `exact` hold the image and, when `patched`, `oriented` holds it up to `deviation`.
+#[derive(Clone, Copy)]
+pub(crate) struct ImageBoxes {
+    pub(crate) space: Box3,
+    exact: OrientedBox,
+    oriented: OrientedBox,
+    patched: bool,
+    deviation: f64,
+}
+
+impl ImageBoxes {
+    /// Move the enclosures along all normals of the piece. Adding the same set of displacements to the patch
+    /// and the image preserves their positional error bound. No derivative bounds of the offset are needed.
+    pub(crate) fn offset(self, cone: NormalCone, distances: Range) -> Self {
+        let extent = cone.offset_extents(distances);
+        let moved = |b: OrientedBox| {
+            let axes = b.axes();
+            let ranges = b.ranges();
+            OrientedBox::new(axes, [0, 1, 2].map(|i| extent(axes[i], ranges[i])))
+        };
+        let exact = moved(self.exact);
+        Self {
+            space: cone.offset_box(self.space, distances),
+            exact,
+            oriented: if self.patched { moved(self.oriented) } else { exact },
+            ..self
+        }
+    }
+
+    /// Tighten the opposing interval on the normal axis of this box by projecting the other patch's
+    /// control points directly. Both deviations and the entire normal displacement enter the gap test.
+    pub(crate) fn parts_from_patch(&self, patch: &Approximation, distance: Option<f64>, tol: f64) -> bool {
+        // The third axis of the frame of the corners is perpendicular to their fitted plane.
+        const NORMAL: usize = 2;
+        let axis = self.oriented.axes()[NORMAL];
+        let hull = patch.patch.extent_along(axis);
+        let projected = distance.map_or(hull, |d| patch.normal_cone.offset_extents(Range::point(d))(axis, hull));
+        let reach = UpperBound::new(tol) + UpperBound::new(self.deviation) + patch.deviation.position;
+        self.oriented.parts_along(NORMAL, projected, reach.value())
+    }
+
+    /// True if the image of this piece and that of `other` part by more than `tol`: their exact oriented boxes, or an
+    /// oriented box of a patch grown by its deviation against the other's (exact or of its patch), part along a
+    /// separating axis ([`OrientedBox::parts_from`]). Every box holds its image, so any of them parting decides.
+    ///
+    /// # Cost
+    /// Up to four tests of fifteen directions.
+    pub(crate) fn parts_from(&self, other: &ImageBoxes, tol: f64) -> bool {
+        if self.exact.parts_from(&other.exact, tol) {
+            return true;
+        }
+        let (a, b) = (self.patched, other.patched);
+        (a && b
+            && self
+                .oriented
+                .parts_from(&other.oriented, tol + self.deviation + other.deviation))
+            || (a && self.oriented.parts_from(&other.exact, tol + self.deviation))
+            || (b && self.exact.parts_from(&other.oriented, tol + other.deviation))
+    }
+}
+
 /// What a node knows of its patch.
 #[derive(Debug)]
 enum PatchState {
@@ -296,23 +358,20 @@ impl NodeBounds {
         }
     }
 
-    /// True if the image of this node and that of `other` part by more than `tol`: their exact oriented boxes, or an
-    /// oriented box of a patch grown by its deviation against the other's (exact or of its patch), part along a
-    /// separating axis ([`OrientedBox::parts_from`]). Every box holds its image, so any of them parting decides.
-    ///
-    /// # Cost
-    /// Up to four tests of fifteen directions.
-    pub(crate) fn parts_from(&self, other: &NodeBounds, tol: f64) -> bool {
-        if self.exact.parts_from(&other.exact, tol) {
-            return true;
+    /// The boxes of the image for separation, before any displacement along the normals.
+    pub(crate) fn boxes(&self) -> ImageBoxes {
+        ImageBoxes {
+            space: self.space,
+            exact: self.exact,
+            oriented: self.oriented,
+            patched: self.patched,
+            deviation: self.deviation,
         }
-        let (a, b) = (self.patched, other.patched);
-        (a && b
-            && self
-                .oriented
-                .parts_from(&other.oriented, tol + self.deviation + other.deviation))
-            || (a && self.oriented.parts_from(&other.exact, tol + self.deviation))
-            || (b && self.exact.parts_from(&other.oriented, tol + other.deviation))
+    }
+
+    /// Whether the oriented boxes of the images part by more than `tol` ([`ImageBoxes::parts_from`]).
+    pub(crate) fn parts_from(&self, other: &NodeBounds, tol: f64) -> bool {
+        self.boxes().parts_from(&other.boxes(), tol)
     }
 
     /// The deviation predicted for a child of this node, the node of the prediction `predicted`: its own over
@@ -477,6 +536,11 @@ impl<'s> Tree<'s> {
             nodes: vec![Node::new(range, None, None)],
             onto: OnceCell::new(),
         }
+    }
+
+    /// The exact Surface enclosed by this tree.
+    pub(crate) fn surface(&self) -> &'s Surface {
+        self.surface
     }
 
     /// The piece of the node `i`.
@@ -959,6 +1023,21 @@ mod tests {
         Surface::Nurbs(Arc::new(
             NurbsSurface::new(Arc::clone(&bilinear), bilinear, points, Vec::new()).expect("a twisted patch"),
         ))
+    }
+
+    #[test]
+    fn direct_projection_includes_the_displacement_and_the_patch_error() {
+        let below = Surface::Plane(Plane::new(Frame::new(-Vec3::Z, Vec3::Z, Vec3::X).unwrap()));
+        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let b = NodeBounds::exact_of(&below, square).boxes();
+        let mut patch = twisted().approximate(square).unwrap();
+        // The hull reaches z = 0. The plane lies one unit below it.
+        assert!(b.parts_from_patch(&patch, None, 0.5));
+        assert!(!b.parts_from_patch(&patch, None, 1.0));
+        assert!(b.parts_from_patch(&patch, Some(1.0), 0.5));
+        assert!(!b.parts_from_patch(&patch, Some(-1.0), 0.5));
+        patch.deviation.position = UpperBound::new(0.5);
+        assert!(!b.parts_from_patch(&patch, None, 0.5));
     }
 
     #[test]

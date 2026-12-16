@@ -6,7 +6,7 @@ This document specifies how the kernel represents the surface at a distance from
 
 The offset of a surface S by the distance d is the surface O(u, v) = S(u, v) + d · n(u, v). For plane, cylinder, cone, sphere and torus, O is again a surface of the same kind. For every other surface (NURBS, extrusion, blend, sweep, loft, guided loft) O used to be a fit: a NURBS that meets S + d · n within `FIT_ACCURACY`. That is slow and bloats everything that comes after (see [Occasion](#occasion)).
 
-No fit, no control points, no deviation.
+The goal is the **offset surface as a procedural type of its own** `Surface::Offset`: it consists of the base surface and the distance, evaluates exactly and costs one evaluation of the base. No fit, no control points, no deviation.
 
 ## Principle
 
@@ -67,6 +67,59 @@ O over the base S with distance d (`SurfaceEval` and the methods of `Surface`):
 
 The enclosures converge with the region: the box of O is that of S plus d times the box of the cone, and the cone becomes narrow with the region. A box that grows by \|d\| across the board would never bring the subdivision of the intersection below 2·\|d\|.
 
+### Reusing the geometry of an offset family
+
+**Goal.** Reduce first construction and preview time for Shell without changing the model, its tolerances or the meaning of an unresolved proof.
+
+**Principle.** On a fixed patch every member of the family is S + d n. Compute bounds on the base geometry once, then evaluate them at the requested signed distance. Geometry, parameter range and orientation determine the bounds. A previous successful build, adjacency or a sample alone never certifies a different request.
+
+**Open work.** Chord bounds can already be reused on identical rectangles. Reuse across edits with different trim ranges would require bounds valid on the new regions. A reusable topology also needs proof of all the intersections at the openings and all trim changes over the interval. Until then the existing intersection, trimming and topology checks remain responsible for them. Reusing the display mesh would require separate checks of its deviation and its boundaries.
+
+#### Local regularity
+
+Let J be the two columns of first derivatives at the centre, H a second derivative there and n₀ the unit normal. Write G and B for the first and second fundamental forms at a variable point of the piece, n for its unit normal, Δ for change from the centre. In a basis orthonormal in G, the eigenvalues of G − d B are 1 − d κᵢ. Thus a positive definite lower bound on this quadratic form over a regular piece certifies every distance between zero and d.
+
+1. Bound the changes of both columns of J by the second derivative bounds times the parameter reaches. The rows of the inverse on the tangent plane have lengths |Sᵥ|/|Sᵤ × Sᵥ| and |Sᵤ|/|Sᵤ × Sᵥ|. The sum s of column changes times corresponding row lengths gives |ΔJ w| ≤ s |J w|. For s < 1 the base stays regular. Since n annihilates J + ΔJ, its projection onto the original tangent plane has length at most s. It stays in the same hemisphere by continuity, so 1 − n·n₀ ≤ s² and |n − n₀| ≤ √2 s.
+2. Expand G = (J + ΔJ)ᵀ(J + ΔJ). Omitting ΔJᵀΔJ gives a lower bound in quadratic form order. Retain the signed linear terms of ΔJ and enclose their Taylor remainders with third derivatives.
+3. Decompose H = J c + b n₀ using the same inverse. Then n·(H + ΔH) = b n·n₀ + n·(ΔH − ΔJ c). Project the linear part of the parenthesis onto n₀. Enclose the remainder using the turn of the normal, the remainder of ΔJ and the fourth derivatives for ΔH. Twice the first-order bound on |ΔH| also bounds its remainder when a third derivative jumps.
+4. Subtract the affine forms with the same parameter displacement in all entries. At each of the four corners, require both diagonal lower bounds positive and their product greater than the squared largest off-diagonal magnitude. For any admissible error the value inside is a convex combination of the four matrices with that error. Positive definite matrices form a convex set. Independent extrema of the entries would lose this correlation on skew parameterizations.
+
+One enclosure costs one evaluation through third order, higher derivative bounds and constant arithmetic. It occupies 304 bytes on the stack. The computation uses outward interval arithmetic with the same contract for derivatives as the Taylor patches. A piece with an inconclusive bound is halved along the direction contributing more to the change of J. The enclosure is independent of d. Each regularity check builds its own enclosures.
+
+#### Separation
+
+Every direction a has the enclosure a·S + D (a·n) for the signed distance interval D. The box of the base patch supplies the first interval and its normal cone supplies the second. An interval gap larger than the combined tolerances rules out contact on the entire patch pair. Overlap leaves the question open.
+
+The [Hollow](hollow.md) nesting test and other Face separation queries use this on the base tree with D = [d, d]. Every tree node retains its base geometry. Each pair uses temporary axis-aligned and oriented boxes. For a patch, each coefficient lies in the oriented box, so projecting the coefficients directly onto an axis of the other box gives a contained interval up to rounding. Use the axis normal to the quadrilateral of the patch corners on each side. The range is enlarged by the positional deviation, the interval of the normal displacement and the existing rounding margin for the separating axis test. The gap must still exceed the tolerance.
+
+| Available position enclosure | Projection along any test axis |
+|---|---|
+| A box | Project the box. |
+| A patch with a deviation bound | Project the convex hull of the coefficients and widen by the deviation. |
+
+A restriction of a parent patch inherits its error. When the bounds overlap, ask both pieces for their own approximations before subdividing the larger piece. A fresh enclosure can certify the gap without propagating the parent error through its entire subtree. All the projections are independent sufficient bounds on the same minimum distance. No assumption about neighboring Faces or their trims enters this calculation.
+
+Nesting has one independent read-only question per inner wall. The parallel scheduler joins the answers and their traces in wall order through the first failure. Each wall owns its mutable trees. An index of outer Face boxes includes the corresponding shared Face wherever there is one, so it also finds walls that border the shared Face. Expanding the query by the largest possible pair tolerance only adds candidates. Each candidate gets its own pair tolerance and the same checks of its openings. Only after every wall passes may the operation change topology.
+
+#### Separation within a normal family
+
+**Goal.** Prove the gap of a thin wall without having to shrink spatial boxes to the thickness of the wall.
+
+**Principle.** On a rectangle containing both parameter ranges, take any p and q, the chord c = S(q) − S(p) and either endpoint normal n. Certify |c|² ≥ 2 R |n·c| for every such pair. Then for either sign of d with |d| ≤ R the squared distance |c − d n|² is at least d². A member of this family lies at least |d| from the base, even at unrelated parameters. The reverse triangle inequality gives a gap of at least ||a| − |b|| between two members for R = max(|a|, |b|). A smaller radius suffices to prove separation at tolerance ε. Write D = max(|a|, |b|), E = min(|a|, |b|). Require D − E > ε. Take R = (D + E + ε) / 2 rounded up. For distinct parameters the chord proof is strict, so a point at R on the side of D has distance greater than R from the other base point. Moving it to D and moving the other point by E leaves a gap greater than R − (D − R) − E ≥ ε. If upward rounding carries R past D the full distance bound applies. Equal parameters already have gap at least D − E. This argument covers both signs.
+
+Both the spatial enclosures and the chord inequality give lower bounds on the same minimum distance. The chord inequality requires exactly the same base definition. It covers the whole rectangle squared, including pairs on opposite sides of its diagonal and the rim. It never follows from the local curvature test alone.
+
+| Bound on a pair of parameter rectangles | What it certifies |
+|---|---|
+| The lower bound on ‖c‖ exceeds 2 R | The inequality follows from the Cauchy–Schwarz inequality. |
+| The lower bound on ‖c‖² exceeds 2 R times an upper bound on both absolute normal projections | The inequality holds for the entire pair by the position boxes and normal cones. |
+| On the joint rectangle the lower bound on the chord quadratic form is positive definite | The inequality holds in both directions, including arbitrarily short chords. |
+| No bound suffices | Subdivide, or leave the answer open if a bound is unavailable, the parameters cannot be divided or the pair budget is exhausted. An open answer keeps the full intersection search. |
+
+For the quadratic form, write h = q − p and A = ∫₀¹ J(p + t h) dt. Then c = A h. Taylor's integral remainder and n(p)·J(p) = 0 give 2 n(p)·c = hᵀ B h with Bᵢⱼ = 2 ∫₀¹ (1 − t) n(p)·Sᵢⱼ(p + t h) dt. The weights in both averages integrate to one. Hence |Bᵢⱼ| ≤ sup |Sᵢⱼ|. The affine metric bound used for regularity also bounds AᵀA, since the linear displacement averages to the displacement of the midpoint and the remainder stays within the same bounds. Drop the positive semidefinite square of the averaged change of J. Test the same four corners with the symmetric intervals for B. Reversing the chord gives the other endpoint. At p = q both sides vanish.
+
+Use one binary tree on the joint rectangle. Splitting a rectangle paired with itself gives two diagonal pairs and one unordered sibling pair. For distinct rectangles split the one with greater tangent variation, along the direction contributing more. Every bound is independent of traversal order. The same pair budget as the spatial test limits the work. Only enclosures indexed by the exact base and rectangle are reusable across distances. Previous outcomes and rounded parameter keys would make the answer depend on the sequence of edits.
+
 ### Regularity
 
 The producer (`offset` with surface, distance and region) gives the offset surface only where it is regular over the whole region:
@@ -75,9 +128,9 @@ The producer (`offset` with surface, distance and region) gives the offset surfa
 |---|---|
 | the base is defined and regular over the region, without a pole | `SurfaceEnds` with the reason of the base |
 | at the middle of the region both factors 1 − d·κᵢ are positive, and what remains of the radius of curvature is a surface at the linear resolution: longer than the smallest size of a feature, 10 resolutions, by more than one resolution (`Principal::radius_clears`, since 2026-11-26; before one resolution) | `Focal` |
-| over the whole region (1 − d·κ₁)(1 − d·κ₂) > 0, proven from the same bounds: \|S_u × S_v\| and (O_u × O_v)·n are positive in the middle and stay so up to the boundary, because their slopes times the reach take away less (the slope of the second does not contain n_u, because n_u is perpendicular to n: at most \|O_uu\|·\|O_v\| + \|O_u\|·\|O_uv\| in u). Where that is not enough, the region is halved in the direction that takes away more from the first unproven of the two statements | `Focal`, where twelve halvings are not enough or a point with a factor ≤ 0 is found |
+| over the whole region the base stays regular and G − d B is positive definite by the [local proof](#local-regularity) | `Focal` where twelve halvings do not suffice or a centre fails the radius check |
 
-From the second and the third it follows that both factors are positive everywhere in the region: they are continuous, their product vanishes nowhere, so neither changes its sign. This replaces the sample of the fit (the principal radii at the places where the fit takes a point) by a proof over the region. The fit keeps its sample.
+The remaining radius check applies at the centre of every visited piece. The proof of positivity covers the entire piece. The fit keeps its sample.
 
 ### Fourth derivatives
 
@@ -147,6 +200,8 @@ For a [guided Loft](loft-guides.md), the cost of proving regularity depends on b
 
 The Loft keeps the factors of its derivative bounds separately for each parameter axis. Regions with the same u interval reuse the section derivatives relative to the anchors. Regions with the same v interval reuse the magnitudes of the weights and their signed ranges on each polynomial piece. Combining them uses the same outward rounding as evaluating the whole region directly. Per section, the stored terms cost 272 bytes per distinct u interval and 40 bytes plus 80 per polynomial piece per distinct v interval, excluding allocation and map overhead. They live with the Surface.
 
+For P rectangle pairs the normal reach proof uses O(P) work and temporary space, with about 176 bytes per tree node and two indices per pending pair. On a Surface with a piece cache, the chord bounds and tangent variation for up to 4,096 rectangles cost about 320 bytes per rectangle, or 1.3 MB of values at capacity, excluding keys and map overhead. Entries are computed on demand and live with the Surface.
+
 ## Stages
 
 1. **The type.** `OffsetSurface` in `pm-geometry`, the variant `Surface::Offset`, every place of the kernel that distinguishes by the kinds of surfaces. The arithmetic for n and its derivatives in two variables exists once, over numbers and over ranges (like the jets in one variable). `fourth_derivatives` for sweep and extrusion.
@@ -178,6 +233,37 @@ Counters of the hollow: 774,175 evaluations of surfaces, 1,936,339 of curves, 85
 Signed off on 2026-11-25. Built are stages 1 and 2 and, of stage 3, the loft and the NURBS surface without pole (11-26: hollow of library 00592132 8.6 → 1.4 s; 00270055 and 00038267, whose fit did not reach the accuracy, build correctly; of the 445 parts with `shell(`, 272 instead of 270 correct). The times are in [hollow.md](hollow.md#measurement-part-204146).
 
 Guided Lofts now supply fourth derivatives where the sections and guide pieces support them. The [Shell regression](../kernel/parts/bugs/shell-on-a-spline-guided-loft.test.toml) checks the topology and mass properties against the fitted result. Its budget permits the eight Curve fits of the Loft. Shell adds no fits.
+
+### Guided Loft measurements
+
+The [ending Face regression](../kernel/parts/bugs/edit-an-end-of-a-shelled-guided-loft.test.toml) with the final Edit Face suppressed measures Hollow alone. The table measures the change to the local regularity proof in the optimized native test profile, before the normal reach proof was added. Times are medians of five alternating runs of `pm-testing phases` on one logical CPU. Instructions count the entire command, including the preceding Loft. Wall times vary with machine load.
+
+| Inside distance | Hollow before | Hollow after | Instructions before | Instructions after |
+|---|---:|---:|---:|---:|
+| 1 mm | 359 ms | 313 ms | 3.55 G | 3.26 G |
+| 2 mm | 345 ms | 330 ms | 3.33 G | 2.87 G |
+| 4 mm | 342 ms | 177 ms | 3.30 G | 1.79 G |
+| 6 mm | 360 ms | 162 ms | 3.61 G | 1.68 G |
+| 8 mm | 435 ms | 178 ms | 4.01 G | 1.73 G |
+| 9 mm | 436 ms | 181 ms | 4.29 G | 1.83 G |
+
+At 8 mm, `SkinFaces` falls from 126 to 18 ms. Subdivision pairs in the intersection searches fall from 10,196 to 96. The eight remaining Face intersections at the openings take 96 ms combined. At 1 and 2 mm, two additional pairs still require full intersection searches. The 10, 12 and 14 mm requests still fail at the curvature limit.
+
+Five consecutive previews at 2, 4, 6, 8 and 9 mm shared the four underlying Guided Loft Surfaces. No regularity rectangle on a given Surface recurred at a different thickness. The needed regions change with the inset. A cache of regularity bounds keyed by exact rectangles would therefore miss across these requests.
+
+### Thin wall previews
+
+The [thin wall regression](../kernel/parts/hollow/a-thin-wall-on-a-guided-loft.test.toml) opens both ends of the same guided Loft. For each native server build, open the Loft before Shell once and preview inside distances 1 through 10 mm in order, then 0.1 and 0.01 mm. Repeat that sequence five times in the same session. The table gives median server times including tessellation and reply construction, with chord tolerance 0.0625 mm and angle 0.2 rad. The two development builds measure the combined effect of normal reach, tighter separating intervals and parallel wall checks. The optimized test build measures the same changes at optimization level 3.
+
+| Wall | Development before | Development after | Optimized after | Intersection pairs before | Intersection pairs after |
+|---|---:|---:|---:|---:|---:|
+| 0.01 mm | Failed in 1,024 ms | 382 ms | 230 ms | Search limit reached | 56 |
+| 0.1 mm | 1,265 ms | 235 ms | 142 ms | 156,184 | 66 |
+| 1 mm | 454 ms | 218 ms | 125 ms | 15,732 | 72 |
+| 2 mm | 407 ms | 182 ms | 109 ms | 11,036 | 70 |
+| 8 mm | 269 ms | 179 ms | 110 ms | 96 | 96 |
+
+The pair counts are the `SubdivisionPairs` counter in the full intersection searches. The separation proofs have their own bounded work. At 0.01 mm the original search exhausted its budget between opposing walls. The eight remaining Face intersections are at the two openings. Every previously successful distance in the sequence produced the same mesh bytes. At 10 mm the curvature check still rejects the offset.
 
 ## Decisions
 

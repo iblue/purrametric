@@ -1,0 +1,11 @@
+description = "Shell opens both ends of a spline-guided Loft with a 0.01 mm wall."
+
+# Each end is one annular Face between the four outer walls and their offsets.
+# The opening goes all the way through the solid.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
