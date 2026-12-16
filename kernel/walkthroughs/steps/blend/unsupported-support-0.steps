@@ -4,7 +4,7 @@ fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 2.5, y: 1
 fold.surface | torus R=2.5 r=1
 fold.facing | normal Vec3 { x: 0.664463024388675, y: 0.2418447626479754, z: -0.7071067811865472 }, away from the centre Vec3 { x: 0.6644630243886749, y: 0.2418447626479753, z: -0.7071067811865474 }: reversed false
 blend.B1 | torus R=2.5 r=1: normal_reversed false, radius 1, width 1.0000
-blend.B4 | edge over [0.000, 2.443], piece over [-1.437, 3.881]
+blend.B4 | edge over [0.000, 2.443], piece over [-1.334, 3.777]
 fold.declined | EdgeNotOnSupports
 procedural.first | start Section(0.5782293676027459, [Vec2 { x: 0.5782293676027459, y: 1.0 }, Vec2 { x: 0.7853981633974483, y: -0.0 }]), radius 1
 procedural.march | 3 cross sections through the spans of the edge, stopped None
@@ -14,27 +14,27 @@ procedural.first | start Section(1.8652315501416978, [Vec2 { x: 1.86523155014169
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 8.870e-7, of the contact points 6.335e-7
 ssi.no-closed-form | torus R=2.5 r=1 x plane: no closed form applies to this position
-ssi.region | a = torus R=2.5 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.1029171790440475, y: -4.582390246859852 }, max: Vec2 { x: 0.9605317288467061, y: -0.12999873352483626 } }
+ssi.region | a = torus R=2.5 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.1029171790351187, y: -4.582390246848415 }, max: Vec2 { x: 0.9605317288390812, y: -0.12999873355182223 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 1.0000
-ssi.guide | ahead: 31 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 3.0623719609374875, bound: 3.0623719609374875, limit: None }
-ssi.guide | behind: 15 nodes, step width 0.099 .. 0.105, ended by Boundary { t: -1.453499296335755, bound: -1.453499296335755, limit: None }
+ssi.guide | ahead: 31 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 3.0623719609098905, bound: 3.0623719609098905, limit: None }
+ssi.guide | behind: 15 nodes, step width 0.099 .. 0.105, ended by Boundary { t: -1.4534992963246502, bound: -1.4534992963246502, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 141 points over [-1.4535, 3.0624], closed: false, seed 0 from its start
 ssi.skip | start at [3.0904610688211376, 2.486969785011497, 11.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.482929201489478, y: -2.2261957574413254 }, max: Vec2 { x: 3.455362407430197, y: 2.2261957587840158 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.4829292014971034, y: -2.2261957574298874 }, max: Vec2 { x: 3.455362407430197, y: 2.2261957587570285 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.40e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.882e-16, sin θ = 0.9397
-ssi.guide | ahead: 31 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 3.0511694015878743, bound: 3.0511694015878743, limit: None }
-ssi.guide | behind: 15 nodes, step width 0.094 .. 0.106, ended by Boundary { t: -1.464701566835918, bound: -1.464701566835918, limit: None }
+ssi.guide | ahead: 31 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 3.051169401560882, bound: 3.051169401560882, limit: None }
+ssi.guide | behind: 15 nodes, step width 0.094 .. 0.106, ended by Boundary { t: -1.464701566824207, bound: -1.464701566824207, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 141 points over [-1.4647, 3.0512], closed: false, seed 0.0000000000000008881784197001252 from its start
-ssi.skip | start at [6.946793820187729, 2.486969785011497, 10.0] lies on a branch already traced
+ssi.skip | start at [6.946793820171841, 2.486969785011497, 10.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B2 | piece 0 side 0 on FaceId(59): [Entering]; piece 0 side 1 on FaceId(40): []; piece 1 side 0 on FaceId(59): []; piece 1 side 1 on FaceId(17): []; piece 2 side 0 on FaceId(59): [Leaving]; piece 2 side 1 on FaceId(40): []

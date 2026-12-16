@@ -123,6 +123,20 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
 }
 
 #[test]
+fn the_grip_round_ends_at_the_parting_plane_as_its_contacts_turn_back_beyond_it() {
+    // The saved radius, the next two whole millimetres and a larger round whose two contacts
+    // intersect again on the far side of the barrel if extended past the plane.
+    const RADII: [f64; 4] = [21.0, 22.0, 23.0, 36.0];
+    const FACES: u32 = 13; // The eight original Faces and five pieces of the round.
+    let test = part_test("bugs/report-200322-grip-round-on-a-hair-dryer-shell");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 2", &RADII)
+        .expect("the part has the grip round");
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, |_| FACES);
+}
+
+#[test]
 fn the_rounds_build_up_to_the_radius_at_which_the_contact_curves_share_a_stretch() {
     // At half the thickness the opposing rounds meet and the flat faces between them disappear.
     const FULL: f64 = 2.5;

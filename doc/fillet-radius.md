@@ -12,6 +12,20 @@ The [hexagonal ring](../kernel/parts/fillet/library-part-00537991-whose-rounds-m
 
 There is a separate size limit. Two opposed rounds on a plate of thickness h leave a strip of width h − 2r. At exactly half thickness the strip disappears. Slightly smaller radii can require an Edge shorter than the [minimum length](../kernel/crates/analysis/src/check.rs) of ten times the largest tolerance of the Edge and its Vertices. At 2.499975 mm on a 5 mm thickness the nominal width is 50 nm, below the 100 nm minimum even at the 10 nm linear resolution. A failed build there calls for an explicit decision about the intended boundary at that scale.
 
+The later shell in report `2026-12-16-013925` has a separate cost in [the fold check](../kernel/crates/analysis/src/check.rs). At 33 and 34 mm the fillet builds and the check passes. The check took most of the 92 and 30 seconds of the respective part runs. Near a change of support a span of the fitted Surface about 0.0000015 wide in the Edge parameter gives a normal cone spanning all directions. The checker halves cells along the longer side in space. It subdivides across the width of the band down to model resolution while the short span still lies in the cell. Investigate the fit and its derivatives at that change before changing how folds are excluded.
+
+## Contacts at a wall
+
+A contact Curve ends where the wall caps it, as in the rule for closing the band. Its continuation supplies working room to intersect the Surfaces. Two continuations can return to the same support and meet well past both caps.
+
+Measure the distance needed to find the wall on both contacts. Where the wall and both cap points are known, measure the remaining clearance along the selected Edge. Scaling that clearance by the ratio of travel to chord length has no finite bound as a contact turns back to its starting point. Where the end is still unknown, the whole extension is a search interval on both contacts. On a closed Edge the required distance and the padded distance still share the same limit on winding.
+
+The [round at the foot of a web](../kernel/crates/operations/src/blend_tests.rs) illustrates the difference. When the round stops at a tangent Edge, the end of the torus runs out against the side of the web. Both contacts have to be searched for that wall. Shortening the search to the same length along the Edge would close the torus early with a flat Face and change the volume.
+
+Check that every open end has the supports and an available wall or mitre before tracing the wall caps. Each wall cap supplies a parameter on each contact. A crossing contributes a shared corner only if both parameters lie on the retained contacts, including their endpoints. This applies to the ends of coincident stretches too. Apply the same tests for a mitre, a cap on the wrong branch, a contact leaving its support early and intersecting caps as on the full sheet. If the set fails validation the whole sheet stays open. Rebuild the meetings over the original ranges if any crossing was excluded. The intersections themselves are computed once.
+
+This costs a pass over the ends and at most four lookups in the map of candidate caps per crossing. The map and the list of walls are linear in the number of open ends. Deferring the decision on crossings can cost an extra wall intersection where the cap ultimately fails validation.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.
@@ -25,6 +39,12 @@ There is a separate size limit. Two opposed rounds on a plate of thickness h lea
 **Cost.** During intersection searches the band and its space box are fixed for each piece. Store them once with the rim and cross Curves, and compute each rim Curve box once. This needs space linear in the number of pieces and rim uses. Pair enumeration remains quadratic, with the same order and box tests.
 
 ## Measurements
+
+The [hair dryer grip](../kernel/parts/bugs/report-200322-grip-round-on-a-hair-dryer-shell.test.toml) reproduces the first round in report `2026-12-14-200322`. Its name in that file is `Fillet 2`. The two contacts on the barrel meet again on their continuations near parameters −53.42 and 52.25 at 23 mm. The parting plane closes the band near −5.65 and 5.63. With the distant meeting counted as a corner, the first piece grew to over 1,350 mm and the run on `4fd46430a` was stopped after 600 seconds. The regression sweeps 21, 22, 23 and 36 mm and checks a single valid Body with 13 Faces and strictly increasing volume. The 23 mm part also checks 31 Edges, 20 Vertices, genus zero and mass properties.
+
+With the native test profile, one part at a time on one core, the median fillet time across five runs was 121 ms at 23 mm and 221 ms at 36 mm. On the later shell the medians were 128 and 153 ms respectively. Both versions of the grip through the first round built and passed the Body checks at all integer radii from 1 to 40 mm and twelve intermediate radii around 23 and 36 mm. Each retained one solid with the same counts and strictly increasing volume.
+
+The five existing parts whose counters moved outside their snapshot tolerances kept their topology, area and volume. In six alternating runs on one core their median total feature time went from 190 to 189 ms. The [mitre at walls of different heights](../kernel/parts/fillet/mitre-of-rounds-reaching-the-edge-between-their-walls-at-different-heights.test.toml) took 9.2 ms against 7.8 ms with the additional wall checks.
 
 The fillet audit gives the original cases. Of the eight inputs that hit internal errors, five now build. Both versions of the comb at 0.99999 mm report an unclosed blend and the partial round at 2.499975 mm reports a short Edge. The two successful controls keep their Body snapshots.
 

@@ -838,6 +838,14 @@ pub(super) enum PiecePlace {
 }
 
 impl TracedPiece {
+    /// Whether this piece has both contacts on the original supports of the Edge, as a cap requires.
+    fn has_cap_contacts(&self) -> bool {
+        self.contacts.iter().all(Option::is_some)
+            && self.rolls_on.iter().all(Option::is_none)
+            && self.passed.iter().all(Vec::is_empty)
+            && self.apex.is_none()
+    }
+
     /// Whether the contact on this side at t belongs to an excursion trimmed by the Face beyond.
     fn trimmed_at(&self, side: usize, beyond: FaceId, t: f64) -> bool {
         self.walls.iter().any(|wall| {
@@ -1464,6 +1472,9 @@ type Meets = BTreeMap<(usize, usize), Vec<Meeting>>;
 /// Per blended edge and vertex where its chain ends at a cap of its own, the end of the edge there (0 at t0, 1 at t1)
 /// and the cap ([`cap_points`]).
 type CapEnds = BTreeMap<(EdgeId, VertexId), (usize, CapEnd)>;
+
+/// Candidate caps by piece and end. Only a complete set that passes the checks of the band takes effect.
+type PieceCaps = BTreeMap<(usize, usize), PieceCap>;
 
 /// Per blended edge and vertex where its chain ends in a mitre with one other blend of the round, that end
 /// ([`MitreWay`]).
@@ -2164,6 +2175,18 @@ fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usi
 /// by it divided by the sine; a vertex there could hold at most [`MAX_LOCAL_TOL`]. So the sine must reach the linear
 /// resolution over the largest local tolerance, a hundredth: an angle of about 0.57°. Depends on both.
 pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
+
+/// Distances beyond a chain end, in model units. The search along both contacts covers at least the
+/// required distance and at most the reach of the sheet. Set by [`trace_reaching`], zero at a joined end.
+#[derive(Clone, Copy, Default)]
+struct SheetReach {
+    /// Minimum distance to the farthest cap, also used to check the available part of a period.
+    need: f64,
+    /// Distance over which the contacts must be followed to find the cap.
+    search: f64,
+    /// Total reach including clearance along the Edge.
+    reach: f64,
+}
 
 /// How far the sheet of an edge reaches beyond an end of its chain, and which edges at the vertex cap nothing there
 /// ([`cap_reach`]).
@@ -4152,8 +4175,8 @@ fn trace_reaching(
     for (i, &(c, edge)) in edges.iter().enumerate() {
         // The extension beyond a vertex where several chains end (a mitre) is measured by the widest strip of the
         // blends there: the strip of the other blend is what the sheet meets beyond the vertex.
-        let (mut need, mut reach) = ([0.0; 2], [0.0; 2]);
-        for k in 0..2 {
+        let mut extensions = [SheetReach::default(); 2];
+        for (k, extension) in extensions.iter_mut().enumerate() {
             let PieceEnd::Open(v) = ends[i][k] else {
                 continue;
             };
@@ -4167,21 +4190,22 @@ fn trace_reaching(
             );
             // A next edge almost tangent to the chain caps nothing; the segments decide that end as any other.
             let at_end = cap_reach(world, edge, k, &blends[i], widest)?;
-            (need[k], reach[k]) = (at_end.need, at_end.reach);
+            let (mut need, mut reach) = (at_end.need, at_end.reach);
+            // Without a known wall the whole extension is the search interval. With both cap points
+            // located the remainder is clearance, even when a contact turns back within it.
+            let mut search = reach;
             if let Some((_, cap)) = cap_ends.get(&(edge, v)) {
-                need[k] = larger_exact(need[k], cap.need(), "lengths beyond the end; a tie changes nothing");
-                reach[k] = larger_exact(
-                    reach[k],
-                    need[k] + widest,
-                    "lengths beyond the end; a tie changes nothing",
-                );
+                need = larger_exact(need, cap.need(), "lengths beyond the end; a tie changes nothing");
+                search = need;
+                reach = larger_exact(reach, need + widest, "lengths beyond the end; a tie changes nothing");
             }
             if let Some(&length) = farther.get(&(edge, k)) {
-                need[k] = larger_exact(need[k], length, "lengths beyond the end; a tie changes nothing");
-                reach[k] = larger_exact(reach[k], length, "lengths beyond the end; a tie changes nothing");
+                [need, search, reach] = [need, search, reach]
+                    .map(|distance| larger_exact(distance, length, "lengths beyond the end; a tie changes nothing"));
             }
+            *extension = SheetReach { need, search, reach };
             builder.tangent.extend(at_end.tangent.into_iter().map(|x| (edge, k, x)));
-            builder.reaches.insert((edge, k), reach[k]);
+            builder.reaches.insert((edge, k), reach);
         }
         // The piece ends at a cross section inside its edge at a corner, and where a contact curve meets the edge while
         // the supports still open, at the cross section through the vertex there.
@@ -4199,7 +4223,7 @@ fn trace_reaching(
             }
         }
         traced.push(Trace::span(Span::BlendPiece, Module::Operations, || {
-            builder.piece(edge, c, &blends[i], ends[i], widths[i], [need, reach], cut)
+            builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions, cut)
         })?);
         step_blend_surface(world, edge, &traced[traced.len() - 1]);
     }
@@ -4233,10 +4257,9 @@ fn trace_reaching(
         return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge)));
     }
     mitre_extensions(world, &mut traced, (&ends, &crease_mitres), &crossed);
-    let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
-    builder.capped_ends(
+    let mut meets = builder.capped_ends(
         (&cap_ends, &mitre_ends, &crease_mitres),
-        &meets,
+        (&crossed, &stretch_ends),
         &rim_mitres,
         &mut traced,
         &mut ends,
@@ -8012,13 +8035,13 @@ impl<'w> Builder<'w> {
     }
 
     /// The piece of edge `edge` of chain `c` with its blend: its range, extended beyond every open end k by the length
-    /// `reach[k]` of `[need, reach]` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends
+    /// `extensions[k].reach` ([`cap_reach`]), or as far as the range of the blend surface reaches if it ends
     /// before (kept in [`Builder::bounded`]), and cut back to `at_corner[k]` at an end at a corner, and its contact
     /// curves over it; `widths` the widths of its strip at the ends of the edge ([`end_widths`]). On a closed edge the
     /// extensions share the rest of the period of its curve beyond the edge ([`rest_of_period`]): each open end reaches
     /// at most to the middle of that rest, less half the least distance between the two free ends, so that the range
     /// stays short of a period and the sheet never lies twice in space. Where the farthest place a face caps the blend
-    /// (`need[k]`) lies beyond the share of an end, the end is bounded there ([`DomainLimit::Loop`] in
+    /// (`extensions[k].need`) lies beyond the share of an end, the end is bounded there ([`DomainLimit::Loop`] in
     /// [`Builder::bounded`]), and a contact curve that nothing ends within its share fails, unless the blend closes
     /// around ([`Builder::closed_around`]). The least distance between the free ends is [`MIN_FEATURE_FACTOR`] times
     /// the linear resolution.
@@ -8036,7 +8059,7 @@ impl<'w> Builder<'w> {
         blend: &EdgeBlended,
         ends: [PieceEnd; 2],
         widths: [f64; 2],
-        [need, reach]: [[f64; 2]; 2],
+        extensions: [SheetReach; 2],
         at_corner: [Option<f64>; 2],
     ) -> Result<TracedPiece, BlendError> {
         let e = self.world.edge(edge);
@@ -8055,13 +8078,17 @@ impl<'w> Builder<'w> {
             }
             if let PieceEnd::Open(_) = end {
                 let (t, sign) = if k == 0 { (t0, -1.0) } else { (t1, 1.0) };
-                let mut reach = contact_reach(&blend.blended, e.curve(), t, sign, reach[k]);
+                // Scale the search on the contacts. Clearance past their ends is measured on the
+                // Edge: the chord of a returning contact can be arbitrarily short there.
+                let SheetReach { need, search, reach } = extensions[k];
+                let along = contact_reach(&blend.blended, e.curve(), t, sign, search);
+                let mut reach = along + e.curve().parameter_reach(t, reach - search);
                 if let Some(period) = e.curve().period() {
                     let apart = e.curve().parameter_reach(t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
                     let share = (rest_of_period(t0, t1, period) - apart) / open as f64;
                     // Within the parameter resolution of its share the end reaches its farthest cap: the range ends
                     // at the share.
-                    match compare_parameters(contact_reach(&blend.blended, e.curve(), t, sign, need[k]), share) {
+                    match compare_parameters(contact_reach(&blend.blended, e.curve(), t, sign, need), share) {
                         Comparison::Less | Comparison::Within => {}
                         // Whether the contact curves are ended within the share is decided with the segments, as where
                         // the surface ends before the reach: the blend may close around ([`Builder::closed_around`]).
@@ -8162,7 +8189,7 @@ impl<'w> Builder<'w> {
             supports: blend.supports,
             width,
             reach: largest_exact(
-                reach,
+                extensions.map(|end| end.reach),
                 BLEND_EXTENSION_LIMIT * width,
                 "lengths beyond the ends of a chain, the largest of which is the reach; a tie changes nothing",
             ),
@@ -8440,15 +8467,36 @@ impl<'w> Builder<'w> {
     /// (`stretch_ends`), that curve gets a corner there, of no mitre: the stretch is the curve both share
     /// ([`Builder::shared_contact`]), and the other ends there at a joint of its own or at a corner like it. Not in an
     /// extension beyond the end of a chain, which a cap ends before it gets there or which only reaches over the rest.
+    /// The caps in `caps` limit both sides of each crossing before their corners are identified. The second
+    /// result says whether a crossing was excluded, so that rejecting the caps restores just those meetings.
+    ///
+    /// # Cost
+    /// Per crossing up to four cap lookups, O(log(number of caps)), and a corner search per retained meeting.
     fn meets(
         &mut self,
         pieces: &[TracedPiece],
         ends: &[[PieceEnd; 2]],
-        crossed: &[Crossed],
-        stretch_ends: &[Crossed],
-    ) -> Meets {
+        (crossed, stretch_ends): (&[Crossed], &[Crossed]),
+        caps: &PieceCaps,
+    ) -> (Meets, bool) {
+        let mut clipped = false;
+        // Both places must belong to the contacts that meet. At a cap point itself the meeting
+        // still counts. Beyond it neither side of the crossing gets a corner.
+        let mut retained = |c: &&Crossed| {
+            let keep = c.at.iter().all(|&(i, side, t)| {
+                [Comparison::Less, Comparison::Greater]
+                    .into_iter()
+                    .enumerate()
+                    .all(|(k, outward)| {
+                        caps.get(&(i, k))
+                            .is_none_or(|cap| compare_parameters(t, cap.places[side]) != outward)
+                    })
+            });
+            clipped |= !keep;
+            keep
+        };
         let mut out: Meets = BTreeMap::new();
-        for c in stretch_ends {
+        for c in stretch_ends.iter().filter(&mut retained) {
             let [first, second] = c.at;
             for ((p, side, t), partner) in [(first, second.0), (second, first.0)] {
                 // At the end of the edge within the parameter resolution, with more of the range beyond it, still
@@ -8467,7 +8515,7 @@ impl<'w> Builder<'w> {
                 }
             }
         }
-        for c in crossed {
+        for c in crossed.iter().filter(retained) {
             let [(i, si, t), (j, sj, s)] = c.at;
             if !inside(pieces[i].range.0, pieces[i].range.1, t) || !inside(pieces[j].range.0, pieces[j].range.1, s) {
                 continue;
@@ -8545,7 +8593,7 @@ impl<'w> Builder<'w> {
                 mitre: mitre.and_then(|(_, k)| own(j, k)),
             });
         }
-        out
+        (out, clipped)
     }
 
     /// The crossings of the contact curves of different pieces on the same support inside it (B6), over the ranges
@@ -8700,7 +8748,8 @@ impl<'w> Builder<'w> {
         self.cross_part(piece, u, (v(0), v(1)), corners, kind)
     }
 
-    /// B4 at the caps: the open ends of the pieces end at their cap edges ([`PieceCap::traced`]) where every open end
+    /// B4 at the caps: returns the meetings on the final contact ranges. The open ends of the pieces
+    /// end at their cap edges ([`PieceCap::traced`]) where every open end
     /// has one; otherwise every end stays open, and the sheet reaches beyond all of them. An open end has its cap where
     /// the cap points of its edge at its vertex are known (`cap_ends`, per edge and vertex the end of the edge and the
     /// cap), or where it meets the open end of another piece there in a mitre (`mitre_ends`, [`PieceCap::mitred`]):
@@ -8726,23 +8775,109 @@ impl<'w> Builder<'w> {
     ///
     /// # Cost
     /// Per such end the tracing of its cap edge and the fits of the contact curves of the piece.
+    /// The meetings are assembled once, twice if the caps removed a crossing and are then rejected.
     fn capped_ends(
         &mut self,
         (cap_ends, mitre_ends, crease_mitres): (&CapEnds, &MitreEnds, &CreaseMitres),
-        meets: &Meets,
+        contacts: (&[Crossed], &[Crossed]),
         rim_mitres: &[[usize; 2]],
         traced: &mut [TracedPiece],
         ends: &mut [[PieceEnd; 2]],
-    ) -> Result<(), BlendError> {
+    ) -> Result<Meets, BlendError> {
         let world = self.world;
-        // A piece ends at a cap only on the supports of its edge, with contact curves on both, rolling on no edge,
-        // passing no face and without an apex.
-        let plain = |piece: &TracedPiece| {
-            piece.contacts.iter().all(Option::is_some)
-                && piece.rolls_on.iter().all(Option::is_none)
-                && piece.passed.iter().all(Vec::is_empty)
-                && piece.apex.is_none()
+        assert!(
+            self.corners.corners.is_empty(),
+            "the meetings supply the first corners of the sheet"
+        );
+        // A wall fixes its two contact ends independently of other pieces. A mitre instead needs
+        // the meetings of the contacts that remain up to those walls.
+        let walls = || {
+            let mut walls = Vec::new();
+            for (i, piece) in traced.iter().enumerate() {
+                for (k, &end) in ends[i].iter().enumerate() {
+                    let v = match end {
+                        PieceEnd::Open(v) | PieceEnd::Mitre(_, _, v) => v,
+                        _ => continue,
+                    };
+                    if !piece.has_cap_contacts() || rim_mitres.iter().any(|pair| pair.contains(&i)) {
+                        return None;
+                    }
+                    if matches!(end, PieceEnd::Mitre(..)) || mitre_ends.contains_key(&(piece.edge, v)) {
+                        continue;
+                    }
+                    let (edge_end, cap) = cap_ends.get(&(piece.edge, v))?;
+                    let own = *edge_end == k
+                        && (0..2).all(|side| {
+                            cap.points[side]
+                                .edge()
+                                .is_none_or(|x| world.edge(x).faces().any(|f| f.id() == piece.supports[side]))
+                        });
+                    // At a cap point in a vertex the contact curve runs along an edge of its support from there; where
+                    // another blend of the round rounds that edge, the rim of the band is the cut of both blends, which
+                    // ends on the face of the way where their cap edges meet: not built.
+                    let along_another = (0..2).any(|side| {
+                        let CapPointOn::Vertex(w) = cap.points[side].on else {
+                            return false;
+                        };
+                        let support = world.face(piece.supports[side]);
+                        world.vertex(w).edges().any(|x| {
+                            x.id() != piece.edge
+                                && support.lanes().any(|l| l.edge().id() == x.id())
+                                && traced.iter().any(|p| p.edge == x.id())
+                        })
+                    });
+                    if !own || along_another {
+                        return None;
+                    }
+                    walls.push((i, k, cap));
+                }
+            }
+            Some(walls)
         };
+        let Some(walls) = walls() else {
+            return Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0);
+        };
+        let mut found = PieceCaps::new();
+        for (i, k, cap) in walls {
+            let piece = &traced[i];
+            let e = world.edge(piece.edge);
+            let end = if k == 0 { e.t0() } else { e.t1() };
+            let blended = &piece.blended;
+            let Some(cap) = PieceCap::traced(
+                world,
+                (piece.edge, &blended.surface, piece.band(), piece.width),
+                (|uv| blended.place_of(uv, end).x, &piece.contact(0).curve),
+                cap,
+                k,
+                self.along,
+            )?
+            else {
+                return Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0);
+            };
+            found.insert((i, k), cap);
+        }
+        let (meets, clipped) = self.meets(traced, ends, contacts, &found);
+        if self.close_caps((mitre_ends, crease_mitres), &meets, traced, ends, found)? || !clipped {
+            return Ok(meets);
+        }
+        // The sheet stays open as a whole. Its first corners are the meetings, now over the full ranges.
+        self.corners.corners.clear();
+        Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0)
+    }
+
+    /// Completes the wall caps with mitres and validates them together. On false no piece has been shortened.
+    ///
+    /// # Errors
+    /// Those of tracing the mitres, intersecting the contacts and fitting the pieces at their ends.
+    fn close_caps(
+        &mut self,
+        (mitre_ends, crease_mitres): (&MitreEnds, &CreaseMitres),
+        meets: &Meets,
+        traced: &mut [TracedPiece],
+        ends: &mut [[PieceEnd; 2]],
+        mut found: PieceCaps,
+    ) -> Result<bool, BlendError> {
+        let world = self.world;
         // Whether the place t of the contact curve `side` of the piece `p` lies beyond the place where a mitre of that
         // piece begins on it, towards the end of that mitre: there the curve is cut away with the rest of the piece,
         // and what it meets bounds nothing (the rounds of a ring of four arcs reach so far beyond their mitres at a
@@ -8756,7 +8891,6 @@ impl<'w> Builder<'w> {
                 })
             })
         };
-        let mut found: BTreeMap<(usize, usize), PieceCap> = BTreeMap::new();
         for (i, piece) in traced.iter().enumerate() {
             for (k, &end_k) in ends[i].iter().enumerate() {
                 // The vertex, the end of the chain along the piece, and the part of its blend it meets in a mitre
@@ -8768,7 +8902,7 @@ impl<'w> Builder<'w> {
                     }
                     PieceEnd::Mitre(j, l, v) => match crease_mitres.get(&(i, k)) {
                         Some(mitre) => (v, mitre.at, Some((j, l))),
-                        None => return Ok(()),
+                        None => return Ok(false),
                     },
                     PieceEnd::Joint(..)
                     | PieceEnd::Cap
@@ -8797,8 +8931,8 @@ impl<'w> Builder<'w> {
                         })
                     })
                 });
-                if met_beyond || rim_mitres.iter().any(|pair| pair.contains(&i)) || !plain(piece) {
-                    return Ok(());
+                if met_beyond {
+                    return Ok(false);
                 }
                 if found.contains_key(&(i, k)) {
                     continue;
@@ -8813,54 +8947,16 @@ impl<'w> Builder<'w> {
                 // The sides of a mitre from a common support: across a crease, or at a vertex of three edges.
                 let (own, other) = if let Some((j, l)) = across {
                     let (Some(own), Some(other)) = (crease_mitres.get(&(i, k)), crease_mitres.get(&(j, l))) else {
-                        return Ok(());
+                        return Ok(false);
                     };
-                    if !plain(&traced[j]) || crossing() {
-                        return Ok(());
+                    if crossing() {
+                        return Ok(false);
                     }
                     (&own.side, &other.side)
-                } else if let Some((edge_end, cap)) = cap_ends.get(&(piece.edge, v)) {
-                    let own = *edge_end == k
-                        && (0..2).all(|side| {
-                            cap.points[side]
-                                .edge()
-                                .is_none_or(|x| world.edge(x).faces().any(|f| f.id() == piece.supports[side]))
-                        });
-                    // At a cap point in a vertex the contact curve runs along an edge of its support from there; where
-                    // another blend of the round rounds that edge, the rim of the band is the cut of both blends, which
-                    // ends on the face of the way where their cap edges meet: not built.
-                    let along_another = (0..2).any(|side| {
-                        let CapPointOn::Vertex(w) = cap.points[side].on else {
-                            return false;
-                        };
-                        let support = world.face(piece.supports[side]);
-                        world.vertex(w).edges().any(|x| {
-                            x.id() != piece.edge
-                                && support.lanes().any(|l| l.edge().id() == x.id())
-                                && traced.iter().any(|p| p.edge == x.id())
-                        })
-                    });
-                    if !own || along_another {
-                        return Ok(());
-                    }
-                    let blended = &piece.blended;
-                    let Some(cap) = PieceCap::traced(
-                        world,
-                        (piece.edge, &blended.surface, piece.band(), piece.width),
-                        (|uv| blended.place_of(uv, end).x, &piece.contact(0).curve),
-                        cap,
-                        k,
-                        self.along,
-                    )?
-                    else {
-                        return Ok(());
-                    };
-                    found.insert((i, k), cap);
-                    continue;
                 } else if let (Some((j, l)), Some(own)) = (partner, mitre_end(i, k)) {
                     let other = mitre_end(j, l).expect("the partner of a mitre has its end there");
-                    if !plain(&traced[j]) || crossing() {
-                        return Ok(());
+                    if crossing() {
+                        return Ok(false);
                     }
                     match (own, other) {
                         (MitreWay::Common(own), MitreWay::Common(other)) => (own, other),
@@ -8873,38 +8969,38 @@ impl<'w> Builder<'w> {
                             let mut meetings = [[None; 2]; 2];
                             for (s, &crease) in creases.iter().enumerate() {
                                 let Some(t) = side_of(&traced[j], crease) else {
-                                    return Ok(());
+                                    return Ok(false);
                                 };
                                 let (Some(a), Some(b)) = (
                                     crease_meeting(world, piece, s, crease)?,
                                     crease_meeting(world, &traced[j], t, crease)?,
                                 ) else {
-                                    return Ok(());
+                                    return Ok(false);
                                 };
                                 // The two contact curves reach the crease at one point, or a round lies between them.
                                 if !a.position.coincides(b.position, a.tol + b.tol) {
-                                    return Ok(());
+                                    return Ok(false);
                                 }
                                 meetings[0][s] = Some(a);
                                 meetings[1][t] = Some(b);
                             }
                             let [[Some(a0), Some(a1)], [Some(b0), Some(b1)]] = meetings else {
-                                return Ok(());
+                                return Ok(false);
                             };
                             let pair = [(i, piece, k), (j, &traced[j], l)];
                             let Some([at_i, at_j]) = PieceCap::mitred_across(world, pair, [[a0, a1], [b0, b1]], v)?
                             else {
-                                return Ok(());
+                                return Ok(false);
                             };
                             found.insert((i, k), at_i);
                             found.insert((j, l), at_j);
                             continue;
                         }
                         (MitreWay::Common(_), MitreWay::Across { .. })
-                        | (MitreWay::Across { .. }, MitreWay::Common(_)) => return Ok(()),
+                        | (MitreWay::Across { .. }, MitreWay::Common(_)) => return Ok(false),
                     }
                 } else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let (j, l) = partner.expect("a mitre from a common support has the other piece");
                 // X: the one meeting of their contact curves on the common support, where the mitre begins (B6).
@@ -8920,7 +9016,7 @@ impl<'w> Builder<'w> {
                     with(i, own.common, j).len(),
                     with(j, other.common, i).len(),
                 ) else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let corner = &self.corners.corners[meeting.corner];
                 // The contact curve of the other side up to where a mitre at the other end of the piece begins on it:
@@ -8961,7 +9057,7 @@ impl<'w> Builder<'w> {
                 ];
                 let Some([at_i, at_j]) = PieceCap::mitred(world, pair, (corner.position, corner.tol), v, self.along)?
                 else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 found.insert((i, k), at_i);
                 found.insert((j, l), at_j);
@@ -8986,7 +9082,7 @@ impl<'w> Builder<'w> {
                     .samples()
                     .any(|(uv, x)| piece.locate(uv, x, cap.tol) == PiecePlace::Outside)
             {
-                return Ok(());
+                return Ok(false);
             }
             // Where a cap point lies beyond the end of the chain, the contact curve of its side stays on its support
             // from the end up to it: it leaves it there and nowhere before. Before the end, the contact curve beyond
@@ -9008,7 +9104,7 @@ impl<'w> Builder<'w> {
                             .coincides(point.position, point.tol + contact.tolerance())
                 });
                 if leaves_before {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             capped.push((i, k, cap));
@@ -9032,7 +9128,7 @@ impl<'w> Builder<'w> {
                     )
                 })?;
                 if no_length || crossing {
-                    return Ok(());
+                    return Ok(false);
                 }
             } else {
                 let (far, beyond) = if *k == 0 {
@@ -9041,7 +9137,7 @@ impl<'w> Builder<'w> {
                     (piece.range.0, Comparison::Greater)
                 };
                 if compare_parameters(cap.inner, far) != beyond {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
@@ -9060,7 +9156,7 @@ impl<'w> Builder<'w> {
         for (i, range) in ranges {
             traced[i].end_at(range)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The corner of the cap point of `side` of the cap `cap` of a piece at its end `k` (0 at the start of its range,
@@ -13583,8 +13679,8 @@ fn on_edge_within(edge: EdgeRef<'_>, p: Vec3, (tol, radius): (f64, f64)) -> Opti
     (!nearer).then_some(t)
 }
 
-/// The reach in the parameter of the edge `curve` beyond its end at `t` (in the direction `sign`) over which the edge
-/// and both contact curves of `blended` run at least `length`: on the inner side of a curved edge a contact curve runs
+/// The estimated reach in the parameter of the edge `curve` from its end at `t` in the direction `sign`, for the edge
+/// and both contact curves of `blended` to cover `length`. On the inner side of a curved edge a contact curve runs
 /// slower than the edge, and a cap at a given angle to the cross section crosses it farther along the edge (a round of
 /// radius 4 on an arc of radius 44 that its cap meets at 57°: 2.0 widths along the edge, where a straight edge needs
 /// 1.6). Measured by the chord of each contact curve over the reach along the edge, scaled once by the length over the
