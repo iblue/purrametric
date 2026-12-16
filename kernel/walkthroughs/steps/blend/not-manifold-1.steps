@@ -552,4 +552,4 @@ blend.C2 | 36 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 
 blend.C3 | 104 points in 48 groups
 blend.C4 | 13 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(52), FaceId(53), FaceId(54), FaceId(55), FaceId(64), FaceId(65), FaceId(66), FaceId(67)]
 blend.C5 | rerouted {FaceId(1)}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(52), FaceId(53), FaceId(54), FaceId(55), FaceId(64), FaceId(65), FaceId(66), FaceId(67)}
-blend.failed | NotManifold([Vec3 { x: 10.0, y: 2.4999735614983365e-10, z: 0.0 }, Vec3 { x: 2.4999735614983365e-10, y: 5.0, z: 0.0 }, Vec3 { x: 10.0, y: 9.999999999750003, z: 0.0 }, Vec3 { x: 19.999999999750003, y: 5.0, z: 0.0 }])
+blend.failed | NotManifold([Vec3 { x: 10.0, y: 2.4999735614983365e-10, z: 0.0 }, Vec3 { x: 19.999999999750003, y: 5.0, z: 0.0 }, Vec3 { x: 10.0, y: 9.999999999750003, z: 0.0 }, Vec3 { x: 2.4999735614983365e-10, y: 5.0, z: 0.0 }])

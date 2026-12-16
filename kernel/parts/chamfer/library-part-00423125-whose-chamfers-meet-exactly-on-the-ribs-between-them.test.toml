@@ -1,17 +1,13 @@
-# Proposed from the result of the kernel: check every value against what the part should be.
-description = "A grid of pockets whose ribs are exactly twice as wide as the chamfer: the contact curves of two chamfers coincide on the top of a rib, which leaves no area. The blend reports that instead of a bug."
-
-[fails]
-feature = "Chamfer 1"
-error = "Operation.Blend.NotManifold"
+# The plate measures 81 × 81 × 3. Each opening removes a square prism and a square frustum of equal height, together 288 cubic millimetres.
+description = "The chamfers of the 36 through pockets meet exactly over each rib. The adjoining slopes share an Edge and the four slopes at each interior crossing meet in one Vertex."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 150
-edges = 444
-vertices = 296
+faces = 294
+edges = 672
+vertices = 345
 genus = 36
-volume = 10934.999999999949
-area = 12150.0
-centroid = [-34.5, 34.5, 1.4999999999999996]
+volume = 9315.0
+area = 11145.436359462
+centroid = [-34.5, 34.5, 1.323913043478]

@@ -227,21 +227,20 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "BlendSections": 3052,
+        "BlendSections": 2992,
         "Classifications": 228,
-        "CurveEvaluations": 82426,
+        "CurveEvaluations": 82516,
         "CurveSurfaceIntersections": 378,
         "Fits": 372,
         "LeafCopies": 170,
         "MarchingSteps": 243,
         "MatrixRounds": 2991,
-        "NewtonSolves": 14992,
-        "NewtonSteps": 12199,
-        "NotConverged": 98,
+        "NewtonSolves": 13028,
+        "NewtonSteps": 10086,
         "Projections": 11481,
         "QuadratureIntervals": 53,
         "RootSteps": 2666,
-        "SurfaceEvaluations": 124504
+        "SurfaceEvaluations": 124474
       }
     }
   ]

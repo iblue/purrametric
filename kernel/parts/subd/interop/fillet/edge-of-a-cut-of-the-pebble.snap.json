@@ -227,21 +227,20 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 3096,
+        "BlendSections": 3036,
         "Classifications": 336,
-        "CurveEvaluations": 97207,
+        "CurveEvaluations": 97121,
         "CurveSurfaceIntersections": 370,
         "Fits": 372,
         "LeafCopies": 170,
         "MarchingSteps": 243,
         "MatrixRounds": 2977,
-        "NewtonSolves": 17067,
-        "NewtonSteps": 14698,
-        "NotConverged": 101,
+        "NewtonSolves": 15103,
+        "NewtonSteps": 12564,
         "Projections": 15464,
         "QuadratureIntervals": 53,
         "RootSteps": 4287,
-        "SurfaceEvaluations": 149836
+        "SurfaceEvaluations": 149630
       }
     }
   ]

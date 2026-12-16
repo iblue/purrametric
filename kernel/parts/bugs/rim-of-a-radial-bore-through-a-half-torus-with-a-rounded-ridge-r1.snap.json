@@ -115,28 +115,28 @@
         "NewtonSteps": 1251,
         "Projections": 1542,
         "RootSteps": 716,
-        "SurfaceEvaluations": 5044,
+        "SurfaceEvaluations": 4980,
         "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 5",
       "counters": {
-        "BlendSections": 1136,
+        "BlendSections": 1094,
         "Classifications": 112,
-        "CurveEvaluations": 55080,
+        "CurveEvaluations": 55058,
         "CurveSurfaceIntersections": 139,
         "Fits": 84,
         "LeafCopies": 71,
         "MarchingSteps": 64,
         "MatrixRounds": 655,
-        "NewtonSolves": 6766,
-        "NewtonSteps": 7046,
-        "NotConverged": 36,
+        "NewtonSolves": 6460,
+        "NewtonSteps": 6654,
+        "NotConverged": 2,
         "Projections": 9153,
         "QuadratureIntervals": 27,
         "RootSteps": 1439,
-        "SurfaceEvaluations": 62197
+        "SurfaceEvaluations": 62050
       }
     }
   ]

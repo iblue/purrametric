@@ -3023,11 +3023,14 @@ pub trait OperationsWorld {
     ///    ([`World::merge_faces`]): a member is merged once it lies next to the face grown so far, its lanes with
     ///    their curves in the parameter plane of the kept surface, from the lanes of the kept face on the edges
     ///    between them and otherwise from the section of their edge on that surface (curve × surface in closed form,
-    ///    as the boolean finds an edge lying on a face). A member without such a section for some lane stays apart.
+    ///    as the boolean finds an edge lying on a face). The section must fit the Edge over its range and each
+    ///    Vertex at its end within their respective tolerances. Otherwise the member stays apart.
     ///    On a periodic surface the loops are aligned again.
     /// 3. **Edges:** at every remaining vertex with exactly two edges between the same faces, the edge with the
     ///    larger ID is merged into the other ([`World::merge_edges_at`]) if it continues it on its curve: the pieces
     ///    of one curve, or a line or a periodic curve lying on the same curve within the sum of their tolerances.
+    ///    Removing a Vertex changes which lane ends have to fit. Reconsider the remaining members of each group
+    ///    after such a change, until no further Vertex goes.
     ///
     /// Names: a merged face gets `Merged` of the names of its parts, a merged edge of the parts that have a name
     /// ([`pm_naming::Name::merged_or_single`]); the removed edges and vertices go with their names. Faces and edges
@@ -3037,9 +3040,9 @@ pub trait OperationsWorld {
     /// The faces at `edges` belong to a valid body; `edges` may contain edges that no longer exist.
     ///
     /// # Cost
-    /// O(e log e) for the e edges and a closed form per pair of faces across them; per merge of faces the lanes of
-    /// both and a closed form of curve × surface per lane that moves to another surface; per vertex a few
-    /// projections. No pass over the bodies.
+    /// O(e log e) for the e Edges and a surface comparison per pair of Faces across them. Each attempt to transfer
+    /// a Lane takes one Curve × Surface intersection and at most two endpoint evaluations. Each additional pass
+    /// over unfinished groups removes at least one Face or stops. No pass over the Bodies.
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
     /// Removes every face across `edges` that bounds nothing: one loop of two edges with the same ends that lie on each
@@ -3064,8 +3067,8 @@ pub trait OperationsWorld {
     fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId>;
 
     /// True if [`OperationsWorld::merge_faces_along`] makes the faces `a` and `b` one along an edge between them: they
-    /// share their surface, and every edge of the face with the larger ID lies on the surface of the other within its
-    /// own tolerance, which merging does not grow. A question that fails counts as not shared.
+    /// share their Surface and every transferred Lane fits its Edge and both end Vertices within their respective
+    /// tolerances, which merging does not grow. A question that fails counts as not shared.
     ///
     /// # Preconditions
     /// `a` and `b` are different faces of one valid body with an edge between them.

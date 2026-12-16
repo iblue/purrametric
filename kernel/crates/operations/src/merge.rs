@@ -18,8 +18,8 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, larger_tolerance, same_parameter,
+    Box2, Comparison, DisjointSets, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
+    larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -30,40 +30,49 @@ use crate::imprint::align_loops;
 /// See [`crate::OperationsWorld::merge_faces_along`].
 pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
     Trace::span(Span::MergeFaces, Module::Operations, || {
-        let mut ends: BTreeSet<VertexId> = BTreeSet::new();
-        for group in groups(world, edges) {
-            let keep = group[0];
-            let mut left: Vec<FaceId> = group[1..].to_vec();
-            // Members are merged once they touch the face grown so far; a member none of whose neighbours could be
-            // merged stays apart.
-            loop {
-                let before = left.len();
-                left.retain(|&m| {
-                    if !adjacent(world, keep, m) {
-                        return true;
+        let mut pending = groups(world, edges);
+        let mut ends: BTreeSet<VertexId> = edges
+            .iter()
+            .copied()
+            .filter(|&e| world.edges().try_get(e).is_some())
+            .flat_map(|e| world.edge(e).vertices().map(|v| v.id()))
+            .collect();
+        // Removing a Face exposes ends at which two Edges can become one. Removing such a Vertex in turn changes
+        // the lanes a Face must transfer, so a group still apart must be considered on the remaining Edges.
+        loop {
+            pending.retain_mut(|group| {
+                let keep = group[0];
+                let initial = group.len();
+                loop {
+                    let before = group.len();
+                    group.retain(|&m| {
+                        if m == keep || !adjacent(world, keep, m) {
+                            return true;
+                        }
+                        let Some(pcurves) = curves_on(world, keep, m) else {
+                            return true;
+                        };
+                        ends.extend(world.merge_faces(keep, m, pcurves));
+                        false
+                    });
+                    if group.len() == before {
+                        break;
                     }
-                    let Some(pcurves) = curves_on(world, keep, m) else {
-                        return true;
-                    };
-                    ends.extend(world.merge_faces(keep, m, pcurves));
-                    false
-                });
-                if left.len() == before {
-                    break;
+                }
+                if group.len() < initial {
+                    align_loops(world, keep);
+                }
+                group.len() > 1
+            });
+            let mut changed = false;
+            for v in std::mem::take(&mut ends) {
+                if world.vertices().try_get(v).is_some() {
+                    merge_edges_at(world, v);
+                    changed |= world.vertices().try_get(v).is_none();
                 }
             }
-            if group.len() > left.len() + 1 {
-                align_loops(world, keep);
-            }
-        }
-        for &e in edges {
-            if world.edges().try_get(e).is_some() {
-                ends.extend(world.edge(e).vertices().map(|v| v.id()));
-            }
-        }
-        for v in ends {
-            if world.vertices().try_get(v).is_some() {
-                merge_edges_at(world, v);
+            if pending.is_empty() || !changed {
+                break;
             }
         }
     });
@@ -153,10 +162,9 @@ impl Closing {
         let tol = larger_tolerance(held, deviation);
         let (start, end) = (e.start()?, e.end()?);
         let needs = |v: VertexRef<'_>, t: f64| {
-            let uv = pcurve.eval(t);
             (
                 v.id(),
-                larger_tolerance(v.tolerance(), surface.eval(uv.x, uv.y).dist(v.point())),
+                larger_tolerance(v.tolerance(), pcurve.eval_on(surface, t).dist(v.point())),
             )
         };
         let ends = [needs(start, t0), needs(end, t1)];
@@ -322,15 +330,13 @@ fn adjacent(world: &World, a: FaceId, b: FaceId) -> bool {
 /// The curves in the parameter plane of `keep` for the lanes of `remove`, in the order of its loops and their lanes,
 /// as [`World::merge_faces`] takes them: empty if both have the same surface and facing; otherwise a lane on an edge
 /// shared with `keep` takes the curve of the lane of `keep` there, and every other lane the curve of the section of
-/// its edge on the surface of `keep`, as a boolean finds an edge lying on a face (curve × surface, exact in the closed
-/// forms). Empty, so that the faces stay apart, if a lane has no such section over the whole edge (a curve that
-/// would have to be fitted, which the intersection does not do, or an intersection that fails, as for a pair of faces
-/// whose question fails), or if the section lies farther from the surface than the tolerance of the edge: the faces
-/// lie on one surface only within tolerances, and the topology would have to grow the edge, which only an operation
-/// that decides equality does.
+/// its Edge on the surface of `keep`. Every object the lane belongs to must hold it within its own tolerance:
+/// the Edge over the whole range and the Vertices at its ends. The distance from a Vertex to the end of the lane
+/// includes both the offset of the Edge from the Vertex and the offset of the lane from the Edge. Empty if any
+/// lane cannot move without growing a tolerance.
 ///
 /// # Cost
-/// A closed form of curve × surface per lane of `remove` not on a shared edge.
+/// An intersection of Curve and Surface and at most two endpoint evaluations per lane away from the shared Edges.
 fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>> {
     let (k, r) = (world.face(keep), world.face(remove));
     if k.surface() == r.surface() && k.facing() == r.facing() {
@@ -343,7 +349,11 @@ fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>>
                 return Some(p.pcurve().clone());
             }
             let e = lane.edge();
-            section(e, (e.t0(), e.t1()), k.surface(), uv, e.tolerance())
+            section(e, (e.t0(), e.t1()), k.surface(), uv, e.tolerance()).filter(|pcurve| {
+                e.vertices()
+                    .zip([e.t0(), e.t1()])
+                    .all(|(v, t)| v.point().coincides(pcurve.eval_on(k.surface(), t), v.tolerance()))
+            })
         })
         .collect()
 }
@@ -351,9 +361,9 @@ fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>>
 /// The curve in the parameter plane of `surface` of the curve of `edge` over `range`, if the curve lies on it over the
 /// whole range within `tol`: by the curve of a lane of the edge whose face lies on `surface` (the topology knows the
 /// surfaces the curve of an edge lies on, the curve does not, e.g. the data of an intersection), otherwise by the
-/// closed forms of curve × surface ([`FaceAlgorithmsEdgeRef::intersect_surface`]); the faces of the surface count
-/// with the linear resolution, as in the boolean. `uv` is the range of the face, which bounds the points the
-/// intersection drops.
+/// intersection of Curve and Surface ([`FaceAlgorithmsEdgeRef::intersect_surface`]). The requested section must
+/// fit the Edge itself. A section within the combined tolerances of two objects need not fit either of them.
+/// `uv` is the range of the Face, which bounds the points the intersection drops.
 ///
 /// # Preconditions
 /// `range` lies in the domain of the curve of the edge and of the curves of its lanes.
@@ -378,9 +388,7 @@ fn measured_section(
     uv: Box2,
     tol: f64,
 ) -> Option<(PCurve, f64)> {
-    let x = edge
-        .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
-        .ok()?;
+    let x = edge.intersect_surface(surface, t0, t1, uv, tol).ok()?;
     match x.sections.as_slice() {
         [s] if covers(s, (t0, t1), tol) => Some((s.pcurve.clone(), s.deviation)),
         _ => None,

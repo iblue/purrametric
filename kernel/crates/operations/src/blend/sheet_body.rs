@@ -31,12 +31,13 @@ use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
 /// The sheet as a body of kind sheet, from C1 of the sewing to its assembly.
 ///
-/// Invariants: the sheet body is valid as a sheet (every loop chained; every edge of the sheet with one or two lanes,
-/// two of them in opposite directions); every piece has its face until C6 replaces it by its regions; every edge of
-/// the sheet has a key, the edge on the other side of its pair, with the same curve over the same range in the same
-/// direction, between the vertices whose twins its own vertices are (its key is itself for the first edge of a cut
-/// between two pieces, the other edge's key); every twin lies at the point of its vertex with the tolerance that vertex
-/// had when the twin was made or merged. Established by [`SheetBody::new`] (C1), [`SheetBody::merge_twins`] (C3),
+/// Invariants: the initial sheet has chained loops and one or two lanes per edge, two of them in opposite directions.
+/// Every piece has its face until C6 replaces it by its regions. A cut may have a side without a lane until the
+/// regions have been chosen and joined. From C4 on each Edge of the sheet has a key. Paired Edges have the
+/// same Curve, range and direction, with corresponding Vertices at their ends. The key is the Edge on the Body
+/// for a pair across the seam, the first Edge for both sides of a cut between pieces. Every twin lies at the
+/// point of its Vertex with the tolerance that Vertex had when the twin was made or merged.
+/// Established by [`SheetBody::new`] (C1), [`SheetBody::merge_twins`] (C3),
 /// [`SheetBody::split`] (C4), [`SheetBody::add_cut`] and [`SheetBody::replace_piece`] (C6); [`SheetBody::discard`]
 /// removes an edge without lanes with its key and pair.
 pub(super) struct SheetBody {
@@ -512,13 +513,17 @@ impl SheetBody {
     /// The last step of C7, after the pairs are joined: every twin whose vertex is still there and apart from it
     /// merged into it (a place where no joined pair met them: the faces of both sides meet there all the same, as the
     /// groups say), then every face of the sheet moved into `shell` of the body and the sheet body removed.
+    /// Returns the sheet edges registered for joining, including the pieces of split curves and both sides of
+    /// cuts between pieces. The caller retires the edges left without lanes. An edge may already be gone where
+    /// a face was removed or the edge was joined to its counterpart.
     ///
     /// # Preconditions
     /// The regions the choice drops are removed and the pairs joined ([`crate::arrangement::join::join`]).
     ///
     /// # Cost
-    /// O(twins) merges at most; O(faces of the world) to find the faces of the sheet.
-    pub(super) fn dissolve(self, world: &mut World, shell: ShellId) {
+    /// O(twins) merges at most; O(faces of the world) to find the faces of the sheet. The iterator consumes the
+    /// existing key table in edge order without allocating.
+    pub(super) fn dissolve(self, world: &mut World, shell: ShellId) -> impl Iterator<Item = EdgeId> {
         for (&v, &twin) in &self.twins {
             let alive = |x: VertexId| world.vertices().try_get(x).is_some();
             if v != twin && alive(v) && alive(twin) {
@@ -531,6 +536,7 @@ impl SheetBody {
             world.move_face(f, shell);
         }
         world.remove_body(self.body);
+        self.keys.into_keys()
     }
 }
 
@@ -819,7 +825,7 @@ mod tests {
     #[test]
     fn a_split_of_an_edge_of_the_body_splits_its_copy_at_the_twin_and_pairs_the_pieces() {
         let mut world = World::new();
-        let (_, _, edges, mut sheet_body) = made(&mut world);
+        let (body, _, edges, mut sheet_body) = made(&mut world);
         let middle = world.add_vertex(Vec3::new(0.5, 0.0, 5.0), None, None);
         let splits = [EdgeSplit {
             edge: edges[0],
@@ -849,6 +855,10 @@ mod tests {
             stamped.group_vertex,
             vec![BTreeMap::from([(0, middle)]), BTreeMap::from([(0, twin)])]
         );
+        let shell = world.body(body).shells().next().expect("a shell").id();
+        let registered: Vec<_> = sheet_body.dissolve(&mut world, shell).collect();
+        assert_eq!(registered.len(), stamped.pairs.len());
+        assert!(stamped.pairs.iter().all(|pair| registered.contains(&pair.edges[1])));
     }
 
     #[test]
@@ -874,6 +884,23 @@ mod tests {
     }
 
     #[test]
+    fn both_edges_of_a_cut_are_accounted_for_even_when_its_key_is_gone() {
+        let mut world = World::new();
+        let (body, vertices, _, mut sheet_body) = made(&mut world);
+        let ends = [Some(vertices[0]), Some(vertices[1])];
+        let line = side(0);
+        let tol = world.vertex(vertices[0]).tolerance();
+        let range = (&line, 0.0, 1.0);
+        let first = sheet_body.add_cut(&mut world, range, ends, tol, None);
+        let second = sheet_body.add_cut(&mut world, range, ends, tol, Some(first));
+        world.remove_edge(first);
+        let shell = world.body(body).shells().next().expect("a shell").id();
+        let registered: Vec<_> = sheet_body.dissolve(&mut world, shell).collect();
+        assert_eq!(registered, [first, second]);
+        assert_eq!(world.edge(second).data().lane_count(), 0);
+    }
+
+    #[test]
     fn a_dissolved_sheet_gives_its_faces_to_the_body_on_the_vertices_of_the_body() {
         let mut world = World::new();
         let (body, vertices, _, sheet_body) = made(&mut world);
@@ -885,7 +912,11 @@ mod tests {
         assert_ne!(own, body);
         assert_eq!(world.body(own).kind(), BodyKind::Sheet);
         let shell = world.body(body).shells().next().expect("a shell").id();
-        sheet_body.dissolve(&mut world, shell);
+        let registered: Vec<_> = sheet_body.dissolve(&mut world, shell).collect();
+        assert!(
+            registered.is_empty(),
+            "the initial sheet precedes registration of the splits"
+        );
         assert_eq!(world.face(face).shell().id(), shell);
         assert!(world.bodies().try_get(own).is_none(), "the sheet body goes");
         let starts: Vec<Option<VertexId>> = copies.iter().map(|&e| world.edge(e).start().map(|v| v.id())).collect();

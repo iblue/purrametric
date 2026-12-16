@@ -20,6 +20,10 @@ use pm_testing::{MASS_TARGET, PartTest, SweepPoint, TestRunner, Timing, reposito
 /// have without running over its top edge.
 const FOOT_RADII: [f64; 13] = [0.4, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.5];
 
+/// A tenth of a millimetre resolves changes in which cuts of the sheet bound the retained regions on the
+/// approach to a full round and where the mitres of the bore run through the wall.
+const CUT_STEP: f64 = 0.1;
+
 /// The step of the fine sweeps of the rounds on the spindle of two spheres: half a millimetre, fine enough to see a
 /// decision that tips between neighbouring radii, as the rounds of the bug reports did between whole ones.
 const SPINDLE_STEP: f64 = 0.5;
@@ -116,6 +120,170 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &FOOT_RADII)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
+}
+
+#[test]
+fn the_rounds_build_up_to_the_radius_at_which_the_contact_curves_share_a_stretch() {
+    // At half the thickness the opposing rounds meet and the flat faces between them disappear.
+    const FULL: f64 = 2.5;
+    let test = part_test("fillet/library-part-00610229-whose-contact-curves-lie-on-each-other-along-a-part-only");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 1", &radii(CUT_STEP, FULL))
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |r| if r < FULL { 32 } else { 22 });
+}
+
+/// A bore with a single outer round on the end to be rounded. The other end is rounded all the way around.
+const RING_TEST: &str = "fillet/library-part-00537991-whose-rounds-mitre-through-a-wall-thinner-than-their-radius";
+
+/// Distance between the two parallel sides of the sketch on the narrow side with the outer round.
+const RING_WALL: f64 = 5.13185908407478;
+
+#[test]
+fn the_mitres_of_the_rounded_bore_keep_the_through_hole_as_they_cross_the_wall() {
+    // At half the wall thickness the two offset supports become tangent. The ball can roll only below
+    // this limit. Above it the intersection with the older round leaves more material at the transition.
+    const LAST: f64 = 14.0;
+    const NEAR_LIMIT: [f64; 2] = [2.56, 2.566];
+    // One micrometre beyond the wall the short contact at the Vertex is shorter than the step along it.
+    const SHORT_CONTACT: f64 = RING_WALL + 0.001;
+    let mut swept = radii(CUT_STEP, LAST);
+    swept.extend(NEAR_LIMIT);
+    swept.push(SHORT_CONTACT);
+    swept.sort_by(f64::total_cmp);
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(RING_TEST), "Fillet 2", &swept)
+        .expect("the part has the fillet");
+    let (rolling, trimmed) = points.split_at(points.partition_point(|p| p.value < RING_WALL / 2.0));
+    assert_builds_following(rolling, 1, Volume::Falls);
+    assert_builds_following(trimmed, 1, Volume::Falls);
+    let before = &rolling.last().expect("radii below half the wall").bodies[0];
+    let after = &trimmed[0].bodies[0];
+    assert_eq!((before.faces, after.faces), (43, 39));
+    assert!(after.volume > before.volume);
+    for p in &points {
+        let body = &p.bodies[0];
+        assert_eq!(body.genus, 1, "r = {}", p.value);
+        assert!(
+            body.face_names.windows(2).all(|pair| pair[0] != pair[1]),
+            "r = {}",
+            p.value
+        );
+        if p.value > RING_WALL {
+            assert_eq!(body.faces, 38, "r = {}", p.value);
+        }
+    }
+}
+
+#[test]
+fn attaching_the_bands_of_a_bore_is_independent_of_the_order_of_its_edges() {
+    // One radius on the flat, one on the older round and one where the older round trims the new one.
+    const RADII: [f64; 3] = [0.1, 1.0, 3.0];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(RING_TEST);
+    let forward = runner
+        .sweep_fillet(&test, "Fillet 2", &RADII)
+        .expect("the part has the fillet");
+    let reversed = runner
+        .sweep_file(&test, &RADII, |file, radius| {
+            let features = file["features"].as_array_mut().expect("features in order");
+            let set = &mut features.last_mut().expect("the last fillet")["sets"][0];
+            set["radius"] = radius.into();
+            set["targets"].as_array_mut().expect("Edges of the bore").reverse();
+        })
+        .expect("the reversed selection");
+    for (a, b) in forward.into_iter().zip(reversed) {
+        let pair = [a, b];
+        assert_material_within_resolution(&pair, 1);
+        assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    }
+}
+
+#[test]
+fn tilting_a_rounded_slot_and_rounding_the_tilted_slot_leave_the_same_material() {
+    // The short wall disappears before both contacts have passed its ends. The sharp slot stays open
+    // down to a little past −20 degrees. Sample both sides of each contact passing an end.
+    const ANGLES: [f64; 6] = [-12.0, -15.0, -16.0, -17.0, -18.0, -20.0];
+    let test = part_test("bugs/report-130216-a-wall-of-a-rounded-slot-turned-until-its-rounds-no-longer-fit");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |tilt_first: bool| {
+        runner
+            .sweep_file(&test, &ANGLES, |file, angle| {
+                let features = file["features"].as_array_mut().expect("features in order");
+                let end = features.len();
+                features[end - 1]["motion"]["angle"] = angle.to_radians().into();
+                if tilt_first {
+                    features.swap(end - 2, end - 1);
+                }
+            })
+            .expect("both features refer to the extrusion")
+    };
+    for (a, b) in sweep(false).into_iter().zip(sweep(true)) {
+        let pair = [a, b];
+        assert_material_within_resolution(&pair, 1);
+        assert_faces(&pair, |_| 13);
+    }
+}
+
+#[test]
+fn opposing_rounds_on_the_comb_build_when_the_gap_is_below_resolution() {
+    // At half the tooth thickness the two contacts coincide. Reducing the radius by d opens a gap of 2d.
+    // Sample in tenths of a resolution and include a gap just below one resolution.
+    const FULL: f64 = 1.0;
+    const REDUCTIONS: [f64; 6] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.49];
+    let radii = REDUCTIONS.map(|d| FULL - d * LINEAR_RESOLUTION);
+    let test = part_test("fillet/rim-of-a-comb-of-teeth-as-wide-as-its-thickness-rounded-as-full-rounds");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 1", &radii)
+        .expect("the part has the fillet");
+    assert_material_within_resolution(&points, 0);
+}
+
+#[test]
+fn a_round_ending_on_an_earlier_round_keeps_the_same_faces_within_their_combined_tolerance() {
+    // The final round closes against the three earlier ones of equal radius. Step across their common
+    // tolerance band in tenths of a resolution, including the tolerance of a single Edge.
+    const FULL: f64 = 12.7;
+    const TENTHS: u32 = 10;
+    let radii: Vec<_> = (0..=2 * TENTHS)
+        .map(|k| FULL - LINEAR_RESOLUTION * f64::from(k) / f64::from(TENTHS))
+        .collect();
+    let test = part_test("fillet/library-part-00280426-whose-round-ends-on-the-edge-of-an-earlier-round");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 4", &radii)
+        .expect("the part has the fillet");
+    assert_material_within_resolution(&points, 1);
+    let full = &points[0].bodies[0];
+    for p in &points {
+        let body = &p.bodies[0];
+        assert_eq!(body.face_names, full.face_names, "r = {}", p.value);
+        assert_eq!(
+            (body.edges, body.vertices),
+            (full.edges, full.vertices),
+            "r = {}",
+            p.value
+        );
+    }
+}
+
+/// One solid with the given genus. The first point is the full round. Changes smaller than a layer one
+/// resolution thick over its surface need not give a strict ordering of the volumes.
+fn assert_material_within_resolution(points: &[SweepPoint], genus: u32) {
+    for p in points {
+        assert_eq!(p.outcome, TestOutcome::Built, "r = {}", p.value);
+        assert!(p.failures.is_empty(), "r = {}: {:?}", p.value, p.failures);
+        let [body] = p.bodies.as_slice() else {
+            panic!("expected one Body at r = {}", p.value);
+        };
+        assert!(body.solid && body.shells == 1 && body.genus == genus, "r = {}", p.value);
+        let full = &points[0].bodies[0];
+        assert!(
+            (body.volume - full.volume).abs() <= full.area * LINEAR_RESOLUTION,
+            "r = {}",
+            p.value
+        );
+    }
 }
 
 #[test]
@@ -737,17 +905,25 @@ fn a_sweep_of_a_part_file_edited_into_one_the_reader_refuses_is_refused() {
     assert!(refused.is_err(), "{refused:?}");
 }
 
-/// The radius of the rounds of the bowl beyond its wall of 10: the front is narrower than the radius.
-const BOWL_BEYOND_RADII: [f64; 1] = [12.0];
-
 #[test]
-fn the_rounds_of_the_pocket_of_a_bowl_fail_cleanly_beyond_its_wall() {
-    // Beyond 10 the front is notched over its outer edge, whose face is cut beyond the cap. That is not resolved: the
-    // fillet fails, cleanly, with the body before it.
+fn the_rounds_of_the_bowl_cross_the_front_wall_and_meet_halfway_down_the_pocket() {
+    // At the wall the mouth reaches the outer Edge. Beyond it the outer Face trims the mouth.
+    // The contacts of the mouth and bottom advance by one radius each along the upper wall.
+    const DEPTH: f64 = 29.0;
+    const RADII: [f64; 6] = [BOWL_WALL, 11.0, 12.0, 13.0, 14.0, DEPTH / 2.0];
     let points = TestRunner::new(repository_parts(), Timing::Reported)
-        .sweep_fillet(&part_test(BOWL_TEST), "Fillet 2", &BOWL_BEYOND_RADII)
+        .sweep_fillet(&part_test(BOWL_TEST), "Fillet 2", &RADII)
         .expect("the part has the fillet");
-    assert_fails_cleanly(&points, 1, "Fillet 2");
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, |_| 17);
+    for p in &points {
+        assert_eq!(p.bodies[0].genus, 0, "r = {}", p.value);
+    }
+    assert!(
+        points
+            .windows(2)
+            .all(|pair| pair[0].bodies[0].area > pair[1].bodies[0].area)
+    );
 }
 
 /// The test of bug report 2026-10-28-191302: the crossed revolved circular segments, the edge between the base of the

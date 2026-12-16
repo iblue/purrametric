@@ -62,13 +62,13 @@
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
     Approach, Carrier, Circle, Continuation, Curve, CurveApproximation, CurveContinuation, CurveEval, Cylinder,
     DomainLimit, ExtrusionSurface, Frame, Line, Line2, OrientedNormal, PCurve, PCurveEval, ParameterAxis, Plane,
-    Surface, SurfaceDerivatives, SurfaceEval, WaveZeros, representative_from, representative_in,
+    Surface, SurfaceDerivatives, SurfaceEval, Wave, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
@@ -177,8 +177,7 @@ pub(crate) fn intersect_prepared(
 /// As for [`intersect_surface`], from the closed form.
 ///
 /// # Cost
-/// That of the closed form; where there is none, the tests of the position that rule it out (at most the samples of a
-/// circle about an axis it does not keep its distance from).
+/// That of the closed form. Where there is none, the tests of the position and the bounds of a candidate section.
 pub(crate) fn closed_form(curve: &Curve, surface: &Surface, t0: f64, t1: f64, uv: Box2, tol: f64) -> Closed {
     let job = Job {
         general_position: false,
@@ -530,7 +529,7 @@ impl<'g> Job<'g> {
     fn closed_form_in_range(&self) -> Closed {
         match (self.curve, self.surface) {
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Plane(plane)) => self.plane(plane),
-            (Curve::Line(line), Surface::Cylinder(cylinder)) => Some(self.line_cylinder(line, cylinder)),
+            (Curve::Line(line), Surface::Cylinder(cylinder)) => self.line_cylinder(line, cylinder),
             (Curve::Circle(_) | Curve::Ellipse(_), Surface::Cylinder(cylinder)) => self.conic_cylinder(cylinder),
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Surface::Extrusion(extrusion)) => {
                 self.extrusion(extrusion)
@@ -1071,32 +1070,35 @@ impl<'g> Job<'g> {
             })
     }
 
-    /// A line against a cylinder. Along the axis by the rule for directions: a section on the line of constant u
-    /// where its distance from the axis stays within the tolerance of the radius, otherwise nothing. Otherwise with
-    /// ρ the smallest distance of the line from the axis, the depth r − ρ decides as for a conic and a plane; the
-    /// crossings lie symmetric about the closest point.
-    fn line_cylinder(&self, line: &Line, cylinder: &Cylinder) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    /// True if the gap at one parameter exceeds the tolerance even after the greatest possible approach over the
+    /// range. The distance to a Surface changes by at most the motion of the point modulo a symmetry of the Surface.
+    ///
+    /// # Preconditions
+    /// `gap` is the distance to the Surface, `travel` bounds that motion from the measured place.
+    fn stays_apart(&self, gap: f64, travel: f64) -> bool {
+        match classify(gap, self.tol + travel) {
+            Comparison::Less | Comparison::Within => false,
+            Comparison::Greater => true,
+        }
+    }
+
+    /// A line against a cylinder. Along the axis by the rule for directions, the generator through the foot of the
+    /// middle is a candidate section ([`Job::along_generator`]). Otherwise with ρ the smallest distance of the line
+    /// from the axis, the depth r − ρ decides as for a conic and a plane. The crossings lie symmetric about the
+    /// closest point.
+    fn line_cylinder(&self, line: &Line, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
         let r = cylinder.radius();
         let o = f.local(line.origin());
         let d = f.local_vector(line.direction());
         let (o2, d2) = (o.xy(), d.xy());
         if line.direction().is_parallel_within(f.z(), self.size(), self.tol) {
-            let ends = [self.t0, self.t1].map(|t| ((o2 + d2 * t).length() - r).abs());
-            let deviation = larger_exact(
-                ends[0],
-                ends[1],
-                "distances of the ends from the cylinder, the larger of which bounds the line; a tie changes nothing",
-            );
-            // The deviation of the line from the cylinder against the tolerance: beyond it no section.
-            match classify(deviation, self.tol) {
-                Comparison::Less | Comparison::Within => {}
-                Comparison::Greater => return Ok(CurveSurfaceIntersection::default()),
-            }
             let middle = o2 + d2 * ((self.t0 + self.t1) / 2.0);
-            let u = self.u_in_range(middle.azimuth());
-            let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, o.z), Vec2::new(0.0, d.z)));
-            return Ok(self.finish(Vec::new(), vec![self.whole(pcurve, deviation)]));
+            // Translation along the axis leaves the cylinder unchanged. Only the transverse travel counts.
+            if self.stays_apart((middle.length() - r).abs(), d2.length() * ((self.t1 - self.t0) / 2.0)) {
+                return Some(Ok(CurveSurfaceIntersection::default()));
+            }
+            return self.along_generator(self.u_in_range(middle.azimuth()), o.z, d.z);
         }
         let a = d2.dot(d2);
         let closest = -o2.dot(d2) / a;
@@ -1121,18 +1123,18 @@ impl<'g> Job<'g> {
                 self.lifted(t, Vec2::new(l.azimuth(), l.z), contact)
             })
             .collect();
-        Ok(self.finish(points, Vec::new()))
+        Some(Ok(self.finish(points, Vec::new())))
     }
 
-    /// A circle or an ellipse against a cylinder. A circle about the axis keeps its distance from the cylinder, as
-    /// about the axis of a cone, a sphere or a torus ([`Job::revolution`]): the whole range a section or nothing.
+    /// A circle or an ellipse against a cylinder. A circle about the axis gives a section wherever its line of
+    /// constant v represents the whole arc, as on a cone, a sphere or a torus ([`Job::revolution`]).
     /// An ellipse that is an oblique plane section of the cylinder (within the linear resolution, see
     /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other circle
     /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
     /// plane, at the height v of the plane ([`Job::cross_section`]); otherwise, and for every other ellipse, the
     /// monotone pieces ([`Job::monotone`]).
     ///
-    /// The circle about the axis and the cross section cover a whole turn: sections concern the whole surface and are
+    /// Sections concern the whole surface, including a full turn around the axis. They are
     /// trimmed by the loops of the caller's face, while isolated points are filtered by their feet in [`Job::lifted`].
     /// An overlap carries the parameter of the second curve across its seam, so a section stays one piece there.
     fn conic_cylinder(&self, cylinder: &Cylinder) -> Closed {
@@ -1191,7 +1193,10 @@ impl<'g> Job<'g> {
         if let Curve::Line(line) = self.curve
             && line.direction().is_parallel_within(d, size, self.tol)
         {
-            return Some(Ok(self.along_extrusion(line, profile, d, base)));
+            let middle = line.eval((self.t0 + self.t1) / 2.0);
+            let across = middle - d * (middle - base).dot(d);
+            let (u, _) = project(profile, across, self.uv.min.x, self.uv.max.x);
+            return self.along_generator(u, (line.origin() - profile.eval(u)).dot(d), line.direction().dot(d));
         }
         if !perpendicular(self.curve, size) {
             return None;
@@ -1201,29 +1206,30 @@ impl<'g> Job<'g> {
         Some(self.along_line(&section, (self.uv.min.x, self.uv.max.x), ParameterAxis::U, v))
     }
 
-    /// A line along the direction of an extrusion: a section on the line of constant u through the foot of the line on
-    /// the profile, if both ends lie within the tolerance of it; otherwise nothing.
-    fn along_extrusion(&self, line: &Line, profile: &Curve, d: Vec3, base: Vec3) -> CurveSurfaceIntersection {
-        let foot = |t: f64| {
-            let p = line.eval(t);
-            let q = p - d * (p - base).dot(d);
-            project(profile, q, self.uv.min.x, self.uv.max.x)
-        };
-        let (start, end) = (foot(self.t0), foot(self.t1));
-        let deviation = larger_exact(
-            start.1,
-            end.1,
-            "distances of the ends from the profile, the larger of which bounds the line; a tie changes nothing",
-        );
-        // The deviation of the line from the extrusion against the tolerance: beyond it no section.
+    /// The section of a line along a cylinder or extrusion on the generator at `u`, with v = v₀ + speed · t.
+    /// Both the line and the image of this PCurve are affine in t. The norm of their difference is convex, so its
+    /// maximum is at an end. The general intersection decides where that bound exceeds the tolerance or the
+    /// projection along the generator is a point.
+    ///
+    /// # Preconditions
+    /// The curve is a line and the surface is affine in v at `u`.
+    fn along_generator(&self, u: f64, v0: f64, speed: f64) -> Closed {
+        let direction = Vec2::new(0.0, speed);
+        direction.normalized()?;
+        let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0), direction));
+        let (deviation, _) = crate::check::worst_on_surface(self.curve, self.surface, &pcurve, &[self.t0, self.t1]);
+        self.section_within(pcurve, deviation).map(Ok)
+    }
+
+    /// A closed form for the whole range only where the image of the PCurve stays within the tolerance.
+    ///
+    /// # Preconditions
+    /// `deviation` bounds the distance at equal parameters over the requested range.
+    fn section_within(&self, pcurve: PCurve, deviation: f64) -> Option<CurveSurfaceIntersection> {
         match classify(deviation, self.tol) {
-            Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return CurveSurfaceIntersection::default(),
+            Comparison::Less | Comparison::Within => Some(self.finish(Vec::new(), vec![self.whole(pcurve, deviation)])),
+            Comparison::Greater => None,
         }
-        let u = start.0;
-        let v0 = (line.origin() - profile.eval(u)).dot(d);
-        let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0), Vec2::new(0.0, line.direction().dot(d))));
-        self.finish(Vec::new(), vec![self.whole(pcurve, deviation)])
     }
 
     /// The curve against `line`, a parameter line of the surface along `axis` at the value `at` of the other parameter
@@ -1283,10 +1289,8 @@ impl<'g> Job<'g> {
     /// way.
     ///
     /// - **A circle about the axis** (its axis along that of the surface by the rule for directions, its centre on it
-    ///   within the tolerance) keeps its distance from the surface: the whole range a section on the line of constant
-    ///   v through the foot of its middle, u = φ + s · t, if it stays within the tolerance at its start values;
-    ///   nothing if it stays beyond it; otherwise (a circle tilted or moved off the axis by about the tolerance) the
-    ///   monotone pieces.
+    ///   within the tolerance) gives a section on the line of constant v through the foot of its middle,
+    ///   u = φ + s · t, where the image of that line stays within tolerance over the range ([`Job::about_axis`]).
     /// - **A curve in a plane through the axis** (a conic whose normal is perpendicular to the axis by the rule for
     ///   directions and whose plane passes the origin of the surface within the tolerance; a line coplanar with the
     ///   axis within the tolerance, not on it): the nearest point of the surface to a point of that plane lies on the
@@ -1323,8 +1327,11 @@ impl<'g> Job<'g> {
     }
 
     /// A circle about the axis of the surface of revolution (a cylinder, a cone, a sphere or a torus) with the frame
-    /// `frame`, see [`Job::revolution`]: the whole range a section or nothing; empty if the circle is not about the
-    /// axis or lies within the tolerance only in part.
+    /// `frame`, see [`Job::revolution`]. Decide separation by motion in the meridian plane and a section by its
+    /// distance at equal parameters. Empty where neither bound decides.
+    ///
+    /// # Cost
+    /// One inverse at the middle and two sinusoid ranges for the squared distance, no sampling.
     fn about_axis(&self, circle: &Circle, frame: &Frame) -> Option<CurveSurfaceIntersection> {
         let c = circle.frame();
         let off_axis = (c.origin() - frame.origin()).perpendicular_to(frame.z()).length();
@@ -1336,35 +1343,35 @@ impl<'g> Job<'g> {
         if !c.z().is_parallel_within(frame.z(), self.size(), self.tol) || !near_axis {
             return None;
         }
-        let foot = |t: f64| {
-            let p = self.curve.eval(t);
-            let uv = self
-                .surface
-                .uv_of(p, Vec2::ZERO)
-                .expect("a surface of revolution is analytic");
-            (uv, self.surface.eval(uv.x, uv.y).dist(p))
-        };
-        let (nearest, farthest) = Range::hull(samples(self.curve, self.t0, self.t1).into_iter().map(|t| foot(t).1))
-            .expect("the samples of a curve include its ends")
-            .ends();
-        // The nearest and the farthest distance against the tolerance: all beyond it nothing, all within it a
-        // section, within it in part the general way.
-        match classify(nearest, self.tol) {
-            Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return Some(CurveSurfaceIntersection::default()),
-        }
-        match classify(farthest, self.tol) {
-            Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return None,
-        }
         let middle = (self.t0 + self.t1) / 2.0;
-        let v = foot(middle).0.y;
+        let p = self.curve.eval(middle);
+        let uv = self.surface.uv_of(p, Vec2::ZERO)?;
+        // In the meridian plane every point is within `motion` of the parallel at the centre height with the
+        // given radius. The tilt changes the height by at most r sin α and the radius by r (1 − |cos α|) ≤ r sin α.
+        // Both the middle and any other point lie within this distance of the same place in that plane.
+        let motion = off_axis + SQRT_2 * circle.radius() * c.z().cross(frame.z()).length();
+        if self.stays_apart(p.dist(self.surface.eval(uv.x, uv.y)), 2.0 * motion) {
+            return Some(CurveSurfaceIntersection::default());
+        }
+        let v = uv.y;
         let v = representative_in(v, self.uv.min.y, self.uv.max.y, self.surface.periods().1).unwrap_or(v);
         let turn = Turn::of(frame, c.x(), c.y());
         // u = φ + s · t, with φ moved by turns so that the middle of the section lies in the range of u.
         let phi = self.u_in_range(turn.phi + turn.sign * middle) - turn.sign * middle;
         let pcurve = Turn { phi, ..turn }.line(v);
-        Some(self.finish(Vec::new(), vec![self.whole(pcurve, farthest)]))
+        let (Curve::Circle(image), sign, phase) = pcurve.analytic_on(self.surface)? else {
+            return None;
+        };
+        // At equal t the displacement is a + b cos t + d sin t. Its squared length is the sum of two waves, at t
+        // and 2t. The sum of their upper bounds holds over the whole arc, also when the extrema differ.
+        let a = c.origin() - image.frame().origin();
+        let b = c.x() * circle.radius() - image.frame().radial(phase) * image.radius();
+        let d = c.y() * circle.radius() - image.frame().radial_derivative(phase, 1) * (sign * image.radius());
+        let constant = a.dot(a) + (b.dot(b) + d.dot(d)) / 2.0;
+        let first = Wave::new(constant, 2.0 * a.dot(b), 2.0 * a.dot(d)).range(self.t0, self.t1);
+        let second = Wave::new(0.0, (b.dot(b) - d.dot(d)) / 2.0, b.dot(d)).range(2.0 * self.t0, 2.0 * self.t1);
+        let deviation = sqrt(first.plus(second).largest_magnitude());
+        self.section_within(pcurve, deviation)
     }
 
     /// The angle u of a half plane through the axis of the surface with the frame `frame` in whose plane the curve
@@ -1513,15 +1520,7 @@ impl<'g> Job<'g> {
     /// # Cost
     /// One evaluation of the curve, of `pcurve` and of the surface per start value.
     fn distance_from(&self, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
-        largest_exact(
-            samples(self.curve, t0, t1).into_iter().map(|t| {
-                let uv = pcurve.eval(t);
-                self.curve.eval(t).dist(self.surface.eval(uv.x, uv.y))
-            }),
-            0.0,
-            "distances of the curve from the image of a curve in the parameter plane, the largest of which is the \
-             deviation",
-        )
+        crate::check::worst_on_surface(self.curve, self.surface, pcurve, &samples(self.curve, t0, t1)).0
     }
 
     /// The whole range as a section with the curve of a carrier, where the general way would decide: the first of the
@@ -3161,23 +3160,91 @@ mod tests {
     }
 
     fn general(c: &Curve, s: &Surface, (t0, t1): (f64, f64), uv: Box2) -> CurveSurfaceIntersection {
-        Job {
-            curve: c,
-            surface: s,
-            t0,
-            t1,
-            uv,
-            tol: TOL,
-            probing: OnceCell::new(),
-            prepared: None,
-            general_position: true,
-            near: OnceCell::new(),
-            known: &[],
-            beyond: &nothing_beyond,
-            continuation: OnceCell::new(),
+        Job::new(c, s, t0, t1, uv, TOL).general().expect("converges")
+    }
+
+    /// The entire curve lies within tolerance. Both ways must find a section, and the distance at equal parameters
+    /// must stay within its reported deviation to the accuracy of projection.
+    fn check_section(job: &Job<'_>) {
+        let found = job.traced().expect("the intersection");
+        let other = job.general().expect("the general intersection");
+        for x in [found, other] {
+            let [section] = x.sections.as_slice() else {
+                panic!("expected one section, got {x:?}");
+            };
+            assert_eq!((section.t0, section.t1), (job.t0, job.t1));
+            let at = distance_samples(&[job.t0, job.t1]);
+            let (measured, t) = crate::check::worst_on_surface(job.curve, job.surface, &section.pcurve, &at);
+            assert!(
+                measured <= section.deviation + PROJECTION_TARGET,
+                "{measured} at {t} for {section:?}"
+            );
+            assert!(section.deviation <= job.tol, "{section:?}");
         }
-        .general()
-        .expect("converges")
+    }
+
+    #[test]
+    fn generator_sections_bound_the_distance_at_equal_parameters_on_both_representations() {
+        let radius = 1.0;
+        let surfaces = [
+            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), radius)),
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                circle(Vec3::ZERO, Vec3::Z, radius),
+                Vec3::Z,
+            ))),
+        ];
+        // Three resolutions for the curve and its supports. At either end a transverse step of one resolution
+        // puts the generator beyond this tolerance at the larger offset, while the nearest foot stays within.
+        let tol = 3.0 * TOL;
+        for surface in surfaces {
+            for offset in [2.0 * TOL, tol - TOL / 10.0] {
+                let origin = Vec3::new(radius - offset, 0.0, 0.0);
+                let axial = line(origin, Vec3::Z);
+                check_section(&Job::new(&axial, &surface, -radius, radius, around(), tol));
+                // Two slopes with the same transverse step, one short segment and one a thousand times longer.
+                for speed in [0.5, 0.0005] {
+                    let c = line(origin, Vec3::new(0.0, speed, sqrt(1.0 - speed * speed)));
+                    let half = TOL / speed;
+                    check_section(&Job::new(&c, &surface, -half, half, around(), tol));
+                }
+                // A perpendicular line segment shorter than the tolerance projects to one point along the
+                // generator. The general intersection decides whether the contact is a touch or a section.
+                let across = line(origin, Vec3::Y);
+                let job = Job::new(&across, &surface, -TOL, TOL, around(), tol);
+                assert!(job.closed_form().is_none());
+                let contact = job.general().expect("a short contact");
+                assert_eq!(contact.sections.len() + contact.points.len(), 1);
+                assert_eq!(job.traced(), Ok(contact));
+            }
+        }
+    }
+
+    #[test]
+    fn separation_along_a_symmetry_agrees_with_the_general_intersection() {
+        // A generator and a parallel both two resolutions away from the cylinder. Neither needs subdivision.
+        let s = cylinder();
+        let radius = 2.0 + 2.0 * TOL;
+        let generator = line(Vec3::X * radius, Vec3::Z);
+        let parallel = circle(Vec3::ZERO, Vec3::Z, radius);
+        for curve in [&generator, &parallel] {
+            let job = Job::new(curve, &s, 0.0, TAU, around(), TOL);
+            let x = job.closed_form().expect("a closed form").expect("separated");
+            assert!(x.points.is_empty() && x.sections.is_empty());
+            assert_eq!(job.general(), Ok(x));
+        }
+    }
+
+    #[test]
+    fn a_circle_offset_from_the_axis_needs_the_error_of_its_actual_latitude() {
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 1.0));
+        // At latitude π/3, the foot at the middle of the arc shifts the parallel toward that end. Its opposite
+        // point can miss the circle by more than the tolerance even when every nearest foot is well within it.
+        for offset in [TOL / 3.0, 2.0 * TOL / 3.0] {
+            for axis in [Vec3::Z, -Vec3::Z] {
+                let c = circle(Vec3::new(offset, 0.0, sqrt(3.0) / 2.0), axis, 0.5);
+                check_section(&Job::new(&c, &sphere, 0.0, TAU, around(), TOL));
+            }
+        }
     }
 
     /// How far two touches of the same place may lie apart along the curves: where a curve touches a surface whose

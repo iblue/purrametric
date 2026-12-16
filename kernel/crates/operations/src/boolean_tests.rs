@@ -2705,6 +2705,41 @@ fn cube_with_a_split_bottom(world: &mut World) -> BodyId {
 }
 
 #[test]
+fn merging_faces_keeps_the_ends_of_the_transferred_lanes_within_their_vertices() {
+    // Both the offset of the planes and the displacement of one outer Vertex are below resolution. At three
+    // quarters of it in perpendicular directions their resultant exceeds it. At half it stays within.
+    for (fraction, merges) in [(0.5, true), (0.75, false)] {
+        let mut world = World::new();
+        let cube = cube_with_a_split_bottom(&mut world);
+        let (between, keep, remove) = world
+            .body(cube)
+            .edges()
+            .find_map(|e| {
+                let mut faces = e.faces();
+                let (a, b) = (faces.next()?.id(), faces.next()?.id());
+                world.merges_faces(a, b).then_some((e.id(), a.min(b), a.max(b)))
+            })
+            .expect("the two halves of the bottom");
+        let shift = LINEAR_RESOLUTION * fraction;
+        let plane = Frame::new(Vec3::Z * shift, -Vec3::Z, Vec3::X).expect("perpendicular axes");
+        world.face_mut(keep).set_surface(Surface::Plane(Plane::new(plane)));
+        let outer = world
+            .face(remove)
+            .edges()
+            .flat_map(|e| e.vertices())
+            .find(|v| v.faces().all(|f| f.id() != keep))
+            .expect("an outer Vertex");
+        let (id, at) = (outer.id(), outer.point());
+        world.vertex_mut(id).set_point(at + Vec3::X * shift);
+        assert_eq!(world.deep_check(Some(cube)), vec![]);
+        assert_eq!(world.merges_faces(keep, remove), merges);
+        world.merge_faces_along(&[between]);
+        assert_eq!(world.faces().try_get(remove).is_none(), merges);
+        assert_eq!(world.deep_check(Some(cube)), vec![]);
+    }
+}
+
+#[test]
 fn a_cylinder_whose_cap_lies_across_two_coplanar_faces_of_the_bottom_adds_or_takes_its_volume() {
     // The analytic counterpart of the circle of a cap across the four Faces of the flat bottom of a SubD solid. The cap
     // of a column of radius 2 lies in the plane of the bottom across the Edge between its two Faces: a circle that lies

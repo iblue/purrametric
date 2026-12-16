@@ -233,13 +233,13 @@
         "Fits": 328,
         "LeafCopies": 225,
         "MatrixRounds": 7139,
-        "NewtonSolves": 27532,
-        "NewtonSteps": 27307,
-        "NotConverged": 160,
+        "NewtonSolves": 26206,
+        "NewtonSteps": 25732,
+        "NotConverged": 48,
         "Projections": 19230,
         "QuadratureIntervals": 293,
         "RootSteps": 5893,
-        "SurfaceEvaluations": 255007,
+        "SurfaceEvaluations": 255041,
         "SurfaceIntersections": 4
       }
     }
