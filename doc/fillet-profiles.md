@@ -1,6 +1,6 @@
 # Fillet profiles: curvature continuous and chord width
 
-**Status.** Signed off. The chord width, constant-ρ conic and folded curvature section are built. The [revised Stage 4 G2 plan](fillet-curvature.md) was signed off by the user on 2026-12-15 and governs the procedural curvature section. Implementation is pending. Procedural G3 remains outside this stage.
+**Status.** Signed off. The chord width, constant-ρ conic and folded curvature section are built. The [revised Stage 4 G2 plan](fillet-curvature.md) was signed off by the user on 2026-12-15 and governs the procedural curvature section. The exact station and transverse prototype are built. [A reversal on the wedge grid](fillet-curvature.md#where-the-grid-fails) blocks integration. Procedural G3 remains outside this stage.
 
 This document specifies two cross sections of the fillet beside the circle and the conic: the curvature-continuous section (G2, optionally G3) with its `shape`, and the chord width. Both follow from the rule of [fillet-variable.md](fillet-variable.md), Principle 1: a cross section is a ball and a curve between the ball's contacts, and the profile chooses what fixes the ball and what the curve is. The conic of [conic-fillet.md](conic-fillet.md) is the model: same ball, different curve. The chord width is the opposite case: same curve (the arc), different ball. A course of any of their values follows [fillet-variable.md](fillet-variable.md).
 

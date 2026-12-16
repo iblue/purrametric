@@ -152,7 +152,8 @@ pub use blend::{
 };
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
-    CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, LayoutError, SpringJet, curvature_spring_ratio,
+    CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureStation, LayoutError,
+    LayoutMotion, SpringJet, curvature_spring_ratio,
 };
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,

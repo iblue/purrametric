@@ -1,0 +1,125 @@
+//! The curvature-continuous station at a solution of the system of a ball ([`pm_geometry::CurvatureStation`]): its
+//! springs, and its rates against differences of its neighbours along the edge, in both directions along the edge with
+//! the supports in either order.
+
+use std::f64::consts::PI;
+use std::sync::Arc;
+
+use pm_geometry::test_support::blend_fixtures::seeds;
+use pm_geometry::*;
+
+use super::Build;
+use super::conic_tests::oblique_rim;
+use crate::prelude::*;
+
+mod transverse;
+
+/// The radius of the ball of the blend.
+const BALL: f64 = 1.5;
+
+/// The ball between `left` and `right` along `edge` from zero to `end`. The centre is on the negative side of both.
+fn ball_blend(left: &Surface, right: &Surface, edge: &Curve, size: BallSize, end: f64) -> BlendSurface {
+    BlendSurface::new(
+        BlendSupport::Surface(left.clone(), NormalSide::Negative),
+        BlendSupport::Surface(right.clone(), NormalSide::Negative),
+        Arc::new(BlendSection::Ball {
+            size,
+            curve: BallCurve::Arc,
+        }),
+        edge.clone(),
+        0.0,
+        end,
+        BlendStart::Edge(seeds(left, right, edge, 0.0)),
+    )
+    .expect("the ball fits")
+}
+
+#[test]
+fn the_rates_of_a_curvature_station_are_those_of_differences_of_its_neighbours_in_both_directions() {
+    // On the oblique rim the angle between the supports and the curvature of the trace of the cylinder change along the
+    // edge, so every part of the station moves. The rates of the lengths, of κ and of the points at fixed normalized
+    // places, beyond the springs too, against central differences of the stations at u ± h marched from u. The same
+    // blend along the reversed edge with the supports swapped is the same station at 2π − u from the other spring:
+    // its lengths reversed, its point at w that at −w, its rates negated.
+    let (mantle, cut, rim) = oblique_rim();
+    let (forward, backward) = (
+        ball_blend(&mantle, &cut, &rim, BallSize::Radius(Law::Constant(BALL)), 2.0 * PI),
+        ball_blend(
+            &cut,
+            &mantle,
+            &rim.reversed(),
+            BallSize::Radius(Law::Constant(BALL)),
+            2.0 * PI,
+        ),
+    );
+    let (ahead, behind) = (Build::of_surface(&forward), Build::of_surface(&backward));
+    let (first_ahead, first_behind) = (
+        ahead.first().expect("a first section"),
+        behind.first().expect("a first section"),
+    );
+    let h = 1e-4;
+    let places = [-1.3, -1.0, -0.4, 0.0, 0.5, 1.0, 1.3];
+    for shape in [0.3, 0.5, 1.0] {
+        for u in [0.4, 1.3, 2.6, 4.1, 5.5] {
+            let case = format!("shape {shape} at {u}");
+            let station = |b: &Build, from: &SectionSolution, supports: [&Surface; 2], u: f64| {
+                let s = b.march(from, u).expect("a cross section");
+                (s, CurvatureStation::at(supports, &s, shape).expect("a station"))
+            };
+            let forward = [&mantle, &cut];
+            let (s, here) = station(&ahead, &first_ahead, forward, u);
+            let ((_, next), (_, previous)) = (station(&ahead, &s, forward, u + h), station(&ahead, &s, forward, u - h));
+            assert!(
+                here.arc.point_normalized(-1.0).dist(s.contacts[0]) < 1e-9,
+                "{case}: the left spring"
+            );
+            assert!(
+                here.arc.point_normalized(1.0).dist(s.contacts[1]) < 1e-9,
+                "{case}: the right spring"
+            );
+            for k in 0..3 {
+                let expected = (next.arc.lengths()[k] - previous.arc.lengths()[k]) / (2.0 * h);
+                let got = here.rate.lengths()[k];
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "{case}: length {k}, {got} against {expected}"
+                );
+            }
+            let kappa = |c: &CurvatureStation| 1.0 / c.arc.middle_radius();
+            let expected = (kappa(&next) - kappa(&previous)) / (2.0 * h);
+            assert!(
+                (here.rate.middle_curvature() - expected).abs() < 1e-6,
+                "{case}: κ, {} against {expected}",
+                here.rate.middle_curvature()
+            );
+            let (_, there) = station(&behind, &first_behind, [&cut, &mantle], 2.0 * PI - u);
+            for k in 0..3 {
+                assert!(
+                    (there.arc.lengths()[2 - k] - here.arc.lengths()[k]).abs() < 1e-9,
+                    "{case}: length {k} from the other spring"
+                );
+            }
+            for w in places {
+                let expected = (next.arc.point_normalized(w) - previous.arc.point_normalized(w)) * (0.5 / h);
+                let got = here.arc.point_normalized_rate(&here.rate, w);
+                assert!(
+                    (got - expected).length() < 1e-6,
+                    "{case}: w {w}, {got:?} against {expected:?}"
+                );
+                // With shape 1 the one joint is the end of the transition from one spring in one station and from the
+                // other in the other: they agree within the target of Newton of the layout.
+                assert!(
+                    there.arc.point_normalized(-w).dist(here.arc.point_normalized(w)) < 1e-8,
+                    "{case}: w {w} from the other spring, {}",
+                    there.arc.point_normalized(-w).dist(here.arc.point_normalized(w))
+                );
+                let reversed = there.arc.point_normalized_rate(&there.rate, -w);
+                assert!(
+                    (reversed + got).length() < 1e-7,
+                    "{case}: w {w}, the rate from the other spring {reversed:?} against {got:?}"
+                );
+            }
+            assert!(here.rate.lengths()[0].abs() > 1e-3, "{case}: a rate worth testing");
+        }
+    }
+}

@@ -1,0 +1,22 @@
+description = "An arch of an open interpolating spline through (25, 0), (16, 15), (0, 19), (−14, 14) and (−25, 0), closed by a line, extruded 20, its top rim along the spline rounded curvature continuous with r = 3 and shape 0.5: the curvature of the spline side changes along the edge, so the section changes its shape and the blend does not fold. The procedural surface has no curvature-continuous section yet: the fillet fails as unsupported at the surface and the arch stays as it was."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Surface"
+
+# Checked against the kernel of the earlier application, which builds the same part from its file: the arch
+# 13956.249484902786 (this kernel the same to 3·10⁻¹⁶), the round of the circle of radius 3 on its rim
+# 13829.958343851755 (this kernel 5·10⁻¹¹ less), and the curvature-continuous round 13800.228937035714, area
+# 3642.1404671233468, centroid (0.8866404014089506, 9.895664946675216, −7.973999469167178): the reference of the
+# procedural curvature-continuous section on a support whose curvature changes along the edge.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 13956.24948490279
+area = 3746.552549595885
+centroid = [0.8847028665956983, 10.0, -8.017580052558483]

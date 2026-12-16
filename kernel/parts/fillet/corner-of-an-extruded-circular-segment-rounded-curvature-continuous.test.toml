@@ -1,0 +1,17 @@
+description = "The circular segment inside the circle of radius 9 about (−6, 0) below the line y = 3, extruded 10, its edge at the corner (√72 − 6, 3) rounded curvature continuous with the shape 0.3 and the radius 3 / q(0.3) of the middle, so that the spring ball of radius 3 about the origin touches the circle at (3, 0) and the line at (0, 3): the section is the same along the straight edge but not symmetric, one trace curved and one straight. Along the straight edge the band is the extrusion of the section."
+
+# Checked by hand, independently of the kernel: the section of the ball of radius 1 against the circle of radius 3 and
+# the line takes off 0.1109995252 of the corner (Green's theorem over its pieces), so the extrusion loses 3² · 10 times
+# that, 9.98995727, of 1802.171362588862: 1792.18140532. The kernel of the earlier application builds the same part
+# from its file to 1792.181401109202, area 865.2527661132164, 4·10⁻⁶ less: its surface is a fit.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 1792.1814053202809
+area = 865.2527702430264
+centroid = [-6.0456880493539344, 5.0, 2.2863453927152237]

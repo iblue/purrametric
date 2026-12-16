@@ -255,7 +255,7 @@ fn the_procedural_conic_about_the_rim_of_a_cylinder_is_its_sweep() {
 
 /// The rim of a cylinder of radius 5 about z cut by the plane through (0, 0, 3) tilted by [`TILT`] about the y axis,
 /// the material inside and below: the edge is an ellipse, along which the blend has no symmetry.
-fn oblique_rim() -> (Surface, Surface, Curve) {
+pub(super) fn oblique_rim() -> (Surface, Surface, Curve) {
     let mantle = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
         5.0,

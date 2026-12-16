@@ -294,29 +294,120 @@ impl SurfaceDerivatives {
     /// assert!((curvature + 0.5).abs() < 1e-12 && rate.abs() < 1e-12);
     /// ```
     pub fn normal_curvature_rate(&self, normal: Vec3, direction: Vec3) -> Option<(f64, f64)> {
+        let (oriented, delta) = self.curvature_direction(normal, direction)?;
+        // The geodesic moves along δ, and its unit tangent turns by its acceleration, which is normal to the surface:
+        // nothing in the tangent plane.
+        self.curvature_motion(&oriented, delta, delta, Vec3::ZERO)
+    }
+
+    /// The normal curvature in the unit tangent direction `direction` and its derivative by a parameter w along which
+    /// the point moves in the parameter plane with the rate `motion` and the direction turns with the rate `turning`
+    /// in space, staying a unit vector in the tangent plane, for the normal oriented like `normal`: (κ_n, dκ_n/dw).
+    /// E.g. the curvature of the trace of a support in the plane of a cross section at its contact point, as the
+    /// contact point moves along the support and the plane turns with it.
+    ///
+    /// With δ the parameters of the direction (S_u δ_u + S_v δ_v = `direction`) and m = `motion`, the direction stays
+    /// the image of δ: its rate is t′ = S_ij δ_i m_j + S_i δ′_i, so δ′ is the tangential part of t′ − S_ij δ_i m_j
+    /// mapped into the parameter plane. Its length stays 1, so κ_n = n · S_ij δ_i δ_j, whose derivative is
+    /// dκ_n/dw = n′ · A + n · (T + 2·B), with A = S_ij δ_i δ_j, T = S_ijk δ_i δ_j m_k, B = S_ij δ_i δ′_j and
+    /// n′ = n_u m_u + n_v m_v by Weingarten's rule ([`SurfaceDerivatives::oriented_normal`]). The geodesic rate of
+    /// [`SurfaceDerivatives::normal_curvature_rate`] is the case m = δ with t′ normal to the surface.
+    ///
+    /// # Parameters
+    /// - `normal`: the normal the curvature is signed by, parallel to S_u × S_v.
+    /// - `direction`: the unit tangent whose normal curvature is taken, in the tangent plane.
+    /// - `motion`: the rate of the parameters of the point.
+    /// - `turning`: the rate of `direction` in space; only its part in the tangent plane is read, since the part
+    ///   along the normal follows from `motion` for a direction that stays in the tangent plane.
+    ///
+    /// # Returns
+    /// The normal curvature in 1/mm and its rate in 1/mm per unit of w; none where the normal vanishes (a pole) or
+    /// `direction` has no resolved change of the parameters ([`SurfaceDerivatives::resolved_parameters_of`]).
+    ///
+    /// # Preconditions
+    /// `order` = [`MAX_DERIVATIVE_ORDER`]; `normal` is parallel to N = S_u × S_v where N does not vanish; `direction`
+    /// is a unit vector.
+    ///
+    /// # Cost
+    /// A few dozen products and two solutions of the first fundamental form; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, SurfaceEval};
+    /// use pm_numerics::{Vec2, Vec3, cos, sin};
+    ///
+    /// // A cylinder of radius 2 about z, with the direction at the angle φ from the axis: κ_n = −sin²φ / 2 for the
+    /// // outward normal. Turning φ at the rate 1 changes it by −sin φ cos φ, wherever the point moves.
+    /// let cylinder = Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let (u, v, phi) = (0.3, 1.0, 0.6);
+    /// let d = cylinder.derivatives(u, v, 3);
+    /// let (around, axis) = (d.at(1, 0).normalized().expect("regular"), d.at(0, 1).normalized().expect("regular"));
+    /// let direction = axis * cos(phi) + around * sin(phi);
+    /// let turning = around * cos(phi) - axis * sin(phi);
+    /// let (curvature, rate) = d
+    ///     .normal_curvature_motion(d.normal().expect("regular"), direction, Vec2::new(0.2, -0.5), turning)
+    ///     .expect("regular");
+    /// assert!((curvature + sin(phi) * sin(phi) / 2.0).abs() < 1e-12);
+    /// assert!((rate + sin(phi) * cos(phi)).abs() < 1e-12);
+    /// ```
+    pub fn normal_curvature_motion(
+        &self,
+        normal: Vec3,
+        direction: Vec3,
+        motion: Vec2,
+        turning: Vec3,
+    ) -> Option<(f64, f64)> {
+        let (oriented, delta) = self.curvature_direction(normal, direction)?;
+        self.curvature_motion(&oriented, delta, motion, turning)
+    }
+
+    /// The oriented normal and the resolved parameters of `direction`, what the rates of a normal curvature start
+    /// from; none where the normal vanishes or the parameters are not resolved.
+    ///
+    /// # Preconditions
+    /// As for [`SurfaceDerivatives::normal_curvature_motion`].
+    fn curvature_direction(&self, normal: Vec3, direction: Vec3) -> Option<(OrientedNormal, Vec2)> {
         assert!(
             self.order == MAX_DERIVATIVE_ORDER,
             "the rate of a curvature needs the order {MAX_DERIVATIVE_ORDER}, got {}",
             self.order
         );
-        let oriented = self.oriented_normal(normal)?;
+        Some((self.oriented_normal(normal)?, self.resolved_parameters_of(direction)?))
+    }
+
+    /// (κ_n, dκ_n/dw) of [`SurfaceDerivatives::normal_curvature_motion`] for the oriented normal `oriented`, the
+    /// parameters `delta` of the unit direction, the rate `motion` of the parameters and the rate `turning` of the
+    /// direction.
+    ///
+    /// # Preconditions
+    /// `order` = [`MAX_DERIVATIVE_ORDER`]; N does not vanish (`oriented` exists); `delta` is resolved.
+    ///
+    /// # Returns
+    /// None only where the fundamental forms have no normal, which `oriented` rules out but for rounding.
+    fn curvature_motion(
+        &self,
+        oriented: &OrientedNormal,
+        delta: Vec2,
+        motion: Vec2,
+        turning: Vec3,
+    ) -> Option<(f64, f64)> {
         let n = oriented.n;
-        let delta = self.resolved_parameters_of(direction)?;
-        let (du, dv) = (delta.x, delta.y);
         let second = |a: Vec2, b: Vec2| {
             self.at(2, 0) * (a.x * b.x) + self.at(1, 1) * (a.x * b.y + a.y * b.x) + self.at(0, 2) * (a.y * b.y)
         };
         let a = second(delta, delta);
-        // The geodesic turns its parameters so that its acceleration is normal to the surface.
-        let turn = self.parameters_of(-(a - n * n.dot(a)))?;
-        let third = self.at(3, 0) * (du * du * du)
-            + self.at(2, 1) * (3.0 * du * du * dv)
-            + self.at(1, 2) * (3.0 * du * dv * dv)
-            + self.at(0, 3) * (dv * dv * dv);
+        // The direction already resolved on this tangent basis, so the same linear system is nonsingular.
+        let turn = self
+            .parameters_of(turning - second(delta, motion))
+            .expect("the normal exists, so S_u and S_v span the tangent plane");
+        let (du, dv, mu, mv) = (delta.x, delta.y, motion.x, motion.y);
+        let third = self.at(3, 0) * (du * du * mu)
+            + self.at(2, 1) * (du * du * mv + 2.0 * du * dv * mu)
+            + self.at(1, 2) * (2.0 * du * dv * mv + dv * dv * mu)
+            + self.at(0, 3) * (dv * dv * mv);
         let b = second(delta, turn);
-        let dn = oriented.nu * du + oriented.nv * dv;
-        let forms = self.fundamental_forms()?;
-        let curvature = forms.normal_curvature(delta) * oriented.sign;
+        let dn = oriented.nu * mu + oriented.nv * mv;
+        let curvature = self.fundamental_forms()?.normal_curvature(delta) * oriented.sign;
         Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
     }
 
@@ -1870,6 +1961,58 @@ mod tests {
             assert!((difference - rate).abs() < 1e-7, "{difference} against {rate}");
             assert!(rate.abs() > 1e-3, "a rate worth testing, {rate}");
         }
+    }
+
+    #[test]
+    fn the_rate_of_the_normal_curvature_along_a_moving_point_with_a_turning_direction_is_that_of_differences() {
+        // A torus at a general point, the point moving along uv(w) = uv₀ + m w + c w² / 2 and the direction the unit
+        // image of the parameters (cos φ(w), sin φ(w)) there, φ(w) = φ₀ + ω w: the analytic rate, given the rate of the
+        // direction by central differences, against the central difference of κ_n(w). The normal both ways.
+        use crate::SurfaceEval;
+        let frame = crate::Frame::new(Vec3::new(0.5, -1.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let (start, motion, bend) = (Vec2::new(0.4, 0.7), Vec2::new(0.3, -0.8), Vec2::new(-0.5, 0.2));
+        let (phi, omega) = (0.9, 1.7);
+        let at = |w: f64| start + motion * w + bend * (w * w / 2.0);
+        let parameters = |w: f64| {
+            let (sin, cos) = pm_numerics::sin_cos(phi + omega * w);
+            Vec2::new(cos, sin)
+        };
+        let direction = |w: f64| {
+            let p = at(w);
+            torus
+                .derivatives(p.x, p.y, 1)
+                .image(parameters(w))
+                .normalized()
+                .expect("regular")
+        };
+        let h = 1e-4;
+        let turning = (direction(h) - direction(-h)) * (0.5 / h);
+        let d = torus.derivatives(start.x, start.y, 3);
+        for flip in [1.0, -1.0] {
+            let normal = d.normal().expect("regular") * flip;
+            let (curvature, rate) = d
+                .normal_curvature_motion(normal, direction(0.0), motion, turning)
+                .expect("regular");
+            let kappa = |w: f64| {
+                let p = at(w);
+                let forms = torus.derivatives(p.x, p.y, 2).fundamental_forms().expect("regular");
+                forms.normal_curvature(parameters(w)) * flip
+            };
+            assert!((kappa(0.0) - curvature).abs() < 1e-12);
+            let difference = (kappa(h) - kappa(-h)) / (2.0 * h);
+            assert!((difference - rate).abs() < 1e-7, "{difference} against {rate}");
+            assert!(rate.abs() > 1e-2, "a rate worth testing, {rate}");
+        }
+        // Moving along the direction with a direction that turns only out of the tangent plane is the geodesic, to the
+        // rounding of the projection of that turn into the tangent plane.
+        let normal = d.normal().expect("regular");
+        let delta = d.parameters_of(direction(0.0)).expect("regular");
+        let (k, rate) = d
+            .normal_curvature_motion(normal, direction(0.0), delta, normal * 3.0)
+            .expect("regular");
+        let (geodesic_k, geodesic_rate) = d.normal_curvature_rate(normal, direction(0.0)).expect("regular");
+        assert!((k - geodesic_k).abs() < 1e-15 && (rate - geodesic_rate).abs() < 1e-14);
     }
 
     #[test]

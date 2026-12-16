@@ -68,6 +68,8 @@ mod contact_tests;
 #[cfg(test)]
 mod course_tests;
 #[cfg(test)]
+mod curvature_tests;
+#[cfg(test)]
 mod folds_tests;
 #[cfg(test)]
 mod guide_tests;

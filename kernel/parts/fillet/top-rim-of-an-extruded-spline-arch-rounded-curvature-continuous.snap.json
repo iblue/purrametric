@@ -1,0 +1,76 @@
+{
+  "test": "fillet/top-rim-of-an-extruded-spline-arch-rounded-curvature-continuous",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unsupported.Surface"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 13956.24948490279,
+      "area": 3746.552549595885,
+      "centroid": [
+        0.8847028665956983,
+        10.0,
+        -8.017580052558483
+      ],
+      "min": [
+        -25.00001,
+        -0.00001,
+        -19.42939509915282
+      ],
+      "max": [
+        25.00001,
+        20.000010000000003,
+        0.00001
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 193,
+        "MatrixRounds": 3,
+        "NewtonSolves": 3,
+        "NewtonSteps": 8,
+        "Projections": 21
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 1130,
+        "MatrixRounds": 3,
+        "NewtonSolves": 21,
+        "NewtonSteps": 54,
+        "Projections": 125,
+        "QuadratureIntervals": 18,
+        "SurfaceEvaluations": 228
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 89,
+        "NewtonSolves": 3,
+        "NewtonSteps": 12,
+        "SurfaceEvaluations": 32
+      }
+    }
+  ]
+}
