@@ -1,6 +1,6 @@
 # Fillet profiles: curvature continuous and chord width
 
-Status: signed off; built where the blend folds (the chord width and the curvature-continuous section on an extrusion or a sweep), with the deviations under "As built". The procedural surface (stage 4) is built for the chord width and the conic; for the curvature-continuous section it is designed ("Stage 4: the procedural surface of every section") and not built: `Unsupported.Surface`.
+**Status.** Signed off. The chord width, constant-ρ conic and folded curvature section are built. The [revised Stage 4 G2 plan](fillet-curvature.md) was signed off by the user on 2026-12-15 and governs the procedural curvature section. Implementation is pending. Procedural G3 remains outside this stage.
 
 This document specifies two cross sections of the fillet beside the circle and the conic: the curvature-continuous section (G2, optionally G3) with its `shape`, and the chord width. Both follow from the rule of [fillet-variable.md](fillet-variable.md), Principle 1: a cross section is a ball and a curve between the ball's contacts, and the profile chooses what fixes the ball and what the curve is. The conic of [conic-fillet.md](conic-fillet.md) is the model: same ball, different curve. The chord width is the opposite case: same curve (the arc), different ball. A course of any of their values follows [fillet-variable.md](fillet-variable.md).
 
@@ -51,7 +51,7 @@ The construction, as the earlier application built it:
 5. **q(shape).** q(shape) = 1/ρ, where ρ is the middle radius that the layout gives on a right-angled wedge of planes with springs at distance 1. The value comes from the same layout function. It grows with the shape: 1.080 at 0.1, 1.416 at 0.5 and 1.870 at 1. On planes the springs lie R·cot(φ/2) from the Edge, φ being the angle between the Faces. At another angle the middle radius is not r: on a wedge of 60° with shape 0.5 it is 1.05·r.
 6. **Beyond the springs** each end piece continues as its own polynomial (`Segment::continued_over`), so the section with its reach is still one B-spline in the knots of its pieces. The reach at each end is `CURVATURE_REACH` (half, as `CONIC_REACH`) of the length of the transition there, and halved up to `CONIC_REACH_HALVINGS` times until the curve with its reach stays regular and, about an axis, off the axis (`CurvatureArc::within`). The band asks for it within that reach (`Blended::section_range`), as it asks the conic for its own. A reach of one width, as first written here, lets the quintic of a short transition curl back on itself; the share of the transition is what keeps the continuation close to the section.
 
-**Why the band is G2 to its supports.** Along a spring curve the band and the support share a Curve and, being tangent, the normal along it. That fixes the second fundamental form of both in the direction of the spring curve and mixed with it. What is left is one number per point: the normal curvature across. The section and the trace of the support lie in one plane that holds the common normal, so their curvatures are the normal curvatures of the two Surfaces in that direction, and the layout makes them equal. With `g3` the same holds one order higher: the two planar curves agree in the rate of their curvature, and every derivative along the spring curve of what already agrees does too. The argument needs the plane of the section to cross the spring curve, which it does wherever the band has a width. It does not use the rate of the radius, so it holds for a course of r as well ([fillet-variable.md](fillet-variable.md), Principle 3). The band is not G2 across a cross section between two pieces: there the rules of [fillet-variable.md](fillet-variable.md), Principle 6, say where it is tangent.
+**Why the exact band is G2 to its supports.** Along a spring curve the band and the support share a Curve and, being tangent, the normal along it. That fixes the second fundamental form of both in the direction of the spring curve and mixed with it. What is left is one number per point: the normal curvature across. The section and the trace of the support lie in one plane that holds the common normal, so their curvatures are the normal curvatures of the two Surfaces in that direction, and the layout makes them equal. With `g3` the same holds one order higher: the two planar curves agree in the rate of their curvature, and every derivative along the spring curve of what already agrees does too. The argument requires the spring tangent and the tangent across the section to span the common tangent plane. Verify this independence wherever the band is used. The argument also holds for a radius course because it does not depend on the rate of the radius. A fitted band must establish these contact properties within tolerance over the full intervals. At a join between pieces, apply the [one-sided section and derivative checks](fillet-curvature.md#construction-and-boundary-cases) before assuming a common section under [Principle 6](fillet-variable.md#6-where-the-band-is-tangent-across-a-cross-section-and-where-it-creases).
 
 Consequences:
 
@@ -128,7 +128,7 @@ This refactor comes before any of the three is built. It changes every `match` o
 | 8 | the contact runs off a Face toward a sharp Edge (cliff) | notch | cliff, the ball rolls along the Edge with the contacts w apart |
 | 9 | two blends meet at a Vertex | mitre or cap, as for any section | as for the circle |
 | 10 | three or more blends at a Vertex | `Unsupported.Vertex` | sphere where the pieces are constant with one radius, else `Unsupported.Vertex` |
-| 11 | a change of support across a smooth Edge, an older round rebuilt | procedural (as case 4) | as the circle |
+| 11 | a change of support across a smooth Edge, an older round rebuilt | compare [one-sided sections and derivatives](fillet-curvature.md#construction-and-boundary-cases) before joining | as the circle |
 | 12 | shape at 1 | two transitions, no middle | – |
 | 13 | shape near 0.1 | short transitions, near the circle of radius ρ between springs of a ball slightly larger than r | – |
 | 14 | `g3` | degree 7, the rate of curvature continuous at the springs and joints | – |
@@ -180,8 +180,9 @@ FilletSet { targets, size: f64, controls }
    - It extrudes or sweeps that section as it does the conic.
 4. **Phase B, procedural.** The procedural `BlendSurface` evaluates the curve of the section at each station ("Stage 4" below):
    - the arc for the circle and the chord width, the conic of a constant rho, each a profile in the frame of its fitted vectors;
-   - the layout and the Hermite pieces for the curvature-continuous section as a net of its control points, with its knots at the shares of the band its pieces take on a wedge of planes (not at the fractions of the lengths of its layout, as first written here, which move along u), so that the section is C2 in v at every u.
-   The fit along u gets the derivatives of the layout by the implicit function theorem (one solve with the layout's Jacobian per order).
+   - a [bounded G2 net](fillet-curvature.md) fitted to the Hermite pieces of Principle 2. The layout determines the reference intervals. Wedge shares only initialize the transverse fit.
+   The fit along u gets the rates of the layout by implicit differentiation using its Jacobian.
+
 5. **Phase C.** Unchanged.
 
 ### Stages
@@ -193,7 +194,7 @@ FilletSet { targets, size: f64, controls }
 
 ### Stage 4: the procedural surface of every section
 
-**Rule.** The procedural surface evaluates its cross section exactly in v from data fitted along u. A section whose curve, in the frame of its fitted vectors, is the same curve at every place of the edge is a *profile*: S(u, v) = M(u) + a(v) · X(u) + b(v) · Y(u), with M, X and Y fitted along u from the exact cross sections and (a, b) a planar curve fixed for the whole surface (`SectionProfile`). A section whose curve changes its shape along the edge is a *net*: its control points in v are the fitted data. The frame of a profile is chosen so that the shape of the section in it does not change:
+**Rule.** The procedural Surface evaluates data fitted along u. A fixed profile is exact in v. A curvature-continuous net bounds the error in both directions. A section whose curve, in the frame of its fitted vectors, is the same curve at every place of the edge is a *profile*: S(u, v) = M(u) + a(v) · X(u) + b(v) · Y(u), with M, X and Y fitted along u from the exact cross sections and (a, b) a planar curve fixed for the whole surface (`SectionProfile`). A section whose curve changes its shape along the edge is a *net*: its control points in v are the fitted data. The frame of a profile is chosen so that the shape of the section in it does not change:
 
 | Section | M | X | Y | profile (a(v), b(v)) | places of the contact points | range of v |
 |---|---|---|---|---|---|---|
@@ -214,14 +215,11 @@ Consequences:
 
 **The width.** The cross section of a width at u is the ball of radius r whose contact points lie w apart: Newton on g(r) = |A(r) − B(r)| − w, each step the solve of the system of the radius r from the unknowns of the step before, g′(r) = ĝ · (A_r − B_r) with the motion of the contact points per radius at fixed u, x_r = −F_x⁻¹ F_r, F_r = (σ_A n_A − σ_B n_B, σ_A n_A · T); it starts from the radius of the planar wedge of the normals at the predicted contact points, w / |σ_A n_A − σ_B n_B| (`BallSize::radius_of_width` in vector form). The rates of the fit come from g′(u) = w′: r′ = (w′ − ĝ · (A_u − B_u)) / (ĝ · (A_r − B_r)); for the plane of a circle, which leans where the radius changes, also r″ from g″(u) = w″, with g″ = ĝ · D″ + (|D′|² − (ĝ · D′)²) / |D| and D″ linear in r″ through x″ = x″₀ + x_r r″.
 
-**The net of the curvature-continuous section (designed, not built).** The section of Principle 2 changes its shape with the angle between the supports and with their curvatures, so it is a net: S(u, v) = Σⱼ Nⱼ(v) · Pⱼ(u), the control points Pⱼ of its B-spline fitted along u, the B-spline basis Nⱼ fixed for the surface. That needs its knots in v fixed for the surface, which the knots at the fractions of the lengths of the layout (Steps, 4, as first written) are not: they move along u wherever the supports curve at the springs, and the surface would then have its joints of C2 along curves of the parameter plane instead of lines of constant v, which neither its patches nor its bounds nor the joints every other surface reports (`SurfaceEval::singularities`) can carry. So:
+**The curvature-continuous net.** The [signed-off implementation plan](fillet-curvature.md) specifies the construction, boundary cases, cost and acceptance tests. The reference Curve is the existing folded section at each station, with its parameter normalized to [−1, 1]. Its Hermite intervals have widths 2Lᵢ/T for total layout length T. The fold retains its exact geometry.
 
-- **The knots lie at the shares of the band that the pieces take on a wedge of planes,** where the springs have no curvature and the layout is symmetric: the transitions shape / (1 + shape) each, the middle (1 − shape) / (1 + shape) (the knots of the earlier application), in v ∈ [−1, 1] at (shape − 1) / (1 + shape) and (1 − shape) / (1 + shape); at shape 1 the one inner knot 0.
-- **Each piece is the Hermite polynomial between the jets of its ends with the speed of a common rate**, the derivative by v of length T / 2 at every node, T the sum of the lengths of the layout: the pieces join C2 (C3) in v, and on a wedge of planes the curve is the one of Principle 2, item 4, whose speeds there are the lengths of the pieces. Where a spring curves, the speeds differ from the lengths of the pieces by the asymmetry of the layout, and the curve with them; it keeps every property of Principle 2 (the springs, the tangent and the curvature of the traces, the joints with the curvature κ and the turn shape · θ of the transitions), only the parametrization of its pieces changes.
-- **The fold takes the same rule** (the knots at the shares of the band times T, the jets in v by arc length), so that the extrusion and the sweep stay the special case of the net, equal within the accuracy of the fit. The folded curves of the part tests change nowhere: their springs lie on planes or on cylinders whose traces in the planes of the sections are lines.
-- **The reach beyond the springs** is `CURVATURE_REACH` of the share of the end piece, the same at every u; where the continued pieces do not stay a regular curve at a place the cross sections end there.
-- **The fit carries the control points** (12 of the quintic, 16 of the septic, 9 and 12 without a middle) with the parameters of the contact points, a point type of its own; their rates along u come from the rates of the springs, of the centre and of the jets of the traces, and of the layout by the implicit function theorem (one solve with its Jacobian).
-- **With `g3` the net needs the rate of the rate of curvature of the traces along u,** the fourth derivatives of the supports, which no surface gives (`MAX_DERIVATIVE_ORDER` is 3): a G3 section that does not fold stays `Unsupported.Surface` until the surfaces give that order.
+The net S(u, v) = Σⱼ Nⱼ(v) · Pⱼ(u) uses a common C2 quintic basis Nⱼ within each deterministic chunk. The initial inner knots are ±(1 − shape)/(1 + shape), with one inner knot at zero for shape 1. Refine the basis to bound the deviation from the reference, holding both spring jets through second order at the stations. Assigning the wedge intervals directly to the reference Hermite pieces can [introduce a second support intersection](fillet-curvature.md#a-second-intersection-on-a-regular-input).
+
+Fit the controls and support parameters along u with their rates. Verify the continued domain, the final Surface and both trimmed contacts over their intervals. The station constraints alone do not establish G2 between stations. Procedural G3 would require fourth support derivatives for the motion of the curvature rate. The available order is three.
 
 **Cases.**
 
@@ -234,7 +232,8 @@ Consequences:
 | 5 | the apex of a conic is not decided at a place (its tangents almost parallel, as `ConicArc::of_ball` decides) | no cross section there: the cross sections end, `TooBig` at the place, as for the fold |
 | 6 | a conic or a width where the supports become tangent | `CannotRunOut` (phase A, `shrinks_where_tangent`), as for the fold |
 | 7 | the fold of a conic or of a width (extrusion, sweep, cylinder, torus) | the special case: equal to the profile surface within the accuracy of the fit, tested against it |
-| 8 | the curvature-continuous section on supports without symmetry | the net (above); `Unsupported.Surface` until it is built |
+| 8 | G2 on regular Surface supports without symmetry | [bounded net](fillet-curvature.md), currently `Unsupported.Surface` until built |
+| 9 | G3 without a fold | `Unsupported.Surface` |
 
 ### New and changed functions, by crate
 
@@ -295,7 +294,7 @@ Nothing new is needed in pm-numerics: the quadrature of a transition is `gauss_l
 | section | closed form | the layout: Newton on 3 unknowns, a few steps, each step two transitions integrated over `CURVATURE_LAYOUT_NODES` nodes and once more per column of the Jacobian: some hundreds of sine and cosine evaluations | the circle with r from one more equation |
 | folded surface | cylinder or torus | extrusion or sweep of a 3-piece quintic (12 control points; 16 for the septic) | cylinder or torus |
 | phase C on a folded band | closed forms against planes and cylinders | intersections with a NURBS extrusion (curve against plane) or sweep: more than closed forms, far less than a fitted surface | as the circle |
-| procedural | the march and the fit | the same, plus the layout and its derivatives per station | the same, one more unknown |
+| procedural | the march and the fit | the layout, station rates, [two fits and interval checks](fillet-curvature.md#cost-and-exit-criteria) | the same, one more unknown |
 
 ## UI
 
@@ -354,7 +353,8 @@ No field from `located` is needed beyond the Edges, which every fillet uses.
   - equal to the Hermite pieces at sample points;
   - the septic C3 with `g3`.
 - **`curvature_spring_ratio`:** increasing; 1.080, 1.416 and 1.870 at the shapes 0.1, 0.5 and 1; the spring distance on planes R·cot(φ/2) at 90° and 60° (the old test `spring_distance_shown_is_measured`).
-- **The band is G2 to a support:** on the folded and on the procedural surface, the normal curvature of the band across a spring curve equals that of the support there, at samples along it, on a plane and on a cylinder; with `g3` its rate.
+- **G2 at the springs.** Compare folded and procedural G2 over both contact intervals using the [acceptance criteria](fillet-curvature.md#cost-and-exit-criteria). Check the curvature rate for folded G3. Verify that procedural G3 remains unsupported.
+
 - **Chord width:**
   - r = w/(2·sin(θ/2)) on planes;
   - |A − B| = w at every station on an Edge whose angle varies (a cylinder meeting an inclined plane);
@@ -394,7 +394,8 @@ What the build changed against the text above, and why:
 - **The hint `fillet.curvatureHint`** ends with "Corners where three such rounds meet are not built yet." in place of the old application's sentence on G1 corners, which would promise what `Unsupported.Vertex` refuses.
 - **The cost of the curvature-continuous band.** Measured with `pm-testing run --perf --jobs 1` (median of 5): one Edge of a block 6.9 ms against 0.5 ms for the circle, G3 7.8 ms, the rim of a hole 0.4 ms (no ends), the propagated rim of lines and arcs 18.8 ms against 1.4 ms. The walkthrough (`curvature-continuous`) shows where it goes: the first cut of the band with an end face, while the ends are sought, is traced (`ssi.no-closed-form`, 129 points), and the later cuts of the same band with the same faces take the closed form of a plane across an extrusion. The conic band on the same Edge (`edge-of-a-block-rounded-with-a-parabola`) costs alike. Why the closed form declines the first cut is open.
 - **The procedural conic** ("Stage 4") is the profile of the folded conic in the frame of its contact points and apex, the same arc as the fold within the accuracy of the fit (`the_procedural_conic_along_the_edge_of_a_box_is_its_extrusion`, `…_about_the_rim_of_a_cylinder_is_its_sweep`). Its part tests, `oblique-rim-of-a-cylinder-rounded-with-a-parabola` and `…-with-a-hyperbola` (rho 0.5 and 0.8 on the rim of a cylinder cut at 45° to its axis), agree with the earlier kernel to 2·10⁻¹¹ of the volume. The old files of the conic that did not fold (`p09-oblique-rim` and the three copies of `conic-round-adds-volume`, the rim of a cylinder cut at 15° to its axis) now end in `TooBig` at the sharp end of the rim, where the round of the circle of the same ball ends alike: a limit of the ball and its trim, not of the conic.
-- **The net of the curvature-continuous section is not built** ("Stage 4"): the four old files whose curvature-continuous fillets do not fold (`classa-fillet-g2`, `p06-mouse-freeform`, `p10-step-corner`, `shell-crosses-itself-demo-part`) still end in `Unsupported.Surface`.
+- **The curvature-continuous net is pending.** The [compatibility cases](fillet-curvature.md#compatibility-scope) cover six recorded Surface stops across four distinct feature prefixes. Track Vertex and intersection failures separately.
+
 - **The part tests** (Tests, Part tests) are under `kernel/parts/fillet`, their volumes, areas and centroids checked by hand with the layout solved anew outside the kernel:
   1. `edge-of-a-block-rounded-curvature-continuous` and `…-g3`.
   2. `rim-of-a-hole-rounded-curvature-continuous`.
