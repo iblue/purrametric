@@ -1,0 +1,13 @@
+description = "A drafted cut crosses the lofted grip close to a rim. The cut must leave one solid, with a single Edge along each intersection of the grip and a side of the cut."
+
+# The cut removes 218.39 mm³ from the ribbed shell and leaves the five existing holes open. Its sides add six Faces.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 90
+edges = 202
+vertices = 116
+genus = 5
+volume = 57404.38231619739
+area = 58367.03734142931
+centroid = [-1.251206783478434, -22.122110126464328, 18.93212877835917]

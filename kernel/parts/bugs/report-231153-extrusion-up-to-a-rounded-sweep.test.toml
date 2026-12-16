@@ -1,6 +1,13 @@
-# The failure only: the body before Extrude 1, a swept and rounded profile, has no closed form here.
-description = "Bug report 2026-11-15-231153: a sweep rounded r 11 on eight edges, an extrusion up to the next face added to it. The classification of a point one period away from a strip of a round raised a bug, then the end of the extrusion on a round did not close a ring with it and its intersection failed with Coincident. It fails now where the end of the extrusion on a torus meets a round that touches the torus along its contact edge, of which only the end vertex lies on that face: two surfaces that touch along a curve the intersection is not told and no crest gives. The intersection leaves the whole region undecided (a touch along a curve is no failure of the intersection of two surfaces), and the intersection of the faces fails with NotConverged there, where it failed with Tangential before."
+description = "A sweep rounded at 11 mm on eight Edges receives an up-to-next Extrude from a plane at z = 128 mm. An end Face lies on the torus and reaches the adjacent round at a Vertex. The post must join the sweep."
 
-[fails]
-feature = "Extrude 1"
-error = "Operation.Boolean.IntersectionFailed.NotConverged"
+# The rounded sweep alone has a volume of 633,481.99 mm³. One solid remains after adding the four sides and the start Face. The STL closes and its volume agrees with the solid.
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 36
+edges = 90
+vertices = 56
+genus = 0
+volume = 2468994.208133322
+area = 114059.32625944407
+centroid = [-64.30822640761905, 9.616469819868351, 62.061186054684434]

@@ -1,0 +1,436 @@
+{
+  "test": "bugs/report-130238-drafted-posts-up-to-next",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 46,
+      "edges": 102,
+      "vertices": 58,
+      "genus": 0,
+      "volume": 58102.26917887614,
+      "area": 57431.8076946643,
+      "centroid": [
+        -0.5794116153160793,
+        -22.46246861407014,
+        18.928536351426985
+      ],
+      "min": [
+        -138.7419549880877,
+        -203.1714781461333,
+        -3.4157890065375676
+      ],
+      "max": [
+        108.8216817090868,
+        96.12862561919275,
+        43.17539372011843
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 8 / Circle 1)",
+        "Extrude 1 · Side(Sketch 8 / Circle 2)",
+        "Extrude 1 · Side(Sketch 8 / Circle 3)",
+        "Extrude 1 · Side(Sketch 8 / Circle 4)",
+        "Extrude 1 · Side(Sketch 8 / Circle 5)",
+        "Extrude 1 · Side(Sketch 8 / Circle 6)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Left)›)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 2 Left)›)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 3 Left)›)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 4 Left)›)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 5 Left)›)",
+        "Extrude 1 · Start(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 6 Left)›)",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))))›",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2)))",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))))›",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3)))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›)",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))))›)",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))))›)",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1), Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))) ‹Fillet 1: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›)",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›)",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›)",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))))›)",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3), MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›))›)",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))",
+        "Hollow 1 · Offset(PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1))",
+        "Loft 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1)",
+        "Loft 1 · Side(Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2)",
+        "Loft 1 · Side(Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3)",
+        "MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›)",
+        "MeowNurbs 1 · Face(Revolve 1 · StartEdge(Sketch 1 / InterpolatingSpline 1), Loft 1 · SideEdge(Sketch 2 / SketchPoint 2, Sketch 3 / SketchPoint 2, Sketch 4 / SketchPoint 2), Loft 1 · SideEdge(Sketch 2 / SketchPoint 10, Sketch 3 / SketchPoint 10, Sketch 4 / SketchPoint 10), PlanarSurface 1 · Copy(Sketch 5 / Line 1), PlanarSurface 2 · Copy(Sketch 6 / Line 1), PlanarSurface 3 · Copy(Sketch 7 / Line 1), Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 1›, Revolve 1 · EndEdge(Sketch 1 / InterpolatingSpline 1) ‹TrimSurface 2: Piece, Rank 2›) ‹Hollow 1: Twin›",
+        "PlanarSurface 1 · Face(Sketch 5 / Line 1, Sketch 5 / Arc 1, Sketch 5 / Arc 2, Sketch 5 / Arc 3)",
+        "PlanarSurface 2 · Face(Sketch 6 / Line 1, Sketch 6 / Arc 1)",
+        "PlanarSurface 3 · Face(Sketch 7 / Line 1, Sketch 7 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / InterpolatingSpline 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "MatrixRounds": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 357,
+        "MatrixRounds": 110,
+        "Projections": 56,
+        "QuadratureIntervals": 6,
+        "SurfaceEvaluations": 140
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 18,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 20,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 20,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 42511,
+        "Fits": 9,
+        "MatrixRounds": 2847,
+        "NewtonSolves": 16,
+        "NewtonSteps": 24,
+        "Projections": 25,
+        "QuadratureIntervals": 12,
+        "RootSteps": 28633,
+        "SurfaceEvaluations": 23900
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 8700,
+        "NewtonSolves": 16,
+        "NewtonSteps": 24,
+        "Projections": 25,
+        "SurfaceEvaluations": 3044
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 22,
+        "Classifications": 15,
+        "CurveEvaluations": 18625,
+        "CurveSurfaceIntersections": 9,
+        "FaceIntersections": 3,
+        "IsolationParts": 484,
+        "LeafCopies": 38,
+        "MarchingSteps": 67,
+        "NewtonSolves": 558,
+        "NewtonSteps": 970,
+        "NotConverged": 1,
+        "Projections": 139,
+        "RootSteps": 21143,
+        "SubdivisionPairs": 185,
+        "SurfaceEvaluations": 12900,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "TrimSurface 2",
+      "counters": {
+        "CandidatePairs": 22,
+        "Classifications": 13,
+        "CurveEvaluations": 16057,
+        "CurveSurfaceIntersections": 9,
+        "FaceIntersections": 3,
+        "IsolationParts": 534,
+        "LeafCopies": 9,
+        "MarchingSteps": 66,
+        "NewtonSolves": 571,
+        "NewtonSteps": 932,
+        "Projections": 217,
+        "RootSteps": 21273,
+        "SubdivisionPairs": 185,
+        "SurfaceEvaluations": 12611,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteBody 1",
+      "counters": {
+        "LeafCopies": 9
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 68,
+        "CurveEvaluations": 148056,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 6,
+        "LeafCopies": 39,
+        "MatrixRounds": 722,
+        "NewtonSolves": 14532,
+        "NewtonSteps": 22349,
+        "NotConverged": 15,
+        "Projections": 10537,
+        "RootSteps": 1403,
+        "SurfaceEvaluations": 40982
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 14
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 190,
+        "Projections": 36,
+        "SurfaceEvaluations": 52
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 2",
+      "counters": {
+        "CurveEvaluations": 87,
+        "Projections": 2,
+        "SurfaceEvaluations": 30
+      }
+    },
+    {
+      "feature": "Plane 5",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 3",
+      "counters": {
+        "CurveEvaluations": 87,
+        "Projections": 2,
+        "SurfaceEvaluations": 30
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "BandParts": 34,
+        "CandidatePairs": 120,
+        "CurveEvaluations": 14233,
+        "CurveSurfaceIntersections": 18,
+        "Fits": 1,
+        "LeafCopies": 28,
+        "MatrixRounds": 5,
+        "NewtonSolves": 396,
+        "NewtonSteps": 363,
+        "Projections": 599,
+        "RootSteps": 516,
+        "SurfaceEvaluations": 6805
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 846,
+        "NewtonSolves": 23,
+        "NewtonSteps": 22,
+        "Projections": 92,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "Knit 4",
+      "counters": {
+        "BandParts": 52,
+        "CandidatePairs": 152,
+        "Classifications": 3,
+        "CurveEvaluations": 10743,
+        "CurveSurfaceIntersections": 22,
+        "LeafCopies": 38,
+        "NewtonSolves": 419,
+        "NewtonSteps": 445,
+        "Projections": 595,
+        "RootSteps": 239,
+        "SurfaceEvaluations": 4759
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 19623,
+        "IsolationParts": 478,
+        "LeafCopies": 86,
+        "MarchingSteps": 291,
+        "NewtonSolves": 1262,
+        "NewtonSteps": 968,
+        "Projections": 293,
+        "QuadratureIntervals": 364,
+        "RootSteps": 587,
+        "SurfaceEvaluations": 18700,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 1,
+        "BlendSections": 8416,
+        "Classifications": 60,
+        "CurveEvaluations": 267528,
+        "CurveSurfaceIntersections": 96,
+        "Fits": 57,
+        "IsolationParts": 236,
+        "LeafCopies": 70,
+        "MarchingSteps": 325,
+        "MatrixRounds": 24164,
+        "NewtonSolves": 23639,
+        "NewtonSteps": 14381,
+        "NotConverged": 15,
+        "Projections": 7621,
+        "QuadratureIntervals": 19,
+        "RootSteps": 144515,
+        "SurfaceEvaluations": 192891,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 20,
+        "BlendSections": 2289,
+        "Classifications": 52,
+        "CurveEvaluations": 97060,
+        "CurveSurfaceIntersections": 59,
+        "Fits": 40,
+        "IsolationParts": 178,
+        "LeafCopies": 74,
+        "MarchingSteps": 144,
+        "MatrixRounds": 6685,
+        "NewtonSolves": 7607,
+        "NewtonSteps": 5096,
+        "NotConverged": 19,
+        "Projections": 3936,
+        "RootSteps": 28626,
+        "SurfaceEvaluations": 67188,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "BandParts": 198,
+        "BlendSections": 10503,
+        "CandidatePairs": 825,
+        "Classifications": 235,
+        "CurveEvaluations": 1345871,
+        "CurveSurfaceIntersections": 405,
+        "FaceIntersections": 128,
+        "Fits": 41,
+        "IsolationParts": 74805,
+        "LeafCopies": 53,
+        "MarchingSteps": 2496,
+        "MatrixRounds": 27344,
+        "NewtonSolves": 115244,
+        "NewtonSteps": 214710,
+        "NotConverged": 2311,
+        "Projections": 40883,
+        "QuadratureIntervals": 2470,
+        "RootSteps": 268770,
+        "SubdivisionPairs": 148825,
+        "SurfaceEvaluations": 1766169,
+        "SurfaceIntersections": 140,
+        "UncertainRegions": 3
+      }
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 24
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 2279,
+        "CandidatePairs": 484,
+        "Classifications": 398,
+        "CurveEvaluations": 337078,
+        "CurveSurfaceIntersections": 274,
+        "FaceIntersections": 201,
+        "Fits": 52,
+        "IsolationParts": 1526,
+        "LeafCopies": 26,
+        "MarchingSteps": 2410,
+        "MatrixRounds": 21021,
+        "NewtonSolves": 8511,
+        "NewtonSteps": 7112,
+        "NotConverged": 12,
+        "Projections": 15618,
+        "RootSteps": 150577,
+        "SubdivisionPairs": 10244,
+        "SurfaceEvaluations": 530250,
+        "SurfaceIntersections": 154
+      }
+    }
+  ]
+}

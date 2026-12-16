@@ -442,6 +442,7 @@ impl Table {
                 let joined = table.joined_faces(world);
                 faces.retain(|&(a, b)| !joined.contains(&(a.min(b), a.max(b))));
             }
+            table.retain_possible_cuts(world, participants, &mut faces);
             let table_now = &table;
             let asked = map_slots_until(
                 Module::Operations,
@@ -470,6 +471,61 @@ impl Table {
             })?;
             Ok(table)
         })
+    }
+
+    /// Excludes pairs whose interiors are disjoint by the embedding of a participant. On identical
+    /// Surfaces, the connected interior of one Face lies inside the other if one interior point does
+    /// and no boundary of the other runs through that interior. Such a boundary would have a section
+    /// on the Face from phase 2, including where a whole hole lies inside it.
+    ///
+    /// The containing Face is then the only Face of that participant whose interior can meet this one.
+    /// Keep that pair for coincidence. All contacts with its neighbours are already events or sections.
+    /// The proof applies only within the loops and says nothing about continued Faces.
+    ///
+    /// # Preconditions
+    /// Sections have been indexed for all participants.
+    ///
+    /// # Cost
+    /// One Surface comparison per candidate. For each identical pair the sections of the pair and
+    /// at most two interior points and classifications. Space linear in the containments found.
+    fn retain_possible_cuts(&self, world: &World, participants: &Participants, faces: &mut Vec<(FaceId, FaceId)>) {
+        let mut within = BTreeMap::new();
+        for &(a, b) in faces.iter() {
+            if world.face(a).surface() != world.face(b).surface() {
+                continue;
+            }
+            let [pa, pb] = [a, b].map(|f| side(participants.of_face(f)));
+            if pa == pb
+                || participants.list[pa.0].continued.contains_key(&a)
+                || participants.list[pb.0].continued.contains_key(&b)
+            {
+                continue;
+            }
+            let sections = self.sections_on(a, b);
+            for (inner, outer, participant) in [(a, b, pb), (b, a, pa)] {
+                let crossed = || {
+                    sections.iter().any(
+                        |&i| matches!(self.sections[i].partner, SectionPartner::OnFace { face, .. } if face == inner),
+                    )
+                };
+                if participants.list[participant.0].embedded
+                    && !crossed()
+                    && let Some(uv) = world.face(inner).inner_points().next()
+                    && world.face(outer).try_classify(uv) == Some(Containment::Inside)
+                {
+                    within.insert((inner, participant), outer);
+                }
+            }
+        }
+        if !within.is_empty() {
+            let possible = |a, b| {
+                let p = side(participants.of_face(b));
+                within
+                    .get(&(a, p))
+                    .is_none_or(|&f| f == b || participants.list[p.0].continued.contains_key(&b))
+            };
+            faces.retain(|&(a, b)| possible(a, b) && possible(b, a));
+        }
     }
 
     /// The pairs of faces, the smaller first, that a section of two boundary edges (each with one lane) joins: the
@@ -2681,10 +2737,27 @@ mod tests {
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
         let b = block(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
-        let faces = world.faces_of_bodies(&[a, b]);
+        assert_embedded_answers(&world, world.faces_of_bodies(&[a, b]));
+    }
+
+    #[test]
+    fn embedded_faces_give_the_same_cuts_with_full_and_partial_overlap() {
+        // With the same frame at the bottom of both blocks, one bottom lies in the other until the
+        // narrow block grows beyond the wide one. Their sides share parts of two Edges in both cases.
+        for length in [1.0, 3.0] {
+            let mut world = World::new();
+            let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+            let b = block(&mut world, 2, Vec3::ZERO, Vec3::new(length, 1.0, 1.0));
+            let faces = world.faces_of_bodies(&[a, b]);
+            assert_embedded_answers(&world, faces.clone());
+            assert_embedded_answers(&world, faces.into_iter().rev().collect());
+        }
+    }
+
+    fn assert_embedded_answers(world: &World, faces: Vec<Vec<FaceId>>) {
         let table = |embedded: &[bool]| {
-            let participants = Participants::new(&world, specs(faces.clone(), embedded));
-            Table::build(&world, &participants, Neighbours::Intersected).expect("blocks in general position")
+            let participants = Participants::new(world, specs(faces.clone(), embedded));
+            Table::build(world, &participants, Neighbours::Intersected).expect("the blocks have regular intersections")
         };
         let (skipped, asked) = (table(&[true, true]), table(&[false, false]));
         assert_eq!(asked.events, skipped.events);

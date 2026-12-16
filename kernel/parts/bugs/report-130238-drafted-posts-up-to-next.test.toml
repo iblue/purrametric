@@ -1,0 +1,13 @@
+description = "Six drafted circular posts extend up to the inside of a hollow shell. Their ends follow the wall and the tangent round on the grip. All six must join the shell."
+
+# Before the posts the shell has 34 Faces and a volume of 53,595.08 mm³. Each post adds a side and a cap. Together they add 4,507.19 mm³ without closing a cavity.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 46
+edges = 102
+vertices = 58
+genus = 0
+volume = 58102.26917887614
+area = 57431.8076946643
+centroid = [-0.5794116153160793, -22.46246861407014, 18.928536351426985]

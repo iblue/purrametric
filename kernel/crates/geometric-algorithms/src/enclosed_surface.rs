@@ -101,7 +101,7 @@ impl<'s> EnclosedSurface<'s> {
         let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
             return true;
         };
-        if Self::boxes_apart(a, self.distance, b, other.distance, tol) {
+        if Self::boxes_apart((a, self.distance), (b, other.distance), tol, |_, _| false, |_, _| false) {
             return true;
         }
 
@@ -124,8 +124,83 @@ impl<'s> EnclosedSurface<'s> {
             )
     }
 
+    /// Whether the parts of two Surfaces inside their trims lie more than `tol` apart.
+    /// First tries the complete ranges. Where they may meet, reuses their trees and discards a node before
+    /// subdivision if its whole parameter rectangle lies outside the trim.
+    ///
+    /// # Parameters
+    /// - `other` and `tol` as for [`Self::is_apart_from`].
+    /// - `outside` and `outside_other` prove exclusion on this Surface and the other, respectively.
+    ///
+    /// # Returns
+    /// True proves separation. False leaves contact possible.
+    ///
+    /// # Preconditions
+    /// `tol` is positive and finite. Each predicate returns true only for rectangles disjoint from the
+    /// part in use, including its boundary and tolerance. It returns false for an undecided rectangle.
+    ///
+    /// # Errors
+    /// None. Exhausting the subdivision budget leaves the question open.
+    ///
+    /// # Cost
+    /// [`Self::is_apart_from`] and at most one more traversal with the same pair limit. At most one trim
+    /// query per node in that traversal and one byte per node up to the last queried index on each side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::EnclosedSurface;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // The same square, restricted to two disjoint strips in u.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes")));
+    /// let square = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+    /// let mut a = EnclosedSurface::new(&plane, square);
+    /// let mut b = EnclosedSurface::new(&plane, square);
+    /// assert!(a.is_apart_on(&mut b, LINEAR_RESOLUTION, |p| p.min.x > -0.5, |p| p.max.x < 0.5));
+    /// ```
+    pub fn is_apart_on(
+        &mut self,
+        other: &mut EnclosedSurface<'_>,
+        tol: f64,
+        outside: impl FnMut(Box2) -> bool,
+        outside_other: impl FnMut(Box2) -> bool,
+    ) -> bool {
+        if self.is_apart_from(other, tol) {
+            return true;
+        }
+        let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
+            return true;
+        };
+        Self::boxes_apart(
+            (a, self.distance),
+            (b, other.distance),
+            tol,
+            Self::cached(outside),
+            Self::cached(outside_other),
+        )
+    }
+
+    /// Memoizes a trim query by node for one traversal. A node can meet many nodes of the opposite tree.
+    /// The tree persists across calls but the trim and the tolerance may change.
+    fn cached(mut outside: impl FnMut(Box2) -> bool) -> impl FnMut(usize, Box2) -> bool {
+        let mut answers = Vec::new();
+        move |i, piece| {
+            if i >= answers.len() {
+                answers.resize(i + 1, None);
+            }
+            *answers[i].get_or_insert_with(|| outside(piece))
+        }
+    }
+
     /// The spatial lower bound for two independently subdivided patches, including unrelated Surfaces.
-    fn boxes_apart(a: &mut Tree<'_>, da: Option<f64>, b: &mut Tree<'_>, db: Option<f64>, tol: f64) -> bool {
+    fn boxes_apart(
+        (a, da): (&mut Tree<'_>, Option<f64>),
+        (b, db): (&mut Tree<'_>, Option<f64>),
+        tol: f64,
+        mut outside_a: impl FnMut(usize, Box2) -> bool,
+        mut outside_b: impl FnMut(usize, Box2) -> bool,
+    ) -> bool {
         let min_size = MIN_FEATURE_FACTOR * tol;
         let mut pairs = vec![[Tree::ROOT, Tree::ROOT]];
         let mut laid_out = 1;
@@ -163,6 +238,16 @@ impl<'s> EnclosedSurface<'s> {
             // their own patches before subdividing either piece.
             if a.refresh(i) | b.refresh(j) {
                 pairs.push([i, j]);
+                continue;
+            }
+            // Only the node about to split needs a trim query. Keeping a node of the other tree
+            // unnecessarily can cost more pairs but cannot prove a false separation.
+            let outside = if splits_b {
+                outside_b(j, b.piece(j))
+            } else {
+                outside_a(i, a.piece(i))
+            };
+            if outside {
                 continue;
             }
             let before = pairs.len();
@@ -233,11 +318,11 @@ mod tests {
             let mut a = EnclosedSurface::new(&base, region());
             let mut b = EnclosedSurface::new(&wall, inner);
             assert!(!EnclosedSurface::boxes_apart(
-                a.tree.as_mut().unwrap(),
-                a.distance,
-                b.tree.as_mut().unwrap(),
-                b.distance,
+                (a.tree.as_mut().unwrap(), a.distance),
+                (b.tree.as_mut().unwrap(), b.distance),
                 LINEAR_RESOLUTION,
+                |_, _| false,
+                |_, _| false,
             ));
             assert!(a.is_apart_from(&mut b, LINEAR_RESOLUTION));
             assert!(b.is_apart_from(&mut a, LINEAR_RESOLUTION));
@@ -275,6 +360,24 @@ mod tests {
         let mut plane = EnclosedSurface::new(&across, Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0)));
         assert!(!EnclosedSurface::new(&base, region()).is_apart_from(&mut plane, LINEAR_RESOLUTION));
         assert!(!apart(&base, &base, LINEAR_RESOLUTION));
+    }
+
+    #[test]
+    fn trims_exclude_only_the_crossings_outside_the_parts_in_use() {
+        let base = twisted();
+        let frame = Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let across = Surface::Plane(Plane::new(frame));
+        let mut a = EnclosedSurface::new(&base, region());
+        let mut b = EnclosedSurface::new(&across, Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0)));
+        let below = |p: Box2| p.min.y > 5.0;
+        let whole = |_| false;
+        let tol = LINEAR_RESOLUTION;
+        assert!(a.is_apart_on(&mut b, tol, below, whole));
+        assert!(b.is_apart_on(&mut a, tol, whole, below));
+        assert!(!a.is_apart_on(&mut b, tol, |p| p.min.y > 10.0, whole));
+        assert_eq!(a.is_apart_on(&mut b, tol, whole, whole), a.is_apart_from(&mut b, tol));
+        let bottom = Box2::new(region().min, Vec2::new(region().max.x, 5.0));
+        assert!(EnclosedSurface::new(&base, bottom).is_apart_from(&mut b, tol));
     }
 
     #[test]

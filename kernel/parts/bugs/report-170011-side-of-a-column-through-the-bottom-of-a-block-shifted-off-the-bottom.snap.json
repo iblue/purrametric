@@ -81,20 +81,20 @@
       "feature": "MoveFace 6",
       "counters": {
         "CandidatePairs": 770,
-        "Classifications": 527,
-        "CurveEvaluations": 10965,
+        "Classifications": 574,
+        "CurveEvaluations": 10126,
         "CurveSurfaceIntersections": 185,
-        "FaceIntersections": 78,
-        "IsolationParts": 5566,
+        "FaceIntersections": 16,
+        "IsolationParts": 1562,
         "LeafCopies": 48,
         "NewtonSolves": 55,
-        "NewtonSteps": 292,
+        "NewtonSteps": 232,
         "NotConverged": 22,
-        "Projections": 5210,
+        "Projections": 3839,
         "QuadratureIntervals": 75,
-        "RootSteps": 20,
-        "SurfaceEvaluations": 16572,
-        "SurfaceIntersections": 82
+        "RootSteps": 18,
+        "SurfaceEvaluations": 16346,
+        "SurfaceIntersections": 20
       }
     }
   ]

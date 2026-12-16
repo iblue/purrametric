@@ -1,0 +1,13 @@
+description = "The end Face of a hollow shell turns and moves. The barrel Surface crosses the inner grip round outside the remaining barrel Face. The change preserves the topology of the shell."
+
+# The original and edited shells each have 34 Faces, 88 Edges and 56 Vertices. The edited solid and its mass properties agree with those from the full Surface search.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 34
+edges = 88
+vertices = 56
+genus = 0
+volume = 53811.92373177388
+area = 55393.46026604951
+centroid = [-1.897927424398091, -22.056641948958244, 19.572494345013308]

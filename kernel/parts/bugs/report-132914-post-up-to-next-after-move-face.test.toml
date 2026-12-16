@@ -1,0 +1,13 @@
+description = "After moving the end Face, one circular post extends up to the inside of the shell across the tangent Edge between the wall and the grip round. The post must join the shell."
+
+# The moved shell has 34 Faces and a volume of 53,811.92 mm³. The post adds a side and a cap and increases the volume by 914.98 mm³.
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 36
+edges = 92
+vertices = 58
+genus = 0
+volume = 54726.90316161719
+area = 55892.3206439131
+centroid = [-1.0308641653493993, -22.18687618759595, 19.445637137675334]

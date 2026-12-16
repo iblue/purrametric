@@ -77,6 +77,14 @@ Opening this part once with `pm-testing open` in the native development profile 
 
 The [construction of a sharp Edge](hollow.md#edges-from-their-neighborhood) still needs an interior point to start tracing. For the inner Edge at the slot end, `MeetingPoint::beside_feet` finds a point in each of the two end planes and returns `NotConverged` in all three interior planes. Two successive moves of 31 mm on the same Face build a solid, as do moves of 50 mm and 12 mm. Both results have 10 Faces, 24 Edges, 16 Vertices, one through hole and a volume of 107,469.984 mm³ to the nearest 0.001 mm³. The failure in a single move therefore gives no bound on how far that Face can go.
 
+### Turning the end of a hollow shell
+
+In the [hollow shell](../kernel/parts/bugs/report-132750-move-the-end-of-a-hollow-shell.test.toml), the barrel Surface meets the inner round in the opening for the grip. Subdivision of the full Surfaces cannot prove separation. Where it leaves a possible crossing, [the search](../kernel/crates/geometric-algorithms/src/enclosed_surface.rs) reuses the subdivision trees and asks whether the whole parameter rectangle of a node lies outside the trimmed Face. Each answer is valid for one pair of Faces and its tolerance. An undecided rectangle stays in the search.
+
+For Move Face 2 at −34°, this reduced Face intersections from seven to three and subdivision pairs from 47,930 to 2,528. Classifications rose from 23 to 270. The Body snapshot stayed identical.
+
+For the preview measurement, open the part on the native development server and alternate −33° and −34° three times in the same session, keeping the 2 mm shift, 0.0625 mm chord tolerance and 0.2 radian angle. Measure each request through receipt of the complete binary reply on localhost. The median for −34° fell from 2,957.9 ms to 563.1 ms compared with `2e7f2254d`. The lengths and checksums of all six replies matched.
+
 ## How to measure
 
 In `kernel/`, with `<names>` the 741 tests (the part tests of commit `9b7a606ac`):

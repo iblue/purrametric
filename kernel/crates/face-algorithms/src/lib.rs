@@ -1410,7 +1410,7 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn lies_beside(self, uv: Box2, tol: f64) -> bool {
-        classify::lies_beside(self, uv, tol)
+        classify::lies_beside(self, uv, tol, None)
     }
 
     fn intersection_tolerance(self, other: FaceRef<'_>) -> f64 {

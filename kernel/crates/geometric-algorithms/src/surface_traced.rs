@@ -380,6 +380,17 @@ struct RimLine {
 }
 
 impl RimLine {
+    /// The line at `bound` of the parameter rectangle `range`.
+    fn at_bound(side: Side, range: Box2, bound: SurfaceSide) -> Self {
+        let (line, at) = match bound {
+            SurfaceSide::UMin => (ParameterAxis::V, range.min.x),
+            SurfaceSide::UMax => (ParameterAxis::V, range.max.x),
+            SurfaceSide::VMin => (ParameterAxis::U, range.min.y),
+            SurfaceSide::VMax => (ParameterAxis::U, range.max.y),
+        };
+        Self { side, axis: line, at }
+    }
+
     /// The point of the parameter plane of the surface of the line at the parameter `t` along it.
     fn uv_at(&self, t: f64) -> Vec2 {
         Vec2::ZERO
@@ -445,16 +456,11 @@ fn rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = Rim> {
 /// the boundary of the patch of the piece that approximates it.
 fn patch_rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = (Rim, SurfaceSide)> {
     SurfaceSide::ALL.into_iter().map(move |bound| {
-        let (line, at) = match bound {
-            SurfaceSide::UMin => (ParameterAxis::V, own.min.x),
-            SurfaceSide::UMax => (ParameterAxis::V, own.max.x),
-            SurfaceSide::VMin => (ParameterAxis::U, own.min.y),
-            SurfaceSide::VMax => (ParameterAxis::U, own.max.y),
-        };
-        let axis = line.index();
+        let line = RimLine::at_bound(side, own, bound);
+        let axis = line.axis.index();
         (
             Rim {
-                line: RimLine { side, axis: line, at },
+                line,
                 t0: own.min.component(axis),
                 t1: own.max.component(axis),
                 other,
@@ -871,6 +877,16 @@ const TANGENCY_CANDIDATE_ANGLE: f64 = 1.0 / 16.0;
 /// overlap while narrow down to the leaves.
 const TANGENCY_ASK_SHRINK: f64 = 1.0 / 4.0;
 
+/// The first excursion of a fitted PCurve outside a parameter rectangle, from [`Search::leaving`].
+/// The step reaches `at` first and `beyond` halfway through the excursion, in the direction of the walk.
+#[derive(Clone, Copy)]
+struct RangeExit {
+    at: f64,
+    beyond: f64,
+    side: Side,
+    index: usize,
+}
+
 /// How a traced branch ends in one direction.
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -879,7 +895,8 @@ enum Stop {
         /// The parameter the branch ends at: that of the bound, or that of a point of the hints beside it
         /// ([`Search::exit_at_hint`]).
         t: f64,
-        /// The parameter of the bound.
+        /// The parameter through which starts belong to this branch, including its crossing of the
+        /// rim on the two Surfaces where the fitted PCurve reaches the rim earlier.
         bound: f64,
         /// The reason of the surface where its range ends.
         limit: Option<DomainLimit>,
@@ -900,8 +917,8 @@ struct Walked {
     branch: Option<Raw>,
     /// The ends (0 the start of the branch, 1 its end) where it runs into a singular point, and that point.
     singular: Vec<(usize, Vec3)>,
-    /// What the branch has between a point of the hints it ends at and the bound of the range it leaves there, if it
-    /// ends before that bound ([`Stop::Boundary`]): the branch shows nothing of it, but a start on it is of the branch.
+    /// Pieces from the displayed ends to the crossings of the rims ([`Stop::Boundary`]). A start on one
+    /// of them belongs to this branch even when a hint or the fitted PCurve ends it short of that start.
     tails: Vec<Raw>,
 }
 
@@ -6840,6 +6857,7 @@ impl<'s> Search<'s> {
     /// The Bézier points of the piece of the guide per side ([`Search::reaches_over`]), which decide almost every step;
     /// only where they reach over a bound or the step enters a region, the pieces of the curve over the step (which
     /// the branch needs anyway, as far as it reaches) and per bound of a bounded direction the isolation of its places.
+    /// At an exit one correction on the rim and at most one projection onto the step.
     fn exit(
         &self,
         curve: &TracedBranch,
@@ -6921,7 +6939,7 @@ impl<'s> Search<'s> {
                     "the entry of a region and the end of the pieces, of one curve",
                 ),
             } != Ordering::Greater;
-            if reached && bound.is_none_or(|(at, ..)| earlier(t, at)) {
+            if reached && bound.is_none_or(|exit| earlier(t, exit.at)) {
                 let start = GuidePoint {
                     position: from.position + (to.position - from.position) * f,
                     uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
@@ -6934,16 +6952,42 @@ impl<'s> Search<'s> {
                 });
             }
         }
-        if let Some((t, side, index)) = bound {
+        if let Some(RangeExit {
+            at: t,
+            beyond,
+            side,
+            index,
+        }) = bound
+        {
             let q = GuidePoint {
                 position: whole.eval(t),
                 uv_a: pcurves[0].eval(t),
                 uv_b: pcurves[1].eval(t),
             };
             let i = if side == Side::A { 0 } else { 1 };
+            let rim = RimLine::at_bound(side, self.uv(side), SurfaceSide::ALL[index]);
+            // Near a shallow exit, the fit error across the rim can move the exit many tolerances
+            // along the branch. A start on the rim solves the equations of both Surfaces. Locate that
+            // crossing on this step too, retaining the fitted end for the PCurves. Only extend the
+            // recognition of starts into the same excursion, with both parameter places verified.
+            let axis = rim.axis.other();
+            let (pu, pv) = self.pair.surface(side).periods();
+            let value =
+                [pu, pv][axis.index()].map_or(rim.at, |p| unroll(rim.at, q.uv(side).component(axis.index()), p));
+            let condition = Condition::Parameter { side, axis, value };
+            let crossing = self.pair.correct_with(q, condition).ok().and_then(|point| {
+                if q.position.coincides(point.position, self.tol) {
+                    return Some(t);
+                }
+                let (lo, hi) = Range::spanning(t, beyond).ends();
+                let (at, gap) = project_from(&whole, point.position, lo, hi, t);
+                (classify(gap, self.tol) == Comparison::Within
+                    && self.at_places(&point, pcurves[0].eval(at), pcurves[1].eval(at)))
+                .then_some(at)
+            });
             return Some(Stop::Boundary {
-                t: self.exit_at_hint(&whole, &q, side, index, reach).unwrap_or(t),
-                bound: t,
+                t: self.exit_at_hint(&whole, &q, rim, reach).unwrap_or(t),
+                bound: crossing.unwrap_or(t),
                 limit: self.limits[i][index],
             });
         }
@@ -6983,7 +7027,7 @@ impl<'s> Search<'s> {
     }
 
     /// Where the branch with the curves `pcurves` in both parameter planes first leaves the parameter ranges over `(lo,
-    /// hi)` read in `direction`: the parameter, the side and the index of the bound (as in `limits`). Per side and
+    /// hi)` read in `direction`: the first excursion ([`RangeExit`], index as in `limits`). Per side and
     /// direction that bounds a branch, the parts in which the coordinate lies within its bounds ([`within`], a bound at
     /// a pole none, the curve resolved to the tolerance along it), and the first stretch beyond them along the walk
     /// that leaves ([`first_exit`]); the earliest of all. Empty where the curve stays within.
@@ -6999,9 +7043,9 @@ impl<'s> Search<'s> {
         pcurves: &[PCurve; 2],
         direction: Direction,
         (lo, hi): (f64, f64),
-    ) -> Result<Option<(f64, Side, usize)>, SolveError> {
+    ) -> Result<Option<RangeExit>, SolveError> {
         let ahead = matches!(direction, Direction::Ahead);
-        let mut first: Option<(f64, Side, usize)> = None;
+        let mut first: Option<RangeExit> = None;
         for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
             let (surface, range, pcurve) = (self.pair.surface(side), self.uv(side), &pcurves[i]);
             let (pu, pv) = surface.periods();
@@ -7051,8 +7095,13 @@ impl<'s> Search<'s> {
                         order == Ordering::Greater
                     }
                 };
-                if first.is_none_or(|(at, ..)| earlier(at)) {
-                    first = Some((t, side, index));
+                if first.is_none_or(|exit| earlier(exit.at)) {
+                    first = Some(RangeExit {
+                        at: t,
+                        beyond,
+                        side,
+                        index,
+                    });
                 }
             }
         }
@@ -7150,39 +7199,21 @@ impl<'s> Search<'s> {
             })
     }
 
-    /// Where a branch that leaves the range of `side` at the bound `index` (as in `limits`) at the point `q` of the
-    /// corrector ends instead, if a point of the hints `through` lies there: the foot on `curve` over `window` (the
-    /// parameters of the step it leaves in) of the hint nearest to `q` that lies within the tolerance of the branch
+    /// For a branch leaving the range at `q` on `rim`, the foot of the nearest hint on `curve` in the
+    /// step `(lo, hi)`. Only hints from `through` count that lie within the tolerance of the branch
     /// there and of the bound (its foot on the surface moved onto the bound). That hint is the event where the rim
     /// of the face crosses the other surface, which a branch ends at.
     ///
     /// # Cost
     /// Per point of the hints a distance; unless one lies within the tolerance of `q`, for those within the step an
     /// evaluation of the surface, and for those on the bound a projection onto the curve.
-    fn exit_at_hint(
-        &self,
-        curve: &Curve,
-        q: &GuidePoint,
-        side: Side,
-        index: usize,
-        (lo, hi): (f64, f64),
-    ) -> Option<f64> {
+    fn exit_at_hint(&self, curve: &Curve, q: &GuidePoint, rim: RimLine, (lo, hi): (f64, f64)) -> Option<f64> {
         if self.through.iter().any(|p| p.position.coincides(q.position, self.tol)) {
-            // The point of the corrector is that hint within the tolerance: the branch ends there anyway.
+            // The point of the exit is that hint within the tolerance: the branch ends there anyway.
             return None;
         }
         let chord = curve.eval(lo).dist(curve.eval(hi));
-        let surface = match side {
-            Side::A => self.a,
-            Side::B => self.b,
-        };
-        let range = self.uv(side);
-        let axis = index / 2;
-        let bound = if index.is_multiple_of(2) {
-            range.min.component(axis)
-        } else {
-            range.max.component(axis)
-        };
+        let surface = self.pair.surface(rim.side);
         self.through
             .iter()
             // Within the step: no farther from q than the chord of the step by more than the tolerance.
@@ -7193,7 +7224,7 @@ impl<'s> Search<'s> {
                 },
             )
             .filter(|p| {
-                let on = p.uv(side).with_component(axis, bound);
+                let on = rim.uv_at(p.uv(rim.side).component(rim.axis.index()));
                 surface.eval(on.x, on.y).coincides(p.position, self.tol)
             })
             .filter_map(|p| {

@@ -6,6 +6,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
 
 use crate::face_face::tolerance;
+use crate::{LaneIndex, classify};
 
 /// A face with its box and its surface enclosed over its range ([`EnclosedSurface`]), both kept from one other face to
 /// the next: for the pairs of few faces with many others most of which lie apart. An intersection per pair encloses
@@ -15,11 +16,12 @@ use crate::face_face::tolerance;
 /// [`EnclosedFace::new`].
 ///
 /// # Cost
-/// That of [`EnclosedSurface`].
+/// That of [`EnclosedSurface`] and, on the first trim query, [`LaneIndex`].
 pub struct EnclosedFace<'w> {
     face: FaceRef<'w>,
     space: Box3,
     surface: EnclosedSurface<'w>,
+    lanes: Option<LaneIndex>,
 }
 
 impl<'w> EnclosedFace<'w> {
@@ -36,6 +38,7 @@ impl<'w> EnclosedFace<'w> {
     pub fn new(face: FaceRef<'w>) -> EnclosedFace<'w> {
         EnclosedFace {
             face,
+            lanes: None,
             space: face.space_box(),
             surface: EnclosedSurface::new(face.surface(), face.uv_box()),
         }
@@ -47,8 +50,8 @@ impl<'w> EnclosedFace<'w> {
     }
 
     /// Whether the faces are proven to meet nowhere: their boxes are apart by more than the tolerance of the pair
-    /// ([`crate::FaceAlgorithmsFaceRef::intersection_tolerance`]), or their surfaces are
-    /// ([`EnclosedSurface::is_apart_from`]). Two analytic surfaces are asked by their boxes only: whether they meet
+    /// ([`crate::FaceAlgorithmsFaceRef::intersection_tolerance`]), or their trimmed Surfaces are
+    /// ([`EnclosedSurface::is_apart_on`]). Two analytic surfaces are asked by their boxes only: whether they meet
     /// their closed forms tell faster.
     ///
     /// # Parameters
@@ -59,7 +62,7 @@ impl<'w> EnclosedFace<'w> {
     /// [`crate::FaceAlgorithmsFaceRef::intersect`] tells.
     ///
     /// # Cost
-    /// O(lanes of both faces) for the tolerance; where the boxes meet that of [`EnclosedSurface::is_apart_from`].
+    /// O(lanes of both faces) for the tolerance; where the boxes meet that of [`EnclosedSurface::is_apart_on`].
     ///
     /// # Examples
     /// ```
@@ -88,6 +91,16 @@ impl<'w> EnclosedFace<'w> {
             return true;
         }
         let closed_forms = self.face.surface().is_analytic() && other.face.surface().is_analytic();
-        !closed_forms && self.surface.is_apart_from(&mut other.surface, tol)
+        let outside = |face, lanes: &mut Option<LaneIndex>, piece| {
+            let index = lanes.get_or_insert_with(|| LaneIndex::new(face));
+            classify::lies_beside(face, piece, tol, Some(index))
+        };
+        !closed_forms
+            && self.surface.is_apart_on(
+                &mut other.surface,
+                tol,
+                |piece| outside(self.face, &mut self.lanes, piece),
+                |piece| outside(other.face, &mut other.lanes, piece),
+            )
     }
 }

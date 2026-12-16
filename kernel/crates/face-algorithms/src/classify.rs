@@ -540,12 +540,13 @@ pub(crate) fn first_crossing<'c>(
 /// its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same side of
 /// the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
 ///
-/// A side along a lane or an intersection that fails counts as a meeting: what cannot be told outside is not outside.
+/// A side along a Lane, a failed intersection or an undecided corner leaves a meeting possible.
+/// The optional index belongs to `source` and supplies the prepared curves for repeated queries.
 ///
 /// # Cost
 /// The growing of the rectangle; per side an intersection per lane and shift whose box meets it; per loop and shift a
 /// containment; one classification.
-pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) -> bool {
+pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64, index: Option<&LaneIndex>) -> bool {
     if source.loop_count() == 0 {
         return false;
     }
@@ -565,7 +566,7 @@ pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) 
         let Some(direction) = (q - p).normalized() else {
             continue;
         };
-        if for_each_hit(source, p, direction, (q - p).length(), None, UV_CROSSING_TOL, |_| None).is_none() {
+        if for_each_hit(source, p, direction, (q - p).length(), index, UV_CROSSING_TOL, |_| None).is_none() {
             return false;
         }
     }
@@ -580,7 +581,7 @@ pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) 
             return false;
         }
     }
-    classify(source, rect.min) == Containment::Outside
+    attempt_in(source, rect.min, index) == Some(Containment::Outside)
 }
 
 /// The shifts by multiples of the periods (u, v) at which the box `range` can reach the box `reach` of a segment, u
