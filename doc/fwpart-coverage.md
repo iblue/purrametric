@@ -6,6 +6,8 @@ Recover editable parts while retaining each part that already works. The [compat
 
 The initial run on `a74ef3425` reproduced **391 direct matches out of 498**. Integrating the [assembly importer](#1-preserve-the-reference-environment-of-a-pattern) raised that to **393/498 (78.9 %)** with all prior successes retained. One further file meets the independently validated result for `cannot-fillet`, leaving **104 open**. The next four candidates are shallow-wall caps. A single selected Edge turning into several Edges here affects multiple operations. A Thicken whose walls overlap can reuse existing geometry.
 
+The [follow-up investigation](fwpart-failures.md) verifies the shipped assembly changes, compares 794 rollback positions across the 104 unresolved files and isolates a further candidate in the pinion axis. The [file index](fwpart-failure-index.md) lists the evidence for each history.
+
 ## Order of work
 
 | Order | Files at stake | What has been demonstrated | Remaining work |
