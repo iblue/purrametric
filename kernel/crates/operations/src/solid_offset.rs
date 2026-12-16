@@ -42,6 +42,7 @@ use pm_face_algorithms::{Containment, Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
 use pm_numerics::{Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
+use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BlendEdge, BlendKind, BlendSide, BodyCopy, BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, LoopSpec, VertexId,
@@ -1895,6 +1896,34 @@ fn cut_at(world: &mut World, body: BodyId, own: &[FaceId], shared: &BTreeSet<Fac
     Some((base, feature))
 }
 
+/// Whether `inner` less `outer` leaves nothing. Every vertex of a contained solid lies in the box of the outer
+/// solid, allowing for the tolerance of the vertex and the bound on tolerances of the outer boundary. A vertex
+/// beyond it proves that the difference is nonempty. The box of the inner solid can extend beyond the solid
+/// itself. Where no vertex rules out containment, subtract copies of the solids. A failed subtraction leaves
+/// containment unproven and returns false. Both bodies stay as they are.
+///
+/// # Preconditions
+/// Both bodies are solids in `world`.
+///
+/// # Cost
+/// The boxes of the outer faces and one pass over the inner lanes up to the first vertex outside. Otherwise a
+/// boolean of copies of both solids.
+pub(crate) fn contained_in(world: &mut World, inner: BodyId, outer: BodyId) -> bool {
+    let bounds = faces_space_box(world.body(outer).faces());
+    let tol = world.tolerance_bound();
+    let outside = world
+        .body(inner)
+        .faces()
+        .flat_map(|face| face.lanes())
+        .filter_map(|lane| lane.start_vertex())
+        .any(|v| !bounds.expanded(tol + v.tolerance()).contains(v.point()));
+    if outside {
+        return false;
+    }
+    let (target, tool) = (world.copy_body(inner), world.copy_body(outer));
+    leaves_nothing(world, target, &[tool], BoolOp::Subtract) == Some(true)
+}
+
 /// Whether the part of a feature of the kind `kind` that B₀ hides stays hidden under the image of B₀: for a
 /// protrusion, whose hidden part lies within B₀, where the image holds B₀ (nothing of `before`, B₀ as it was, is left
 /// once `image` is taken away); for a depression, whose hidden part lies outside B₀, where B₀ holds its image. Then
@@ -1903,7 +1932,7 @@ fn cut_at(world: &mut World, body: BodyId, own: &[FaceId], shared: &BTreeSet<Fac
 /// not known. `before` and `image` stay as they are.
 ///
 /// # Cost
-/// A copy of both bodies and one boolean.
+/// One containment test ([`contained_in`]) for a single solid.
 fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: FeatureKind) -> bool {
     let [image] = image[..] else {
         return false;
@@ -1912,8 +1941,7 @@ fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: Featu
         FeatureKind::Protrusion => (before, image),
         FeatureKind::Depression => (image, before),
     };
-    let (target, tool) = (world.copy_body(inner), world.copy_body(outer));
-    leaves_nothing(world, target, &[tool], BoolOp::Subtract) == Some(true)
+    contained_in(world, inner, outer)
 }
 
 /// The result of a piece `body` every face of which keeps its place: a copy of it, with the names the skin would give
@@ -2798,6 +2826,33 @@ mod tests {
             world.remove_body(made);
         }
         assert_eq!(world.bodies().iter().count(), bodies, "every copy removed");
+    }
+
+    #[test]
+    fn containment_with_a_vertex_outside_the_box_agrees_with_subtraction() {
+        // Cubes about the centre of a ball. A corner of the middle cube lies outside the ball but inside its
+        // box. Only the largest cube has a vertex outside the box. A concentric ball has no vertices to test.
+        let mut world = World::new();
+        let outer = ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let [small, crossing, large] = [4.0, 7.0, 12.0].map(|half| {
+            let corner = Vec3::new(half, half, half);
+            block(&mut world, 2, -corner, corner)
+        });
+        let round = ball(&mut world, 3, Vec3::ZERO, 12.0);
+        let bodies = world.bodies().iter().count();
+        for (inner, inside) in [
+            (small, true),
+            (crossing, false),
+            (large, false),
+            (round, false),
+            (outer, true),
+        ] {
+            let (target, tool) = (world.copy_body(inner), world.copy_body(outer));
+            let general = leaves_nothing(&mut world, target, &[tool], BoolOp::Subtract);
+            assert_eq!(general, Some(inside), "{inner:?}");
+            assert_eq!(contained_in(&mut world, inner, outer), inside, "{inner:?}");
+            assert_eq!(world.bodies().iter().count(), bodies);
+        }
     }
 
     #[test]

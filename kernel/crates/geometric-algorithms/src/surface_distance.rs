@@ -53,11 +53,33 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
 /// True if [`project`] projects onto `surface` by the general way ([`project_general`]) over the range as given, so that
 /// one projection prepared over a range ([`OntoSurface`]) gives for each point what [`project`] gives. The types of the
 /// arm of [`project`] that takes the general way.
-pub(crate) fn projects_generally(surface: &Surface) -> bool {
+fn projects_generally(surface: &Surface) -> bool {
     matches!(
         surface,
         Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) | Surface::Straight(_)
     )
+}
+
+/// [`project`] for a sequence of points on one range. The general projection shares its span boxes and the
+/// evaluations of its start values. All other projections keep their own search, including the cross sections
+/// of a sweep.
+///
+/// # Preconditions
+/// Those of [`project`]. Every call with the same `prepared` uses the same `surface` and `uv`.
+///
+/// # Cost
+/// As for [`project`], with one [`General::new`] for the sequence where the general projection applies.
+pub(crate) fn project_repeatedly<'s>(
+    surface: &'s Surface,
+    point: Vec3,
+    uv: Box2,
+    prepared: &OnceCell<OntoSurface<'s>>,
+) -> (Vec2, f64) {
+    if projects_generally(surface) {
+        prepared.get_or_init(|| OntoSurface::new(surface, uv)).project(point)
+    } else {
+        project(surface, point, uv)
+    }
 }
 
 /// True if a point of the surface over `uv` lies within `distance` of `point`: for a blend surface its decision
@@ -932,11 +954,11 @@ impl NearestAreas {
 /// again; the other types need nothing (a blend surface keeps the bounds of its spans with its fit,
 /// [`pm_geometry::BlendSurface::nearest`]).
 ///
-/// Invariant: `general` holds the general projection for a NURBS surface and nothing for any other. Established by
-/// [`OntoSurface::new`].
+/// Invariant: [`OntoSurface::new`] prepares the general projection over the given range for the surfaces of
+/// [`projects_generally`] and for sweeps. The probes of a curve against a sweep search the whole range.
 ///
 /// # Cost
-/// For a NURBS surface that of preparing the general projection; nothing otherwise.
+/// One box per span area for the general projection, no allocation otherwise.
 pub(crate) struct OntoSurface<'s> {
     surface: &'s Surface,
     uv: Box2,
@@ -947,7 +969,7 @@ impl<'s> OntoSurface<'s> {
     /// `surface` over `uv`, prepared.
     ///
     /// # Preconditions
-    /// Those of [`project`]; `uv` is finite for a NURBS or a blend surface.
+    /// Those of [`project`]. The range must also be finite for a sweep.
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
         let general = match surface {
@@ -978,7 +1000,7 @@ impl<'s> OntoSurface<'s> {
         self.uv
     }
 
-    /// The projection of `point`, as [`project`] gives it.
+    /// The projection of `point`, as [`project`] gives it except on a sweep, where it is [`project_general`].
     pub(crate) fn project(&self, point: Vec3) -> (Vec2, f64) {
         match &self.general {
             Some(general) => {
@@ -1094,9 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_projection_prepared_over_a_range_is_that_of_project_where_project_takes_the_general_way() {
-        // For every type that `projects_generally` says: the prepared projection of one range gives for each point
-        // what `project` gives, bit for bit.
+    fn repeated_projections_share_the_grid_and_give_the_same_feet_as_individual_projections() {
         let range = b(0.0, 1.0, 0.0, 1.0);
         let linear =
             std::sync::Arc::new(pm_geometry::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
@@ -1109,11 +1129,18 @@ mod tests {
         let patch = pm_geometry::NurbsSurface::new(std::sync::Arc::clone(&linear), linear, corners, Vec::new())
             .expect("a ruled patch");
         let nurbs = Surface::Nurbs(std::sync::Arc::new(patch));
-        assert!(projects_generally(&nurbs));
-        assert!(!projects_generally(&Surface::Plane(Plane::new(frame()))));
-        let onto = OntoSurface::new(&nurbs, range);
-        for p in points() {
-            assert_eq!(onto.project(p), project(&nurbs, p, range), "{p:?}");
+        let plane = Surface::Plane(Plane::new(frame()));
+        // The patch uses the general grid, the plane its inverse and a sweep its cross sections.
+        for (surface, uv, general) in [(nurbs, range, true), (plane, range, false)]
+            .into_iter()
+            .chain(sweeps().into_iter().map(|(s, uv)| (s, uv, false)))
+        {
+            let prepared = OnceCell::new();
+            for p in points() {
+                let foot = project_repeatedly(&surface, p, uv, &prepared);
+                assert_eq!(foot, project(&surface, p, uv), "{surface} at {p:?}");
+                assert_eq!(prepared.get().is_some(), general, "{surface}");
+            }
         }
     }
 

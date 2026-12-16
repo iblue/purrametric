@@ -1872,7 +1872,7 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// Invariant: `defined` holds the projection over the region the surface is defined on; `held_region` the region wider
 /// than that, to which a point is held where Newton from the place before does not converge, and `held` the projection
 /// over it; each found on first use, and the projections only for the types of surface whose projection is the
-/// general way ([`surface_distance::projects_generally`]), for which they give what [`surface_distance::project`]
+/// general way ([`surface_distance::project_repeatedly`]), for which they give what [`surface_distance::project`]
 /// gives.
 ///
 /// # Cost
@@ -1903,14 +1903,7 @@ impl<'s> Inverse<'s> {
     /// The surface is defined over a region ([`SurfaceEval::defined_region`]) and finite over it for a NURBS surface.
     fn foot_in_defined(&self, p: Vec3) -> Vec2 {
         let region = region_to_invert(self.surface);
-        if surface_distance::projects_generally(self.surface) {
-            self.defined
-                .get_or_init(|| OntoSurface::new(self.surface, region))
-                .project(p)
-                .0
-        } else {
-            surface_distance::project(self.surface, p, region).0
-        }
+        surface_distance::project_repeatedly(self.surface, p, region, &self.defined).0
     }
 
     /// (u, v) of the nearest point of the surface to `p` over the region wider than the one it is defined on, in
@@ -1930,14 +1923,7 @@ impl<'s> Inverse<'s> {
             );
             self.surface.domain(wider).range
         });
-        if surface_distance::projects_generally(self.surface) {
-            self.held
-                .get_or_init(|| OntoSurface::new(self.surface, region))
-                .project(p)
-                .0
-        } else {
-            surface_distance::project(self.surface, p, region).0
-        }
+        surface_distance::project_repeatedly(self.surface, p, region, &self.held).0
     }
 
     /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve

@@ -1,0 +1,132 @@
+{
+  "test": "bugs/extending-the-slot-end-of-a-hollow-guided-loft",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "MoveFace 3",
+    "error": "Operation.Offset.EdgeLost"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 1,
+      "volume": 76083.55333044134,
+      "area": 51930.888189179626,
+      "centroid": [
+        62.08798834297398,
+        -9.785004186265253,
+        16.559335849929617
+      ],
+      "min": [
+        -3.2180236713289316,
+        -59.81778773231654,
+        -42.75184692245365
+      ],
+      "max": [
+        137.4555987764756,
+        41.647383791610075,
+        60.515167348150484
+      ],
+      "faceNames": [
+        "Hollow 2 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1))",
+        "Hollow 2 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2))",
+        "Hollow 2 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 2 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Right, Sketch 2 / Arc 2 Right)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 2,
+        "LeafCopies": 2,
+        "MatrixRounds": 5
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 6896,
+        "Fits": 8,
+        "MatrixRounds": 104,
+        "NewtonSolves": 37,
+        "NewtonSteps": 99,
+        "Projections": 233,
+        "QuadratureIntervals": 18,
+        "RootSteps": 898,
+        "SurfaceEvaluations": 1720
+      }
+    },
+    {
+      "feature": "Hollow 2",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 396549,
+        "FaceIntersections": 8,
+        "IsolationParts": 71039,
+        "LeafCopies": 10,
+        "MarchingSteps": 224,
+        "NewtonSolves": 1148,
+        "NewtonSteps": 1389,
+        "Projections": 1246,
+        "QuadratureIntervals": 693,
+        "RootSteps": 9848,
+        "SubdivisionPairs": 78,
+        "SurfaceEvaluations": 195845,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "BandParts": 7,
+        "CandidatePairs": 316,
+        "Classifications": 517,
+        "CurveEvaluations": 768110,
+        "CurveSurfaceIntersections": 95,
+        "FaceIntersections": 18,
+        "Fits": 8,
+        "IsolationParts": 72341,
+        "MarchingSteps": 2544,
+        "MatrixRounds": 607,
+        "NewtonSolves": 9763,
+        "NewtonSteps": 18997,
+        "NotConverged": 117,
+        "Projections": 3554,
+        "QuadratureIntervals": 563,
+        "RootSteps": 55177,
+        "SubdivisionPairs": 150,
+        "SurfaceEvaluations": 388862,
+        "SurfaceIntersections": 32
+      }
+    }
+  ]
+}

@@ -65,7 +65,17 @@ The principle says no check is removed. Two now run on fewer inputs, because the
 ### Found on the way
 
 - Tessellating `bugs/apple-under-a-cone-united-with-a-slab-beside-its-axis` at a chord of 0.5 mm raises a bug (`strip_ends` in `pm-analysis`); chords of 0.25 mm and finer work. The UI asks for coarse chords while dragging. Not fixed.
-- `OntoSurface` in `surface_distance.rs` projects onto sweep surfaces the general way while `project` uses the special one, against what its doc comment says.
+- The probes of a Curve against a sweep use the general projection in `OntoSurface`. Repeated point projections in `surface_distance::project_repeatedly` keep the cross-section search of `project` for sweeps. They share the span boxes and grid evaluations only where `project` uses the general projection over the given range.
+
+### Moving the end of a hollow guided loft
+
+In `bugs/extending-the-slot-end-of-a-hollow-guided-loft`, the first skin fails to locate an Edge of the inner wall after the 62 mm move. The [containment test for the caps](local-face-operations.md#the-solid-taken-by-its-features) then compares the extended outer solid with the original. Its Vertices at x = 195 mm lie beyond the original box, which ends at about x = 134.46 mm. That proves the difference is nonempty without intersecting the two lofts.
+
+When an intersection is needed, every sample across a strip of tangency projects onto the same Surface over the same widened parameter range. Sharing the preparation for the life of the strip reduced the Surface evaluations in the most expensive intersection of these lofts from 22,511,698 to 814,168 with the same 120,042 Newton solves.
+
+Opening this part once with `pm-testing open` in the native development profile on one thread took 962.2 billion user-space instructions before either change, 62.0 billion with shared projections and 9.63 billion with both changes. The replies were byte-identical, including the failure and the Body that remains. The replies for all 975 existing parts also matched byte for byte.
+
+The [construction of a sharp Edge](hollow.md#edges-from-their-neighborhood) still needs an interior point to start tracing. For the inner Edge at the slot end, `MeetingPoint::beside_feet` finds a point in each of the two end planes and returns `NotConverged` in all three interior planes. Two successive moves of 31 mm on the same Face build a solid, as do moves of 50 mm and 12 mm. Both results have 10 Faces, 24 Edges, 16 Vertices, one through hole and a volume of 107,469.984 mm³ to the nearest 0.001 mm³. The failure in a single move therefore gives no bound on how far that Face can go.
 
 ## How to measure
 

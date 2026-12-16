@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-16-012958. Move the slot end of a hollow guided loft out by 62 mm. The kernel finds no interior point for an Edge of the inner wall. The extended outer solid has Vertices beyond the original solid, so containment can be ruled out without intersecting the two lofts."
+
+[fails]
+feature = "MoveFace 3"
+error = "Operation.Offset.EdgeLost"
+
+# The Body agrees with rollback to Hollow, including its Face names. Four outer and four inner Faces meet the
+# two annular ends. Each of the four walls on either side has four Edges and the shell has one through hole.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 76083.55333044134
+area = 51930.888189179626
+centroid = [62.08798834297398, -9.785004186265253, 16.559335849929617]

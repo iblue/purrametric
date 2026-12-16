@@ -5532,17 +5532,19 @@ impl<'s> Search<'s> {
     ///
     /// # Cost
     /// [`Search::verified_reach`] at the samples of the curve ([`samples`]) and at about its length over the width of
-    /// the strip more.
+    /// the strip more. All samples share the projection onto b over the same widened range.
     fn strip_along(&self, curve: &Curve, pcurves: [&PCurve; 2], t0: f64, t1: f64) -> Option<Strip> {
         let half = self.region.space.diagonal() / 2.0;
         let around = around(self.b, self.region.uv_b, half);
+        let prepared = OnceCell::new();
+        let distance = |q| surface_distance::project_repeatedly(self.b, q, around, &prepared).1;
         let reach = |t: f64| {
             let p = GuidePoint {
                 position: curve.eval(t),
                 uv_a: pcurves[0].eval(t),
                 uv_b: pcurves[1].eval(t),
             };
-            (t, self.verified_reach(&p, curve.derivative(t), half, around))
+            (t, self.verified_reach(&p, curve.derivative(t), half, distance))
         };
         let mut samples: Vec<(f64, f64)> = samples(curve, t0, t1).into_iter().map(reach).collect();
         let mut i = 0;
@@ -5607,14 +5609,14 @@ impl<'s> Search<'s> {
     /// [`Search::separation`]), within the factor [`STRIP_MODEL_FACTOR`]: on a across the curve to both sides from
     /// s = w₂ (of [`Search::reaches`]) on, [`MODEL_GROWTH`] times as far each time, the largest s that holds on both
     /// sides; a side holds as far as `limit` or as far as it stays in the parameter range of a. Zero where the surfaces
-    /// do not separate across the curve, or not as their second order says already at w₂. The distance is measured on b
-    /// over `around`, wider than its range in the region: where a touch runs along the rims of both ranges, from
+    /// do not separate across the curve, or not as their second order says already at w₂. `distance_to_b` measures
+    /// over a range wider than that of b in the region: where a touch runs along the rims of both ranges, from
     /// opposite sides (the end of a cylinder and the torus revolved from it), the feet over the range itself stop at
     /// the rim, and the distance grows with the first order, though the surfaces part with the second.
     ///
     /// # Cost
     /// One projection onto b per sample, at most 2 · log₂(`limit` / w₂).
-    fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64, around: Box2) -> f64 {
+    fn verified_reach(&self, p: &GuidePoint, tangent: Vec3, limit: f64, distance_to_b: impl Fn(Vec3) -> f64) -> f64 {
         let (l1, l2) = self.separation(p);
         let w2 = self.widths(l1, l2).1;
         if compare_exact(
@@ -5649,7 +5651,7 @@ impl<'s> Search<'s> {
                     break limit;
                 }
                 let q = self.a.eval(uv.x, uv.y);
-                let distance = surface_distance::project(self.b, q, around).1;
+                let distance = distance_to_b(q);
                 let offset = q.dist(p.position);
                 let model = 0.5 * l2.abs() * offset * offset;
                 // The factor of the model is its margin: a distance at it follows.

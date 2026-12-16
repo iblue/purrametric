@@ -1244,8 +1244,8 @@ fn pieces(world: &World, body: BodyId) -> Vec<Vec<FaceId>> {
 /// Two pieces at least, each the sides of its faces.
 ///
 /// # Cost
-/// Per piece an intersection of its sides and a boolean of a copy of it with a copy of the solid; the union of the
-/// pieces; the volumes and the area of the solid.
+/// Per piece an intersection of its sides and a containment test ([`crate::solid_offset::contained_in`]). The union
+/// of the pieces and the volumes and the area of the solid.
 fn is_the_union(
     world: &mut World,
     body: BodyId,
@@ -1263,11 +1263,7 @@ fn is_the_union(
         made.extend(solids.iter().copied());
         let within = !solids.is_empty()
             && solids.iter().all(|&solid| {
-                if is_unbounded(world, solid, cube) {
-                    return false;
-                }
-                let (target, tool) = (world.copy_body(solid), world.copy_body(body));
-                crate::solid_offset::leaves_nothing(world, target, &[tool], BoolOp::Subtract) == Some(true)
+                !is_unbounded(world, solid, cube) && crate::solid_offset::contained_in(world, solid, body)
             });
         if !within {
             remove_all(world, &made);
