@@ -412,9 +412,9 @@ after = 12
 [[step]]
 key = "blend.C4"
 title = "C4 · Imprint"
-text = "Edges are split at the groups on them, every support is imprinted with its contact curves, and the strips are found by reaching from the blended edges. The strips are tinted."
+text = "Split the Edges at the groups and imprint the contact Curves on each support. Follow the strips from the blended Edges and from the Lanes the sheet replaces, stopping at each imprint. The strips are tinted."
 file = "operations/src/blend/stitch.rs"
-anchor = "let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;"
+anchor = "let imprinted = imprint_supports(world,"
 before = 6
 after = 7
 

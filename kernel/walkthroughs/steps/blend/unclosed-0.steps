@@ -417,5 +417,5 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 blend.C2 | 10 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(5)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(23)), piece 5 x Face(FaceId(20)), piece 5 x Face(FaceId(20)), piece 5 x Face(FaceId(23)), piece 10 x Face(FaceId(4)), piece 10 x Face(FaceId(5)); 54 points
 blend.C3 | 54 points in 48 groups
-blend.C4 | 10 strips: [FaceId(1), FaceId(9), FaceId(20), FaceId(23), FaceId(35), FaceId(38), FaceId(73), FaceId(75), FaceId(76), FaceId(78)]
+blend.C4 | 15 strips: [FaceId(1), FaceId(9), FaceId(20), FaceId(23), FaceId(35), FaceId(38), FaceId(54), FaceId(72), FaceId(73), FaceId(74), FaceId(75), FaceId(76), FaceId(77), FaceId(78), FaceId(79)]
 blend.failed | Unclosed(FaceId(4))

@@ -140,16 +140,24 @@ const RING_TEST: &str = "fillet/library-part-00537991-whose-rounds-mitre-through
 /// Distance between the two parallel sides of the sketch on the narrow side with the outer round.
 const RING_WALL: f64 = 5.13185908407478;
 
+/// One nanometre in millimetres. At that distance below half the wall the ball still has two regular contacts.
+const BELOW_TANGENCY: f64 = RING_WALL / 2.0 - 0.000001;
+
 #[test]
 fn the_mitres_of_the_rounded_bore_keep_the_through_hole_as_they_cross_the_wall() {
     // At half the wall thickness the two offset supports become tangent. The ball can roll only below
     // this limit. Above it the intersection with the older round leaves more material at the transition.
     const LAST: f64 = 14.0;
-    const NEAR_LIMIT: [f64; 2] = [2.56, 2.566];
+    // The extensions of adjacent contact Curves cease to meet before the bands stop meeting.
+    // Sample both sides of that change and approach tangency in steps of decreasing size.
+    const FIRST: f64 = 2.56;
+    const NEAR_LIMIT: [f64; 5] = [FIRST, 2.565, 2.5659, BELOW_TANGENCY, 2.566];
+    const GAPS: [f64; 3] = [0.001, 0.0001, 0.00001];
     // One micrometre beyond the wall the short contact at the Vertex is shorter than the step along it.
     const SHORT_CONTACT: f64 = RING_WALL + 0.001;
     let mut swept = radii(CUT_STEP, LAST);
     swept.extend(NEAR_LIMIT);
+    swept.extend(GAPS.map(|gap| RING_WALL / 2.0 - gap));
     swept.push(SHORT_CONTACT);
     swept.sort_by(f64::total_cmp);
     let points = TestRunner::new(repository_parts(), Timing::Reported)
@@ -161,6 +169,16 @@ fn the_mitres_of_the_rounded_bore_keep_the_through_hole_as_they_cross_the_wall()
     let before = &rolling.last().expect("radii below half the wall").bodies[0];
     let after = &trimmed[0].bodies[0];
     assert_eq!((before.faces, after.faces), (43, 39));
+    for p in rolling.iter().filter(|p| p.value >= FIRST) {
+        let body = &p.bodies[0];
+        assert_eq!(body.face_names, before.face_names, "r = {}", p.value);
+        assert_eq!(
+            (body.edges, body.vertices),
+            (before.edges, before.vertices),
+            "r = {}",
+            p.value
+        );
+    }
     assert!(after.volume > before.volume);
     for p in &points {
         let body = &p.bodies[0];
@@ -178,8 +196,8 @@ fn the_mitres_of_the_rounded_bore_keep_the_through_hole_as_they_cross_the_wall()
 
 #[test]
 fn attaching_the_bands_of_a_bore_is_independent_of_the_order_of_its_edges() {
-    // One radius on the flat, one on the older round and one where the older round trims the new one.
-    const RADII: [f64; 3] = [0.1, 1.0, 3.0];
+    // On the flat, rolling on the older round, just before tangency and trimmed by the older round.
+    const RADII: [f64; 4] = [0.1, 1.0, BELOW_TANGENCY, 3.0];
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(RING_TEST);
     let forward = runner

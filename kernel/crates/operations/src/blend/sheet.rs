@@ -30,7 +30,7 @@ pub(super) struct Sheet {
     pub curves: Vec<SheetCurve>,
     /// The ends of the curves, each place once.
     pub corners: Vec<SheetCorner>,
-    /// The edges the blend rounds; they go with their strips.
+    /// The Edges the blend rounds, each once in ascending order. They go with their strips.
     pub blended: Vec<EdgeId>,
     /// The faces the blends touch along their contact curves, each once, ascending.
     pub supports: Vec<FaceId>,

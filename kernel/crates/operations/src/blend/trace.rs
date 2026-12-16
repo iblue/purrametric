@@ -1400,11 +1400,6 @@ pub(super) struct Traced {
     pub corners: Vec<SphereCorner>,
     /// Per end face, in the order of the pieces of the sheet after the corner faces.
     pub end_faces: Vec<EndFace>,
-    /// The pairs of pieces (indices, the smaller first) whose chains end at the same vertex and whose contact curves
-    /// meet on a common support and stay on it beyond the meeting, free there: mitres inside a support. Their strips on
-    /// the common support are one region, bounded by the contact curve of each up to the meeting, and beyond it by none
-    /// of them alone.
-    pub mitres: Vec<[usize; 2]>,
     /// The corners of the sheet inside a piece, each with that piece (index of the piece, index of the corner),
     /// ascending: the far ends of the continuations of edges that leave a vertex in the strip of a notch and pierce
     /// the piece ([`Builder::grow_beyond`]). Like the corners of its rim, they lie on the piece and are hints of its
@@ -4234,13 +4229,18 @@ fn trace_reaching(
         along,
     )?;
     let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;
-    builder.free_mitres.extend(rim_mitres);
     if let Some((i, _)) = mixed_overlap(&traced, &crossed, &overlapping) {
         return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge)));
     }
     mitre_extensions(world, &mut traced, (&ends, &crease_mitres), &crossed);
     let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
-    builder.capped_ends((&cap_ends, &mitre_ends, &crease_mitres), &meets, &mut traced, &mut ends)?;
+    builder.capped_ends(
+        (&cap_ends, &mitre_ends, &crease_mitres),
+        &meets,
+        &rim_mitres,
+        &mut traced,
+        &mut ends,
+    )?;
     // An end at a vertex where the chain would go on across slight creases of its supports, which neither a cap nor a
     // mitre closes, is refused: neither the round that ends at such a crease nor a round between two rounds whose
     // mitres with it are not built. A mitre across a crease that no cap closes is refused alike.
@@ -4291,7 +4291,6 @@ fn trace_reaching(
     let before = (
         builder.corners.corners.clone(),
         builder.curves.clone(),
-        builder.free_mitres.clone(),
         builder.inner.clone(),
     );
     let (mut pieces, joints) = loop {
@@ -4311,12 +4310,7 @@ fn trace_reaching(
                     if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
                         traced[i] = ring;
                         ends[i] = [PieceEnd::Around; 2];
-                        (
-                            builder.corners.corners,
-                            builder.curves,
-                            builder.free_mitres,
-                            builder.inner,
-                        ) = before.clone();
+                        (builder.corners.corners, builder.curves, builder.inner) = before.clone();
                         builder.crossings.retain(|&(p, _), _| p != i);
                         continue;
                     }
@@ -4355,12 +4349,7 @@ fn trace_reaching(
                     };
                     end_at_section(world, &mut traced[i], &mut ends[i][k], k);
                     sections.insert((i, k), section);
-                    (
-                        builder.corners.corners,
-                        builder.curves,
-                        builder.free_mitres,
-                        builder.inner,
-                    ) = before.clone();
+                    (builder.corners.corners, builder.curves, builder.inner) = before.clone();
                 }
                 built => break built?,
             }
@@ -4383,12 +4372,7 @@ fn trace_reaching(
         if splits.iter().all(made) {
             return Err(BlendError::Unsupported(BlendUnsupported::Strip(first.face)));
         }
-        (
-            builder.corners.corners,
-            builder.curves,
-            builder.free_mitres,
-            builder.inner,
-        ) = before.clone();
+        (builder.corners.corners, builder.curves, builder.inner) = before.clone();
         for split in splits {
             let corner = builder.corners.add(split.position, split.tol, CornerOn::Nothing);
             meets.entry((split.piece, split.side)).or_default().push(Meeting {
@@ -4460,7 +4444,6 @@ fn trace_reaching(
         corners: spheres,
         end_faces,
         reached_farther: None,
-        mitres: builder.free_mitres.into_iter().collect(),
         inner: builder.inner.into_iter().collect(),
     }))))
 }
@@ -7818,9 +7801,6 @@ struct Builder<'w> {
     /// Per piece, side and end, the segment at that end asked for the continuation of an edge and the answer
     /// ([`Builder::continued`]): asked when the ends are decided and again when the curves are split, computed once.
     continued: BTreeMap<(usize, usize, usize), Asked>,
-    /// The pairs of pieces (the smaller first) whose contact curves on a common support are free beyond the meeting
-    /// where their mitre begins ([`Builder::segments`]): [`Traced::mitres`].
-    free_mitres: BTreeSet<[usize; 2]>,
     /// Per pair of pieces (the smaller first) whose caps meet in a mitre and per pair of corners of a curve of it, the
     /// curve of the sheet ([`Builder::cap_uses`]): a mitre through the point where both blends touch is two curves.
     mitres: BTreeMap<([usize; 2], [usize; 2]), usize>,
@@ -8020,7 +8000,6 @@ impl<'w> Builder<'w> {
             curves: Vec::new(),
             crossings: BTreeMap::new(),
             continued: BTreeMap::new(),
-            free_mitres: BTreeSet::new(),
             mitres: BTreeMap::new(),
             inner: BTreeSet::new(),
             beyond: BTreeSet::new(),
@@ -8730,7 +8709,7 @@ impl<'w> Builder<'w> {
     /// the contact curves, which stay on their supports from the end of the chain up to those beyond it; the supports
     /// of the piece there are those of the edge, the cap edges run across its band, and beyond the end no contact
     /// curve of the piece meets that of another but the other piece of its mitre (`meets`, B6), nor begins a mitre off
-    /// its support (`free_mitres`): another blend that meets the piece beyond its end makes the end a mitre. From a
+    /// its support (`rim_mitres`): another blend that meets the piece beyond its end makes the end a mitre. From a
     /// cap point in a vertex the contact curve runs along an edge that no other blend of the round rounds. A capped
     /// end becomes [`PieceEnd::Cap`], and the range of the piece ends at the farthest place of the cap
     /// ([`TracedPiece::end_at`]). Where the cap lies within the range, the contact curves stay as they were traced over
@@ -8751,6 +8730,7 @@ impl<'w> Builder<'w> {
         &mut self,
         (cap_ends, mitre_ends, crease_mitres): (&CapEnds, &MitreEnds, &CreaseMitres),
         meets: &Meets,
+        rim_mitres: &[[usize; 2]],
         traced: &mut [TracedPiece],
         ends: &mut [[PieceEnd; 2]],
     ) -> Result<(), BlendError> {
@@ -8817,16 +8797,14 @@ impl<'w> Builder<'w> {
                         })
                     })
                 });
-                if met_beyond || self.free_mitres.iter().any(|pair| pair.contains(&i)) || !plain(piece) {
+                if met_beyond || rim_mitres.iter().any(|pair| pair.contains(&i)) || !plain(piece) {
                     return Ok(());
                 }
                 if found.contains_key(&(i, k)) {
                     continue;
                 }
-                // The strips of the pieces of a mitre are one region, bounded by the contact curves of all pieces
-                // joined to them (the four rounds of the top edges of a block). A contact curve that crosses another
-                // inside their support but at a mitre runs through the strip of the other, which goes on beyond it;
-                // bounded by both, the part of that strip beyond it would stay. The mitre is not built in such a sheet.
+                // A contact crossing another away from a mitre can cut the band before its cap.
+                // Capping requires that no such crossing survives inside the pieces.
                 let crossing = || {
                     meets
                         .iter()
@@ -10076,10 +10054,9 @@ impl<'w> Builder<'w> {
                 out[at].kind = SheetCurveKind::Free;
                 continue;
             }
-            if let Some(m) = mitre {
+            if mitre.is_some() {
                 // Beyond the mitre: the segment from the meeting to the end of the range is free.
                 out[at].kind = SheetCurveKind::Free;
-                self.free_mitres.insert([index.min(m.partner), index.max(m.partner)]);
                 continue;
             }
             if capped_along[k] {
@@ -10190,7 +10167,7 @@ impl<'w> Builder<'w> {
     /// found on the contact curve by projecting it there, since the projection onto the edge is clamped to its range.
     ///
     /// The edge is split as well where another blend meets it: where a contact curve of another piece on the same
-    /// support crosses it, the two blends meet there (the corner joins `free_mitres`), and where the continuation of
+    /// support crosses it, the two blends meet there, and where the continuation of
     /// the edge of the support at an open end of the chain reaches it, the face beyond caps the blend. A corner of the
     /// sheet stays on the edge there, and the segment beyond that cap is `Free`: the rim of a boss rolled along the
     /// edge of a step ends at the side wall of the step, not at the end of the edge.
@@ -10259,7 +10236,6 @@ impl<'w> Builder<'w> {
                     if !splits.iter().any(|&(_, c)| c == corner) {
                         splits.push((u, corner));
                     }
-                    self.free_mitres.insert([index.min(j), index.max(j)]);
                 }
             }
         }
@@ -13233,9 +13209,8 @@ pub(super) fn mitre_ends<'a>(
 
 /// Whether the contact curves of two pieces, meeting at the given places on the rim of their common support or beyond
 /// it, begin a mitre there like two that meet inside it: their chains end at the same vertex, and the meeting lies in
-/// the extension of both, beyond that vertex. Such a pair is a mitre of [`Traced::mitres`]: the region of each that
-/// stays lies on the side of the edge of the other. At a reflex vertex the contact curves run on past the vertex
-/// before they meet; at a convex one they meet before it, inside the edges. Two parts of a blend that meet in a mitre
+/// the extension of both, beyond that Vertex. At a reflex Vertex the contact curves run on past the Vertex before
+/// they meet. At a convex one they meet inside the Edges. Two parts of a blend that meet in a mitre
 /// across a crease (`PieceEnd::Mitre`) cut each other there only: a meeting beyond lies on what that mitre cuts away.
 ///
 /// # Cost
@@ -13327,10 +13302,9 @@ fn extension_parts(
     parts
 }
 
-/// The sides of the parts beyond the mitres of [`Traced::mitres`]-like meetings (`meets`): per meeting that begins a
-/// mitre at the end k of a piece that joins a part of the same edge there (a change of support in the extension), that
-/// part and every further one of the edge on the same side, which lie beyond the mitre: their contact curves there are
-/// free, and their ends are no ends of their own.
+/// The sides beyond the mitres in `meets`. For a mitre at end k of a piece that joins a part of the same Edge
+/// there, that part and every further one on the same side lie beyond the mitre. Their contact curves are
+/// free there and their ends are no ends of their own.
 ///
 /// # Cost
 /// O(meetings · parts of an edge).
