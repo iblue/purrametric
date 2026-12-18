@@ -16,6 +16,13 @@ Some test data is taken from or derived from the dataset [CADFS](https://hugging
 
 The dataset itself is not in this repository.
 
+## Gridfinity bin
+
+The STEP file `box-2-2-3.step`, a storage bin for the [Gridfinity](https://gridfinity.xyz/) system, was made with the [Gridfinity Generator](https://gridfinitygenerator.com/) of Flinck Technologies AB. It is embedded in two part tests in `kernel/parts/bugs`:
+
+- `report-173017-the-end-of-a-fill-between-the-feet-of-an-imported-bin-moved-along-its-channel`
+- `report-180125-the-floor-of-a-compartment-of-an-imported-bin-raised-past-its-walls`
+
 ## Gradient noise
 
 The function `noiseWithGradient` in `app/packages/viewer/src/render/shaders/looks.ts` is adapted from the function `noised` in the [article on gradient noise](https://iquilezles.org/articles/gradientnoise/) by Inigo Quilez, whose code snippets are under the MIT License:
