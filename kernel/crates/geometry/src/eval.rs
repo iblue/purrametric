@@ -1913,6 +1913,22 @@ pub trait PCurveEval {
     /// A box that surely contains the curve over [t0, t1]: conservative and deterministic.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2;
 
+    /// The box the curve reaches over [t0, t1]: [`PCurveEval::bounding_box`] without the growth by which a type covers
+    /// the rounding of its own computation (the parameter resolution at the largest coordinate of a NURBS curve's
+    /// hull). The growth is no extent of the curve: a curve whose ends lie on knots of a surface lies on the spans
+    /// between them, not on slivers of the spans beyond, which the grown box reaches. For the region over which a
+    /// surface bounds the curve ([`crate::SurfaceCurve::bounds_region`]). The bounding box itself where the type grows
+    /// it by nothing (the default).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// That of [`PCurveEval::bounding_box`]; for a NURBS curve one pass over the hulls of the pieces of the range.
+    fn reached_box(&self, t0: f64, t1: f64) -> Box2 {
+        self.bounding_box(t0, t1)
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64>;
 

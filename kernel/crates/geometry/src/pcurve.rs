@@ -118,6 +118,10 @@ impl PCurveEval for PCurve {
         each!(self, c => c.bounding_box(t0, t1))
     }
 
+    fn reached_box(&self, t0: f64, t1: f64) -> Box2 {
+        each!(self, c => c.reached_box(t0, t1))
+    }
+
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         each!(self, c => c.spans(t0, t1))
     }

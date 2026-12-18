@@ -672,8 +672,9 @@ type HigherShapeBounds = [[UpperBound; 5]; 2];
 /// the differences times the degree over the width of the piece on ranges rounded outward), with the range of the
 /// piece.
 ///
-/// Invariant: `points` hold the Bézier points of the exact piece over `range`, `rates` those of its derivative.
-/// Established by [`SectionFit::piece_ranges`].
+/// Invariant: `points` hold the Bézier points of the exact piece over `range`, `rates` those of its derivative,
+/// `radius` bounds the largest radius of its sections from `points` ([`SectionShape::radius_over`]). Established by
+/// [`SectionFit::piece_ranges`].
 ///
 /// # Cost
 /// 1.6 KB, `Copy`.
@@ -682,6 +683,7 @@ struct PieceRanges {
     range: (f64, f64),
     points: [[Range; SHAPE_COORDINATES]; PIECE_POINTS],
     rates: [[Range; SHAPE_COORDINATES]; PIECE_DEGREE],
+    radius: UpperBound,
 }
 
 impl SectionFit {
@@ -776,8 +778,8 @@ impl SectionFit {
     /// t lies within the range of the spline.
     ///
     /// # Cost
-    /// A binary search in the breaks; a conversion with the sums of magnitudes and a hodograph on ranges the first
-    /// time.
+    /// A binary search in the breaks; a conversion with the sums of magnitudes, a hodograph and the bound of the radius
+    /// on ranges the first time.
     fn piece_ranges(&self, t: f64) -> &PieceRanges {
         self.ranges_of_piece(self.shape.piece(t))
     }
@@ -798,14 +800,21 @@ impl SectionFit {
                     rates.copy_from_slice(c);
                 }
             });
-            PieceRanges { range, points, rates }
+            let radius = SectionShape::radius_over(&points);
+            PieceRanges {
+                range,
+                points,
+                rates,
+                radius,
+            }
         })
     }
 
     /// The bounds of the derivatives up to the fourth of the centre and the axes over [a, b] within one span
     /// ([`HigherShapeBounds`]): the piece that holds it as ranges ([`SectionFit::piece_ranges`]), derived whole and cut
     /// to [a, b] on ranges rounded outward ([`derivative_coefficient_ranges`]), the largest lengths of the
-    /// coefficients, rounded up; kept where [a, b] is a whole span. `reads_y` says whether Y is a part of the surface
+    /// coefficients, rounded up; kept where [a, b] is a whole span, its ends the span's within the parameter resolution
+    /// ([`same_parameter`]): the bounds of the whole span hold over every part of it. `reads_y` says whether Y is a part of the surface
     /// ([`SectionProfile::reads_y`]): the bound of the axes is that of X and Y, on a chord of X alone.
     ///
     /// # Preconditions
@@ -837,11 +846,8 @@ impl SectionFit {
             out
         };
         let (k, x, y) = self.shape.span_numbered((a + b) / 2.0);
-        if !equal_exact(
-            &[a, b],
-            &[x, y],
-            "a range against the boundaries of the span that holds it: only the same values are the whole span",
-        ) {
+        // Ends within the parameter resolution of the span's are the span's: a cut that short would leave a sliver.
+        if !(same_parameter(a, x) && same_parameter(b, y)) {
             return bounds(a, b);
         }
         let table = self
@@ -2976,11 +2982,11 @@ impl BlendSurface {
         // Signed distance is 1-Lipschitz. On a circle it suffices to
         // prove the clearance of the centre plus the largest radius.
         // If that fails the full net still covers the requested arc.
-        let encloses = |rows: &[[Range; SHAPE_COORDINATES]]| {
+        let encloses = |rows: &[[Range; SHAPE_COORDINATES]], whole: Option<&PieceRanges>| {
             let Some(scale) = scale else {
                 return false;
             };
-            let radius = SectionShape::radius_over(rows) * scale;
+            let radius = whole.map_or_else(|| SectionShape::radius_over(rows), |piece| piece.radius) * scale;
             let offset = Range::point(minimum).plus(Range::point(radius.value())).hi() * sign;
             self.centre_level(rows, support, sign, offset)
         };
@@ -3018,8 +3024,8 @@ impl BlendSurface {
                 })
             })
         };
-        self.covered_spans(region, |rows| {
-            encloses(rows) || across.iter().all(|profile| holds(profile, rows))
+        self.covered_spans(region, |rows, whole| {
+            encloses(rows, whole) || across.iter().all(|profile| holds(profile, rows))
         })
     }
 
@@ -3050,7 +3056,7 @@ impl BlendSurface {
             "a centre clearance needs a circular profile, finite interval and finite minimum"
         );
         let sign = side.sign();
-        self.covered_spans(region, |rows| self.centre_level(rows, support, sign, minimum * sign))
+        self.covered_spans(region, |rows, _| self.centre_level(rows, support, sign, minimum * sign))
             .map_err(|part| Range::new(part.min.x, part.max.x))
     }
 
@@ -3073,11 +3079,13 @@ impl BlendSurface {
     }
 
     /// Subdivide only the longitudinal intervals for which the enclosing net
-    /// has yet to establish the required bound.
+    /// has yet to establish the required bound. `covers` takes the rows of
+    /// the net over an interval and, where the interval is a whole piece of
+    /// the fit, that piece with what is kept of it.
     fn covered_spans(
         &self,
         region: Box2,
-        mut covers: impl FnMut(&[[Range; SHAPE_COORDINATES]]) -> bool,
+        mut covers: impl FnMut(&[[Range; SHAPE_COORDINATES]], Option<&PieceRanges>) -> bool,
     ) -> Result<usize, Box2> {
         let us = Range::new(region.min.x, region.max.x);
         let mut spans = 0;
@@ -3101,12 +3109,13 @@ impl BlendSurface {
                         return Err(unresolved());
                     }
                     let mut proven = false;
+                    let whole = equal_exact(&cut.ends(), &piece.range, "a cut of a piece against the whole piece");
                     derivative_coefficient_ranges::<SHAPE_COORDINATES, 1>(
                         &piece.points,
                         piece.range,
                         cut.ends(),
                         |_, rows| {
-                            proven = covers(rows);
+                            proven = covers(rows, whole.then_some(piece));
                         },
                     );
                     if proven {
@@ -4638,10 +4647,12 @@ mod tests {
         let piece = Segment::polynomial(0.0, 1.0, &points);
         let (a, e) = (0.4, 0.4 + 1e-7);
         let rates = piece.hodograph();
+        let shape = std::array::from_fn(|k| points[k].shape().coordinates().map(Range::point));
         let exact = PieceRanges {
             range: (0.0, 1.0),
-            points: std::array::from_fn(|k| points[k].shape().coordinates().map(Range::point)),
+            points: shape,
             rates: std::array::from_fn(|k| rates.points[k].shape().coordinates().map(Range::point)),
+            radius: SectionShape::radius_over(&shape),
         };
         let net = SpanNet::of(&exact, a, e);
         let arc = SectionPiece::arc(-1e-7, 1e-7);

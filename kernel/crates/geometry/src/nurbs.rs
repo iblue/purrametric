@@ -1767,6 +1767,28 @@ impl<P: InnerProductSpace> Nurbs<P> {
     where
         P: Coordinates<D>,
     {
+        let [bounds] = self.hodograph_bounds_each::<D, K, 1>(t0, t1, |c| [norm(c)]);
+        bounds
+    }
+
+    /// [`Nurbs::hodograph_bounds`] in M seminorms at once (entry i of `norms` and of the result), from one pass over
+    /// the pieces ([`Segment::derivative_bounds_over`]): each entry the same as [`Nurbs::hodograph_bounds`] in that
+    /// seminorm alone.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::hodograph_bounds`]; M ≥ 1.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], O(K · D · degree²) operations on ranges per piece for all M seminorms, no allocation.
+    pub(crate) fn hodograph_bounds_each<const D: usize, const K: usize, const M: usize>(
+        &self,
+        t0: f64,
+        t1: f64,
+        norms: impl Fn(&[Range; D]) -> [UpperBound; M] + Copy,
+    ) -> [[UpperBound; K]; M]
+    where
+        P: Coordinates<D>,
+    {
         assert!(K >= 2, "bounds of the value and of a derivative at least");
         let smooth = self.joint_axis().continuous_below(K - 1, t0, t1);
         let (t0, t1) = if same_parameter(t0, t1) {
@@ -1774,23 +1796,27 @@ impl<P: InnerProductSpace> Nurbs<P> {
         } else {
             (t0, t1)
         };
-        let mut bounds = [UpperBound::ZERO; K];
+        let mut bounds = [[UpperBound::ZERO; K]; M];
         let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
             let wide = compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less;
-            let piece: [UpperBound; K] = whole.derivative_bounds_over((a, b), shift, norm);
-            bounds[0] = bounds[0].larger(piece[0]);
-            if !wide {
-                return;
-            }
-            for (bound, &b) in bounds.iter_mut().zip(&piece).skip(1) {
-                *bound = bound.larger(b);
+            let piece: [[UpperBound; K]; M] = whole.derivative_bounds_over((a, b), shift, norms);
+            for (bounds, piece) in bounds.iter_mut().zip(&piece) {
+                bounds[0] = bounds[0].larger(piece[0]);
+                if !wide {
+                    continue;
+                }
+                for (bound, &b) in bounds.iter_mut().zip(piece).skip(1) {
+                    *bound = bound.larger(b);
+                }
             }
         });
-        if matches!(reach, Reach::Unbounded) {
-            bounds[0] = UpperBound::INFINITY;
-        }
-        if !smooth {
-            bounds[K - 1] = UpperBound::INFINITY;
+        for bounds in &mut bounds {
+            if matches!(reach, Reach::Unbounded) {
+                bounds[0] = UpperBound::INFINITY;
+            }
+            if !smooth {
+                bounds[K - 1] = UpperBound::INFINITY;
+            }
         }
         bounds
     }
@@ -2570,12 +2596,11 @@ impl PCurveEval for NurbsCurve2 {
         self.knots().period().map(|_| Nurbs::winding(self))
     }
 
-    /// From the hodographs of the pieces per coordinate ([`Nurbs::hodograph_bounds`]), by the rule of Leibniz on a
-    /// rational one.
+    /// From the hodographs of the pieces per coordinate, both in one pass ([`Nurbs::hodograph_bounds_each`]), by the
+    /// rule of Leibniz on a rational one.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
-        let coordinate = |k: usize| move |r: &[Range; 2]| UpperBound::new(r[k].largest_magnitude());
-        let [_, u1, u2, u3, u4] = self.hodograph_bounds(t0, t1, coordinate(0));
-        let [_, v1, v2, v3, v4] = self.hodograph_bounds(t0, t1, coordinate(1));
+        let coordinates = |r: &[Range; 2]| r.map(|c| UpperBound::new(c.largest_magnitude()));
+        let [[_, u1, u2, u3, u4], [_, v1, v2, v3, v4]] = self.hodograph_bounds_each(t0, t1, coordinates);
         Some([
             Vec2::new(u1.value(), v1.value()),
             Vec2::new(u2.value(), v2.value()),
@@ -2597,8 +2622,8 @@ impl PCurveEval for NurbsCurve2 {
         Nurbs::domain(self, t0, t1)
     }
 
-    /// The hulls of the pieces moved by their windings, united and grown by the parameter resolution at the largest
-    /// coordinate; unbounded where a ray reaches to infinity.
+    /// The hulls of the pieces moved by their windings ([`PCurveEval::reached_box`]), grown by the parameter
+    /// resolution at the largest coordinate; unbounded where a ray reaches to infinity.
     ///
     /// # Cost
     /// Kept per range ([`Boxes`]): a lookup for a range asked before; otherwise O(degree) per knot interval of
@@ -2607,20 +2632,30 @@ impl PCurveEval for NurbsCurve2 {
         self.boxes
             .plane
             .get_or_build((total_order_key(t0), total_order_key(t1)), || {
-                let mut b = Box2::empty();
-                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box2::from_points([p])));
-                match reach {
-                    Reach::Bounded => {
-                        let size = largest_exact(
-                            [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()],
-                            b.min.x.abs(),
-                            "coordinates of one box, the largest of which scales it; a tie changes nothing",
-                        );
-                        b.expanded(parameter_resolution_at(size))
-                    }
-                    Reach::Unbounded => Box2::unbounded(),
+                let b = self.reached_box(t0, t1);
+                if !b.is_finite() {
+                    return b;
                 }
+                let size = largest_exact(
+                    [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()],
+                    b.min.x.abs(),
+                    "coordinates of one box, the largest of which scales it; a tie changes nothing",
+                );
+                b.expanded(parameter_resolution_at(size))
             })
+    }
+
+    /// The hulls of the pieces moved by their windings, united, without the growth of
+    /// [`PCurveEval::bounding_box`]; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range.
+    fn reached_box(&self, t0: f64, t1: f64) -> Box2 {
+        let mut b = Box2::empty();
+        match self.hull_points(t0, t1, |p| b = b.union(&Box2::from_points([p]))) {
+            Reach::Bounded => b,
+            Reach::Unbounded => Box2::unbounded(),
+        }
     }
 
     /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
@@ -3124,6 +3159,36 @@ mod tests {
             Nurbs::function(knots(), vec![1.0; 3]).map(|_| ()),
             Err(NurbsError::PointCount(7, 3))
         );
+    }
+
+    #[test]
+    fn bounds_in_several_seminorms_at_once_are_those_of_each_alone() {
+        // Per coordinate and as a length, on a cubic and on a rational quadratic, over whole spans, parts and a range
+        // across knots: one pass gives in each seminorm exactly what a pass in that seminorm alone gives.
+        let per_coordinate = |k: usize| move |r: &[Range; 3]| UpperBound::new(r[k].largest_magnitude());
+        let all = |r: &[Range; 3]| {
+            [
+                per_coordinate(0)(r),
+                per_coordinate(1)(r),
+                per_coordinate(2)(r),
+                length_of(r),
+            ]
+        };
+        for (c, ranges) in [
+            (curve(), [(0.0, 4.0), (1.2, 2.8), (0.3, 0.4)]),
+            (quarter(), [(0.0, 1.0), (0.2, 0.7), (0.5, 0.5)]),
+        ] {
+            for (a, b) in ranges {
+                let together: [[UpperBound; 5]; 4] = c.hodograph_bounds_each(a, b, all);
+                let alone: [[UpperBound; 5]; 4] = [
+                    c.hodograph_bounds(a, b, per_coordinate(0)),
+                    c.hodograph_bounds(a, b, per_coordinate(1)),
+                    c.hodograph_bounds(a, b, per_coordinate(2)),
+                    c.hodograph_bounds(a, b, length_of),
+                ];
+                assert_eq!(together, alone, "[{a}, {b}]");
+            }
+        }
     }
 
     #[test]
@@ -3791,6 +3856,31 @@ mod tests {
         for i in 0..=80 {
             assert!(b.contains(Nurbs::eval(&c, i as f64 * 0.1)));
         }
+    }
+
+    #[test]
+    fn the_reached_box_is_the_hull_and_the_bounding_box_grows_it_for_rounding() {
+        // A cubic along u = t over [0, 3] with knots 1 and 2: the middle span reaches from u = 1 to u = 2, its box is
+        // grown beyond by the parameter resolution at its largest coordinate.
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0];
+        let greville = [0.0, 1.0 / 3.0, 1.0, 2.0, 8.0 / 3.0, 3.0];
+        let points = greville.iter().map(|&u| Vec2::new(u, 0.5)).collect();
+        let k = Arc::new(KnotVector::new(3, knots, false).expect("valid knots"));
+        let line = NurbsCurve2::new(k, points, Vec::new()).expect("regular");
+        let reached = PCurveEval::reached_box(&line, 1.0, 2.0);
+        let held = PCurveEval::bounding_box(&line, 1.0, 2.0);
+        assert!(
+            (reached.min.x - 1.0).abs() < 1e-15 && (reached.max.x - 2.0).abs() < 1e-15,
+            "{reached:?}"
+        );
+        assert_eq!(held, reached.expanded(parameter_resolution_at(2.0)));
+        for i in 0..=10 {
+            let t = 1.0 + i as f64 * 0.1;
+            assert!(held.contains(Nurbs::eval(&line, t)));
+            assert!(reached.expanded(1e-14).contains(Nurbs::eval(&line, t)));
+        }
+        // A ray to infinity reaches no finite box.
+        assert!(!PCurveEval::reached_box(&line, 0.0, f64::INFINITY).is_finite());
     }
 
     #[test]

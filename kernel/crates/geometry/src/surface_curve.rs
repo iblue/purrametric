@@ -645,8 +645,10 @@ impl SurfaceCurve {
         Some(Box3::from_point(middle).expanded(reach))
     }
 
-    /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box of the curve
-    /// in the parameter plane within the Surface domain, widened where it has no width in a direction ([`SurfaceEval::region_about_line`]). The
+    /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box the curve
+    /// reaches in the parameter plane ([`PCurveEval::reached_box`], without the growth for rounding, so that a curve
+    /// whose ends lie on knots of the surface is asked about over the spans between them) within the Surface domain,
+    /// widened where it has no width in a direction ([`SurfaceEval::region_about_line`]). The
     /// one choice of that region, for the bounds of the higher derivatives of the curve
     /// ([`CurveEval::derivative_bounds_to_fourth`]) and for whether the searches take it by Taylor pieces
     /// ([`Curve::has_taylor_pieces`]), so that both ask the surface over the same region.
@@ -675,7 +677,7 @@ impl SurfaceCurve {
     pub fn bounds_region(&self, t0: f64, t1: f64) -> Result<Box2, NoRegion> {
         // The hull can extend beyond the Surface even when every point is in its domain.
         // Only spans of the domain carry the Curve and admit derivative evaluations.
-        let region = self.surface.domain(self.pcurve.bounding_box(t0, t1)).range;
+        let region = self.surface.domain(self.pcurve.reached_box(t0, t1)).range;
         if region.is_empty() {
             return Err(NoRegion::BeyondDomain);
         }
@@ -2021,6 +2023,44 @@ mod tests {
     }
 
     #[test]
+    fn the_region_of_a_curve_ending_on_knots_of_the_surface_is_the_span_between_them() {
+        // The line along u with its knots on those of the surface: its middle span [1, 2] is asked about over the span
+        // [1, 2] of the surface, not over the slivers of the spans beside it that its grown box reaches.
+        let own = SurfaceCurve::new(
+            three_spans(),
+            along_u(vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0]),
+        );
+        let held = own.pcurve().bounding_box(1.0, 2.0);
+        assert!(
+            held.min.x < 1.0 && held.max.x > 2.0,
+            "the box is grown past the knots: {held:?}"
+        );
+        // Its hull ends on the knots within the rounding of the Bézier points: the same parameters.
+        let region = own.bounds_region(1.0, 2.0).expect("a region");
+        assert!(
+            same_parameter(region.min.x, 1.0) && same_parameter(region.max.x, 2.0),
+            "{region:?}"
+        );
+        // On one span of the surface its third derivatives do not jump: the fourth derivative of the curve is bounded,
+        // and the bounds hold as the general check of the bounds over the range tests.
+        let bounds = own.derivative_bounds_to_fourth(1.0, 2.0).expect("bounds");
+        assert!(bounds[3].is_finite(), "{bounds:?}");
+        check_curve_bounds_to_fourth(&own, 1.0, 2.0);
+        // A span that crosses a knot of the surface reaches over both spans: no bound of the fourth derivative.
+        let across = SurfaceCurve::new(
+            three_spans(),
+            along_u(vec![0.0, 0.0, 0.0, 0.0, 1.5, 3.0, 3.0, 3.0, 3.0]),
+        );
+        let region = across.bounds_region(0.0, 1.5).expect("a region");
+        assert!(
+            same_parameter(region.min.x, 0.0) && same_parameter(region.max.x, 1.5),
+            "{region:?}"
+        );
+        assert!(!across.derivative_bounds_to_fourth(0.0, 1.5).expect("bounds")[3].is_finite());
+        check_curve_bounds_to_fourth(&across, 0.0, 1.5);
+    }
+
+    #[test]
     fn the_bounds_of_the_higher_derivatives_hold_by_the_chain_rule_on_every_analytic_surface() {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let surfaces = [
@@ -2780,7 +2820,7 @@ mod tests {
                 ])
                 .expect("v is strictly increasing"),
             ));
-            let hull = pcurve.bounding_box(0.0, 1.0);
+            let hull = pcurve.reached_box(0.0, 1.0);
             let clipped = surface.domain(hull).range;
             assert_ne!(hull, clipped);
             let on = SurfaceCurve::new(surface.clone(), pcurve);

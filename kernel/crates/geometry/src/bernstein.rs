@@ -1461,8 +1461,9 @@ impl Segment<Vec3> {
 }
 
 impl<P: VectorSpace> Segment<P> {
-    /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in the seminorm `norm` of the
-    /// ranges of the coordinates of a vector, the value moved by `shift`. A piece that is not rational: the
+    /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in each of M seminorms of the
+    /// ranges of the coordinates of a vector (entry i of `norms` and of the result), the value moved by `shift`, all
+    /// from one set of cuts. A piece that is not rational: the
     /// coefficients of its k-th hodograph cut to the part ([`derivative_coefficient_ranges`]), which hold the
     /// derivative there as convex combinations. A rational piece C = H / w about the centroid c of its projected points:
     /// w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾ = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾
@@ -1470,46 +1471,56 @@ impl<P: VectorSpace> Segment<P> {
     /// largest distance of a projected point of the part from c, the hodographs of G and of w bounded by their
     /// coefficients cut to the part and w_min the lightest weight of the part (the weights are positive, w their
     /// convex combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges
-    /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored.
+    /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored. The bounds in one
+    /// seminorm do not depend on the others asked with it.
     ///
     /// The bounds of the higher derivatives of a NURBS curve
     /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not, and of the functions of a loft.
     ///
     /// # Preconditions
-    /// t0 < t1; t0 ≤ a ≤ b ≤ t1; K ≥ 1.
+    /// t0 < t1; t0 ≤ a ≤ b ≤ t1; K ≥ 1; M ≥ 1.
     ///
     /// # Cost
-    /// O(K · D · degree²) operations on ranges for the cuts, no allocation.
-    pub(crate) fn derivative_bounds_over<const D: usize, const K: usize>(
+    /// O(K · D · degree²) operations on ranges for the cuts, O(K · M · degree) seminorms, no allocation.
+    pub(crate) fn derivative_bounds_over<const D: usize, const K: usize, const M: usize>(
         &self,
         part: (f64, f64),
         shift: P,
-        norm: impl Fn(&[Range; D]) -> UpperBound + Copy,
-    ) -> [UpperBound; K]
+        norms: impl Fn(&[Range; D]) -> [UpperBound; M] + Copy,
+    ) -> [[UpperBound; K]; M]
     where
         P: Coordinates<D>,
     {
         let n = self.degree;
         let span = (self.t0, self.t1);
+        let larger =
+            |a: [UpperBound; M], b: [UpperBound; M]| -> [UpperBound; M] { std::array::from_fn(|i| a[i].larger(b[i])) };
         let largest = |coefficients: &[[Range; D]]| {
             coefficients
                 .iter()
-                .fold(UpperBound::ZERO, |largest, c| largest.larger(norm(c)))
+                .fold([UpperBound::ZERO; M], |largest, c| larger(largest, norms(c)))
         };
         let moved = |c: &[Range; D], by: [Range; D]| -> [Range; D] { std::array::from_fn(|d| c[d].plus(by[d])) };
         let by = ranges_of(shift);
-        let mut bounds = [UpperBound::ZERO; K];
+        let mut bounds = [[UpperBound::ZERO; K]; M];
+        let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
+            for (b, v) in bounds.iter_mut().zip(values) {
+                b[k] = v;
+            }
+        };
         let mut points = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
         for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
             *slot = ranges_of(p);
         }
         if !self.rational {
             derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
-                bounds[k] = if k == 0 {
-                    c.iter().fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, by))))
+                let values = if k == 0 {
+                    c.iter()
+                        .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, by))))
                 } else {
                     largest(c)
                 };
+                set(&mut bounds, k, values);
             });
             return bounds;
         }
@@ -1537,9 +1548,13 @@ impl<P: VectorSpace> Segment<P> {
             }
         });
         let projected = &projected[..=n];
-        bounds[0] = projected
-            .iter()
-            .fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, by))));
+        set(
+            &mut bounds,
+            0,
+            projected
+                .iter()
+                .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, by)))),
+        );
         let centre = self.subdivided(part.0, part.1).hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
         let centre = ranges_of(centre);
         // G = H − c w on ranges.
@@ -1548,25 +1563,34 @@ impl<P: VectorSpace> Segment<P> {
             *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
         }
         let lightest = LowerBound::new(lightest);
-        let mut about = [UpperBound::ZERO; K];
+        let mut about = [[UpperBound::ZERO; K]; M];
         let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
-        about[0] = projected
-            .iter()
-            .fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, negative))));
+        set(
+            &mut about,
+            0,
+            projected
+                .iter()
+                .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, negative)))),
+        );
         let mut changes = [UpperBound::ZERO; K];
         derivative_coefficient_ranges::<1, K>(&weights[..=n], span, part, |k, c| {
             changes[k] = c.iter().fold(UpperBound::ZERO, |l, w| {
                 l.larger(UpperBound::new(w[0].largest_magnitude()))
             });
         });
-        let mut centred_bounds = [UpperBound::ZERO; K];
-        derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| centred_bounds[k] = largest(c));
-        for m in 1..K {
-            let carried: UpperBound = (1..=m)
-                .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[m - k]))
-                .sum();
-            about[m] = (centred_bounds[m] + carried).over(lightest);
-            bounds[m] = about[m];
+        let mut centred_bounds = [[UpperBound::ZERO; K]; M];
+        derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
+            let values = largest(c);
+            set(&mut centred_bounds, k, values);
+        });
+        for i in 0..M {
+            for m in 1..K {
+                let carried: UpperBound = (1..=m)
+                    .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[i][m - k]))
+                    .sum();
+                about[i][m] = (centred_bounds[i][m] + carried).over(lightest);
+                bounds[i][m] = about[i][m];
+            }
         }
         bounds
     }
