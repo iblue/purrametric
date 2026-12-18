@@ -46,6 +46,19 @@ Every file is named `purrametric-<version>-<target>.<extension>` (`-portable.zip
 | Bug reproduction files  | none                               | `bugs/` in the app's data directory                          |
 | Files of the earlier application | located by the earlier kernel, WebAssembly in a worker of the page | the same, in the webview: the security policy lets the page compile WebAssembly of its own files |
 
+## Licenses
+
+Every package carries a directory `licenses`, which `tools/notices.py` writes per target before the build:
+
+| File | Content |
+| --- | --- |
+| `LICENSE.txt` | the [license of the application](../LICENSE) |
+| `third-party.txt` | the Rust crates and npm packages in the program, with version, license and address, and every license text once |
+| `rust-standard-library.html` | the notices of Rust's standard library, from the toolchain that builds the app |
+| `fonts/` | the licenses of the bundled fonts |
+
+**Rule: a package is listed if it is part of the program.** That is every crate reached through normal dependencies for the target without passing a procedural macro, and every npm package the page reaches through `dependencies`. Its texts are the license files it ships, also those of the sources of others inside it. A package without one gets the standard text of its license with its authors; without a standard text the packaging fails, so that no package goes out with a gap. What a package contains without saying so is added by hand in `tools/notices/additions` (the loader of WebView2 in `webview2-com-sys`).
+
 ## Sandboxes
 
 Flatpak and Snap run the app in a sandbox. The webview opens a file through the system's portal, which reaches every file the user chooses; the dialog to save a file is GTK's own (the default of Tauri's dialog plugin on Linux), which sees only what the sandbox grants. Both packages therefore grant the user's home directory and removable media (`--filesystem=home`, `/media`, `/run/media`; the plugs `home` and `removable-media`), and the graphics card for WebGL 2. The dialog plugin's portal backend would make these grants unnecessary, but needs a portal on every system, which minimal desktops and FreeBSD often lack.
@@ -53,7 +66,6 @@ Flatpak and Snap run the app in a sandbox. The webview opens a file through the 
 ## Open points
 
 - **Signing:** packages are not signed. macOS builds are signed ad hoc (Gatekeeper asks the user to allow the app); Windows shows SmartScreen. Signing needs a Developer ID (Apple, with notarization) and a code-signing certificate (Windows); both are secrets of the CI, not of the repository.
-- **Notices of third parties:** the packages carry the licenses of the bundled fonts, but not yet the notices of the Rust crates and npm packages compiled into the binary, which their licenses (MIT, Apache 2.0) ask for in a binary distribution. A generated notice file belongs into every package before the first public release, together with the [license of the application](../LICENSE), which the packages do not carry yet either.
 - **Identifier:** the app's identifier `app.purrametric.Purrametric` (Tauri, Flatpak, the data directory) assumes the domain `purrametric.app`. Changing it later moves the users' data directory.
 - **Automatic builds:** the workflow `.github/workflows/desktop.yml` runs the script on one runner per operating system, but only when started by hand.
 - **FreeBSD** is built in a virtual machine of the CI; its webview (WebKitGTK from the ports) is not tested.

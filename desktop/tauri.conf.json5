@@ -50,8 +50,8 @@
     category: 'GraphicsAndDesign',
     shortDescription: 'Parametric CAD',
     longDescription: 'Parametric B-rep CAD with its own kernel: sketches, features with history, assemblies, STEP and STL.',
-    // The licenses of the fonts the app bundles, beside the program.
-    resources: { '../app/public/fonts/licenses/': 'licenses/fonts/' },
+    // The licenses a package carries beside the program depend on the target: tools/package.sh writes them and adds
+    // them as `resources`.
     linux: {
       deb: { section: 'graphics' },
       rpm: { release: '1' },

@@ -38,4 +38,5 @@ modules:
         /app/share/icons/hicolor/$size/apps/app.purrametric.Purrametric.png; done
       - install -Dm644 app.purrametric.Purrametric.metainfo.xml
         /app/share/metainfo/app.purrametric.Purrametric.metainfo.xml
-      - install -Dm644 -t /app/share/licenses/app.purrametric.Purrametric/fonts usr/lib/Purrametric/licenses/fonts/*
+      - mkdir -p /app/share/licenses/app.purrametric.Purrametric
+      - cp -r usr/lib/Purrametric/licenses/. /app/share/licenses/app.purrametric.Purrametric/

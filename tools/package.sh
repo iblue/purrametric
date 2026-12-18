@@ -27,12 +27,12 @@
 # no installer. On Linux the Windows targets are cross-compiled with cargo-xwin (clang, lld, and the C runtime and SDK
 # of Microsoft, which it downloads), and NSIS is the system's `makensis`. Every file is named
 # `purrametric-<version>-<target>.<extension>` (`-portable.zip`, `-setup.exe`); `SHA256SUMS.txt` lists the checksums of
-# every file in the directory.
+# every file in the directory. Every package carries a directory `licenses` (tools/notices.py).
 #
 # Needs: Rust (rustup, which installs the toolchain of the repository and the targets), Node and npm (the page; `npm ci`
 # runs once if `app/node_modules` is missing), the Tauri CLI of the shell's version (`cargo install tauri-cli@2.13.1
-# --locked`), Python 3 (the portable zip). On Linux the libraries of the webview (`libwebkit2gtk-4.1-dev`, see the
-# README), for the Windows targets `cargo-xwin` (`cargo install cargo-xwin@0.25.0 --locked`), `clang`, `lld` and
+# --locked`), Python 3 (the licenses, the portable zip). On Linux the libraries of the webview (`libwebkit2gtk-4.1-dev`,
+# see the README), for the Windows targets `cargo-xwin` (`cargo install cargo-xwin@0.25.0 --locked`), `clang`, `lld` and
 # `nsis`, for flatpak `flatpak` and `flatpak-builder` (the GNOME runtime is installed from Flathub for the user), for
 # snap `snapcraft` with LXD, in which it builds (`sudo lxd init --auto`, the user in the group `lxd`). On Windows the
 # build tools of Visual Studio with the compilers of every Windows target; the bundler downloads WiX and NSIS itself.
@@ -63,6 +63,10 @@ BUILD_MEMORY_LIMIT=8G
 # The processors whose C runtime and SDK of Microsoft cargo-xwin downloads, as its names them: those of every Windows
 # target (x64, x86, ARM64), so that the three share one download. Its default leaves out x86.
 XWIN_ARCHITECTURES=x86,x86_64,aarch64
+
+# Where the licenses a target's packages carry are written, one directory per target, relative to `desktop/` (as the
+# bundler takes the files of a package); git ignores it.
+LICENSES=gen/licenses
 
 # Where the bundler finds the GNOME runtime of the Flatpak.
 FLATHUB=https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -250,14 +254,25 @@ program_of() {
   esac
 }
 
-# Puts the program of a target and the licenses of the fonts it bundles into a fresh directory `<work>/<name>`.
+# Writes the licenses the packages of a target carry: the application's, the fonts', and the notices of the packages
+# of others in its program (tools/notices.py).
+write_licenses() {
+  local target=$1
+  local triples=() triple
+  for triple in $(std_targets_of "$target"); do
+    triples+=(--triple "$triple")
+  done
+  python "$root/tools/notices.py" --out "$desktop/$LICENSES/$target" "${triples[@]}"
+}
+
+# Puts the program of a target and its licenses into a fresh directory `<work>/<name>`.
 stage_program() {
   local triple=$1 target=$2 name=$3
   local staged=$work/$name
   rm -rf "$staged"
-  mkdir -p "$staged/licenses/fonts"
+  mkdir -p "$staged"
   cp "$(program_of "$triple" "$target")" "$staged/"
-  cp "$app/public/fonts/licenses/"* "$staged/licenses/fonts/"
+  cp -r "$desktop/$LICENSES/$target" "$staged/licenses"
   cp "$desktop/icons/128x128.png" "$staged/$BINARY.png"
 }
 
@@ -328,6 +343,8 @@ build_target() {
   say "$target: building ($triple) for ${formats[*]}"
   # shellcheck disable=SC2046 # one word per Rust target
   rustup target add $(std_targets_of "$target") >/dev/null
+  write_licenses "$target"
+  local resources="{\"bundle\":{\"resources\":{\"$LICENSES/$target/\":\"licenses/\"}}}"
   local bundling=(--no-bundle)
   if ((${#bundles[@]} > 0)); then
     bundling=(--bundles "$(IFS=,; echo "${bundles[*]}")")
@@ -341,7 +358,7 @@ build_target() {
   # The AppImage's tools run as AppImages themselves, which need FUSE unless they unpack themselves first.
   (cd "$desktop" &&
     XWIN_ARCH=$XWIN_ARCHITECTURES APPIMAGE_EXTRACT_AND_RUN=1 limited \
-      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" "${bundling[@]}")
+      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" --config "$resources" "${bundling[@]}")
 
   local out
   for format in "${formats[@]}"; do

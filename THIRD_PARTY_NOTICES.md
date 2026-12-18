@@ -37,4 +37,4 @@ The function `noiseWithGradient` in `app/packages/viewer/src/render/shaders/look
 
 ## Dependencies
 
-The Rust crates and npm packages the project uses are not in this repository. Cargo and npm download them, each under its own license. The exact versions are in the `Cargo.lock` files and in `app/package-lock.json`.
+The Rust crates and npm packages the project uses are not in this repository. Cargo and npm download them, each under its own license. The exact versions are in the `Cargo.lock` files and in `app/package-lock.json`. The packages of the desktop app contain them, so they carry their license texts (`tools/notices.py`).

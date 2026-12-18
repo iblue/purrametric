@@ -29,6 +29,7 @@ tools/float_comparisons.py counts the messages of the lint float_comparison per 
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
 tools/gate.sh           runs the slow steps of the gate side by side (kernel tests, lints over WebAssembly, e2e)
 tools/package.sh        builds the packages of the desktop app for every target of the machine
+tools/notices.py        writes the licenses a package of the desktop app carries; its tests: cd tools && python3 -m unittest test_notices
 ```
 
 The layers of the kernel from top to bottom: `features`, `exchange` (reading and writing STEP and STL), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `subd` (the control cage of a SubD, its operations and its surface), `font` (TrueType fonts for texts in the sketch), `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Above `features` is `assembly` (the assembly document: definitions, components, occurrences, mates and their solve, patterns and mirrors of components, exploded views, the bill of materials), and above it `fwpart` (the translation of the part and assembly files of the earlier application into parts and assemblies, feature by feature; see [doc/fwpart-compatibility.md](fwpart-compatibility.md)). Above them are `protocol` (the messages to the UI), `api` (session and mapping onto the protocol), the transports `wasm` and `server` and the tests `testing` (part tests and library).

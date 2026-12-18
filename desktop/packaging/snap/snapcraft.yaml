@@ -6,7 +6,7 @@ title: Purrametric
 version: '@VERSION@'
 summary: Parametric CAD
 description: Parametric B-rep CAD with its own kernel, with sketches, features with history, assemblies, STEP and STL.
-license: Proprietary
+license: MIT
 base: core24
 grade: stable
 confinement: strict
